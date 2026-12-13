@@ -143,7 +143,10 @@ function stepIndex(runs: Run[]): Map<string, { step: Step; run: Run }> {
   return index;
 }
 
-/** The run an assistant history item belongs to: by its calls, else by the user message before it. */
+/**
+ * The run an assistant history item belongs to: by its calls, else by the run it names, else by
+ * the user message before it, which after a steer is the steer, never the run's own message.
+ */
 function runOfItem(
   item: TranscriptItem,
   previousUser: string | null,
@@ -156,6 +159,8 @@ function runOfItem(
       if (found) return found.run;
     }
   }
+  const named = item.runId === undefined ? undefined : runs.find((run) => run.id === item.runId);
+  if (named) return named;
   return previousUser ? runs.find((run) => run.anchorItemId === previousUser) : undefined;
 }
 
@@ -349,6 +354,8 @@ function itemEntries(
   let r = 0;
   // A bubble is keyed by its text, not its place, so a block history adds before it keeps it.
   const seen = new Map<string, number>();
+  // The calls the engine's record places before this message come first (`followsCall`).
+  if (record && item.followsCall) record.through(item.followsCall, entries);
   item.blocks.forEach((block, i) => {
     if (block.kind === "text") {
       // The engine already shows this text for its run, before the call it came with, or as its
@@ -406,12 +413,15 @@ function itemEntries(
  * calls their rows no longer hold (an item keeps at most
  * `MAX_BLOCKS_PER_ITEM` blocks) are drawn from the engine's steps in the
  * run's order, so nothing it kept is dropped silently, and where it kept
- * nothing a line says how many actions are not kept.
+ * nothing a line says how many actions are not kept. On the engine, whose
+ * rows hold no reasoning, the run's reasoning is drawn with its calls.
  */
 type EngineRecord = {
   drawn: Set<string>;
   /** Draw the run's calls not in any row, before this step, not drawn yet. */
   before: (step: Step, entries: FeedEntry<FeedRef>[]) => void;
+  /** Draw the run's calls not in any row, up to and with this call and its reasoning after, not drawn yet. */
+  through: (callId: string, entries: FeedEntry<FeedRef>[]) => void;
   /** Draw every call not drawn yet: after the run's last item. */
   rest: (entries: FeedEntry<FeedRef>[]) => void;
   /** This item is the run's last. */
@@ -424,22 +434,37 @@ function engineRecord(
   drawn: Set<string>,
   last: boolean,
   tally: Tally,
+  reasoning: boolean,
 ): EngineRecord {
-  const tools = run.steps.filter((step) => step.kind === "tool" && step.toolCallId);
-  const draw = (steps: Step[], entries: FeedEntry<FeedRef>[]) => {
-    for (const step of steps) {
-      drawn.add(step.toolCallId!);
+  const steps = run.steps.filter(
+    (step) => (step.kind === "tool" && step.toolCallId) || (reasoning && step.kind === "reasoning"),
+  );
+  const key = (step: Step) => step.toolCallId ?? step.id;
+  const draw = (these: Step[], entries: FeedEntry<FeedRef>[]) => {
+    for (const step of these) {
+      drawn.add(key(step));
+      if (step.kind === "reasoning") {
+        entries.push({ type: "reasoning", segment: segmentFromStep(step) });
+        continue;
+      }
       const entry: FeedEntry<FeedRef> = { type: "action", call: callFromStep(step, run) };
       tally.add(run.id, step.toolCallId!, entries, entry);
       entries.push(entry);
     }
   };
-  const missing = (step: Step) => !inRows.has(step.toolCallId!) && !drawn.has(step.toolCallId!);
+  const missing = (step: Step) => !inRows.has(key(step)) && !drawn.has(key(step));
   return {
     drawn,
     last,
-    before: (step, entries) => draw(tools.slice(0, tools.indexOf(step)).filter(missing), entries),
-    rest: (entries) => draw(tools.filter(missing), entries),
+    before: (step, entries) => draw(steps.slice(0, steps.indexOf(step)).filter(missing), entries),
+    through: (callId, entries) => {
+      const at = steps.findIndex((step) => step.toolCallId === callId);
+      if (at === -1) return;
+      // The reasoning after the call came before the message too: an agent thinks, then writes.
+      const next = steps.findIndex((step, i) => i > at && step.kind === "tool");
+      draw(steps.slice(0, next === -1 ? undefined : next).filter(missing), entries);
+    },
+    rest: (entries) => draw(steps.filter(missing), entries),
   };
 }
 
@@ -787,7 +812,7 @@ export function ActionScope({
       if (run && drawn) drawnOf.set(run.id, drawn);
       const record =
         run && drawn && !fromEngine
-          ? engineRecord(run, inRows, drawn, lastItem.get(run.id) === item.id, tally)
+          ? engineRecord(run, inRows, drawn, lastItem.get(run.id) === item.id, tally, onEngine)
           : null;
       const reply = replies.get(item.id);
       const entries = itemEntries(

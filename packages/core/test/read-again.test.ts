@@ -4,11 +4,8 @@
 
 import { GatewayProtocolRequestError } from "@openclaw/gateway-client/browser";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  type ClawtrateClient,
-  DISCOVERY_NOT_READY,
-  LIVE_UPDATES_NOT_STARTED,
-} from "../src/client.ts";
+import { type ClawtrateClient, DISCOVERY_NOT_READY } from "../src/client.ts";
+import { LIVE_UPDATES_NOT_STARTED } from "../src/failure-words.ts";
 import {
   answerKind,
   askedAgainWhenSuperseded,

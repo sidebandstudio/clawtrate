@@ -3,15 +3,7 @@
 // device holds, rows as last drawn, and each transcript item's rows. long-chat.test.ts draws the
 // real chat. Every name and text is invented.
 
-import {
-  applyAgentEvent,
-  emptyActivity,
-  mapHistory,
-  RawTable,
-  type Task,
-  type TaskActivity,
-  type Transcript,
-} from "@clawtrate/core";
+import { emptyActivity, type Run, type TaskActivity, type Transcript } from "@clawtrate/core";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { createElement, useEffect } from "react";
@@ -20,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import { createSecrets, generationOf } from "../src/host/secrets.ts";
 import { createCurrent, createDrawn, createKept, useCurrent } from "../src/presentation/kept.ts";
 import { chatRows } from "../src/transcript.ts";
+import { run as newRun, said, stepText, task, toolStep } from "./fixtures/run-model.ts";
 
 setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc") as () => void;
@@ -193,39 +186,37 @@ describe("#55: the credentials' generation", () => {
 });
 
 const KEY = "agent:otto:disk-space";
-const TASK: Task = {
-  key: KEY,
-  botId: "otto",
-  sessionId: null,
-  title: "Disk space",
-  preview: null,
-  updatedAt: null,
-  status: "running",
-  unread: false,
-};
+const TASK = task({ key: KEY, botId: "otto", title: "Disk space", status: "running" });
 const LINK = { connected: true, closed: false };
 const RUN = "run-1";
 
 describe("#55: each transcript item's rows, kept while what they're read from is the same", () => {
-  const raw = new RawTable();
-  const frame = (activity: TaskActivity, seq: number, stream: string, data: object) =>
-    applyAgentEvent(
-      activity,
-      { runId: RUN, seq, stream, ts: 1_000 + seq, sessionKey: KEY, data },
-      { sessionKey: KEY, now: 5_000, raw },
-    ).activity;
-  const rows = [
-    { role: "user", content: "How big is the media folder?", __openclaw: { id: "u1", seq: 1 } },
-    {
-      role: "assistant",
-      content: [
-        { type: "text", text: "Checking." },
-        { type: "toolCall", id: "c1", name: "exec", arguments: { command: "du -sh /srv/media" } },
+  /** The task's one run, changed by `change`. */
+  const withRun = (activity: TaskActivity, change: (run: Run) => Partial<Run>): TaskActivity => ({
+    ...activity,
+    runs: activity.runs.map((run) => ({ ...run, ...change(run) })),
+  });
+  const COMMAND = { command: "du -sh /srv/media" };
+  /** Your message and the bot's turn that calls `exec`, each read of them new objects. */
+  const history = () => [
+    said("user", "u1:0", "How big is the media folder?", { messageId: "u1" }),
+    said(
+      "assistant",
+      "a1:1",
+      [
+        { kind: "text", text: "Checking.", messageId: "a1" },
+        {
+          kind: "tool-call",
+          callId: "c1",
+          name: "exec",
+          argumentsText: JSON.stringify(COMMAND, null, 2),
+          result: null,
+        },
       ],
-      __openclaw: { id: "a1", seq: 2, runId: RUN },
-    },
+      { runId: RUN, messageId: "a1" },
+    ),
   ];
-  const items = mapHistory(rows);
+  const items = history();
   // The gateway's map of tool servers, the same while it isn't read again.
   const NO_TOOLS = {};
   const transcriptOf = (activity: TaskActivity, shown = items): Transcript => ({
@@ -241,13 +232,16 @@ describe("#55: each transcript item's rows, kept while what they're read from is
     mcpTools: NO_TOOLS,
     loadedAt: 1,
   });
-  let activity = frame(emptyActivity, 1, "lifecycle", { phase: "start" });
-  activity = frame(activity, 2, "tool", {
-    phase: "start",
-    name: "exec",
-    toolCallId: "c1",
-    args: { command: "du -sh /srv/media" },
+  // The run started, and its call to `exec` runs.
+  const call = toolStep("c1", "exec", {
+    argsText: stepText(JSON.stringify(COMMAND, null, 2)),
+    args: COMMAND,
+    startedAt: 1_002,
   });
+  const activity: TaskActivity = {
+    ...emptyActivity,
+    runs: [newRun(RUN, { startedAt: 5_000, reportedStartAt: 1_001, steps: [call] })],
+  };
 
   it("reads an item again only when it, its call's step or the connection changed", () => {
     const base = transcriptOf(activity);
@@ -257,18 +251,15 @@ describe("#55: each transcript item's rows, kept while what they're read from is
     expect(first.find((row) => row.kind === "action")).toBeDefined();
 
     // The reply streams: the run's text changes, its step doesn't. Every item row is the same.
-    const streamed = frame(activity, 3, "assistant", { text: "It is", delta: "It is" });
+    const streamed = withRun(activity, () => ({ text: "It is", textSource: "agent" }));
     const again = chatRows(TASK, { ...base, ...streamed }, "Otto", 0, LINK);
     for (const row of first.filter((each) => !["running"].includes(each.kind)))
       expect(again.find((each) => each.id === row.id)).toBe(row);
 
     // The call's output streams: its step changes, so its turn is read again; your message isn't.
-    const output = frame(streamed, 4, "tool", {
-      phase: "update",
-      name: "exec",
-      toolCallId: "c1",
-      partialResult: { content: [{ type: "text", text: "12G\t/srv/media/films" }] },
-    });
+    const output = withRun(streamed, (run) => ({
+      steps: run.steps.map((step) => ({ ...step, output: stepText("12G\t/srv/media/films") })),
+    }));
     const updated = chatRows(TASK, { ...base, ...output }, "Otto", 0, LINK);
     expect(byId(updated, "u1")).toBe(byId(first, "u1"));
     const action = updated.find((row) => row.kind === "action")!;
@@ -284,7 +275,7 @@ describe("#55: each transcript item's rows, kept while what they're read from is
     expect(seen.kind === "action" && seen.calls[0]!.lastSeen).toBe(true);
 
     // History read again gives new items: every row is read again, with the same words.
-    const reread = chatRows(TASK, transcriptOf(output, mapHistory(rows)), "Otto", 0, LINK);
+    const reread = chatRows(TASK, transcriptOf(output, history()), "Otto", 0, LINK);
     expect(byId(reread, "u1")).not.toBe(byId(updated, "u1"));
     expect(byId(reread, "u1")).toEqual(byId(updated, "u1"));
   });
@@ -316,14 +307,13 @@ describe("#55: each transcript item's rows, kept while what they're read from is
 
   it("draws the reply's row once its run ends, though the item is the same object", () => {
     const answer = "The library is the largest.";
-    const shown = mapHistory([
-      { role: "user", content: "What is eating the space?", __openclaw: { id: "u9", seq: 1 } },
-      {
-        role: "assistant",
-        content: [{ type: "text", text: answer }],
-        __openclaw: { id: "a9", seq: 2, runId: RUN },
-      },
-    ]);
+    const shown = [
+      said("user", "u9:0", "What is eating the space?", { messageId: "u9" }),
+      said("assistant", "a9:1", [{ kind: "text", text: answer, messageId: "a9" }], {
+        runId: RUN,
+        messageId: "a9",
+      }),
+    ];
     // The run keyed to your message, as this client's own message is once history holds it.
     const keyed = (each: TaskActivity) => ({
       ...each,
@@ -333,15 +323,28 @@ describe("#55: each transcript item's rows, kept while what they're read from is
         anchorKeyed: true as const,
       })),
     });
-    let run = frame(emptyActivity, 1, "lifecycle", { phase: "start" });
-    run = frame(run, 2, "assistant", { text: answer, delta: answer, itemId: "s:0" });
+    // The run has written its whole reply, and not ended.
+    const run: TaskActivity = {
+      ...emptyActivity,
+      runs: [
+        newRun(RUN, {
+          text: answer,
+          textSource: "agent",
+          textItemId: "s:0",
+          textAfter: { call: null },
+          startedAt: 5_000,
+        }),
+      ],
+    };
     const bubbles = (each: TaskActivity) =>
       chatRows(TASK, transcriptOf(keyed(each), shown), "Otto", 0, LINK)
         .filter((row) => row.kind === "bot")
         .map((row) => row.kind === "bot" && [row.id, row.text]);
     // While it runs, the reply is the live row alone; once it ends, history's row is.
     expect(bubbles(run)).toEqual([[`live:${RUN}`, answer]]);
-    const ended = bubbles(frame(run, 3, "lifecycle", { phase: "end" }));
+    const ended = bubbles(
+      withRun(run, () => ({ state: "completed", textComplete: true, endedAt: 1_003 })),
+    );
     expect(ended).toHaveLength(1);
     expect(ended[0]).toEqual([expect.stringMatching(/^a9/), answer]);
   });

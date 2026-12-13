@@ -79,7 +79,6 @@
   - tablist "Work":
     - tab "Details"
     - tab "Files"
-    - tab "Computer"
     - tab "Settings" [selected]
   - tabpanel "Settings":
     - heading "About" [level=3]
@@ -88,16 +87,14 @@
     - definition:
       - 'button "What it''s for: Looks after the home server and tells me when something needs me.. Change"': Looks after the home server and tells me when something needs me.
     - heading "Model" [level=3]
-    - 'button "Account: OpenAI · Work, Locked. Open."': Account OpenAI · Work Locked
-    - 'button "Model: gpt-5.5"': Model gpt-5.5
+    - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
+    - 'button "Model: Codex''s default"': Model Codex's default
     - 'button "Effort: Medium"': Effort Medium
-    - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision.
     - text: "Fast mode Quicker and costs more: it uses your limit faster, or you pay extra."
     - switch "Fast mode" [checked]
+    - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
+    - switch "Ask before changes"
     - button "Memory"
-    - 'button "Usage: 1.64M of 2.5M tokens this week. Open."': Usage 1.64M of 2.5M tokens this week
-    - heading "Runs on" [level=3]
-    - 'button "Where Otto runs: Command setting: media-box. Open."': "Where Otto runs Command setting: media-box"
     - heading "Manage" [level=3]
     - button "Duplicate…"
     - button "Export…"

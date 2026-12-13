@@ -91,7 +91,8 @@ type CardProps = {
   opened: GatewayStamp;
   /** Why a press waits, or null when it goes: the composer's `sendWait`. */
   wait: SendWait | null;
-  /** An own-answer field took the focus (its row), or gave it up (null). */
+  onOwn?: (() => void) | undefined;
+  messageOnly?: boolean;
   onFieldFocus?: ((row: FieldRow | null) => void) | undefined;
 };
 
@@ -173,14 +174,14 @@ export function LateQuestionCard({
   if (settled) {
     const { who, question } = lateQuestionAsked(card, name);
     return (
-      <Frame testID="late-question-folded" folded label={`${who} · ${redact(question)}`}>
+      <RequestFrame testID="late-question-folded" folded label={`${who} · ${redact(question)}`}>
         <Txt numberOfLines={1} size={S["text-md"]} color="text-muted">
           <Txt size={S["text-md"]} weight="medium">
             {who}
           </Txt>
           {` · ${redact(question)}`}
         </Txt>
-      </Frame>
+      </RequestFrame>
     );
   }
 
@@ -222,7 +223,7 @@ export function AskedLine({ row, connection }: { row: AskedRow; connection: Conn
   const question = redact(row.question);
   const writes = canWrite(connection);
   return (
-    <Frame testID="question-asked">
+    <RequestFrame testID="question-asked">
       <View
         testID="question-asked-line"
         accessible
@@ -246,11 +247,11 @@ export function AskedLine({ row, connection }: { row: AskedRow; connection: Conn
         )}
       </View>
       {writes && <Access connection={connection} need="answer" testID="question-access" />}
-    </Frame>
+    </RequestFrame>
   );
 }
 
-function Frame({
+export function RequestFrame({
   testID,
   folded = false,
   children,
@@ -317,7 +318,7 @@ function Folded({
   const { redact } = useRuntime();
   const lines = settledLines(card, run, redact);
   return (
-    <Frame testID="question-folded" folded label={settledSpoken(lines)}>
+    <RequestFrame testID="question-folded" folded label={settledSpoken(lines)}>
       {lines.map((line) => (
         <View key={line.id} style={{ gap: 6 }}>
           <Txt testID="question-folded-title" size={S["text-md"]} color="text-muted">
@@ -350,13 +351,13 @@ function Folded({
           )}
         </View>
       ))}
-    </Frame>
+    </RequestFrame>
   );
 }
 
 function Unanswerable({ card, name }: { card: Question; name: string }) {
   return (
-    <Frame testID="question-unanswerable">
+    <RequestFrame testID="question-unanswerable">
       <Txt accessibilityRole="header" size={S["text-lg"]} weight="strong">
         {unanswerableTitle(name)}
       </Txt>
@@ -376,7 +377,7 @@ function Unanswerable({ card, name }: { card: Question; name: string }) {
       <Txt size={S["text-sm"]} color="text-muted">
         {W.nothingSent}
       </Txt>
-    </Frame>
+    </RequestFrame>
   );
 }
 
@@ -389,6 +390,8 @@ function Pending({
   entryKey: key,
   stamp,
   wait: sends,
+  onOwn,
+  messageOnly = false,
   onFieldFocus,
 }: {
   source:
@@ -402,6 +405,8 @@ function Pending({
   /** The gateway the chat was opened on: a press goes only there. */
   stamp: GatewayStamp;
   wait: SendWait | null;
+  onOwn?: (() => void) | undefined;
+  messageOnly?: boolean;
   onFieldFocus?: ((row: FieldRow | null) => void) | undefined;
 }) {
   const { send, redact, questions } = useRuntime();
@@ -550,11 +555,12 @@ function Pending({
     entry.attempt && !busy && !entry.waiting ? (entry.refused ?? live?.error ?? null) : null;
 
   return (
-    <Frame testID={late ? "late-question-card" : "question-card"}>
+    <RequestFrame testID={late ? "late-question-card" : "question-card"}>
       <View style={{ flexDirection: "row", alignItems: "flex-start", gap: S["space-3"] }}>
         <Txt
           testID="question-title"
           accessibilityRole="header"
+          lineBreakStrategyIOS="push-out"
           size={S["text-lg"]}
           weight="strong"
           style={{ flex: 1 }}
@@ -646,7 +652,16 @@ function Pending({
                 );
               })}
             </View>
-            {item.allowsOther && !readOnly && (
+            {item.allowsOther && !readOnly && onOwn && (
+              <Button
+                testID="question-own"
+                label="Own answer"
+                style={{ minHeight: TOUCH.taskRow }}
+                disabled={busy || messageOnly}
+                onPress={onOwn}
+              />
+            )}
+            {item.allowsOther && !readOnly && !onOwn && (
               <View
                 testID="question-own-row"
                 ref={(row) => {
@@ -794,6 +809,6 @@ function Pending({
           )}
         </View>
       )}
-    </Frame>
+    </RequestFrame>
   );
 }

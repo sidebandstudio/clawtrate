@@ -534,7 +534,7 @@ describe.runIf(isWindows)("where homes are on Windows", () => {
     symlinkSync(join(root, "real"), join(root, "via"), "junction");
     const keepOut = [join(root, "engine")];
     fake.calls.length = 0;
-    expect(chosenHomeKind(join(root, "via", "claw"), keepOut)).toBeUndefined();
+    expect(chosenHomeKind(join(root, "via", "claw"), keepOut)).toBe("link");
     expect(fake.calls).toEqual(prefixes(join(root, "via")).map((path) => ["lstat", path]));
 
     fake.calls.length = 0;

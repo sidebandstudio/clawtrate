@@ -235,6 +235,7 @@ const HIDDEN_KEY = /^agent:[^:]+:subagent:/;
  */
 export function isTaskStart(step: Step, raw: StepRaw | null): boolean {
   if (step.kind !== "tool") return false;
+  if (step.startedTask !== undefined) return true;
   // `sessions_create` makes only tasks the person sees.
   if (step.toolName === CREATE_TASK_TOOL) return true;
   if (step.toolName !== START_TASK_TOOL) return false;
@@ -353,6 +354,41 @@ function reportCandidates(runs: Run[], rawOf: (step: Step) => StepRaw | null): s
   return out;
 }
 
+/**
+ * The card of an engine's `start_task` call (`Step.startedTask`): started, a task of the bot's own.
+ * The engine keeps no status and no input of the call, so the card claims no result status and
+ * shows no brief line; Open and the state come from the task list, as on a gateway.
+ */
+function engineStartedCard(
+  step: Step,
+  run: Run,
+  taskKey: string,
+  input: StartedTaskInput,
+): StartedTaskCard {
+  const task = startedTaskOf(input.tasks, taskKey, input.taskKey);
+  return {
+    id: step.id,
+    stepId: step.id,
+    toolCallId: step.toolCallId,
+    runId: run.id,
+    agentId: null,
+    label: null,
+    brief: null,
+    taskKey,
+    task,
+    title: task ? cleanLine(task.title, MAX_TITLE_CHARS) || null : null,
+    state: task ? FROM_STATUS[task.status] : "started",
+    reason: null,
+    firstRunFailed: false,
+    refusedModel: null,
+    resultStatus: null,
+    reportedBack: null,
+    requestedAt: step.startedAt,
+    endedAt: step.endedAt,
+    correction: step.correction,
+  };
+}
+
 function startedTaskCard(
   step: Step,
   run: Run,
@@ -360,6 +396,7 @@ function startedTaskCard(
   input: StartedTaskInput,
   candidates: readonly string[],
 ): StartedTaskCard {
+  if (step.startedTask !== undefined) return engineStartedCard(step, run, step.startedTask, input);
   const args = argsOf(step, raw);
   const details = resultOf(step, raw);
   const status = str(details?.status);

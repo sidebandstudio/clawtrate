@@ -1,8 +1,8 @@
 // Update OpenClaw from Clawtrate (#565): its own section of Settings › Updates
 // holds the offer and its button, one confirmation before it starts, the
-// gateway's steps as a bar, and how it ended (#590). A bot's Settings tab, the
-// note near the Model menu and Settings › Gateway keep one line, with a link
-// that opens that section. Only the person's press on Update sends anything
+// gateway's steps as a bar, and how it ended (#590). A bot's Settings tab and
+// the note near the Model menu keep one line, with a link that opens that
+// section. Only the person's press on Update sends anything
 // (`startOpenClawUpdate`), stamped with the gateway the confirmation was
 // opened for.
 
@@ -30,7 +30,7 @@ import { useBridge, useClawtrateState, useCommand } from "../bridge.tsx";
 import { gatewayTitle } from "../format.ts";
 import { ArrowUpIcon, ExternalIcon } from "../icons.tsx";
 import { Dialog } from "./Dialog.tsx";
-import { AdminBar, Note } from "./parts.tsx";
+import { Note } from "./parts.tsx";
 import {
   blockedWords,
   gatewayWords,
@@ -293,9 +293,9 @@ function useUpdatePart(
 }
 
 /**
- * The one line a bot's Settings tab, the note near the Model menu and Settings › Gateway keep
- * (`updateLinkLine`), with a link named for where it goes, which opens Settings › Updates at its
- * OpenClaw section. Subscribed to that line alone.
+ * The one line a bot's Settings tab and the note near the Model menu keep (`updateLinkLine`),
+ * with a link named for where it goes, which opens Settings › Updates at its OpenClaw section.
+ * Subscribed to that line alone.
  */
 export function useUpdateLinkLine(): string | null {
   const bridge = useBridge();
@@ -308,10 +308,10 @@ export function useUpdateLinkLine(): string | null {
   );
 }
 
-export function UpdateOpenClawLink({ line, where }: { line: string; where: "notice" | "gateway" }) {
+export function UpdateOpenClawLink({ line }: { line: string }) {
   const open = useContext(OpenOpenClawUpdates);
   return (
-    <p className="b-update-link" data-testid={`update-link-${where}`}>
+    <p className="b-update-link" data-testid="update-link-notice">
       {line}
       {open && (
         <>
@@ -330,15 +330,15 @@ export function UpdateOpenClawNote() {
   const line = useUpdateLinkLine();
   return line === null ? null : (
     <Note icon={<ArrowUpIcon />} testId="openclaw-update">
-      <UpdateOpenClawLink line={line} where="notice" />
+      <UpdateOpenClawLink line={line} />
     </Note>
   );
 }
 
 /**
  * The one confirmation: the version it runs and the one it goes to, the restart, what happens
- * to running work with how many tasks are working, and the reconnect. Without admin it asks
- * for it the way the other admin steps do, and Update waits for the grant.
+ * to running work with how many tasks are working, and the reconnect. Without admin, Update
+ * stays disabled and nothing is sent.
  */
 export function UpdateConfirm({
   stamp,
@@ -359,7 +359,6 @@ export function UpdateConfirm({
   useEffect(() => {
     void send({ type: "checkOpenClawUpdate" }).catch(() => {});
   }, [send]);
-  const { info } = useBridge();
   const id = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -396,13 +395,6 @@ export function UpdateConfirm({
           <p>{UPDATE_TIME_WORDS}</p>
           <p data-testid="update-work">{workWords(working)}</p>
         </div>
-        {!admin && (
-          <AdminBar
-            connection={connection}
-            info={info}
-            need="Updating OpenClaw needs admin access."
-          />
-        )}
         {error && (
           <p className="form-error" role="alert" data-testid="update-confirm-error">
             {error}

@@ -60,7 +60,7 @@
       - text: Worked for 9s 1 action
       - group: Ran a command Call made
       - paragraph:
-        - text: model not reported · effort not reported turn-1
+        - text: turn-1
         - button "Copy run id"
     - status
   - button "Attach files"

@@ -36,7 +36,10 @@ export type LeftReason =
   | "messagesNotReadYet"
   /** Over the budget: a chat's oldest events past `MAX_CHAT_EVENTS`; the newest are kept. */
   | "eventsOverLimit"
-  /** Files not found: a bot's workspace that is missing or can't be read; the bot and its chats still come. */
+  /**
+   * Files not found: a bot's workspace that is missing or can't be read. Counted for every bot read,
+   * one that doesn't come over included.
+   */
   | "workspacesNotFound";
 
 export type OpenClawBotSummary = {

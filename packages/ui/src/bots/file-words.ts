@@ -87,9 +87,11 @@ export const INSTRUCTION_NAMES = {
   "SOUL.md": "Personality",
 } as const satisfies Record<InstructionName, string>;
 export type InstructionName = "AGENTS.md" | "SOUL.md";
-/** Behind the "i": the file that holds it, by its name, on purpose. */
-export const instructionFileLine = (name: InstructionName) =>
-  `Kept in the bot's workspace as ${name}.`;
+/** What a person calls each of a bot's two memory files, as its Memory page does. */
+export const knowsHeading = (name: string) => `What ${name} knows about you`;
+export const remembersHeading = (name: string) => `What ${name} remembers`;
+/** Behind the "i", or one level down: the file that holds it, by its name, on purpose. */
+export const instructionFileLine = (name: string) => `Kept in the bot's workspace as ${name}.`;
 export const SHOW = "Show";
 export const HIDE = "Hide";
 
@@ -294,7 +296,6 @@ export const NO_ACCOUNT_LINE =
   "Nor any account binding or sign-in store: the gateway chooses one of the provider's accounts for each run.";
 export const engineNoAccountLine = (name: string) =>
   `Nor any sign-in: ${name} runs on the subscription new bots start on.`;
-export const ADD_NEEDS_ADMIN = "Adding a bot needs admin access.";
 
 /**
  * Why Import a bot… isn't offered, in the menu's note: it adds a bot, so it needs admin. On the

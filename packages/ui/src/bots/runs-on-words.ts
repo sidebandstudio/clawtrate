@@ -17,13 +17,39 @@ export const RUNS_ON_WORDS = {
   remove: "Remove",
   removeAsk: "Remove…",
   removeTitle: (name: string) => `Remove ${name}?`,
-  signInAgain: "Adding it back means signing in again.",
+  /** Asked before a subscription is removed: what it leaves on the computer. */
+  keepsFolders:
+    "Clawtrate keeps folders that may contain your files. Sign-in data may stay on this machine.",
+  /**
+   * Once a subscription's removal is confirmed, what became of its folder on the machine it was
+   * removed from, one line an outcome; none says the person is signed out.
+   */
+  folderAfter: {
+    deleted: (machine: string) =>
+      `Subscription removed. Clawtrate deleted the empty folder on ${machine}. You may still be signed in.`,
+    gone: (machine: string) =>
+      `Subscription removed. Its folder on ${machine} was already gone. You may still be signed in.`,
+    kept: (machine: string) =>
+      `Subscription removed. Clawtrate kept the folder on ${machine} because it may contain your files. Sign-in data may still be there.`,
+    given: (machine: string) =>
+      `Subscription removed. Clawtrate left the folder you chose on ${machine} untouched. Sign-in data may still be there.`,
+    unchecked: (machine: string) =>
+      `Subscription removed. Clawtrate couldn't check the folder on ${machine}. You may still be signed in.`,
+    unknown: (machine: string) =>
+      `Subscription removed. Clawtrate couldn't confirm whether the folder on ${machine} was removed. You may still be signed in.`,
+  },
   startsHere: "New bots start here",
   homeChanged: "Its folder has moved or changed.",
   /** "Claude Code · Personal is used up until 4:20 PM." */
   usedUp: (subscription: string, until: string) => `${subscription} is used up until ${until}.`,
   /** "Claude Code · Max is used up for now.": the agent gave no time it resets. */
   usedUpForNow: (subscription: string) => `${subscription} is used up for now.`,
+  /** On the used-up card: that subscription's own page under Providers. */
+  viewInProviders: "View in Providers",
+  /** A usage-limited turn the used-up card doesn't take: the reason, which no account is named by. */
+  turnUsageLimit: "This turn hit a usage limit.",
+  /** "The reported reset time is 4:20 PM.": the time that turn reported, while still ahead. */
+  reportedReset: (time: string) => `The reported reset time is ${time}.`,
   /** "Move to Codex · Plus" */
   moveTo: (subscription: string) => `Move to ${subscription}`,
   /** "Otto now runs on Codex · Plus." */
@@ -88,16 +114,43 @@ export const planWord = (account: GatewayAccount): string | null =>
 export const ownName = (account: GatewayAccount): string | null =>
   isAgentsOwn(account) ? planWord(account) : account.label;
 
+/** What the agent's own is called when it reported no plan, or its plan's name is another's. */
+export const DEFAULT_NAME = "Default";
+
 export const agentName = (account: GatewayAccount): string =>
   ENGINE_AGENT_NAMES[account.provider] ?? account.provider;
 
 /**
- * "Claude Code · Work"; the agent alone when it has no name of its own. No-break spaces around the
- * "·", so a sentence never breaks a name there.
+ * "Claude Code · Work". The agent's own is named by its reported plan ("Codex · Plus"), or
+ * "Codex · Default" when it reported none, or when a named one of the same agent among `accounts`
+ * has its plan's name: never a guessed plan, and never two alike. No-break spaces around the "·",
+ * so a sentence never breaks a name there.
  */
-export function subscriptionName(account: GatewayAccount): string {
+export function subscriptionName(
+  account: GatewayAccount,
+  accounts: readonly GatewayAccount[],
+): string {
+  const name = shortName(account, accounts);
+  return name === null ? agentName(account) : `${agentName(account)}\u00a0·\u00a0${name}`;
+}
+
+/** The part of its name after its agent's ("Work", "Plus", "Default"); null when it has none. */
+export function shortName(
+  account: GatewayAccount,
+  accounts: readonly GatewayAccount[],
+): string | null {
   const own = ownName(account);
-  return own === null ? agentName(account) : `${agentName(account)}\u00a0·\u00a0${own}`;
+  if (!isAgentsOwn(account)) return own;
+  const taken =
+    own !== null &&
+    accounts.some(
+      // As the engine tells names apart: trimmed, whatever their case.
+      (each) =>
+        each.provider === account.provider &&
+        !isAgentsOwn(each) &&
+        each.label?.trim().toLowerCase() === own.toLowerCase(),
+    );
+  return own === null || taken ? DEFAULT_NAME : own;
 }
 
 /** The agent's own signed out: its bots wait. Only the agent's own is looked at by itself. */
@@ -134,26 +187,36 @@ export function movesTo(
 }
 
 /**
- * A run its subscription's usage limit stopped, as the record says: the one subscription of the
- * bot's agent that is out until the very time the run's failure gives (none given, both none),
- * which the engine sets in the same commit; still found after the bot moves off it. Null for any
- * other run, when not exactly one matches, or once that reset is at or before `now`.
+ * The subscription a run ran on, as the record kept it when the run began: never the bot's
+ * current one. Undefined when the run doesn't name one, or that one is gone.
+ */
+export const ranOn = (
+  run: { error: { subscription?: string } | null },
+  accounts: readonly GatewayAccount[],
+): GatewayAccount | undefined => {
+  const named = run.error?.subscription;
+  return named === undefined ? undefined : accounts.find((each) => each.subscription === named);
+};
+
+/**
+ * A run its subscription's usage limit stopped, as the record says: the subscription the run ran
+ * on, while it is still used up, until the time the run's failure gives (none given, for now);
+ * still found after the bot moves off it. Null for any other run, one that names no subscription,
+ * or once that reset, or the subscription's own mark's, is at or before `now`.
  */
 export function usedUpOf(
-  run: { error: { kind: string | null; resetsAt?: number } | null },
-  binding: Pick<BotBinding, "provider"> | undefined,
+  run: { error: { kind: string | null; resetsAt?: number; subscription?: string } | null },
   accounts: readonly GatewayAccount[],
   now: number,
 ): { account: GatewayAccount; until: number | null } | null {
-  if (run.error?.kind !== "usage-limit" || binding === undefined) return null;
+  if (run.error?.kind !== "usage-limit") return null;
+  const account = ranOn(run, accounts);
+  if (account?.out === undefined) return null;
+  // Its mark's own reset passed, though the record held here hasn't been read since: not used up.
+  if (account.out.until !== null && account.out.until <= now) return null;
   const until = run.error.resetsAt ?? null;
   if (until !== null && until <= now) return null;
-  // The turn doesn't name its subscription yet: the agent's one out until the turn's own reset.
-  const out = accounts.filter(
-    (each) =>
-      each.provider === binding.provider && each.out !== undefined && each.out.until === until,
-  );
-  return out.length === 1 ? { account: out[0]!, until } : null;
+  return { account, until };
 }
 
 /**

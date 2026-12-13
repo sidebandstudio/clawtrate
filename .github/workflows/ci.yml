@@ -48,7 +48,6 @@ jobs:
       e2e-engine: ${{ steps.plan.outputs.e2e-engine }}
       macos: ${{ steps.plan.outputs.macos }}
       visual: ${{ steps.plan.outputs.visual }}
-      scenarios: ${{ steps.plan.outputs.scenarios }}
       engine: ${{ steps.plan.outputs.engine }}
       windows: ${{ steps.plan.outputs.windows }}
       keychain: ${{ steps.plan.outputs.keychain }}
@@ -137,6 +136,21 @@ jobs:
       # The development gateway's browser tests start the Chromium that Playwright installs.
       - run: bash .github/scripts/install-browser.sh
       - run: pnpm test --shard=${{ matrix.shard }}/8
+      # Released apps' own engine clients against this engine (older-clients.connected.ts), once,
+      # here alone: each pinned commit's four packages read on their own (older-releases.json),
+      # then every connected case must run and pass. A pin missing or of another commit fails.
+      - if: matrix.shard == 1
+        run: |
+          bash packages/engine/test/older-clients-prepare.sh "$RUNNER_TEMP/older-clients"
+          CLAWTRATE_OLDER_CLIENTS="$RUNNER_TEMP/older-clients" pnpm test:older-clients \
+            --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/older-clients.json"
+          node -e '
+            const ran = require(process.argv[1]);
+            if (ran.numTotalTests !== 4 || ran.numPassedTests !== 4) {
+              console.error(`Expected 4 connected cases to pass; ${ran.numPassedTests} of ${ran.numTotalTests} did.`);
+              process.exit(1);
+            }
+          ' "$RUNNER_TEMP/older-clients.json"
 
   # The specs on the engine, which the web host runs itself: no gateway. The gateway's own suite
   # is e2e-gateway.yml.
@@ -306,31 +320,6 @@ jobs:
           name: visual-linux-results-${{ matrix.shard }}
           path: test-results/
           retention-days: 3
-
-  # `pnpm scenarios` on the development gateway's own pinned OpenClaw, the version
-  # docs/decisions.md names (#693). On a pull request it runs only when the changes job says the
-  # check's files changed; every push runs it. openclaw-latest.yml runs the same check
-  # against npm's newest OpenClaw.
-  scenario-check:
-    needs: changes
-    if: needs.changes.outputs.scenarios == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      # The pinned OpenClaw, and a Node it supports, into the tool's own folder.
-      - run: pnpm dev-gateway setup
-      # The computer checks start the Chromium that Playwright installs.
-      - run: bash .github/scripts/install-browser.sh
-      - run: pnpm scenarios
 
   # `pnpm engine:package` for each Linux target on its own architecture, unsigned, then the
   # packaged engine run through a link to its launcher, as an install lays it out: here, then in a
@@ -621,7 +610,6 @@ jobs:
         e2e-engine,
         macos,
         visual-linux,
-        scenario-check,
         engine-package,
         windows,
         keychain,

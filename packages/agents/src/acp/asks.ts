@@ -1,0 +1,203 @@
+// What the agent asks the person: a permission for a tool call, or a form of questions. Each is
+// shown as request events, one a part, and replied to once every part has its answer. A request
+// the adapter cannot read is still shown, with one way out, Decline; nothing is answered for the
+// person and nothing is dropped.
+
+import type { RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
+import { cleanText } from "../text.ts";
+import { isRecord, text, type PermissionOption } from "./protocol.ts";
+import type { RpcId } from "./rpc.ts";
+
+/** The longest prompt a card shows. */
+export const ASK_PROMPT_MAX_CHARS = 400;
+/** The longest label an option shows. */
+export const ASK_LABEL_MAX_CHARS = 80;
+/** The option every request the adapter cannot read offers. */
+export const DECLINE: RequestOption = { id: "decline", label: "Decline" };
+
+export interface AskPart {
+  readonly kind: "question" | "approval";
+  readonly prompt: string;
+  readonly options: readonly RequestOption[];
+  /** It takes words of the person's own. */
+  readonly freeText: boolean;
+}
+
+export interface AcpAsk {
+  readonly parts: readonly AskPart[];
+  /** The agent's reply once every part is answered, in the parts' order. */
+  reply(answers: readonly RequestAnswer[]): unknown;
+  /** The agent's reply when the turn stops or ends before the person answered. */
+  readonly cancelled: unknown;
+}
+
+/** One question of an agent's own form, with the value each option sends. */
+export interface FormQuestion {
+  readonly id: string;
+  readonly prompt: string;
+  readonly options: readonly RequestOption[];
+  readonly freeText: boolean;
+}
+
+/** An agent's form, read: its questions, and the content an accepted form sends. */
+export interface QuestionForm {
+  readonly questions: readonly FormQuestion[];
+  /** The content from each question's answer, in the questions' order. */
+  content(answers: readonly RequestAnswer[]): Record<string, string>;
+}
+
+const shown = (value: unknown, max: number, fallback: string): string => {
+  const cleaned = typeof value === "string" ? cleanText(value, max) : "";
+  return cleaned === "" ? fallback : cleaned;
+};
+
+/**
+ * A request the adapter cannot read: it says what the agent said, and offers Decline, which sends
+ * `declined`; a turn that ends first sends `cancelled`.
+ */
+function unreadable(
+  prompt: unknown,
+  fallback: string,
+  declined: unknown,
+  cancelled: unknown,
+): AcpAsk {
+  return {
+    parts: [
+      {
+        kind: "question",
+        prompt: shown(prompt, ASK_PROMPT_MAX_CHARS, fallback),
+        options: [DECLINE],
+        freeText: false,
+      },
+    ],
+    reply: () => declined,
+    cancelled,
+  };
+}
+
+const PERMISSION_CANCELLED = { outcome: { outcome: "cancelled" } };
+
+/** `session/request_permission`: the tool call's title, and the agent's own options. */
+export function permissionAsk(params: unknown, agentName: string): AcpAsk {
+  const fallback = `${agentName} asks to use a tool`;
+  const call = isRecord(params) && isRecord(params.toolCall) ? params.toolCall : {};
+  const given = isRecord(params) && Array.isArray(params.options) ? params.options : [];
+  const options = given.flatMap((option): PermissionOption[] => {
+    if (!isRecord(option)) return [];
+    const optionId = text(option.optionId);
+    if (optionId === undefined || optionId === "") return [];
+    return [{ optionId, name: shown(option.name, ASK_LABEL_MAX_CHARS, optionId) }];
+  });
+  if (options.length === 0)
+    return unreadable(call.title, fallback, PERMISSION_CANCELLED, PERMISSION_CANCELLED);
+  return {
+    parts: [
+      {
+        kind: "approval",
+        prompt: shown(call.title, ASK_PROMPT_MAX_CHARS, fallback),
+        options: options.map((option) => ({ id: option.optionId, label: option.name })),
+        freeText: false,
+      },
+    ],
+    reply: ([answer]) =>
+      answer !== undefined && "optionId" in answer
+        ? { outcome: { outcome: "selected", optionId: answer.optionId } }
+        : PERMISSION_CANCELLED,
+    cancelled: PERMISSION_CANCELLED,
+  };
+}
+
+const ELICITATION_CANCELLED = { action: "cancel" };
+
+/** `elicitation/create`: a form the agent's own reading knows, else one card with Decline. */
+export function elicitationAsk(
+  params: unknown,
+  agentName: string,
+  read: ((request: unknown) => QuestionForm | undefined) | undefined,
+): AcpAsk {
+  const message = isRecord(params) ? params.message : undefined;
+  const form = isRecord(params) && params.mode === "form" ? read?.(params) : undefined;
+  if (form === undefined || form.questions.length === 0)
+    return unreadable(
+      message,
+      `${agentName} asks a question`,
+      { action: "decline" },
+      ELICITATION_CANCELLED,
+    );
+  return {
+    parts: form.questions.map((question) => ({
+      kind: "question",
+      prompt: shown(question.prompt, ASK_PROMPT_MAX_CHARS, `${agentName} asks a question`),
+      options: question.options,
+      freeText: question.freeText,
+    })),
+    reply: (answers) => ({ action: "accept", content: form.content(answers) }),
+    cancelled: ELICITATION_CANCELLED,
+  };
+}
+
+interface Asked {
+  readonly rpcId: RpcId;
+  readonly ask: AcpAsk;
+  readonly turnId: string;
+  readonly answers: (RequestAnswer | undefined)[];
+  readonly events: readonly RequestEvent[];
+}
+
+/** The agent's requests waiting for the person. */
+export class OpenAsks {
+  readonly #byEvent = new Map<string, Asked>();
+
+  /** The events that show the request, one a part. */
+  add(rpcId: RpcId, ask: AcpAsk, turnId: string): readonly RequestEvent[] {
+    const single = ask.parts.length === 1;
+    const events = ask.parts.map((part, index): RequestEvent => ({
+      type: "request",
+      turnId,
+      id: single ? `acp:${rpcId}` : `acp:${rpcId}/${index + 1}`,
+      kind: part.kind,
+      prompt: part.prompt,
+      options: part.options,
+      status: "open",
+    }));
+    const asked: Asked = { rpcId, ask, turnId, answers: events.map(() => undefined), events };
+    for (const event of events) this.#byEvent.set(event.id, asked);
+    return events;
+  }
+
+  /** The answered event, and the agent's reply once the last part is answered. */
+  answer(
+    requestId: string,
+    answer: RequestAnswer,
+  ): { readonly event: RequestEvent; readonly reply?: { id: RpcId; result: unknown } } {
+    const asked = this.#byEvent.get(requestId);
+    if (!asked) throw new Error(`no open request ${requestId}`);
+    const index = asked.events.findIndex((event) => event.id === requestId);
+    const part = asked.ask.parts[index]!;
+    const fits =
+      "optionId" in answer
+        ? part.options.some((option) => option.id === answer.optionId)
+        : part.freeText && answer.text.trim() !== "";
+    if (!fits) throw new Error(`request ${requestId} does not take that answer`);
+    this.#byEvent.delete(requestId);
+    asked.answers[index] = answer;
+    const event: RequestEvent = { ...asked.events[index]!, status: "answered" };
+    if (asked.answers.some((given) => given === undefined)) return { event };
+    const result = asked.ask.reply(asked.answers as RequestAnswer[]);
+    return { event, reply: { id: asked.rpcId, result } };
+  }
+
+  /**
+   * The replies that tell the agent a turn's requests went unanswered; their events are settled
+   * with the turn's other open work.
+   */
+  cancel(turnId: string): { id: RpcId; result: unknown }[] {
+    const replies = new Map<RpcId, unknown>();
+    for (const [id, asked] of this.#byEvent) {
+      if (asked.turnId !== turnId) continue;
+      this.#byEvent.delete(id);
+      replies.set(asked.rpcId, asked.ask.cancelled);
+    }
+    return [...replies].map(([id, result]) => ({ id, result }));
+  }
+}

@@ -1,7 +1,7 @@
 import { graphemes } from "@clawtrate/agents";
 import { BotError } from "../bots/files.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
-import { stopTurn } from "../turns/commands.ts";
+import { goneHandoffs, stopTurn } from "../turns/commands.ts";
 import { MAIN_TASK_STAYS } from "./main.ts";
 import type { Command, Decider, Decision, NewEffect, NewEvent, StateView, Task } from "../types.ts";
 
@@ -177,6 +177,7 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     if (task.isMain) return { refused: MAIN_TASK_STAYS };
     const { events, effects } = stopTurns(state, task.id);
     const deleted: NewEvent = { kind: "task.deleted", taskId: task.id, payload: {} };
-    return { events: [...events, deleted], effects };
+    const gone = goneHandoffs(state, [state.handoffOf(task.id)]);
+    return { events: [...events, ...gone, deleted], effects };
   },
 };

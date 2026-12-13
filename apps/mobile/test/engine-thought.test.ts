@@ -44,6 +44,6 @@ it("F-423: a run that only thought opens its thought above its reply", async () 
       () => open,
     ).map((row) => row.kind);
 
-  expect(rows(false)).toEqual(["stamp", "user", "activity", "bot"]);
-  expect(rows(true)).toEqual(["stamp", "user", "activity", "thought", "bot"]);
+  // The run's only line is its thought's own.
+  expect(rows(false)).toEqual(["stamp", "user", "thought", "bot"]);
 });

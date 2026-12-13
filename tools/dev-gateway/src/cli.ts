@@ -110,14 +110,6 @@ import {
   profileArgs,
   selectInstance,
 } from "./instance.ts";
-import {
-  describeOutcome,
-  INSTALLABLE,
-  INSTALLED_GRANTS,
-  installPlugin,
-  packCarried,
-  recordFile,
-} from "./install-plugin.ts";
 import { instanceLockPath, portLockPath, withLock } from "./lock.ts";
 import {
   OPENCLAW_VERSION,
@@ -193,7 +185,6 @@ import {
   type Approval,
   type Clock,
 } from "./operator.ts";
-import type { PluginOutcome } from "../../../packages/core/src/plugin-install.ts";
 import {
   MESSAGING_PAIR,
   messagingPartner,
@@ -319,8 +310,6 @@ async function waitFor(label: string, check: () => Promise<boolean>, timeoutMs: 
 
 /** The stand-in coding agent, run by the gateway as a stdio MCP server. */
 export const CODING_AGENT_SCRIPT = fileURLToPath(new URL("./coding-agent-mcp.ts", import.meta.url));
-/** The stand-in for T3 Code's tool server (`--with-t3-code`), run the same way. */
-export const T3_CODE_SCRIPT = fileURLToPath(new URL("./t3-code-mcp.ts", import.meta.url));
 
 /**
  * Each bot's tool policy. Exec stays denied for every bot but the shell bot,
@@ -525,15 +514,10 @@ export type StartOptions = {
    */
   noCodingAgent?: boolean;
   /**
-   * The stand-in for T3 Code's tool server (t3-code-mcp.ts) as `mcp.servers.t3code`, its tools
-   * offered to every bot; named instances only. The coding agent stays as it is beside it.
-   */
-  t3Code?: boolean;
-  /**
    * T3 Code's HTTP stand-in (t3-code-http.ts) on a port of the instance's own block, and its tools
    * offered to every bot (`t3code__*` on the allowlist) with no server written: the app writes
    * `mcp.servers.t3code` at the stand-in's address, and the gateway signs in to it; named
-   * instances only. Not with `t3Code`.
+   * instances only.
    */
   t3CodeSignIn?: boolean;
   /**
@@ -543,16 +527,9 @@ export type StartOptions = {
    */
   desktop?: "account" | "password" | "none";
   /**
-   * The plugins the desktop app carries that the start installed through its install engine
-   * (`--install-plugin`, install-plugin.ts). The config doesn't name them when it is written; the
-   * contract then accepts each one's entry as the engine leaves it: off or on, with its grants or
-   * without, and nothing else.
-   */
-  installPlugins?: (typeof INSTALLABLE)[number][];
-  /**
    * The npm beside the gateway's Node on its `PATH`, which `plugins.install` runs by name
-   * (`--with-npm`, implied by `--install-plugin`): a folder in the instance's state with that one
-   * link (env.ts, `giveNpm`), after the stand-ins. Absent, the gateway's `PATH` has no npm.
+   * (`--with-npm`): a folder in the instance's state with that one link (env.ts, `giveNpm`),
+   * after the stand-ins. Absent, the gateway's `PATH` has no npm.
    */
   withNpm?: boolean;
   /**
@@ -710,7 +687,7 @@ export function devConfig(
         ...form.extraAllowedTools,
         // 2026.11.10 adds skill_library beside skill_workshop itself (skillLibraryToolSplit).
         ...(options.skillReview ? form.skillReviewTools : []),
-        ...(options.t3Code || options.t3CodeSignIn ? [`${T3_CODE_SERVER}__*`] : []),
+        ...(options.t3CodeSignIn ? [`${T3_CODE_SERVER}__*`] : []),
       ],
       // Denied as well, so a change to the allowlist cannot bring them back:
       // tools that reach the network, manage the gateway or its installation,
@@ -749,16 +726,6 @@ export function devConfig(
                 cwd: stateDir,
               },
             }),
-        ...(options.t3Code
-          ? {
-              [T3_CODE_SERVER]: {
-                transport: "stdio",
-                command: process.execPath,
-                args: [T3_CODE_SCRIPT],
-                cwd: stateDir,
-              },
-            }
-          : {}),
       },
     },
     // No "Recent session creations" notice queued in a bot's main task for
@@ -961,16 +928,6 @@ export function devConfigContract(
       toolFilter: { include: ["t3_thread_send"] },
     });
   }
-  // A plugin the start installed through the app's engine: its entry as the engine writes it
-  // (packages/core/src/plugin-install.ts, `entryShape`), off or on, with its grants or without.
-  const pluginEntries = contract.plugins!.entries as Record<string, Contract>;
-  for (const name of options.installPlugins ?? []) {
-    pluginEntries[name] = optional({
-      enabled: matching("true or false", (value) => typeof value === "boolean"),
-      hooks: optional(INSTALLED_GRANTS[name].hooks),
-      config: optional({}),
-    });
-  }
   // The app switches Host Desktop on (`desktop.host.enabled` alone); its port stays this
   // instance's scripted desktop, never this computer's own screen sharing.
   (contract.desktop!.host as Record<string, unknown>).enabled = matching(
@@ -1031,14 +988,6 @@ function recordedPlugins(inst: DevInstance): DevPlugin[] {
 const renewChoice = (value: unknown) =>
   value === undefined || (BOT_BROWSER_CHOICES.renewTimeoutMs as readonly unknown[]).includes(value);
 
-/** Absent, or a list of plugins `--install-plugin` takes, each once. */
-const installChoice = (value: unknown) =>
-  value === undefined ||
-  (Array.isArray(value) &&
-    value.length > 0 &&
-    new Set(value).size === value.length &&
-    value.every((name) => (INSTALLABLE as readonly unknown[]).includes(name)));
-
 /** The form of the OpenClaw version an instance's gateway runs, as its start recorded it. */
 export function instanceForm(inst: { runDir: string }): Shape {
   return shapeOf(recordedStartOptions(inst).openclaw ?? OPENCLAW_VERSION);
@@ -1071,10 +1020,8 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
         key !== "httpApi" &&
         key !== "skillReview" &&
         key !== "noCodingAgent" &&
-        key !== "t3Code" &&
         key !== "t3CodeSignIn" &&
         key !== "browser" &&
-        key !== "installPlugins" &&
         key !== "withNpm" &&
         key !== "desktop" &&
         key !== "openclaw" &&
@@ -1089,11 +1036,9 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).httpApi) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).skillReview) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).noCodingAgent) ||
-    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).t3Code) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).t3CodeSignIn) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).browser) ||
     !renewChoice((recorded as StartOptions).renewTimeoutMs) ||
-    !installChoice((recorded as StartOptions).installPlugins) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).withNpm) ||
     ![undefined, "password", "none"].includes((recorded as StartOptions).desktop) ||
     ((recorded as StartOptions).openclaw !== undefined &&
@@ -1634,16 +1579,12 @@ export async function start(
     skillReview?: boolean;
     /** No stand-in coding agent (`StartOptions.noCodingAgent`). */
     noCodingAgent?: boolean;
-    /** The stand-in for T3 Code's tool server (`StartOptions.t3Code`). */
-    t3Code?: boolean;
     /** T3 Code's tools with the app's own entry (`StartOptions.t3CodeSignIn`). */
     t3CodeSignIn?: boolean;
     iosT3ProofCa?: string;
     iosT3ProofOrigin?: string;
     /** The gateway's own browser without a plugin (`StartOptions.browser`). */
     browser?: boolean;
-    /** Plugins the desktop app carries, installed through its install engine (install-plugin.ts). */
-    installPlugins?: string[];
     /** The npm beside the gateway's Node on its `PATH` (`StartOptions.withNpm`). */
     withNpm?: boolean;
     /** What listens on the instance's desktop port (`StartOptions.desktop`). */
@@ -1675,9 +1616,6 @@ export async function start(
   if (options.skillReview && inst.name === null) {
     throw new Error("the default instance never reviews tasks for skills; use --instance <name>");
   }
-  if (options.t3Code && inst.name === null) {
-    throw new Error("the default instance never has the T3 Code stand-in; use --instance <name>");
-  }
   let iosT3ProofAuthority: string | undefined;
   if (options.iosT3ProofCa || options.iosT3ProofOrigin) {
     const origin = URL.parse(options.iosT3ProofOrigin ?? "");
@@ -1687,7 +1625,7 @@ export async function start(
           !address.internal && address.family === "IPv4" && address.address === origin?.hostname,
       ),
     );
-    // The iPhone check proves its stand-in this way; the hosted T3 Code check, the real one.
+    // The iPhone check proves its stand-in this way.
     if (
       !mayTrustCheckName(inst.name) ||
       (inst.name?.startsWith("ios-") && !options.t3CodeSignIn) ||
@@ -1706,12 +1644,6 @@ export async function start(
   }
   if (options.t3CodeSignIn && inst.name === null)
     throw new Error("the default instance never offers T3 Code's tools; use --instance <name>");
-  if (options.t3CodeSignIn && options.t3Code)
-    throw new Error(
-      "--with-t3-code-sign-in leaves the t3code entry to the app; not with --with-t3-code",
-    );
-  if (options.installPlugins?.length && inst.name === null)
-    throw new Error("the default instance loads no plugins; use --instance <name>");
   if (options.browser && inst.name === null)
     throw new Error("the default instance has no browser; use --instance <name>");
   if (!renewChoice(options.renewTimeoutMs)) {
@@ -1719,11 +1651,6 @@ export async function start(
       `--renew-timeout-ms must be one of ${BOT_BROWSER_CHOICES.renewTimeoutMs.join(", ")}`,
     );
   }
-  for (const name of options.installPlugins ?? [])
-    if (!(INSTALLABLE as readonly string[]).includes(name))
-      throw new Error(
-        `--install-plugin takes ${INSTALLABLE.join(", ")}, not ${JSON.stringify(name)}`,
-      );
   const startOptions: StartOptions = {
     ...(options.accounts || options.firstBot ? { accounts: true } : {}),
     ...(options.firstBot ? { firstBot: true } : {}),
@@ -1735,13 +1662,9 @@ export async function start(
     ...(options.httpApi ? { httpApi: true } : {}),
     ...(options.skillReview ? { skillReview: true } : {}),
     ...(options.noCodingAgent ? { noCodingAgent: true } : {}),
-    ...(options.t3Code ? { t3Code: true } : {}),
     ...(options.t3CodeSignIn ? { t3CodeSignIn: true } : {}),
     ...(options.browser ? { browser: true } : {}),
-    ...(options.installPlugins?.length
-      ? { installPlugins: [...new Set(options.installPlugins)] as (typeof INSTALLABLE)[number][] }
-      : {}),
-    ...(npmWanted(options) ? { withNpm: true } : {}),
+    ...(options.withNpm ? { withNpm: true } : {}),
     ...(options.desktop && options.desktop !== "account" ? { desktop: options.desktop } : {}),
   };
   // A test's stand-ins, refused here if they name a folder outside the temporary folder.
@@ -1750,14 +1673,6 @@ export async function start(
   // Refused before anything changes: a name that is not this checkout's own
   // plugin, or whose addition breaks the rule for plugins.
   const plugins = loadPlugins(inst, options.plugins ?? []);
-  const both = plugins.find((plugin) =>
-    (startOptions.installPlugins as string[] | undefined)?.includes(plugin.id),
-  );
-  if (both) {
-    throw new Error(
-      `${both.id} is loaded with --with-plugin and installed with --install-plugin; start with one of them`,
-    );
-  }
   const signIns = plugins.filter((plugin) => plugin.providers.length > 0);
   if (signIns.length > 0 && !startOptions.accounts) {
     throw new Error(
@@ -1951,7 +1866,7 @@ export async function start(
       );
     }
     // Pip's workspace holds a picture and a git checkout for the Work pane's Files tab,
-    // seeded or not: the scenario check reads the picture on an unseeded instance.
+    // seeded or not.
     if (!options.firstBot) {
       const filesWorkspace = join(inst.stateDir, "workspaces", FILES_BOT);
       assertInside(filesWorkspace, inst.stateDir);
@@ -1959,103 +1874,7 @@ export async function start(
       // Unseeded starts are for checks that need a running gateway, not its data.
       if (options.seed !== false) await seed(inst);
     }
-    for (const plugin of options.installPlugins ?? []) await installCarried(inst, plugin);
   });
-}
-
-/** Whether a start gives its gateway npm: asked for, or implied by an install. */
-export const npmWanted = (options: { withNpm?: boolean; installPlugins?: string[] }) =>
-  Boolean(options.withNpm || options.installPlugins?.length);
-
-/** The scopes the install engine writes with: full control, as the app asks for at pairing. */
-const INSTALL_SCOPES = ["operator.admin", "operator.read", "operator.write"];
-/**
- * The install client's connect, its approval by the gateway's own command line included, as
- * e2e/plugin-install.spec.ts's: on a loaded machine that takes minutes, not 60 s.
- */
-const INSTALL_CONNECT_MS = 240_000;
-
-/** The install engine's records on an instance: in its own state folder, gone with it at a reset. */
-export const installRecordsFile = (inst: { stateDir: string }) =>
-  join(inst.stateDir, "clawtrate-plugin-installs.json");
-
-/** How `installCarried` reaches the gateway: a paired client of its own, unpaired afterwards. */
-export type InstallIo = {
-  open(inst: DevInstance): Promise<OperatorSession>;
-  unpair(inst: DevInstance, deviceId: string): Promise<unknown>;
-};
-const INSTALL_IO: InstallIo = {
-  open: (inst) =>
-    openOperator(inst, "Clawtrate plugin install", INSTALL_SCOPES, [], INSTALL_CONNECT_MS),
-  unpair: (inst, deviceId) => must(inst, ["devices", "remove", deviceId]),
-};
-
-/**
- * Installs `plugin`, packed from the checkout, through the desktop app's install engine on a
- * paired admin connection of its own, which it unpairs afterwards (install-plugin.ts). The
- * engine's record of the attempt is kept in the instance's state folder, so a run that lost a
- * reply is resumed by the next one on the same instance (`install-plugin`), never started over.
- */
-export async function installCarried(
-  inst: DevInstance,
-  plugin: string,
-  io: InstallIo = INSTALL_IO,
-): Promise<PluginOutcome> {
-  const packed = packCarried(inst.checkout, join(inst.runDir, "carried-plugins"), plugin);
-  const op = await io.open(inst);
-  try {
-    const outcome = await installPlugin(op, packed, recordFile(installRecordsFile(inst)));
-    console.log(describeOutcome(plugin, op.serverVersion, outcome));
-    if (outcome.kind !== "enabled") process.exitCode = 1;
-    return outcome;
-  } finally {
-    await op.close();
-    await io
-      .unpair(inst, op.deviceId)
-      .catch((error: unknown) =>
-        console.log(`Could not unpair the install client: ${String(error)}`),
-      );
-  }
-}
-
-/**
- * `install-plugin <plugin>` on a running named instance: records the plugin with the start's
- * options first, so the config contract accepts its entry, then installs it or resumes the
- * attempt an earlier run left. All of it under the instance's lifecycle lock, as a start
- * installs: a stop or reset waits for it, and so does another install, whose record it would
- * otherwise read and write at the same time (#1401, 15).
- */
-export async function installOnRunning(
-  inst: DevInstance,
-  plugin: string,
-  io: InstallIo = INSTALL_IO,
-): Promise<void> {
-  if (inst.name === null)
-    throw new Error("install-plugin is for a named instance; use --instance <name>");
-  await withInstanceLock(inst, () => installOnRunningLocked(inst, plugin, io));
-}
-
-async function installOnRunningLocked(
-  inst: DevInstance,
-  plugin: string,
-  io: InstallIo,
-): Promise<void> {
-  const refusal = inst.runner.refusal();
-  if (refusal) throw new Error(refusal);
-  if (recordedPlugins(inst).some((loaded) => loaded.id === plugin))
-    throw new Error(
-      `${plugin} is loaded with --with-plugin on ${label(inst)}; it can't be installed too`,
-    );
-  const options = recordedStartOptions(inst);
-  if (!options.withNpm)
-    throw new Error(`${label(inst)} has no npm; start it with --install-plugin or --with-npm`);
-  const installed = new Set(options.installPlugins ?? []);
-  installed.add(plugin as (typeof INSTALLABLE)[number]);
-  writeFileAtomic(
-    startOptionsFile(inst),
-    `${JSON.stringify({ ...options, installPlugins: [...installed] })}\n`,
-  );
-  await installCarried(inst, plugin, io);
 }
 
 /**
@@ -4089,11 +3908,9 @@ export async function restartGateway(inst: DevInstance, account?: string): Promi
 }
 
 const USAGE =
-  "usage: pnpm dev-gateway setup   (OpenClaw 2026.10.6 for this tool; start does it when needed)\n" +
-  "       pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-computer] [--with-http-api] [--with-skill-review] [--no-coding-agent] [--with-t3-code] [--with-browser] [--with-plugin <plugin>]... [--install-plugin <plugin>]... [--with-npm] [--renew-timeout-ms <ms>] [--desktop account|password|none]\n" +
+  "usage: pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-computer] [--with-http-api] [--with-skill-review] [--no-coding-agent] [--with-browser] [--with-plugin <plugin>]... [--with-npm] [--renew-timeout-ms <ms>] [--desktop account|password|none]\n" +
   "       pnpm dev-gateway lock --instance <name> --agent <bot> --provider <provider> <profileId>\n" +
   "       pnpm dev-gateway unlock --instance <name> --agent <bot> --provider <provider>\n" +
-  "       pnpm dev-gateway install-plugin --instance <name> <plugin>   (on a running instance; resumes an attempt it left)\n" +
   "       pnpm dev-gateway <list [--json]|prune>   (every instance on this machine)";
 
 const desktopKind = (value: string) => {
@@ -4117,7 +3934,6 @@ export async function main(
       "first-bot": { type: "boolean", default: false },
       "run-id": { type: "string" },
       "with-plugin": { type: "string", multiple: true },
-      "install-plugin": { type: "string", multiple: true },
       "with-accounts": { type: "boolean", default: false },
       "with-browser": { type: "boolean", default: false },
       "with-node": { type: "boolean", default: false },
@@ -4129,7 +3945,6 @@ export async function main(
       "with-http-api": { type: "boolean", default: false },
       "with-skill-review": { type: "boolean", default: false },
       "no-coding-agent": { type: "boolean", default: false },
-      "with-t3-code": { type: "boolean", default: false },
       "with-t3-code-sign-in": { type: "boolean", default: false },
       "ios-t3-proof-ca": { type: "string" },
       "ios-t3-proof-origin": { type: "string" },
@@ -4144,7 +3959,7 @@ export async function main(
   // The selector is validated before any command runs or any path is built.
   const selected = selectInstance(values.instance, env);
   const [command, ...rest] = positionals;
-  // Start options are refused before any command runs, setup, list and prune included.
+  // Start options are refused before any command runs, list and prune included.
   if (command && command !== "start" && command !== "up") {
     for (const option of [
       "default-local-pairing",
@@ -4155,7 +3970,6 @@ export async function main(
       "with-http-api",
       "with-skill-review",
       "no-coding-agent",
-      "with-t3-code",
       "with-t3-code-sign-in",
       "ios-t3-proof-ca",
       "ios-t3-proof-origin",
@@ -4167,33 +3981,6 @@ export async function main(
       if (values[option] !== undefined && values[option] !== false)
         throw new Error(`--${option} is a start option; ${command} does not take it`);
     }
-  }
-  // Before any command runs, any version is probed or any instance changes: only start takes
-  // it, only with plugins the desktop app carries, and never with the same plugin loaded.
-  if (values["install-plugin"] && command !== "start" && command !== "up")
-    throw new Error(`--install-plugin is a start option; ${command} does not take it`);
-  const installing =
-    command === "install-plugin" ? rest.slice(0, 1) : (values["install-plugin"] ?? []);
-  if (command === "install-plugin" && installing.length === 0)
-    throw new Error(`install-plugin takes the plugin to install: ${INSTALLABLE.join(", ")}`);
-  for (const name of installing)
-    if (!(INSTALLABLE as readonly string[]).includes(name))
-      throw new Error(
-        `--install-plugin takes ${INSTALLABLE.join(", ")}, not ${JSON.stringify(name)}`,
-      );
-  const both = installing.find((name) => (values["with-plugin"] ?? []).includes(name));
-  if (both)
-    throw new Error(
-      `${both} is loaded with --with-plugin and installed with --install-plugin; start with one of them`,
-    );
-  if (command === "setup") {
-    if (selected !== null)
-      throw new Error("setup is for this checkout; it does not take --instance");
-    if (env.OPENCLAW_BIN) {
-      const { version } = openclawProgram(env);
-      console.log(`OPENCLAW_BIN is OpenClaw ${version}; nothing to set up.`);
-    } else await setupOpenclaw(PINNED_DIR, env);
-    return;
   }
   if (command === "list" || command === "prune") {
     if (selected !== null) {
@@ -4217,7 +4004,6 @@ export async function main(
     "approve",
     "lock",
     "unlock",
-    "install-plugin",
   ];
   if (!command || !known.includes(command)) {
     console.log(USAGE);
@@ -4237,7 +4023,6 @@ export async function main(
         seed: !values["no-seed"],
         ...(runId ? { runId } : {}),
         plugins: values["with-plugin"] ?? [],
-        installPlugins: values["install-plugin"] ?? [],
         accounts: values["with-accounts"],
         browser: values["with-browser"],
         firstBot: values["first-bot"],
@@ -4249,7 +4034,6 @@ export async function main(
         httpApi: values["with-http-api"],
         skillReview: values["with-skill-review"],
         noCodingAgent: values["no-coding-agent"],
-        t3Code: values["with-t3-code"],
         t3CodeSignIn: values["with-t3-code-sign-in"],
         ...(values["ios-t3-proof-ca"] ? { iosT3ProofCa: values["ios-t3-proof-ca"] } : {}),
         ...(values["ios-t3-proof-origin"]
@@ -4265,8 +4049,6 @@ export async function main(
       if (recordedStartOptions(inst).firstBot)
         throw new Error("A first-bot instance stays unseeded.");
       return seed(inst);
-    case "install-plugin":
-      return installOnRunning(inst, rest[0]!);
     case "routines": {
       const ids = await addScriptedRoutines(async (method, params) =>
         parseJsonOutput(

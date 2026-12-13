@@ -1,5 +1,6 @@
 // Puts the engine together in its home: the record, the bots, the turns, the worker and the socket.
 import type { AgentAdapter } from "@clawtrate/agents";
+import { retryEffectHandlers } from "./turns/retry.ts";
 import { createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
 import { linkBotSkills } from "./bots/index.ts";
 import type { TrashPlace } from "./bots/trash.ts";
@@ -27,6 +28,7 @@ import { EngineRecord } from "./record.ts";
 import { ENGINE_RULES } from "./rules.ts";
 import { createSituation, type Computer } from "./situation.ts";
 import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
+import { subscriptionEffectHandlers } from "./subscriptions/home.ts";
 import { subscriptionDeciders } from "./subscriptions/record.ts";
 import { checkMainTasks } from "./tasks/main.ts";
 import { createNamer, type Namer } from "./tasks/naming.ts";
@@ -55,6 +57,11 @@ import { EngineClosingError, type Worker } from "./worker.ts";
 export interface StartEngineOptions {
   /** The engine's folder, made when missing. One engine at a time may run in it. */
   home: string;
+  /**
+   * The engine was started by its own service, which keeps it running whether or not Clawtrate
+   * is open. Only `serve` under the unit it installed says so; anything else is not known to.
+   */
+  runsOnItsOwn?: boolean;
   /** Gives the app that started the engine every scope. */
   ownerSecret: string;
   host?: string;
@@ -338,6 +345,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       live,
       tools,
       programs,
+      runsOnItsOwn: options.runsOnItsOwn === true,
       ...(tunnel === undefined ? {} : { tunnel }),
       ...(lan === undefined ? {} : { lan }),
       sessionsChanged: settlePort,
@@ -386,7 +394,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       handlers: {
         ...runner.handlers,
         ...namer.handlers,
+        ...retryEffectHandlers(record),
         ...botEffectHandlers(record, botsRoot, (botId) => turns.closeBot(botId), options.trash),
+        ...subscriptionEffectHandlers(folder, {
+          endSignIn: (id) => programs?.endSignInOf(id) ?? Promise.resolve(),
+        }),
         ...(importFrom === undefined
           ? {}
           : importEffectHandlers({

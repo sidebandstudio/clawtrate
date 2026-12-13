@@ -31,7 +31,7 @@ import {
   type TranscriptItem,
   withoutHeld,
 } from "@clawtrate/core";
-import { OPEN_TASK } from "./data.ts";
+import { MAIN_BOT, OPEN_TASK } from "./data.ts";
 
 export const LIVE_SCENES = [
   "access-asking",
@@ -89,6 +89,7 @@ export const LIVE_SCENES = [
   "message-long-failed",
   "message-held-token",
   "run-stopped-with",
+  "run-stopped-handoffs",
   "run-stopped-follow-up",
   "run-stopped-timeouts",
   "run-reasoning",
@@ -859,6 +860,26 @@ export function liveScene(
             omitted: 0,
             recipientsAsked: true,
           },
+        }),
+        steps: [],
+      };
+    case "run-stopped-handoffs":
+      // On the engine: what the Stop did to each run Otto's messages to other bots started, as the
+      // engine's record keeps it, two stopped with it, one cancelled before it started and one that had
+      // already ended.
+      return {
+        initial: withRun(base, now, {
+          state: "stopped",
+          stopRequestedAt: now - 2 * SECOND,
+          endedAt: now - 2 * SECOND,
+          text: REPLY,
+          steps: [readStep(now - 30 * SECOND, { status: "done", endedAt: now - 29 * SECOND })],
+          handoffs: [
+            { taskId: "task-marlow", botId: "marlow", stop: "stopped" },
+            { taskId: "task-pip", botId: "pip", stop: "stopped" },
+            { taskId: "task-quartermaster", botId: "quartermaster", stop: "cancelled" },
+            { taskId: "task-juniper", botId: MAIN_BOT, stop: "finished" },
+          ],
         }),
         steps: [],
       };

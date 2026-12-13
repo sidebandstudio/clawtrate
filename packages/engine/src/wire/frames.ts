@@ -88,11 +88,63 @@ export interface Message {
   line: TaskLine | null;
   /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
   reactions: string[];
+  /** The message of its task a person's message replies to, as it was when sent; absent for none. */
+  replyTo?: MessageReply;
+  /**
+   * The id of the command whose `message.sent` event wrote it, for a message a client sent; null
+   * for every other message: a bot's, a system line, a check-in's, an imported one, one the engine
+   * wrote by itself and one a bot's agent sent with `message_bot`.
+   */
+  commandId: string | null;
   createdAt: number;
   ordinal: number;
+  /**
+   * On a message in a turn, a bot's or a person's steer: how many of its turn's calls (its items
+   * but its thinking, in their ordinal order) there were when it came into the turn, so those calls
+   * came before it. Absent on any other message, and on one from before the engine kept it
+   * (schema 42).
+   */
+  callsBefore?: number;
 }
 
+/** A reply's reference to the message it answers, kept with the reply. */
+export interface MessageReply {
+  messageId: string;
+  /** Its words, or its files' names when it has none, cut to `REPLY_PREVIEW_CHARS`. */
+  text: string;
+  /** The name of the bot that wrote it; null for the person's own and a routine's. */
+  from: string | null;
+}
+
+/** How much of the message it answers a reply keeps. */
+export const REPLY_PREVIEW_CHARS = 512;
+
+/** A message's `commandId` is at most this long, as a command's id is; a client drops a longer one. */
+export const MAX_MESSAGE_COMMAND_ID_CHARS = 256;
+
+/**
+ * An `import.start` command's own id, as an app makes one for each press: `import-start:` and 128
+ * random bits in lowercase hex, never sent with any other kind and never shown to another app. Only
+ * a start sent under such an id can be settled (`import.settle`); one under any other id stays
+ * readable (`import.started`). Holding one is not proof of having sent it: settling is `manage`'s
+ * authority, and the id only names the start.
+ */
+export const START_ID = /^import-start:[0-9a-f]{32}$/;
+export const isStartId = (id: unknown): id is string => typeof id === "string" && START_ID.test(id);
+/**
+ * The one id `import.settle` is sent under for the start `startId`, made from it, so a settle's id
+ * can only ever name that start: a repeat is the same settle, never another one's answer.
+ */
+export const settleIdOf = (startId: string): string =>
+  `import-settle:${startId.slice("import-start:".length)}`;
+const SETTLE_ID = /^import-settle:[0-9a-f]{32}$/;
+export const isSettleId = (id: unknown): id is string =>
+  typeof id === "string" && SETTLE_ID.test(id);
+
 /** A reaction is at most this many bytes in UTF-8. */
+/** The most of a call's input, as JSON, a work item keeps (`WorkItem.input`). */
+export const ITEM_INPUT_MAX_BYTES = 64 * 1024;
+
 export const MAX_REACTION_BYTES = 64;
 /** A message has at most this many different reactions. */
 export const MAX_MESSAGE_REACTIONS = 8;
@@ -368,6 +420,19 @@ export interface FolderFilePiece {
 export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";
 /** `not-found`: the bot's agent program is not on the engine's computer. */
 /** `model-refused`: the agent's program would not run the turn's model, effort or speed. */
+/**
+ * `home-changed`: the folder of the subscription the turn was to run on has moved or changed since
+ * it was added, so the program was not started (`homeChangedLine`).
+ */
+/**
+ * `choice-needed`: the bot's agent needs a model the person chose for the subscription it runs on,
+ * and the turn had none (`CHOICE_NEEDED_LINE`); its program was not started.
+ */
+/**
+ * `auth-required`: the agent said the model choice the turn tried needs signing in to its
+ * provider (`failureChoice`). It is about that choice alone: no subscription or agent is taken to be
+ * signed out by it.
+ */
 export type FailureKind =
   | "usage-limit"
   | "not-found"
@@ -375,6 +440,9 @@ export type FailureKind =
   | "process-ended"
   | "engine-restarted"
   | "model-refused"
+  | "home-changed"
+  | "auth-required"
+  | "choice-needed"
   | "other";
 
 /** Why the engine stopped a turn: `limit`, it ran for the engine's `turnLimitMinutes`. */
@@ -399,8 +467,19 @@ export interface Turn {
    * when it gave none.
    */
   failureDetail?: string;
+  /**
+   * For `auth-required`, the model choice the agent said needs signing in, as the turn named it
+   * (an agent's own model id, which may name its provider). Not there for any other failure.
+   */
+  failureChoice?: string;
   /** When a usage limit resets, in milliseconds since the epoch. */
   resetsAt: number | null;
+  /**
+   * The subscription it ran on, kept from when it began, whatever the bot runs on since; on
+   * `turn.began` and `turn.ended` too. Not there for a turn that never began, or one an engine
+   * from before kept: which one it ran on is not known.
+   */
+  subscriptionId?: string;
   /**
    * Set when the engine stopped it, not a person: kept from its stop being asked for, and on its
    * end when it ended stopped. Null for a person's stop and every other end.
@@ -412,9 +491,58 @@ export interface Turn {
    * removed with `message.delete`; with it true it cannot.
    */
   handed: boolean;
+  /**
+   * What a person's Stop of this turn did to each bot's run that this turn's `message_bot` calls
+   * started, in the order they were started; only those a Stop reached. Not there when none.
+   */
+  handoffs?: HandoffOutcome[];
+  /**
+   * For a turn that stopped on a usage limit, the retry a person asked for: `at`, when it is
+   * queued; `scheduled` until then, `queued` once its own turn is (`retryTurnId`, whose own status
+   * says how it went), `cancelled` with `why`. Not there for a turn with none.
+   */
+  retry?: TurnRetry;
+  /** On a retry's own turn: the failed turn it tries again. Its message is that turn's. */
+  retryOf?: string;
 }
 
-/** A work item's `startedTaskId` is at most this long; a client drops a longer one. */
+/**
+ * Why a retry was cancelled before its turn began: a new message in its task, a Stop, its bot
+ * moved to another subscription, cancelled by a person, a later turn in its task, its bot unable to
+ * run on its subscription then, its turn, task or bot gone, or another folder confirmed in its
+ * subscription's place.
+ */
+export type RetryWhy =
+  "message" | "stop" | "moved" | "cancelled" | "not-latest" | "not-runnable" | "gone" | "folder";
+
+export interface TurnRetry {
+  at: number;
+  subscriptionId: string;
+  state: "scheduled" | "queued" | "cancelled";
+  why?: RetryWhy;
+  retryTurnId?: string;
+}
+
+/**
+ * What a person's Stop of a turn did to the first turn of a task its `message_bot` call started,
+ * as the engine's record keeps it: `pending` asked to stop and not ended yet; `cancelled` before
+ * it started; `finished` it had already ended; `refused` it ran on to its end; `uncertain` not
+ * known: its first turn was not in the record at the Stop (nothing was sent to it), or it was asked
+ * to stop and then ended failed, or went with its task or bot before it ended; `stopped` it ended
+ * stopped. Only `stopped` is a confirmed stop.
+ */
+export type HandoffStop =
+  "pending" | "cancelled" | "finished" | "refused" | "uncertain" | "stopped";
+
+export interface HandoffOutcome {
+  /** The task the call started. */
+  taskId: string;
+  /** The bot it went to. */
+  botId: string;
+  stop: HandoffStop;
+}
+
+/** A work item's started task and turn ids are at most this long; a client drops a longer one. */
 export const MAX_STARTED_TASK_ID_CHARS = 128;
 
 export interface WorkItem {
@@ -426,9 +554,26 @@ export interface WorkItem {
   status: string;
   title: string;
   detail: unknown;
+  /**
+   * The call as the agent's program gave it, its secrets hidden: only in `task.item`'s answer,
+   * and only when the program gave one that fits in `ITEM_INPUT_MAX_BYTES`. A file change has none.
+   */
+  input?: unknown;
   ordinal: number;
   /** On a call of `message_bot` or `start_task` that started a task: that task's id. */
   startedTaskId?: string;
+  /**
+   * And that task's first turn, the one the call's message started, when the record bound it:
+   * none for a task started before it kept one (schema 37), or from an engine before this field.
+   */
+  startedTurnId?: string;
+  /**
+   * When the engine recorded the item's first event, running, by its own clock; none on an item
+   * first reported already done, or from an engine before it kept one.
+   */
+  startedAt?: number;
+  /** When the engine recorded the item no longer running; none while it runs, or from before. */
+  endedAt?: number;
 }
 
 export interface AgentRequest {
@@ -444,8 +589,54 @@ export interface AgentRequest {
   createdAt: number;
 }
 
+/**
+ * The agents this engine offers: the only ones it lists, gives a default subscription, makes a
+ * bot, a subscription, an install or a sign-in for, and runs.
+ */
 export const AGENTS = ["codex", "claude"] as const;
+/** An agent this engine offers. */
 export type BotAgent = (typeof AGENTS)[number];
+
+/**
+ * Every agent kind this engine knows: the offered ones, then those it knows but does not offer
+ * yet. A kind known and not offered has its own install line and sign-in command, so no other
+ * program's can stand in for it, and is otherwise refused (`NOT_OFFERED_LINE`): nothing lists,
+ * makes or runs it.
+ */
+export const KNOWN_AGENTS = [...AGENTS, "opencode"] as const;
+/** An agent kind this engine knows, offered or not. */
+export type KnownAgent = (typeof KNOWN_AGENTS)[number];
+
+/** Whether `value` names an agent this engine offers. */
+export const isOffered = (value: unknown): value is BotAgent =>
+  typeof value === "string" && (AGENTS as readonly string[]).includes(value);
+
+/** Whether `value` names an agent kind this engine knows, offered or not. */
+export const isKnown = (value: unknown): value is KnownAgent =>
+  typeof value === "string" && (KNOWN_AGENTS as readonly string[]).includes(value);
+
+/** Why a request naming a known agent this engine does not offer yet is refused. */
+export const NOT_OFFERED_LINE = "This version of Clawtrate can't run that agent.";
+
+/** Why Undo of an import leaves a chat it added: something was written in it since. */
+export const CHAT_WRITTEN_IN = "That chat has new messages since it was brought over.";
+
+/** Why Undo of an import leaves a chat it added: the person changed it, or put a file in it. */
+export const CHAT_CHANGED = "That chat changed after it was brought over.";
+
+/**
+ * Whether a kind's turns need a model the person chose: one the bot keeps for the subscription it
+ * runs on, or the task's own. The agent's own default is never taken for one. Without it, nothing
+ * is sent (`CHOICE_NEEDED_LINE`).
+ */
+export const CHOICE_REQUIRED: Readonly<Record<KnownAgent, boolean>> = {
+  codex: false,
+  claude: false,
+  opencode: true,
+};
+
+/** Why a message to a bot whose agent needs a chosen model, and has none, is not sent. */
+export const CHOICE_NEEDED_LINE = "Choose a model for this bot first.";
 /** Each agent's program as a person knows it: what a line in a task names it. */
 export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
   codex: "Codex",
@@ -525,6 +716,12 @@ export interface ShellBot {
   agent: BotAgent;
   /** Null is the agent's own default. */
   model: string | null;
+  /**
+   * The subscription `model` was chosen under, kept with it; not there when none is kept (no model,
+   * or one chosen before this was kept). A choice is the bot's on this subscription only: moved to
+   * another, an agent that needs one chosen (`CHOICE_REQUIRED`) asks again.
+   */
+  modelSubscription?: string;
   effort: string | null;
   /** Its turns run in the agent's faster, costlier mode only when true. */
   fast: boolean;
@@ -622,11 +819,32 @@ export interface SubscriptionLimits {
 /** The longest name a subscription takes, one line. */
 export const SUBSCRIPTION_NAME_MAX_CHARS = 60;
 
+/** Why `subscription.rename` with `was` is refused: its name is no longer the one the screen read. */
+export const renamedMeanwhile = (name: string): string =>
+  `It was renamed to ${name} in the meantime.`;
+
+/**
+ * A subscription's own sign-in, as its program's last finished look of it found it: a default
+ * one's from its agent's looks, a named one's from looks on its own home, never another's. `state`
+ * is `unchecked` until one of its own looks has finished, so nothing is taken from another;
+ * `plan` only when its program reports one. `signingIn` and `lastSignIn` are of the sign-ins the
+ * engine started for it alone.
+ */
+export interface SubscriptionSignIn {
+  state: Exclude<AgentState, "looking">;
+  plan?: string;
+  /** As on an agent's row. */
+  signedOutBecause?: "unreachable";
+  signingIn: boolean;
+  lastSignIn: SignInEnd | null;
+}
+
 /**
  * What the shell carries of a subscription: an agent's program with a home of its own, or, with
- * `isDefault`, on its own default home.
+ * `isDefault`, on its own default home; and its own sign-in (`SubscriptionSignIn`), which is not
+ * there when the engine looks at no agents.
  */
-export interface ShellSubscription {
+export interface ShellSubscription extends Partial<SubscriptionSignIn> {
   /** The agent kind for a default one. */
   id: string;
   agent: BotAgent;
@@ -669,9 +887,13 @@ export interface ShellSubscription {
  * out only when something shown changes; `lookedAt` moving alone sends none. A look that does not
  * finish (cut by its deadline, or failed in a way that says nothing of the sign-in) keeps the state
  * the last finished look gave; with none, the row is `unchecked`, and offers neither an install nor
- * a sign-in: `agents.look` is what a person asks next.
+ * a sign-in: `agents.look` is what a person asks next, and `checkFailed` says why it did not finish.
+ * `unknown`: the program is there and the look finished, but nothing it gave says whether it is
+ * signed in. A listed sign-in method, a model list, an answer to a handshake or a model that runs
+ * without one never counts as signed in; `not-found` says only that the program was not found.
  */
-export type AgentState = "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked";
+export type AgentState =
+  "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked" | "unknown";
 
 /**
  * How the last sign-in the engine started ended: signed in, or not by its end (stopped, or
@@ -755,7 +977,22 @@ export interface ShellAgent {
   signingIn: boolean;
   /** How the last sign-in the engine started for it ended; null before one has. */
   lastSignIn: SignInEnd | null;
+  /**
+   * That sign-in's own mark, as its start gave it (`agent.sign-in`); null before one has ended.
+   * Absent from an engine from before it.
+   */
+  lastSignInId?: string | null;
+  /**
+   * Why the last look did not finish, while it is the last one: cut by its deadline or the
+   * engine's close (`timed-out`), it failed (`failed`), or the program was there but could not be
+   * looked at (`could-not-look`). None of them says anything of the sign-in or the program; the
+   * row keeps the last finished look's state. Not there once a look finishes.
+   */
+  checkFailed?: CheckFailure;
 }
+
+/** Why a look at an agent's program did not finish: see `ShellAgent.checkFailed`. */
+export type CheckFailure = "timed-out" | "failed" | "could-not-look";
 
 /** A turn runs at most this many minutes, as `settings.set` takes it: whole minutes, 1 to 1,440. */
 export const TURN_LIMIT_MIN_MINUTES = 1;
@@ -808,6 +1045,11 @@ export interface Shell {
   tunnel?: ShellTunnel;
   /** The engine on the local network; absent from an engine that cannot listen there. */
   lan?: ShellLan;
+  /**
+   * True only when the engine knows it runs under its own service, so it goes on whether or not
+   * Clawtrate is open; false whenever that is not certain. Absent from an engine before it.
+   */
+  runsOnItsOwn?: boolean;
 }
 
 /**

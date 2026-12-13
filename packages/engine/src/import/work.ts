@@ -4,7 +4,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, constants, type BigIntStats } from "node:fs";
 import { lstat, open, type FileHandle } from "node:fs/promises";
-import { basename, join, relative } from "node:path";
+import { basename, join, relative, sep } from "node:path";
 import { cleanText } from "@clawtrate/agents";
 import {
   chosenHomeKind,
@@ -44,7 +44,7 @@ import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule
 import { titleFrom } from "../tasks/commands.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import type { EngineRecord } from "../record.ts";
-import { MODEL_TEXT_MAX_CHARS } from "../wire/frames.ts";
+import { isOffered, MODEL_TEXT_MAX_CHARS } from "../wire/frames.ts";
 import type { CommitResult, Decider, Payload } from "../types.ts";
 import {
   EngineClosingError,
@@ -53,6 +53,8 @@ import {
   type EffectReport,
 } from "../worker.ts";
 import {
+  CHOSEN_LINK,
+  CHOSEN_MISSING,
   CHOSEN_REFUSED,
   isChosenPath,
   newEntries,
@@ -128,17 +130,34 @@ function findHomes(from: ImportFrom): FoundHome[] {
 }
 
 /**
- * The home in the folder the person chose, or undefined when its path or the folder fails a check
- * (`isChosenPath`, `chosenHomeKind`), or it is the engine's own folder or inside it (`keepOut`: the
- * engine's home and its bots' folders, where a bot could write a home's settings). Nothing in it
- * is read, and it is not kept.
+ * `path` with each `\ ` a terminal's completion wrote turned back into a space; undefined when it
+ * has none, or where `separator` (this system's) is `\`: there `\ ` ends one folder's name and
+ * starts a name that begins with a space, and undoing it would choose a folder in another parent.
  */
-function chosenHome(path: unknown, keepOut: readonly string[]): FoundHome | undefined {
-  if (!isChosenPath(path)) return undefined;
-  const product = chosenHomeKind(path, keepOut);
-  return product === undefined
-    ? undefined
-    : { id: idOf(product, path), product, dir: path, chosen: true };
+export const unescapedSpaces = (path: string, separator = sep): string | undefined =>
+  separator === "/" && path.includes("\\ ") ? path.replaceAll("\\ ", " ") : undefined;
+
+/**
+ * The home in the folder the person chose, or the refusal when its path or the folder fails a
+ * check (`isChosenPath`, `chosenHomeKind`), or it is the engine's own folder or inside it
+ * (`keepOut`: the engine's home and its bots' folders, where a bot could write a home's settings).
+ * Nothing in it is read, and it is not kept.
+ */
+function chosenHome(path: unknown, keepOut: readonly string[]): FoundHome | { refused: string } {
+  if (!isChosenPath(path)) return { refused: CHOSEN_REFUSED };
+  let dir = path;
+  let kind = chosenHomeKind(dir, keepOut);
+  // A backslash may be part of a name, so the path as given comes first, and the other is looked
+  // at only when nothing is there: a link or any other refusal is the answer.
+  const unescaped = kind === "missing" ? unescapedSpaces(dir) : undefined;
+  if (unescaped !== undefined) {
+    dir = unescaped;
+    kind = chosenHomeKind(dir, keepOut);
+  }
+  if (kind === "link") return { refused: CHOSEN_LINK };
+  if (kind === "missing") return { refused: CHOSEN_MISSING };
+  if (kind === undefined) return { refused: CHOSEN_REFUSED };
+  return { id: idOf(kind, dir), product: kind, dir, chosen: true };
 }
 
 /**
@@ -294,16 +313,16 @@ const NOT_AVAILABLE = "Importing is not available.";
 
 /**
  * The home `payload` names by its `home` id: a found one, or with `path` the one in that chosen
- * folder; "refused" when the chosen folder fails a check.
+ * folder; the refusal when the chosen folder fails a check.
  */
 function lookup(
   from: ImportFrom,
   payload: Payload,
   keepOut: readonly string[],
-): FoundHome | "refused" | undefined {
+): FoundHome | { refused: string } | undefined {
   if (payload.path === undefined) return findHomes(from).find((found) => found.id === payload.home);
   const chosen = chosenHome(payload.path, keepOut);
-  if (chosen === undefined) return "refused";
+  if ("refused" in chosen) return chosen;
   return chosen.id === payload.home ? chosen : undefined;
 }
 
@@ -339,16 +358,14 @@ export function importReaders(options: {
     "import.homes"(payload) {
       if (payload.path !== undefined) {
         const chosen = chosenHome(payload.path, keepOut);
-        return chosen === undefined
-          ? { refused: CHOSEN_REFUSED }
-          : { value: { homes: [listed(chosen)] } };
+        return "refused" in chosen ? chosen : { value: { homes: [listed(chosen)] } };
       }
       return { value: { homes: findHomes(importFrom).map(listed) } };
     },
 
     "import.preview"(payload) {
       const found = lookup(importFrom, payload, keepOut);
-      if (found === "refused") return { refused: CHOSEN_REFUSED };
+      if (found !== undefined && "refused" in found) return found;
       if (found === undefined) return { refused: "No such home." };
       const after = payload.after ?? 0;
       if (!Number.isSafeInteger(after) || (after as number) < 0) return { refused: "Bad page." };
@@ -381,22 +398,27 @@ export function importReaders(options: {
         add(left, "schedulesRemoved", removed);
         const picture =
           bot.picture === undefined ? "none" : bot.picture.kind === "file" ? "file" : "address";
+        // The bot here that holds the source, with what a run would bring it that it hasn't yet.
         const since = record.view((state) => {
           const botId = state.botOfSource(source);
           if (botId === undefined) return undefined;
           const copied = state.importedFiles(botId);
           return {
-            files: bot.files.filter((file) => copied[file.name] !== file.sha256).length,
-            skills: bot.skills.filter((skill) => copied[`skills/${skillName(skill)}`] === undefined)
-              .length,
-            chats: bot.chats.filter(
-              (chat) => state.taskOfSource(chatSource(source, chat)) === undefined,
-            ).length,
-            schedules: schedules.made.filter(
-              (each) =>
-                state.checkInOfSource(each.source) === undefined &&
-                !state.checkInSourceRemoved(each.source),
-            ).length,
+            botId,
+            new: {
+              files: bot.files.filter((file) => copied[file.name] !== file.sha256).length,
+              skills: bot.skills.filter(
+                (skill) => copied[`skills/${skillName(skill)}`] === undefined,
+              ).length,
+              chats: bot.chats.filter(
+                (chat) => state.taskOfSource(chatSource(source, chat)) === undefined,
+              ).length,
+              schedules: schedules.made.filter(
+                (each) =>
+                  state.checkInOfSource(each.source) === undefined &&
+                  !state.checkInSourceRemoved(each.source),
+              ).length,
+            },
           };
         });
         const model = modelOf(bot);
@@ -411,7 +433,7 @@ export function importReaders(options: {
           chats,
           left,
           before: since !== undefined,
-          ...(since === undefined ? {} : { new: since }),
+          ...(since === undefined ? {} : { botId: since.botId, new: since.new }),
         };
       });
       const next = start + PREVIEW_PAGE < home.bots.length ? start + PREVIEW_PAGE : null;
@@ -854,6 +876,19 @@ export function importEffectHandlers(options: {
         const taskId = task.receipt.made[0];
         if (taskId === undefined) return add(left, "chatsFailed");
         if (task.events.length > 0) add(came, "chats");
+        // A task made here for a bot already here is its Undo's, up to the last message it wrote.
+        const added =
+          result.made !== true && task.events.some((event) => event.kind === "task.created");
+        // How it looks as made: nothing the import writes after changes it.
+        const look = added ? (record.view((state) => state.taskLook(taskId)) ?? "") : "";
+        const wrote = () => {
+          if (added)
+            (result.added ??= {})[taskId] = {
+              ordinal: record.view((state) => state.lastOrdinal(taskId)),
+              look,
+            };
+        };
+        wrote();
         // Entries before any message of the chat belong to the task's first turn.
         const firstTurn = record.view((state) => state.firstTurn(taskId));
         let carry: Carry = firstTurn === undefined ? {} : { known: firstTurn };
@@ -878,6 +913,7 @@ export function importEffectHandlers(options: {
             carry,
             ...(ends === undefined ? {} : { line: ends }),
           });
+          wrote();
           const payload = written.events[0]?.payload ?? {};
           carry = (payload.carry as Carry | undefined) ?? end;
           const messages = (payload.messages as unknown[] | undefined)?.length ?? 0;
@@ -945,6 +981,10 @@ export function importEffectHandlers(options: {
       ) => {
         const holder = () => record.view((state) => state.botOfSource(source));
         let botId = holder();
+        // Brought over before by a newer build, on an agent this one doesn't offer: nothing more is
+        // written for it, not its files, skills, schedules or chats.
+        const offered = (id: string) => record.view((state) => isOffered(state.bot(id)?.agent));
+        if (botId !== undefined && !offered(botId)) return add(result.left, "botNotOffered");
         // A bot still being removed or put back is waited for: one that left has freed its source.
         if (botId !== undefined && (await settled(botId))?.status !== "ready") botId = holder();
         if (botId === undefined) {
@@ -967,6 +1007,8 @@ export function importEffectHandlers(options: {
         result.botId = botId;
         if (row?.status !== "ready")
           return add(result.left, `bot${upper(row?.status ?? "missing")}`);
+        // Checked again as it is now, after the waits: nothing is copied into such a bot.
+        if (!offered(botId)) return add(result.left, "botNotOffered");
         await copyFiles(home, bot, botId, result);
         await copySkills(home, bot, botId, result);
         copySchedules(schedules.made, botId, result);
@@ -986,7 +1028,7 @@ export function importEffectHandlers(options: {
       if (row?.id !== importId) return undefined;
       if (row.stopRequested) return end("stopped");
       const found = lookup(importFrom, effect.payload, keepOut);
-      if (found === undefined || found === "refused") return end("failed", "homeNotFound");
+      if (found === undefined || "refused" in found) return end("failed", "homeNotFound");
       let home: OpenClawHome;
       try {
         home = readHome(found, importFrom);

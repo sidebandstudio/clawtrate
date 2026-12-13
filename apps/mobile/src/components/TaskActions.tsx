@@ -1,10 +1,11 @@
-// Touching and holding a task in a bot's task list (F-022, F-056, F-277, F-278, F-424): the
-// system's own sheet, headed by the task's whole title, with Rename, Regenerate name, Mark as
-// unread or read, Archive and Delete (packages/ui/src/task-menu.ts), and
-// VoiceOver's custom actions for the same. Rename opens a sheet with the title in a field; the new
-// name shows at once, and goes back with the gateway's words if it is refused. Archiving a task
-// whose run is going asks first, as Delete always does, in the desktop's words; the bot's
-// "Archived" group opens under its tasks, and Restore brings a task back. A hold opens the sheet
+// Touching and holding a task in a bot's task list, or in the list beside a chat (F-022, F-056,
+// F-277, F-278, F-424): the system's own sheet, headed by the task's whole title, with Rename,
+// Regenerate name, Mark as unread or read, Archive and Delete (packages/ui/src/task-menu.ts), and
+// VoiceOver's custom actions for the same. A swipe left on a row offers Archive alone (F-696).
+// Rename opens a sheet with the title in a field; the new name shows at once, and goes back with
+// the gateway's words if it is refused. Archiving a task whose run is going asks first, as Delete
+// always does, in the desktop's words; the bot's "Archived" group opens under its tasks, and
+// Restore brings a task back, also from the line after an archive. A hold opens the sheet
 // only when the list stayed still under the finger. As a message's sheet, a task's acts only where
 // it was opened: on the gateway the list was opened on (`useOpenedOn`), once the list shown comes
 // from it (`sendWait`), with the list still there, in front and writing; and only on the session
@@ -26,7 +27,15 @@ import {
   type Store,
   type Task,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   AccessibilityInfo,
   Alert,
@@ -49,13 +58,14 @@ import {
   NOTICE_MS,
   stopAndArchiveQuestion,
   TASK_FAILED,
+  TASK_MENU_WORDS,
   TASK_SAID,
   type ArchivedMenuItem,
   type TaskQuestion,
 } from "../../../../packages/ui/src/task-menu.ts";
 import { forgetDeletedTask } from "../deleted-task.ts";
 import { draftKey } from "../drafts.ts";
-import { useOpenedOn } from "../gateway-read.ts";
+import { TaskVisit, useOpenedOn } from "../gateway-read.ts";
 import { elsewhere, refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
 import {
   archivedSheet,
@@ -87,6 +97,7 @@ import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { useSheetAnimation } from "./motion.ts";
 import { ChevronIcon } from "./icons.tsx";
+import type { SwipeAction } from "./SwipeRow.tsx";
 import { Button, Name, Txt } from "./ui.tsx";
 
 /** How long a finger holds a task before its sheet opens, as iOS's own long press. */
@@ -116,6 +127,12 @@ type NameRequests = ReadonlyMap<string, NameRequest>;
 
 // A list can close before an answer. Its result stays here until that list shows it.
 const namingByClient = new WeakMap<PhoneClient, Store<NameRequests>>();
+
+/** A line with Restore that a list left behind, for the next list of the bot's tasks. */
+type Handed = { botId: string; at: GatewayStamp; notice: Notice; until: number };
+// The open task archived from the list beside a chat closes its chat, and that list with it: its
+// line goes to the bot's task list shown next on the same gateway, until the line's time is up.
+const handedByClient = new WeakMap<PhoneClient, readonly Handed[]>();
 
 function taskNameRequests(client: PhoneClient): Store<NameRequests> {
   const existing = namingByClient.get(client);
@@ -197,6 +214,30 @@ export function useTaskActions({
   const scrolls = useRef(0);
   const heldAt = useRef<number | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  // The line with Restore this list shows, left to the next list if this one goes first.
+  const handing = useRef<Handed | null>(null);
+  // A line another list of this bot's tasks left on this gateway shows here; this list's own goes
+  // to the next one when this list goes first. React ends a list that goes before it starts the
+  // one that takes its place.
+  useEffect(() => {
+    const handed = (handedByClient.get(client) ?? []).filter((each) => each.until > Date.now());
+    const mine = handed.find((each) => each.botId === bot.id && sameStamp(each.at, opened));
+    handedByClient.set(
+      client,
+      handed.filter((each) => each !== mine),
+    );
+    if (mine) {
+      handing.current = mine;
+      // Only once the list it came from has ended can the line be taken: an effect's work.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setNotice(mine.notice);
+    }
+    return () => {
+      const left = handing.current;
+      if (left && left.until > Date.now())
+        handedByClient.set(client, [...(handedByClient.get(client) ?? []), left]);
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [renames, setRenames] = useState<Renaming[]>([]);
   const [renaming, setRenaming] = useState<{
     task: Task;
@@ -210,7 +251,7 @@ export function useTaskActions({
   const [gone, setGone] = useState<ReadonlyMap<string, number | null>>(() => new Map());
 
   const tasks = state.tasksByBot[bot.id] ?? [];
-  const listedNow = () => latest.current.state.tasksByBot[bot.id] ?? [];
+  const listedNow = () => client.store.get().tasksByBot[bot.id] ?? [];
   // A rename sheet belongs to its task on its gateway: either gone, it closes and sends nothing.
   if (
     renaming &&
@@ -372,9 +413,18 @@ export function useTaskActions({
     });
   };
 
+  const visit = useContext(TaskVisit);
   const mark = (task: Task, unread: boolean, at: GatewayStamp) =>
     void run(TASK_FAILED.mark(unread), async () => {
-      await send({ type: "markTask", key: task.key, unread, opened: false, stamp: at });
+      const kept = visit?.key === task.key ? visit.keptUnread : null;
+      const before = kept?.current;
+      if (kept) kept.current = unread;
+      try {
+        await send({ type: "markTask", key: task.key, unread, opened: false, stamp: at });
+      } catch (failure) {
+        if (kept) kept.current = before ?? null;
+        throw failure;
+      }
     });
 
   const regenerate = async (held: HeldTask, at: GatewayStamp) => {
@@ -432,20 +482,26 @@ export function useTaskActions({
   const archive = (task: Task, at: GatewayStamp) => {
     const act = async (stop: boolean, held: HeldTask) => {
       const { stoppedRun } = await send({ type: "archiveTask", key: task.key, stop, stamp: at });
-      say(TASK_SAID.archived(task.title));
-      // The gateway's archive ends anything running in the task: a run that had just started is
-      // said, with the way back.
-      if (stoppedRun)
-        tell({
-          text: TASK_SAID.stoppedByArchive,
-          tone: "info",
-          restore: {
-            task: { key: task.key, title: task.title },
-            held: { ...held, archived: true },
-            at,
-          },
-        });
-      await afterRemoval(held, at, stoppedRun ? null : TASK_SAID.archived(task.title));
+      if (stoppedRun) say(TASK_SAID.archived(task.title));
+      // The line offers the way back. The gateway's archive ends anything running in the task: a
+      // run that had just started is said there.
+      const line: Notice = {
+        text: stoppedRun ? TASK_SAID.stoppedByArchive : TASK_SAID.archived(task.title),
+        tone: "info",
+        restore: {
+          task: { key: task.key, title: task.title },
+          held: { ...held, archived: true },
+          at,
+        },
+      };
+      tell(line);
+      handing.current = {
+        botId: bot.id,
+        at,
+        notice: { ...line, text: redact(line.text) },
+        until: Date.now() + NOTICE_MS,
+      };
+      await afterRemoval(held, at, null);
     };
     // The question says the task is working: its answer acts only while the list says so too.
     const askStop = () => {
@@ -494,6 +550,7 @@ export function useTaskActions({
     void run(TASK_FAILED.restore(task.title), async () => {
       await send({ type: "restoreTask", key: task.key, stamp: at });
       goneFromArchive(task);
+      if (handing.current?.notice.restore?.task.key === task.key) handing.current = null;
       if (mounted.current) setNotice((was) => (was?.restore?.task.key === task.key ? null : was));
       say(TASK_SAID.restored(task.title));
     });
@@ -628,6 +685,24 @@ export function useTaskActions({
     };
   };
 
+  /** A listed task's swipe: Archive, which asks first while its run is going, as the sheet's does. */
+  const swipe = (task: Task, done: () => void): SwipeAction[] =>
+    here &&
+    !busy.has(task.key) &&
+    heldTaskActions(task, writes, liveWrite, tasks).includes("archive")
+      ? [
+          {
+            testID: `swipe-archive-${redact(task.key)}`,
+            label: TASK_MENU_WORDS.archive,
+            tone: "accent",
+            onPress: () => {
+              done();
+              choose("archive", heldListed(task), false, opened);
+            },
+          },
+        ]
+      : [];
+
   /** An archived task: Restore, or Delete asked first, from the read it came from. */
   const archivedChoice = (task: ArchivedTask, action: ArchivedMenuItem, at: GatewayStamp) => {
     const held = heldArchived(task);
@@ -639,6 +714,7 @@ export function useTaskActions({
 
   return {
     row,
+    swipe,
     /** The list scrolled. */
     scrolled: () => {
       scrolls.current += 1;
@@ -651,7 +727,10 @@ export function useTaskActions({
       <TaskNotice
         notice={notice}
         onRestore={({ task, held, at }) => restore(task, held, at, true)}
-        onDismiss={() => setNotice(null)}
+        onDismiss={() => {
+          handing.current = null;
+          setNotice(null);
+        }}
       />
     ),
     sheet: renaming && (

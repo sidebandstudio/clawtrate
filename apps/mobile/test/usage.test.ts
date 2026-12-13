@@ -1,7 +1,6 @@
 // The Usage screen's reader on iPhone (`createUsageReader`), apart from a connection: one read at a
 // time across screens, a stale or mismatched answer dropped, and errors in fixed, scrubbed words.
-// Its reads through a gateway's client are in usage-gateway.test.ts; on the engine, in
-// engine-usage.test.ts.
+// Its reads on the engine are in engine-usage.test.ts.
 
 import { type BridgeCommand, type BridgeResultFor, type UsageReport } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";

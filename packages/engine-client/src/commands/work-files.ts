@@ -19,13 +19,24 @@ import {
 } from "@clawtrate/core";
 import type { FolderEntry, FolderFilePiece, TaskChangedFile } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
+import type { EngineClock } from "../clock.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
 
-/** Holds a read to the connection it began on: after each wait, it goes on only if that is still it. */
-function holdHere(client: EngineClient): () => void {
-  const stamp = gatewayStamp(client.state.connection);
-  return () => heldTo(client, stamp);
+/**
+ * Holds a read to the connection it began on: after each wait, it goes on only if that is still it.
+ * One begun before its engine answered is held to the engine that answers that same connect.
+ */
+export function holdHere(client: EngineClient): () => void {
+  let stamp = gatewayStamp(client.state.connection);
+  return () => {
+    const now = gatewayStamp(client.state.connection);
+    if (stamp.gatewayId === null && now.target === stamp.target) {
+      stamp = now;
+      if (now.gatewayId === null) return;
+    }
+    heldTo(client, stamp);
+  };
 }
 
 /** A name as the engine shows one: each control or format character as U+FFFD. */
@@ -67,11 +78,201 @@ const entryOf = (entry: FolderEntry): WorkspaceEntry => ({
   updatedAt: entry.changedAt,
 });
 
+/** A folder read no longer wanted before it went, so it was never sent. */
+export class Dropped extends Error {
+  constructor() {
+    super("This read was no longer wanted, so it wasn't sent.");
+  }
+}
+
+/** A bounded folder read whose turn didn't come in time, behind another folder read: never sent. */
+export class Unsent extends Error {
+  constructor() {
+    super("Another folder read didn't finish in time, so this one wasn't sent.");
+  }
+}
+
+/** A bounded folder read whose time ran out with no connection to send it on: never sent. */
+export class NotSentOffline extends Error {
+  constructor() {
+    super("There was no connection to send this read on in time, so it wasn't sent.");
+  }
+}
+
+/** A bounded folder read that was sent and not answered in time. */
+export class Unanswered extends Error {
+  constructor() {
+    super("The engine didn't answer this read in time.");
+  }
+}
+
+/** How long a bounded read waits for its turn, and then for its answer, each on its own. */
+export type Bound = { clock: EngineClock; ms: number };
+
+type Job = {
+  kind: "bot.workspace" | "bot.workspace.search";
+  payload: Record<string, unknown>;
+  hold: () => void;
+  bound: Bound | null;
+  resolve: (value: unknown) => void;
+  reject: (error: unknown) => void;
+  done: boolean;
+  /** Ends its timer and its cancellation's listener. */
+  stop: (() => void) | null;
+};
+
 /**
- * The folder read under way on each client: the engine reads one folder at a time a connection,
- * so each read waits for the one before it.
+ * Each client's folder reads: the engine reads one folder at a time a connection (a page of a
+ * folder, or a search of one, `bots/work.ts`), so one is under way and the rest wait their turn.
+ * `stuck` is set once the one under way has outlived its bound: bounded reads then don't wait for
+ * it, and it keeps its place until its answer, a refusal or the connection's end.
  */
-const reading = new WeakMap<EngineClient, Promise<unknown>>();
+type Queue = {
+  busy: Job | null;
+  waiting: Job[];
+  stuck: boolean;
+  /** Set while a bounded read at the front waits for a socket to take it. */
+  watching: (() => void) | null;
+};
+const queues = new WeakMap<EngineClient, Queue>();
+
+const settle = (job: Job, outcome: { value: unknown } | { error: unknown }) => {
+  if (job.done) return;
+  job.done = true;
+  job.stop?.();
+  job.stop = null;
+  if ("error" in outcome) job.reject(outcome.error);
+  else job.resolve(outcome.value);
+};
+
+/** Every bounded read still waiting: not sent, since the one under way is stuck. */
+const settleWaiting = (queue: Queue) => {
+  queue.waiting = queue.waiting.filter((job) => {
+    if (job.bound === null) return true;
+    settle(job, { error: new Unsent() });
+    return false;
+  });
+};
+
+/** A job that never went leaves the line, settled so; the read behind it takes the front. */
+function leave(client: EngineClient, queue: Queue, job: Job, error: Error): void {
+  queue.waiting = queue.waiting.filter((each) => each !== job);
+  settle(job, { error });
+  queue.watching?.();
+  queue.watching = null;
+  next(client, queue);
+}
+
+function next(client: EngineClient, queue: Queue): void {
+  while (queue.busy === null && queue.waiting.length > 0) {
+    const job = queue.waiting[0]!;
+    if (job.done) {
+      queue.waiting.shift();
+      continue;
+    }
+    // A bounded read goes only when a socket takes it now, never kept to go at a later welcome
+    // (a socket closing still reads as connected): it waits at the front, within its own time.
+    if (job.bound !== null && !client.sendsNow()) {
+      queue.watching ??= client.store.subscribe(() => {
+        if (!client.sendsNow()) return;
+        queue.watching?.();
+        queue.watching = null;
+        next(client, queue);
+      });
+      return;
+    }
+    queue.waiting.shift();
+    try {
+      job.hold();
+    } catch (error) {
+      settle(job, { error });
+      continue;
+    }
+    const sent =
+      job.bound === null
+        ? client.read(job.kind, job.payload)
+        : client.readNow(job.kind, job.payload);
+    if (sent === null) {
+      // Not taken after all: back to the front, to wait for a socket.
+      queue.waiting.unshift(job);
+      continue;
+    }
+    job.stop?.();
+    job.stop = null;
+    queue.busy = job;
+    if (job.bound !== null) {
+      // The socket took it: its answer has its own time, counted from now. Past it, the reads
+      // waiting aren't sent.
+      job.stop = job.bound.clock.after(job.bound.ms, () => {
+        settle(job, { error: new Unanswered() });
+        queue.stuck = true;
+        settleWaiting(queue);
+      });
+    }
+    void sent
+      .then(
+        (value) => settle(job, { value }),
+        (error: unknown) => settle(job, { error }),
+      )
+      .finally(() => {
+        // Answered, refused or cut off with its connection: its place is free.
+        queue.busy = null;
+        queue.stuck = false;
+        next(client, queue);
+      });
+  }
+}
+
+/**
+ * `kind` read once the folder read before it on this client is done. A read that waited its turn
+ * goes only to `hold`'s connection, and so does what it answers. A read `signal` cancels before it
+ * went leaves the line at once and rejects with `Dropped`; one already sent is never taken back.
+ * With a `bound`, a read goes only when a socket takes it then, and once: it waits that long to go
+ * (else `Unsent` behind another folder read, or `NotSentOffline` with no connection), then from the
+ * send that long for its answer (else `Unanswered`); a stuck read ahead of it settles it at once.
+ * Its connection ending before the answer cuts it off (`ReadCutOff`): it is never sent again.
+ */
+export async function folderRead(
+  client: EngineClient,
+  hold: () => void,
+  kind: "bot.workspace" | "bot.workspace.search",
+  payload: Record<string, unknown>,
+  { signal, bound = null }: { signal?: AbortSignal; bound?: Bound | null } = {},
+): Promise<unknown> {
+  let queue = queues.get(client);
+  if (queue === undefined) {
+    queue = { busy: null, waiting: [], stuck: false, watching: null };
+    queues.set(client, queue);
+  }
+  const line = queue;
+  const answer = await new Promise<unknown>((resolve, reject) => {
+    const job: Job = { kind, payload, hold, bound, resolve, reject, done: false, stop: null };
+    if (signal?.aborted) return settle(job, { error: new Dropped() });
+    if (bound !== null && line.stuck) return settle(job, { error: new Unsent() });
+    const stops: (() => void)[] = [];
+    if (signal !== undefined) {
+      const cancel = () => {
+        if (!job.done && line.busy !== job) leave(client, line, job, new Dropped());
+      };
+      signal.addEventListener("abort", cancel);
+      stops.push(() => signal.removeEventListener("abort", cancel));
+    }
+    if (bound !== null) {
+      const wait = bound.clock.after(bound.ms, () => {
+        if (line.busy === job) return;
+        leave(client, line, job, client.sendsNow() ? new Unsent() : new NotSentOffline());
+      });
+      stops.push(wait);
+    }
+    // Both end when it goes or settles: once it went, it is never taken back, and its answer has
+    // a time of its own.
+    job.stop = () => stops.forEach((stop) => stop());
+    line.waiting.push(job);
+    next(client, line);
+  });
+  hold();
+  return answer;
+}
 
 /** The viewer's marks, on its connection now: another connection's are forgotten. */
 function marksOf(viewer: Viewer): Map<string, string> {
@@ -96,29 +297,18 @@ async function taskFilesPage(
   return page;
 }
 
-/**
- * A page of one folder of the bot's folder, once the folder read before it on this client is done.
- * A read that waited its turn goes only to `hold`'s connection, and so does what it answers.
- */
-async function folderPage(
+/** A page of one folder of the bot's folder, in its turn (`folderRead`). */
+const folderPage = async (
   client: EngineClient,
   hold: () => void,
   botId: string,
   path: string,
   after: string | null,
-) {
-  const read = (reading.get(client) ?? Promise.resolve()).then(() => {
-    hold();
-    return client.read("bot.workspace", { botId, path, after });
-  });
-  reading.set(
-    client,
-    read.catch(() => {}),
-  );
-  const page = (await read) as { entries: FolderEntry[]; next: string | null };
-  hold();
-  return page;
-}
+) =>
+  (await folderRead(client, hold, "bot.workspace", { botId, path, after })) as {
+    entries: FolderEntry[];
+    next: string | null;
+  };
 
 const pageKey = (botId: string, path: string, offset: number) =>
   JSON.stringify([botId, path, offset]);

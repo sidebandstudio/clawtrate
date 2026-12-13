@@ -4,20 +4,17 @@ Every document in the repository, by what you want to do.
 
 ## Use Clawtrate
 
-- [Clawtrate docs](https://clawtrate.dev/docs/): installing, connecting to OpenClaw and everyday use, for people using the app. Its source is [`site/docs/index.html`](../site/docs/index.html).
+- [Clawtrate docs](https://clawtrate.dev/docs/): installing and everyday use, for people using the app. Its source is [`site/docs/index.html`](../site/docs/index.html).
 - [Clawtrate use cases](https://clawtrate.dev/use-cases/): four ways to use a few bots, with setup steps. Its source is [`site/use-cases/index.html`](../site/use-cases/index.html).
 
 ## Run or change Clawtrate
 
-- [Developing Clawtrate](development/README.md): setup, the web preview and the desktop app.
-- [The development gateway](development/dev-gateway.md): the gateway with a scripted model that everything is built against, its instances, plugins, scripted accounts and scenarios.
-- [The iOS app](development/ios.md): what building the iOS app needs, the Simulator build and its checks.
+- [Developing Clawtrate](development/README.md): setup, the web preview and the desktop app, both on the engine.
 - [Testing](development/testing.md): each check, what CI runs, the fixture mode and the visual tests.
-- [The first screen and the look on this computer](development/setup.md): the sandbox a development build and every check need, and running the first screen against a development instance.
-- [The SSH transport's tests](development/ssh.md): running the tests of "Another computer" over SSH against an `sshd` of their own.
+- [The iOS app](development/ios.md): what building the iOS app needs, the Simulator build and its checks.
 - [Packaging](development/packaging.md): building the desktop app for macOS and Windows, signing, and the logo and icons.
 - [Desktop releases](development/releases.md) covers cutting, publishing and withdrawing a Mac beta, release candidates for Stable and Beta, signing checks and the owner's signed trial.
-- [Publishing the bots plugin to npm](development/plugins-publish.md): the workflow that publishes `@clawtrate/clawtrate-bots` with no stored token, its two modes and the one-time first publish.
+- [The push sender](development/push-sender.md): running the service that takes the engine's notifications to APNs against a stand-in, its settings and its tests.
 - [CONTRIBUTING.md](../CONTRIBUTING.md): how to pick up work and open a pull request.
 - [AGENTS.md](../AGENTS.md): the rules every change follows, written for coding agents and people alike.
 - [CREDITS.md](../CREDITS.md): upstream projects, fonts, icon sets, runtimes and contributors credited by Clawtrate.
@@ -25,14 +22,10 @@ Every document in the repository, by what you want to do.
 
 ## Understand how it works
 
-- [Architecture](architecture.md): the pieces and how they talk to each other.
-- [Decisions](decisions.md): versions, protocol choices and the reasons behind them.
-- [The engine](engine-v2.md): the local engine's packages, its record and wire, how it starts an agent, running its tests, and what is untested on Windows.
-- [The engine's guide](../packages/core/README.md): the bridge, the commands the interface sends and the state it reads, for building the interface on `@clawtrate/core`.
-- [The relay protocol](../packages/relay-protocol/README.md): frames, relay messages, the connector's register proof and the end-to-end Noise channel for reaching a gateway through the relay.
-- [The development gateway tool](../tools/dev-gateway/README.md): scripted provider accounts, sign-ins and the account checks.
-- [The computer plugin](../plugins/clawtrate-computer/README.md): a bot's own browser, watched live and taken over by a person.
-- [The rules plugin](../plugins/clawtrate-tool-rules/README.md): what each bot may do with its tools, asked first or never, while the plugin runs.
+- [The engine](engine-v2.md): the engine's packages, its record and wire, how it starts an agent, machines over SSH, bringing bots over, running its tests, and what is untested on Windows.
+- [Decisions](decisions.md): versions, protocol choices and the reasons behind them, including the history of the gateway path.
+- [The bridge](../packages/core/README.md): the commands the interface sends and the state it reads, for building the interface on `@clawtrate/core`. It was written for the gateway path; the engine's client answers the same bridge.
+- [Architecture](architecture.md): how the pieces fit together on the gateway path. The engine's pieces are in [The engine](engine-v2.md).
 
 ## The plan
 
@@ -44,39 +37,31 @@ Every document in the repository, by what you want to do.
 - [The UI standard](design/standard.md): the one list every screen is built and checked against, on the desktop and the iPhone.
 - [Visual language](design/visual-language.md): tokens, type, surfaces, the rail and the plain transcript.
 - [Conversation](design/conversation.md): how a running turn looks, moves and reads.
-- [Work pane](design/work-pane.md): what sits beside the conversation, a task's files, what a bot made and the bot's computer.
-- [Bots](design/bots.md): creating a bot on an account, connecting accounts, a bot's settings and the optional T3 Code integration.
-- [Controls](design/controls.md): what each bot may do and who enforces it, saved approvals, activity, memory, where a bot runs, usage and warning budgets.
-- [Setting up](design/setup.md): the first run, where OpenClaw runs and what Clawtrate found there, connecting on this computer or over SSH, installing OpenClaw, setup codes and approvals.
-- [Effortless setup and connection](design/setup-effortless.md): full access at the first connect, connecting on this Mac from OpenClaw's settings file, approving devices inside Clawtrate, and the first run timed.
+- [Work pane](design/work-pane.md): what sits beside the conversation, a task's files and what a bot made.
+- [A bot's main conversation](design/bot-opens-main.md): a bot's row opens its main conversation, with its other tasks under it.
+- [Bots](design/bots.md): creating a bot on an account, a bot's settings and its account.
+- [Controls](design/controls.md): what each bot may do, what it remembers, where it runs and what it uses.
+- [Machines](design/machines.md): one home for every bot, each working on a machine the person chooses, and what happens while that machine is away.
+- [Routines](design/automation.md): a bot's scheduled messages, their runs, the calendar and the editor.
 - [Search](design/search.md): the Cmd/Ctrl+K palette, what each source covers, opening a result in its place, and the iPhone's scopes.
-- [The Main Bot](design/main-bot-onboarding.md): the first run's chat with the Main Bot, how bots run commands, bots asking to change themselves and other bots through Clawtrate's plugin, proposals, and external agents over MCP.
-- [Bots in Clawtrate](design/bots-in-clawtrate.md): what a bot knows about the app it lives in, the tools it has to change things there, what happens to each change, and how Clawtrate's plugin reaches a gateway with nothing typed.
-- [Clawtrate installs its own plugins](design/plugins-install.md): every way a gateway takes a plugin, the app's own copy on this computer and over SSH, the engine's checks before a plugin runs, the one case that needs a publish, no restart, updates a person asks for, taking a plugin off, and which plugins are added at first setup.
-- [Doing, not asking](design/doing-not-asking.md): every place Clawtrate asks a person, what each becomes under the rule that only something destructive asks, commands on the person's computer, and the order of the conversions.
-- [Title bar](design/titlebar.md): the mark, wordmark and Beta pill, the update button's states, the gear for Settings, and naming a gateway on this device.
+- [Links into a bot's chat](design/links.md): a Clawtrate link that opens a bot's chat with text ready to send.
+- [Bots in Clawtrate](design/bots-in-clawtrate.md): what a bot knows about the app it lives in, the tools it has to change things there, and what happens to each change.
+- [Doing, not asking](design/doing-not-asking.md): every place Clawtrate asks a person, and what each becomes under the rule that only something destructive asks.
+- [Title bar](design/titlebar.md): the mark, wordmark and Beta pill, the update button's states and the gear for Settings.
+- [Notifications on the desktop](design/notifications.md): when a bot finishes or waits for the person, and what choosing the notification opens.
 - [Notifications on the iPhone](design/push.md): how a notification reaches a closed phone, what it may say, asking for permission, opening the right task, the badge, quiet hours and Live Activities.
 - [Prototype](design/prototype/README.md): static pages that show the design working.
 
+Many design documents were written for the gateway path and still name its facts. Where one disagrees with the engine, the engine and [The engine](engine-v2.md) win.
+
 ## Research
 
-- [Gateway capabilities](research/gateway-capabilities.md): what a client can do against an OpenClaw gateway, method by method.
-- [The gateway's Web Push](research/web-push-spike.md): what an OpenClaw gateway sends to an endpoint of ours, for which moments, and to which device, from a development instance.
-- [Provider accounts and T3 Code](research/provider-accounts-and-t3-code.md): how OpenClaw handles provider accounts, and how a bot can work with T3 Code.
-- [The setup flow](research/setup-flow.md): first pairing, setup codes, the gateway's identity, installing and removing OpenClaw, SSH from a shipped app, and Tailscale, from OpenClaw's source and live runs.
-- `research/setup-flow/`: the probe behind the setup flow note.
-- [Connect on this Windows computer](research/setup-flow/windows-local-connect.md): why one-click Connect stays off on Windows, the evidence a gateway started by hand or by a Scheduled Task needs first, and why a gateway inside WSL stays on the address-and-token form.
-- `research/setup-effortless/`: the probe behind the effortless setup design.
-- [Search](research/search.md): what the gateway's message search matches, its order and limits, what a narrower search finds, its cost, and the file and routine lists, from OpenClaw's source and a development instance.
-- `research/search/`: the probe behind the search note.
-- [Steering and Stop](research/steer-stop.md): what the gateway records about a message sent during a run, how a held steer is withdrawn, and what Stop reaches, from OpenClaw's source and a development instance.
-- `research/steer-stop/`: the probe behind the steering and Stop note.
-- [Bots that manage themselves](research/bot-self-management.md): what an OpenClaw plugin can do to change bots, with whose authority, with no tools, and over MCP, from OpenClaw's source and a development instance.
-- `research/bot-self-management/`: a gateway-free stand-in for the contract that note leads to.
-- [Addresses a gateway hands the client](research/remote-content.md): every picture, link, file, page and sign-in address a gateway can hand Clawtrate, who writes it, what each app does with it today, and what Electron, the browser and iOS can enforce.
-- [The model list](research/model-catalog.md): where a bot's model list comes from, what the gateway's picker leaves out, what OpenClaw 2026.10.6 and 2026.11.6 know about OpenAI's models, model ids the catalogue doesn't list, using a model newer than the list, and the gateway's update signals.
-- [MCP Apps](research/mcp-apps.md): what the gateway tells a client about an MCP App result, what showing one needs, and the gateway change that would let a paired device open it.
-- `research/dev-gateway/`: the probes and prototypes behind the capability map.
+- [Search](research/search.md): what the gateway's message search matched, its order, limits and cost. `research/search/` holds its probe.
+- [Steering and Stop](research/steer-stop.md): what the gateway recorded about a message sent during a run, and what Stop reached. `research/steer-stop/` holds its probe.
+- [Addresses handed to the client](research/remote-content.md): every picture, link, file, page and sign-in address the app can be handed, and what Electron, the browser and iOS can enforce.
+- [The model list](research/model-catalog.md): where the gateway's model list came from and how it got newer.
+
+The research and designs for the gateway path alone (setting up and connecting to OpenClaw, its plugins, its settings, the development gateway) were removed from `docs/` once the app ran on its engine. Git history keeps them. Clawtrate is an independent project and is not affiliated with OpenClaw.
 
 ## Writing docs
 

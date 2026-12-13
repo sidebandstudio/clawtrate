@@ -22,7 +22,6 @@ export const SWITCHES = {
   "e2e-engine": "e2e-engine",
   macos: "macos",
   "visual-linux": "visual",
-  "scenario-check": "scenarios",
   "engine-package": "engine",
   windows: "windows",
   keychain: "keychain",
@@ -80,6 +79,7 @@ export const KNOWN = [
   "tsconfig.json",
   "visual",
   "vitest.config.ts",
+  "vitest.older-clients.config.ts",
 ];
 
 // The lists below are git pathspecs, read with :(glob).
@@ -111,6 +111,7 @@ export const MACOS_PATHS = [
   "apps/desktop/src/host/saved-view.ts",
   "apps/desktop/src/host/machine-socket.ts",
   "apps/desktop/src/host/phone-wifi.ts",
+  "apps/desktop/src/host/paired-devices.ts",
   "apps/desktop/src/host/gateway-before.ts",
   "apps/desktop/src/engine/**",
   "apps/desktop/src/web-host/setup-look.ts",
@@ -148,31 +149,6 @@ export const MACOS_PATHS = [
   "packages/machines/**",
 ];
 
-// The scenario check runs on a pull request only when it changes one of SCENARIOS_PATHS: the
-// development gateway, the files the check reaches outside it, the plugins it loads, the OpenClaw
-// pins, the root manifest, lockfile and workspace file, and ci.yml (#693). The app's own code
-// under packages/ and apps/ is left out: test/ci-scenarios-gate.test.ts checks the list against
-// the check's imports, and they reach none of it. packages/core/package.json pins the gateway
-// client and protocol, as the development gateway's own package.json does. The root package.json,
-// the lockfile and pnpm-workspace.yaml decide what the job installs, Playwright's Chromium among it.
-export const SCENARIOS_PATHS = [
-  ".github/workflows/ci.yml",
-  ".github/scripts/install-browser.sh",
-  "package.json",
-  "pnpm-lock.yaml",
-  "pnpm-workspace.yaml",
-  "tools/dev-gateway/**",
-  "e2e/scenario-check.ts",
-  "e2e/global-setup.ts",
-  "e2e/ports.ts",
-  "e2e/run-record.ts",
-  "plugins/clawtrate-bots/**",
-  "plugins/clawtrate-computer/**",
-  "plugins/clawtrate-dev-signin/**",
-  "plugins/clawtrate-tool-rules/**",
-  "packages/core/package.json",
-];
-
 // The engine-package job runs on a pull request only when it changes one of ENGINE_PATHS: the
 // packaging script and the files it imports, the engine and the workspace packages it bundles,
 // the machines package whose macOS floor it holds Node.js to, the notices it ships, the install
@@ -186,7 +162,6 @@ export const ENGINE_PATHS = [
   "pnpm-workspace.yaml",
   "apps/desktop/packaging/**",
   "apps/desktop/src/main/identity.ts",
-  "apps/desktop/src/main/carried-plugins.ts",
   "apps/desktop/src/main/engine-package.ts",
   "apps/desktop/src/main/update/**",
   "site/install.sh",
@@ -248,7 +223,6 @@ const anyOf = (globs: readonly string[]) => {
 };
 
 const inMacos = anyOf(MACOS_PATHS);
-const inScenarios = anyOf(SCENARIOS_PATHS);
 const inEngine = anyOf(ENGINE_PATHS);
 const inMobile = anyOf(MOBILE_PATHS);
 const inEnginePackages = anyOf(ENGINE_PACKAGE_PATHS);
@@ -330,10 +304,6 @@ export function plan(run: Run): Decision {
         const name = /^visual\/baselines\/linux\/(.+)$/.exec(file)?.[1];
         return name !== undefined && (run.hasMacTwin?.(name) ?? true);
       }),
-  );
-  set(
-    "scenarios",
-    code.find((file) => inScenarios(file)),
   );
   set(
     "engine",

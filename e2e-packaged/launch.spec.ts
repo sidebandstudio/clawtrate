@@ -32,7 +32,6 @@ import { openInstance } from "../tools/dev-gateway/src/cli.ts";
 import { provenEndpoint } from "../tools/dev-gateway/src/endpoint.ts";
 import { gatedSpawn, parseJsonOutput } from "../tools/dev-gateway/src/env.ts";
 import { runDirFor } from "../tools/dev-gateway/src/instance.ts";
-import { packagedCarried } from "../apps/desktop/packaging/carried-plugins.ts";
 import { fuseMismatches } from "../apps/desktop/packaging/fuse-check.ts";
 import { newerCopy, packagedManifest } from "../apps/desktop/packaging/newer-copy.ts";
 import { parseVersion } from "../apps/desktop/src/main/update/version.ts";
@@ -42,6 +41,7 @@ import { ON_ENGINE } from "../apps/desktop/src/engine/mode.ts";
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
+import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
 import { debuggingPort } from "./desktop-driver.ts";
 import { quitWithin, withCleanup } from "./quit.ts";
 import { dictionaryRequests, requestsSoFar } from "./net-log.ts";
@@ -342,7 +342,7 @@ test("makes a bot, gets its reply and makes a task on its engine, from its windo
   const transcript = page.getByTestId("transcript");
   await expect(
     transcript.getByRole("heading", {
-      level: 1,
+      level: 2,
       name: /^(Send a message to start|Nothing here yet)$/,
     }),
   ).toBeVisible({ timeout: 20_000 });
@@ -360,6 +360,51 @@ test("makes a bot, gets its reply and makes a task on its engine, from its windo
   await expect
     .poll(async () => (await hello()).state.tasksByBot[botId]?.map((task) => task.key) ?? [])
     .toContain(key);
+});
+
+test("F-307: a PDF the bot hands over is drawn in the Work pane of the built window", async () => {
+  // Made in Juniper's own folder under the engine's home, as its agent writes a file; the scripted
+  // agent hands it over with the engine's send_file, over the engine's tool server.
+  const bot = (await hello()).state.bots.find((each) => each.name === "Juniper");
+  expect(bot, "the bot the test before made").toBeDefined();
+  const pdf = twoPagePdf();
+  const folder = join(USER_DATA, "engine", "bots", bot!.id, "out");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "reviews-draft.pdf"), pdf);
+  // Its row opens its chat; a row already open would close on a second press.
+  const juniper = page.getByTestId("bot-list").getByRole("button", { name: /^Juniper\b/ });
+  if ((await juniper.getAttribute("aria-expanded")) !== "true") await juniper.click();
+  const transcript = page.getByTestId("transcript");
+  const composer = page.getByTestId("composer-input");
+  await composer.fill("Please hand over out/reviews-draft.pdf");
+  await composer.press("Enter");
+  await expect(transcript.getByText(HANDED_OVER, { exact: true })).toHaveCount(1, {
+    timeout: 30_000,
+  });
+  await transcript
+    .getByRole("button", { name: /^reviews-draft\.pdf, .*Open in the Work pane\.$/ })
+    .click();
+  const reader = page.getByTestId("work-panel").getByTestId("artifact-reader");
+  await expect(reader).toHaveAttribute("data-body", "pdf", { timeout: 30_000 });
+  await expect(reader.locator(".pdf-page")).toHaveCount(2);
+  await expect(reader.locator(".pdf-page").first()).toHaveAttribute("aria-label", "Page 1 of 2");
+  // Drawn by the reader's worker from the built window's own file:// page, not only sized: the
+  // pages say they are drawn, the first carries its text in dark ink, and nothing says it can't
+  // be shown.
+  await expect(reader.locator(".pdf-page[data-drawn]")).toHaveCount(2, { timeout: 30_000 });
+  const ink = await reader
+    .locator(".pdf-canvas")
+    .first()
+    .evaluate((element) => {
+      const canvas = element as HTMLCanvasElement;
+      const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+      let dark = 0;
+      for (let at = 0; at < data.length; at += 4)
+        if (data[at]! < 128 && data[at + 3]! > 0) dark += 1;
+      return dark;
+    });
+  expect(ink).toBeGreaterThan(50);
+  await expect(reader.getByTestId("artifact-cannot")).toHaveCount(0);
 });
 
 test("starts with the update tracks compiled into the packaged app", async () => {
@@ -516,18 +561,6 @@ test("keeps the fuses it was packaged with", async () => {
   // Read from the binary as it was built or installed: Node's own entry points
   // off, and only its archive loaded, checked against its hash.
   expect(await fuseMismatches(packagedExecutable(APP), process.platform)).toEqual([]);
-});
-
-test("carries the voice plugin outside its archive, as the list inside it names it", () => {
-  const { list, tarballs } = packagedCarried(
-    WINDOWS ? join(APP, "resources") : join(APP, "Contents/Resources"),
-  );
-  expect(list.plugins.map((plugin) => plugin.pluginId)).toEqual(["clawtrate-voice"]);
-  expect(readdirSync(tarballs)).toEqual(list.plugins.map((plugin) => plugin.file));
-  for (const plugin of list.plugins) {
-    const bytes = readFileSync(join(tarballs, plugin.file));
-    expect(`sha512-${createHash("sha512").update(bytes).digest("base64")}`).toBe(plugin.integrity);
-  }
 });
 
 function runEndpoint() {

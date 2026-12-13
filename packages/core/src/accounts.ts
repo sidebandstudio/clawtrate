@@ -148,7 +148,8 @@ export type GatewayAccount = {
   type: string | null;
   /**
    * `ok`, `expiring`, `expired`, `missing` or `static`; on the engine also `not-found`, its
-   * agent's program not on the computer, where `missing` is signed out.
+   * agent's program not on the computer, where `missing` is signed out, `unchecked`, no look at it
+   * finished, and `unknown`, its program there with nothing to say whether it is signed in.
    */
   status: string | null;
   expiresAt: number | null;
@@ -185,6 +186,26 @@ export type GatewayAccount = {
   homeChanged?: true;
   /** On the engine, while a turn on it last stopped on its usage limit: when that resets, if said. */
   out?: { until: number | null };
+  /**
+   * On the engine, a named one's own sign-in, as its program's last finished look of its own folder
+   * found it: `unchecked` until one has finished. Absent on an agent's own, whose `status` is its
+   * agent's, and from an engine that doesn't say.
+   */
+  ownSignIn?: "ready" | "not-signed-in" | "not-found" | "unchecked" | "unknown";
+  /** With `ownSignIn` `not-signed-in`: its program couldn't be reached, so it isn't confirmed. */
+  ownSignedOutBecause?: "unreachable";
+  /** On the engine, the engine's own id of the subscription, as a run names the one it ran on. */
+  subscription?: string;
+};
+
+/**
+ * On the engine, what became of a removed subscription's folder: removed (`deleted`), nothing at
+ * its path (`gone`), left whole (`kept`, or `given`, the person's own), not checked (`unchecked`),
+ * or not known yet (`unknown`). `home` is where it is on the engine's computer.
+ */
+export type FolderRemoval = {
+  outcome: "deleted" | "gone" | "kept" | "given" | "unchecked" | "unknown";
+  home?: string;
 };
 
 /** What the person does in a sign-in, predicted from the method; the steps decide. */

@@ -283,26 +283,6 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
     expect(run.gone()).toBe(true);
   });
 
-  it("recovers the setup checks' own instance, named for its run", () => {
-    const run = aRun(deadProcess());
-    run.record.instances.push({ name: `e2e-${run.record.run}-setup`, runId: newRunId() });
-    saveRecord(run.records, run.record);
-    expect(readRecord(recordPath(run.records, run.record.run))?.instances).toContainEqual(
-      expect.objectContaining({ name: `e2e-${run.record.run}-setup` }),
-    );
-  });
-
-  it("recovers the bot voice check's own instance, and resets it with the rest", () => {
-    const run = aRun(deadProcess());
-    run.record.instances.push({ name: `e2e-${run.record.run}-voice`, runId: newRunId() });
-    saveRecord(run.records, run.record);
-    expect(readRecord(recordPath(run.records, run.record.run))?.instances).toContainEqual(
-      expect.objectContaining({ name: `e2e-${run.record.run}-voice` }),
-    );
-    recoverDeadRuns(run.records, run.reset, run.log);
-    expect(run.resets).toContainEqual(expect.stringContaining(`e2e-${run.record.run}-voice`));
-  });
-
   it("recovers the skill notes check's own instance: stops its host, removes its folders and record, and resets it", () => {
     const host = liveProcess();
     const run = aRun(deadProcess(), host);
@@ -324,7 +304,9 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
           /`e2e-\$\{(?:record\.run|run|RUN)\}(-[a-z]+)?`/g,
         ))
           named.add(suffix ?? "");
-    expect([...named].sort()).toEqual([...INSTANCE_SUFFIXES].sort());
+    // The list also keeps the suffixes of the specs since removed, so a run of theirs that was
+    // cut short is still recovered.
+    for (const suffix of named) expect(INSTANCE_SUFFIXES).toContain(suffix);
     const run = aRun(deadProcess());
     for (const suffix of named)
       run.record.instances.push({ name: `e2e-${run.record.run}${suffix}`, runId: newRunId() });
@@ -333,23 +315,6 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
     expect(run.gone()).toBe(true);
     for (const suffix of named)
       expect(run.resets).toContainEqual(expect.stringContaining(`e2e-${run.record.run}${suffix} `));
-  });
-
-  it("resets an instance in the home it was started in, before that home is removed", () => {
-    const run = aRun(deadProcess());
-    const home = run.record.dirs[0]!;
-    run.record.instances.push({ name: `e2e-${run.record.run}-path`, runId: newRunId(), home });
-    saveRecord(run.records, run.record);
-    const seen: string[] = [];
-    const reset = (name: string, _runId: string, at?: string) =>
-      void seen.push(`${name} ${at ?? "(own home)"} ${at !== undefined && existsSync(at)}`);
-    recoverDeadRuns(run.records, reset, run.log);
-    expect(seen).toEqual([
-      `e2e-${run.record.run}-path ${home} true`,
-      `e2e-${run.record.run} (own home) false`,
-      `e2e-${run.record.run}-other (own home) false`,
-    ]);
-    expect(run.gone()).toBe(true);
   });
 
   it("keeps the folders and the record when a reset fails, so the next run tries again", () => {
@@ -361,63 +326,19 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
     expect(run.kept()).toBe(true);
   });
 
-  it("leaves alone a record whose instance names a home that isn't one of the run's folders", () => {
+  it("leaves alone a record whose instance names a home, as an earlier version recorded", () => {
     const run = aRun(deadProcess());
-    const elsewhere = own(tempDir("clawtrate-home-"));
+    const home = run.record.dirs[0]!;
     run.record.instances.push({
       name: `e2e-${run.record.run}-path`,
       runId: newRunId(),
-      home: elsewhere,
-    });
-    saveRecord(run.records, run.record);
-    expect(readRecord(recordPath(run.records, run.record.run))).toBeNull();
-    run.record.dirs.push(elsewhere);
-    saveRecord(run.records, run.record);
-    // One of its folders, but not a run's temporary folder.
-    expect(readRecord(recordPath(run.records, run.record.run))).toBeNull();
-  });
-
-  it("leaves alone a record whose instance's home is a link out of the run's temporary folder", () => {
-    const run = aRun(deadProcess());
-    const elsewhere = own(tempDir("clawtrate-elsewhere-"));
-    // Named as a run's folder, directly in the temporary folder, but leading elsewhere.
-    const link = own(join(tmpdir(), `${TEMP_PREFIX}link-${process.pid}`));
-    symlinkSync(elsewhere, link);
-    run.record.dirs.push(link);
-    run.record.instances.push({
-      name: `e2e-${run.record.run}-path`,
-      runId: newRunId(),
-      home: link,
-    });
+      home,
+    } as RunRecord["instances"][number]);
     saveRecord(run.records, run.record);
     expect(readRecord(recordPath(run.records, run.record.run))).toBeNull();
     recoverDeadRuns(run.records, run.reset, run.log);
     expect(run.resets).toEqual([]);
-    expect(existsSync(elsewhere)).toBe(true);
-  });
-
-  it("reads a record's homes in the temporary folder its run had, whatever TMPDIR the next run has", () => {
-    const saved = process.env.TMPDIR;
-    const [first, next] = [own(tempDir("clawtrate-tmp-a-")), own(tempDir("clawtrate-tmp-b-"))];
-    try {
-      process.env.TMPDIR = first;
-      const run = aRun(deadProcess());
-      const home = run.record.dirs[0]!;
-      run.record.instances.push({ name: `e2e-${run.record.run}-path`, runId: newRunId(), home });
-      saveRecord(run.records, run.record);
-      const path = recordPath(run.records, run.record.run);
-      // The same TMPDIR, then another: the record is read, and its home is reset and removed.
-      expect(readRecord(path)?.tmp).toBe(first);
-      process.env.TMPDIR = next;
-      expect(readRecord(path)?.instances.at(-1)?.home).toBe(home);
-      const seen: string[] = [];
-      recoverDeadRuns(run.records, (name, _id, at) => void seen.push(`${name} ${at}`), run.log);
-      expect(seen[0]).toBe(`e2e-${run.record.run}-path ${home}`);
-      expect(run.gone()).toBe(true);
-    } finally {
-      if (saved === undefined) delete process.env.TMPDIR;
-      else process.env.TMPDIR = saved;
-    }
+    expect(existsSync(home)).toBe(true);
   });
 
   it("removes a resolved folder of a run whose temporary folder is reached through a link (#1401, 13)", () => {

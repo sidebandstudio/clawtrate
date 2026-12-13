@@ -26,9 +26,17 @@ import { tempDir } from "./temp-dir.ts";
 
 const execFileAsync = promisify(execFile);
 
-export const STATUSES = ["todo", "done", "desktop done", "gap"] as const;
+export const STATUSES = ["todo", "done", "desktop done", "gap", "retired"] as const;
 
-export type ParityRow = { id: string; platform: string; status: string };
+/** A row as the checks read it. `target` is the target cell, which a retired row's evidence is in. */
+export type ParityRow = { id: string; platform: string; status: string; target?: string };
+
+/**
+ * A retired row's target cell: the pull request that removed the behaviour, what went away, and
+ * either the live row that carries it now or a product decision that it has none.
+ */
+const RETIRED =
+  /^retired: removed in #([1-9]\d*); (.*?); (?:successor (F-\d{3})|no successor, decided by (lead|product desk) on (\d{4}-\d{2}-\d{2}))$/;
 
 /** A check that will run, as the titles from its outermost group down to the test. */
 export type CheckPath = string[];
@@ -39,9 +47,10 @@ export function parseTable(markdown: string): ParityRow[] {
     .split("\n")
     .filter((line) => /^\| F-\d{3} \|/.test(line))
     .map((line) => {
-      const cells = line.split("|").map((cell) => cell.trim());
-      // A row starts and ends with a pipe, so the first and last cells are empty.
-      return { id: cells[1]!, platform: cells[3]!, status: cells.at(-2)! };
+      // A pipe inside a cell is written \|, so the cells are split only at unescaped pipes. A row
+      // starts and ends with a pipe, so the first and last cells are empty.
+      const cells = line.split(/(?<!\\)\|/).map((cell) => cell.trim());
+      return { id: cells[1]!, platform: cells[3]!, status: cells.at(-2)!, target: cells[5]! };
     });
 }
 
@@ -195,6 +204,10 @@ export function parityProblems(
     if (row.status === "desktop done" && row.platform !== "both") {
       problems.push(`${row.id}: "desktop done" is only for rows whose platform is both`);
     }
+    if (row.status === "retired") {
+      problems.push(...retiredProblems(row, rows, desktop, ios));
+      continue;
+    }
     if (row.status !== "done" && row.status !== "desktop done") continue;
     if (!desktop.has(row.id) && !ios.has(row.id)) {
       problems.push(`${row.id}: marked ${row.status}, but no check that runs names it`);
@@ -209,5 +222,57 @@ export function parityProblems(
   }
   for (const id of new Set([...desktop, ...ios]))
     if (!ids.has(id)) problems.push(`${id}: a check names it, but the table has no such row`);
+  return problems;
+}
+
+/** A date that is real, written as YYYY-MM-DD. */
+function isIsoDate(text: string): boolean {
+  const date = new Date(`${text}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === text;
+}
+
+/**
+ * What is wrong with a retired row. Its target cell must name the pull request that removed the
+ * behaviour and what went away, then either a successor row that is not retired and has a check
+ * that runs on each platform the retired row covered, or a dated product decision that it has none.
+ */
+function retiredProblems(
+  row: ParityRow,
+  rows: ParityRow[],
+  desktop: Set<string>,
+  ios: Set<string>,
+): string[] {
+  const found = RETIRED.exec(row.target ?? "");
+  if (!found)
+    return [
+      `${row.id}: retired, but its target is not "retired: removed in #N; what went away; successor F-NNN" or "…; no successor, decided by lead or product desk on YYYY-MM-DD"`,
+    ];
+  const [, , what, successor, , decided] = found;
+  const problems: string[] = [];
+  if (what!.trim().length === 0)
+    problems.push(`${row.id}: retired, but says nothing of what went away`);
+  if (decided !== undefined) {
+    if (!isIsoDate(decided))
+      problems.push(`${row.id}: retired, but "${decided}" is not a real date`);
+    return problems;
+  }
+  if (successor === row.id)
+    return [...problems, `${row.id}: retired, but names itself as its successor`];
+  const next = rows.find((each) => each.id === successor);
+  if (!next)
+    return [...problems, `${row.id}: retired, but its successor ${successor} is not a row`];
+  if (next.status === "retired")
+    return [...problems, `${row.id}: retired, but its successor ${successor} is retired too`];
+  if (next.status !== "done" && next.status !== "desktop done")
+    return [
+      ...problems,
+      `${row.id}: retired, but its successor ${successor} has no check (${next.status})`,
+    ];
+  const coversDesktop = (platform: string) => platform === "desktop" || platform === "both";
+  const coversIos = (platform: string) => platform === "iOS" || platform === "both";
+  if (coversDesktop(row.platform) && (!coversDesktop(next.platform) || !desktop.has(successor!)))
+    problems.push(`${row.id}: retired, but its successor ${successor} has no desktop check`);
+  if (coversIos(row.platform) && (!coversIos(next.platform) || !ios.has(successor!)))
+    problems.push(`${row.id}: retired, but its successor ${successor} has no iOS check`);
   return problems;
 }

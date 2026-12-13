@@ -486,6 +486,19 @@ describe("make_bot", () => {
   });
 });
 
+describe("a made bot's model choice", () => {
+  it("is its maker's as kept, never one made when it is made", async () => {
+    const e = await engine([{ name: "Ada", model: "m1" }]);
+    const ada = e.record.shell().bots.find((each) => each.name === "Ada")!.id;
+    // Ada's model was chosen on another subscription: it doesn't count where she runs now.
+    const db = new DatabaseSync(e.path);
+    onTestFinished(() => db.close());
+    db.prepare("UPDATE bots SET model_subscription = 'elsewhere' WHERE id = ?").run(ada);
+    const { id } = await e.make(ada, "Flights");
+    expect(e.bot(id)).toMatchObject({ model: "m1", modelSubscription: "elsewhere" });
+  });
+});
+
 describe("bot.make.undo", () => {
   it("removes exactly that bot into the removed bots' place and marks its line, once", async () => {
     const e = await engine();

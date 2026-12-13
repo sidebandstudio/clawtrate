@@ -126,7 +126,7 @@
     - definition:
       - 'button "What it''s for: Looks after the home server and tells me when something needs me.. Change"': Looks after the home server and tells me when something needs me.
     - heading "Model" [level=3]
-    - button "Runs on, Codex. Open.": Runs on Codex
+    - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
     - 'button "Model: Codex''s default"': Model Codex's default
     - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
     - switch "Ask before changes"
@@ -135,5 +135,5 @@
     - button "Duplicate…"
     - button "Export…"
     - button "Delete bot…"
-  - status: Otto is no longer locked
+  - status
 - status

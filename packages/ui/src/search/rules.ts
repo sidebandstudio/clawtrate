@@ -4,6 +4,7 @@
 // iPhone's search screen both read them from here.
 
 import type { Bot, ClawtrateState, MessageHit, MessageSearch, Transcript } from "@clawtrate/core";
+import { machineName } from "../format.ts";
 import { messageOf } from "../message-words.ts";
 import { plural, type IndexedLink } from "./match.ts";
 
@@ -36,6 +37,15 @@ export const SEARCH_WORDS = {
   nothing: (query: string) => `No results for “${query}”.`,
   notConnected: (sources: string, gateway: string) =>
     `${sources} weren't searched: ${gateway} isn't connected.`,
+  /** On the engine: a bot's files not searched, as the connection's folder read didn't finish. */
+  filesUnsent: (bot: string) =>
+    `${bot}'s files weren't searched. Clawtrate was waiting for another folder.`,
+  /** On the engine, offline: the machine by its name, never its address. */
+  notConnectedOn: (on: string) =>
+    `Messages and files weren't searched. Clawtrate isn't connected to ${on}.`,
+  placeholder: "Search bots, tasks, messages, files, links, routines and settings",
+  /** On the engine, which can't search routines yet (`asksRoutines`). */
+  placeholderOnEngine: "Search bots, tasks, messages, files, links and settings",
   botsStale: "Couldn't load the gateway's bots. Showing the bots loaded before.",
   /** On the engine, the machine whose bots couldn't be loaded. */
   botsStaleOn: (on: string) => `Couldn't load the bots on ${on}. Showing the ones loaded before.`,
@@ -48,6 +58,14 @@ export const SEARCH_WORDS = {
   openLatest: "Open the task at its latest",
   loadFailed: (why: string) => `Couldn't load this conversation: ${why}.`,
 } as const;
+
+/**
+ * Whether a search asks for routines: not on the engine, which can't search them yet, so there
+ * it has no request, group, retry or words of its own (#2523). Told by the connection alone,
+ * never by a refusal. A routine's messages in a task are still found among the messages.
+ */
+export const asksRoutines = (connection: { engine?: true | undefined }) =>
+  connection.engine !== true;
 
 /**
  * What a message reply says it left out, as lines: they change what its results mean, so they
@@ -496,7 +514,9 @@ export function searchStatus(at: {
     ...stale,
     at.connected || at.notSearched === null
       ? ""
-      : SEARCH_WORDS.notConnected(at.notSearched, at.gatewayName),
+      : at.where === undefined
+        ? SEARCH_WORDS.notConnected(at.notSearched, at.gatewayName)
+        : SEARCH_WORDS.notConnectedOn(at.where),
   ].filter(Boolean);
 }
 
@@ -524,3 +544,14 @@ export function announcement(drawn: readonly GroupFacts[], status: readonly stri
     .filter(Boolean)
     .join(" ");
 }
+
+/**
+ * Where the palette searches, as its lines name it: on the engine, the machine by its name ("your
+ * machine" until it gives one), from the host's own mode before the engine's first welcome too;
+ * undefined for a gateway.
+ */
+export const searchPlace = (
+  connection: { engine?: true | undefined; computer?: string | undefined },
+  hostOnEngine: boolean,
+): string | undefined =>
+  connection.engine === true || hostOnEngine ? machineName(connection) : undefined;

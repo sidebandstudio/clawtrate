@@ -9,7 +9,7 @@
 // here: they open in the picture viewer, from the conversation.
 
 import { MAX_HANDED_FILES, type FileReaderContext } from "./files.ts";
-import { cleanFileName } from "./mapping.ts";
+import { cleanFileName } from "./file-names.ts";
 
 /** One file the gateway lists for the task: its id for `readChatFile`, and its place. */
 export type HandedFileEntry = {

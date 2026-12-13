@@ -2,6 +2,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import { readMeta, transaction, writeMeta } from "../schema.ts";
 import type { Scope } from "../wire/frames.ts";
+import type { PushKey } from "./brief.ts";
+import type { PushChoices } from "./push.ts";
 
 export interface DeviceRow {
   id: string;
@@ -16,6 +18,10 @@ export interface DeviceRow {
   claimed: boolean;
   /** Where its notifications go while it has no socket open; null when it gave none. */
   pushAddress: string | null;
+  /** What it chose about them, given with the address; null with none. */
+  pushChoices: PushChoices | null;
+  /** The key its briefs are sealed to, given with the address; null with none. */
+  pushKey: PushKey | null;
 }
 
 export interface DeviceRows {
@@ -25,7 +31,12 @@ export interface DeviceRows {
   rename(id: string, name: string): void;
   seen(id: string, at: number): void;
   claim(id: string): void;
-  setPush(id: string, address: string | null): void;
+  setPush(
+    id: string,
+    address: string | null,
+    choices: PushChoices | null,
+    key: PushKey | null,
+  ): void;
   sharing(): boolean;
   /** Off removes every row with it. */
   setSharing(on: boolean): void;
@@ -43,6 +54,11 @@ const toRow = (row: Record<string, unknown>): DeviceRow => ({
   lastSeenAt: Number(row.last_seen_at),
   claimed: row.claimed === 1,
   pushAddress: row.push_address == null ? null : String(row.push_address),
+  pushChoices:
+    row.push_choices_json == null
+      ? null
+      : (JSON.parse(String(row.push_choices_json)) as PushChoices),
+  pushKey: row.push_key_json == null ? null : (JSON.parse(String(row.push_key_json)) as PushKey),
 });
 
 export function deviceRows(db: DatabaseSync): DeviceRows {
@@ -69,8 +85,17 @@ export function deviceRows(db: DatabaseSync): DeviceRows {
     seen: (id, at) =>
       void db.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").run(at, id),
     claim: (id) => void db.prepare("UPDATE devices SET claimed = 1 WHERE id = ?").run(id),
-    setPush: (id, address) =>
-      void db.prepare("UPDATE devices SET push_address = ? WHERE id = ?").run(address, id),
+    setPush: (id, address, choices, key) =>
+      void db
+        .prepare(
+          "UPDATE devices SET push_address = ?, push_choices_json = ?, push_key_json = ? WHERE id = ?",
+        )
+        .run(
+          address,
+          choices === null ? null : JSON.stringify(choices),
+          key === null ? null : JSON.stringify(key),
+          id,
+        ),
     sharing: () => readMeta(db, SHARING) === "on",
     setSharing(on) {
       transaction(db, () => {
