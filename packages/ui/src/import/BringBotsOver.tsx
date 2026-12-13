@@ -448,12 +448,16 @@ function Bringing({
   run,
   running,
   bots,
+  where,
   onStop,
+  onCheckAgain,
 }: {
   run: BringRun;
   running: EngineImport | undefined;
   bots: readonly Bot[];
+  where: string;
   onStop: () => void;
+  onCheckAgain: () => void;
 }) {
   const states = botStates(run, running);
   const ids = botIds(run);
@@ -503,9 +507,19 @@ function Bringing({
           {run.stopNote === "running" ? W.stopStillRunning : W.stopUnsure}
         </p>
       )}
+      {run.unsettled !== undefined && (
+        <p className="other-fine bring-fine" role="status" data-testid="bring-check-failed">
+          {W.checkFailed(where)}
+        </p>
+      )}
       <div className="bring-foot">
         <p className="fr-line">{W.canClose}</p>
         <span className="fr-sp" />
+        {run.unsettled !== undefined && (
+          <button type="button" className="button" data-size="sm" onClick={onCheckAgain}>
+            {W.checkAgain}
+          </button>
+        )}
         <button
           type="button"
           className="button"
@@ -708,7 +722,16 @@ export function BringBotsOver({
   let back: (() => void) | undefined;
   if (run !== null && !ended) {
     title = W.bringing(run.bots.length);
-    body = <Bringing run={run} running={running} bots={bots} onStop={over.stop} />;
+    body = (
+      <Bringing
+        run={run}
+        running={running}
+        bots={bots}
+        where={where}
+        onStop={over.stop}
+        onCheckAgain={over.checkAgain}
+      />
+    );
   } else if (run !== null && view.at === "left") {
     title = W.whatStayed;
     body = (
@@ -813,11 +836,16 @@ export function BringNotice({
   onClose,
   startUnsureOn = null,
   onCloseStartUnsure = () => {},
+  where = "this computer",
+  onCheckAgain = () => {},
 }: {
   run: BringRun | null;
   onShow: () => void;
   onRetry: () => void;
   onClose: () => void;
+  /** Where the bringing over runs, for a run whose end couldn't be read. */
+  where?: string;
+  onCheckAgain?: () => void;
   /** Where a start went whose outcome is unknown, on that machine only: its notice, until closed. */
   startUnsureOn?: string | null;
   onCloseStartUnsure?: () => void;
@@ -832,6 +860,25 @@ export function BringNotice({
           aria-label={W.close}
           title={W.close}
           onClick={onCloseStartUnsure}
+        >
+          <CloseIcon />
+        </button>
+      </div>
+    );
+  // A run whose end couldn't be read: said, with Check again, until it is known.
+  if (run?.unsettled !== undefined)
+    return (
+      <div className="bring-notice" role="status" data-testid="bring-notice">
+        <p>{W.checkFailed(where)}</p>
+        <button type="button" className="button" data-size="sm" onClick={onCheckAgain}>
+          {W.checkAgain}
+        </button>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={W.close}
+          title={W.close}
+          onClick={onClose}
         >
           <CloseIcon />
         </button>

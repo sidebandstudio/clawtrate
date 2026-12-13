@@ -25,6 +25,9 @@ export const BOT_GONE_REFUSALS: readonly string[] = [
   "That bot is removed.",
 ];
 
+/** Why an Undo removed nothing: its import is still running, and adds bots as it goes. */
+export const IMPORT_STILL_RUNNING = "That import is still running, so nothing was removed.";
+
 /** Why a bringing over's start, stop or undo was not sent: the window wrote on another connection. */
 export const IMPORT_MOVED = "That was asked on another connection, so nothing was sent.";
 
@@ -200,6 +203,7 @@ export const IMPORT_COMMANDS = {
   async importUndo({ importId, sources, stamp }, { client, signal }) {
     onThisConnection(client, stamp, signal);
     const result = (await client.read("import.result", { importId })) as Result;
+    if (result.status === "running") throw new Error(IMPORT_STILL_RUNNING);
     const chosen = new Set(sources);
     const made = result.bots.filter(
       (bot) => bot.made === true && bot.botId !== null && chosen.has(bot.source),

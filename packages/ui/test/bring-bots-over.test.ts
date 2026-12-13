@@ -93,6 +93,7 @@ const idle: BringOver = {
   retry: () => {},
   startUnsure: false,
   dismissStartUnsure: () => {},
+  checkAgain: () => {},
 };
 
 function sheet(options: {
@@ -673,6 +674,40 @@ describe("the desk's round 3", () => {
       "\nWe couldn't confirm whether the import stopped.\n",
     );
     expect(sheet({ run: running("running") })).not.toMatch(/<button[^>]*disabled[^>]*>Stop</);
+  });
+
+  it("a run whose end couldn't be read says so where it runs, with Check again and Stop, and no Undo", () => {
+    const run: BringRun = {
+      home: HOME,
+      product: "openclaw",
+      bots: [{ ...preview("Otto"), agent: "claude" }],
+      queue: [],
+      imports: ["i1"],
+      current: null,
+      stopped: false,
+      results: [],
+      undoing: false,
+      unsettled: "i1",
+    };
+    const shown = text(sheet({ run, where: "homelab" }));
+    expect(shown).toContain("\nWe couldn't check whether the import finished on homelab.\n");
+    expect(shown).toContain("\nCheck again\n");
+    expect(shown).toContain("\nStop\n");
+    expect(shown).not.toContain("\nUndo\n");
+    const notice = text(
+      renderToStaticMarkup(
+        createElement(BringNotice, {
+          run,
+          onShow: () => {},
+          onRetry: () => {},
+          onClose: () => {},
+          where: "homelab",
+        }),
+      ),
+    );
+    expect(notice).toContain("We couldn't check whether the import finished on homelab.");
+    expect(notice).toContain("Check again");
+    expect(notice).not.toContain("Try again");
   });
 
   it("a start that wasn't confirmed has its own notice, with Close only", () => {

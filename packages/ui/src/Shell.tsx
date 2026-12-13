@@ -1997,6 +1997,8 @@ export function Shell({
               bringOver.startUnsure ? (state.connection.computer ?? "this computer") : null
             }
             onCloseStartUnsure={bringOver.dismissStartUnsure}
+            where={state.connection.computer ?? "this computer"}
+            onCheckAgain={bringOver.checkAgain}
           />
         )}
         {botComputer !== null && (

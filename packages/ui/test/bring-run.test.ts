@@ -2,7 +2,13 @@
 // hooks: state, refs, callbacks and effects, each kept by its place and re-run on each change, so
 // the engine's answers can be held and let go in the order a busy computer gives them.
 
-import type { ClawtrateBridge, EngineImport, ImportHome, ImportResult } from "@clawtrate/core";
+import {
+  HostReplyLost,
+  type ClawtrateBridge,
+  type EngineImport,
+  type ImportHome,
+  type ImportResult,
+} from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
 import {
   botStates,
@@ -564,14 +570,15 @@ describe("a bringing over bound to its engine and its run", () => {
     expect(calls.filter((step) => step.type === "importStart")).toHaveLength(1);
   });
 
-  it("ends partway, offering Try again, when reads keep failing, and never starts a run again", async () => {
+  it("leaves a run whose reads keep failing unsettled, with no Try again, and never starts a run after it", async () => {
     vi.useFakeTimers();
     try {
       const run = twoAgents(() => Promise.reject(new Error("no answer")));
       run.hold.start("home", "openclaw", [BOT, SCOUT]);
       await vi.advanceTimersByTimeAsync(10 * RECHECK_MS);
-      expect(run.hold.run).toMatchObject({ current: null, queue: [] });
-      expect(noticeOf(run.hold.run)?.partway).toBe(true);
+      expect(run.hold.run).toMatchObject({ current: null, unsettled: "import-1" });
+      expect(runEnded(run.hold.run!)).toBe(false);
+      expect(noticeOf(run.hold.run)).toBeNull();
       expect(run.calls.filter((call) => call.includes("importResult"))).toHaveLength(
         FAILED_READ_LIMIT,
       );
@@ -672,6 +679,8 @@ describe("where a bringing over is shown, and what it says it did", () => {
       since: 1,
       target: undefined as number | undefined,
       listed: null as string[] | null,
+      /** The connection the bot list was read on, when not the one live now. */
+      listedAt: undefined as number | undefined,
     };
     const calls: string[] = [];
     const state = () => {
@@ -685,7 +694,14 @@ describe("where a bringing over is shown, and what it says it did", () => {
         connection: now,
         bots: (on.listed ?? []).map((id) => ({ id })),
         discovery: {
-          botsRead: on.listed === null ? null : { gatewayId: now.gatewayId, target: now.target },
+          botsRead:
+            on.listed === null
+              ? null
+              : {
+                  gatewayId: now.gatewayId,
+                  target: now.target,
+                  connectedAt: on.listedAt ?? now.connectedAt,
+                },
         },
       };
     };
@@ -751,8 +767,8 @@ describe("where a bringing over is shown, and what it says it did", () => {
     try {
       let reachable = false;
       const run = bridged((step) =>
-        step.type === "importResult" && !reachable
-          ? Promise.reject(new Error("no answer"))
+        step.type === "importStart" && step.agent === "codex" && !reachable
+          ? Promise.reject(new Error("refused"))
           : undefined,
       );
       run.hold.start("home", "openclaw", [BOT, SCOUT]);
@@ -772,6 +788,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(of(run.calls, "importStart")).toEqual([
         "1 importStart claude",
+        "1 importStart codex",
         "1 importStart claude",
         "1 importStart codex",
       ]);
@@ -1135,6 +1152,124 @@ describe("where a bringing over is shown, and what it says it did", () => {
     },
   );
 
+  it("settles an unconfirmed removal only from the bot list read on the connection live now", async () => {
+    const run = bridged((step) =>
+      step.type === "importUndo" && step.importId === "import-1"
+        ? Promise.resolve({ removed: 0, notRemoved: 0, unsure: 1 })
+        : undefined,
+    );
+    run.hold.start("home", "openclaw", [BOT]);
+    await settle();
+    expect(await run.hold.undo()).toBe(false);
+    // A new connection; the list still shown is the earlier one's, and empty: it settles nothing.
+    run.move(1, 2);
+    run.on.listed = [];
+    run.on.listedAt = 1;
+    expect(await run.hold.undo()).toBe(false);
+    expect(run.hold.run).toMatchObject({ unsure: [BOT.source] });
+    // The current list, read on this connection, no longer has it: it went.
+    run.on.listedAt = undefined;
+    expect(await run.hold.undo()).toBe(true);
+    expect(of(run.calls, "importUndo")).toEqual(["1 importUndo import-1"]);
+  });
+
+  it("says a start whose answer the host lost is unconfirmed, on its machine, and goes no further", async () => {
+    const run = bridged((step) =>
+      step.type === "importStart" && step.agent === "codex"
+        ? Promise.reject(new HostReplyLost())
+        : undefined,
+    );
+    run.hold.start("home", "openclaw", [BOT, SCOUT]);
+    await settle();
+    expect(run.hold.run).toMatchObject({ unconfirmed: true, current: null, queue: [] });
+    expect(run.hold.startUnsure).toBe(true);
+    run.hold.retry();
+    expect(await run.hold.undo()).toBe(false);
+    await settle();
+    expect(of(run.calls, "importStart")).toEqual(["1 importStart claude", "1 importStart codex"]);
+    expect(of(run.calls, "importUndo")).toEqual([]);
+  });
+
+  it("says a removal whose answer the host lost is unconfirmed, and never asks it again", async () => {
+    let presses = 0;
+    const run = bridged((step) => {
+      if (step.type !== "importUndo") return undefined;
+      presses += 1;
+      return Promise.reject(new HostReplyLost());
+    });
+    run.hold.start("home", "openclaw", [BOT]);
+    await settle();
+    expect(await run.hold.undo()).toBe(false);
+    expect(run.hold.run).toMatchObject({ unsure: [BOT.source], went: [] });
+    expect(await run.hold.undo()).toBe(false);
+    expect(presses).toBe(1);
+  });
+
+  it.each([
+    ["still runs", "running", false],
+    ["still runs", "running", true],
+    ["has ended", "done", false],
+    ["has ended", "done", true],
+    ["can't be read", "unreadable", false],
+    ["can't be read", "unreadable", true],
+  ])(
+    "checks again, by its id, a run whose end couldn't be read and that %s (Stop pressed first: %s)",
+    async (_, now, stopFirst) => {
+      vi.useFakeTimers();
+      try {
+        let failing = true;
+        const run = bridged((step) => {
+          if (step.type !== "importResult" || step.importId !== "import-2") return undefined;
+          if (failing || now === "unreadable") return Promise.reject(new Error("no answer"));
+          return Promise.resolve(
+            now === "running" ? { ...doneAs("import-2"), status: "running" } : doneAs("import-2"),
+          );
+        });
+        run.hold.start("home", "openclaw", [BOT, SCOUT]);
+        await vi.advanceTimersByTimeAsync(10 * RECHECK_MS);
+        // Its end unknown: one row shown, nothing undone, no start after it.
+        expect(run.hold.run).toMatchObject({ unsettled: "import-2", current: null });
+        expect(run.hold.run?.results.map((each) => each.id)).toEqual(["import-1"]);
+        expect(await run.hold.undo()).toBe(false);
+        if (stopFirst) run.hold.stop();
+        failing = false;
+        run.hold.checkAgain();
+        await vi.advanceTimersByTimeAsync(10 * RECHECK_MS);
+        expect(of(run.calls, "importUndo")).toEqual([]);
+        expect(of(run.calls, "importStop")).toEqual(stopFirst ? ["1 importStop import-2"] : []);
+        if (now === "running") {
+          // Followed again, with Stop there to press.
+          expect(run.hold.run).toMatchObject({ current: "import-2" });
+          expect(run.hold.run?.unsettled).toBeUndefined();
+          if (!stopFirst) {
+            run.hold.stop();
+            expect(of(run.calls, "importStop")).toEqual(["1 importStop import-2"]);
+          }
+        } else if (now === "done") {
+          // Its rows first; only a press made after them removes, and only what they list.
+          expect(run.hold.run?.results.map((each) => each.id)).toEqual(["import-1", "import-2"]);
+          expect(runEnded(run.hold.run!)).toBe(true);
+          expect(of(run.calls, "importUndo")).toEqual([]);
+          expect(await run.hold.undo()).toBe(true);
+          expect(of(run.calls, "importUndo")).toEqual([
+            "1 importUndo import-1",
+            "1 importUndo import-2",
+          ]);
+        } else {
+          expect(run.hold.run).toMatchObject({ unsettled: "import-2", current: null });
+          expect(await run.hold.undo()).toBe(false);
+        }
+        expect(of(run.calls, "importStart")).toHaveLength(2);
+        run.hold.clear();
+        await vi.advanceTimersByTimeAsync((RECHECK_LIMIT + 5) * RECHECK_MS);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        harness.unmount();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("says no bots went, and sends nothing, when Undo is pressed away from the run's engine", async () => {
     const run = bridged();
     run.hold.start("home", "openclaw", [BOT]);
@@ -1146,8 +1281,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
   });
 
   it.each([
-    ["its start fails", (step: Step) => step.type === "importStart" && step.agent === "codex"],
-    ["its reads keep failing", (step: Step) => step.importId === "import-2"],
+    ["its start is refused", (step: Step) => step.type === "importStart" && step.agent === "codex"],
   ])(
     "ends partway, offering Try again, when the second agent's run is missing because %s",
     async (_, fails) => {

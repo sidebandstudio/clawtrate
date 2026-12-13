@@ -9,7 +9,9 @@ import { describe, expect, it, vi } from "vitest";
 import { listedCreature, listedPictures } from "../../ui/src/import/run.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { makeHome, message, writeChat } from "../../import/test/make-home.ts";
-import { IMPORT_MOVED } from "../src/commands/imports.ts";
+import { IMPORT_COMMANDS, IMPORT_MOVED, IMPORT_STILL_RUNNING } from "../src/commands/imports.ts";
+import { RETRY_FIRST_MS } from "../src/index.ts";
+import type { Viewer } from "../src/session.ts";
 import { engine, peer, until } from "./engine.ts";
 
 /** A home's two bots brought over; `turns` scripts what their agent does when given a task. */
@@ -376,6 +378,92 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
     expect(await undo).toEqual(said);
     const sent = me.sockets.flatMap((socket) => socket.sent);
     expect(sent.filter((frame) => frame.kind === "bot.remove")).toHaveLength(1);
+  });
+
+  it("refuses an Undo of an import that is still running, before removing anything", async () => {
+    const commands: string[] = [];
+    const client = {
+      state: { connection: { status: "connected", gatewayId: "e", target: 1, connectedAt: 1 } },
+      read: async () => ({
+        id: "i1",
+        status: "running",
+        startedAt: 1,
+        bots: [{ source: "s", botId: "b", made: true, came: {}, left: {} }],
+      }),
+      command: async (kind: string) => {
+        commands.push(kind);
+        return { sequence: 1, made: [] };
+      },
+    };
+    const viewer = { client, signal: new AbortController().signal } as unknown as Viewer;
+    const stamp = { gatewayId: "e", target: 1, connectedAt: 1 };
+    await expect(
+      IMPORT_COMMANDS.importUndo(
+        { type: "importUndo", importId: "i1", sources: ["s"], stamp },
+        viewer,
+      ),
+    ).rejects.toThrow(IMPORT_STILL_RUNNING);
+    expect(commands).toEqual([]);
+  });
+
+  it("is the same import when the transport sends a cut-off start again under its id", async () => {
+    const made = makeHome();
+    const { address } = await engine([], {
+      importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
+    });
+    const me = await peer(address);
+    const [home] = await me.apply({ type: "importHomes" });
+    const bots = (await me.apply({ type: "importPreview", home: home!.id })).bots.map(
+      (bot) => bot.source,
+    );
+    // Cut right after the start goes: the engine may have taken it, the answer is lost.
+    me.cut.after = (frame) => frame.kind === "import.start";
+    const starting = me.apply({
+      type: "importStart",
+      home: home!.id,
+      bots,
+      agent: "codex",
+      stamp: stampOf(me.client.state),
+    });
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.clock.advance(2 * RETRY_FIRST_MS);
+    const { importId } = await starting;
+    // Sent twice under one id; the engine's record gives back its one receipt: one import.
+    const ids = me.sockets
+      .flatMap(({ sent }) => sent)
+      .filter((frame) => frame.kind === "import.start")
+      .map((frame) => frame.id);
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).toBe(ids[0]);
+    expect(importId).not.toBeNull();
+    await until(me.client, (state) => state.engineImport === undefined && state.bots.length === 2);
+    expect((await me.apply({ type: "importResult", importId: importId! })).status).toBe("done");
+    expect(me.client.state.bots).toHaveLength(2);
+  });
+
+  it("sends a cut-off start to no other engine at the same address, and says it is unconfirmed", async () => {
+    const made = makeHome();
+    const importFrom = { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } };
+    const old = await engine([], { importFrom });
+    const me = await peer(old.address);
+    const [home] = await me.apply({ type: "importHomes" });
+    const bots = (await me.apply({ type: "importPreview", home: home!.id })).bots.map(
+      (bot) => bot.source,
+    );
+    me.cut.after = (frame) => frame.kind === "import.start";
+    const starting = me.apply({
+      type: "importStart",
+      home: home!.id,
+      bots,
+      agent: "codex",
+      stamp: stampOf(me.client.state),
+    });
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    await old.close();
+    await engine([], { port: old.port, importFrom });
+    me.clock.advance(2 * RETRY_FIRST_MS);
+    expect(await starting).toEqual({ importId: null, unconfirmed: true });
+    expect(me.sockets.at(-1)!.sent.some((frame) => frame.kind === "import.start")).toBe(false);
   });
 
   it("removes each bot only while still on the connection, and says how many went when it stops", async () => {
