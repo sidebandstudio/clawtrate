@@ -227,6 +227,21 @@ describe("subscriptions in the record", () => {
     ).toBe("That subscription does not exist.");
   });
 
+  it("refuses a rename read before another one, and keeps the newer name", () => {
+    const { record } = setUp();
+    const work = madeId(add(record, { name: "Work", home: folder("codex-work-") }));
+    const rename = (name: string, was?: string) =>
+      refusal(commit(record, "subscription.rename", { subscriptionId: work, name, was }));
+    const named = () => record.shell().subscriptions.find((each) => each.id === work)?.name;
+    expect(rename("Garden", "Work")).toBeNull();
+    expect(rename("Attic", "Work")).toBe("It was renamed to Garden in the meantime.");
+    expect(named()).toBe("Garden");
+    expect(rename("Attic", "Garden")).toBeNull();
+    // A client from before `was` renames whatever the name is now.
+    expect(rename("Loft")).toBeNull();
+    expect(named()).toBe("Loft");
+  });
+
   it("refuses to remove one a bot runs on until that bot is deleted for good", async () => {
     const { record } = setUp();
     const root = tempDir("bots-");

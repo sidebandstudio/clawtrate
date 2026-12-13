@@ -5,6 +5,7 @@
 // long to edit only shown; below admin, text and the reason. The pictures are dark at 1440 and
 // phone width. The live checks, on the engine, are in e2e-engine/bot-instructions.spec.ts.
 import { test, type Page } from "@playwright/test";
+import { onEngine } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -73,6 +74,7 @@ for (const size of [WIDE, PHONE]) {
       page,
     }) => {
       await openFixture(page, ADMIN, "dark");
+      await onEngine(page);
       await expect(row(page)).toContainText("How it works, 4 lines · Personality, 1 line");
       await settle(page);
       await expect(page).toHaveScreenshot(`bot-instructions-row-dark-${size.name}.png`);

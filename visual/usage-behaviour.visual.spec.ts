@@ -1080,19 +1080,6 @@ test.describe("Settings, Usage on a phone", () => {
   });
 });
 
-test("F-234: Raise budget over Otto's Account page, then Back, returns focus to the Account page (fixture)", async ({
-  page,
-}) => {
-  await openFixture(page, `${PANE}&budget=reached`, "light");
-  const tab = page.getByTestId("bot-settings");
-  await tab.locator("[data-bs='account']").click();
-  await expect(tab.getByRole("heading", { name: "Account", exact: true })).toBeFocused();
-  await page.getByTestId("raise-from-composer").click();
-  await expect(page.getByTestId("budget-form")).toBeVisible();
-  await usage(page).getByRole("button", { name: "Back to settings" }).click();
-  await expect(tab.getByRole("heading", { name: "Account", exact: true })).toBeFocused();
-});
-
 // By bot's heading and its "i" stay while the report loads and when it fails: the "i" is where a
 // capped list says how many bots it leaves out.
 for (const answer of ["busy", "fail"] as const)

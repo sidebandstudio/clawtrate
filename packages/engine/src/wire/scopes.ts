@@ -54,6 +54,8 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.remove": "manage",
   "checkin.run": "operate",
   "settings.set": "manage",
+  // Settles an import.start whose answer never came, by its own id: see `import.started`.
+  "import.settle": "manage",
 };
 
 /** The scope each read kind needs. A kind not here is refused, as for commands. */
@@ -72,6 +74,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "import.homes": "manage",
   "import.preview": "manage",
   "import.result": "manage",
+  // What became of an import.start, by its command's exact id: started, refused, settled or none yet.
+  "import.started": "manage",
   "task.file": "read",
   "checkins.list": "read",
   "checkin.get": "read",
@@ -97,6 +101,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
  * record. A kind not here is refused, as for commands.
  */
 export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
+  // What this connection's app understands, said before a task is sent to it: it gives nothing.
+  "connection.understands": "read",
   "bot.file.write": "manage",
   "task.name.again": "operate",
   // A person's file, a piece at a time, for a message to carry; and one put and not sent, removed.

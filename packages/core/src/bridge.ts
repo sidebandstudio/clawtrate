@@ -98,6 +98,12 @@ import {
   type SharingOff,
   type WifiOn,
 } from "./phone-wifi.ts";
+import {
+  isDeviceName,
+  type DevicesStamp,
+  type PairedDeviceChange,
+  type PairedDevicesRead,
+} from "./paired-devices.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
   MAX_SIDEBAR_BOTS,
@@ -125,6 +131,7 @@ import type {
   ClawtrateState,
   GatewayStamp,
   PhoneStamp,
+  HelloStamp,
   ReadStamp,
   TranscriptItem,
 } from "./types.ts";
@@ -283,6 +290,14 @@ export type BridgeCommand =
   | { type: "machineForget" }
   | { type: "machineUse"; computer: "this" | "machine" }
   | { type: "machinePhoneRemove"; deviceId: string }
+  /**
+   * The devices let in to the engine in use (`paired-devices.ts`), answered by the desktop host on
+   * that engine: read the list, then rename or remove one device of it, carrying where the list
+   * was read.
+   */
+  | { type: "pairedDevices" }
+  | { type: "pairedDeviceRename"; stamp: DevicesStamp; deviceId: string; name: string }
+  | { type: "pairedDeviceRemove"; stamp: DevicesStamp; deviceId: string }
   /** Set OpenClaw up on the host's computer, after the host's own dialog (`setup.ts`). */
   | { type: "setupInstall"; action?: InstallAction }
   /** The OpenClaw Clawtrate set up on the host's computer, by its records (F-514). */
@@ -638,8 +653,11 @@ export type BridgeCommand =
   | { type: "removeRoutine"; id: string; listedOn: number; stamp: GatewayStamp }
   | { type: "readGatewayHooks" }
   // Provider accounts (bots.md sections 3 to 11). Writes need admin.
-  /** Read the accounts, sign-ins, bindings and catalogue again. */
-  | { type: "refreshAccounts" }
+  /**
+   * Read the accounts, sign-ins, bindings and catalogue again. `named`, from Providers only: on the
+   * engine, each added subscription is also looked at on its own folder.
+   */
+  | { type: "refreshAccounts"; named?: true }
   /** Ask the gateway's finder for model accounts on its computer: admin, once a connection. */
   | { type: "findAccounts" }
   /**
@@ -774,7 +792,17 @@ export type BridgeCommand =
       stamp: GatewayStamp;
       signInId?: string;
     }
-  | { type: "setAccountLabel"; profileId: string; label: string }
+  /**
+   * On the engine, from Settings › Providers: `stamp` is where the page was read, and `was` the name
+   * it showed, so a rename never overwrites a newer one.
+   */
+  | {
+      type: "setAccountLabel";
+      profileId: string;
+      label: string;
+      stamp?: GatewayStamp;
+      was?: string;
+    }
   /**
    * `stamp` is where the confirmation was opened: another gateway can have the same profile id.
    * `moveBotsTo`, on the engine: the account of the same agent its bots move to as it is removed.
@@ -1096,12 +1124,21 @@ export type BridgeCommand =
   /** The routines a budget can be set for, read now. */
   | { type: "listRoutines" }
   // Search (search.md). Read now, never kept; the query is never logged.
-  /** `sessions.search` across bots, or one bot's with `botId`. */
-  | { type: "searchMessages"; query: string; botId: string | null }
+  /**
+   * `sessions.search` across bots, or one bot's with `botId`. On the engine, `stamp` is the
+   * connection the palette asked on: refused on any other, and each page goes once.
+   */
+  | { type: "searchMessages"; query: string; botId: string | null; stamp?: HelloStamp }
   /** One page of `cron.list` matching the query. */
   | { type: "searchRoutines"; query: string; offset: number }
   /** One bot's file names, through its newest listed task. */
-  | { type: "searchFiles"; query: string; botId: string }
+  /**
+   * `search`: the palette's own number for the query it asks for. On the engine, a search of
+   * another number still waiting its turn is no longer wanted and is not sent.
+   */
+  | { type: "searchFiles"; query: string; botId: string; search?: number; stamp?: HelloStamp }
+  /** The palette closed: on the engine, its searches still waiting their turn are not sent. */
+  | { type: "endFileSearches" }
   // Where a bot runs and Machines (controls.md sections 14 and 15). Read now, never kept;
   // writes are read back before they answer, and need admin (or pairing for names and removals).
   /** One part of where a bot runs; the parts are read apart, so one that hangs holds back only itself. */
@@ -1278,6 +1315,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   machineForget: void;
   machineUse: void;
   machinePhoneRemove: PhoneRemoval;
+  pairedDevices: PairedDevicesRead;
+  pairedDeviceRename: PairedDeviceChange;
+  pairedDeviceRemove: PairedDeviceChange;
   setupInstall: void;
   setupInstalled: InstalledOpenClaw | null;
   setupRemove: void;
@@ -1499,6 +1539,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   searchMessages: MessageSearch;
   searchRoutines: RoutineSearch;
   searchFiles: FileSearch;
+  endFileSearches: void;
   /** The part the command names. */
   readPlacement: C extends { type: "readPlacement"; part: infer P extends PlacementPart }
     ? PlacementParts[P]
@@ -2338,6 +2379,28 @@ function oneOf<T extends string>(value: unknown, options: readonly T[], what: st
   return value as T;
 }
 
+/** Which device list a press was made on (`DevicesStamp`): its engine, target, connection and read. */
+function devicesStampOf(value: unknown): DevicesStamp {
+  const stamp = record(value, "list stamp");
+  const { gatewayId } = stamp;
+  if (typeof gatewayId !== "string" || gatewayId === "" || gatewayId.length > MAX_ID_CHARS)
+    throw new Error("invalid list stamp");
+  const whole = (field: unknown, what: string) => count(field, Number.MAX_SAFE_INTEGER, what);
+  return {
+    gatewayId,
+    target: whole(stamp.target, "target"),
+    hello: whole(stamp.hello, "connection"),
+    list: whole(stamp.list, "list"),
+  };
+}
+
+/** A device's id, as a list gave it. */
+function deviceIdOf(value: unknown): string {
+  if (typeof value !== "string" || value.length === 0 || value.length > MAX_ID_CHARS)
+    throw new Error("Invalid device.");
+  return value;
+}
+
 /** A read stamp (`ReadStamp`): the gateway stamp and the connection's start it was read on. */
 function readStampOf(value: unknown): ReadStamp {
   const stamp = record(value, "read stamp");
@@ -2652,6 +2715,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     case "refreshAccounts":
+      return { type: command.type, ...(command.named === true ? { named: true as const } : {}) };
     case "findAccounts":
     case "recheckSignIn":
       return { type: command.type };
@@ -2945,6 +3009,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "setAccountLabel",
         profileId: profileId(command.profileId),
         label: shortText(command.label, 128, "label"),
+        ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
+        ...(command.was === undefined ? {} : { was: shortText(command.was, 128, "label") }),
       };
     case "disconnectAccount":
       return {
@@ -3173,6 +3239,23 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (typeof command.deviceId !== "string" || command.deviceId.length > MAX_ID_CHARS)
         throw new Error("Invalid device.");
       return { type: "machinePhoneRemove", deviceId: command.deviceId };
+    case "pairedDevices":
+      return { type: "pairedDevices" };
+    case "pairedDeviceRename":
+      if (typeof command.name !== "string" || !isDeviceName(command.name))
+        throw new Error("That name can't be used.");
+      return {
+        type: "pairedDeviceRename",
+        stamp: devicesStampOf(command.stamp),
+        deviceId: deviceIdOf(command.deviceId),
+        name: command.name,
+      };
+    case "pairedDeviceRemove":
+      return {
+        type: "pairedDeviceRemove",
+        stamp: devicesStampOf(command.stamp),
+        deviceId: deviceIdOf(command.deviceId),
+      };
     case "machinesFound":
     case "machineConnectAgain":
     case "machineRemove":
@@ -3868,6 +3951,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "searchMessages",
         query: searchQuery(command.query),
         botId: command.botId === null ? null : botId(command.botId),
+        ...(command.stamp === undefined ? {} : { stamp: phoneStampOf(command.stamp) }),
       };
     case "searchRoutines":
       return {
@@ -3880,7 +3964,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "searchFiles",
         query: searchQuery(command.query),
         botId: botId(command.botId),
+        ...(command.search === undefined
+          ? {}
+          : { search: count(command.search, Number.MAX_SAFE_INTEGER, "search") }),
+        ...(command.stamp === undefined ? {} : { stamp: phoneStampOf(command.stamp) }),
       };
+    case "endFileSearches":
+      return { type: "endFileSearches" };
     case "readPlacement":
       return {
         type: "readPlacement",
@@ -4440,6 +4530,9 @@ class ViewerSession implements BridgeSession {
       case "machineForget":
       case "machineUse":
       case "machinePhoneRemove":
+      case "pairedDevices":
+      case "pairedDeviceRename":
+      case "pairedDeviceRemove":
         throw new Error(NO_OTHER_COMPUTER);
       case "cancelClaudeCodeSignIn":
         return;
@@ -5048,6 +5141,9 @@ class ViewerSession implements BridgeSession {
         return client.searchRoutines(command.query, command.offset);
       case "searchFiles":
         return client.searchFiles(command.query, command.botId);
+      // The gateway reads each search at once: none waits to be dropped.
+      case "endFileSearches":
+        return;
       case "readPlacement":
         return client.readPlacement(command.botId, command.part);
       case "readMachines":

@@ -245,6 +245,12 @@ export const sameStamp = (a: GatewayStamp | null | undefined, b: GatewayStamp | 
 export type ReadStamp = GatewayStamp & { connectedAt: number | null };
 /** A phone code's connection (F-506): its gateway, target and hello count (`hello`). */
 export type PhoneStamp = GatewayStamp & { hello: number };
+/**
+ * The connection a window asked a read on, as it drew it: its engine, target and hello count. A
+ * read whose stamp is no longer the client's connection is refused, before it goes and after each
+ * wait, so nothing a window asked of one engine, or of one connection, reaches another.
+ */
+export type HelloStamp = GatewayStamp & { hello: number };
 
 /**
  * Why a write that had already sent part of itself stopped: the connection changed before its

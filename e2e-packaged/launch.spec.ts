@@ -342,7 +342,7 @@ test("makes a bot, gets its reply and makes a task on its engine, from its windo
   const transcript = page.getByTestId("transcript");
   await expect(
     transcript.getByRole("heading", {
-      level: 1,
+      level: 2,
       name: /^(Send a message to start|Nothing here yet)$/,
     }),
   ).toBeVisible({ timeout: 20_000 });
