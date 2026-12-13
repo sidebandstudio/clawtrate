@@ -28,7 +28,16 @@ import {
   type ShellBot,
   type ShellSubscription,
 } from "@clawtrate/engine/wire";
-import { PING_AFTER_MS, retryWait, SILENT_MS, SYSTEM_CLOCK, type EngineClock } from "./clock.ts";
+import {
+  monotonic,
+  PING_AFTER_MS,
+  RESUME_MS,
+  retryWait,
+  SILENT_MS,
+  STALL_MS,
+  SYSTEM_CLOCK,
+  type EngineClock,
+} from "./clock.ts";
 import { DEVICE_NAME_ERROR, refusal, welcomed } from "./fold/connection.ts";
 import {
   applyEvents,
@@ -540,44 +549,49 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   };
 
   /**
-   * Watches `on` for silence (`liveness`): from now (a dial, or its welcome), then, once welcomed,
-   * from each frame it brings, a `ping` after `PING_AFTER_MS` once welcomed, and the drop after
-   * `SILENT_MS`. Silence is counted by the watch itself, as the waits of its own timers, never read
-   * off the wall clock, which may be stepped; a frame before the welcome counts for nothing. The
-   * wall clock only tells a timer that fired well after it was due: this process slept or was
-   * held, not the engine, so it asks again and counts anew (a step forward does the same, and never
-   * lets the socket go early).
+   * Watches `on` for silence (`liveness`), by the clock's monotonic `elapsed`, never the wall clock:
+   * the socket is let go `SILENT_MS` after the dial, or once welcomed after the last valid frame it
+   * brought (a frame before the welcome counts for nothing). Once welcomed, a `ping` goes after
+   * `PING_AFTER_MS` of silence and every as long again, one at a time. Each look waits no longer
+   * than the time left. A look that comes strictly more than `STALL_MS` late means this process
+   * stalled: the engine is asked once (once welcomed) and has until `RESUME_MS` from then, when that
+   * is later than its deadline, once in a silence.
    */
   function watch(on: EngineSocket) {
     stopWatching();
     if (!liveness) return;
-    let quiet = 0;
+    const elapsed = clock.elapsed ?? monotonic;
+    let deadline = elapsed() + SILENT_MS;
+    let nextPing = elapsed() + PING_AFTER_MS;
+    let extended = false;
     let cancel = () => {};
-    // The next look: when silence reaches the next ping, or the end, whichever is first.
     const next = () => {
-      const wait =
-        quiet < PING_AFTER_MS
-          ? PING_AFTER_MS - quiet
-          : Math.min(PING_AFTER_MS - ((quiet - PING_AFTER_MS) % PING_AFTER_MS), SILENT_MS - quiet);
-      const due = clock.now() + wait;
-      cancel = clock.after(wait, () => {
+      const now = elapsed();
+      // It looks as often before a welcome as after, so a stall is seen as soon: it only pings after.
+      const due = Math.max(now, Math.min(nextPing, deadline));
+      cancel = clock.after(due - now, () => {
         if (on !== socket) return;
-        if (clock.now() - due > PING_AFTER_MS / 2) {
-          quiet = 0;
-          if (ready) send({ t: "ping" });
-          return next();
+        const at = elapsed();
+        let probe = false;
+        if (at - due > STALL_MS && !extended && at + RESUME_MS > deadline) {
+          deadline = at + RESUME_MS;
+          extended = true;
+          probe = true;
         }
-        quiet += wait;
-        if (quiet >= SILENT_MS) return dropped(on, "silent");
-        if (ready && quiet >= PING_AFTER_MS) send({ t: "ping" });
+        if (at >= deadline) return dropped(on, "silent");
+        if (probe || at >= nextPing) {
+          if (ready) send({ t: "ping" });
+          nextPing = at + PING_AFTER_MS;
+        }
         next();
       });
     };
     next();
     heard = () => {
-      cancel();
-      quiet = 0;
-      next();
+      const at = elapsed();
+      deadline = at + SILENT_MS;
+      nextPing = at + PING_AFTER_MS;
+      extended = false;
     };
     unwatch = () => cancel();
   }

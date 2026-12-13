@@ -12,9 +12,11 @@ export {
 } from "./fold/connection.ts";
 export {
   PING_AFTER_MS,
+  RESUME_MS,
   RETRY_FIRST_MS,
   RETRY_MAX_MS,
   SILENT_MS,
+  STALL_MS,
   type EngineClock,
 } from "./clock.ts";
 export { EngineRefusal, NOT_CONNECTED, type Committed } from "./requests.ts";

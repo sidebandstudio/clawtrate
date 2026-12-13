@@ -425,24 +425,6 @@ describe("silence is counted by the watch, and only a welcome starts the count o
     await pass(me, 5_000);
     expect(me.client.state.connection.status).toBe("reconnecting");
   });
-
-  it("the wall clock stepped forward 60 s in that silence: asked again at once, and given 45 s more, never early", async () => {
-    const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
-    const me = await peer(address, { liveness: true });
-    await connected(me.client);
-    freeze(me);
-    await pass(me, 20_000);
-    const pings = sentBy(me, isPing)[0]!.length;
-    me.clock.step(60_000);
-    // The next look, 10 s on, is late by the wall clock: taken as a sleep, a ping, and the count
-    // starts anew from there.
-    await pass(me, 10_000);
-    expect(sentBy(me, isPing)[0]!.length).toBe(pings + 1);
-    await pass(me, SILENT_MS - 5_000);
-    expect(me.client.state.connection.status).toBe("connected");
-    await pass(me, 5_000);
-    expect(me.client.state.connection.status).toBe("reconnecting");
-  });
 });
 
 describe("the one resend a closed socket leaves a command, across dials never welcomed (#2578)", () => {
@@ -521,4 +503,195 @@ describe("the one resend a closed socket leaves a command, across dials never we
     expect(answer).toBeInstanceOf(OutcomeUnknownError);
     expect(saying(me, key, "Second")).toHaveLength(1);
   });
+});
+
+describe("silence by elapsed time: the waits, a stall, and the wall clock", () => {
+  /** A fake socket: what the client sent on it, how often it closed it, and a hand to answer with. */
+  type Wire = EngineSocket & {
+    sent: Record<string, unknown>[];
+    closes: number;
+    opened(): void;
+    give(frame: Record<string, unknown>): void;
+    welcome(): void;
+  };
+  /**
+   * A local owner's client, welcomed once on a first socket that then closed, and a second dial
+   * open: welcomed (`welcomed`) or not. Time moves only by `pass` (in steps no timer is late by more
+   * than 5 s) or `jump` (at once, as over a stall); `wall` steps only the wall clock.
+   */
+  async function dialled(welcomed: boolean) {
+    const clock = manualClock();
+    const wires: Wire[] = [];
+    const client = createEngineClient({
+      credential: SECRET,
+      clock,
+      reconnect: false,
+      liveness: true,
+      open() {
+        const wire = {
+          sent: [] as Record<string, unknown>[],
+          closes: 0,
+          readyState: 0,
+          send(data: string) {
+            wire.sent.push(JSON.parse(data) as Record<string, unknown>);
+          },
+          close() {
+            wire.closes += 1;
+            wire.readyState = 3;
+          },
+          onopen: null as unknown,
+          onmessage: null as unknown,
+          onclose: null as unknown,
+          onerror: null as unknown,
+          opened() {
+            wire.readyState = 1;
+            (wire.onopen as () => void)();
+          },
+          give(frame: Record<string, unknown>) {
+            (wire.onmessage as (event: { data: string }) => void)({ data: JSON.stringify(frame) });
+          },
+          welcome() {
+            wire.give({
+              t: "welcome",
+              engineId: "engine-a",
+              startId: "start-a",
+              version: "0.0.0",
+              protocol: 1,
+              scopes: ["owner", "operate", "manage"],
+            });
+          },
+        };
+        wires.push(wire as unknown as Wire);
+        return wire as unknown as EngineSocket;
+      },
+    });
+    onTestFinished(() => client.stop());
+    const dial = async () => {
+      await client.connect({ url: "ws://engine.invalid/ws", engineId: "engine-a" });
+      const wire = wires.at(-1)!;
+      wire.opened();
+      return wire;
+    };
+    (await dial()).welcome();
+    (wires[0]!.onclose as () => void)();
+    const wire = await dial();
+    if (welcomed) wire.welcome();
+    const start = clock.elapsed!();
+    const pass = (ms: number) => {
+      for (let gone = 0; gone < ms; gone += 5_000) clock.advance(Math.min(5_000, ms - gone));
+    };
+    const pings = () => wire.sent.filter((frame) => frame.t === "ping").length;
+    /** Let go exactly at `at` ms after the dial, and nothing after: no close, no ping. */
+    const goneAt = (at: number) => {
+      const left = at - (clock.elapsed!() - start);
+      if (left > 0) {
+        pass(left - 1);
+        expect(wire.closes).toBe(0);
+        pass(1);
+      }
+      expect(wire.closes).toBe(1);
+      expect(client.state.connection.status).toBe("reconnecting");
+      const sent = pings();
+      pass(90_000);
+      expect([wire.closes, pings()]).toEqual([1, sent]);
+    };
+    return { clock, wire, pass, jump: (ms: number) => clock.advance(ms), pings, goneAt };
+  }
+
+  for (const welcomed of [true, false]) {
+    const phase = welcomed ? "welcomed and silent" : "a dial never welcomed";
+    /** Pings this phase sends: some once welcomed, none ever before. */
+    const pinged = (count: number) => (welcomed ? count : 0);
+
+    it(`${phase}: looks 4 s late at 14, 28 and 42 s leave 3 s, and it is let go at 45 s`, async () => {
+      const { jump, pings, goneAt } = await dialled(welcomed);
+      for (const count of [1, 2, 3]) {
+        jump(14_000);
+        expect(pings()).toBe(pinged(count));
+      }
+      goneAt(45_000);
+    });
+
+    it(`${phase}: the wall clock stepped forward, back, and back and forth, repeatedly: let go at 45 s`, async () => {
+      for (const steps of [[60_000], [-60_000], [60_000, -120_000, 120_000, -120_000]]) {
+        const { clock, pass, pings, goneAt } = await dialled(welcomed);
+        for (const [at, step] of steps.entries()) {
+          clock.step(step);
+          pass(PING_AFTER_MS);
+          expect(pings()).toBe(pinged(at + 1));
+        }
+        goneAt(SILENT_MS);
+      }
+    });
+
+    it(`${phase}: a look due at 10 s that comes at 16 s is no reason to wait longer: let go at 45 s`, async () => {
+      const { jump, pings, goneAt } = await dialled(welcomed);
+      jump(16_000);
+      expect(pings()).toBe(pinged(1));
+      goneAt(45_000);
+    });
+
+    it(`${phase}: a stall, due at 10 s and coming at 50 s, has until 60 s once, then is let go`, async () => {
+      const { jump, pings, goneAt } = await dialled(welcomed);
+      jump(50_000);
+      expect(pings()).toBe(pinged(1));
+      goneAt(60_000);
+      expect(pings()).toBe(pinged(1));
+    });
+
+    it(`${phase}: a stall answered at 51 s starts a fresh 45 s, to 96 s`, async () => {
+      const { wire, jump, pass, goneAt } = await dialled(welcomed);
+      jump(50_000);
+      pass(1_000);
+      // Welcomed, any frame answers; before a welcome, only the welcome does.
+      if (welcomed) wire.give({ t: "pong" });
+      else wire.welcome();
+      goneAt(96_000);
+    });
+
+    it(`${phase}: a second stall in the same silence moves nothing: let go when it comes, at 76 s`, async () => {
+      const { jump, pings, goneAt } = await dialled(welcomed);
+      jump(50_000);
+      jump(26_000);
+      goneAt(76_000);
+      expect(pings()).toBe(pinged(1));
+    });
+
+    it(`${phase}: late at 16 s (nothing to extend), then a stall at 40 s: until 50 s, with one more ping`, async () => {
+      const { jump, pings, goneAt } = await dialled(welcomed);
+      jump(16_000);
+      expect(pings()).toBe(pinged(1));
+      jump(24_000);
+      expect(pings()).toBe(pinged(2));
+      goneAt(50_000);
+    });
+
+    it(`${phase}: a look exactly 5 s late is no stall (let go at 45 s); one 5.001 s late is (until 55.001 s)`, async () => {
+      const exact = await dialled(welcomed);
+      exact.pass(30_000);
+      exact.jump(15_000);
+      exact.goneAt(45_000);
+      expect(exact.pings()).toBe(pinged(3));
+      const over = await dialled(welcomed);
+      over.pass(30_000);
+      over.jump(15_001);
+      expect(over.pings()).toBe(pinged(4));
+      over.goneAt(55_001);
+    });
+
+    it(`${phase}: a frame at 44.999 s ${welcomed ? "starts a fresh 45 s" : "counts for nothing before the welcome"}`, async () => {
+      const { wire, pass, goneAt } = await dialled(welcomed);
+      pass(44_999);
+      wire.give({ t: "pong" });
+      goneAt(welcomed ? 89_999 : 45_000);
+    });
+
+    it(`${phase}: a look due at 45 s coming at 50 s, exactly 5 s late, is let go then`, async () => {
+      const { pass, jump, pings, goneAt } = await dialled(welcomed);
+      pass(40_000);
+      jump(10_000);
+      goneAt(50_000);
+      expect(pings()).toBe(pinged(4));
+    });
+  }
 });
