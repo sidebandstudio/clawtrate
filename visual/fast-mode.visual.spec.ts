@@ -1,8 +1,10 @@
 // Fast mode: a task's switch in its Details, under Model and Effort, with where its speed comes
 // from and the grey line a change leaves; and a bot's switch under its Model and Effort, with the
-// one line of what it costs. Dark, at desktop and phone width. Every name is invented.
+// one line of what it costs, on the engine (visual/bots-helpers.ts). Dark, at desktop and phone
+// width. Every name is invented.
 import { test } from "@playwright/test";
 import { FAST_MODE_COST } from "../packages/core/src/fast-mode.ts";
+import { onEngine } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const DETAILS = `scene=main&${OTTO_DISK}&panel=open&tab=details&access=write&taskmodel=set`;
@@ -45,6 +47,7 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
       page,
     }) => {
       await openFixture(page, SETTINGS);
+      await onEngine(page, { listed: true });
       const toggle = page.getByTestId("bot-fast-mode-switch");
       await expect(toggle).toHaveAttribute("aria-checked", "false");
       await expect(page.getByTestId("bot-fast-mode-line")).toHaveText(

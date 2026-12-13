@@ -112,23 +112,29 @@ export function machineTransport(options: MachineTransportOptions): Transport {
       throwIfAborted(call.signal);
       const deadline = Date.now() + call.timeoutMs;
       const files: SettingsFile[] = [];
-      const seen = new Set<string>();
-      const follow = async (path: string, depth: number): Promise<void> => {
+      // `chain` holds the files that include this one. A file is not followed inside itself (`ssh`
+      // refuses such settings); one included from two places is read at each.
+      const follow = async (
+        path: string,
+        chain: readonly string[],
+        from?: SettingsFile["from"],
+      ): Promise<void> => {
         throwIfAborted(call.signal);
-        if (files.length >= SETTINGS_FILES_LIMIT || seen.has(path) || Date.now() > deadline) return;
-        seen.add(path);
+        if (files.length >= SETTINGS_FILES_LIMIT || chain.includes(path) || Date.now() > deadline)
+          return;
         const text = await readSettings(path);
         if (text === null) return;
-        files.push({ path, text });
-        if (depth >= SETTINGS_DEPTH_LIMIT) return;
-        for (const pattern of includes(text)) {
+        const file = files.push(from === undefined ? { path, text } : { path, text, from }) - 1;
+        if (chain.length >= SETTINGS_DEPTH_LIMIT) return;
+        for (const { line, pattern } of includes(text)) {
           // As `ssh` reads the person's own file: `~` is the home, a relative path is under `~/.ssh`.
           const expanded = tilde(pattern);
           const full = isAbsolute(expanded) ? expanded : join(sshDir, expanded);
-          for (const match of await globbed(full)) await follow(match, depth + 1);
+          for (const match of await globbed(full))
+            await follow(match, [...chain, path], { file, line });
         }
       };
-      await follow(join(sshDir, "config"), 0);
+      await follow(join(sshDir, "config"), []);
       return files;
     },
 
@@ -407,16 +413,19 @@ const removeFolder = (dir: string) => rm(dir, { recursive: true, force: true }).
 // ---------------------------------------------------------------------------------------------
 // The person's settings files.
 
-/** The paths on each `Include` line, in order, quotes taken off, as `ssh` splits them. */
-export function includes(text: string): string[] {
-  const paths: string[] = [];
-  for (const raw of text.split("\n")) {
+/**
+ * The paths on each `Include` line, in order, quotes taken off, as `ssh` splits them, each with its
+ * line counted from 0.
+ */
+export function includes(text: string): { line: number; pattern: string }[] {
+  const paths: { line: number; pattern: string }[] = [];
+  for (const [at, raw] of text.split("\n").entries()) {
     const line = /^\s*include(?:\s*=\s*|\s+)(.*)$/i.exec(raw.trimEnd());
     if (line === null) continue;
     for (const [word, quoted, plain] of (line[1] ?? "").matchAll(/"([^"]*)"|(\S+)/g)) {
       if (word.startsWith("#")) break;
-      const path = quoted ?? plain ?? "";
-      if (path !== "") paths.push(path);
+      const pattern = quoted ?? plain ?? "";
+      if (pattern !== "") paths.push({ line: at, pattern });
     }
   }
   return paths;

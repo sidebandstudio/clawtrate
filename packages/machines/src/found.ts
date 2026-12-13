@@ -5,6 +5,7 @@ import {
   PEERS_LIMIT_BYTES,
   type FoundFrom,
   type FoundMachine,
+  type SettingsFile,
   type StopSignal,
   type Transport,
 } from "./transport.ts";
@@ -53,11 +54,11 @@ export async function foundMachines(
   options: { signal?: StopSignal; here?: string } = {},
 ): Promise<FoundMachine[]> {
   const call = callOptions(FOUND_TIMEOUT_MS, options.signal);
-  const [texts, peersText] = await Promise.all([
+  const [files, peersText] = await Promise.all([
     transport.settingsText(call),
     transport.peersText(call),
   ]);
-  const settings = readSettings(texts.map((file) => file.text));
+  const settings = readSettings(files);
   const tailnet = peersText === null ? null : tailscalePeers(peersText);
   const peers = tailnet?.peers ?? [];
   const suffix = tailnet?.suffix ?? null;
@@ -192,47 +193,74 @@ const KEYWORDS = new Map<string, Setting>([
   ["dynamicforward", "forwards"],
 ]);
 
-/** A `Host` block: its patterns (null before any `Host` line: every host) and the first of each setting. */
-type Block = { patterns: readonly string[] | null; first: Partial<Record<Setting, string>> };
+/**
+ * A run of lines that apply to a name together: the `Host` lines' patterns it sits under, each of
+ * which must match (the `Include` lines' that brought its file in among them), and the first value
+ * of each setting it gives.
+ */
+type Block = { when: readonly (readonly string[])[]; first: Partial<Record<Setting, string>> };
 
 /**
- * The texts, in the order given, read once into their blocks. `names` is every plain name on a
- * `Host` line, in the order written; a name in double quotes is read without them, and a pattern
- * (`*`, `?`, `!`) or anything else that is not a host (`HOST_PATTERN`) is left out. `of(name)` is
- * what they say of a name, as `ssh` reads them: the first `HostName`, `User` and `Port` of any
- * block whose `Host` patterns match it, `Host *` among them; whether it is reached through a
- * `ProxyJump` or `ProxyCommand` (not `none`); and whether it opens a forward of its own
- * (`LocalForward`, `RemoteForward`, `DynamicForward`). The target is the `HostName` (`%h` in it is
- * the name), else the name, in lower case without a trailing dot; null when the `HostName` holds
- * another `%` token. The port is 22 when none is given. A `Match` block's conditions can't be read
- * without `ssh`: its lines are passed over. `Include` lines are the transport's: it hands each
- * included file as a text of its own.
+ * The settings read once, in `ssh`'s order: the files with no `from` in the order given, and each
+ * included file where its `Include` line sits, under that line's `Host` patterns. `names` is every
+ * plain name on a `Host` line, in that order; a name in double quotes is read without them, and a
+ * pattern (`*`, `?`, `!`) or anything else that is not a host (`HOST_PATTERN`) is left out.
+ * `of(name)` is what they say of a name: the first `HostName`, `User` and `Port` of any block that
+ * applies to it, `Host *` among them; whether it is reached through a `ProxyJump` or
+ * `ProxyCommand` (not `none`); and whether it opens a forward of its own (`LocalForward`,
+ * `RemoteForward`, `DynamicForward`). The target is the `HostName` (`%h` in it is the name), else
+ * the name, in lower case without a trailing dot; null when the `HostName` holds another `%`
+ * token. The port is 22 when none is given. A `Match` block's conditions can't be read without
+ * `ssh`: its lines, an `Include` among them, apply to no name, though their `Host` names are listed.
  */
-function readSettings(texts: readonly string[]) {
-  const names: string[] = [];
-  const blocks: Block[] = [];
-  for (const text of texts) {
-    if (text.length > SETTINGS_TEXT_LIMIT) continue;
-    let block: Block | null = { patterns: null, first: {} };
-    blocks.push(block);
-    for (const raw of text.split("\n")) {
-      const line = splitLine(raw);
-      if (line === null) continue;
-      const setting = KEYWORDS.get(line.keyword);
-      const value = words(line.value);
-      if (line.keyword === "host") {
-        names.push(...value.filter(isHost));
-        blocks.push((block = { patterns: value, first: {} }));
-      } else if (line.keyword === "match") block = null;
-      else if (block !== null && setting !== undefined && value[0] !== undefined)
-        block.first[setting] ??= value[0];
+function readSettings(files: readonly SettingsFile[]) {
+  const tops: number[] = [];
+  // The files each `Include` line names, by `file:line`. Only an earlier file includes one, so a
+  // walk down them ends, and reads each file once.
+  const included = new Map<string, number[]>();
+  for (const [index, { from }] of files.entries()) {
+    if (from === undefined) tops.push(index);
+    else if (from.file < index) {
+      const at = `${from.file}:${from.line}`;
+      included.set(at, [...(included.get(at) ?? []), index]);
     }
   }
+  const names: string[] = [];
+  const blocks: Block[] = [];
+  // `outer` is null under a `Match`: nothing there applies.
+  const read = (index: number, outer: Block["when"] | null) => {
+    const { text } = files[index]!;
+    if (text.length > SETTINGS_TEXT_LIMIT) return;
+    const start = (when: Block["when"] | null) => {
+      const block: Block | null = when && { when, first: {} };
+      if (block) blocks.push(block);
+      return block;
+    };
+    let block = start(outer);
+    for (const [at, raw] of text.split("\n").entries()) {
+      const line = splitLine(raw);
+      if (line === null) continue;
+      const value = words(line.value);
+      const setting = KEYWORDS.get(line.keyword);
+      if (line.keyword === "host") {
+        names.push(...value.filter(isHost));
+        block = start(outer && [...outer, value]);
+      } else if (line.keyword === "match") block = null;
+      else if (line.keyword === "include") {
+        const when = block?.when ?? null;
+        for (const file of included.get(`${index}:${at}`) ?? []) read(file, when);
+        // What follows the Include comes after the included file's lines.
+        block = start(when);
+      } else if (block && setting !== undefined && value[0] !== undefined)
+        block.first[setting] ??= value[0];
+    }
+  };
+  for (const index of tops) read(index, []);
   const of = (name: string) => {
     let first: Block["first"] = {};
     for (const block of blocks) {
       // The first value of each setting wins.
-      if (block.patterns === null || hostLineMatches(block.patterns, name))
+      if (block.when.every((patterns) => hostLineMatches(patterns, name)))
         first = { ...block.first, ...first };
     }
     const { hostName, user, port = SSH_PORT, proxy, forwards } = first;

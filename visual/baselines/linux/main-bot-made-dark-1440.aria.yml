@@ -36,7 +36,8 @@
 - region "Conversation":
   - button "Juniper. Show details.": Juniper
   - button "Show work panel"
-  - heading "Nothing here yet" [level=1]
+  - heading "Juniper" [level=1]
+  - heading "Nothing here yet" [level=2]
   - paragraph: Ask Juniper anything, or to put work in a task.
   - region "A new bot from Juniper":
     - status: Made Wren

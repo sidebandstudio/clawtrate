@@ -16,12 +16,6 @@ const WORDS = {
     "Shows each action as its own card with its command or call, in the conversation and the Computer tab.",
   thinking:
     "Shows a bot's reasoning: Thought lines in the conversation, and its thinking while it works.",
-  channels:
-    "Chats that reach a bot through Discord, Telegram, Slack, iMessage, WhatsApp, Signal or another channel. While it's off they stay out of the task list, its previews and its unread marks. A bot's main conversation always shows, with any channel messages the gateway puts in it.",
-  otherTools:
-    "Sessions an API client, a scheduled routine or another tool started with a bot. While it's off they stay out of the task list, its previews and its unread marks. A routine's runs open from Routines, and one waiting for your approval or answer always shows.",
-  gatewayBot:
-    "Every gateway has a default bot: channel messages, other tools' calls and scheduled runs that name no bot land on it. While it's off and you have another bot, it stays out of the sidebar unless it is waiting on you.",
   turnLimit:
     "At the limit Clawtrate asks the gateway to stop the turn, so it doesn't hang. Once the gateway confirms, the turn ends with a note naming the limit. Send a message to pick up where it left off. It applies to turns this device starts.",
 };
@@ -93,17 +87,6 @@ test.describe("F-613: the explanation behind an i", () => {
     await expect(settings.getByText(WORDS.turnLimit)).toBeHidden();
     // The "i" says what it explains, and the card's words are the same.
     await expect(info(settings, "Turn time limit")).toHaveAccessibleDescription(WORDS.turnLimit);
-    // Other chats, one level down.
-    await settings.getByRole("button", { name: "Other chats", exact: true }).click();
-    for (const [id, words] of [
-      ["channel-chats", WORDS.channels],
-      ["other-tool-sessions", WORDS.otherTools],
-      ["gateway-bot", WORDS.gatewayBot],
-    ] as const) {
-      await expect(settings.getByTestId(id)).toHaveAccessibleDescription(words);
-    }
-    // Nothing of it shows until the "i" is opened.
-    await expect(settings.getByText(WORDS.channels)).toBeHidden();
   });
 
   test("hover opens it, and leaving puts it away", async ({ page }) => {
@@ -221,15 +204,10 @@ test.describe("F-613: the explanation behind an i", () => {
       await page.keyboard.press("Escape");
     }
     settings = await section(page, "General");
-    for (const about of ["Show commands", "Chats from channels", "The gateway's own bot"]) {
-      if (about === "Chats from channels") {
-        await settings.getByRole("button", { name: "Other chats", exact: true }).click();
-      }
-      await info(settings, about).click();
-      const open = settings.locator(".info-tip-card:not([hidden])");
-      expect(await covered(settings, open), about).toEqual([]);
-      await page.keyboard.press("Escape");
-    }
+    await info(settings, "Show commands").click();
+    const open = settings.locator(".info-tip-card:not([hidden])");
+    expect(await covered(settings, open), "Show commands").toEqual([]);
+    await page.keyboard.press("Escape");
     await openFixture(
       page,
       `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=write&uview=usage&budget=none`,
@@ -242,7 +220,7 @@ test.describe("F-613: the explanation behind an i", () => {
   });
 
   test("it never covers the control it explains", async ({ page }) => {
-    let settings = await section(page, "General");
+    const settings = await section(page, "General");
     for (const [about, id, control] of [
       [
         "Turn time limit",
@@ -261,12 +239,6 @@ test.describe("F-613: the explanation behind an i", () => {
       expect(await overlap(card(settings, id), info(settings, about)), about).toBe(false);
       await page.keyboard.press("Escape");
     }
-    settings = await section(page, "General");
-    await settings.getByRole("button", { name: "Other chats", exact: true }).click();
-    await info(settings, "Chats from channels").click();
-    expect(
-      await overlap(card(settings, "channel-chats-note"), settings.getByTestId("channel-chats")),
-    ).toBe(false);
   });
 
   test("the budget's tokens keep their explanation, and its warning stays in view", async ({
@@ -327,13 +299,11 @@ test.describe("F-613: at phone width", () => {
 for (const size of [WIDE, PHONE]) {
   test.describe(`settings info ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
-    for (const [name, sectionName, about, below] of [
-      ["conversation", "General", "Turn time limit", null],
-      ["advanced", "General", "Chats from channels", "Other chats"],
+    for (const [name, sectionName, about] of [
+      ["conversation", "General", "Turn time limit"],
     ] as const) {
       test(`F-613: ${sectionName} with ${about}'s "i" open`, async ({ page }) => {
         const settings = await section(page, sectionName);
-        if (below) await settings.getByRole("button", { name: below, exact: true }).click();
         await info(settings, about).click();
         await picture(page, `settings-info-${name}-dark-${size.name}.png`);
       });

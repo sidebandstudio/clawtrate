@@ -627,7 +627,8 @@ export function WhereBotsLive({
               // Greyed until the name changes: the same name says the same again.
               if (refused.said === null) add(refused.name);
             }}
-            onSetupCode={() => openSetupCode()}
+            // In Settings, a code that connects closes Add a machine too, as a finished setup does.
+            onSetupCode={() => openSetupCode("", adding ? onClose : undefined)}
             onClose={() => setView({ at: "list" })}
           />
         </Dialog>

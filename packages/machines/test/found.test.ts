@@ -440,6 +440,72 @@ describe("foundMachines", () => {
     ]);
   });
 
+  it("reads a file included inside a Host block for that block's names only", async () => {
+    const files = [
+      {
+        path: "/made-up/ssh/config",
+        text: "Host prod\n  Include prod.conf\nHost staging\n  Include staging.conf\n",
+      },
+      { path: "/made-up/ssh/prod.conf", text: "HostName 192.0.2.10\n", from: { file: 0, line: 1 } },
+      {
+        path: "/made-up/ssh/staging.conf",
+        text: "HostName 192.0.2.20\n",
+        from: { file: 0, line: 3 },
+      },
+    ];
+    const machines = await foundMachines(fakeTransport({ settings: files, peers: null }));
+    expect(machines.map(({ name, names }) => ({ name, names }))).toEqual([
+      { name: "prod", names: ["prod", "192.0.2.10"] },
+      { name: "staging", names: ["staging", "192.0.2.20"] },
+    ]);
+  });
+
+  it("reads an included file where its Include line sits, so its HostName comes first", async () => {
+    const files = [
+      {
+        path: "/made-up/ssh/config",
+        text: "Host loft\n  HostName 192.0.2.30\nHost *\n  Include machines.conf\nHost attic\n  HostName 192.0.2.40\n",
+      },
+      {
+        path: "/made-up/ssh/machines.conf",
+        text: "Host attic\n  HostName 192.0.2.30\n",
+        from: { file: 0, line: 3 },
+      },
+    ];
+    const machines = await foundMachines(fakeTransport({ settings: files, peers: null }));
+    expect(machines.map(({ name, names }) => ({ name, names }))).toEqual([
+      { name: "loft", names: ["loft", "attic", "192.0.2.30"] },
+    ]);
+  });
+
+  it("keeps an included User and forward to their Host, and lists rows in ssh's order", async () => {
+    const files = [
+      {
+        path: "/made-up/ssh/config",
+        text: "Include early.conf\nHost prod-tunnel\n  Include tunnel.conf\n  HostName 192.0.2.99\nHost prod\n  HostName 192.0.2.10\n  User deploy\nHost staging\n  HostName 192.0.2.10\n",
+      },
+      {
+        path: "/made-up/ssh/early.conf",
+        text: "Host early\n  HostName 192.0.2.50\n",
+        from: { file: 0, line: 0 },
+      },
+      {
+        path: "/made-up/ssh/tunnel.conf",
+        text: "HostName 192.0.2.10\nUser deploy\nLocalForward 8080 localhost:80\n",
+        from: { file: 0, line: 2 },
+      },
+    ];
+    const machines = await foundMachines(fakeTransport({ settings: files, peers: null }));
+    // prod-tunnel takes tunnel.conf's HostName, read before the one below its Include, and signs
+    // in as deploy, like prod, which opens no forward and so names the row.
+    // staging gets neither: it keeps its own row, with no User.
+    expect(machines.map(({ name, names }) => ({ name, names }))).toEqual([
+      { name: "early", names: ["early", "192.0.2.50"] },
+      { name: "prod", names: ["prod", "prod-tunnel", "192.0.2.10"] },
+      { name: "staging", names: ["staging", "192.0.2.10"] },
+    ]);
+  });
+
   it("leaves out this computer: Tailscale's Self by any of its names, and its own host name", async () => {
     const settings = `Host me\n  HostName 192.0.2.1\nHost this-mac\nHost desk\n  HostName this-mac.tailnet.example\nHost Studio\nHost lab\n`;
     expect((await found(settings, PEERS, "studio")).map((each) => each.name)).toEqual([

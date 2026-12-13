@@ -1,9 +1,9 @@
 // Changing routines on the engine (docs/design/automation.md sections 9 to 11) against
 // approved baselines, in light and dark at 1440, 1100 and 800 px and at phone
 // width: the list and a page with admin access, the editor empty, filled, with
-// a validation error, refused, in doubt, changed elsewhere and with a
-// schedule it doesn't write, Run now, the delete confirmation and the row's
-// menu. The read-only list and page are in routines.visual.spec.ts. The
+// a cron expression typed on Once, with a validation error, refused, in doubt,
+// changed elsewhere and with a schedule it doesn't write, Run now, the delete
+// confirmation and the row's menu. The read-only list and page are in routines.visual.spec.ts. The
 // fixture's routines are made up (apps/desktop/src/fixture/routines.ts).
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, settle, SIZES, THEMES } from "./fixture.ts";
@@ -68,6 +68,19 @@ const SCENES: Scene[] = [
       await newRoutine(page, phone);
       await fill(page);
       await expect(editor(page).getByTestId("preview")).toContainText("Fridays");
+    },
+  },
+  {
+    // A cron expression typed under More on Once: its zone is shown, and named in the preview.
+    name: "editor-typed",
+    ready: async (page, phone) => {
+      await newRoutine(page, phone);
+      await fill(page);
+      await editor(page).getByRole("radio", { name: "Once" }).click();
+      await editor(page).getByText("More", { exact: true }).click();
+      await editor(page).getByLabel("Cron expression").fill("0 8 15 * *");
+      await expect(editor(page).getByTestId("preview")).toContainText("New York time");
+      await editor(page).getByLabel("Time zone").scrollIntoViewIfNeeded();
     },
   },
   {

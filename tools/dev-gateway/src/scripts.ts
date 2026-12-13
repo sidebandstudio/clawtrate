@@ -437,13 +437,6 @@ export const isSessionStateNotice = (text: string) =>
 export const isGatewayTurn = (prompt: string) =>
   GATEWAY_TURN_PROMPTS.some((start) => prompt.startsWith(start)) || isSessionStateNotice(prompt);
 
-/** Which of GATEWAY_TURN_PROMPTS a request's prompt is, or null for any other prompt. */
-export function gatewayTurnPrompt(messages: ChatMessage[]): string | null {
-  const last = messages.findLast((m) => m.role === "user" && !isGatewayAside(m));
-  const prompt = last ? normalizePrompt(messageText(last)) : "";
-  return GATEWAY_TURN_PROMPTS.find((start) => prompt.startsWith(start)) ?? null;
-}
-
 /** The tool results among these messages, each named by the call it answers. */
 export function toolResults(messages: ChatMessage[]): { name: string; text: string }[] {
   const names = new Map<string, string>();

@@ -2,7 +2,7 @@
 // 1440 and phone width in both themes, loaded and failed, and it is drawn only
 // from what the host read through the gateway's download. The scene is written
 // in the gateway's own shapes (apps/desktop/src/fixture/pictures.ts); the live
-// check is e2e/ui-pictures.spec.ts.
+// check, on the engine, is e2e-engine/handed-files.spec.ts.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 

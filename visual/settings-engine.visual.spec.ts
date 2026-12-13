@@ -351,10 +351,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const row = tab.locator('[data-bs="subscription"]');
       // The agent alone while it reports no plan.
       const name = row.locator(".b-open-value > span:not(.agent-tile)");
-      await expect(name).toHaveText("Codex");
+      // The agent's own, with no plan reported: Default.
+      await expect(name).toHaveText("Codex · Default");
       // Beside it, its agent's logo; the row's name is its own.
       await expect(row.locator('.b-open-value > .agent-tile[data-logo="codex"] svg')).toBeVisible();
-      await expect(row).toHaveAccessibleName("Runs on, Codex. Open.");
+      await expect(row).toHaveAccessibleName("Runs on, Codex · Default. Open.");
       await expect(row).not.toContainText("Through Codex on this Mac.");
       await expect(tab.getByTestId("account-word")).toHaveCount(0);
       await expect(tab.getByRole("switch", { name: /Fast mode/ })).toHaveCount(0);
@@ -461,7 +462,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await onEngine(page, true);
       const row = page.getByTestId("bot-settings").locator('[data-bs="subscription"]');
       await expect(row.locator('.b-open-value > .agent-tile[data-logo="codex"] svg')).toBeVisible();
-      await expect(row.locator(".b-open-value > span:not(.agent-tile)")).toHaveText("Codex");
+      await expect(row.locator(".b-open-value > span:not(.agent-tile)")).toHaveText(
+        "Codex · Default",
+      );
       await picture(page, `bot-settings-bound-engine-light-${size.name}.png`);
     });
   });
