@@ -322,7 +322,8 @@ function removeOurs(path: string, text: string): void {
  * ended without closing left, in the engine's form, is removed then, as is any `control.json.new`
  * file; anything else at either path is refused, and both are left as they are, and so is one
  * another program has open. The file is written as `control.json.new`, then moved in place only
- * while nothing is there (`publish`, which tests may replace). It is removed first when it closes.
+ * while nothing is there (`publish`, which tests may replace). It is removed first when it closes,
+ * once this start has put it in place: a file found there instead stays, whatever it holds.
  */
 export async function startWindowsControl(
   home: string,
@@ -416,10 +417,13 @@ export async function startWindowsControl(
     });
   });
   const text = controlFileText({ port: (server.address() as AddressInfo).port, key });
+  /** Whether this start put its file at `path`: only then is the file there its own. */
+  let published = false;
   let closing: Promise<void> | undefined;
   const shutDown = async (): Promise<void> => {
-    // First, so no client is sent to an engine that is going.
-    removeOurs(path, text);
+    // First, so no client is sent to an engine that is going. A file that took the place before
+    // this start's could is another program's, even holding the same bytes, and stays.
+    if (published) removeOurs(path, text);
     const stopped = new Promise<void>((resolve) => server.close(() => resolve()));
     for (const socket of open) socket.destroy();
     await stopped;
@@ -431,6 +435,7 @@ export async function startWindowsControl(
     // Never over a file put there since the look above: only one this start checked was removed.
     try {
       await publish(fresh, path);
+      published = true;
     } catch (error) {
       if (foundAt(path) !== undefined) throw notOurs(path);
       throw error;

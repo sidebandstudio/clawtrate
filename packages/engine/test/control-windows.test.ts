@@ -17,7 +17,10 @@ import {
   symlinkSync,
   unlinkSync,
   writeFileSync,
+  type PathLike,
 } from "node:fs";
+import type * as NodeFs from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { connect, createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { ScriptedAgent } from "@clawtrate/agents";
@@ -532,6 +535,28 @@ describe("the Windows control channel", () => {
     ).rejects.toMatchObject({ code: "ECONNREFUSED" });
   });
 
+  it("leaves a file that took its place first when it closes, even one of the same bytes", async () => {
+    const home = tempDir("control-windows-");
+    const path = join(home, CONTROL_FILE);
+    const removals = removalsTried();
+    let copied = "";
+    // Another program copies the new file to its place just before the start puts it there.
+    const late: Publish = async (from, to) => {
+      copied = readFileSync(from, "utf8");
+      writeFileSync(to, copied);
+      await publishControlFile(from, to);
+    };
+    const engine = { port: 1, engineId: "engine", owner: {} as ServerOwner };
+    await expect(
+      startWindowsControl(home, engine, { clock: manualClock(), publish: late }),
+    ).rejects.toThrow(`${path} is not the engine's control file; it is left as it is.`);
+    expect(parseControlFile(copied)).toBeDefined();
+    expect(readFileSync(path, "utf8")).toBe(copied);
+    expect(readdirSync(home)).toEqual([CONTROL_FILE]);
+    // Only its own new file was removed, once; the other program's was never tried.
+    expect(removals).toEqual([join(home, CONTROL_FILE_NEW)]);
+  });
+
   it("leaves a control file it did not write when it closes", async () => {
     const { engine, home, entry } = await engineIn();
     const other = controlFileText({ port: entry.port, key: randomBytes(32) });
@@ -564,6 +589,25 @@ describe("the Windows control channel", () => {
     await expect(statusOf(home)).rejects.toThrow(refused);
   });
 });
+
+/** `node:fs` as a module object: a function set on it reaches the engine's own imports. */
+const fs = createRequire(import.meta.url)("node:fs") as typeof NodeFs;
+
+/** Each removal the engine tries from now until the test ends, by path, in order. */
+function removalsTried(): string[] {
+  const tried: string[] = [];
+  const { unlinkSync: unlink } = fs;
+  fs.unlinkSync = ((path: PathLike) => {
+    tried.push(String(path));
+    unlink(path);
+  }) as typeof unlink;
+  syncBuiltinESMExports();
+  onTestFinished(() => {
+    fs.unlinkSync = unlink;
+    syncBuiltinESMExports();
+  });
+  return tried;
+}
 
 /** libuv's `UV_FS_O_EXLOCK` on Windows: the file is opened with no sharing at all. */
 const NO_SHARING = 0x10000000;
@@ -608,11 +652,14 @@ describe.runIf(process.platform === "win32")("the Windows control channel on thi
     mkdirSync(home, { recursive: true });
     const path = join(home, CONTROL_FILE);
     const fresh = join(home, CONTROL_FILE_NEW);
-    // The control file is read before it goes; a new one cut short is removed unread.
+    // The control file is read before it goes, so one held is never tried; a new one cut short is
+    // removed unread, so one held is tried once, after the control file has gone.
+    const tried = { [path]: [] as string[], [fresh]: [path, fresh] };
     for (const held of [path, fresh]) {
       writeFileSync(path, controlFileText({ port: 4790, key: randomBytes(32) }));
       writeFileSync(fresh, "{");
       const letGo = holdOpen(held);
+      const removals = removalsTried();
       await expect(
         startEngine({
           home,
@@ -624,12 +671,15 @@ describe.runIf(process.platform === "win32")("the Windows control channel on thi
       ).rejects.toThrow(
         `Another program has ${held} open; the engine leaves it as it is and does not start.`,
       );
+      const ours = () => removals.filter((each) => each === path || each === fresh);
+      expect(ours()).toEqual(tried[held]);
       letGo();
       expect(existsSync(held)).toBe(true);
       // Another file put there once that program lets go stays: the refused start tries no more.
       const replacement = controlFileText({ port: 4791, key: randomBytes(32) });
       writeFileSync(held, replacement);
       expect(readFileSync(held, "utf8")).toBe(replacement);
+      expect(ours()).toEqual(tried[held]);
       rmSync(path, { force: true });
       rmSync(fresh, { force: true });
     }
@@ -641,12 +691,19 @@ describe.runIf(process.platform === "win32")("the Windows control channel on thi
     const { engine, home, entry } = await engineIn();
     const path = join(home, CONTROL_FILE);
     const letGo = holdOpen(path);
+    const removals = removalsTried();
+    const tries = () => removals.filter((each) => each === path).length;
     await engine.close();
+    // It is read before it goes, and the read is refused: no removal is tried, then or later.
+    expect(tries()).toBe(0);
     letGo();
     expect(parseControlFile(readFileSync(path, "utf8"))).toEqual(entry);
+    expect(tries()).toBe(0);
     // A command finds no engine behind it, as after an end from outside.
     await expect(statusOf(home)).rejects.toBeInstanceOf(NoEngineError);
     const next = await engineIn(home);
+    // The next start removes it in one try.
+    expect(tries()).toBe(1);
     expect(next.entry.key.equals(entry.key)).toBe(false);
     expect(await statusOf(home)).toMatchObject({ ok: true, engineId: next.engine.engineId });
   });
