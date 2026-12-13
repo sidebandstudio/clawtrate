@@ -408,7 +408,8 @@ function itemEntries(
  * calls their rows no longer hold (an item keeps at most
  * `MAX_BLOCKS_PER_ITEM` blocks) are drawn from the engine's steps in the
  * run's order, so nothing it kept is dropped silently, and where it kept
- * nothing a line says how many actions are not kept.
+ * nothing a line says how many actions are not kept. On the engine, whose
+ * rows hold no reasoning, the run's reasoning is drawn with its calls.
  */
 type EngineRecord = {
   drawn: Set<string>;
@@ -428,27 +429,35 @@ function engineRecord(
   drawn: Set<string>,
   last: boolean,
   tally: Tally,
+  reasoning: boolean,
 ): EngineRecord {
-  const tools = run.steps.filter((step) => step.kind === "tool" && step.toolCallId);
-  const draw = (steps: Step[], entries: FeedEntry<FeedRef>[]) => {
-    for (const step of steps) {
-      drawn.add(step.toolCallId!);
+  const steps = run.steps.filter(
+    (step) => (step.kind === "tool" && step.toolCallId) || (reasoning && step.kind === "reasoning"),
+  );
+  const key = (step: Step) => step.toolCallId ?? step.id;
+  const draw = (these: Step[], entries: FeedEntry<FeedRef>[]) => {
+    for (const step of these) {
+      drawn.add(key(step));
+      if (step.kind === "reasoning") {
+        entries.push({ type: "reasoning", segment: segmentFromStep(step) });
+        continue;
+      }
       const entry: FeedEntry<FeedRef> = { type: "action", call: callFromStep(step, run) };
       tally.add(run.id, step.toolCallId!, entries, entry);
       entries.push(entry);
     }
   };
-  const missing = (step: Step) => !inRows.has(step.toolCallId!) && !drawn.has(step.toolCallId!);
+  const missing = (step: Step) => !inRows.has(key(step)) && !drawn.has(key(step));
   return {
     drawn,
     last,
-    before: (step, entries) => draw(tools.slice(0, tools.indexOf(step)).filter(missing), entries),
+    before: (step, entries) => draw(steps.slice(0, steps.indexOf(step)).filter(missing), entries),
     through: (callId, entries) =>
       draw(
-        tools.slice(0, tools.findIndex((step) => step.toolCallId === callId) + 1).filter(missing),
+        steps.slice(0, steps.findIndex((step) => step.toolCallId === callId) + 1).filter(missing),
         entries,
       ),
-    rest: (entries) => draw(tools.filter(missing), entries),
+    rest: (entries) => draw(steps.filter(missing), entries),
   };
 }
 
@@ -796,7 +805,7 @@ export function ActionScope({
       if (run && drawn) drawnOf.set(run.id, drawn);
       const record =
         run && drawn && !fromEngine
-          ? engineRecord(run, inRows, drawn, lastItem.get(run.id) === item.id, tally)
+          ? engineRecord(run, inRows, drawn, lastItem.get(run.id) === item.id, tally, onEngine)
           : null;
       const reply = replies.get(item.id);
       const entries = itemEntries(
