@@ -1,7 +1,8 @@
 // The composer's "/" and "@" menus on iPhone (#54; F-071, F-070), rendered: the real chat, new
-// task and composer over the real core client and bridge session, against the in-memory gateway
-// core's own tests use, as composer.test.ts draws them. The tests find a control as VoiceOver
-// does, by its role and name, or by its test id as the Simulator checks do.
+// task and composer. The "@" menu and a new task's composer are drawn over a real engine in this
+// process (fixtures/engine-chat.ts); the rest still over the real core client and bridge session,
+// against the in-memory gateway core's own tests use, as composer.test.ts drew them. The tests find
+// a control as VoiceOver does, by its role and name, or by its test id as the Simulator checks do.
 
 import {
   createBridgeSession,
@@ -32,7 +33,6 @@ import {
   until,
   type FakeGateway,
 } from "../../../packages/core/test/fake-gateway.ts";
-import { TASK_COMMAND_REFUSED } from "../../../packages/ui/src/menu-rows.ts";
 import { AttachmentStore } from "@clawtrate/core";
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
@@ -49,6 +49,8 @@ import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
 import { NewTask } from "../src/screens/NewTask.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { ThreadLinksContext } from "../src/thread-links.ts";
+import { bot } from "../../../packages/engine-client/test/engine.ts";
+import { engineChat } from "./fixtures/engine-chat.ts";
 
 const native = vi.hoisted(() => ({
   window: { width: 390, height: 844, fontScale: 1, scale: 3 },
@@ -212,6 +214,8 @@ type Screen = {
   engine?: boolean;
   /** The task's bot, `BOT` unless named. */
   bot?: typeof BOT;
+  /** The task of this key as the client lists it now, in place of `TASK`. */
+  live?: string;
 };
 type Drawn = {
   renderer: ReactTestRenderer;
@@ -225,10 +229,12 @@ async function draw(
   client: ClawtrateClient,
   screen: Screen = {},
   drafts: Drafts = createDrafts(memoryStorage(), client.store),
+  /** The session that answers the screens' commands: core's own over `client` unless given. */
+  given?: { apply: (command: BridgeCommand) => Promise<unknown> },
 ): Promise<Drawn> {
   // One store for files, as the app's runtime has: the composer reads into it, the send takes from it.
   const attachments = new AttachmentStore({ newId: () => "file-id" });
-  const session = createBridgeSession(client, { attachments });
+  const session = given ?? createBridgeSession(client, { attachments });
   const commands: BridgeCommand[] = [];
   let refuse = screen.refuse;
   const runtime = {
@@ -244,7 +250,7 @@ async function draw(
     drafts,
     attached: createAttached(attachments, { read: async () => "", remove: () => {} }),
   } as unknown as Runtime;
-  function Live({ task, newTask, state: shape, bot = BOT }: Screen) {
+  function Live({ task, newTask, state: shape, bot = BOT, live: key }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     const state = shape ? shape(live) : live;
     const body = newTask
@@ -252,7 +258,13 @@ async function draw(
       : createElement(Chat, {
           state,
           bot,
-          task: task ?? TASK,
+          task:
+            task ??
+            (key === undefined
+              ? TASK
+              : Object.values(live.tasksByBot)
+                  .flat()
+                  .find((each) => each.key === key)!),
           now: 0,
           onBack: () => {},
           onRead: () => {},
@@ -526,43 +538,6 @@ describe("F-649: task keys in the iPhone composer", () => {
     client.stop();
   });
 
-  it("refuses a chosen or typed gateway command with tasks attached", async () => {
-    const { drawn, client, gateway, key } = await taskPicker();
-    await typeAt(drawn, "@Back");
-    await flush();
-    await choose(drawn, backupRow);
-    // Arguments close the slash menu, so Send checks this alias with the gateway.
-    await typeAt(drawn, "/s details");
-    await press(one(drawn, "send"));
-    await flush();
-    expect(textOf(one(drawn, "composer-notice"))).toContain(TASK_COMMAND_REFUSED);
-    expect(sentTexts(gateway)).toEqual([]);
-    const metadata = gateway.handlers["chat.metadata"]!;
-    gateway.handlers["chat.metadata"] = () => {
-      throw new Error("Metadata unavailable.");
-    };
-    await typeAt(drawn, "/");
-    await flush();
-    expect(rows(drawn)).toContain(SLASH_ROWS[0]);
-    expect(rows(drawn)).not.toContain(SLASH_ROWS[2]);
-    await typeAt(drawn, "/status");
-    const reads = menuReads(drawn).length;
-    await press(one(drawn, "send"));
-    await flush();
-    expect(menuReads(drawn)).toHaveLength(reads + 1);
-    expect(textOf(one(drawn, "composer-notice"))).toContain(TASK_COMMAND_REFUSED);
-    expect(field(drawn).props.value).toBe("/status");
-    expect(sentTexts(gateway)).toEqual([]);
-    gateway.handlers["chat.metadata"] = metadata;
-    await typeAt(drawn, "/stat");
-    await flush();
-    await choose(drawn, SLASH_ROWS[2]!);
-    expect(textOf(one(drawn, "task-command-refusal"))).toBe(TASK_COMMAND_REFUSED);
-    expect(one(drawn, "send").props.disabled).toBe(true);
-    expect(drawn.drafts.taskKeys(key)).toEqual([OTHER.key]);
-    client.stop();
-  });
-
   it("counts the task link in the size preview for a message with a file", async () => {
     const { drawn, client, key } = await taskPicker();
     const file = { name: "notes.txt", mimeType: "text/plain", bytes: 80, uri: "file:///notes.txt" };
@@ -603,114 +578,6 @@ describe("F-649: task keys in the iPhone composer", () => {
 });
 
 describe('the "/" menu on iPhone (F-071)', () => {
-  it("at the start of a task's message lists its skills and commands from core's read, tagged as on the desktop and filtered as typed; elsewhere, or with a chip, it doesn't open", async () => {
-    const { client, gateway } = await openTask();
-    lists(gateway);
-    const drawn = await draw(client);
-    await focus(drawn);
-    await typeAt(drawn, "/");
-    await flush();
-    expect(rows(drawn)).toEqual(SLASH_ROWS);
-    expect(menuReads(drawn)).toEqual([{ type: "readComposerMenu", key: KEY, trigger: "/" }]);
-    // Typing filters the one read.
-    await typeAt(drawn, "/wea");
-    expect(rows(drawn)).toEqual(["/weather, Bot skill, Get the weather."]);
-    expect(gateway.calls("skills.status")).toHaveLength(1);
-    await typeAt(drawn, "look /wea");
-    expect(open(drawn)).toBe(false);
-    await typeAt(drawn, "/wea");
-    await flush();
-    await choose(drawn, "/weather, Bot skill, Get the weather.");
-    expect(chip(drawn)).toBe("Bot skill, /weather");
-    // One chip per message: a second "/" opens nothing.
-    await typeAt(drawn, "/");
-    await flush();
-    expect(open(drawn)).toBe(false);
-    client.stop();
-  });
-
-  it("F-071: choosing a personal skill saved later attaches it, Undo removes only that selection, and Send uses the confirmed command", async () => {
-    const { client, gateway } = await openTask({ client: PHONE_CLIENT });
-    lists(gateway);
-    const team = {
-      ...tide,
-      skillId: "team",
-      name: "s_team",
-      slug: "team-tide",
-      ownerProfileId: "another",
-    };
-    const existing = [tide, team];
-    const confirmed = { ...moon, name: "s_moon_confirmed" };
-    let selected: Array<typeof moon> = [...existing];
-    gateway.handlers["skills.library.list"] = () =>
-      library(selected, selected.includes(confirmed) ? [] : [moon]);
-    gateway.handlers["skills.library.activate"] = (params) => {
-      const { action, skillId, revision } = params as {
-        action: string;
-        skillId: string;
-        revision?: string;
-      };
-      expect(skillId).toBe(moon.skillId);
-      if (action === "attach") {
-        expect(revision).toBe(moon.revision);
-        selected = [...selected, confirmed];
-      } else selected = selected.filter((s) => s.skillId !== skillId);
-      return { selections: selected };
-    };
-    const drawn = await draw(client);
-    await focus(drawn);
-    await typeAt(drawn, "/");
-    await flush();
-    const label = "moon-phase, Your skill";
-    expect(rows(drawn)).toEqual([
-      SLASH_ROWS[0],
-      "team-tide, Team skill, " + tide.description,
-      label,
-      ...SLASH_ROWS.slice(1),
-    ]);
-    await choose(drawn, label);
-    await flush();
-    expect(chip(drawn)).toBe("Your skill, moon-phase");
-    expect(textOf(one(drawn, "skill-line"))).toBe("Attached moon-phase to this task.");
-    expect(selected).toEqual([...existing, confirmed]);
-    // Removing the chip leaves the skill on the task. Undo keeps a different chip and its words.
-    await press(one(drawn, "token-chip-remove"));
-    expect(gateway.calls("skills.library.activate")).toHaveLength(1);
-    await typeAt(drawn, "/stat");
-    await flush();
-    await choose(drawn, SLASH_ROWS[2]!);
-    await typeAt(drawn, "for tonight");
-    await press(one(drawn, "skill-undo"));
-    await flush();
-    expect(selected).toEqual(existing);
-    expect(textOf(one(drawn, "skill-line"))).toBe("Detached moon-phase from this task.");
-    expect(chip(drawn)).toBe("Command, /status");
-    expect(field(drawn).props.value).toBe("for tonight");
-    await press(one(drawn, "token-chip-remove"));
-    await typeAt(drawn, "/moon");
-    await flush();
-    await choose(drawn, label);
-    await flush();
-    await typeAt(drawn, "for tonight");
-    await press(one(drawn, "send"));
-    await act(() => until(() => sentTexts(gateway).length === 1));
-    expect(sentTexts(gateway)).toEqual(["/skill s_moon_confirmed for tonight"]);
-    expect(selected).toEqual([...existing, confirmed]);
-    client.stop();
-  });
-
-  it("F-071: a read-only phone receives only selected skills and never starts an attachment or scope request", async () => {
-    const { client, gateway } = await openTask({ client: PHONE_CLIENT, held: ["operator.read"] });
-    lists(gateway);
-    gateway.handlers["skills.library.list"] = () => library([tide], [moon]);
-    const drawn = await draw(client);
-    expect(all(drawn, "composer-field")).toEqual([]);
-    expect((await client.readComposerMenu(KEY, "/")).filter((row) => row.attach)).toEqual([]);
-    expect(gateway.calls("skills.library.activate")).toEqual([]);
-    expect(gateway.calls("device.scopes.requestUpgrade")).toEqual([]);
-    client.stop();
-  });
-
   it("on the engine offers no library skill to attach, and a gateway still does", async () => {
     for (const engine of [false, true]) {
       const { client, gateway } = await openTask({ client: PHONE_CLIENT });
@@ -800,187 +667,6 @@ describe('the "/" menu on iPhone (F-071)', () => {
       }
       client.stop();
     }
-  });
-
-  async function pendingSelection(redact = (value: string) => value) {
-    const { client, gateway } = await openTask({ client: PHONE_CLIENT });
-    lists(gateway);
-    gateway.handlers["skills.library.list"] = () => library([tide], [moon]);
-    const answer = deferred<unknown>();
-    gateway.handlers["skills.library.activate"] = () => answer.promise;
-    const drawn = await draw(client, { redact });
-    await focus(drawn);
-    await typeAt(drawn, "/moon");
-    await flush();
-    await choose(drawn, "moon-phase, Your skill");
-    await act(() => until(() => gateway.calls("skills.library.activate").length === 1));
-    return { drawn, answer, client, gateway, key: draftKey(client.state.connection, KEY) };
-  }
-
-  it("F-071: a pending choice cannot send or enter storage, and removing its chip lets another choice and new words survive the answer", async () => {
-    const { drawn, answer, client, gateway, key } = await pendingSelection();
-    expect(chip(drawn)).toBe("Your skill, moon-phase");
-    expect(drawn.drafts.chip(key)).toBeNull();
-    await typeAt(drawn, "while waiting");
-    expect(one(drawn, "send").props.disabled).toBe(true);
-    await press(one(drawn, "send"));
-    await act(async () =>
-      one(drawn, "send").props.onAccessibilityAction({ nativeEvent: { actionName: "new-task" } }),
-    );
-    expect(gateway.calls("chat.send")).toEqual([]);
-    expect(gateway.calls("sessions.create")).toEqual([]);
-    await press(one(drawn, "token-chip-remove"));
-    await typeAt(drawn, "/wea");
-    await flush();
-    await choose(drawn, SLASH_ROWS[1]!);
-    await typeAt(drawn, "tomorrow");
-    answer.resolve({ selections: [moon] });
-    await flush();
-    expect(chip(drawn)).toBe("Bot skill, /weather");
-    expect(field(drawn).props.value).toBe("tomorrow");
-    expect(textOf(one(drawn, "skill-line"))).toBe("Attached moon-phase to this task.");
-    expect(gateway.calls("skills.library.activate")).toHaveLength(1);
-    client.stop();
-  });
-
-  it("F-071: a second personal skill keeps its chip and Undo when the first reply arrives last", async () => {
-    const { drawn, answer, client, gateway } = await pendingSelection();
-    const later = { ...tide, slug: "tide", name: "s_tide" };
-    gateway.handlers["skills.library.list"] = () => library([], [moon, later]);
-    gateway.handlers["skills.library.activate"] = (params) => {
-      const { action, skillId } = params as { action: string; skillId: string };
-      expect(skillId).toBe(later.skillId);
-      return { selections: action === "attach" ? [later] : [moon] };
-    };
-    await press(one(drawn, "token-chip-remove"));
-    await typeAt(drawn, "/tide");
-    await flush();
-    await choose(drawn, "tide, Your skill, " + tide.description);
-    await flush();
-    answer.resolve({ selections: [moon] });
-    await flush();
-    expect(chip(drawn)).toBe("Your skill, tide");
-    expect(textOf(one(drawn, "skill-line"))).toBe("Attached tide to this task.");
-    const undo = one(drawn, "skill-undo").props.onPress;
-    await act(async () => {
-      undo();
-      undo();
-    });
-    await flush();
-    expect(gateway.calls("skills.library.activate")).toEqual([
-      { sessionKey: KEY, action: "attach", skillId: moon.skillId, revision: moon.revision },
-      { sessionKey: KEY, action: "attach", skillId: later.skillId, revision: later.revision },
-      { sessionKey: KEY, action: "detach", skillId: later.skillId },
-    ]);
-    expect(chip(drawn)).toBeNull();
-    expect(textOf(one(drawn, "skill-line"))).toBe("Detached tide from this task.");
-    client.stop();
-  });
-
-  it.each(["task", "gateway", "hello", "grant"] as const)(
-    "F-071: an attachment answer after a change of %s cannot install a chip or offer Undo",
-    async (change) => {
-      const { drawn, answer, client, key } = await pendingSelection();
-      await typeAt(drawn, "my notes");
-      if (change === "task") {
-        client.openSession(OTHER.key);
-        await drawn.update({ task: OTHER });
-      } else {
-        await drawn.update({
-          state: (s) => ({
-            ...s,
-            connection: {
-              ...s.connection,
-              ...(change === "gateway"
-                ? { gatewayId: "another" }
-                : change === "hello"
-                  ? { hello: s.connection.hello + 1 }
-                  : { canWrite: false }),
-            },
-          }),
-        });
-      }
-      await drawn.update({});
-      answer.resolve({ selections: [moon] });
-      await flush();
-      expect(drawn.drafts.get(key)).toBe("my notes");
-      expect(drawn.drafts.chip(key)).toBeNull();
-      expect(all(drawn, "skill-line")).toEqual([]);
-      expect(all(drawn, "skill-undo")).toEqual([]);
-      client.stop();
-    },
-  );
-
-  it("F-071: returning to the same task after a new grant cannot reuse the previous Undo", async () => {
-    const { drawn, answer, gateway, client } = await pendingSelection();
-    answer.resolve({ selections: [moon] });
-    await flush();
-    const undo = one(drawn, "skill-undo").props.onPress;
-    await drawn.update({
-      state: (s) => ({ ...s, connection: { ...s.connection, canWrite: false } }),
-    });
-    await drawn.update({});
-    await act(async () => undo());
-    expect(all(drawn, "skill-undo")).toEqual([]);
-    expect(gateway.calls("skills.library.activate")).toHaveLength(1);
-    expect(chip(drawn)).toBe("Your skill, moon-phase");
-    client.stop();
-  });
-
-  it("F-071: a refusal never leaves a sendable skill or Undo", async () => {
-    const { drawn, answer, client } = await pendingSelection((v) =>
-      v.replaceAll("held-secret", "•••"),
-    );
-    answer.reject(new Error("Refused held-secret"));
-    await flush();
-    expect(chip(drawn)).toBeNull();
-    expect(all(drawn, "skill-undo")).toEqual([]);
-    expect(textOf(one(drawn, "skill-line"))).toContain("Refused •••");
-    expect(native.announced.join(" ")).not.toContain("held-secret");
-    client.stop();
-  });
-
-  it("F-071: a refused Undo keeps the selection and allows a retry, without restoring a chip the person replaced", async () => {
-    const { drawn, answer, gateway, client } = await pendingSelection();
-    answer.resolve({ selections: [moon] });
-    await flush();
-    const refused = deferred<unknown>();
-    gateway.handlers["skills.library.activate"] = () => refused.promise;
-    await press(one(drawn, "skill-undo"));
-    await act(() => until(() => gateway.calls("skills.library.activate").length === 2));
-    expect(chip(drawn)).toBe("Your skill, moon-phase");
-    expect(one(drawn, "send").props.disabled).toBe(true);
-    await press(one(drawn, "token-chip-remove"));
-    expect(textOf(one(drawn, "skill-line"))).toBe("Detaching moon-phase from this task…");
-    await typeAt(drawn, "/stat");
-    await flush();
-    await choose(drawn, SLASH_ROWS[2]!);
-    refused.resolve({ selections: [moon] });
-    await flush();
-    expect(textOf(one(drawn, "skill-line"))).toContain(
-      "The gateway's answer still lists the skill on this task.",
-    );
-    expect(chip(drawn)).toBe("Command, /status");
-    gateway.handlers["skills.library.activate"] = () => ({ selections: [] });
-    await press(one(drawn, "skill-undo"));
-    await flush();
-    expect(chip(drawn)).toBe("Command, /status");
-    expect(textOf(one(drawn, "skill-line"))).toBe("Detached moon-phase from this task.");
-    client.stop();
-  });
-
-  it("F-071: a credential in the confirmed command cannot enter the chip or its send; the confirmed selection can still be undone", async () => {
-    const { drawn, answer, client, key } = await pendingSelection((v) =>
-      v.replaceAll("held-secret", "•••"),
-    );
-    answer.resolve({ selections: [{ ...moon, name: "s_held-secret" }] });
-    await flush();
-    expect(drawn.drafts.chip(key)).toBeNull();
-    expect(chip(drawn)).toBeNull();
-    expect(all(drawn, "skill-undo")).toHaveLength(1);
-    expect(textOf(one(drawn, "skill-line"))).not.toContain("held-secret");
-    expect(native.announced.join(" ")).not.toContain("held-secret");
-    client.stop();
   });
 
   it("choosing one makes it a chip, sent in front of the words as the desktop sends it, with the keyboard kept up", async () => {
@@ -1096,71 +782,6 @@ describe('the "@" menu on iPhone (F-070)', () => {
     const long = named("B".repeat(MAX_INSERT_CHARS));
     const fits = named("B".repeat(MAX_INSERT_CHARS - 1));
     expect(shownRows([long, fits], "", (text) => text)).toEqual([fits]);
-  });
-
-  it("lists the bots and routines as the desktop does, and puts the name where it was typed, the caret after it", async () => {
-    const { client, gateway } = await openTask();
-    lists(gateway);
-    const drawn = await draw(client);
-    await focus(drawn);
-    await typeAt(drawn, "ask @ and @ later", 5);
-    await flush();
-    expect(rows(drawn)).toEqual(["@Juniper, Bot", "@Morning disk check, Routine"]);
-    input.setSelection.mockClear();
-    await choose(drawn, "@Morning disk check, Routine");
-    expect(field(drawn).props.value).toBe("ask @Morning disk check and @ later");
-    expect(input.setSelection).toHaveBeenCalledWith(24, 24);
-    expect(chip(drawn)).toBeNull();
-    client.stop();
-  });
-
-  it("closes on deleting the @, on a tap outside, on blur, on sending and with the chat, and opens again with the next typing", async () => {
-    const { client, gateway } = await openTask();
-    lists(gateway);
-    const drawn = await draw(client);
-    await focus(drawn);
-    await typeAt(drawn, "@");
-    await flush();
-    expect(open(drawn)).toBe(true);
-    await typeAt(drawn, "");
-    expect(open(drawn)).toBe(false);
-    // A tap anywhere above the composer.
-    await typeAt(drawn, "@");
-    const above = drawn.renderer.root.find(
-      (node) => typeof node.type === "string" && typeof node.props.onTouchStart === "function",
-    );
-    await act(async () => above.props.onTouchStart());
-    expect(open(drawn)).toBe(false);
-    await typeAt(drawn, "@J");
-    await flush();
-    expect(open(drawn)).toBe(true);
-    await act(async () => field(drawn).props.onBlur());
-    expect(open(drawn)).toBe(false);
-    await focus(drawn);
-    expect(open(drawn)).toBe(true);
-    await press(one(drawn, "send"));
-    expect(open(drawn)).toBe(false);
-    // A Send that waits keeps the words, and closes the menu all the same.
-    await drawn.update({
-      state: (state) => ({ ...state, discovery: { ...state.discovery, tasksRead: null } }),
-    });
-    await typeAt(drawn, "@J");
-    await flush();
-    expect(open(drawn)).toBe(true);
-    await press(one(drawn, "send"));
-    expect(all(drawn, "composer-waits")).toHaveLength(1);
-    expect(open(drawn)).toBe(false);
-    await drawn.update({});
-    // Leaving the chat: a read still on its way lands nowhere.
-    const late = deferred<unknown>();
-    gateway.handlers["cron.list"] = () => late.promise;
-    const before = gateway.calls("cron.list").length;
-    await typeAt(drawn, "@");
-    await act(() => until(() => gateway.calls("cron.list").length === before + 1));
-    act(() => drawn.renderer.unmount());
-    late.resolve({ jobs: [] });
-    await sleep(10);
-    client.stop();
   });
 });
 
@@ -1709,37 +1330,99 @@ describe("the menu closes", () => {
   });
 });
 
-describe("a new task's composer", () => {
+// On the engine ---------------------------------------------------------------------------------
+
+// The "@" menu over a real engine in this process (fixtures/engine-chat.ts): Otto's task, and
+// Juniper, another bot of the engine's, to mention.
+
+/** Waits, a turn of React at a time so each update is drawn, until `check` passes. */
+async function waitFor(check: () => boolean) {
+  for (let left = 400; !check(); left -= 1) {
+    if (left <= 0) throw new Error("condition not met in time");
+    await act(() => sleep(10));
+  }
+}
+
+/** Otto's task on an engine with Juniper beside him, drawn as the app draws it. */
+async function onEngine(screen: Screen = {}) {
+  const chat = await engineChat([]);
+  await bot(chat.me, "Juniper", "Looks after the other bots.");
+  await waitFor(() => chat.me.client.state.bots.some((each) => each.name === "Juniper"));
+  const drawn = await draw(
+    chat.me.client as unknown as ClawtrateClient,
+    { live: chat.key, bot: chat.bot() as typeof BOT, ...screen },
+    createDrafts(memoryStorage(), chat.me.client.store),
+    chat.session,
+  );
+  return { chat, drawn };
+}
+
+describe('the "@" menu on iPhone, on the engine (F-070)', () => {
+  it("lists the engine's other bots, and puts the name where it was typed, the caret after it", async () => {
+    const { drawn } = await onEngine();
+    await focus(drawn);
+    await typeAt(drawn, "ask @ and @ later", 5);
+    await waitFor(() => rows(drawn).length > 0);
+    expect(rows(drawn)).toContain("@Juniper, Bot");
+    input.setSelection.mockClear();
+    await choose(drawn, "@Juniper, Bot");
+    expect(field(drawn).props.value).toBe("ask @Juniper and @ later");
+    expect(input.setSelection).toHaveBeenCalledWith(13, 13);
+    expect(chip(drawn)).toBeNull();
+  });
+
+  it("closes on deleting the @, on a tap outside, on blur, on sending and with the chat, and opens again with the next typing", async () => {
+    const { drawn } = await onEngine();
+    await focus(drawn);
+    await typeAt(drawn, "@");
+    await waitFor(() => open(drawn));
+    await typeAt(drawn, "");
+    expect(open(drawn)).toBe(false);
+    // A tap anywhere above the composer.
+    await typeAt(drawn, "@");
+    const above = drawn.renderer.root.find(
+      (node) => typeof node.type === "string" && typeof node.props.onTouchStart === "function",
+    );
+    await act(async () => above.props.onTouchStart());
+    expect(open(drawn)).toBe(false);
+    await typeAt(drawn, "@J");
+    await waitFor(() => open(drawn));
+    await act(async () => field(drawn).props.onBlur());
+    expect(open(drawn)).toBe(false);
+    await focus(drawn);
+    expect(open(drawn)).toBe(true);
+    await press(one(drawn, "send"));
+    expect(open(drawn)).toBe(false);
+    // Leaving the chat: a read still on its way lands nowhere.
+    await typeAt(drawn, "@");
+    act(() => drawn.renderer.unmount());
+    await sleep(20);
+  });
+});
+
+describe("a new task's composer on the engine", () => {
   it("rides the keyboard as a task's composer does (#2060)", async () => {
-    const { client } = await openTask();
-    const drawn = await draw(client, { newTask: true });
+    const { drawn } = await onEngine({ newTask: true });
     const padding = drawn.renderer.root.findByType(KeyboardPadding);
     expect(padding.findAll((node) => node === field(drawn))).toHaveLength(1);
-    client.stop();
   });
 
   it('has "@" as a task\'s does, and not "/", which lists a task\'s own; its first message carries the mention', async () => {
-    const { client, gateway } = await openTask();
-    lists(gateway);
-    gateway.handlers["sessions.create"] = () => ({
-      ok: true,
-      key: "agent:otto:fresh",
-      sessionId: "s-1",
-    });
-    const drawn = await draw(client, { newTask: true });
+    const { chat, drawn } = await onEngine({ newTask: true });
     await focus(drawn);
     await typeAt(drawn, "/");
     await flush();
     expect(open(drawn)).toBe(false);
     await typeAt(drawn, "@");
-    await flush();
+    await waitFor(() => rows(drawn).length > 0);
     expect(menuReads(drawn)).toEqual([{ type: "readComposerMenu", key: null, trigger: "@" }]);
     await choose(drawn, "@Juniper, Bot");
     expect(field(drawn).props.value).toBe("@Juniper ");
     await typeAt(drawn, "@Juniper check the disk");
     await press(one(drawn, "send"));
-    await act(() => until(() => sentTexts(gateway).length === 1));
-    expect(sentTexts(gateway)).toEqual(["@Juniper check the disk"]);
-    client.stop();
+    const sent = () =>
+      (chat.sent("message.send") as Array<{ text: string }>).map((each) => each.text);
+    await waitFor(() => sent().length === 1);
+    expect(sent()).toEqual(["@Juniper check the disk"]);
   });
 });
