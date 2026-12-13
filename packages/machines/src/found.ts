@@ -39,13 +39,15 @@ export const CODE_HOSTS: ReadonlySet<string> = new Set([
 const HANDHELD = new Set(["ios", "android", "tvos"]);
 
 /**
- * One row a machine, not a name. Names lead to the same machine when their targets (`HostName`,
- * else the name) are the same, are the same Tailscale device (its full name, an address, or its
- * short name when it is on your own tailnet), or are a short name and that name on your tailnet
- * (`‹short›.‹suffix›`, known only from Tailscale). A row shows the first name the settings write
- * for it, else Tailscale's short name, or its full name for a device from another tailnet. Left out: code
- * hosts, phones and tablets, and this computer (Tailscale's `Self`, or a machine one of whose
- * names is `here`, this computer's host name). Online first, then not known, then offline.
+ * One row a machine and `User`, not a name; no `User` is the transport's `localUser`, when it gives
+ * one. Names lead to the same machine when their targets (`HostName`, else the name) are the same,
+ * are the same Tailscale device (its full name, an address, or its short name when it is on your
+ * own tailnet), or are a short name and that name on your tailnet (`‹short›.‹suffix›`, known only
+ * from Tailscale). A row shows the first name the settings write for it that opens no forward of
+ * its own, else their first, else Tailscale's short name, or its full name for a device from
+ * another tailnet. Left out: code hosts, phones and tablets, and this computer (Tailscale's `Self`,
+ * or a machine one of whose names is `here`, this computer's host name). Online first, then not
+ * known, then offline.
  */
 export async function foundMachines(
   transport: Transport,
@@ -56,7 +58,7 @@ export async function foundMachines(
     transport.settingsText(call),
     transport.peersText(call),
   ]);
-  const settingsOf = settingsReader(files);
+  const settings = readSettings(files);
   const tailnet = peersText === null ? null : tailscalePeers(peersText);
   const peers = tailnet?.peers ?? [];
   const suffix = tailnet?.suffix ?? null;
@@ -70,15 +72,20 @@ export async function foundMachines(
     }
   }
 
-  type Group = { names: string[]; targets: string[]; peer: TailscalePeer | null };
+  type Group = {
+    names: string[];
+    plain: string | null;
+    targets: string[];
+    peer: TailscalePeer | null;
+  };
   const groups = new Map<string, Group>();
   // Each settings name's group, by the name in lower case.
   const owner = new Map<string, Group>();
-  for (const name of files.flatMap((file) => settingsHosts(file.text))) {
+  for (const name of settings.names) {
     const lower = name.toLowerCase();
     if (owner.has(lower)) continue;
     if (owner.size >= SETTINGS_NAMES_LIMIT) break;
-    const { target, user, port, proxied } = settingsOf(name);
+    const { target, user, port, proxied, forwards } = settings.of(name);
     if (user === "git" || CODE_HOSTS.has(bare(name)) || (target && CODE_HOSTS.has(target))) {
       continue;
     }
@@ -88,21 +95,30 @@ export async function foundMachines(
     // jump host or a proxy command: each keeps a row of its own.
     const direct = target !== null && port === SSH_PORT && !proxied;
     const peer = direct ? (peerOf.get(target) ?? null) : null;
-    const key = peer
+    const machine = peer
       ? `peer:${peer.full}`
       : target !== null && !proxied
         ? `to:${onTailnet(target, suffix)}:${port}`
         : `name:${lower}`;
+    // Another User is another account on the machine: a row of its own. No User is this account.
+    const key = `${machine} as:${user ?? transport.localUser ?? ""}`;
     let group = groups.get(key);
-    if (group === undefined) groups.set(key, (group = { names: [], targets: [], peer }));
+    if (group === undefined)
+      groups.set(key, (group = { names: [], plain: null, targets: [], peer }));
     group.names.push(name);
+    // The app's held forward can't clear the settings' own forwards, and ends when one can't open.
+    if (!forwards) group.plain ??= name;
     // Only a target reached directly on ssh's own port is a name of the machine.
     if (direct) group.targets.push(target);
     owner.set(lower, group);
   }
+  // A device the settings name, under any User, already has its rows.
+  const named = new Set([...groups.values()].map((group) => group.peer?.full));
   for (const peer of peers) {
     const key = `peer:${peer.full}`;
-    if (!groups.has(key)) groups.set(key, { names: [], targets: [], peer });
+    if (!named.has(peer.full) && !groups.has(key)) {
+      groups.set(key, { names: [], plain: null, targets: [], peer });
+    }
   }
 
   const here = options.here?.toLowerCase();
@@ -113,6 +129,7 @@ export async function foundMachines(
     const short =
       peer && ownShort(peer) && (owner.get(peer.short) ?? group) === group ? [peer.short] : [];
     const names = unique([
+      ...(group.plain === null ? [] : [group.plain]),
       ...group.names,
       ...group.targets,
       ...(peer ? [...short, peer.full, ...peer.addresses] : []),
@@ -162,20 +179,44 @@ function onTailnet(target: string, suffix: string | null): string {
   return short && !short.includes(".") ? short : target;
 }
 
+type Setting = "hostName" | "user" | "port" | "proxy" | "forwards";
+
+/** The settings a row needs, by the keyword that gives each. */
+const KEYWORDS = new Map<string, Setting>([
+  ["hostname", "hostName"],
+  ["user", "user"],
+  ["port", "port"],
+  ["proxyjump", "proxy"],
+  ["proxycommand", "proxy"],
+  ["localforward", "forwards"],
+  ["remoteforward", "forwards"],
+  ["dynamicforward", "forwards"],
+]);
+
 /**
- * What the settings say of a name, as `ssh` reads them: the first `HostName`, `User` and `Port` of
- * any block whose `Host` patterns match it, `Host *` among them, and whether it is reached through
- * a `ProxyJump` or `ProxyCommand` (not `none`). The files with no `from` are read in the order
- * given; each included file is read where its `Include` line sits, only when that line applies to
- * the name, and starts out applying to it. The target is the `HostName` (`%h` in it is the name),
- * else the name, in lower case without a trailing dot; null when the `HostName` holds another `%`
- * token. The port is 22 when none is given. A `Match` block's conditions can't be read without
- * `ssh`: its lines, an `Include` among them, are passed over.
+ * A run of lines that apply to a name together: the `Host` lines' patterns it sits under, each of
+ * which must match (the `Include` lines' that brought its file in among them), and the first value
+ * of each setting it gives.
  */
-function settingsReader(files: readonly SettingsFile[]) {
+type Block = { when: readonly (readonly string[])[]; first: Partial<Record<Setting, string>> };
+
+/**
+ * The settings read once, in `ssh`'s order: the files with no `from` in the order given, and each
+ * included file where its `Include` line sits, under that line's `Host` patterns. `names` is every
+ * plain name on a `Host` line, in that order; a name in double quotes is read without them, and a
+ * pattern (`*`, `?`, `!`) or anything else that is not a host (`HOST_PATTERN`) is left out.
+ * `of(name)` is what they say of a name: the first `HostName`, `User` and `Port` of any block that
+ * applies to it, `Host *` among them; whether it is reached through a `ProxyJump` or
+ * `ProxyCommand` (not `none`); and whether it opens a forward of its own (`LocalForward`,
+ * `RemoteForward`, `DynamicForward`). The target is the `HostName` (`%h` in it is the name), else
+ * the name, in lower case without a trailing dot; null when the `HostName` holds another `%`
+ * token. The port is 22 when none is given. A `Match` block's conditions can't be read without
+ * `ssh`: its lines, an `Include` among them, apply to no name, though their `Host` names are listed.
+ */
+function readSettings(files: readonly SettingsFile[]) {
   const tops: number[] = [];
   // The files each `Include` line names, by `file:line`. Only an earlier file includes one, so a
-  // walk down them ends.
+  // walk down them ends, and reads each file once.
   const included = new Map<string, number[]>();
   for (const [index, { from }] of files.entries()) {
     if (from === undefined) tops.push(index);
@@ -184,43 +225,56 @@ function settingsReader(files: readonly SettingsFile[]) {
       included.set(at, [...(included.get(at) ?? []), index]);
     }
   }
-  return (name: string) => {
-    // One object, not four `let`s: TypeScript doesn't see what the nested `read` assigns.
-    const first: Record<"hostName" | "user" | "port" | "proxy", string | null> = {
-      hostName: null,
-      user: null,
-      port: null,
-      proxy: null,
+  const names: string[] = [];
+  const blocks: Block[] = [];
+  // `outer` is null under a `Match`: nothing there applies.
+  const read = (index: number, outer: Block["when"] | null) => {
+    const { text } = files[index]!;
+    if (text.length > SETTINGS_TEXT_LIMIT) return;
+    const start = (when: Block["when"] | null) => {
+      const block: Block | null = when && { when, first: {} };
+      if (block) blocks.push(block);
+      return block;
     };
-    const read = (index: number) => {
-      const { text } = files[index]!;
-      if (text.length > SETTINGS_TEXT_LIMIT) return;
-      let active = true;
-      for (const [at, raw] of text.split("\n").entries()) {
-        const line = splitLine(raw);
-        if (line === null) continue;
-        if (line.keyword === "host") active = hostLineMatches(words(line.value), name);
-        else if (line.keyword === "match") active = false;
-        else if (!active) continue;
-        else if (line.keyword === "include") (included.get(`${index}:${at}`) ?? []).forEach(read);
-        else if (line.keyword === "hostname") first.hostName ??= words(line.value)[0] ?? null;
-        else if (line.keyword === "user") first.user ??= words(line.value)[0] ?? null;
-        else if (line.keyword === "port") first.port ??= words(line.value)[0] ?? null;
-        else if (line.keyword === "proxyjump" || line.keyword === "proxycommand")
-          first.proxy ??= words(line.value)[0] ?? null;
-      }
-    };
-    tops.forEach(read);
-    const { hostName, user, port, proxy } = first;
+    let block = start(outer);
+    for (const [at, raw] of text.split("\n").entries()) {
+      const line = splitLine(raw);
+      if (line === null) continue;
+      const value = words(line.value);
+      const setting = KEYWORDS.get(line.keyword);
+      if (line.keyword === "host") {
+        names.push(...value.filter(isHost));
+        block = start(outer && [...outer, value]);
+      } else if (line.keyword === "match") block = null;
+      else if (line.keyword === "include") {
+        const when = block?.when ?? null;
+        for (const file of included.get(`${index}:${at}`) ?? []) read(file, when);
+        // What follows the Include comes after the included file's lines.
+        block = start(when);
+      } else if (block && setting !== undefined && value[0] !== undefined)
+        block.first[setting] ??= value[0];
+    }
+  };
+  for (const index of tops) read(index, []);
+  const of = (name: string) => {
+    let first: Block["first"] = {};
+    for (const block of blocks) {
+      // The first value of each setting wins.
+      if (block.when.every((patterns) => hostLineMatches(patterns, name)))
+        first = { ...block.first, ...first };
+    }
+    const { hostName, user, port = SSH_PORT, proxy, forwards } = first;
     const to = {
       user,
-      port: port ?? SSH_PORT,
-      proxied: proxy !== null && proxy.toLowerCase() !== "none",
+      port,
+      proxied: proxy !== undefined && proxy.toLowerCase() !== "none",
+      forwards: forwards !== undefined,
     };
-    if (hostName === null) return { target: bare(name), ...to };
+    if (hostName === undefined) return { target: bare(name), ...to };
     const target = hostName.replaceAll("%h", name);
     return { target: target.includes("%") ? null : bare(target), ...to };
   };
+  return { names, of };
 }
 
 /** A value's words, one in double quotes read without them, up to a comment. */
@@ -286,26 +340,6 @@ function globMatch(pattern: string, value: string): boolean {
   }
   while (i < p.length && p[i] === "*") i++;
   return i === p.length;
-}
-
-/**
- * Every plain name on a `Host` line of one settings text, in the order written; a name in double
- * quotes is read without them. A pattern (`*`, `?`, `!`) or anything else that is not a host
- * (`HOST_PATTERN`) is left out; `Match` lines give none. `Include` lines are the transport's: it hands each included file as a text of its own.
- */
-export function settingsHosts(text: string): string[] {
-  if (text.length > SETTINGS_TEXT_LIMIT) return [];
-  const names: string[] = [];
-  for (const raw of text.split("\n")) {
-    const line = /^\s*([A-Za-z]+)(?:\s*=\s*|\s+)(.*)$/.exec(raw.trimEnd());
-    if (line === null || line[1]?.toLowerCase() !== "host") continue;
-    for (const [word, quoted, plain] of (line[2] ?? "").matchAll(/"([^"]*)"|(\S+)/g)) {
-      if (word.startsWith("#")) break;
-      const name = quoted ?? plain ?? "";
-      if (isHost(name)) names.push(name);
-    }
-  }
-  return names;
 }
 
 /** A device on the tailnet, as `tailscale status --json` says it. */
