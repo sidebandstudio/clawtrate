@@ -26,11 +26,22 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { KEYCHAIN_CHECK_SIGNALS } from "../apps/desktop/src/main/secret-box.ts";
+import { ScriptedAgent } from "../packages/agents/src/index.ts";
+import { startEngine } from "../packages/engine/src/index.ts";
+import { AGENTS } from "../packages/engine/src/wire/frames.ts";
+import {
+  createEngineClient,
+  createEngineSession,
+  engineLink,
+  type EngineSocket,
+} from "../packages/engine-client/src/index.ts";
+import { FORBIDDEN_PORTS } from "../e2e/ports.ts";
 import { ON_ENGINE } from "../apps/desktop/src/engine/mode.ts";
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
@@ -306,4 +317,469 @@ test("starts on its engine with real Keychain storage and nothing saved, without
 
   for (const label of ["empty", "control"])
     rmSync(join(run, `engine-keychain-${label}`), { recursive: true, force: true });
+});
+
+// F-003 F-104 F-287, sealed and reopened offline. One profile, at one absolute data folder for the
+// whole sequence (the kept view's folder is named by a hash of it), four launches, each a new
+// process ended by a normal quit:
+// - A1, Keychain name A: a local control on This Mac, then a computer paired by a setup code (an
+//   engine in this test's own process, with a scripted agent, on loopback), one exchange there,
+//   left open. The pairing and the kept view are sealed under A.
+// - A2, name A, the paired computer stopped: the kept chat is shown at once, from the sealed
+//   records, while the app says it is still connecting. Nothing waits for a connection.
+// - B, a new name B: another key. The sealed records can't be opened, so nothing of the paired
+//   computer shows; This Mac and its control do, and the sealed records are left as they were.
+//   A different key, not a locked Keychain.
+// - A3, name A again: the same kept chat opens, so B destroyed nothing.
+// Nothing secret goes into an assertion's words, an annotation or a file this test writes: the
+// setup link is only ever handed to the window, and no app log is printed.
+
+/** The window's bridge: one command, and its answer. */
+const send = <T>(view: Page, command: Record<string, unknown>) =>
+  view.evaluate(
+    async (command) =>
+      (
+        window as unknown as { clawtrateHost: { send(command: unknown): Promise<unknown> } }
+      ).clawtrateHost.send(command),
+    command,
+  ) as Promise<T>;
+
+type Shown = {
+  state: {
+    connection: {
+      status: string;
+      gatewayId: string | null;
+      target: number;
+      otherComputer?: { current: boolean };
+      saved?: { tasks: string[] };
+    };
+    bots: { id: string; name: string }[];
+  };
+};
+const shownState = (view: Page) => hello(view) as unknown as Promise<Shown>;
+
+/** How many times `words` appear in the chat on screen. */
+const timesIn = async (view: Page, words: string) =>
+  ((await view.getByTestId("transcript").innerText()).match(new RegExp(words, "g")) ?? []).length;
+
+/** The sealed records of the pairing and of its kept view, each file's bytes by its name. */
+function sealedRecords(userData: string): Map<string, Buffer> {
+  const records = new Map<string, Buffer>();
+  const computer = join(userData, "other-computer");
+  if (existsSync(computer)) records.set("other-computer", readFileSync(computer));
+  const views = join(userData, "machine-views");
+  const walk = (dir: string, under: string) => {
+    if (!existsSync(dir)) return;
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) walk(path, `${under}${name}/`);
+      else records.set(`machine-views/${under}${name}`, readFileSync(path));
+    }
+  };
+  walk(views, "");
+  return records;
+}
+
+/** Another computer's engine in this process: a bot whose agent says `reply` to each message. */
+async function pairedComputer(home: string, secret: string, reply: string) {
+  const engine = await startEngine({
+    home,
+    ownerSecret: secret,
+    agents: new Map(
+      AGENTS.map((kind) => [
+        kind,
+        new ScriptedAgent({ turns: [[{ type: "say", pieces: [reply] }]] }),
+      ]),
+    ),
+    env: {},
+    computer: { host: "keychain-check-studio", os: "macOS 26.1", arch: "arm64" },
+  });
+  expect(FORBIDDEN_PORTS.includes(engine.port), "the paired computer's port").toBe(false);
+  const owner = createEngineClient({
+    credential: secret,
+    open: (url) => new WebSocket(url) as unknown as EngineSocket,
+  });
+  void owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
+  await expect
+    .poll(() => owner.state.connection.status, { timeout: MS.connected })
+    .toBe("connected");
+  return {
+    engine,
+    owner,
+    /** A setup link for this engine, handed to the window and never shown. */
+    link: async () => {
+      const { code } = (await owner.call("device.code.create", {})) as { code: string };
+      return engineLink(`127.0.0.1:${engine.port}`, code);
+    },
+    close: async () => {
+      owner.stop();
+      await engine.close();
+    },
+  };
+}
+
+/**
+ * One launch on the given profile under the Keychain name `hex`: no earlier debugging port file
+ * is read, `act` runs once its window is up, and the app quits normally with its helpers. The
+ * Keychain item is kept: the sequence uses it again, and the test removes it at its end. Its
+ * failures name the launch; the app's log is never printed.
+ */
+async function launchProfile(
+  run: string,
+  label: string,
+  profile: { userData: string; sandbox: string },
+  hex: string,
+  act: (view: Page) => Promise<void>,
+): Promise<{ box: number }> {
+  const { userData, sandbox } = profile;
+  rmSync(join(userData, "DevToolsActivePort"), { force: true });
+  const dir = join(run, `keychain-reopen-${label}`);
+  const place = launchPlace(dir);
+  delete place.env.CFFIXED_USER_HOME;
+  place.env.HOME = homedir();
+  const logPath = join(dir, "app.log");
+  const logFd = openSync(logPath, "a", 0o600);
+  const gated = gatedSpawn(
+    spawn,
+    packagedExecutable(APP),
+    [...launchArgs(userData, sandbox, CHECKOUT), `--clawtrate-keychain-check=${hex}`],
+    { cwd: place.cwd, env: place.env, stdio: ["ignore", logFd, logFd] },
+  );
+  const child = gated.child;
+  const exited = new Promise((resolve) => {
+    child.once("exit", resolve);
+    child.once("error", resolve);
+  });
+  try {
+    const found = processIdentity(child.pid!);
+    if (found.state !== "alive") throw new Error(`${label}: could not record the app's process`);
+    if (RECORD) recordSuccessor(RECORD, { pid: child.pid!, identity: found.identity });
+  } catch (error) {
+    gated.abort();
+    closeSync(logFd);
+    throw error;
+  }
+  gated.release();
+  let cdp: Browser | undefined;
+  try {
+    cdp = await chromium.connectOverCDP(
+      `http://127.0.0.1:${await debuggingPort(userData, child)}`,
+      { timeout: MS.connect },
+    );
+    await expect
+      .poll(() => cdp!.contexts().flatMap((context) => context.pages()).length, {
+        timeout: MS.window,
+        message: `${label}: its window`,
+      })
+      .toBe(1);
+    const view = cdp.contexts().flatMap((context) => context.pages())[0]!;
+    await expect(view, `${label}: its window's title`).toHaveTitle("Clawtrate", {
+      timeout: MS.title,
+    });
+    await act(view);
+  } finally {
+    const quit = await quitWithin(
+      () => child.kill("SIGTERM"),
+      () => exited,
+      async () => cdp?.close(),
+      MS.quit,
+    );
+    if (!quit) {
+      child.kill("SIGKILL");
+      await exited;
+    }
+    closeSync(logFd);
+    expect(quit, `${label}: the app quits within ${MS.quit / 1000} seconds`).toBe(true);
+    await expect
+      .poll(() => processesUsing(userData), {
+        timeout: MS.helpers,
+        message: `${label}: the app's helpers end with it`,
+      })
+      .toEqual([]);
+  }
+  return { box: linesOf(readFileSync(logPath, "utf8"), KEYCHAIN_CHECK_SIGNALS.box) };
+}
+
+/** Each step of the sequence's launches, bounded: four launches and the paired computer. */
+const REOPEN_MS = 4 * (LAUNCH_MS + 2 * MS.connected) + SETUP_MS + 60_000;
+
+test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under its own Keychain name, and not under another (Keychain)", async () => {
+  test.skip(process.platform !== "darwin", "secure storage here is the macOS Keychain");
+  test.skip(!ON_ENGINE, "this is the app on its engine");
+  test.skip(
+    !KEYCHAIN_CHECK || !KEYCHAIN_PATH,
+    "run by the keychain job only, with CLAWTRATE_CHECK_KEYCHAIN=1 and CLAWTRATE_CHECK_KEYCHAIN_PATH naming its throwaway default keychain",
+  );
+  test.setTimeout(REOPEN_MS);
+  // Before any launch, and before any other `security` call.
+  requireThrowawayKeychain();
+  const run = process.env.CLAWTRATE_PACKAGED_PLACE!;
+  const mark = randomBytes(4).toString("hex");
+  const names = { a: randomBytes(8).toString("hex"), b: randomBytes(8).toString("hex") };
+  const items = (hex: string) => ({
+    service: `Clawtrate Check ${hex} Safe Storage`,
+    account: `Clawtrate Check ${hex} Key`,
+  });
+  for (const hex of [names.a, names.b])
+    expect(keychainHolds(items(hex).service, items(hex).account), "no item of this run's yet").toBe(
+      false,
+    );
+  const control = `Local control ${mark}`;
+  const question = `Remote question ${mark}`;
+  const reply = `Remote reply ${mark}`;
+  const remoteBot = `Studio ${mark}`;
+  const parent = join(run, "keychain-reopen");
+  mkdirSync(parent);
+  const written = writeSandbox({ instance: INSTANCE, parent });
+  // The one absolute data folder of the whole sequence.
+  const profile = { userData: realpathSync.native(written.appData), sandbox: written.file };
+  const secret = randomBytes(24).toString("hex");
+  const studioHome = join(parent, "studio-home");
+  let studio: Awaited<ReturnType<typeof pairedComputer>> | undefined;
+  let key = "";
+  try {
+    studio = await pairedComputer(studioHome, secret, reply);
+    // The paired computer's bot, made by its owner.
+    const owning = createEngineSession(studio.owner);
+    await owning.apply({
+      type: "createBot",
+      name: remoteBot,
+      avatar: null,
+      account: null,
+      provider: "codex",
+      model: "",
+      effort: null,
+      job: "Answers the keychain check.",
+      stamp: {
+        gatewayId: studio.owner.state.connection.gatewayId,
+        target: studio.owner.state.connection.target,
+      },
+    });
+    owning.dispose();
+
+    // A1: seal under name A.
+    const a1 = await launchProfile(run, "A1", profile, names.a, async (view) => {
+      await expect
+        .poll(async () => (await shownState(view)).state.connection.status, {
+          timeout: MS.connected,
+          message: "A1: This Mac's engine connects",
+        })
+        .toBe("connected");
+      const here = (await shownState(view)).state.connection;
+      await send(view, {
+        type: "createBot",
+        name: control,
+        avatar: null,
+        account: null,
+        provider: "codex",
+        model: "",
+        effort: null,
+        job: "Stays on This Mac.",
+        stamp: { gatewayId: here.gatewayId, target: here.target },
+      });
+      await expect(
+        view.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${control}\\b`) }),
+        "A1: the local control is listed",
+      ).toBeVisible({ timeout: MS.connected });
+      // The setup link goes to the window alone: a failure says so without its words.
+      let answer: { kind: string };
+      try {
+        answer = await send<{ kind: string }>(view, {
+          type: "otherComputerConnect",
+          text: await studio!.link(),
+        });
+      } catch {
+        throw new Error("A1: the window refused the setup code");
+      }
+      expect(answer.kind, "A1: the setup code pairs").toBe("connected");
+      const bot = view
+        .getByTestId("bot-list")
+        .getByRole("button", { name: new RegExp(`^${remoteBot}\\b`) });
+      await expect(bot, "A1: the paired computer's bot is listed").toBeVisible({
+        timeout: MS.connected,
+      });
+      const botId = (await shownState(view)).state.bots.find((each) => each.name === remoteBot)!.id;
+      ({ key } = await send<{ key: string }>(view, {
+        type: "createTask",
+        botId,
+        text: question,
+        label: null,
+      }));
+      // Open where a person opens it, so the window keeps it as the chat it shows.
+      await bot.click();
+      const rows = view.getByTestId("task-list").getByTestId("task");
+      const named = rows.filter({ hasText: question });
+      await ((await named.count()) > 0 ? named : rows).first().click();
+      await expect
+        .poll(async () => [await timesIn(view, question), await timesIn(view, reply)], {
+          timeout: MS.connected,
+          message: "A1: the exchange on the paired computer, once each",
+        })
+        .toEqual([1, 1]);
+    });
+    expect(a1.box, "A1: the real secure-storage box is in use").toBe(1);
+    const sealed = sealedRecords(profile.userData);
+    expect(sealed.has("other-computer"), "A1: the pairing is kept").toBe(true);
+    expect(
+      [...sealed.keys()].some((name) => name.startsWith("machine-views/")),
+      "A1: the kept view is written",
+    ).toBe(true);
+    for (const [name, bytes] of sealed) {
+      const text = bytes.toString("latin1");
+      // Sealed: none of the exchange, the bot or the pairing's own fields is in plain form.
+      for (const plain of [
+        question,
+        reply,
+        remoteBot,
+        '"device"',
+        '"token"',
+        "keychain-check-studio",
+      ])
+        expect(
+          text.includes(plain),
+          `A1: ${name} holds no plain ${plain.startsWith('"') ? "field" : "words"}`,
+        ).toBe(false);
+      expect(
+        statSync(join(profile.userData, name)).mode & 0o077,
+        `A1: ${name} is the owner's alone`,
+      ).toBe(0);
+    }
+
+    // The paired computer goes away, and stays away until the end.
+    await studio.close();
+    studio = undefined;
+
+    /** The kept chat, shown at once from the sealed records, with the paired computer away. */
+    const keptChat = (label: string) => async (view: Page) => {
+      await expect
+        .poll(
+          async () => {
+            const { connection } = (await shownState(view)).state;
+            return {
+              current: connection.otherComputer?.current === true,
+              connected: connection.status === "connected",
+              kept: connection.saved?.tasks.includes(key) === true,
+            };
+          },
+          { timeout: MS.connected, message: `${label}: the kept view of the paired computer` },
+        )
+        .toEqual({ current: true, connected: false, kept: true });
+      await expect
+        .poll(async () => [await timesIn(view, question), await timesIn(view, reply)], {
+          timeout: MS.visible,
+          message: `${label}: the kept exchange, once each`,
+        })
+        .toEqual([1, 1]);
+      await expect(
+        view.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${control}\\b`) }),
+        `${label}: nothing of This Mac in the paired computer's view`,
+      ).toHaveCount(0);
+      await expect(
+        view.getByTestId("saved-wait"),
+        `${label}: it says it is still connecting`,
+      ).toBeVisible({
+        timeout: MS.connected,
+      });
+      // The composer takes words, and Enter keeps them: Send waits for the chat to sync.
+      const composer = view.getByTestId("composer-input");
+      await expect(composer, `${label}: the composer is editable`).toBeEditable();
+      const draft = `Draft ${mark}`;
+      await composer.fill(draft);
+      // Send waits for the chat to sync, and says so.
+      const sendButton = view.getByTestId("send");
+      await expect(sendButton, `${label}: Send is held`).toBeDisabled();
+      await expect(sendButton, `${label}: Send says why it is held`).toHaveAttribute(
+        "aria-description",
+        "You can send when this chat finishes syncing.",
+      );
+      await composer.press("Enter");
+      await expect(composer, `${label}: Enter keeps the draft`).toHaveValue(draft);
+      // Measured on screen here; the paired computer's own record is read at the end.
+      expect(await timesIn(view, draft), `${label}: nothing was sent`).toBe(0);
+      await composer.fill("");
+    };
+
+    // A2: name A, the paired computer away.
+    const a2 = await launchProfile(run, "A2", profile, names.a, keptChat("A2"));
+    expect(a2.box, "A2: the real secure-storage box is in use").toBe(1);
+
+    // B: a new name, so another key: nothing sealed under A can be opened.
+    const b = await launchProfile(run, "B", profile, names.b, async (view) => {
+      await expect
+        .poll(
+          async () => {
+            const { connection } = (await shownState(view)).state;
+            return {
+              status: connection.status,
+              paired: connection.otherComputer?.current === true,
+              kept: connection.saved !== undefined,
+            };
+          },
+          {
+            timeout: MS.connected,
+            message: "B: This Mac, with no paired computer and nothing kept",
+          },
+        )
+        .toEqual({ status: "connected", paired: false, kept: false });
+      await expect(
+        view.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${control}\\b`) }),
+        "B: the local control is listed",
+      ).toBeVisible({ timeout: MS.connected });
+      const body = await view.locator("body").innerText();
+      for (const plain of [question, reply, remoteBot])
+        expect(body.includes(plain), "B: nothing of the paired computer is shown").toBe(false);
+      // No wait for a computer it can't open, and no prompt to reconnect one.
+      await expect(view.getByTestId("saved-wait"), "B: no wait for a paired computer").toHaveCount(
+        0,
+      );
+    });
+    expect(b.box, "B: the real secure-storage box is in use").toBe(1);
+    const after = sealedRecords(profile.userData);
+    expect([...after.keys()].sort(), "B: the sealed records are all still there").toEqual(
+      [...sealed.keys()].sort(),
+    );
+    for (const [name, bytes] of sealed)
+      expect(after.get(name)!.equals(bytes), `B: ${name} is left as it was`).toBe(true);
+    // Two names, two keys: each name has its own item, read by its metadata alone, never its value.
+    for (const [label, hex] of [
+      ["A", names.a],
+      ["B", names.b],
+    ] as const)
+      expect(
+        keychainHolds(items(hex).service, items(hex).account),
+        `name ${label}'s own item, made when its key was first used`,
+      ).toBe(true);
+
+    // A3: name A again, the paired computer still away: the same kept chat.
+    const a3 = await launchProfile(run, "A3", profile, names.a, keptChat("A3"));
+    expect(a3.box, "A3: the real secure-storage box is in use").toBe(1);
+
+    // No turn was sent while it was away: the paired computer's own record, opened again,
+    // holds the one exchange and no other message.
+    studio = await pairedComputer(studioHome, secret, reply);
+    const reading = createEngineSession(studio.owner);
+    await reading.apply({ type: "openSession", key });
+    await expect
+      .poll(() => studio!.owner.state.transcripts[key]?.items.length ?? -1, {
+        timeout: MS.connected,
+        message: "the paired computer's record of the chat: its two messages, nothing sent since",
+      })
+      .toBe(2);
+    reading.dispose();
+  } finally {
+    // Whatever failed above stays the error: the clean-up only tidies.
+    await studio?.close().catch(() => {});
+    // Only this run's own items, by their exact names, in the throwaway keychain.
+    for (const hex of [names.a, names.b]) {
+      const { service, account } = items(hex);
+      spawnSync(
+        "security",
+        ["delete-generic-password", "-s", service, "-a", account, KEYCHAIN_PATH],
+        {
+          timeout: MS.security,
+        },
+      );
+    }
+    rmSync(parent, { recursive: true, force: true });
+  }
 });
