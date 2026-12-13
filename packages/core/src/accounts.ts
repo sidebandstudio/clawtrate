@@ -190,6 +190,16 @@ export type GatewayAccount = {
   subscription?: string;
 };
 
+/**
+ * On the engine, what became of a removed subscription's folder: removed (`deleted`), nothing at
+ * its path (`gone`), left whole (`kept`, or `given`, the person's own), not checked (`unchecked`),
+ * or not known yet (`unknown`). `home` is where it is on the engine's computer.
+ */
+export type FolderRemoval = {
+  outcome: "deleted" | "gone" | "kept" | "given" | "unchecked" | "unknown";
+  home?: string;
+};
+
 /** What the person does in a sign-in, predicted from the method; the steps decide. */
 /**
  * `token`: a Claude plan's setup token, pasted into the steps screen and sent to the gateway's
