@@ -135,6 +135,7 @@ import { DeviceRequestPrompt, DevicesAsking } from "./DeviceApproval.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { onQuotes } from "./quotes.ts";
 import { engineMachine } from "./format.ts";
+import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
 
 /**
  * Command for Try again on an open task: carries the failure text this view is retrying so the
@@ -210,6 +211,9 @@ export function Shell({
   const send = useCommand();
   // The view kept of a machine is there to read: its rows and chat act on nothing until it is live.
   const interactive = canWrite(state.connection, info) && state.connection.saved === undefined;
+  // Each task seen writable and in sync on the engine: kept here, past Settings and Routines, so a
+  // chat whose engine is coming back keeps its held composer when it is shown again.
+  const [confirmations, setConfirmations] = useState<Confirmations>(new Map());
 
   // The one-time offer of full control (setup-effortless.md §6): it opens once per gateway in
   // this window while it is unanswered, stays open while its request runs, and once closed
@@ -1175,6 +1179,14 @@ export function Shell({
 
   // One connection state drives the strip, the footer and the composer.
   const transcript = taskKey ? state.transcripts[taskKey] : undefined;
+  const confirmedNext = nextConfirmations(
+    confirmations,
+    state.connection,
+    interactive,
+    taskKey,
+    transcript,
+  );
+  if (confirmedNext !== confirmations) setConfirmations(confirmedNext);
 
   const openFromSearch = useCallback(
     (target: SearchTarget) => {
@@ -1722,6 +1734,7 @@ export function Shell({
                 <ThreadLinksContext.Provider value={threadLinks}>
                   <WorkLinksContext.Provider value={workLinks}>
                     <Conversation
+                      confirmations={confirmations}
                       task={task}
                       bot={bot}
                       taskCount={selection.tasks.length}

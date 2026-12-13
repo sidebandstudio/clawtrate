@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ACCOUNT_COMMANDS, FOLDER_READS } from "../src/commands/accounts.ts";
 import { accountIdOf } from "../src/index.ts";
-import { engine, peer, stamp, until } from "./engine.ts";
+import { connected, engine, peer, stamp, until } from "./engine.ts";
 
 const CONNECTED = {
   ...initialState.connection,
@@ -24,6 +24,8 @@ async function added(home?: string) {
   const engineHome = join(tempDir("engine-client-"), "home");
   const { address } = await engine([], { home: engineHome });
   const me = await peer(address);
+  // A write goes only on a connection the engine has let in.
+  await connected(me.client);
   const { made } = await me.client.command("subscription.add", {
     agent: "codex",
     name: "Work",
