@@ -6,8 +6,7 @@
 
 import { requestProvidersPage } from "./bots/providers-page.ts";
 import { ranOn, RUNS_ON_WORDS, usedUpOf } from "./bots/runs-on-words.ts";
-import { untilWords, UsedUp } from "./bots/UsedUp.tsx";
-import { useNow } from "./usage/parts.tsx";
+import { untilWords, UsedUp, useNowUntil } from "./bots/UsedUp.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
 import { GetHelpButton, useOpenHelp } from "./GetHelp.tsx";
@@ -316,8 +315,12 @@ function RunEndingCard({
   const [dismissed, setDismissed] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
-  // A used-up card stands only until its reset: then the not-run card shows, with Try again.
-  const now = useNow();
+  // A used-up card stands only until its reset: then the not-run card shows, with Try again. Its
+  // clock wakes at that reset, the turn's or its subscription's own mark's, whichever comes first.
+  const usageLimited = run.error?.kind === "usage-limit";
+  const now = useNowUntil(
+    usageLimited ? [run.error?.resetsAt, ranOn(run, accounts.accounts)?.out?.until] : [],
+  );
   const [computerUseResult, setComputerUseResult] = useState<ComputerUseChange | null>(null);
   const [changingComputerUse, setChangingComputerUse] = useState(false);
   // The latest Computer Use press: a failed Put back or Turn it back on says so while still off.

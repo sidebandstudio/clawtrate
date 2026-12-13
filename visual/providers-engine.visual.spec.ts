@@ -319,6 +319,55 @@ async function usedUp(
   }, shown);
 }
 
+/**
+ * Otto on Work, its turn stopped by Work's usage limit, on a page clock stopped a minute after the
+ * fixture's time. The turn's own reset and Work's mark are each 12,345 ms after that plus `turnAt`
+ * and `markAt`, or not known (null); every command from then on is kept.
+ */
+async function usedUpAt(page: Page, turnAt: number | null, markAt: number | null) {
+  await page.clock.install({ time: NOW });
+  await usedUp(page, ["claude:work"], { movedTo: "claude:work" });
+  await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+  await page.clock.setSystemTime(new Date(NOW.getTime() + 60_000));
+  await page.evaluate(
+    ({ turnAt, markAt }) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      const due = Date.now() + 12_345;
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        accounts: {
+          ...state.accounts,
+          accounts: state.accounts.accounts.map((each) =>
+            each.id === "claude:work"
+              ? { ...each, out: { until: markAt === null ? null : due + markAt } }
+              : each,
+          ),
+        },
+        transcripts: Object.fromEntries(
+          Object.entries(state.transcripts).map(([key, transcript]) => [
+            key,
+            {
+              ...transcript,
+              runs: transcript.runs.map((run) => {
+                if (!run.error) return run;
+                const { resetsAt: _, ...error } = run.error;
+                return {
+                  ...run,
+                  error: turnAt === null ? error : { ...error, resetsAt: due + turnAt },
+                };
+              }),
+            },
+          ]),
+        ),
+      }));
+    },
+    { turnAt, markAt },
+  );
+  await keepEveryCommand(page);
+}
+
 /** The subscription `id`'s program is no longer on the computer, as the engine's client folds it. */
 const notFound = (page: Page, id: string) =>
   page.evaluate((id) => {
@@ -1117,23 +1166,54 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect.poll(kinds).toEqual(settingsOwn);
     });
 
-    test("used up: View in Providers is on the card until its reset, and gone at it", async ({
+    // A reset 12,345 ms after the page's clock stops, between the shared clock's 30-second ticks: the
+    // turn's own, its subscription's mark, both (the earlier one ends it), or neither ("for now").
+    for (const [due, turnAt, markAt] of [
+      ["the turn's reset before the mark's", 0, 120_000],
+      ["the mark's before the turn's", 120_000, 0],
+      ["the turn's reset alone", 0, null],
+      ["the mark's alone", null, 0],
+      ["both at once", 0, 0],
+    ] as const) {
+      test(`used up, ${due}: the card and View in Providers end exactly at it, and nothing is written`, async ({
+        page,
+      }) => {
+        await usedUpAt(page, turnAt, markAt);
+        const active = page.getByTestId("used-up");
+        const view = page.getByRole("button", { name: "View in Providers" });
+        const reason = page
+          .getByTestId("turn-error")
+          .getByText("This turn hit a usage limit.", { exact: true });
+        // A millisecond before: still used up, the way to Providers there.
+        await page.clock.runFor(12_344);
+        await expect(active).toHaveCount(1);
+        await expect(view).toHaveCount(1);
+        await expect(reason).toHaveCount(0);
+        // Exactly at it, time held there: over, the ordinary reason once.
+        await page.clock.runFor(1);
+        await expect(active).toHaveCount(0);
+        await expect(view).toHaveCount(0);
+        await expect(reason).toHaveCount(1);
+        // And after it.
+        await page.clock.runFor(3_000);
+        await expect(active).toHaveCount(0);
+        await expect(reason).toHaveCount(1);
+        await page.clock.runFor(30_000);
+        await expect(view).toHaveCount(0);
+        await expect(reason).toHaveCount(1);
+        expect(await commands(page)).toEqual([]);
+      });
+    }
+
+    test("used up for now, with no reset known: the card and View in Providers stay", async ({
       page,
     }) => {
-      // The page's clock, run by the test, from a minute after the fixture's time.
-      await page.clock.install({ time: NOW });
-      await usedUp(page, ["claude:claude"]);
-      await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
-      await page.clock.setSystemTime(new Date(NOW.getTime() + 60_000));
-      const view = page.getByRole("button", { name: "View in Providers" });
-      await expect(view).toHaveCount(1);
-      // A minute before the 7:20 PM reset: still there.
-      await page.clock.runFor(98 * 60_000);
-      await expect(view).toHaveCount(1);
-      // Past it: the card is over, and so is the way to Providers.
-      await page.clock.runFor(2 * 60_000);
-      await expect(page.getByTestId("used-up")).toHaveCount(0);
-      await expect(view).toHaveCount(0);
+      await usedUpAt(page, null, null);
+      const active = page.getByTestId("used-up");
+      await page.clock.runFor(12_345 + 60_000);
+      await expect(active).toContainText("is used up for now.");
+      await expect(page.getByRole("button", { name: "View in Providers" })).toHaveCount(1);
+      expect(await commands(page)).toEqual([]);
     });
 
     test("one subscription: its name, plan and bots; renamed in one write", async ({ page }) => {
