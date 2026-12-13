@@ -89,8 +89,6 @@ export class AcpSession implements AgentSession {
   #state: SessionEvent = { type: "session", status: "starting" };
   #capabilities: AgentCapabilitiesV1 = {};
   #sessionId: string | null = null;
-  /** The conversation is being loaded: what the agent replays is history, not a turn. */
-  #loading = false;
   #settings: SessionSettings = {};
   /** The bot's instructions, still to go with this process's first prompt. */
   #instructions: string | undefined;
@@ -184,7 +182,13 @@ export class AcpSession implements AgentSession {
     const refused = await this.#applyChoice(input);
     // The person's Stop while the turn was being set up wins over what the setting came to.
     if (turn.stopWanted) return this.#end(turn, { outcome: "stopped" });
-    if (refused !== undefined) return this.#end(turn, { failure: refused });
+    if (refused !== undefined) {
+      this.#end(turn, { failure: refused });
+      // A set left unanswered may still be applied after a later one, in an order nothing proves:
+      // this process is ended, and the conversation is opened again with its settings confirmed.
+      if (refused.kind === "no_answer") await this.close();
+      return;
+    }
     if (this.#turn !== turn) return;
     const prompt: TextBlock[] = [];
     const instructions = this.#instructions;
@@ -267,7 +271,6 @@ export class AcpSession implements AgentSession {
             : undefined;
       if (method === undefined)
         throw new Error(`${this.#agent.name} does not offer to load or resume a conversation`);
-      this.#loading = method === "session/load";
       try {
         const setup = await this.#rpc.request<SessionSetup>(method, {
           ...params,
@@ -277,8 +280,6 @@ export class AcpSession implements AgentSession {
       } catch (error) {
         if (!(error instanceof AcpRpcError) || error.code !== ACP_ERRORS.resourceNotFound)
           throw error;
-      } finally {
-        this.#loading = false;
       }
     }
     const setup = await this.#rpc.request<SessionSetup>("session/new", params);
@@ -369,15 +370,46 @@ export class AcpSession implements AgentSession {
     if (!setting.values.includes(value)) throw new Error(this.#unlisted(name, value));
     const { method, params } = settingRequest(this.#sessionId!, setting.route.configId, value);
     const updatesBefore = this.#configUpdates;
-    const answer = await this.#rpc.request<SessionSetup | null>(method, params);
+    // Nothing updates an older agent's model list: once any setting is sent, its model is unknown.
+    this.#forget(this.#settings.model?.route === "model-list" ? "model" : undefined);
+    let answer: SessionSetup | null;
+    try {
+      answer = await this.#rpc.request<SessionSetup | null>(method, params);
+    } catch (error) {
+      // It may have taken the value without saying so, and a mode or an effort can move the
+      // model: none of them is known until each is set again and confirmed.
+      this.#forgetAll();
+      throw error;
+    }
     if (
       this.#configUpdates === updatesBefore &&
       isRecord(answer) &&
       Array.isArray(answer.configOptions)
     )
-      this.#settings = readSettings(answer);
+      this.#take(readSettings(answer));
     const current = this.#settings[name]?.current;
-    if (current !== value) throw new Error(this.#unconfirmed(name, value, current));
+    if (current !== value) {
+      this.#forgetAll();
+      throw new Error(this.#unconfirmed(name, value, current));
+    }
+  }
+
+  /** Takes what the agent says of its settings; a config option list says nothing of a model list. */
+  #take(told: SessionSettings) {
+    const listed = this.#settings.model?.route === "model-list" ? this.#settings.model : undefined;
+    this.#settings = listed && !told.model ? { ...told, model: listed } : told;
+  }
+
+  #forgetAll() {
+    for (const name of ["mode", "model", "effort"] as const) this.#forget(name);
+  }
+
+  /** The setting's value is no longer known: the next turn sets it again and confirms it. */
+  #forget(name: SettingName | undefined) {
+    const setting = name === undefined ? undefined : this.#settings[name];
+    if (!setting || setting.current === undefined) return;
+    const { current: _, ...unknown } = setting;
+    this.#settings = { ...this.#settings, [name!]: unknown };
   }
 
   #unlisted(name: SettingName, value: string): string {
@@ -417,16 +449,11 @@ export class AcpSession implements AgentSession {
     if (!isRecord(update)) return;
     if (update.sessionUpdate === "config_option_update") {
       this.#configUpdates += 1;
-      const told = readSettings(update);
-      // An update of config options says nothing of an older agent's model list: it is kept.
-      const listed =
-        this.#settings.model?.route === "model-list" ? this.#settings.model : undefined;
-      this.#settings = listed && !told.model ? { ...told, model: listed } : told;
+      this.#take(readSettings(update));
     }
-    // What the agent replays while it loads is the conversation's history.
-    if (this.#loading) return;
     const turn = this.#turn;
-    // Nothing said outside a prompt belongs to a turn: a late update after one ended is dropped.
+    // Nothing said outside a prompt belongs to a turn: a late update after one ended, and what the
+    // agent replays while it loads a conversation (no turn exists until it is loaded), are dropped.
     if (!turn?.dispatched) return;
     for (const event of turn.updates.apply(update)) this.#emit(event);
   }

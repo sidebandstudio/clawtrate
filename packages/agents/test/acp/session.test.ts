@@ -214,7 +214,7 @@ describe("a resumed conversation", () => {
       call.answer({ configOptions: CONFIG });
     });
 
-  it("is loaded without its replay showing, and the next turn has only its own words", async () => {
+  it("shows nothing said outside a prompt, its replay and late history included, and the next turn has only its own words", async () => {
     const acp = replay(new ScriptedAcp());
     // Listening from before the load, so anything the replay made would be heard.
     const session = new AcpSession(OPENCODE, acp.process, { ...BASE, resumeSessionId: "ses_old" });
@@ -228,6 +228,9 @@ describe("a resumed conversation", () => {
       { type: "session", status: "starting" },
       { type: "session", status: "ready", agentSessionId: "ses_old", model: "local/small" },
     ]);
+    // History that arrives late, after the load and before the prompt, is no turn's either.
+    acp.say("late old answer", "ses_old");
+    await flush();
     await session.startTurn({ turnId: "t1", text: "new", files: [] });
     const prompt = await acp.next("session/prompt");
     acp.say("new answer", "ses_old");
@@ -587,6 +590,109 @@ describe("a setting taken only when the agent confirms it", () => {
     acp.update({ sessionUpdate: "config_option_update", configOptions: [CONFIG[1]] });
     await session.startTurn({ turnId: "t1", text: "hi", ...choose("a") });
     await acp.next("session/prompt");
+  });
+});
+
+describe("a setting the agent did not confirm", () => {
+  /** An agent that takes each value it is sent, and answers as `answer` says. */
+  const taking = (answer: (settings: Record<string, unknown>[]) => unknown, options = CONFIG) => {
+    let settings: Record<string, unknown>[] = options;
+    const acp = new ScriptedAcp()
+      .on("session/new", (call) => call.answer({ sessionId: SESSION, configOptions: options }))
+      .on("session/set_config_option", (call) => {
+        const { configId, value } = call.params;
+        settings = settings.map((option) =>
+          option.id === configId ? { ...option, currentValue: value } : option,
+        );
+        call.answer(answer(settings));
+      });
+    return acp;
+  };
+
+  it("is unknown after an answer that confirms nothing: the next turn sets it again before its prompt", async () => {
+    let confirm = false;
+    const acp = taking((settings) => (confirm ? { configOptions: settings } : {}));
+    const { session, heard } = await open(acp);
+    // The agent takes local/large but says nothing of it.
+    await session.startTurn({ turnId: "t1", text: "hi", ...choose("local/large") });
+    expect(await heard.ended("t1")).toMatchObject({ failure: { kind: "model_refused" } });
+    confirm = true;
+    await session.startTurn({ turnId: "t2", text: "hi", ...choose("local/small") });
+    await acp.next("session/prompt");
+    expect(acp.sentOf("session/set_config_option")).toMatchObject([
+      { params: { value: "local/large" } },
+      { params: { value: "local/small" } },
+    ]);
+    expect(acp.sentOf("session/prompt")).toHaveLength(1);
+  });
+
+  it("leaves the model unknown too after an effort it did not confirm, as an effort can move it", async () => {
+    let confirmEffort = false;
+    const acp = taking(
+      (settings) => {
+        const effort = settings.find((option) => option.id === "effort")!.currentValue;
+        return effort === "high" && !confirmEffort ? {} : { configOptions: settings };
+      },
+      [...CONFIG, EFFORT],
+    );
+    const { session, heard } = await open(acp);
+    await session.startTurn({ turnId: "t1", text: "hi", ...choose("local/large", "high") });
+    expect(await heard.ended("t1")).toMatchObject({ failure: { kind: "model_refused" } });
+    expect(acp.sentOf("session/prompt")).toEqual([]);
+    confirmEffort = true;
+    await session.startTurn({ turnId: "t2", text: "hi", ...choose("local/large", "high") });
+    await acp.next("session/prompt");
+    const values = acp
+      .sentOf("session/set_config_option")
+      .map((frame) => (frame.params as { configId: string }).configId);
+    // The model, confirmed in turn 1, is set and confirmed again in turn 2; that answer also
+    // confirms the effort the agent took, so the effort is not written again.
+    expect(values).toEqual(["model", "effort", "model"]);
+  });
+
+  it("ends the process when the agent does not answer it in time, so nothing is prompted on it", async () => {
+    const acp = new ScriptedAcp().on("session/set_config_option", undefined);
+    const { session, heard, clock } = await open(acp);
+    const starting = session.startTurn({ turnId: "t1", text: "hi", ...choose("local/large") });
+    const late = await acp.next("session/set_config_option");
+    clock.pass(30_000);
+    await starting;
+    expect(await heard.ended("t1")).toMatchObject({ failure: { kind: "no_answer" } });
+    // Its late answer reaches no one: the process is ended and the session is closed.
+    late.answer({ configOptions: withValues({ model: "local/large" }) });
+    expect(acp.stops).toBe(1);
+    expect(heard.events.at(-1)).toMatchObject({ type: "session", status: "closed" });
+    await expect(
+      session.startTurn({ turnId: "t2", text: "hi", ...choose("local/small") }),
+    ).rejects.toThrow("not ready");
+    expect(acp.sentOf("session/prompt")).toEqual([]);
+  });
+
+  it("keeps an older agent's model list through a set's answer, but no longer counts its model as confirmed", async () => {
+    const acp = new ScriptedAcp().on("session/new", (call) =>
+      call.answer({
+        sessionId: SESSION,
+        models: { currentModelId: "a", availableModels: [{ modelId: "a" }] },
+        configOptions: [CONFIG[1]],
+      }),
+    );
+    acp.on("session/set_config_option", (call) =>
+      call.answer({ configOptions: [{ ...CONFIG[1]!, currentValue: "plan" }] }),
+    );
+    const { session, heard } = await open(acp, { mode: "plan" });
+    await session.startTurn({ turnId: "t1", text: "hi", ...choose("a") });
+    expect(await heard.ended("t1")).toMatchObject({
+      failure: {
+        kind: "model_refused",
+        message: "OpenCode cannot confirm a model chosen through its model list",
+      },
+    });
+    expect(acp.sentOf("session/prompt")).toEqual([]);
+    // The mode, confirmed, is not written again: a later turn sends no setting at all.
+    await session.startTurn({ turnId: "t2", text: "hi", ...choose("a") });
+    await heard.ended("t2");
+    expect(acp.sentOf("session/set_config_option")).toHaveLength(1);
+    expect(acp.sentOf("session/prompt")).toEqual([]);
   });
 });
 
