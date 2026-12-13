@@ -59,6 +59,7 @@ import {
   type ComposerView,
   type SendMode,
 } from "./live.ts";
+import { AT_MENU_WORDS, linkableInBatches, shownAt } from "./at-menu.ts";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import {
   chipTag,
@@ -934,12 +935,15 @@ export function Composer({
         trigger === "@" && threadLinks
           ? threadLinks.tasks.filter((task) => task.key !== taskKey)
           : [];
+      // Asked in groups the bridge takes, so a long list loses none; a group that fails fails the
+      // read, which the menu says, never "no tasks" (F-070).
       const linkable =
         tasks.length === 0
           ? Promise.resolve([])
-          : bridge
-              .invoke({ type: "linkTasks", keys: tasks.map((task) => task.key) })
-              .catch(() => []);
+          : linkableInBatches(
+              (command) => bridge.invoke(command),
+              tasks.map((task) => task.key),
+            );
       void Promise.all([
         bridge.invoke({
           type: "readComposerMenu",
@@ -1007,22 +1011,34 @@ export function Composer({
   // An attach or Undo changed the task's "/" list, and a read from before may still list it as it
   // was. An open "/" menu reads again, which drops that read. A menu that opens later reads anyway,
   // and an open "@" menu, which lists no skills, already replaced it.
+  // Another engine: no answer read from the last one is shown, and an open "@" is read again here.
+  const menuEngine = useRef(gatewayNow);
+  useEffect(() => {
+    if (menuEngine.current === gatewayNow) return;
+    menuEngine.current = gatewayNow;
+    menuRead.current++;
+    const live = pickerRef.current;
+    if (live?.trigger === "@" && live.query.length <= MAX_MENU_QUERY_CHARS)
+      readMenu("@", live.query, false);
+  }, [gatewayNow, readMenu]);
+
   const skillsChanged = () => {
     const live = pickerRef.current;
     if (live?.trigger === "/" && live.query.length <= MAX_MENU_QUERY_CHARS)
       readMenu("/", live.query, false);
   };
   const queryTooLong = picker !== null && picker.query.length > MAX_MENU_QUERY_CHARS;
-  const shownRows =
+  const matchedRows =
     picker && !queryTooLong && menuRows?.trigger === picker.trigger && menuRows.rows
-      ? menuRows.rows
-          .filter((row) => {
-            // While Undo takes a skill off, nothing is attached: its late answer would undo that too.
-            if (row.attach && detaching !== null) return false;
-            return matches(row, picker.query);
-          })
-          .slice(0, MAX_SHOWN)
+      ? menuRows.rows.filter((row) => {
+          // While Undo takes a skill off, nothing is attached: its late answer would undo that too.
+          if (row.attach && detaching !== null) return false;
+          return matches(row, picker.query);
+        })
       : [];
+  // "@" typed: the closest matches first, before the menu is cut; it says when more matched.
+  const atShown = picker?.trigger === "@" ? shownAt(matchedRows, picker.query) : null;
+  const shownRows = atShown?.rows ?? matchedRows.slice(0, MAX_SHOWN);
   const menuLoading =
     picker !== null &&
     (menuRows === null ||
@@ -1685,6 +1701,14 @@ export function Composer({
                     </li>
                   ))}
                 </ul>
+              )}
+              {atShown?.more && !menuRows?.error && (
+                <p
+                  className="composer-menu-note composer-menu-more"
+                  data-testid="composer-menu-more"
+                >
+                  {AT_MENU_WORDS.more}
+                </p>
               )}
             </div>
           )}
