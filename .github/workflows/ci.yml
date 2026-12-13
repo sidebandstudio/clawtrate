@@ -434,7 +434,18 @@ jobs:
       # lists in Windows PowerShell; the channel's clients and the programs on its old ports are the
       # tests' own, on 127.0.0.1. No share is touched and Tailscale is never run.
       - name: Check serve, its home's access lists and its control channel on Windows
-        run: pnpm exec vitest run ./packages/engine/test/built.test.ts ./packages/engine/test/serve-windows.test.ts ./packages/engine/test/control-windows.test.ts ./packages/engine/test/home-windows.test.ts --maxWorkers=1 --reporter=verbose
+        run: pnpm exec vitest run ./packages/engine/test/built.test.ts ./packages/engine/test/serve-windows.test.ts ./packages/engine/test/control-windows.test.ts ./packages/engine/test/control-mode.test.ts ./packages/engine/test/home-windows.test.ts --maxWorkers=1 --reporter=verbose
+      # The handed-over files of an engine `serve` starts on Windows, in temporary folders of the
+      # test's own, with junctions to folders of its own: only those cases, as the file's others
+      # are written for macOS and Linux. A name that matches none skips all and passes, so the
+      # count is checked: each of the six must run and pass.
+      - name: Check serve's handed-over files on Windows
+        run: |
+          pnpm exec vitest run ./packages/engine/test/files.test.ts -t "where links are refused" --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\serve-files.json"
+          $ran = Get-Content -Raw "$env:RUNNER_TEMP\serve-files.json" | ConvertFrom-Json
+          if ($ran.numPassedTests -ne 6 -or $ran.numFailedTests -ne 0) {
+            throw "Expected the 6 cases for serve's files on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          }
       # Unsigned: no signing variables are set.
       - run: pnpm test:desktop-updates
       - run: pnpm package:win
