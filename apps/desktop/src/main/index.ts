@@ -85,8 +85,10 @@ import {
 } from "./save.ts";
 import {
   keychainCheckName,
+  KEYCHAIN_CHECK_SIGNALS,
   KEYCHAIN_CHECK_SWITCH,
   MOCK_KEYCHAIN_SWITCH,
+  observedForKeychainCheck,
   safeStorageBox,
   usesSecureStorage,
 } from "./secret-box.ts";
@@ -510,8 +512,13 @@ async function startOnEngine(): Promise<boolean> {
     KEYCHAIN_CHECK,
     hasSwitch(MOCK_KEYCHAIN_SWITCH),
   )
-    ? safeStorageBox(safeStorage, process.platform)
+    ? safeStorageBox(
+        // A packaged launch check alone writes its constant lines; every other launch is as before.
+        KEYCHAIN_CHECK ? observedForKeychainCheck(safeStorage, console.log) : safeStorage,
+        process.platform,
+      )
     : null;
+  if (box !== null && KEYCHAIN_CHECK) console.log(KEYCHAIN_CHECK_SIGNALS.box);
   thisMacPhone = phoneWifiHost(started.client as unknown as OwnerEngine);
   engine = await withMachines({
     computers: await withOtherComputer({

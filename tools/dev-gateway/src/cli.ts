@@ -1649,7 +1649,7 @@ export async function start(
           !address.internal && address.family === "IPv4" && address.address === origin?.hostname,
       ),
     );
-    // The iPhone check proves its stand-in this way; the hosted T3 Code check, the real one.
+    // The iPhone check proves its stand-in this way.
     if (
       !mayTrustCheckName(inst.name) ||
       (inst.name?.startsWith("ios-") && !options.t3CodeSignIn) ||

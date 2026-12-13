@@ -1,19 +1,19 @@
-// A bot's questions on iPhone (#57), rendered: the real chat and its question cards over the real
-// core client and bridge session, against the in-memory gateway core's own tests use, as
-// composer.test.ts draws the composer. React Native's components are host elements that keep
-// their props; the parts that draw files, markdown, avatars and the strip are left out. A
-// control is found as VoiceOver finds it, by its role and name, or by its test id as the
-// Simulator checks do.
+// A bot's questions on iPhone (#57), rendered: the real chat and its question cards over a real
+// engine in this process (fixtures/engine-chat.ts), whose agent asks in the turn of your message.
+// React Native's components are host elements that keep their props; the parts that draw files,
+// markdown, avatars and the strip are left out. A control is found as VoiceOver finds it, by its
+// role and name, or by its test id as the Simulator checks do. An engine asks one question with
+// one-line options: several answers to one question, or several questions (F-114), and a task's
+// files read through a gateway (F-320, F-321) stay on core's in-memory gateway, whose only checks
+// of those rows they are.
 
 import {
   AttachmentStore,
   createBridgeSession,
-  lateAnswerId,
   utf8Bytes,
   type BridgeCommand,
   type ClawtrateClient,
   type ClawtrateState,
-  type OutgoingMessage,
   type Task,
 } from "@clawtrate/core";
 import {
@@ -25,12 +25,8 @@ import {
 } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  agentEvent,
-  grantingGateway,
-  KEY,
-  openTask,
-} from "../../../packages/core/test/client-harness.ts";
+import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
+import { agentEvent, KEY, openTask } from "../../../packages/core/test/client-harness.ts";
 import {
   deferred,
   GatewayError,
@@ -40,7 +36,7 @@ import {
   type FakeGateway,
 } from "../../../packages/core/test/fake-gateway.ts";
 import { askUserQuestionId } from "../../../packages/core/src/action-feed.ts";
-import { READ_SCOPE, WRITE_SCOPE } from "../../../packages/core/src/scopes.ts";
+import { READ_SCOPE } from "../../../packages/core/src/scopes.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import { createAttached } from "../src/attached.ts";
 import type { ChatMenuButton } from "../src/components/ChatMenuButton.tsx";
@@ -49,16 +45,13 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
 import { createDrafts, draftKey } from "../src/drafts.ts";
 import { createQuestionDrafts, questionKey } from "../src/question-drafts.ts";
-import { COMPOSER_WORDS } from "../src/presentation/composer.ts";
 import { createSharing, SAVE_TO_FILES } from "../src/host/share.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { CHAT_MIN, type WindowShape } from "../src/presentation/panes.ts";
-import { CLOSED_UNKNOWN } from "../src/presentation/questions.ts";
-import { conversationRows, type ConversationRow } from "../src/presentation/conversation-list.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { S } from "../src/theme/index.ts";
-import { CHAT_HEADER_FADE } from "../src/presentation/chat-header-layout.ts";
+import { engineChat, type EngineChat, type ScriptStep } from "./fixtures/engine-chat.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { DARK, LIGHT } from "../src/theme/tokens.ts";
@@ -164,8 +157,6 @@ const TASK: Task = {
   status: "idle",
   unread: false,
 };
-/** The task as its row says it while it waits for an answer. */
-const WAITING: Task = { ...TASK, status: "waiting", waitingFor: "question", waitingSince: 1 };
 const RUN = "run-q";
 
 const ROUTE = {
@@ -420,376 +411,7 @@ async function asked(questions: unknown[], options: Parameters<typeof openTask>[
   return { ...opened, ...gateway };
 }
 
-describe("F-674: a question after the gateway's wait", () => {
-  const sessionId = "session-question";
-  const callId = "call_ask";
-  const start = 1_700_000_000_000;
-  const about = `About your question "${ROUTE.question}": Lake loop`;
-  const questionText = (kind: string) =>
-    kind === "default" ? "How long should I keep the old cache?" : ROUTE.question;
-
-  async function expired(kind: "needs" | "default" | "plain", followed = false) {
-    const gateway = grantingGateway();
-    const sessions = () => ({
-      sessions: [{ key: KEY, sessionId, label: TASK.title, status: "done", updatedAt: start }],
-    });
-    gateway.handlers["agents.list"] = () => ({
-      agents: [{ id: "otto", identity: { name: "Otto" } }],
-    });
-    gateway.handlers["sessions.list"] = sessions;
-    gateway.handlers["sessions.subscribe"] = () => ({ subscribed: true, list: sessions() });
-    gateway.handlers["users.prefs.get"] = () => ({ status: "no-profile" });
-    const id = kind === "plain" ? "route" : `${kind}_route`;
-    const seconds = kind === "plain" ? 40 : 3600;
-    gateway.handlers["chat.history"] = () => ({
-      sessionId,
-      messages: [
-        {
-          role: "user",
-          timestamp: start + 90,
-          content: about,
-          __openclaw: { id: "before", seq: 1, idempotencyKey: `${RUN}:user` },
-        },
-        {
-          role: "assistant",
-          timestamp: start,
-          content: [
-            {
-              type: "toolCall",
-              id: callId,
-              name: "ask_user",
-              arguments: {
-                timeoutSeconds: seconds,
-                questions: [
-                  {
-                    id,
-                    question: questionText(kind),
-                    options: (kind === "default"
-                      ? ["A week", "Two weeks"]
-                      : ["Lake loop", "Ridge trail"]
-                    ).map((label) => ({ label })),
-                  },
-                ],
-              },
-            },
-          ],
-          __openclaw: { id: "call", seq: 2, runId: RUN },
-        },
-        {
-          role: "toolResult",
-          toolCallId: callId,
-          toolName: "ask_user",
-          content: [{ type: "text", text: 'No answer arrived.\n\n{"status":"no_answer"}' }],
-          details: { status: "no_answer" },
-          timestamp: start + seconds * 1000,
-          __openclaw: { id: "result", seq: 3, runId: RUN },
-        },
-        ...(followed
-          ? [
-              {
-                role: "user",
-                timestamp: start - 90,
-                content: "What's the weather?",
-                __openclaw: { id: "after", seq: 4 },
-              },
-            ]
-          : []),
-      ],
-    });
-    const opened = await openTask({ gateway });
-    live.clients.push(opened.client);
-    await until(() => opened.client.state.discovery.tasksRead?.gatewayId === "gateway-test");
-    return opened;
-  }
-
-  it("F-674: a needs card stays open with its field and the task waits until a message follows", async () => {
-    const { client, gateway } = await expired("needs");
-    const row = () =>
-      conversationRows(client.state, [BOT], {}, start, null).find(
-        (row): row is ConversationRow => row.key === KEY,
-      );
-    await until(() => client.state.openQuestions?.open.some((entry) => entry.key === KEY) === true);
-    expect(row()).toMatchObject({ state: "waiting", preview: "Waiting for you" });
-    const drawn = await draw(client);
-    const card = one(drawn, "late-question-card");
-    expect(within(card, "question-option-A")).toHaveLength(1);
-    expect(within(card, "question-own")).toHaveLength(1);
-    expect(within(card, "late-question-line")).toHaveLength(0);
-    expect(all(drawn, "question-folded")).toHaveLength(0);
-
-    // Two taps before React redraws still go through the bridge once.
-    const pressOption = option(drawn, "A").props.onPress;
-    await act(async () => {
-      pressOption();
-      pressOption();
-    });
-    await settle(() => gateway.calls("chat.send").length === 1 && row()?.state !== "waiting");
-    expect(drawn.commands.filter((each) => each.type === "answerLateQuestion")).toHaveLength(1);
-    expect(gateway.calls("chat.send")).toEqual([
-      expect.objectContaining({
-        message: about,
-        idempotencyKey: lateAnswerId(sessionId, RUN, callId),
-      }),
-    ]);
-    expect(gateway.calls("question.resolve")).toEqual([]);
-    expect(one(drawn, "late-question-folded").props.accessibilityLabel).toBe(
-      `Otto asked · ${ROUTE.question}`,
-    );
-    expect(all(drawn, "late-question-card")).toHaveLength(0);
-  });
-
-  it("F-674: an unrelated message after the call folds the card even with an earlier timestamp", async () => {
-    const { client } = await expired("needs", true);
-    const drawn = await draw(client);
-    expect(one(drawn, "late-question-folded").props.accessibilityLabel).toBe(
-      `Otto asked · ${ROUTE.question}`,
-    );
-    expect(all(drawn, "question-option-A")).toHaveLength(0);
-    expect(all(drawn, "question-own")).toHaveLength(0);
-  });
-
-  it("F-674: keeps a typed draft through expiry and while another message is on its way", async () => {
-    const { client, gateway } = await expired("needs");
-    const made = runtimeOf(client);
-    const place = made.runtime.drafts.place(client.state.connection, KEY).key;
-    const liveKey = questionKey(place, ASKED);
-    made.runtime.questions.update(liveKey, (entry) => ({
-      ...entry,
-      choices: { needs_route: { picked: [], own: "The coast instead" } },
-    }));
-    const drawn = await draw(client, { runtime: made });
-    expect(one(drawn, "question-own").props.value).toBe("The coast instead");
-    expect(made.runtime.questions.get(liveKey).choices).toEqual({});
-
-    const note: OutgoingMessage = {
-      id: "another-message",
-      text: "What's the weather?",
-      mode: "new",
-      status: "sending",
-      runId: null,
-      messageSeq: null,
-      leftAt: null,
-      createdAt: start,
-      attachments: [],
-      error: null,
-    };
-    const show = (status: OutgoingMessage["status"]) =>
-      act(async () => {
-        client.store.update((state) => ({
-          ...state,
-          transcripts: {
-            ...state.transcripts,
-            [KEY]: { ...state.transcripts[KEY]!, outbox: [{ ...note, status }] },
-          },
-        }));
-      });
-    await show("sending");
-    expect(all(drawn, "late-question-folded")).toHaveLength(1);
-    await show("cancelled");
-    expect(one(drawn, "question-own").props.value).toBe("The coast instead");
-    expect(gateway.calls("chat.send")).toEqual([]);
-  });
-
-  it("F-674: a timed-out question states the default before the choices and takes no answer", async () => {
-    const { client, gateway } = await expired("default");
-    const drawn = await draw(client);
-    const line = one(drawn, "late-question-line");
-    expect(textOf(line)).toBe("No answer in time. Otto went with A week.");
-    expect(colourOf(line)).toBe(LIGHT["text-muted"]);
-    const ids = one(drawn, "late-question-card")
-      .findAll((node) => typeof node.type === "string")
-      .map((node) => node.props.testID);
-    expect(ids.indexOf("late-question-line")).toBeLessThan(ids.indexOf("question-option-A"));
-    expect(option(drawn, "A").props.disabled).toBe(true);
-    expect(option(drawn, "B").props.disabled).toBe(true);
-    expect(all(drawn, "question-own")).toHaveLength(0);
-    expect(all(drawn, "question-dismiss")).toHaveLength(0);
-    await press(option(drawn, "A"));
-    expect(gateway.calls("chat.send")).toEqual([]);
-  });
-
-  it("F-674: an unmarked late question says the bot was free to carry on", async () => {
-    const { client } = await expired("plain");
-    const drawn = await draw(client);
-    expect(textOf(one(drawn, "late-question-line"))).toBe(
-      "No answer in 40 seconds, so Otto was free to carry on without one.",
-    );
-  });
-
-  it("F-674: a cancelled answer tells the person to write in the chat", async () => {
-    const { client, gateway } = await expired("needs");
-    client.store.update((state) => ({
-      ...state,
-      transcripts: {
-        ...state.transcripts,
-        [KEY]: {
-          ...state.transcripts[KEY]!,
-          outbox: [
-            {
-              id: lateAnswerId(sessionId, RUN, callId),
-              text: about,
-              status: "cancelled",
-              mode: "new",
-              runId: null,
-              messageSeq: null,
-              leftAt: null,
-              createdAt: start,
-              attachments: [],
-              error: null,
-            },
-          ],
-        },
-      },
-    }));
-    const drawn = await draw(client);
-    await press(option(drawn, "A"));
-    expect(textOf(one(drawn, "question-error"))).toBe(
-      "Your answer was cancelled. Write it in the conversation instead.",
-    );
-    expect(gateway.calls("chat.send")).toEqual([]);
-  });
-
-  it("F-674: the X skips a live needs question through the gateway", async () => {
-    const { client, gateway } = await asked([{ ...ROUTE, questionId: "needs_route" }]);
-    const drawn = await draw(client);
-    const [skip] = buttons(drawn, "Skip Otto's question");
-    await press(skip!);
-    await settle(() => gateway.calls("question.resolve").length === 1);
-    expect(gateway.calls("question.resolve")).toEqual([
-      {
-        id: ASKED,
-        answers: {
-          answers: { needs_route: ["Skipped. Don't do anything that needed my answer."] },
-        },
-      },
-    ]);
-    expect(gateway.calls("chat.send")).toEqual([]);
-  });
-});
-
-describe("a bot's question in a task's chat (F-112)", () => {
-  it("F-112: shows the question, Dismiss, the options A to C with their grey second lines, and Type your own answer; VoiceOver reads each option as a button with its letter, words, second line and state", async () => {
-    const { client } = await asked([ROUTE]);
-    const drawn = await draw(client);
-    const card = one(drawn, "question-card");
-    expect(textOf(one(drawn, "question-title"))).toBe("Which route should I plan for Saturday?");
-    expect(one(drawn, "question-title").props.accessibilityRole).toBe("header");
-    expect(buttons(drawn, "Dismiss Otto's question")).toHaveLength(1);
-    expect(["A", "B", "C"].map((letter) => option(drawn, letter).props)).toMatchObject([
-      {
-        accessibilityRole: "button",
-        accessibilityLabel: "A, Lake loop, 3 miles, mostly flat",
-        accessibilityState: { selected: false, disabled: false },
-      },
-      { accessibilityLabel: "B, Ridge trail, 6 miles, one steep climb" },
-      { accessibilityLabel: "C, Town walk" },
-    ]);
-    expect(all(drawn, "question-option-D")).toHaveLength(0);
-    // The second lines are grey, and only an option with a description has one.
-    const subs = within(card, "question-option-sub");
-    expect(subs.map(textOf)).toEqual(["3 miles, mostly flat", "6 miles, one steep climb"]);
-    expect(subs.map(colourOf)).toEqual([LIGHT["text-muted"], LIGHT["text-muted"]]);
-    expect(one(drawn, "question-own").props).toMatchObject({
-      placeholder: "Type your own answer",
-      accessibilityLabel: "Type your own answer",
-    });
-    // One answer is answered by a tap: no "Choose all that apply" and no Send answer.
-    expect(all(drawn, "question-hint")).toHaveLength(0);
-    expect(all(drawn, "question-send")).toHaveLength(0);
-    client.stop();
-  });
-});
-
-describe("answering (F-113, F-114, F-303, F-302)", () => {
-  it("F-113: a tap shows the choice at once and answers once; the card folds to one dimmed row with the letter, the answer and a check, read as one sentence", async () => {
-    const { client, gateway, transcript } = await asked([ROUTE]);
-    const reply = deferred<unknown>();
-    const take = gateway.handlers["question.resolve"]!;
-    gateway.handlers["question.resolve"] = (params) => reply.promise.then(() => take(params));
-    const drawn = await draw(client);
-    await press(option(drawn, "A"));
-    // At once, before the gateway answers: chosen, and sending.
-    expect(option(drawn, "A").props.accessibilityState).toMatchObject({ selected: true });
-    expect(textOf(one(drawn, "question-sending"))).toBe("Sending…");
-    // Another tap while it goes sends nothing more.
-    await press(option(drawn, "B"));
-    await settle(() => gateway.calls("question.resolve").length === 1);
-    await sleep(20);
-    expect(gateway.calls("question.resolve")).toEqual([
-      { id: ASKED, answers: { answers: { route: ["Lake loop"] } } },
-    ]);
-    reply.resolve(undefined);
-    await settle(() => transcript().questions[0]!.status === "answered");
-    expect(all(drawn, "question-card")).toHaveLength(0);
-    const folded = one(drawn, "question-folded");
-    expect(within(folded, "question-folded-title").map(textOf)).toEqual([
-      "Which route should I plan for Saturday?",
-    ]);
-    expect(answers(drawn)).toEqual(["ALake loop"]);
-    // Dimmed: the title and the answer in the muted colour; the check in the accent.
-    const words = folded.findAll((node) => drawnAs(node, "Text"));
-    expect(new Set(words.map(colourOf))).toEqual(new Set([LIGHT["text-muted"]]));
-    expect(folded.findAll((node) => drawnAs(node, "Path"))[0]?.props.stroke).toBe(LIGHT.accent);
-    expect(folded.props).toMatchObject({
-      accessible: true,
-      accessibilityLabel: "Which route should I plan for Saturday? Answered A, Lake loop.",
-    });
-    client.stop();
-  });
-
-  it("F-113: once the run ends, the folded card stands where the bot's ask-user call was, so the question shows once", async () => {
-    const { client, gateway, transcript } = await asked([ROUTE]);
-    const drawn = await draw(client);
-    await press(option(drawn, "B"));
-    await settle(() => transcript().questions[0]!.status === "answered");
-    gateway.handlers["chat.history"] = () => ({
-      messages: [
-        { role: "user", content: "Plan Saturday", __openclaw: { id: "u1", seq: 1 } },
-        {
-          role: "assistant",
-          content: [
-            {
-              type: "toolCall",
-              id: "call_ask",
-              name: "ask_user",
-              arguments: { questions: [ROUTE] },
-            },
-          ],
-          __openclaw: { id: "a1", seq: 2, runId: RUN },
-        },
-        {
-          role: "toolResult",
-          toolCallId: "call_ask",
-          isError: false,
-          content: [{ type: "text", text: "Route: Ridge trail" }],
-          details: { status: "answered", answers: { answers: { route: ["Ridge trail"] } } },
-          __openclaw: { id: "t1", seq: 3, runId: RUN },
-        },
-        {
-          role: "assistant",
-          content: [{ type: "text", text: "Ridge trail it is." }],
-          __openclaw: { id: "a2", seq: 4, runId: RUN },
-        },
-      ],
-      hasMore: false,
-    });
-    gateway.emit("chat", { runId: RUN, sessionKey: KEY, seq: 5, state: "final" });
-    // History holds the run as one row: the call, then the reply.
-    await settle(() => transcript().items.length === 2);
-    const order = drawn.renderer.root
-      .findAll(
-        (node) =>
-          isHost(node) &&
-          ["turn-user", "turn-bot", "action-line", "question-folded", "question-card"].includes(
-            node.props.testID,
-          ),
-      )
-      .map((node) => node.props.testID as string);
-    expect(order).toEqual(["turn-user", "question-folded", "turn-bot"]);
-    expect(answers(drawn)).toEqual(["BRidge trail"]);
-    client.stop();
-  });
-
+describe("several answers to a question, on a gateway (F-114)", () => {
   it("F-114: a multiple-choice question says Choose all that apply and sends every option chosen; the folded card shows each", async () => {
     const { client, gateway, transcript } = await asked([PACKING]);
     const drawn = await draw(client);
@@ -849,885 +471,9 @@ describe("answering (F-113, F-114, F-303, F-302)", () => {
     expect(answers(drawn)).toEqual(["BRidge trail", "Noon"]);
     client.stop();
   });
-
-  it("F-303: a typed answer is sent as typed, from Return or the round button, and shown in the folded card", async () => {
-    const { client, gateway, transcript } = await asked([ROUTE]);
-    const drawn = await draw(client);
-    // Nothing typed, nothing to send.
-    expect(one(drawn, "question-send-own").props.accessibilityState).toMatchObject({
-      disabled: true,
-    });
-    await act(async () => one(drawn, "question-own").props.onSubmitEditing());
-    expect(gateway.calls("question.resolve")).toEqual([]);
-    await act(async () => one(drawn, "question-own").props.onChangeText("Coast weekend"));
-    expect(one(drawn, "question-own").props.returnKeyType).toBe("send");
-    await act(async () => one(drawn, "question-own").props.onSubmitEditing());
-    await settle(() => transcript().questions[0]!.status === "answered");
-    expect(gateway.calls("question.resolve")).toEqual([
-      { id: ASKED, answers: { answers: { route: ["Coast weekend"] } } },
-    ]);
-    // A typed answer has no letter.
-    expect(answers(drawn)).toEqual(["Coast weekend"]);
-    client.stop();
-  });
-
-  it("F-302: Dismiss tells the bot there is no answer and folds the card to Dismissed", async () => {
-    const { client, gateway, transcript } = await asked([ROUTE]);
-    const drawn = await draw(client);
-    await press(buttons(drawn, "Dismiss Otto's question")[0]!);
-    await settle(() => transcript().questions[0]!.status === "dismissed");
-    expect(gateway.calls("question.resolve")).toEqual([{ id: ASKED, cancel: true }]);
-    expect(all(drawn, "question-note").map(textOf)).toEqual(["Dismissed"]);
-    expect(answers(drawn)).toEqual([]);
-    expect(one(drawn, "question-folded").props.accessibilityLabel).toBe(
-      "Which route should I plan for Saturday? Dismissed.",
-    );
-    client.stop();
-  });
-
-  it("a question answered on another device folds here too", async () => {
-    const { client, gateway, transcript } = await asked([ROUTE]);
-    const drawn = await draw(client);
-    gateway.emit("question.resolved", {
-      id: ASKED,
-      status: "answered",
-      answers: { answers: { route: ["Town walk"] } },
-    });
-    await settle(() => transcript().questions[0]!.status === "answered");
-    expect(answers(drawn)).toEqual(["CTown walk"]);
-    expect(gateway.calls("question.resolve")).toEqual([]);
-    client.stop();
-  });
-
-  it("a card whose run ended closes as the desktop's does", async () => {
-    const { client, gateway, transcript, open } = await asked([ROUTE]);
-    const drawn = await draw(client);
-    open.clear();
-    gateway.emit("chat", { runId: RUN, sessionKey: KEY, seq: 2, state: "final" });
-    await settle(() => transcript().questions[0]!.status === "closed");
-    expect(all(drawn, "question-card")).toHaveLength(0);
-    expect(all(drawn, "question-note").map(textOf)).toEqual(["Closed: the run ended"]);
-    client.stop();
-  });
 });
 
-describe("when answering fails (F-113)", () => {
-  it("a refusal keeps the choice and says why in the gateway's words, scrubbed; Try again sends the same answer once more, and only once", async () => {
-    const { client, gateway, transcript } = await asked([ROUTE]);
-    const take = gateway.handlers["question.resolve"]!;
-    gateway.handlers["question.resolve"] = () => {
-      throw new GatewayError({ code: "INVALID_REQUEST", message: `Refused for ${SECRET}` });
-    };
-    const drawn = await draw(client);
-    await press(option(drawn, "B"));
-    await settle(() => transcript().questions[0]!.error !== null);
-    const error = one(drawn, "question-error");
-    expect(error.props.accessibilityRole).toBe("alert");
-    expect(textOf(error)).toContain("Couldn't send.");
-    expect(textOf(error)).toContain(`Refused for ${REDACTED}`);
-    expect(textOf(drawn.renderer.root)).not.toContain(SECRET);
-    // The choice stays.
-    expect(option(drawn, "B").props.accessibilityState).toMatchObject({ selected: true });
-    // Try again: the same answer goes once more. While it goes, Try again is gone, and a tap on
-    // an option sends nothing.
-    const reply = deferred<unknown>();
-    gateway.handlers["question.resolve"] = (params) => reply.promise.then(() => take(params));
-    await press(one(drawn, "question-try-again"));
-    expect(all(drawn, "question-try-again")).toHaveLength(0);
-    await press(option(drawn, "A"));
-    await settle(() => gateway.calls("question.resolve").length === 2);
-    await sleep(20);
-    expect(gateway.calls("question.resolve")).toEqual([
-      { id: ASKED, answers: { answers: { route: ["Ridge trail"] } } },
-      { id: ASKED, answers: { answers: { route: ["Ridge trail"] } } },
-    ]);
-    reply.resolve(undefined);
-    await settle(() => transcript().questions[0]!.status === "answered");
-    expect(answers(drawn)).toEqual(["BRidge trail"]);
-    client.stop();
-  });
-
-  it("a dismissal that failed is what Try again sends again", async () => {
-    const { client, gateway, transcript } = await asked([ROUTE]);
-    const take = gateway.handlers["question.resolve"]!;
-    gateway.handlers["question.resolve"] = () => {
-      throw new GatewayError({ code: "UNAVAILABLE", message: "Try later" });
-    };
-    const drawn = await draw(client);
-    await press(buttons(drawn, "Dismiss Otto's question")[0]!);
-    await settle(() => transcript().questions[0]!.error !== null);
-    gateway.handlers["question.resolve"] = take;
-    await press(one(drawn, "question-try-again"));
-    await settle(() => transcript().questions[0]!.status === "dismissed");
-    expect(gateway.calls("question.resolve")).toEqual([
-      { id: ASKED, cancel: true },
-      { id: ASKED, cancel: true },
-    ]);
-    client.stop();
-  });
-
-  it("a lost connection keeps the choice and says so; Try again while it is down waits, and one the gateway had taken is not answered twice once it is back", async () => {
-    const { client, gateway, transcript, open } = await asked([ROUTE]);
-    // The gateway takes the answer and the connection drops before its reply.
-    gateway.handlers["question.resolve"] = (params) => {
-      open.delete((params as { id: string }).id);
-      gateway.refuseConnections = true;
-      gateway.dropAll();
-      return new Promise(() => {});
-    };
-    const drawn = await draw(client);
-    await press(option(drawn, "A"));
-    await settle(() => transcript().questions[0]!.error !== null);
-    expect(textOf(one(drawn, "question-error"))).toContain("Couldn't send.");
-    expect(option(drawn, "A").props.accessibilityState).toMatchObject({ selected: true });
-    // Try again while it is down waits for the gateway the card was shown for.
-    await press(one(drawn, "question-try-again"));
-    expect(textOf(one(drawn, "question-waits"))).toBe(COMPOSER_WORDS.waiting);
-    expect(all(drawn, "question-try-again")).toHaveLength(0);
-    gateway.refuseConnections = false;
-    await settle(
-      () =>
-        client.state.connection.status === "connected" &&
-        transcript().questions[0]!.status !== "pending",
-    );
-    await sleep(50);
-    expect(gateway.calls("question.resolve")).toHaveLength(1);
-    expect(all(drawn, "question-card")).toHaveLength(0);
-    // Nothing here says how it ended: the reply was lost.
-    expect(all(drawn, "question-note").map(textOf)).toEqual([CLOSED_UNKNOWN]);
-    client.stop();
-  });
-
-  it("a typed answer whose reply was lost goes out once: Try again first reads whether the gateway took it", async () => {
-    const { client, gateway, transcript, open } = await asked([ROUTE]);
-    gateway.handlers["question.resolve"] = (params) => {
-      open.delete((params as { id: string }).id);
-      gateway.dropAll();
-      return new Promise(() => {});
-    };
-    const drawn = await draw(client);
-    await act(async () => one(drawn, "question-own").props.onChangeText("Coast weekend"));
-    // The reconnect's own reads of the list are held, so Try again comes before them.
-    const relisted = deferred<void>();
-    let holding = true;
-    gateway.handlers["question.list"] = async () => {
-      if (holding) await relisted.promise;
-      return { questions: [...open.values()] };
-    };
-    await press(one(drawn, "question-send-own"));
-    await settle(
-      () =>
-        transcript().questions[0]!.error !== null &&
-        client.state.connection.status === "connected" &&
-        client.state.connection.gatewayId === "gateway-test",
-    );
-    holding = false;
-    await press(one(drawn, "question-try-again"));
-    await settle(() => transcript().questions[0]!.status === "closed");
-    relisted.resolve();
-    await sleep(20);
-    expect(gateway.calls("question.resolve")).toEqual([
-      { id: ASKED, answers: { answers: { route: ["Coast weekend"] } } },
-    ]);
-    expect(all(drawn, "question-note").map(textOf)).toEqual([CLOSED_UNKNOWN]);
-    client.stop();
-  });
-
-  it("Try again sends exactly what was pressed; an edit since is a new answer, sent only by its own Send", async () => {
-    const { client, gateway, transcript } = await asked([ROUTE]);
-    const take = gateway.handlers["question.resolve"]!;
-    gateway.handlers["question.resolve"] = () => {
-      throw new GatewayError({ code: "UNAVAILABLE", message: "Try later" });
-    };
-    const drawn = await draw(client);
-    await act(async () => one(drawn, "question-own").props.onChangeText("Coast"));
-    await press(one(drawn, "question-send-own"));
-    await settle(() => all(drawn, "question-try-again").length === 1);
-    const retry = one(drawn, "question-try-again").props.onPress as (event: unknown) => void;
-    // Edited: the failure and its Try again go, and an old Try again sends nothing.
-    await act(async () => one(drawn, "question-own").props.onChangeText("Coast weekend"));
-    expect(all(drawn, "question-try-again")).toHaveLength(0);
-    expect(all(drawn, "question-error")).toHaveLength(0);
-    gateway.handlers["question.resolve"] = take;
-    await act(async () => retry({ nativeEvent: {} }));
-    await sleep(20);
-    expect(gateway.calls("question.resolve")).toHaveLength(1);
-    await press(one(drawn, "question-send-own"));
-    await settle(() => transcript().questions[0]!.status === "answered");
-    expect(gateway.calls("question.resolve")).toEqual([
-      { id: ASKED, answers: { answers: { route: ["Coast"] } } },
-      { id: ASKED, answers: { answers: { route: ["Coast weekend"] } } },
-    ]);
-    client.stop();
-  });
-
-  it("two taps in one render send the first and show it; the second is taken as nothing", async () => {
-    const { client, gateway, transcript } = await asked([ROUTE]);
-    const reply = deferred<unknown>();
-    const take = gateway.handlers["question.resolve"]!;
-    gateway.handlers["question.resolve"] = (params) => reply.promise.then(() => take(params));
-    const drawn = await draw(client);
-    const a = option(drawn, "A").props.onPress as (event: unknown) => void;
-    const b = option(drawn, "B").props.onPress as (event: unknown) => void;
-    await act(async () => {
-      a({ nativeEvent: {} });
-      b({ nativeEvent: {} });
-    });
-    expect(["A", "B"].map((l) => option(drawn, l).props.accessibilityState.selected)).toEqual([
-      true,
-      false,
-    ]);
-    expect(drawn.commands.filter((c) => c.type === "answerQuestion")).toHaveLength(1);
-    reply.resolve(undefined);
-    await settle(() => transcript().questions[0]!.status === "answered");
-    expect(answers(drawn)).toEqual(["ALake loop"]);
-    client.stop();
-  });
-
-  it("a refusal before core marks the card is shown too, with Try again", async () => {
-    const { client, gateway, transcript } = await asked([ROUTE]);
-    const drawn = await draw(client);
-    drawn.runtime.refuse(new Error(`Not taken for ${SECRET}`));
-    await press(option(drawn, "B"));
-    await settle(() => all(drawn, "question-error").length === 1);
-    expect(transcript().questions[0]!.error).toBeNull();
-    expect(textOf(one(drawn, "question-error"))).toContain(
-      `Couldn't send. Not taken for ${REDACTED}`,
-    );
-    expect(option(drawn, "B").props.accessibilityState).toMatchObject({ selected: true });
-    await press(one(drawn, "question-try-again"));
-    await settle(() => transcript().questions[0]!.status === "answered");
-    expect(gateway.calls("question.resolve")).toHaveLength(1);
-    client.stop();
-  });
-});
-
-describe("an answer belongs to the gateway its card was shown for (F-113)", () => {
-  it("pressed while the connection is down, it waits, and never goes to another gateway that answers with the same task and question; that gateway's card has its own answer", async () => {
-    const { client, gateway, transcript } = await asked([ROUTE]);
-    const drawn = await draw(client);
-    gateway.refuseConnections = true;
-    gateway.dropAll();
-    await settle(() => client.state.connection.status !== "connected");
-    await act(async () => one(drawn, "question-own").props.onChangeText("Coast weekend"));
-    await press(one(drawn, "question-send-own"));
-    expect(textOf(one(drawn, "question-waits"))).toBe(COMPOSER_WORDS.waiting);
-    // Another gateway answers at the same address, with the same task and question.
-    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-b" });
-    gateway.refuseConnections = false;
-    await settle(
-      () =>
-        client.state.connection.gatewayId === "gateway-b" &&
-        transcript().status === "ready" &&
-        transcript().questions[0]?.status === "pending",
-    );
-    await sleep(50);
-    expect(gateway.calls("question.resolve")).toEqual([]);
-    expect(one(drawn, "question-own").props.value).toBe("");
-    expect(all(drawn, "question-waits")).toHaveLength(0);
-    // Back on the first gateway, what was pressed for it goes there.
-    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-test" });
-    gateway.dropAll();
-    await settle(() => transcript().questions[0]?.status === "answered");
-    expect(gateway.calls("question.resolve")).toEqual([
-      { id: ASKED, answers: { answers: { route: ["Coast weekend"] } } },
-    ]);
-    client.stop();
-  });
-
-  it("in one chat, the card and the composer wait for the same gateway, in the composer's words: another at the same address takes neither", async () => {
-    const { client, gateway, transcript } = await asked([ROUTE]);
-    const drawn = await draw(client);
-    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-b" });
-    gateway.dropAll();
-    await settle(
-      () =>
-        client.state.connection.gatewayId === "gateway-b" &&
-        client.state.discovery.tasksRead?.gatewayId === "gateway-b" &&
-        transcript().questions[0]?.status === "pending",
-    );
-    await press(option(drawn, "A"));
-    await act(async () => one(drawn, "composer-field").props.onChangeText("Pick the shortest"));
-    await press(one(drawn, "send"));
-    expect(textOf(one(drawn, "question-waits"))).toBe(COMPOSER_WORDS.elsewhere);
-    expect(textOf(one(drawn, "composer-waits"))).toBe(COMPOSER_WORDS.elsewhere);
-    // The choice stays, and can still be changed.
-    expect(option(drawn, "A").props.accessibilityState).toMatchObject({
-      selected: true,
-      disabled: false,
-    });
-    await sleep(50);
-    expect(gateway.calls("question.resolve")).toEqual([]);
-    expect(gateway.calls("chat.send")).toEqual([]);
-    client.stop();
-  });
-
-  it("a press that waits sends nothing once the connection no longer answers, and no longer waits", async () => {
-    const { client, gateway, transcript } = await asked([ROUTE]);
-    let answers = true;
-    const drawn = await draw(client, {
-      state: (state) =>
-        answers ? state : { ...state, connection: { ...state.connection, canAnswer: false } },
-    });
-    gateway.refuseConnections = true;
-    gateway.dropAll();
-    await settle(() => client.state.connection.status !== "connected");
-    await act(async () => one(drawn, "question-own").props.onChangeText("Coast weekend"));
-    await press(one(drawn, "question-send-own"));
-    expect(textOf(one(drawn, "question-waits"))).toBe(COMPOSER_WORDS.waiting);
-    answers = false;
-    gateway.refuseConnections = false;
-    await settle(
-      () =>
-        client.state.connection.status === "connected" &&
-        client.state.connection.gatewayId === "gateway-test" &&
-        transcript().status === "ready",
-    );
-    await act(() => sleep(50));
-    expect(gateway.calls("question.resolve")).toEqual([]);
-    expect(all(drawn, "question-waits")).toHaveLength(0);
-    // It no longer waits: answering again later, the old press doesn't go by itself.
-    answers = true;
-    gateway.dropAll();
-    await settle(
-      () => client.state.connection.status === "connected" && transcript().status === "ready",
-    );
-    await act(() => sleep(50));
-    expect(gateway.calls("question.resolve")).toEqual([]);
-    client.stop();
-  });
-
-  it("while the gateway says who it is, a press waits with the composer's words and Retry, and goes once it has", async () => {
-    const { client, gateway, transcript } = await asked([ROUTE]);
-    const drawn = await draw(client);
-    const named = deferred<void>();
-    gateway.handlers["gateway.identity.get"] = async () => {
-      await named.promise;
-      return { deviceId: "gateway-test" };
-    };
-    gateway.dropAll();
-    await settle(
-      () =>
-        client.state.connection.status === "connected" &&
-        client.state.connection.gatewayId === null,
-    );
-    await press(option(drawn, "B"));
-    expect(textOf(one(drawn, "question-waits"))).toContain(COMPOSER_WORDS.naming);
-    expect(one(drawn, "question-retry").props.accessibilityRole).toBe("button");
-    expect(gateway.calls("question.resolve")).toEqual([]);
-    named.resolve();
-    await settle(() => transcript().questions[0]?.status === "answered");
-    expect(gateway.calls("question.resolve")).toEqual([
-      { id: ASKED, answers: { answers: { route: ["Ridge trail"] } } },
-    ]);
-    client.stop();
-  });
-
-  it("an edit while a press waits keeps the field open and drops the press: nothing goes", async () => {
-    const { client, gateway } = await asked([ROUTE]);
-    const drawn = await draw(client);
-    gateway.refuseConnections = true;
-    gateway.dropAll();
-    await settle(() => client.state.connection.status !== "connected");
-    await act(async () => one(drawn, "question-own").props.onChangeText("Coast"));
-    await press(one(drawn, "question-send-own"));
-    expect(textOf(one(drawn, "question-waits"))).toBe(COMPOSER_WORDS.waiting);
-    expect(one(drawn, "question-own").props.editable).toBe(true);
-    await act(async () => one(drawn, "question-own").props.onChangeText("Coast weekend"));
-    expect(all(drawn, "question-waits")).toHaveLength(0);
-    gateway.refuseConnections = false;
-    await settle(
-      () =>
-        client.state.connection.status === "connected" &&
-        client.state.discovery.tasksRead?.gatewayId === "gateway-test",
-    );
-    await sleep(50);
-    expect(gateway.calls("question.resolve")).toEqual([]);
-    expect(one(drawn, "question-own").props.value).toBe("Coast weekend");
-    client.stop();
-  });
-
-  it("on a card of several answers, a change while Send answer waits drops the press too", async () => {
-    const { client, gateway } = await asked([PACKING]);
-    const drawn = await draw(client);
-    gateway.refuseConnections = true;
-    gateway.dropAll();
-    await settle(() => client.state.connection.status !== "connected");
-    await press(option(drawn, "A"));
-    await press(one(drawn, "question-send"));
-    expect(textOf(one(drawn, "question-waits"))).toBe(COMPOSER_WORDS.waiting);
-    await press(option(drawn, "D"));
-    expect(all(drawn, "question-waits")).toHaveLength(0);
-    gateway.refuseConnections = false;
-    await settle(
-      () =>
-        client.state.connection.status === "connected" &&
-        client.state.discovery.tasksRead?.gatewayId === "gateway-test",
-    );
-    await sleep(50);
-    expect(gateway.calls("question.resolve")).toEqual([]);
-    expect(["A", "D"].map((l) => option(drawn, l).props.accessibilityState.selected)).toEqual([
-      true,
-      true,
-    ]);
-    client.stop();
-  });
-
-  it("a press that waits goes nothing once the chat is left; the choice stays", async () => {
-    const { client, gateway } = await asked([ROUTE]);
-    const first = await draw(client);
-    gateway.refuseConnections = true;
-    gateway.dropAll();
-    await settle(() => client.state.connection.status !== "connected");
-    await press(option(first, "C"));
-    expect(all(first, "question-waits")).toHaveLength(1);
-    await act(async () => first.renderer.unmount());
-    gateway.refuseConnections = false;
-    await settle(
-      () =>
-        client.state.connection.status === "connected" &&
-        client.state.discovery.tasksRead?.gatewayId === "gateway-test",
-    );
-    const again = await draw(client, { runtime: first.runtime });
-    await sleep(50);
-    expect(again.commands.filter((command) => command.type === "answerQuestion")).toEqual([]);
-    expect(gateway.calls("question.resolve")).toEqual([]);
-    expect(option(again, "C").props.accessibilityState).toMatchObject({ selected: true });
-    expect(all(again, "question-waits")).toHaveLength(0);
-    client.stop();
-  });
-
-  it("a press from a render of the first gateway, made once another is connected, sends nothing and leaves the other's card as it is", async () => {
-    const { client, gateway, transcript } = await asked([ROUTE]);
-    const drawn = await draw(client);
-    const late = option(drawn, "A").props.onPress as (event: unknown) => void;
-    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-b" });
-    gateway.dropAll();
-    await settle(
-      () =>
-        client.state.connection.gatewayId === "gateway-b" &&
-        transcript().questions[0]?.status === "pending",
-    );
-    await act(async () => late({ nativeEvent: {} }));
-    await sleep(50);
-    expect(gateway.calls("question.resolve")).toEqual([]);
-    expect(transcript().questions[0]).toMatchObject({ submitting: false, error: null });
-    expect(option(drawn, "A").props.accessibilityState).toMatchObject({ selected: false });
-    expect(all(drawn, "question-error")).toHaveLength(0);
-    client.stop();
-  });
-});
-
-describe("leaving the chat (F-113, F-303)", () => {
-  it("keeps what was typed while the question is open, and sends nothing by itself", async () => {
-    const { client, gateway, transcript } = await asked([ROUTE]);
-    const first = await draw(client);
-    await act(async () => one(first, "question-own").props.onChangeText("Coast weekend"));
-    await act(async () => first.renderer.unmount());
-    const again = await draw(client, { runtime: first.runtime });
-    expect(one(again, "question-own").props.value).toBe("Coast weekend");
-    await sleep(20);
-    expect(gateway.calls("question.resolve")).toEqual([]);
-    await press(one(again, "question-send-own"));
-    await settle(() => transcript().questions[0]!.status === "answered");
-    await act(async () => again.renderer.unmount());
-    // Answered, nothing of it is kept.
-    const key = questionKey(draftKey(client.state.connection, KEY), ASKED);
-    expect(first.runtime.runtime.questions.get(key)).toMatchObject({ choices: {}, attempt: null });
-    client.stop();
-  });
-
-  it("keeps a refusal's Try again, which sends the same answer", async () => {
-    const { client, gateway, transcript } = await asked([ROUTE]);
-    const take = gateway.handlers["question.resolve"]!;
-    gateway.handlers["question.resolve"] = () => {
-      throw new GatewayError({ code: "UNAVAILABLE", message: "Try later" });
-    };
-    const first = await draw(client);
-    await press(option(first, "B"));
-    await settle(() => all(first, "question-try-again").length === 1);
-    await act(async () => first.renderer.unmount());
-    gateway.handlers["question.resolve"] = take;
-    const again = await draw(client, { runtime: first.runtime });
-    expect(option(again, "B").props.accessibilityState).toMatchObject({ selected: true });
-    await press(one(again, "question-try-again"));
-    await settle(() => transcript().questions[0]!.status === "answered");
-    expect(gateway.calls("question.resolve")).toEqual([
-      { id: ASKED, answers: { answers: { route: ["Ridge trail"] } } },
-      { id: ASKED, answers: { answers: { route: ["Ridge trail"] } } },
-    ]);
-    client.stop();
-  });
-});
-
-describe("a card no longer in the chat", () => {
-  it("takes no press: one made after the chat was left sends nothing", async () => {
-    const { client, gateway } = await asked([ROUTE]);
-    const drawn = await draw(client);
-    const late = option(drawn, "A").props.onPress as (event: unknown) => void;
-    await act(async () => drawn.renderer.unmount());
-    await act(async () => late({ nativeEvent: {} }));
-    await sleep(20);
-    expect(drawn.commands.filter((c) => c.type === "answerQuestion")).toEqual([]);
-    expect(gateway.calls("question.resolve")).toEqual([]);
-    client.stop();
-  });
-});
-
-describe("the keyboard (F-303)", () => {
-  it("a card's own field with the focus is brought above the keyboard once it takes room, Send with it", async () => {
-    scroll.scrollTo.mockClear();
-    const { client } = await asked([ROUTE]);
-    const drawn = await draw(client);
-    const scroller = one(drawn, "transcript");
-    await act(async () => scroller.props.onLayout(layout(0, 700)));
-    await act(async () => one(drawn, "question-own").props.onFocus());
-    expect(scroll.scrollTo).not.toHaveBeenCalled();
-    // The keyboard takes room: the chat is 400 points tall, the field's row ends at 520.
-    windowed.field = [0, 472, 390, 48];
-    await act(async () => scroller.props.onLayout(layout(0, 400)));
-    expect(scroll.scrollTo).toHaveBeenLastCalledWith({
-      y: 520 + S["space-2"] - 400,
-      animated: true,
-    });
-    // Without the focus, nothing moves.
-    scroll.scrollTo.mockClear();
-    await act(async () => one(drawn, "question-own").props.onBlur());
-    await act(async () => scroller.props.onLayout(layout(0, 380)));
-    expect(scroll.scrollTo).not.toHaveBeenCalled();
-    client.stop();
-  });
-});
-
-describe("while a question is open (F-292)", () => {
-  it("F-292: the chat's line says Waiting for you in the warning colour, and the running phrase once answered", async () => {
-    const { client, transcript } = await asked([ROUTE]);
-    const drawn = await draw(client);
-    const line = one(drawn, "running-text");
-    expect(textOf(line)).toBe("Waiting for you");
-    expect(colourOf(line)).toBe(LIGHT.warn);
-    await press(option(drawn, "A"));
-    await settle(() => transcript().questions[0]!.status === "answered");
-    expect(textOf(one(drawn, "running-text"))).not.toBe("Waiting for you");
-    expect(colourOf(one(drawn, "running-text"))).toBe(LIGHT["text-muted"]);
-    client.stop();
-  });
-
-  it("says Answer above only while the card is for this chat's gateway: with another named at its address, the computer", async () => {
-    const { client, gateway } = await asked([ROUTE]);
-    const drawn = await draw(client);
-    expect(one(drawn, "composer-field").props.placeholder).toBe("Answer above, or ask Otto");
-    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "another-gateway" });
-    gateway.dropAll();
-    await settle(() => client.state.connection.gatewayId === "another-gateway");
-    await act(() => sleep(20));
-    expect(one(drawn, "composer-field").props.placeholder).toBe(
-      "Answer on your computer, or ask Otto",
-    );
-    client.stop();
-  });
-
-  it("a message sent while the question is open is held, shows as held, and goes once it is answered", async () => {
-    const { client, gateway, transcript } = await asked([ROUTE]);
-    const drawn = await draw(client);
-    // The composer and the held message point at the card, which this phone can answer.
-    expect(one(drawn, "composer-field").props.placeholder).toBe("Answer above, or ask Otto");
-    await act(async () => one(drawn, "composer-field").props.onChangeText("Pick the shortest"));
-    await press(one(drawn, "send"));
-    expect(transcript().outbox[0]).toMatchObject({ status: "held" });
-    expect(all(drawn, "outgoing-caption").map(textOf)).toEqual(["Held until you answer"]);
-    expect(all(drawn, "outgoing-reason").map(textOf)).toEqual(["Answer the question above."]);
-    expect(native.announced).toContain("Held until you answer. Answer the question above.");
-
-    await sleep(20);
-    expect(gateway.calls("chat.send")).toEqual([]);
-    await press(option(drawn, "C"));
-    await settle(() => gateway.calls("chat.send").length === 1);
-    expect(gateway.calls("chat.send")[0]).toMatchObject({ message: "Pick the shortest" });
-    // VoiceOver never pointed at the computer while the card was here to answer.
-    expect(native.announced.filter((said) => said.includes("on your computer"))).toEqual([]);
-    client.stop();
-  });
-});
-
-describe("opening a task that waits for an answer", () => {
-  /**
-   * The chat 600 points tall over 3,000 of content, with the card 1,500 down the rows; `then`
-   * runs in the same moment, before the next frame.
-   */
-  async function laidOut(drawn: Drawn, card = 1_500, then = () => {}) {
-    const scroller = one(drawn, "transcript");
-    const row = laidOutAbove(
-      drawn.renderer.root.find(
-        (node) => isHost(node) && ["question-card", "question-folded"].includes(node.props.testID),
-      ),
-    );
-    const body = laidOutAbove(row);
-    await act(async () => {
-      scroller.props.onLayout(layout(0, 600));
-      scroller.props.onContentSizeChange(390, 3_000);
-      body.props.onLayout(layout(60, 2_900));
-      row.props.onLayout(layout(card, 300));
-      then();
-    });
-    await act(() => sleep(5));
-    return { scroller, row, body };
-  }
-  const moves = () => scroll.scrollTo.mock.calls.map(([to]) => to as { y: number });
-
-  it("brings its card into view once, under the header band", async () => {
-    scroll.scrollTo.mockClear();
-    const { client } = await asked([ROUTE]);
-    const drawn = await draw(client, { task: WAITING });
-    const headerHeight = 124;
-    await act(async () => {
-      one(drawn, "chat-header-overlay").props.onLayout(layout(0, headerHeight));
-    });
-    const { scroller, row } = await laidOut(drawn);
-    expect(moves()).toEqual([
-      { y: 60 + 1_500 - headerHeight - CHAT_HEADER_FADE - S["space-2"], animated: false },
-    ]);
-    // Laid out again, or the content grown: it stays where the reader is.
-    await act(async () => {
-      row.props.onLayout(layout(1_520, 340));
-      scroller.props.onContentSizeChange(390, 3_400);
-    });
-    await act(() => sleep(5));
-    expect(moves()).toHaveLength(1);
-    client.stop();
-  });
-
-  it("goes no further than the end of the content", async () => {
-    scroll.scrollTo.mockClear();
-    const { client } = await asked([ROUTE]);
-    const drawn = await draw(client, { task: WAITING });
-    await laidOut(drawn, 2_800);
-    expect(moves()).toEqual([{ y: 3_000 - 600, animated: false }]);
-    client.stop();
-  });
-
-  it("never moves the conversation once the reader has scrolled", async () => {
-    scroll.scrollTo.mockClear();
-    const { client } = await asked([ROUTE]);
-    const drawn = await draw(client, { task: WAITING });
-    await act(async () => one(drawn, "transcript").props.onScrollBeginDrag());
-    await laidOut(drawn);
-    expect(moves()).toEqual([]);
-    client.stop();
-  });
-
-  it("a drag between the card's layout and the next frame keeps the conversation where the reader took it", async () => {
-    scroll.scrollTo.mockClear();
-    const { client } = await asked([ROUTE]);
-    const drawn = await draw(client, { task: WAITING });
-    await laidOut(drawn, 1_500, () => one(drawn, "transcript").props.onScrollBeginDrag());
-    expect(moves()).toEqual([]);
-    client.stop();
-  });
-
-  it("a question that comes while the chat is open moves nothing", async () => {
-    scroll.scrollTo.mockClear();
-    const opened = await openTask();
-    live.clients.push(opened.client);
-    const gateway = asking(opened.gateway);
-    const drawn = await draw(opened.client);
-    gateway.ask(record([ROUTE]));
-    await settle(() => opened.transcript().questions.length === 1);
-    await laidOut(drawn);
-    expect(moves()).toEqual([]);
-    opened.client.stop();
-  });
-});
-
-describe("a connection that can't answer", () => {
-  it("one that writes but lost the scope answering needs shows the card in full without its controls, and the access line in the card asks for it", async () => {
-    const { client, gateway, transcript } = await asked([ROUTE]);
-    gateway.handlers["question.resolve"] = () => {
-      throw new GatewayError({
-        code: "FORBIDDEN",
-        message: "missing scope: operator.questions",
-        details: { code: "MISSING_SCOPE", missingScope: "operator.questions" },
-      });
-    };
-    const drawn = await draw(client);
-    await press(option(drawn, "A"));
-    await settle(
-      () => !client.state.connection.canAnswer && !transcript().questions[0]!.submitting,
-    );
-    expect(client.state.connection.canWrite).toBe(true);
-    // In full: the question and every option, each unavailable.
-    expect(textOf(one(drawn, "question-title"))).toBe("Which route should I plan for Saturday?");
-    expect(["A", "B", "C"].map((l) => option(drawn, l).props.accessibilityState.disabled)).toEqual([
-      true,
-      true,
-      true,
-    ]);
-    expect(buttons(drawn, "Dismiss Otto's question")).toHaveLength(0);
-    expect(all(drawn, "question-own")).toHaveLength(0);
-    expect(all(drawn, "question-try-again")).toHaveLength(0);
-    // The composer keeps its place; the way to answer is in the card.
-    expect(all(drawn, "composer-field")).toHaveLength(1);
-    expect(one(drawn, "question-access").props.accessibilityLabel).toBe(
-      "You can read this question but not answer it from this device.",
-    );
-    const asks: unknown[] = [];
-    gateway.handlers["device.scopes.requestUpgrade"] = (params) => {
-      asks.push(params);
-      return { requestId: "up-1" };
-    };
-    gateway.handlers["device.scopes.waitUpgrade"] = () => new Promise(() => {});
-    const before = drawn.commands.length;
-    await press(one(drawn, "question-access-ask"));
-    expect(drawn.commands.slice(before).filter((c) => c.type === "requestAccess")).toHaveLength(1);
-    // One request, for the interactive tier, which holds what answering needs.
-    await settle(() => asks.length === 1);
-    expect(asks[0]).toMatchObject({ scopes: expect.arrayContaining(["operator.questions"]) });
-    // Tapping an option sends nothing.
-    await press(option(drawn, "B"));
-    await sleep(20);
-    expect(gateway.calls("question.resolve")).toHaveLength(1);
-    client.stop();
-  });
-
-  it("on a read-only connection the card shows in full with the read-only note, and the line at the foot of the chat is the way to get access", async () => {
-    const { client } = await asked([ROUTE]);
-    const drawn = await draw(client, {
-      state: (state) => ({
-        ...state,
-        connection: {
-          ...state.connection,
-          scopes: [READ_SCOPE],
-          canWrite: false,
-          canAnswer: false,
-          canApprove: false,
-        },
-      }),
-    });
-    expect(all(drawn, "question-option-C")).toHaveLength(1);
-    expect(textOf(one(drawn, "question-read-only"))).toBe(
-      "You can read this question but not answer it from this device.",
-    );
-    expect(all(drawn, "question-access")).toHaveLength(0);
-    expect(all(drawn, "question-own")).toHaveLength(0);
-    expect(all(drawn, "composer-field")).toHaveLength(0);
-    expect(buttons(drawn, "Request access")).toHaveLength(1);
-    expect(one(drawn, "read-only-ask")).toBeDefined();
-    client.stop();
-  });
-
-  /**
-   * A task open on a gateway that sends this connection no questions, as a live one does without
-   * `operator.questions`: no `question.requested`, and this connection asks for no list.
-   * Otto's run calls ask_user, whose tool events every connection that reads gets.
-   */
-  async function withheld(held: readonly string[]) {
-    const opened = await openTask({ held });
-    live.clients.push(opened.client);
-    const { gateway } = opened;
-    gateway.emit("agent", agentEvent(RUN, 1, "lifecycle", { phase: "start" }));
-    gateway.emit(
-      "agent",
-      agentEvent(RUN, 2, "tool", {
-        phase: "start",
-        name: "ask_user",
-        toolCallId: "call_ask",
-        args: { questions: [{ ...ROUTE, question: `${ROUTE.question} ${SECRET}` }] },
-      }),
-    );
-    await until(() => opened.transcript().runs.some((run) => run.steps.length > 0));
-    return opened;
-  }
-
-  it("on a read-only connection the gateway sends no question: the open call's line says what it asks and that it can't be answered here, and the line at the foot asks for access", async () => {
-    const { client, gateway, transcript } = await withheld([READ_SCOPE]);
-    const drawn = await draw(client);
-    expect(transcript().questions).toEqual([]);
-    expect(gateway.calls("question.list")).toEqual([]);
-    expect(all(drawn, "question-card")).toHaveLength(0);
-    const line = one(drawn, "question-asked-line");
-    expect(textOf(one(drawn, "question-asked-text"))).toBe(`${ROUTE.question} ${REDACTED}`);
-    expect(textOf(one(drawn, "question-asked-note"))).toBe(
-      "This device can't answer it on a read-only connection.",
-    );
-    expect(line.props).toMatchObject({
-      accessible: true,
-      accessibilityLabel: `Asking you a question. ${ROUTE.question} ${REDACTED}. This device can't answer it on a read-only connection.`,
-    });
-    expect(textOf(drawn.renderer.root)).not.toContain(SECRET);
-    // One way to more access: the line at the foot.
-    expect(all(drawn, "question-access")).toHaveLength(0);
-    expect(buttons(drawn, "Request access")).toHaveLength(1);
-    expect(one(drawn, "read-only-ask")).toBeDefined();
-    expect(gateway.calls("question.resolve")).toEqual([]);
-    client.stop();
-  });
-
-  it("on one that writes without question access, the call's line has the access line for answering", async () => {
-    const { client, gateway } = await withheld([READ_SCOPE, WRITE_SCOPE]);
-    const drawn = await draw(client);
-    expect(all(drawn, "question-card")).toHaveLength(0);
-    expect(gateway.calls("question.list")).toEqual([]);
-    expect(one(drawn, "question-asked")).toBeDefined();
-    expect(all(drawn, "question-asked-note")).toHaveLength(0);
-    expect(one(drawn, "question-access").props.accessibilityLabel).toBe(
-      "You can read this question but not answer it from this device.",
-    );
-    expect(all(drawn, "composer-field")).toHaveLength(1);
-    client.stop();
-  });
-
-  it("a connection paired to write without question access never shows answer controls", async () => {
-    const { client } = await asked([ROUTE], { held: [READ_SCOPE, WRITE_SCOPE] });
-    const drawn = await draw(client);
-    for (const id of ["question-option-A", "question-option-B"])
-      expect(one(drawn, id).props.accessibilityState).toMatchObject({ disabled: true });
-    expect(all(drawn, "question-dismiss")).toHaveLength(0);
-    expect(one(drawn, "question-access")).toBeDefined();
-    client.stop();
-  });
-});
-
-describe("at the largest text size, in dark and in the iPhone Duo's narrow pane", () => {
-  it("nothing in the card is cut: rows grow with their text, nothing has a fixed width, and every target is 44 points", async () => {
-    native.window = { width: CHAT_MIN, height: 844, fontScale: 3.12, scale: 3 };
-    const { client } = await asked([PACKING]);
-    const drawn = await draw(client);
-    const card = one(drawn, "question-card");
-    expect(card.props.style).toMatchObject({ width: "100%", maxWidth: 640 });
-    // No text is cut to a number of lines.
-    expect(card.findAll((node) => drawnAs(node, "Text") && node.props.numberOfLines)).toEqual([]);
-    for (const letter of ["A", "B", "C", "D"]) {
-      const style = option(drawn, letter).props.style({ pressed: false });
-      expect(style.minHeight, letter).toBe(52);
-      expect(style.height, letter).toBeUndefined();
-      // The letter's tile grows with the letter.
-      const tile = option(drawn, letter).findAll((node) => drawnAs(node, "View"))[0]!;
-      expect(tile.props.style).toMatchObject({ minWidth: 24, minHeight: 24 });
-      expect(tile.props.style.width).toBeUndefined();
-    }
-    const dismiss = one(drawn, "question-dismiss");
-    const box = dismiss.props.style({ pressed: false });
-    expect(box.width + 2 * (dismiss.props.hitSlop as number)).toBeGreaterThanOrEqual(44);
-    expect(one(drawn, "question-send").props.style({ pressed: false })).toEqual(
-      expect.arrayContaining([expect.objectContaining({ minHeight: 48, alignSelf: "stretch" })]),
-    );
-    client.stop();
-  });
-
-  it("in dark, the card, its options and a chosen letter take the dark palette", async () => {
-    const { client } = await asked([PACKING]);
-    const drawn = await draw(client, { dark: true });
-    expect(one(drawn, "question-card").props.style.backgroundColor).toBe(DARK["bg-bubble"]);
-    await press(option(drawn, "B"));
-    const tile = option(drawn, "B").findAll((node) => drawnAs(node, "View"))[0]!;
-    expect(tile.props.style.backgroundColor).toBe(DARK["bg-inverse"]);
-    expect(colourOf(tile.findAll((node) => drawnAs(node, "Text"))[0]!)).toBe(DARK["text-inverse"]);
-    expect(colourOf(one(drawn, "question-hint"))).toBe(DARK["text-muted"]);
-    client.stop();
-  });
-});
-
-describe("a task's files on iPhone", () => {
+describe("a task's files on iPhone, on a gateway", () => {
   const note = {
     path: `notes/${SECRET}/trail.txt`,
     workspacePath: `notes/${SECRET}/trail.txt`,
@@ -2139,5 +885,538 @@ describe("a task's files on iPhone", () => {
       utf8Bytes("From the new socket."),
       expect.any(Object),
     );
+  });
+});
+
+// On the engine: the bot's question asked by a real engine in this process (fixtures/engine-chat.ts)
+// whose agent asks in the turn of your message and says one more line once answered. An engine's
+// question is one question with options of one line each, answered by one choice or by words.
+
+const PLAN = "Plan Saturday";
+const ROUTES = ["Lake loop", "Ridge trail", "Town walk"];
+const ASKING: ScriptStep[] = [
+  {
+    type: "ask",
+    id: "route",
+    kind: "question",
+    prompt: "Which route should I plan for Saturday?",
+    options: ROUTES.map((label, index) => ({ id: `route-${index}`, label })),
+  },
+  { type: "say", pieces: ["Noted."] },
+];
+
+/** The app's runtime over the engine's session, as `runtimeOf` makes it over core's client. */
+function engineRuntime(chat: EngineChat): ReturnType<typeof runtimeOf> {
+  const commands: BridgeCommand[] = [];
+  const refusals: Error[] = [];
+  const runtime = chat.runtime({
+    send: (command: BridgeCommand) => {
+      commands.push(command);
+      const refused = ["answerQuestion", "dismissQuestion"].includes(command.type)
+        ? refusals.shift()
+        : undefined;
+      return refused ? Promise.reject(refused) : chat.session.apply(command);
+    },
+    redact: (text: string) => text.replaceAll(SECRET, REDACTED),
+  } as never);
+  return { runtime, commands, refuse: (error: Error) => refusals.push(error) };
+}
+
+type Asking = {
+  chat: EngineChat;
+  transcript: () => ClawtrateState["transcripts"][string];
+  /** The task's chat drawn over the engine; `runtime` keeps an earlier one's drafts. */
+  draw: (screen?: Screen) => Promise<Drawn>;
+  /** The answers this phone sent the engine. */
+  sent: () => unknown[];
+};
+
+/** Your message on an engine whose bot asks in its turn, the card open and waiting. */
+async function askedOnEngine(): Promise<Asking> {
+  const chat = await engineChat([ASKING]);
+  const transcript = () => chat.me.client.state.transcripts[chat.key]!;
+  await chat.session.apply({
+    type: "sendMessage",
+    key: chat.key,
+    text: PLAN,
+    mode: "auto",
+    attachmentIds: [],
+  });
+  await until(() => transcript().questions[0]?.status === "pending");
+  return {
+    chat,
+    transcript,
+    draw: (screen = {}) =>
+      draw(chat.me.client as unknown as ClawtrateClient, {
+        runtime: engineRuntime(chat),
+        task: chat.task(),
+        ...screen,
+      }),
+    sent: () => [...chat.sent("request.answer"), ...chat.sent("request.skip")],
+  };
+}
+/** Another device of the person's on the same engine, with the task open. */
+async function another(chat: EngineChat) {
+  const other = await peer(chat.address);
+  await connected(other.client);
+  await other.apply({ type: "openSession", key: chat.key });
+  return other;
+}
+
+describe("a bot's question in a task's chat, on the engine (F-112)", () => {
+  it("F-112: shows the question, Dismiss, the options A to C, and Type your own answer; VoiceOver reads each option as a button with its letter, words and state", async () => {
+    const drawn = await (await askedOnEngine()).draw();
+    expect(textOf(one(drawn, "question-title"))).toBe("Which route should I plan for Saturday?");
+    expect(one(drawn, "question-title").props.accessibilityRole).toBe("header");
+    expect(buttons(drawn, "Dismiss Otto's question")).toHaveLength(1);
+    expect(["A", "B", "C"].map((letter) => option(drawn, letter).props)).toMatchObject([
+      {
+        accessibilityRole: "button",
+        accessibilityLabel: "A, Lake loop",
+        accessibilityState: { selected: false, disabled: false },
+      },
+      { accessibilityLabel: "B, Ridge trail" },
+      { accessibilityLabel: "C, Town walk" },
+    ]);
+    expect(all(drawn, "question-option-D")).toHaveLength(0);
+    // An engine's options have no second line.
+    expect(all(drawn, "question-option-sub")).toHaveLength(0);
+    expect(one(drawn, "question-own").props).toMatchObject({
+      placeholder: "Type your own answer",
+      accessibilityLabel: "Type your own answer",
+    });
+    // One answer is answered by a tap: no "Choose all that apply" and no Send answer.
+    expect(all(drawn, "question-hint")).toHaveLength(0);
+    expect(all(drawn, "question-send")).toHaveLength(0);
+  });
+});
+
+describe("answering on the engine (F-113, F-303, F-302)", () => {
+  it("F-113: a tap shows the choice at once and answers once; the card folds to one dimmed row with the letter, the answer and a check, read as one sentence", async () => {
+    const asking = await askedOnEngine();
+    const { chat, transcript } = asking;
+    const drawn = await asking.draw();
+    chat.held.hold();
+    await press(option(drawn, "A"));
+    // At once, before the engine answers: chosen, and sending.
+    expect(option(drawn, "A").props.accessibilityState).toMatchObject({ selected: true });
+    expect(textOf(one(drawn, "question-sending"))).toBe("Sending…");
+    // Another tap while it goes sends nothing more.
+    await press(option(drawn, "B"));
+    await settle(() => asking.sent().length === 1);
+    await sleep(20);
+    expect(asking.sent()).toEqual([
+      { turnId: expect.any(String), requestId: "route", answer: { optionId: "route-0" } },
+    ]);
+    await act(() => chat.held.release());
+    await settle(() => transcript().questions[0]!.status === "answered");
+    expect(all(drawn, "question-card")).toHaveLength(0);
+    const folded = one(drawn, "question-folded");
+    expect(within(folded, "question-folded-title").map(textOf)).toEqual([
+      "Which route should I plan for Saturday?",
+    ]);
+    expect(answers(drawn)).toEqual(["ALake loop"]);
+    // Dimmed: the title and the answer in the muted colour; the check in the accent.
+    const words = folded.findAll((node) => drawnAs(node, "Text"));
+    expect(new Set(words.map(colourOf))).toEqual(new Set([LIGHT["text-muted"]]));
+    expect(folded.findAll((node) => drawnAs(node, "Path"))[0]?.props.stroke).toBe(LIGHT.accent);
+    expect(folded.props).toMatchObject({
+      accessible: true,
+      accessibilityLabel: "Which route should I plan for Saturday? Answered A, Lake loop.",
+    });
+  });
+
+  it("F-113: once the turn ends, the folded card stands after your message and before the bot's reply, so the question shows once", async () => {
+    const asking = await askedOnEngine();
+    const drawn = await asking.draw();
+    await press(option(drawn, "B"));
+    await settle(() => asking.transcript().runs[0]?.state === "completed");
+    await settle(() => all(drawn, "turn-bot").length === 1);
+    const order = drawn.renderer.root
+      .findAll(
+        (node) =>
+          isHost(node) &&
+          ["turn-user", "turn-bot", "question-folded", "question-card"].includes(node.props.testID),
+      )
+      .map((node) => node.props.testID as string);
+    expect(order).toEqual(["turn-user", "question-folded", "turn-bot"]);
+    expect(answers(drawn)).toEqual(["BRidge trail"]);
+  });
+
+  it("F-303: a typed answer is sent as typed, from Return or the round button, and shown in the folded card", async () => {
+    const asking = await askedOnEngine();
+    const drawn = await asking.draw();
+    // Nothing typed, nothing to send.
+    expect(one(drawn, "question-send-own").props.accessibilityState).toMatchObject({
+      disabled: true,
+    });
+    await act(async () => one(drawn, "question-own").props.onSubmitEditing());
+    await sleep(20);
+    expect(asking.sent()).toEqual([]);
+    await act(async () => one(drawn, "question-own").props.onChangeText("Coast weekend"));
+    expect(one(drawn, "question-own").props.returnKeyType).toBe("send");
+    await act(async () => one(drawn, "question-own").props.onSubmitEditing());
+    await settle(() => asking.transcript().questions[0]!.status === "answered");
+    expect(asking.sent()).toEqual([
+      { turnId: expect.any(String), requestId: "route", answer: { text: "Coast weekend" } },
+    ]);
+    // A typed answer has no letter.
+    expect(answers(drawn)).toEqual(["Coast weekend"]);
+  });
+
+  it("F-302: Dismiss tells the bot there is no answer and folds the card to Dismissed", async () => {
+    const asking = await askedOnEngine();
+    const drawn = await asking.draw();
+    await press(buttons(drawn, "Dismiss Otto's question")[0]!);
+    await settle(() => all(drawn, "question-card").length === 0);
+    expect(asking.chat.sent("request.skip")).toEqual([
+      { turnId: expect.any(String), requestId: "route" },
+    ]);
+    expect(answers(drawn)).toEqual([]);
+    expect(all(drawn, "question-note").map(textOf)).toEqual(["Dismissed"]);
+    expect(one(drawn, "question-folded").props.accessibilityLabel).toBe(
+      "Which route should I plan for Saturday? Dismissed.",
+    );
+  });
+
+  it("a question answered on another device folds here too", async () => {
+    const asking = await askedOnEngine();
+    const other = await another(asking.chat);
+    const drawn = await asking.draw();
+    const card = asking.transcript().questions[0]!;
+    await until(
+      () => other.client.state.transcripts[asking.chat.key]?.questions[0]?.status === "pending",
+    );
+    await other.apply({
+      type: "answerQuestion",
+      key: asking.chat.key,
+      questionId: card.id,
+      answers: { [card.questions[0]!.id]: [{ option: 2 }] },
+    } as never);
+    await settle(() => asking.transcript().questions[0]!.status === "answered");
+    expect(answers(drawn)).toEqual(["CTown walk"]);
+    expect(asking.sent()).toEqual([]);
+  });
+});
+
+describe("when answering fails, on the engine (F-113)", () => {
+  it("a refusal keeps the choice and says why, scrubbed; Try again sends the same answer once more, and only once", async () => {
+    const asking = await askedOnEngine();
+    const drawn = await asking.draw();
+    drawn.runtime.refuse(new Error(`Refused for ${SECRET}`));
+    await press(option(drawn, "B"));
+    await settle(() => all(drawn, "question-error").length === 1);
+    const error = one(drawn, "question-error");
+    expect(error.props.accessibilityRole).toBe("alert");
+    expect(textOf(error)).toContain("Couldn't send.");
+    expect(textOf(error)).toContain(`Refused for ${REDACTED}`);
+    expect(textOf(drawn.renderer.root)).not.toContain(SECRET);
+    // The choice stays.
+    expect(option(drawn, "B").props.accessibilityState).toMatchObject({ selected: true });
+    // Try again: the same answer goes once more. While it goes, Try again is gone, and a tap on
+    // an option sends nothing.
+    asking.chat.held.hold();
+    await press(one(drawn, "question-try-again"));
+    expect(all(drawn, "question-try-again")).toHaveLength(0);
+    await press(option(drawn, "A"));
+    await settle(() => asking.sent().length === 1);
+    await sleep(20);
+    expect(
+      drawn.commands.filter((command) => command.type === "answerQuestion").map((c) => c.answers),
+    ).toEqual([{ answer: [{ option: 1 }] }, { answer: [{ option: 1 }] }]);
+    expect(asking.sent()).toHaveLength(1);
+    await act(() => asking.chat.held.release());
+    await settle(() => asking.transcript().questions[0]!.status === "answered");
+    expect(answers(drawn)).toEqual(["BRidge trail"]);
+  });
+
+  it("a dismissal that failed is what Try again sends again", async () => {
+    const asking = await askedOnEngine();
+    const drawn = await asking.draw();
+    drawn.runtime.refuse(new Error("Try later"));
+    await press(buttons(drawn, "Dismiss Otto's question")[0]!);
+    await settle(() => all(drawn, "question-try-again").length === 1);
+    await press(one(drawn, "question-try-again"));
+    await settle(() => all(drawn, "question-card").length === 0);
+    expect(drawn.commands.filter((command) => command.type === "dismissQuestion")).toHaveLength(2);
+    expect(asking.chat.sent("request.skip")).toHaveLength(1);
+  });
+
+  it("Try again sends exactly what was pressed; an edit since is a new answer, sent only by its own Send", async () => {
+    const asking = await askedOnEngine();
+    const drawn = await asking.draw();
+    drawn.runtime.refuse(new Error("Try later"));
+    await act(async () => one(drawn, "question-own").props.onChangeText("Coast"));
+    await press(one(drawn, "question-send-own"));
+    await settle(() => all(drawn, "question-try-again").length === 1);
+    const retry = one(drawn, "question-try-again").props.onPress as (event: unknown) => void;
+    // Edited: the failure and its Try again go, and an old Try again sends nothing.
+    await act(async () => one(drawn, "question-own").props.onChangeText("Coast weekend"));
+    expect(all(drawn, "question-try-again")).toHaveLength(0);
+    expect(all(drawn, "question-error")).toHaveLength(0);
+    await act(async () => retry({ nativeEvent: {} }));
+    await sleep(20);
+    expect(drawn.commands.filter((c) => c.type === "answerQuestion")).toHaveLength(1);
+    await press(one(drawn, "question-send-own"));
+    await settle(() => asking.transcript().questions[0]!.status === "answered");
+    expect(asking.sent()).toEqual([
+      { turnId: expect.any(String), requestId: "route", answer: { text: "Coast weekend" } },
+    ]);
+  });
+
+  it("two taps in one render send the first and show it; the second is taken as nothing", async () => {
+    const asking = await askedOnEngine();
+    const drawn = await asking.draw();
+    asking.chat.held.hold();
+    const a = option(drawn, "A").props.onPress as (event: unknown) => void;
+    const b = option(drawn, "B").props.onPress as (event: unknown) => void;
+    await act(async () => {
+      a({ nativeEvent: {} });
+      b({ nativeEvent: {} });
+    });
+    expect(["A", "B"].map((l) => option(drawn, l).props.accessibilityState.selected)).toEqual([
+      true,
+      false,
+    ]);
+    expect(drawn.commands.filter((c) => c.type === "answerQuestion")).toHaveLength(1);
+    await act(() => asking.chat.held.release());
+    await settle(() => asking.transcript().questions[0]!.status === "answered");
+    expect(answers(drawn)).toEqual(["ALake loop"]);
+  });
+});
+
+describe("leaving the chat on the engine (F-113, F-303)", () => {
+  it("keeps what was typed while the question is open, and sends nothing by itself", async () => {
+    const asking = await askedOnEngine();
+    const first = await asking.draw();
+    await act(async () => one(first, "question-own").props.onChangeText("Coast weekend"));
+    await act(async () => first.renderer.unmount());
+    const again = await asking.draw({ runtime: first.runtime });
+    await settle(() => all(again, "question-own").length === 1);
+    expect(one(again, "question-own").props.value).toBe("Coast weekend");
+    await sleep(20);
+    expect(asking.sent()).toEqual([]);
+    const asked = asking.transcript().questions[0]!.id;
+    await press(one(again, "question-send-own"));
+    await settle(() => asking.transcript().questions[0]!.status === "answered");
+    await act(async () => again.renderer.unmount());
+    // Answered, nothing of it is kept.
+    const client = asking.chat.me.client;
+    const key = questionKey(draftKey(client.state.connection, asking.chat.key), asked);
+    expect(first.runtime.runtime.questions.get(key)).toMatchObject({ choices: {}, attempt: null });
+  });
+
+  it("keeps a refusal's Try again, which sends the same answer", async () => {
+    const asking = await askedOnEngine();
+    const first = await asking.draw();
+    first.runtime.refuse(new Error("Try later"));
+    await press(option(first, "B"));
+    await settle(() => all(first, "question-try-again").length === 1);
+    await act(async () => first.renderer.unmount());
+    const again = await asking.draw({ runtime: first.runtime });
+    await settle(() => all(again, "question-option-B").length === 1);
+    expect(option(again, "B").props.accessibilityState).toMatchObject({ selected: true });
+    await press(one(again, "question-try-again"));
+    await settle(() => asking.transcript().questions[0]!.status === "answered");
+    expect(asking.sent()).toEqual([
+      { turnId: expect.any(String), requestId: "route", answer: { optionId: "route-1" } },
+    ]);
+  });
+
+  it("a card no longer in the chat takes no press: one made after the chat was left sends nothing", async () => {
+    const asking = await askedOnEngine();
+    const drawn = await asking.draw();
+    const late = option(drawn, "A").props.onPress as (event: unknown) => void;
+    await act(async () => drawn.renderer.unmount());
+    await act(async () => late({ nativeEvent: {} }));
+    await sleep(20);
+    expect(drawn.commands.filter((c) => c.type === "answerQuestion")).toEqual([]);
+    expect(asking.sent()).toEqual([]);
+  });
+});
+
+describe("the keyboard and the chat's line while an engine's question is open (F-303, F-292)", () => {
+  it("F-303: a card's own field with the focus is brought above the keyboard once it takes room, Send with it", async () => {
+    scroll.scrollTo.mockClear();
+    const drawn = await (await askedOnEngine()).draw();
+    const scroller = one(drawn, "transcript");
+    await act(async () => scroller.props.onLayout(layout(0, 700)));
+    await act(async () => one(drawn, "question-own").props.onFocus());
+    expect(scroll.scrollTo).not.toHaveBeenCalled();
+    // The keyboard takes room: the chat is 400 points tall, the field's row ends at 520.
+    windowed.field = [0, 472, 390, 48];
+    await act(async () => scroller.props.onLayout(layout(0, 400)));
+    expect(scroll.scrollTo).toHaveBeenLastCalledWith({
+      y: 520 + S["space-2"] - 400,
+      animated: true,
+    });
+    // Without the focus, nothing moves.
+    scroll.scrollTo.mockClear();
+    await act(async () => one(drawn, "question-own").props.onBlur());
+    await act(async () => scroller.props.onLayout(layout(0, 380)));
+    expect(scroll.scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("F-292: the chat's line says Waiting for you in the warning colour, and the running phrase once answered", async () => {
+    const asking = await askedOnEngine();
+    asking.chat.held.hold();
+    const drawn = await asking.draw();
+    const line = one(drawn, "running-text");
+    expect(textOf(line)).toBe("Waiting for you");
+    expect(colourOf(line)).toBe(LIGHT.warn);
+    await press(option(drawn, "A"));
+    await act(() =>
+      asking.chat.held.releaseUntil(() => asking.transcript().questions[0]!.status === "answered"),
+    );
+    expect(textOf(one(drawn, "running-text"))).not.toBe("Waiting for you");
+    expect(colourOf(one(drawn, "running-text"))).toBe(LIGHT["text-muted"]);
+    await act(() => asking.chat.held.release());
+  });
+
+  it("a message sent while the question is open is held, shows as held, and runs once it is answered", async () => {
+    const asking = await askedOnEngine();
+    const drawn = await asking.draw();
+    // The composer and the held message point at the card, which this phone can answer.
+    expect(one(drawn, "composer-field").props.placeholder).toBe("Answer above, or ask Otto");
+    await act(async () => one(drawn, "composer-field").props.onChangeText("Pick the shortest"));
+    await press(one(drawn, "send"));
+    expect(asking.transcript().outbox[0]).toMatchObject({ status: "held" });
+    expect(all(drawn, "outgoing-caption").map(textOf)).toEqual(["Held until you answer"]);
+    expect(all(drawn, "outgoing-reason").map(textOf)).toEqual(["Answer the question above."]);
+    await settle(() => native.announced.length > 0);
+    expect(native.announced[0]).toBe("Held until you answer. Answer the question above.");
+    // The engine has it at once, and keeps it queued behind the turn that asks.
+    expect(asking.chat.sent("message.send")[1]).toMatchObject({ text: "Pick the shortest" });
+    await press(option(drawn, "C"));
+    // Answered, the asking turn ends and the queued message runs.
+    await settle(() => asking.transcript().outbox.length === 0);
+    const persons = asking.chat.me.client
+      .record(asking.chat.key)!
+      .messages.filter((message) => message.role === "person");
+    expect(persons.map((message) => message.text)).toEqual([PLAN, "Pick the shortest"]);
+    expect(asking.transcript().outbox).toEqual([]);
+    // VoiceOver never pointed at the computer while the card was here to answer.
+    expect(native.announced.filter((said) => said.includes("on your computer"))).toEqual([]);
+  });
+});
+
+describe("opening a task on the engine that waits for an answer", () => {
+  /**
+   * The chat 600 points tall over 3,000 of content, with the card 1,500 down the rows; `then`
+   * runs in the same moment, before the next frame.
+   */
+  async function laidOut(drawn: Drawn, card = 1_500, then = () => {}) {
+    const scroller = one(drawn, "transcript");
+    const row = laidOutAbove(
+      drawn.renderer.root.find(
+        (node) => isHost(node) && ["question-card", "question-folded"].includes(node.props.testID),
+      ),
+    );
+    const body = laidOutAbove(row);
+    await act(async () => {
+      scroller.props.onLayout(layout(0, 600));
+      scroller.props.onContentSizeChange(390, 3_000);
+      body.props.onLayout(layout(60, 2_900));
+      row.props.onLayout(layout(card, 300));
+      then();
+    });
+    await act(() => sleep(5));
+    return { scroller, row, body };
+  }
+  const moves = () => scroll.scrollTo.mock.calls.map(([to]) => to as { y: number });
+  /** The chat opened on the task as its row says it while it waits. */
+  const opened = async () => {
+    const asking = await askedOnEngine();
+    await until(() => asking.chat.task().status === "waiting");
+    scroll.scrollTo.mockClear();
+    return asking.draw({ task: asking.chat.task() });
+  };
+
+  it("brings its card into view once, under the compact header your message leaves", async () => {
+    const drawn = await opened();
+    // Your message is in the chat: the header is the compact one, and nothing reads under it.
+    expect(all(drawn, "chat-header-compact")).toHaveLength(1);
+    const { scroller, row } = await laidOut(drawn);
+    expect(moves()).toEqual([{ y: 60 + 1_500 - S["space-2"], animated: false }]);
+    // Laid out again, or the content grown: it stays where the reader is.
+    await act(async () => {
+      row.props.onLayout(layout(1_520, 340));
+      scroller.props.onContentSizeChange(390, 3_400);
+    });
+    await act(() => sleep(5));
+    expect(moves()).toHaveLength(1);
+  });
+
+  it("goes no further than the end of the content", async () => {
+    const drawn = await opened();
+    await laidOut(drawn, 2_800);
+    expect(moves()).toEqual([{ y: 3_000 - 600, animated: false }]);
+  });
+
+  it("never moves the conversation once the reader has scrolled", async () => {
+    const drawn = await opened();
+    await act(async () => one(drawn, "transcript").props.onScrollBeginDrag());
+    await laidOut(drawn);
+    expect(moves()).toEqual([]);
+  });
+
+  it("a drag between the card's layout and the next frame keeps the conversation where the reader took it", async () => {
+    const drawn = await opened();
+    await laidOut(drawn, 1_500, () => one(drawn, "transcript").props.onScrollBeginDrag());
+    expect(moves()).toEqual([]);
+  });
+
+  it("a question that comes while the chat is open moves nothing", async () => {
+    const chat = await engineChat([ASKING]);
+    scroll.scrollTo.mockClear();
+    const drawn = await draw(chat.me.client as unknown as ClawtrateClient, {
+      runtime: engineRuntime(chat),
+      task: chat.task(),
+    });
+    await chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text: PLAN,
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await settle(() => all(drawn, "question-card").length === 1);
+    await laidOut(drawn);
+    expect(moves()).toEqual([]);
+  });
+});
+
+describe("an engine's question at the largest text size and in dark", () => {
+  it("nothing in the card is cut: rows grow with their text, nothing has a fixed width, and every target is 44 points", async () => {
+    native.window = { width: CHAT_MIN, height: 844, fontScale: 3.12, scale: 3 };
+    const drawn = await (await askedOnEngine()).draw();
+    const card = one(drawn, "question-card");
+    expect(card.props.style).toMatchObject({ width: "100%", maxWidth: 640 });
+    // No text is cut to a number of lines.
+    expect(card.findAll((node) => drawnAs(node, "Text") && node.props.numberOfLines)).toEqual([]);
+    for (const letter of ["A", "B", "C"]) {
+      const style = option(drawn, letter).props.style({ pressed: false });
+      expect(style.minHeight, letter).toBe(52);
+      expect(style.height, letter).toBeUndefined();
+      // The letter's tile grows with the letter.
+      const tile = option(drawn, letter).findAll((node) => drawnAs(node, "View"))[0]!;
+      expect(tile.props.style).toMatchObject({ minWidth: 24, minHeight: 24 });
+      expect(tile.props.style.width).toBeUndefined();
+    }
+    const dismiss = one(drawn, "question-dismiss");
+    const box = dismiss.props.style({ pressed: false });
+    expect(box.width + 2 * (dismiss.props.hitSlop as number)).toBeGreaterThanOrEqual(44);
+  });
+
+  it("in dark, the card, its options and a chosen letter take the dark palette", async () => {
+    const asking = await askedOnEngine();
+    asking.chat.held.hold();
+    const drawn = await asking.draw({ dark: true });
+    expect(one(drawn, "question-card").props.style.backgroundColor).toBe(DARK["bg-bubble"]);
+    await press(option(drawn, "B"));
+    const tile = option(drawn, "B").findAll((node) => drawnAs(node, "View"))[0]!;
+    expect(tile.props.style.backgroundColor).toBe(DARK["bg-inverse"]);
+    expect(colourOf(tile.findAll((node) => drawnAs(node, "Text"))[0]!)).toBe(DARK["text-inverse"]);
+    await act(() => asking.chat.held.release());
   });
 });
