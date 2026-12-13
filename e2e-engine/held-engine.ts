@@ -10,7 +10,9 @@
 // `startCrashingEngine`: the desktop app's own runtime on an engine in a process of its own
 // (apps/desktop/src/engine/process.ts), with that process played in this one. The check can end the
 // engine's process unasked and keep its next starts failing, as an outage does. The timers that
-// would start it again by themselves never fire, so only a window's Retry brings it back.
+// would start it again by themselves never fire, so only a window's Retry brings it back. Each end
+// of the process the desktop's code handles is counted where that code says the engine is down
+// (the runtime's `detach`), with the wait it then sets for the next start.
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -274,8 +276,10 @@ export type CrashingEngine = {
   url: string;
   /** How many times the engine's process has been started. */
   starts(): number;
-  /** The waits of the timers set now and neither fired nor cancelled, in ms. */
-  timers(): number[];
+  /** How many ends of the engine's process the desktop's code has handled. */
+  exitsHandled(): number;
+  /** Each wait the desktop's code set for the next start, after the end it handled then. */
+  restartsSet(): { ms: number; afterExit: number }[];
   /** The engine's process ends unasked. */
   crash(): Promise<void>;
   /** While on, each start of the engine's process ends before the engine listens. */
@@ -310,14 +314,17 @@ export async function startCrashingEngine(): Promise<CrashingEngine> {
     },
   };
   const agents = new Map(AGENTS.map((kind) => [kind, adapter]));
-  // Timers kept and never fired: nothing comes back by itself.
-  const timers = new Set<{ ms: number }>();
+  let exitsHandled = 0;
+  /** Set where the desktop's code says the engine is down; its next timer is the next start's. */
+  let downNow = false;
+  const restartsSet: { ms: number; afterExit: number }[] = [];
+  // Timers never fired: nothing comes back by itself.
   const clock: EngineClock = {
     now: () => Date.now(),
     after(ms) {
-      const timer = { ms };
-      timers.add(timer);
-      return () => void timers.delete(timer);
+      if (downNow) restartsSet.push({ ms, afterExit: exitsHandled });
+      downNow = false;
+      return () => {};
     },
   };
   let starts = 0;
@@ -394,6 +401,13 @@ export async function startCrashingEngine(): Promise<CrashingEngine> {
   const stops: (() => Promise<unknown>)[] = [];
   try {
     const runtime = await desktop.started;
+    // Counted, and then done as it was: the desktop's code calls it as it handles an end.
+    const detach = runtime.detach;
+    runtime.detach = () => {
+      exitsHandled += 1;
+      downNow = true;
+      detach();
+    };
     // The desktop app's runtime, shown in a browser as the web host shows one.
     const url = await webHost(
       { ...runtime, info: { ...runtime.info, kind: "web", deviceName: "Clawtrate Web" } },
@@ -402,7 +416,8 @@ export async function startCrashingEngine(): Promise<CrashingEngine> {
     return {
       url,
       starts: () => starts,
-      timers: () => [...timers].map((timer) => timer.ms),
+      exitsHandled: () => exitsHandled,
+      restartsSet: () => restartsSet.map((each) => ({ ...each })),
       async crash() {
         const now = running!;
         await now.engine?.close();

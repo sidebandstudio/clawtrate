@@ -9,6 +9,7 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 import { STEER_ME, STEERED } from "../apps/desktop/src/engine/scripted-agents.ts";
 import { CODER_LINK } from "./gaps-engine.ts";
 import { startCrashingEngine, startHeldEngine, STREAMED, type HeldEngine } from "./held-engine.ts";
+import { RETRY_FIRST_MS } from "../packages/engine-client/src/index.ts";
 import { seedBot, seedCommand, seedTask } from "./seed.ts";
 import { openMain as viewMain, openViewer, type Viewer } from "./viewer.ts";
 
@@ -60,16 +61,24 @@ async function watching(botId: string): Promise<{ viewer: Viewer; key: string }>
 /** The task `key` as the owner's viewer folds it from the engine's record. */
 const folded = (viewer: Viewer, key: string) => viewer.state().transcripts[key];
 
-/** What a person's answer, decision or message would be sent as, from any screen. */
-const WRITES = new Set([
-  "resolveApproval",
-  "answerQuestion",
-  "dismissQuestion",
-  "sendMessage",
-  "retryMessage",
-  "stopRun",
-  "requestAccess",
+/** A bridge command as a screen sends it. */
+type Sent = { type: string; [field: string]: unknown };
+
+/**
+ * What a read-only page may send: reads, and opening and closing a conversation. Anything else it
+ * sends is not allowed. The read mark of opening a task (`markTask` with `opened`) is a screen's
+ * navigation, which the engine client sends on only for a connection that writes; a person's own
+ * mark has no `opened`.
+ */
+const READ_ONLY_COMMANDS = new Set([
+  "openSession",
+  "closeSession",
+  "readBotJob",
+  "readStepRaw",
+  "refreshAccounts",
 ]);
+const allowedRead = (command: Sent) =>
+  READ_ONLY_COMMANDS.has(command.type) || (command.type === "markTask" && command.opened === true);
 
 /**
  * A page of its own on the read-only host, which keeps every command it sends over the bridge;
@@ -77,21 +86,23 @@ const WRITES = new Set([
  */
 async function readerOn(browser: Browser, bot: string) {
   const reader = await (await browser.newContext()).newPage();
-  const sent: string[] = [];
+  const sent: Sent[] = [];
   await reader.routeWebSocket(/\/bridge/, (socket) => {
     const server = socket.connectToServer();
     socket.onMessage((message) => {
-      const parsed = JSON.parse(String(message)) as { type?: string; command?: { type?: string } };
-      if (parsed.type === "command") sent.push(String(parsed.command?.type));
+      const parsed = JSON.parse(String(message)) as { type?: string; command?: Sent };
+      if (parsed.type === "command" && parsed.command !== undefined) sent.push(parsed.command);
       server.send(message);
     });
     server.onMessage((message) => socket.send(message));
   });
   await openMain(reader, bot, own.readerUrl);
   // The page's commands pass through here: the conversation it opened is one of them.
-  await expect.poll(() => sent).toContain("openSession");
+  await expect.poll(() => sent.map((command) => command.type)).toContain("openSession");
   await showCommands(reader);
-  return { reader, writes: () => sent.filter((type) => WRITES.has(type)), sent };
+  /** Every command it sent that is not a read it may make: none, on a read-only device. */
+  const writes = () => sent.filter((command) => !allowedRead(command));
+  return { reader, writes };
 }
 
 /** The reader's connection, as its screens read it: read alone, and nothing to answer with. */
@@ -286,15 +297,23 @@ test.describe("on a read-only device", () => {
         }
         await expect(said(reader, "The coder has it.")).toHaveCount(1);
         await expect(step).toHaveCount(1);
-        await expect(step).not.toHaveAttribute("data-status", /^(running|failed|unknown)$/);
+        // Made: the call returned, as the engine recorded it.
+        await expect(step).toHaveAttribute("data-status", "made");
         await expect(reader.getByTestId("t3-card")).toHaveCount(0);
         await expect(reader.getByTestId("messaged-card")).toHaveCount(0);
         await step.locator(":scope > summary").click();
-        await expect(step).toContainText(CODER_LINK);
+        const readable = step.getByRole("tabpanel", { name: "Readable" });
+        await expect(readable).toBeVisible();
+        await expect(readable).toContainText(CODER_LINK);
         await step.getByRole("tab", { name: "Raw" }).click();
-        await expect(step).toContainText("coder: send_message");
-        await expect(step).toContainText(CODER_LINK);
+        // The Raw panel itself, shown, with the call and its result in it.
+        const raw = step.getByRole("tabpanel", { name: "Raw" });
+        await expect(raw).toBeVisible();
+        await expect(readable).toBeHidden();
+        await expect(raw).toContainText("coder: send_message");
+        await expect(raw).toContainText(CODER_LINK);
         await step.getByRole("tab", { name: "Readable" }).click();
+        await expect(raw).toBeHidden();
       }
       expect(writes()).toEqual([]);
     } finally {
@@ -337,14 +356,21 @@ test("F-387: during an outage a press of Retry now tries at once, the strip stil
     await expect(strip).toContainText("Reconnecting");
     const retry = strip.getByRole("button", { name: "Retry now" });
     await expect(retry).toBeVisible();
-    // The engine's own next start waits for a timer, which never fires here.
-    await expect.poll(() => engine.timers().length).toBeGreaterThan(0);
+    // The desktop's engine code saw the process end, and set its next start for after a wait,
+    // whose timer never fires here.
+    await expect.poll(() => engine.exitsHandled()).toBe(1);
+    expect(engine.restartsSet()).toEqual([{ ms: RETRY_FIRST_MS, afterExit: 1 }]);
     expect(engine.starts()).toBe(1);
 
-    // A press tries at once: a start, before any timer, which fails while the outage lasts.
+    // A press tries at once: a start, before that timer, which ends while the outage lasts.
     await retry.click();
     await expect.poll(() => engine.starts()).toBe(2);
-    await expect.poll(() => engine.timers().length).toBeGreaterThan(0);
+    // That end was seen by the desktop's engine code: it set the next start for a longer wait.
+    await expect.poll(() => engine.exitsHandled()).toBe(2);
+    expect(engine.restartsSet()).toEqual([
+      { ms: RETRY_FIRST_MS, afterExit: 1 },
+      { ms: RETRY_FIRST_MS * 2, afterExit: 2 },
+    ]);
     // Still failed, and said so: the strip stays, Retry now is still offered, and what was
     // read before stays on screen.
     await expect(strip).toContainText("Reconnecting");
@@ -354,16 +380,24 @@ test("F-387: during an outage a press of Retry now tries at once, the strip stil
 
     // The outage over, the next press brings the engine back and the connection with it.
     engine.outage(false);
+    await expect(strip).toContainText("Reconnecting");
     await retry.click();
     await expect.poll(() => engine.starts()).toBe(3);
     await expect(strip.filter({ hasText: /Reconnecting/ })).toHaveCount(0);
     await send(page, "Say hello again");
     await expect(said(page, HELLO)).toHaveCount(2);
-    // From the crash to the recovery the strip said Reconnecting, and never went away between.
+    expect(engine.exitsHandled()).toBe(2);
+    // From the crash to the recovery the strip said Reconnecting and never went away between;
+    // then it went, and it never came back.
     const seen = await strips();
-    const back = seen.findIndex((each, at) => at > 0 && !/Reconnecting/.test(each));
     expect(seen[0]).toBe("none");
+    const back = seen.findIndex((each, at) => at > 0 && !/Reconnecting/.test(each));
+    expect(back, seen.join(" → ")).toBeGreaterThan(1);
     expect(seen.slice(1, back).every((each) => /Reconnecting/.test(each))).toBe(true);
+    expect(
+      seen.slice(back).some((each) => /Reconnecting/.test(each)),
+      seen.join(" → "),
+    ).toBe(false);
   } finally {
     await engine.stop();
   }
@@ -433,6 +467,10 @@ test("F-106: under Steer, each quick message is sent once the composer takes it,
       transcript(page)
         .locator(".msg .bubble")
         .evaluateAll((nodes) => nodes.map((node) => node.textContent!.trim()));
+    // The record read once all three replies are in it, then held as it is.
+    await expect
+      .poll(() => quick.filter((text) => inRecord().includes(`${STEERED}${text}`)))
+      .toEqual(quick);
     const recorded = inRecord().filter((text) => text !== "");
     expect(recorded.filter((text) => quick.includes(text))).toEqual(quick);
     await expect.poll(shown).toEqual(recorded);
@@ -499,6 +537,7 @@ test("F-081 F-089 F-095 F-433: the busy line shows within a second of a send; wh
   await expect(said(page, whole)).toHaveCount(1);
   await expect(said(page, words)).toHaveCount(1);
   await expect(page.getByTestId("outgoing")).toHaveCount(0);
+  await expect(page.getByTestId("live-turn")).toHaveCount(0);
 
   const seen = await samples();
   // While it streamed, the reply waited behind the dots with the line beside it, no word shown.
