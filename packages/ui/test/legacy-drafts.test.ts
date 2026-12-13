@@ -163,6 +163,45 @@ describe("F-287: an older build's draft moved to its proven engine", () => {
     expect(shown(store, NEW)).toEqual({ words: null, linked: null });
   });
 
+  it("shows no copy when its record can't be kept, and moves no old draft on this device again", () => {
+    const store = storage(
+      { ...oldDraft(), "clawtrate.drafts-per-engine-since": "1000" },
+      { set: (key) => key.startsWith("clawtrate.draft-decided.") },
+    );
+    expect(adoptLegacyDraft(store, OLD, NEW)).toBe("kept");
+    // Nothing of it shown, the old draft as it was, and no kept view proves anything any more.
+    expect(shown(store, NEW)).toEqual({ words: null, linked: null });
+    expect(shown(store, OLD)).toEqual({
+      words: "Water the beds tonight",
+      linked: JSON.stringify(["t-compost"]),
+    });
+    const since = perEngineSince(store, 5_000);
+    expect(
+      provenLegacyScope({ engine: true, gatewayId: null, saved: kept }, TASK, since),
+    ).toBeNull();
+  });
+
+  it("brings no old draft back after a newer one is cleared, when its record couldn't be kept", () => {
+    const store = storage(
+      {
+        ...oldDraft(),
+        [WORDS(NEW)]: "Newer words",
+        "clawtrate.drafts-per-engine-since": "1000",
+      },
+      { set: (key) => key.startsWith("clawtrate.draft-decided.") },
+    );
+    expect(adoptLegacyDraft(store, OLD, NEW)).toBe("kept");
+    expect(shown(store, NEW)).toEqual({ words: "Newer words", linked: null });
+    // The person clears it; the app starts again: no kept view proves the old draft any more.
+    store.removeItem(WORDS(NEW));
+    const since = perEngineSince(store, 5_000);
+    expect(
+      provenLegacyScope({ engine: true, gatewayId: null, saved: kept }, TASK, since),
+    ).toBeNull();
+    expect(shown(store, NEW)).toEqual({ words: null, linked: null });
+    expect(shown(store, OLD).words).toBe("Water the beds tonight");
+  });
+
   it("leaves an unproven old draft untouched: nothing is read into the engine's draft", () => {
     const store = storage(oldDraft());
     const before = new Map(store.items);

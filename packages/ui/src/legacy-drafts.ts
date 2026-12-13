@@ -54,6 +54,34 @@ export function provenLegacyScope(
 }
 
 /**
+ * Records that the old draft `from` is decided, read back; false when that can't be kept. Then no
+ * old draft is ever moved again on this device (`closeAdoption`): a full store never brings one back.
+ */
+function decide(storage: DraftStorage, from: string, to: string): boolean {
+  try {
+    storage.setItem(`${DECIDED}${from}`, to);
+    if (storage.getItem(`${DECIDED}${from}`) === to) return true;
+  } catch {
+    // Falls through to closing adoption.
+  }
+  closeAdoption(storage);
+  return false;
+}
+
+/**
+ * Ends adoption on this device: the start of per-engine drafts is set to the earliest time, which no
+ * kept view is older than, so none proves an old draft again. A shorter value than the one it
+ * replaces, so a full store still takes it. The old entries stay as they are.
+ */
+function closeAdoption(storage: DraftStorage): void {
+  try {
+    storage.setItem(SINCE, "1");
+  } catch {
+    // Nothing more can be written: nothing more is moved either, as nothing is decided.
+  }
+}
+
+/**
  * Moves the old draft `from` (an address and task) to `to` (an engine and task), its words and
  * linked tasks together:
  * - decided before: nothing;
@@ -73,18 +101,14 @@ export function adoptLegacyDraft(
     const linked = storage.getItem(`${LINKED}${from}`);
     if (words === null && linked === null) return "none";
     if (storage.getItem(`${WORDS}${to}`) !== null || storage.getItem(`${LINKED}${to}`) !== null) {
-      storage.setItem(`${DECIDED}${from}`, to);
+      decide(storage, from, to);
       return "kept";
     }
     const parts = [
       [WORDS, words],
       [LINKED, linked],
     ].filter((part): part is [string, string] => part[1] !== null);
-    try {
-      for (const [family, value] of parts) storage.setItem(`${family}${to}`, value);
-      for (const [family, value] of parts)
-        if (storage.getItem(`${family}${to}`) !== value) throw new Error("not written");
-    } catch {
+    const takeBack = () => {
       for (const [family] of parts) {
         try {
           storage.removeItem(`${family}${to}`);
@@ -92,9 +116,21 @@ export function adoptLegacyDraft(
           // What can't be taken back is the engine's own draft now; the old one stays as it is.
         }
       }
+    };
+    try {
+      for (const [family, value] of parts) storage.setItem(`${family}${to}`, value);
+      for (const [family, value] of parts)
+        if (storage.getItem(`${family}${to}`) !== value) throw new Error("not written");
+    } catch {
+      takeBack();
       return "kept";
     }
-    storage.setItem(`${DECIDED}${from}`, to);
+    // Not shown unless it is decided for good: a copy without its record would come back after a
+    // clear.
+    if (!decide(storage, from, to)) {
+      takeBack();
+      return "kept";
+    }
     for (const [family] of parts) {
       try {
         storage.removeItem(`${family}${from}`);

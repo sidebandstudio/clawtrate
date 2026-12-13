@@ -8,30 +8,34 @@ import type { ConnectionState, Transcript } from "@clawtrate/core";
 import { transcriptInSync } from "./live-flags.ts";
 import { OTHER_WORDS } from "./OtherComputer.tsx";
 
-/** Errors after which the connection is not coming back as it was: they keep their own screens. */
-const NOT_COMING_BACK = new Set(["DEVICE_SESSION_ENDED", "PROTOCOL_MISMATCH"]);
+/**
+ * A task this window saw writable and in sync on the engine: by the engine's verified id, and the
+ * connection it was seen on (its `connectedAt`).
+ */
+export type Confirmed = { engineId: string; connectedAt: number | null };
 
 /**
- * The engine whose chat may keep its composer: the one this connection was last confirmed
- * writable on, by its verified id. Null on a gateway, on a connection that isn't writable, or
- * before the engine said who it is.
+ * The task's confirmation as of now: set while it is writable and in sync on the engine, kept as it
+ * was otherwise. Null on a gateway or before the engine said who it is.
  */
-export function writableOwner(
-  connection: Pick<ConnectionState, "engine" | "status" | "gatewayId">,
+export function confirmedNow(
+  connection: Pick<ConnectionState, "engine" | "status" | "gatewayId" | "connectedAt">,
   interactive: boolean,
-): string | null {
-  return connection.engine === true && connection.status === "connected" && interactive
-    ? connection.gatewayId
-    : null;
+  transcript: Pick<Transcript, "status" | "loadedAt" | "behind"> | undefined,
+): Confirmed | null {
+  if (connection.engine !== true || connection.status !== "connected" || !interactive) return null;
+  if (connection.gatewayId === null || !transcriptInSync(connection, transcript)) return null;
+  return { engineId: connection.gatewayId, connectedAt: connection.connectedAt };
 }
 
 /**
- * Why Send waits in a chat whose engine connection is coming back, or null when it doesn't:
- * - offline, on the same engine `owner` was last confirmed writable on, unless the connection was
- *   ended or its engine refused this app's version;
- * - back, while a hold is under way (`holding`), until this chat's catch-up on the new connection
- *   has come (`transcriptInSync`) and the connection is writable again.
- * Never on a gateway, a read-only host, a kept view's wait (`syncHold`), or another engine.
+ * Why Send waits in this task's chat while its engine connection comes back, or null when it doesn't:
+ * - offline, on the engine the task was confirmed on, while the connection is only away (no error,
+ *   no refusal: those keep their own screens);
+ * - back and writable, until this chat's catch-up on the new connection has come, when it was
+ *   confirmed on an earlier connection.
+ * Never on a gateway, a read-only host, a kept view's wait (`syncHold`), another engine, or a task
+ * not confirmed: a task first opened on this connection is as before.
  */
 export function reconnectHold(at: {
   connection: Pick<
@@ -40,17 +44,14 @@ export function reconnectHold(at: {
   >;
   readOnly: boolean;
   interactive: boolean;
-  owner: string | null;
-  holding: boolean;
+  confirmed: Confirmed | null | undefined;
   transcript: Pick<Transcript, "status" | "loadedAt" | "behind"> | undefined;
 }): string | null {
-  const { connection } = at;
+  const { connection, confirmed } = at;
   if (connection.engine !== true || connection.saved !== undefined || at.readOnly) return null;
-  if (at.owner === null || connection.gatewayId !== at.owner) return null;
-  if (connection.status !== "connected") {
-    const code = connection.error?.code;
-    return code !== undefined && NOT_COMING_BACK.has(code) ? null : OTHER_WORDS.holding;
-  }
-  if (!at.holding || !at.interactive) return null;
-  return transcriptInSync(connection, at.transcript) ? null : OTHER_WORDS.holding;
+  if (!confirmed || connection.gatewayId !== confirmed.engineId) return null;
+  if (connection.status !== "connected")
+    return connection.status === "error" || connection.error ? null : OTHER_WORDS.holding;
+  if (!at.interactive || transcriptInSync(connection, at.transcript)) return null;
+  return (confirmed.connectedAt ?? 0) < (connection.connectedAt ?? 0) ? OTHER_WORDS.holding : null;
 }

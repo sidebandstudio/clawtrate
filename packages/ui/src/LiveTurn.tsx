@@ -44,6 +44,7 @@ import { WithDrafts } from "./cards/DraftCard.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { SentFiles } from "./SentFiles.tsx";
 import { arrivesWhole, seenWriting } from "./whole-reply.ts";
+import { transcriptInSync } from "./live-flags.ts";
 
 /** Your message while the engine holds it, with what is known about its delivery. */
 export function OutgoingBubble({
@@ -431,8 +432,13 @@ export function RunEnding({
   const retry = again === null ? planned.retry : null;
   if (resentAway) return null;
   // Try again: the run's message sent again, as this card's button and the used-up card's send it.
+  // On the engine nothing is sent again while the connection is away or this chat hasn't caught up
+  // on it: a press then would be kept and go later, without a press.
+  const behind =
+    connection?.engine === true &&
+    (connection.status !== "connected" || !transcriptInSync(connection, transcript));
   const tryAgain = () => {
-    if (!resend) return;
+    if (!resend || behind) return;
     setRetryError(null);
     setRetrying(true);
     const again = notRun
@@ -802,6 +808,7 @@ export function RunEnding({
               disabled={
                 changingComputerUse ||
                 retrying ||
+                behind ||
                 (Boolean(notRun) && (connection?.status !== "connected" || !connection.gatewayId))
               }
               onClick={tryAgain}

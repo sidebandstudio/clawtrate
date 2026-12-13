@@ -1,10 +1,11 @@
 // When a chat on the engine keeps its composer while its connection comes back, and when Send
-// waits (#2569): only on the engine it was writable on, never on a read-only host, an ended
-// session, another engine, a kept view's own wait or a gateway, and back only once caught up.
+// waits (#2569): only for a task confirmed writable on that engine, never on a read-only host, an
+// ended or refused connection, another engine, a kept view's own wait or a gateway, and back only
+// once this chat's catch-up on the new connection has come.
 import { initialState, type ConnectionState, type Transcript } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { OTHER_WORDS } from "../src/OtherComputer.tsx";
-import { reconnectHold, writableOwner } from "../src/reconnect-hold.ts";
+import { confirmedNow, reconnectHold, type Confirmed } from "../src/reconnect-hold.ts";
 
 const ENGINE = "engine-1";
 
@@ -28,70 +29,96 @@ const ready = (change: Partial<Transcript> = {}) =>
     "status" | "loadedAt" | "behind"
   >;
 
+/** Confirmed on the connection before this one. */
+const before: Confirmed = { engineId: ENGINE, connectedAt: 100 };
+
 const hold = (change: Partial<Parameters<typeof reconnectHold>[0]> = {}) =>
   reconnectHold({
     connection: connection({ status: "reconnecting" }),
     readOnly: false,
     interactive: false,
-    owner: ENGINE,
-    holding: false,
+    confirmed: before,
     transcript: ready(),
     ...change,
   });
 
-describe("F-287: a writable engine chat while its connection comes back", () => {
-  it("is owned by the engine it was writable on, by its id", () => {
-    expect(writableOwner(connection(), true)).toBe(ENGINE);
-    expect(writableOwner(connection(), false)).toBeNull();
-    expect(writableOwner(connection({ status: "reconnecting" }), true)).toBeNull();
-    expect(writableOwner(connection({}, true), true)).toBeNull();
+describe("F-287: a task confirmed writable on the engine", () => {
+  it("is confirmed only while writable and in sync there, by the engine's id and its connection", () => {
+    expect(confirmedNow(connection(), true, ready())).toEqual({
+      engineId: ENGINE,
+      connectedAt: 200,
+    });
+    expect(confirmedNow(connection(), false, ready())).toBeNull();
+    expect(confirmedNow(connection(), true, ready({ behind: true }))).toBeNull();
+    expect(confirmedNow(connection({ status: "reconnecting" }), true, ready())).toBeNull();
+    expect(confirmedNow(connection({}, true), true, ready())).toBeNull();
   });
+});
 
-  it("holds Send while offline on that engine", () => {
+describe("F-287: Send while its engine connection comes back", () => {
+  it("waits while offline on the engine the task was confirmed on", () => {
     expect(hold()).toBe(OTHER_WORDS.holding);
     expect(hold({ connection: connection({ status: "connecting" }) })).toBe(OTHER_WORDS.holding);
   });
 
-  it("holds Send once back until this chat's catch-up has come, then lets it go", () => {
-    const back = connection({ status: "connected" });
-    const base = { connection: back, interactive: true, holding: true };
-    expect(hold({ ...base, transcript: ready({ behind: true }) })).toBe(OTHER_WORDS.holding);
-    expect(hold({ ...base, transcript: ready({ loadedAt: 100 }) })).toBe(OTHER_WORDS.holding);
-    expect(hold({ ...base, transcript: ready({ status: "loading" }) })).toBe(OTHER_WORDS.holding);
-    expect(hold({ ...base, transcript: ready() })).toBeNull();
+  it("waits once back until this chat's catch-up has come, then lets go", () => {
+    const back = { connection: connection(), interactive: true };
+    expect(hold({ ...back, transcript: ready({ behind: true }) })).toBe(OTHER_WORDS.holding);
+    expect(hold({ ...back, transcript: ready({ loadedAt: 150 }) })).toBe(OTHER_WORDS.holding);
+    expect(hold({ ...back, transcript: ready({ status: "loading" }) })).toBe(OTHER_WORDS.holding);
+    expect(hold({ ...back, transcript: ready() })).toBeNull();
   });
 
-  it("asks nothing of a chat that wasn't held: a first open is as before", () => {
+  it("keeps waiting for a task whose catch-up hasn't come, whatever other task was opened since", () => {
+    // Its confirmation is from before this connection: switching tasks doesn't change that.
+    const back = {
+      connection: connection(),
+      interactive: true,
+      transcript: ready({ behind: true }),
+    };
+    expect(hold({ ...back, confirmed: before })).toBe(OTHER_WORDS.holding);
+  });
+
+  it("asks nothing of a task first opened on this connection, nor of one never confirmed", () => {
     expect(
-      hold({ connection: connection(), interactive: true, transcript: ready({ behind: true }) }),
+      hold({
+        connection: connection(),
+        interactive: true,
+        confirmed: { engineId: ENGINE, connectedAt: 200 },
+        transcript: ready({ behind: true }),
+      }),
     ).toBeNull();
+    expect(hold({ confirmed: undefined })).toBeNull();
+    expect(hold({ confirmed: null })).toBeNull();
   });
 
   it("is never a way to write where the connection can't", () => {
-    expect(hold({ connection: connection(), interactive: false, holding: true })).toBeNull();
+    expect(
+      hold({ connection: connection(), interactive: false, transcript: ready({ behind: true }) }),
+    ).toBeNull();
   });
 
-  it("leaves a read-only host, an ended session and a refused version to their own screens", () => {
+  it("leaves a read-only host, an error and a refusal to their own screens", () => {
     expect(hold({ readOnly: true })).toBeNull();
-    for (const code of ["DEVICE_SESSION_ENDED", "PROTOCOL_MISMATCH"])
-      expect(
-        hold({
-          connection: connection({
-            status: "reconnecting",
-            error: { code, message: "", hint: null },
-          }),
-        }),
-      ).toBeNull();
+    for (const code of [
+      "DEVICE_SESSION_ENDED",
+      "PROTOCOL_MISMATCH",
+      "AUTH_TOKEN_MISMATCH",
+      "MALFORMED",
+    ]) {
+      const error = { code, message: "The engine refused this connection.", hint: null };
+      expect(hold({ connection: connection({ status: "reconnecting", error }) })).toBeNull();
+      expect(hold({ connection: connection({ status: "error", error }) })).toBeNull();
+    }
   });
 
-  it("never holds for another engine, an engine not yet named, a kept view or a gateway", () => {
+  it("never waits for another engine, an engine not yet named, a kept view or a gateway", () => {
     expect(
       hold({ connection: connection({ status: "reconnecting", gatewayId: "engine-2" }) }),
     ).toBeNull();
     expect(
       hold({ connection: connection({ status: "reconnecting", gatewayId: null }) }),
     ).toBeNull();
-    expect(hold({ owner: null })).toBeNull();
     expect(
       hold({
         connection: connection({

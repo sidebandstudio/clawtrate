@@ -11,7 +11,7 @@ import type {
   TranscriptItem,
 } from "@clawtrate/core";
 import { OTHER_WORDS, SavedWait, syncHold, WayInRow } from "./OtherComputer.tsx";
-import { reconnectHold, writableOwner } from "./reconnect-hold.ts";
+import { confirmedNow, reconnectHold, type Confirmed } from "./reconnect-hold.ts";
 import { adoptLegacyDraft, perEngineSince, provenLegacyScope } from "./legacy-drafts.ts";
 import {
   browserUse,
@@ -1563,26 +1563,43 @@ export function Conversation({
   // The bot's main conversation is the bot: its name alone. A task adds its title.
   // The view kept of the machine, shown while it answers: Send waits until this task's own read.
   const { saved } = connection;
-  // The engine this chat was last writable on, and whether a reconnect's hold is under way: the
-  // composer stays while the connection comes back, and Send waits (`reconnectHold`).
-  const [owner, setOwner] = useState<string | null>(null);
-  const [holding, setHolding] = useState(false);
-  const nowOwner = writableOwner(connection, interactive);
-  if (nowOwner !== null && nowOwner !== owner) setOwner(nowOwner);
+  // Each task this window saw writable and in sync on the engine, by the engine's id and the
+  // connection: such a chat keeps its composer while its connection comes back, and Send waits
+  // (`reconnectHold`). An engine that comes back read-only takes them all back.
+  const [confirmations, setConfirmations] = useState<ReadonlyMap<string, Confirmed>>(new Map());
+  const confirmation = task ? confirmedNow(connection, interactive, transcript) : null;
+  const confirmed = task ? confirmations.get(task.key) : undefined;
+  if (
+    task &&
+    confirmation !== null &&
+    (confirmed?.engineId !== confirmation.engineId ||
+      confirmed.connectedAt !== confirmation.connectedAt)
+  )
+    setConfirmations(new Map(confirmations).set(task.key, confirmation));
+  else if (
+    connection.engine === true &&
+    connection.status === "connected" &&
+    !interactive &&
+    confirmations.size > 0
+  )
+    setConfirmations(new Map());
   const reconnecting = task
     ? reconnectHold({
         connection,
         readOnly: info.readOnly === true,
         interactive,
-        owner: nowOwner ?? owner,
-        holding,
+        confirmed: confirmation ?? confirmed,
         transcript,
       })
     : null;
-  // Held while offline; the hold ends only once it lets Send go.
-  const nextHolding =
-    reconnecting === null ? false : connection.status !== "connected" ? true : holding;
-  if (nextHolding !== holding) setHolding(nextHolding);
+  // While an engine this window wrote to is away, a chat not confirmed on it shows no composer and
+  // no read-only words: its connection isn't read-only, it is coming back.
+  const awayFromOwn =
+    connection.engine === true &&
+    connection.status !== "connected" &&
+    connection.status !== "error" &&
+    !connection.error &&
+    [...confirmations.values()].some((each) => each.engineId === connection.gatewayId);
   const held = task ? (syncHold(connection, task.key, transcript) ?? reconnecting) : null;
   // Drafts belong to the engine by its verified id, never to its address alone: another engine at
   // the same address never sees them, and the same engine on another port still does.
@@ -2054,13 +2071,16 @@ export function Conversation({
               gatewayId={connection.gatewayId}
               taskKey={task.key}
               transcript={transcript}
-              // A held Send says why itself: the field isn't told it is offline.
-              connected={online || held !== null}
+              // Writable only when connected and not held: while Send waits, every write control is
+              // offline too, and the held Send says why itself (`holding`).
+              connected={online && held === null}
               limits={connection.sendLimits}
               notices={[
                 ...stopNotices.map((notice) => ({
                   ...notice,
                   retry: () => {
+                    // Nothing is written while the connection is away or this chat not caught up.
+                    if (!online || held !== null) return;
                     const run = transcript?.runs.find((each) =>
                       notice.id.startsWith(`${each.id}:`),
                     );
@@ -2092,9 +2112,13 @@ export function Conversation({
           )}
         </>
       )}
-      {task && !firstRun && bot && !interactive && !saved && reconnecting === null && (
-        <AccessBar bot={bot.name} connection={connection} info={info} />
-      )}
+      {task &&
+        !firstRun &&
+        bot &&
+        !interactive &&
+        !saved &&
+        reconnecting === null &&
+        !awayFromOwn && <AccessBar bot={bot.name} connection={connection} info={info} />}
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">
         {announcement}
       </p>

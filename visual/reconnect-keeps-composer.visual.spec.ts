@@ -7,7 +7,6 @@ import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
 
-const KEY = "agent:otto:disk-space";
 const HOLD = "You can send when this chat finishes syncing.";
 const DRAFT = "Can you check the disk again tonight";
 const READ_ONLY = /Read-only/;
@@ -26,13 +25,16 @@ const fixture = (page: Page, change: (state: ClawtrateState) => ClawtrateState) 
     change.toString(),
   );
 
-/** What was asked to go out: a message, a steer or queue, a new task. */
-const submissions = (page: Page) =>
+/** Every command the window has sent the host so far: what a press asked to go out, by type. */
+const commands = (page: Page) =>
   page.evaluate(() =>
-    (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent
-      .map((each) => each.type)
-      .filter((type) => /^(sendMessage|steerRun|queueMessage|createTask|newTask)/.test(type)),
+    (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.map(
+      (each) => each.type,
+    ),
   );
+
+/** What the window sent since `from` commands: while held, nothing at all. */
+const sentSince = async (page: Page, from: number) => (await commands(page)).slice(from);
 
 /** Otto's chat on this Mac's engine, writable, with the panel closed. */
 async function onEngine(page: Page, scene = "main") {
@@ -131,6 +133,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
   }) => {
     await onEngine(page);
     await field(page).fill(DRAFT);
+    const from = (await commands(page)).length;
     await drop(page);
     // Every way a message goes out, while offline.
     await field(page).press("Enter");
@@ -146,7 +149,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
       if (!(await menu.isVisible())) await send(page).click({ button: "right", force: true });
       await menu.getByRole("menuitem").nth(at).click();
     }
-    expect(await submissions(page)).toEqual([]);
+    expect(await sentSince(page, from)).toEqual([]);
     await expect(field(page)).toHaveValue(DRAFT);
     await expect(page.locator(".status-strip")).toContainText("Reconnecting");
     // Back, but this chat's catch-up hasn't come: still held, still nothing sent.
@@ -155,7 +158,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     await expect(send(page)).toBeDisabled();
     await expect(send(page)).toHaveAccessibleDescription(HOLD);
     await field(page).press("Enter");
-    expect(await submissions(page)).toEqual([]);
+    expect(await sentSince(page, from)).toEqual([]);
     // Caught up: Send as usual, the strip no longer catching up, and nothing sent by itself.
     await caughtUp(page);
     await expect(page.locator(".status-strip")).not.toContainText("catching up");
@@ -163,20 +166,99 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     await expect(send(page)).toBeEnabled();
     await expect(field(page)).not.toHaveAccessibleDescription(HOLD);
     await expect(field(page)).toHaveValue(DRAFT);
-    expect(await submissions(page)).toEqual([]);
+    expect(await sentSince(page, from)).toEqual([]);
     await send(page).click();
-    await expect.poll(() => submissions(page)).toEqual(["sendMessage"]);
+    await expect.poll(() => sentSince(page, from)).toEqual(["sendMessage"]);
     await expect(field(page)).toHaveValue("");
   });
 
   test("F-287: a running turn's steer and queue wait too", async ({ page }) => {
     await onEngine(page, "run-working");
     await field(page).fill("Also look at the logs");
+    const from = (await commands(page)).length;
     await drop(page);
     await field(page).press("Enter");
     await field(page).press("Alt+Enter");
-    expect(await submissions(page)).toEqual([]);
+    expect(await sentSince(page, from)).toEqual([]);
     await expect(field(page)).toHaveValue("Also look at the logs");
+  });
+
+  /** Presses `press` in `scene` while held, and says what the window sent meanwhile. */
+  async function heldPress(page: Page, scene: string, press: () => Promise<void>) {
+    await onEngine(page, scene);
+    const from = (await commands(page)).length;
+    await drop(page);
+    await expect(page.locator(".status-strip")).toContainText("Reconnecting");
+    await press();
+    // The engine comes back: what was pressed while it was away doesn't go by itself.
+    await welcomeBack(page);
+    return sentSince(page, from);
+  }
+
+  const row = (page: Page) => page.getByTestId("shelf-row");
+
+  test("F-287: a queued message's Send now, Edit and Cancel write nothing while held", async ({
+    page,
+  }) => {
+    const sent = await heldPress(page, "run-queued", async () => {
+      for (const name of ["Send now", "Edit", "Cancel"]) {
+        const button = row(page).getByRole("button", { name });
+        if ((await button.count()) === 0) continue;
+        await expect(button).toHaveAttribute("aria-disabled", "true");
+        await button.click({ force: true });
+      }
+    });
+    expect(sent).toEqual([]);
+  });
+
+  test("F-287: a not-sent message's Send writes nothing while held", async ({ page }) => {
+    const sent = await heldPress(page, "stopped-not-sent", async () => {
+      const button = row(page).getByRole("button", { name: "Send" });
+      await expect(button).toHaveAttribute("aria-disabled", "true");
+      await button.click({ force: true });
+    });
+    expect(sent).toEqual([]);
+  });
+
+  test("F-287: a refused start's Try again writes nothing while held", async ({ page }) => {
+    const sent = await heldPress(page, "queued-refused", async () => {
+      const button = row(page).getByRole("button", { name: "Try again" });
+      await expect(button).toHaveAttribute("aria-disabled", "true");
+      await button.click({ force: true });
+    });
+    expect(sent).toEqual([]);
+  });
+
+  test("F-287: a failed turn's Try again writes nothing while held", async ({ page }) => {
+    const sent = await heldPress(page, "run-failed", async () => {
+      const button = page.getByTestId("turn-error").getByRole("button", { name: "Try again" });
+      await expect(button).toBeDisabled();
+      await button.click({ force: true });
+    });
+    expect(sent).toEqual([]);
+  });
+
+  test("F-287: Stop by its button, ⌘. and Escape writes nothing while held", async ({ page }) => {
+    const sent = await heldPress(page, "run-working", async () => {
+      await expect(page.getByTestId("stop")).toHaveCount(0);
+      await field(page).focus();
+      await page.keyboard.press("ControlOrMeta+.");
+      await page.keyboard.press("Escape");
+    });
+    expect(sent).toEqual([]);
+  });
+
+  test("F-287: a task first opened while its engine is away shows no read-only words", async ({
+    page,
+  }) => {
+    await onEngine(page);
+    await drop(page);
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: /^Weekly backup check/ })
+      .click();
+    await expect(page.getByText(READ_ONLY)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Request access" })).toHaveCount(0);
   });
 
   test("F-287: a read-only host keeps its read-only bar, reconnecting or not", async ({ page }) => {
@@ -200,6 +282,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
   test("F-287: an ended session and another engine get no held composer", async ({ page }) => {
     await onEngine(page);
     await field(page).fill(DRAFT);
+    const from = (await commands(page)).length;
     await fixture(page, (state) => ({
       ...state,
       connection: {
@@ -214,7 +297,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
       },
     }));
     await expect(field(page)).toHaveCount(0);
-    expect(await submissions(page)).toEqual([]);
+    expect(await sentSince(page, from)).toEqual([]);
   });
 
   test("F-287: another engine at the same address never shows this engine's draft", async ({
@@ -253,7 +336,6 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
       }));
     }, first);
     await expect(field(page)).toHaveValue(DRAFT);
-    expect(KEY).toBe("agent:otto:disk-space");
   });
 
   test("F-287: on a gateway, a drop is as before", async ({ page }) => {

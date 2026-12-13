@@ -510,6 +510,7 @@ export function Composer({
   const view: ComposerView = composerFor(transcript, {
     bot: bot.name,
     connected,
+    holding: holding !== null,
     chosen: chosen && chosen.run === runId ? chosen.mode : null,
   });
 
@@ -1080,6 +1081,9 @@ export function Composer({
   // The person chose the skill, so it is attached without asking; its chip sends the command the
   // gateway's answer gives, and its line offers Undo.
   const attach = (row: MenuRow, { skillId, revision }: NonNullable<MenuRow["attach"]>) => {
+    // Nothing is written while the connection is away or this chat not caught up: a row from a
+    // menu read before that attaches nothing.
+    if (!connected) return;
     const choice = ++attachChoice.current;
     void bridge.invoke({ type: "attachLibrarySkill", key: taskKey, skillId, revision }).then(
       ({ command }) => {
@@ -1396,6 +1400,7 @@ export function Composer({
         asking={asking}
         act={act}
         engine={threadLinks?.engine === true}
+        offline={!connected}
         onTakenBack={(back) => {
           // Its passages come back as chips, ahead of any added since.
           const taken = recalled(back.text);
@@ -2008,11 +2013,17 @@ export function ShelfRow({
   onTakenBack,
   onNotice,
   engine = false,
+  offline = false,
 }: {
   message: OutgoingMessage;
   taskKey: string;
   stopping: boolean;
   asking: boolean;
+  /**
+   * Nothing written now: the connection is away or its chat not caught up. Send, Try again, Send
+   * now, Edit and Cancel do nothing and say so; nothing pressed is kept to go later.
+   */
+  offline?: boolean;
   /** On the engine a queued message offers Edit too. */
   engine?: boolean;
   /** Runs an action whose control then goes away, keeping focus somewhere useful. */
@@ -2022,8 +2033,13 @@ export function ShelfRow({
   onNotice: (notice: Omit<Notice, "id">) => void;
 }) {
   const bridge = useBridge();
-  const send = (type: "retryMessage" | "deleteMessage" | "cancelQueued" | "sendQueuedNow") =>
+  const writes = (type: string) => type !== "deleteMessage";
+  const send = (type: "retryMessage" | "deleteMessage" | "cancelQueued" | "sendQueuedNow") => {
+    if (offline && writes(type)) return;
     act(() => bridge.send({ type, key: taskKey, messageId: message.id }));
+  };
+  /** A write control while nothing is written: shown, not pressable. */
+  const writing = offline ? { "aria-disabled": true as const } : {};
   if (message.status === "not-sent") {
     return (
       <div
@@ -2043,6 +2059,7 @@ export function ShelfRow({
             type="button"
             className="button"
             data-size="sm"
+            {...writing}
             onClick={() => send("retryMessage")}
           >
             Send
@@ -2075,6 +2092,7 @@ export function ShelfRow({
           type="button"
           className="button"
           data-size="sm"
+          {...writing}
           onClick={() => send("retryMessage")}
         >
           Try again
@@ -2097,8 +2115,10 @@ export function ShelfRow({
       type="button"
       className="button"
       data-size="sm"
+      {...writing}
       onClick={() =>
         // The message comes back as one record: its words and its files.
+        !offline &&
         act(() =>
           bridge
             .invoke({ type: "takeBackMessage", key: taskKey, messageId: message.id })
@@ -2126,12 +2146,19 @@ export function ShelfRow({
           type="button"
           className="button"
           data-size="sm"
+          {...writing}
           onClick={() => send("sendQueuedNow")}
         >
           Send now
         </button>
       )}
-      <button type="button" className="button" data-size="sm" onClick={() => send("cancelQueued")}>
+      <button
+        type="button"
+        className="button"
+        data-size="sm"
+        {...writing}
+        onClick={() => send("cancelQueued")}
+      >
         Cancel
       </button>
     </div>

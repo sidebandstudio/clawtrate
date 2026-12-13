@@ -1195,7 +1195,15 @@ const LOCAL_WAY_ON = "Choose This computer to connect to it again, or use Advanc
 export const GATEWAY_SWITCH_WAITING =
   "Messages are still waiting on this gateway. Finish sending or remove them before switching.";
 
-export type ConnectOptions = { url: string; token?: string | null };
+export type ConnectOptions = {
+  url: string;
+  token?: string | null;
+  /**
+   * On the engine, the engine the address is expected to answer as, by its id: the same engine at
+   * a new address keeps what is held. Any other that answers is forgotten at its welcome, as ever.
+   */
+  engineId?: string;
+};
 
 /**
  * How to deliver a message while the task has an active run. Either way a

@@ -588,12 +588,15 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     async savedSettings(): Promise<ConnectionSettings | null> {
       return address === null ? null : { url: address, token: null };
     },
-    async connect({ url, token }: ConnectOptions) {
+    async connect({ url, token, engineId: expected }: ConnectOptions) {
       if (reconnect) close();
       else drop();
       if (token) credential = token;
       const target = store.get().connection.target + 1;
-      const fresh = url !== store.get().connection.gatewayUrl;
+      // A new address is another engine unless the host says it is the same one this client last
+      // let in (its port changed): then what is held stays, until a welcome says otherwise.
+      const same = expected !== undefined && expected === engineId;
+      const fresh = url !== store.get().connection.gatewayUrl && !same;
       if (fresh) {
         records.clear();
         // What waits for its answer keeps its row while it may still go to the same engine.
