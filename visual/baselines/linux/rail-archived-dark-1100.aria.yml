@@ -7,12 +7,8 @@
   - button "New"
   - list:
     - listitem:
-      - list "Pinned bots":
-        - listitem:
-          - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto
-        - listitem:
-          - button "Pip, a run failed, 4 tasks, unread, planning": Pip
-    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - button "Hide Otto's tasks"
       - list "Otto's tasks":
         - listitem:
           - button "Weekly backup check, pinned, unread": Weekly backup check
@@ -40,17 +36,13 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - paragraph: Home
-      - list "Home":
-        - listitem:
-          - button "Marlow, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
     - listitem:
-      - paragraph: Work
-      - list "Work":
-        - listitem:
-          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":

@@ -34,6 +34,7 @@ import {
 import { isDeviceName } from "@clawtrate/engine/wire";
 import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { windowSession } from "./engine-runtime.ts";
+import type { DevicesOn } from "./paired-devices.ts";
 import type { EngineHostRuntime } from "./runtime.ts";
 
 /** A code lasts five minutes from when its computer made it: one held longer has surely expired. */
@@ -157,6 +158,8 @@ export type OtherComputerRuntime = EngineHostRuntime & {
     state: ClawtrateState | null;
     here: string | null;
   } | null;
+  /** Paired devices: the client in use, and this app's device there while that is the kept one's. */
+  devicesOn(): DevicesOn | null;
 };
 
 export async function withOtherComputer(
@@ -452,6 +455,12 @@ export async function withOtherComputer(
         here: localClient.state.connection.gatewayId,
       };
     },
+    devicesOn: () =>
+      current() === localClient
+        ? { client: localClient, self: null }
+        : remoteFor === kept?.device.id
+          ? { client: current(), self: kept.device.id }
+          : null,
     async phoneCode() {
       if (!kept?.current || remote?.state.connection.status !== "connected")
         return { kind: "failed" };

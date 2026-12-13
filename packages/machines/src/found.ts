@@ -5,6 +5,7 @@ import {
   PEERS_LIMIT_BYTES,
   type FoundFrom,
   type FoundMachine,
+  type SettingsFile,
   type StopSignal,
   type Transport,
 } from "./transport.ts";
@@ -51,13 +52,11 @@ export async function foundMachines(
   options: { signal?: StopSignal; here?: string } = {},
 ): Promise<FoundMachine[]> {
   const call = callOptions(FOUND_TIMEOUT_MS, options.signal);
-  const [texts, peersText] = await Promise.all([
+  const [files, peersText] = await Promise.all([
     transport.settingsText(call),
     transport.peersText(call),
   ]);
-  const settings = texts
-    .map((file) => file.text)
-    .filter((text) => text.length <= SETTINGS_TEXT_LIMIT);
+  const settingsOf = settingsReader(files);
   const tailnet = peersText === null ? null : tailscalePeers(peersText);
   const peers = tailnet?.peers ?? [];
   const suffix = tailnet?.suffix ?? null;
@@ -75,11 +74,11 @@ export async function foundMachines(
   const groups = new Map<string, Group>();
   // Each settings name's group, by the name in lower case.
   const owner = new Map<string, Group>();
-  for (const name of settings.flatMap(settingsHosts)) {
+  for (const name of files.flatMap((file) => settingsHosts(file.text))) {
     const lower = name.toLowerCase();
     if (owner.has(lower)) continue;
     if (owner.size >= SETTINGS_NAMES_LIMIT) break;
-    const { target, user, port, proxied } = settingsOf(settings, name);
+    const { target, user, port, proxied } = settingsOf(name);
     if (user === "git" || CODE_HOSTS.has(bare(name)) || (target && CODE_HOSTS.has(target))) {
       continue;
     }
@@ -164,43 +163,64 @@ function onTailnet(target: string, suffix: string | null): string {
 }
 
 /**
- * What the settings say of `name`, as `ssh` reads them: the first `HostName`, `User` and `Port` of
- * any block whose `Host` patterns match it, `Host *` among them, the texts in the order given,
- * and whether it is reached through a `ProxyJump` or `ProxyCommand` (not `none`). The target is
- * the `HostName` (`%h` in it is the name), else the name, in lower case without a trailing dot;
- * null when the `HostName` holds another `%` token. The port is 22 when none is given. A `Match`
- * block's conditions can't be read without `ssh`: its lines are passed over.
+ * What the settings say of a name, as `ssh` reads them: the first `HostName`, `User` and `Port` of
+ * any block whose `Host` patterns match it, `Host *` among them, and whether it is reached through
+ * a `ProxyJump` or `ProxyCommand` (not `none`). The files with no `from` are read in the order
+ * given; each included file is read where its `Include` line sits, only when that line applies to
+ * the name, and starts out applying to it. The target is the `HostName` (`%h` in it is the name),
+ * else the name, in lower case without a trailing dot; null when the `HostName` holds another `%`
+ * token. The port is 22 when none is given. A `Match` block's conditions can't be read without
+ * `ssh`: its lines, an `Include` among them, are passed over.
  */
-function settingsOf(
-  texts: readonly string[],
-  name: string,
-): { target: string | null; user: string | null; port: string; proxied: boolean } {
-  let hostName: string | null = null;
-  let user: string | null = null;
-  let port: string | null = null;
-  let proxy: string | null = null;
-  for (const text of texts) {
-    let active = true; // the part before any Host line applies to every host
-    for (const raw of text.split("\n")) {
-      const line = splitLine(raw);
-      if (line === null) continue;
-      if (line.keyword === "host") active = hostLineMatches(words(line.value), name);
-      else if (line.keyword === "match") active = false;
-      else if (active && line.keyword === "hostname") hostName ??= words(line.value)[0] ?? null;
-      else if (active && line.keyword === "user") user ??= words(line.value)[0] ?? null;
-      else if (active && line.keyword === "port") port ??= words(line.value)[0] ?? null;
-      else if (active && (line.keyword === "proxyjump" || line.keyword === "proxycommand"))
-        proxy ??= words(line.value)[0] ?? null;
+function settingsReader(files: readonly SettingsFile[]) {
+  const tops: number[] = [];
+  // The files each `Include` line names, by `file:line`. Only an earlier file includes one, so a
+  // walk down them ends.
+  const included = new Map<string, number[]>();
+  for (const [index, { from }] of files.entries()) {
+    if (from === undefined) tops.push(index);
+    else if (from.file < index) {
+      const at = `${from.file}:${from.line}`;
+      included.set(at, [...(included.get(at) ?? []), index]);
     }
   }
-  const to = {
-    user,
-    port: port ?? SSH_PORT,
-    proxied: proxy !== null && proxy.toLowerCase() !== "none",
+  return (name: string) => {
+    // One object, not four `let`s: TypeScript doesn't see what the nested `read` assigns.
+    const first: Record<"hostName" | "user" | "port" | "proxy", string | null> = {
+      hostName: null,
+      user: null,
+      port: null,
+      proxy: null,
+    };
+    const read = (index: number) => {
+      const { text } = files[index]!;
+      if (text.length > SETTINGS_TEXT_LIMIT) return;
+      let active = true;
+      for (const [at, raw] of text.split("\n").entries()) {
+        const line = splitLine(raw);
+        if (line === null) continue;
+        if (line.keyword === "host") active = hostLineMatches(words(line.value), name);
+        else if (line.keyword === "match") active = false;
+        else if (!active) continue;
+        else if (line.keyword === "include") (included.get(`${index}:${at}`) ?? []).forEach(read);
+        else if (line.keyword === "hostname") first.hostName ??= words(line.value)[0] ?? null;
+        else if (line.keyword === "user") first.user ??= words(line.value)[0] ?? null;
+        else if (line.keyword === "port") first.port ??= words(line.value)[0] ?? null;
+        else if (line.keyword === "proxyjump" || line.keyword === "proxycommand")
+          first.proxy ??= words(line.value)[0] ?? null;
+      }
+    };
+    tops.forEach(read);
+    const { hostName, user, port, proxy } = first;
+    const to = {
+      user,
+      port: port ?? SSH_PORT,
+      proxied: proxy !== null && proxy.toLowerCase() !== "none",
+    };
+    if (hostName === null) return { target: bare(name), ...to };
+    const target = hostName.replaceAll("%h", name);
+    return { target: target.includes("%") ? null : bare(target), ...to };
   };
-  if (hostName === null) return { target: bare(name), ...to };
-  const target = hostName.replaceAll("%h", name);
-  return { target: target.includes("%") ? null : bare(target), ...to };
 }
 
 /** A value's words, one in double quotes read without them, up to a comment. */

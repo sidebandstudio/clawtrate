@@ -21,6 +21,11 @@
     - button "Copy code"
     - status
     - paragraph: Turning sharing off is done on studio itself.
+    - region "Paired devices":
+      - heading "Paired devices" [level=4]
+      - text: iPhone Connected
+      - button "Rename iPhone": Rename
+      - button "Remove iPhone": Remove
     - button "Details"
     - button "Remove studio from this Mac…"
   - status

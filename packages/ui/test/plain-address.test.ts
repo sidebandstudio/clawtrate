@@ -1,13 +1,10 @@
 // At a plain ws:// address to another computer, the amber warning is the transport risk alone.
 // A grey line says what a new pairing there asks for, and the rest sits behind its "i": what read
-// access means, and from a Tailscale address how to get full control. After connecting, the
-// read-only bar and Settings say what Clawtrate asked for, never why the gateway granted what it
-// did (#1880).
+// access means, and from a Tailscale address how to get full control (#1880).
 import {
   ClawtrateClient,
   initialState,
   type ClawtrateBridge,
-  type ConnectionState,
   type HostInfo,
 } from "@clawtrate/core";
 import { createElement } from "react";
@@ -21,11 +18,8 @@ import {
   tokenKey,
   until,
 } from "../../core/test/fake-gateway.ts";
-import { asksReadAtPlain } from "../src/access.ts";
-import { AccessBar } from "../src/AccessBar.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
-  ASKS_READ_LINE,
   ConnectForm,
   NEW_ASKS_READ_LINE,
   PLAIN_ASKS_WHY,
@@ -110,7 +104,6 @@ describe("F-002: the address form at a plain ws:// address", () => {
         const html = form(typed, { at, asked });
         expect(line(html), typed).toBe(NEW_ASKS_READ_LINE);
         expect(button(html), typed).toBe("Connect a gateway");
-        expect(html, typed).not.toContain(escaped(ASKS_READ_LINE));
         expect(html, typed).not.toContain("Connect read-only");
       }
     expect(NEW_ASKS_READ_LINE).toBe("A new pairing at this address asks for read access only.");
@@ -213,53 +206,5 @@ describe("F-002: the address form at a plain ws:// address", () => {
       "gateway.example",
     ])
       expect(tailscaleHost(host), host).toBe(false);
-  });
-});
-
-describe("F-002: a connection at a plain ws:// address says what Clawtrate asks for there", () => {
-  const connected = (
-    gatewayUrl: string,
-    requestedScopes: string[] = READ,
-    scopes: string[] = READ,
-  ): ConnectionState => ({
-    ...initialState.connection,
-    status: "connected",
-    gatewayUrl,
-    requestedScopes,
-    scopes,
-    canWrite: scopes.includes("operator.write"),
-  });
-  const bar = (connection: ConnectionState, info: HostInfo = full) =>
-    provide(info, createElement(AccessBar, { bot: "Otto", connection, info }));
-
-  it("gives the read-only bar one grey line, with the way to full control behind its i", () => {
-    expect(ASKS_READ_LINE).toBe("Clawtrate asks this gateway for read access only.");
-    const lan = bar(connected(LAN));
-    expect(line(lan)).toBe(escaped(ASKS_READ_LINE));
-    expect(card(lan)).toContain(escaped(PLAIN_ASKS_WHY));
-    expect(lan).not.toContain('data-testid="tailscale-way"');
-    const tailnet = bar(connected(`ws://${ip(100, 101, 102, 103)}:18789`));
-    expect(line(tailnet)).toBe(escaped(ASKS_READ_LINE));
-    expect(commandText(card(tailnet) ?? "")).toContain(escaped(TAILSCALE_COMMAND));
-    // Not drawn as a warning, and never a cause for the gateway's grant.
-    expect(lan).not.toContain("form-warning");
-    expect(lan).not.toContain("because its address");
-  });
-
-  it("says it only where the client asked for no write at a plain ws:// address", () => {
-    // A saved grant asking for more than read: not "read access only", whatever was granted.
-    expect(asksReadAtPlain(connected(LAN, ["operator.read", "operator.approvals"]), full)).toBe(
-      false,
-    );
-    // A saved grant asked for write, and the gateway granted read alone: the ask wasn't read.
-    expect(asksReadAtPlain(connected(LAN, WRITE, READ), full)).toBe(false);
-    expect(bar(connected(LAN, WRITE, READ))).not.toContain('data-testid="asks-read"');
-    for (const url of ["wss://gateway.example", "ws://127.0.0.1:18789"])
-      expect(bar(connected(url)), url).not.toContain('data-testid="asks-read"');
-    // Where a secure address would ask for read too, the line would add nothing.
-    expect(asksReadAtPlain(connected(LAN), { ...full, fullControl: false })).toBe(false);
-    expect(asksReadAtPlain(connected(LAN), { ...full, readOnly: true })).toBe(false);
-    expect(asksReadAtPlain(connected(LAN, []), full)).toBe(false);
-    expect(asksReadAtPlain(connected(LAN), full)).toBe(true);
   });
 });

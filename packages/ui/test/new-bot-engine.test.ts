@@ -204,13 +204,12 @@ afterEach(() => {
 
 describe("New bot on the engine", () => {
   it("shows an agent that couldn't be checked as such, not chosen, with Check again", () => {
-    const html = draw({ engine: true }, [{ ...CODEX, status: "unchecked" }]).replaceAll(
-      "&#x27;",
-      "'",
-    );
+    // Unchecked, the engine's line doesn't place Codex on this Mac.
+    const unchecked = { ...CODEX, status: "unchecked", detail: "Through Codex." };
+    const html = draw({ engine: true }, [unchecked]).replaceAll("&#x27;", "'");
     expect(radios(html)).toEqual([
       {
-        name: "Your ChatGPT plan, Through Codex on this Mac, Couldn't check Codex.",
+        name: "Your ChatGPT plan, Through Codex, Couldn't check Codex.",
         checked: false,
         disabled: true,
       },
@@ -221,9 +220,7 @@ describe("New bot on the engine", () => {
       expect(html).not.toContain(offer);
     expect(draw({ engine: true })).not.toContain("Check again");
     // Chosen before it couldn't be checked: the line under Create says why it's off.
-    const chosen = draw({ engine: true, chosen: "codex:codex" }, [
-      { ...CODEX, status: "unchecked" },
-    ]);
+    const chosen = draw({ engine: true, chosen: "codex:codex" }, [unchecked]);
     expect(createLine(chosen)).toBe("Couldn't check Codex.");
     expect(create(chosen)).toContain("disabled");
   });
@@ -313,14 +310,9 @@ describe("New bot on the engine", () => {
       { connection: { canAdmin: false } },
       { connection: { gatewayId: null } },
     ];
-    const said = (engine: boolean, more: (typeof cases)[number]) =>
-      draw({ engine }, undefined, more).replaceAll("&#x27;", "'");
-    const gateway = cases.map((more) => said(false, more));
-    expect(gateway[0]).toContain(lines[0]);
-    expect(gateway[1]).toContain(lines[1]);
-    expect(gateway[2]).toContain(lines[3]);
-    for (const more of cases)
-      for (const line of lines) expect(said(true, more)).not.toContain(line);
+    const said = (more: (typeof cases)[number]) =>
+      draw({ engine: true }, undefined, more).replaceAll("&#x27;", "'");
+    for (const more of cases) for (const line of lines) expect(said(more)).not.toContain(line);
   });
 
   it("says on the waiting line why a bot can't be made here: no manage, or reconnecting", () => {
@@ -335,10 +327,6 @@ describe("New bot on the engine", () => {
     expect(said({ connection: { status: "reconnecting", computer: "studio" } })).toBe(
       "Reconnecting to studio. This carries on by itself.",
     );
-    // On a gateway, none of the engine's lines.
-    expect(
-      wait(draw({ engine: false }, undefined, { connection: { canAdmin: false } })),
-    ).toBeNull();
   });
 
   it("offers the models an agent lists, with their efforts, as a gateway's are", () => {
@@ -364,18 +352,6 @@ describe("New bot on the engine", () => {
     expect(html).toContain('aria-label="Effort: High" data-testid="effort-select"');
     expect(html).not.toContain('data-testid="model-plain"');
     for (const line of GATEWAY_LINES) expect(html).not.toContain(line);
-  });
-
-  it("is unchanged on a gateway: the gateway's choice and lines stay", () => {
-    // Nothing chosen, so no model menu, which draws only in a window.
-    const html = draw({ engine: false });
-    expect(html).toContain("Let the gateway choose");
-    expect(html).toContain("The sign-in stays on your gateway.");
-    expect(html).toContain("Connect another account");
-    expect(html).toContain("Choose an account, or let the gateway choose.");
-    // An account that can't answer says nothing of the engine's, and is not held back.
-    expect(html).not.toContain("Not on this Mac");
-    expect(html).not.toContain('aria-disabled="true"');
   });
 });
 
@@ -435,9 +411,6 @@ describe("first-bot setup on the engine", () => {
       { accounts: { status: "error" as const } },
       { connection: { canAdmin: false } },
     ];
-    cases.forEach((more, at) =>
-      expect(draw({ engine: false, first: true }, undefined, more)).toContain(lines[at]),
-    );
     for (const more of cases) {
       const html = draw({ engine: true, first: true }, undefined, more);
       for (const line of lines) expect(html).not.toContain(line);
@@ -454,9 +427,6 @@ describe("first-bot setup on the engine", () => {
     expect(said({ connection: { status: "reconnecting" } })).toBe(
       "Reconnecting. This carries on by itself.",
     );
-    expect(
-      wait(draw({ engine: false, first: true }, undefined, { accounts: { status: "loading" } })),
-    ).toBeNull();
   });
 
   it("asks the person to choose among several that can answer", () => {

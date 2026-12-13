@@ -11,6 +11,7 @@
     "format": "prettier --write .",
     "typecheck": "pnpm -r --parallel typecheck && tsc -p tsconfig.json",
     "test": "vitest run",
+    "test:older-clients": "vitest run -c vitest.older-clients.config.ts",
     "ci:plan": "node .github/scripts/ci-plan.ts",
     "bounds": "vitest run apps/desktop/test/documented-bounds.test.ts",
     "e2e": "playwright test",

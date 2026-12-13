@@ -4,6 +4,7 @@
 // iPhone's search screen both read them from here.
 
 import type { Bot, ClawtrateState, MessageHit, MessageSearch, Transcript } from "@clawtrate/core";
+import { machineName } from "../format.ts";
 import { messageOf } from "../message-words.ts";
 import { plural, type IndexedLink } from "./match.ts";
 
@@ -36,6 +37,9 @@ export const SEARCH_WORDS = {
   nothing: (query: string) => `No results for “${query}”.`,
   notConnected: (sources: string, gateway: string) =>
     `${sources} weren't searched: ${gateway} isn't connected.`,
+  /** On the engine: a bot's files not searched, as the connection's folder read didn't finish. */
+  filesUnsent: (bot: string) =>
+    `${bot}'s files weren't searched. Clawtrate was waiting for another folder.`,
   /** On the engine, offline: the machine by its name, never its address. */
   notConnectedOn: (on: string) =>
     `Messages and files weren't searched. Clawtrate isn't connected to ${on}.`,
@@ -540,3 +544,14 @@ export function announcement(drawn: readonly GroupFacts[], status: readonly stri
     .filter(Boolean)
     .join(" ");
 }
+
+/**
+ * Where the palette searches, as its lines name it: on the engine, the machine by its name ("your
+ * machine" until it gives one), from the host's own mode before the engine's first welcome too;
+ * undefined for a gateway.
+ */
+export const searchPlace = (
+  connection: { engine?: true | undefined; computer?: string | undefined },
+  hostOnEngine: boolean,
+): string | undefined =>
+  connection.engine === true || hostOnEngine ? machineName(connection) : undefined;

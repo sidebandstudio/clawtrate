@@ -475,6 +475,26 @@ describe("bots on another computer", () => {
     expect(await other.devices()).toHaveLength(2);
   });
 
+  it("Paired devices: on the computer this app's own device there, and none on this Mac's own engine", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const { runtime } = await app(
+      local,
+      sealedComputerStore(join(tempDir("kept-"), "other"), null),
+    );
+    // This Mac's own engine lets the app in without a device.
+    expect(runtime.devicesOn()).toEqual({ client: local.client, self: null });
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    const on = runtime.devicesOn();
+    const [own] = await other.devices();
+    expect(on?.self).toBe(own!.id);
+    expect(on?.client).not.toBe(local.client);
+    expect(on?.client.state.connection.gatewayId).toBe(other.owner.state.connection.gatewayId);
+    await runtime.use("this");
+    expect(runtime.devicesOn()).toEqual({ client: local.client, self: null });
+  });
+
   it("answers only the app's own page, and only with values; this Mac is named by its own name", async () => {
     const local = await thisMac();
     const { runtime } = await app(
