@@ -474,7 +474,7 @@ test.describe("a message whose agent never ran", () => {
     }
   });
 
-  test("F-480 #988: the same failure twice: the card says so, and Try again sends the picture again", async ({
+  test("F-480: #988 the same failure twice: the card says so, and Try again sends the picture again", async ({
     page,
   }) => {
     await seedBot(own.url, "Smew");
@@ -503,7 +503,7 @@ test.describe("a message whose agent never ran", () => {
   });
 });
 
-test("F-282 #666 #743: the agent's copy of a message has the engine's note ahead of the words, from the main conversation, New task and Start as new task; the person sees what they typed; a command the agent offers goes as written with no note", async ({
+test("F-282: #666 #743 the agent's copy of a message has the engine's note ahead of the words, from the main conversation, New task and Start as new task; the person sees what they typed; a command the agent offers goes as written with no note", async ({
   page,
 }) => {
   await seedBot(own.url, "Twite");
@@ -555,7 +555,7 @@ test("F-282 #666 #743: the agent's copy of a message has the engine's note ahead
   expect(own.turns.at(-1)?.context).toContain(NOTE_OPEN);
 });
 
-test("F-107 #592: the host restarted under an open page: the page says the connection is lost, recovers by itself, then nothing says offline, and a message sends and is answered", async ({
+test("F-107: #592 the host restarted under an open page: the page says the connection is lost, recovers by itself, then nothing says offline, and a message sends and is answered", async ({
   page,
   context,
 }) => {
