@@ -95,6 +95,24 @@ const caughtUp = (page: Page) =>
 const field = (page: Page) => page.getByTestId("composer-input");
 const send = (page: Page) => page.getByTestId("send");
 
+/** Presses `press` in `scene` while held, and says what the window sent meanwhile. */
+async function heldPress(
+  page: Page,
+  scene: string,
+  press: () => Promise<void>,
+  before?: () => Promise<void>,
+) {
+  await onEngine(page, scene);
+  await before?.();
+  const from = (await commands(page)).length;
+  await drop(page);
+  await expect(page.locator(".status-strip")).toContainText("Reconnecting");
+  await press();
+  // The engine comes back: what was pressed while it was away doesn't go by itself.
+  await welcomeBack(page);
+  return sentSince(page, from);
+}
+
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`a chat on this Mac's engine reconnecting, at ${size.name}`, () => {
     test.use(contextFor(size));
@@ -128,6 +146,35 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.keyboard.type(", please");
       await expect(field(page)).toHaveValue(`${DRAFT}, please`);
       await picture(page, `reconnect-composer-dark-${size.name}.png`);
+    });
+
+    test("F-287: a stop notice's Try again is disabled while held, and writes nothing", async ({
+      page,
+    }) => {
+      // The engine's own words for a Stop it refused: it has no such turn.
+      const refused = (state: ClawtrateState) => {
+        const key = "agent:otto:disk-space";
+        const transcript = state.transcripts[key]!;
+        const runs = transcript.runs.map((run) => ({
+          ...run,
+          stopError: "That turn does not exist.",
+        }));
+        return { ...state, transcripts: { ...state.transcripts, [key]: { ...transcript, runs } } };
+      };
+      const sent = await heldPress(
+        page,
+        "stop-failed",
+        async () => {
+          const notice = page.getByRole("alert").filter({ hasText: "Couldn't stop Otto." });
+          await expect(notice).toContainText("That turn does not exist.");
+          const retry = notice.getByRole("button", { name: "Try again" });
+          await expect(retry).toHaveAttribute("aria-disabled", "true");
+          await picture(page, `reconnect-stop-notice-held-dark-${size.name}.png`);
+          await retry.click({ force: true });
+        },
+        () => fixture(page, refused),
+      );
+      expect(sent).toEqual([]);
     });
   });
 }
@@ -190,18 +237,6 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     await expect(field(page)).toHaveValue("Also look at the logs");
   });
 
-  /** Presses `press` in `scene` while held, and says what the window sent meanwhile. */
-  async function heldPress(page: Page, scene: string, press: () => Promise<void>) {
-    await onEngine(page, scene);
-    const from = (await commands(page)).length;
-    await drop(page);
-    await expect(page.locator(".status-strip")).toContainText("Reconnecting");
-    await press();
-    // The engine comes back: what was pressed while it was away doesn't go by itself.
-    await welcomeBack(page);
-    return sentSince(page, from);
-  }
-
   const row = (page: Page) => page.getByTestId("shelf-row");
 
   test("F-287: a queued message's Send now, Edit and Cancel write nothing while held", async ({
@@ -241,19 +276,6 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
       const button = page.getByTestId("turn-error").getByRole("button", { name: "Try again" });
       await expect(button).toBeDisabled();
       await button.click({ force: true });
-    });
-    expect(sent).toEqual([]);
-  });
-
-  test("F-287: a stop notice's Try again is disabled while held, and writes nothing", async ({
-    page,
-  }) => {
-    const sent = await heldPress(page, "stop-failed", async () => {
-      const notice = page.getByRole("alert").filter({ hasText: "Couldn't stop Otto." });
-      const retry = notice.getByRole("button", { name: "Try again" });
-      await expect(retry).toHaveAttribute("aria-disabled", "true");
-      await picture(page, "reconnect-stop-notice-held-dark-1440.png");
-      await retry.click({ force: true });
     });
     expect(sent).toEqual([]);
   });

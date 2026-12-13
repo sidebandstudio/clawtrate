@@ -107,7 +107,7 @@
     - status
   - group "Notifications":
     - alert:
-      - text: "Couldn't stop Otto. The gateway refused chat.abort: the run is owned by another session."
+      - text: Couldn't stop Otto. That turn does not exist.
       - button "Try again" [disabled]
       - button "Dismiss"
   - button "Attach files"

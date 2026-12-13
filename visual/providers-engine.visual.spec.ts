@@ -708,6 +708,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         }));
       });
       await expect(again).toBeDisabled();
+      await picture(page, `used-up-held-dark-${size.name}.png`);
       await keepCommands(page, true);
       await again.click({ force: true });
       expect(await commands(page)).toEqual([]);
