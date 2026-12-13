@@ -281,8 +281,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect
         .poll(async () => (await refreshes()).filter((each) => "named" in each))
         .toEqual([{ type: "refreshAccounts", named: true }]);
-      // Settings' own read as it opened asked for none.
-      expect((await refreshes()).filter((each) => !("named" in each)).length).toBeGreaterThan(0);
+      // Providers' own look is the one: Settings asks for no other as it opens on the engine.
+      expect((await refreshes()).filter((each) => !("named" in each))).toEqual([]);
       // Another section and back, where the sections sit side by side: once more.
       if (size.phone) return;
       await settings

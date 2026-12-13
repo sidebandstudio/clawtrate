@@ -882,6 +882,19 @@ export function Rail({
     },
     [menu],
   );
+  // The New menu closes when focus goes somewhere else without Tab or Escape (⌘I to the message
+  // field): focus stays where it went.
+  const plusTrigger = menu?.kind === "plus" ? menu.trigger : null;
+  useEffect(() => {
+    if (!plusTrigger) return;
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target as Element;
+      if (plusTrigger.contains(target) || target.closest?.(".plus-menu")) return;
+      setMenu((current) => (current?.kind === "plus" ? null : current));
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+    return () => document.removeEventListener("focusin", onFocusIn, true);
+  }, [plusTrigger]);
 
   const openTask = (botId: string, key: string) => {
     selection.selectTask(botId, key);

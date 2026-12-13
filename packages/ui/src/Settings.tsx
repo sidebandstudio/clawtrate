@@ -5,7 +5,15 @@
 // stays inside it, Escape closes it, and focus returns to where it was.
 
 import type { AccountsState, Bot, ConnectionState, HostInfo } from "@clawtrate/core";
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { filledUpdate, shownUpdateAction, Updates } from "./Updates.tsx";
@@ -25,6 +33,7 @@ import { Dialog } from "./bots/Dialog.tsx";
 import { recall, remember } from "./bots/memory.ts";
 import { QuietHoursRow } from "./bots/NotificationsRow.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
+import { useLastVerified, useMachineChange } from "./machine-change.ts";
 import "./bots/bots.css";
 import {
   OPENCLAW_UPDATES_HEADING,
@@ -402,7 +411,18 @@ export function Settings({
   const [pane, setPane] = useState<"nav" | "section">(initialSection ? "section" : "nav");
   const narrow = useNarrow();
   const sectionShown = pane === "section" || !narrow;
-  const [announcer, announce] = useAnnouncer();
+  const [announcer, announceHere] = useAnnouncer();
+  // The line belongs to the machine verified now (#2701): a confirmed switch empties it, saying
+  // nothing, and nothing asked for on a machine before (an answer late, or its frame) says, empties
+  // or replaces anything after, even back on the same machine.
+  const [switches, setSwitches] = useState(0);
+  const stillOn = useMachineChange(useLastVerified(connection), () => setSwitches((n) => n + 1));
+  useLayoutEffect(() => {
+    if (switches > 0) announceHere("");
+  }, [switches, announceHere]);
+  const announce = (text: string) => {
+    if (stillOn()) announceHere(text, stillOn);
+  };
   const setSection = (next: Section) => {
     remember(SHOWN_LAST, next);
     // Focus the mounted heading during navigation, before the next key can reach a control.
@@ -441,9 +461,40 @@ export function Settings({
     toOpenClaw();
   };
 
+  // The heading, when it was the last to take the keyboard in Settings. On the engine's Providers, an
+  // update that swaps a subscription's page and the list (the subscription removed, or read in late)
+  // takes that heading away and leaves the keyboard nowhere: it goes to the new heading, once.
+  const headingHeld = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    const took = (target: EventTarget | null) => {
+      headingHeld.current =
+        target instanceof HTMLElement && target.id === "b-section-title" ? target : null;
+    };
+    // Focus already taken inside it as it opened counts too.
+    if (dialog?.contains(document.activeElement)) took(document.activeElement);
+    const onFocus = (event: FocusEvent) => took(event.target);
+    dialog?.addEventListener("focusin", onFocus);
+    return () => dialog?.removeEventListener("focusin", onFocus);
+  }, []);
+  useEffect(() => {
+    const was = headingHeld.current;
+    if (!was || was.isConnected || !engine || section !== "accounts") return;
+    headingHeld.current = null;
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    dialogRef.current?.querySelector<HTMLElement>("#b-section-title")?.focus();
+  });
+
   useEffect(() => {
     const dialog = dialogRef.current;
     if (atOpenClaw && toOpenClaw()) return;
+    // Opened on a subscription's own page (View in Providers): on its heading, as Providers' own
+    // pages take it; the Providers heading when that page is gone.
+    const opened =
+      initialAccount !== null && section === "accounts"
+        ? dialog?.querySelector<HTMLElement>("#b-section-title")
+        : null;
+    if (opened) return void opened.focus();
     const close = [...(dialog?.querySelectorAll<HTMLElement>(".settings-close") ?? [])].find(
       (each) => each.getClientRects().length > 0,
     );
@@ -504,8 +555,10 @@ export function Settings({
   );
 
   const accountsSection = useAccountsSection({
-    refreshOnOpen: section !== "updates",
-    shown: section === "accounts",
+    // On the engine, Providers stands in this section's place and looks at the agents itself, once
+    // each time it is opened: this section's own look on opening and its finder ask nothing more.
+    refreshOnOpen: section !== "updates" && !(engine && section === "accounts"),
+    shown: section === "accounts" && !engine,
     accounts,
     bots,
     connection,
