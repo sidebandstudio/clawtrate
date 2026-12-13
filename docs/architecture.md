@@ -59,7 +59,7 @@ The desktop window gets the bridge over Electron's IPC, and a browser gets it ov
 
 Two tools let all of this be built and tested without anyone's real gateway or model account.
 
-The development gateway, `tools/dev-gateway`, starts a real OpenClaw gateway in a profile of its own, with a scripted model that plays scenarios on demand and four seeded sample bots. Its configuration has to match a closed contract, so it cannot reach a real provider. [The development gateway guide](development/dev-gateway.md) covers it.
+The development gateway, `tools/dev-gateway`, starts a real OpenClaw gateway in a profile of its own, with a scripted model that plays scenarios on demand and four seeded sample bots. Its configuration has to match a closed contract, so it cannot reach a real provider. The development gateway guide covers it.
 
 The fixture mode, `apps/desktop/src/fixture`, feeds the real interface fixed state through a fixture bridge. It needs no gateway at all, and the visual tests run against it. [Testing](development/testing.md) covers it.
 
