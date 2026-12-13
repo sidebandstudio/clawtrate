@@ -1,4 +1,4 @@
-// The accounts instance, for accounts.spec.ts, machines.spec.ts, check-ins.spec.ts,
+// The accounts instance, for machines.spec.ts, check-ins.spec.ts,
 // model-refresh.spec.ts, not-run.spec.ts, settings-models.spec.ts, settings-restart.spec.ts,
 // all-settings.spec.ts and task-model.spec.ts:
 // unseeded, with the scripted
