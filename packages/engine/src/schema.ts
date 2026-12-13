@@ -636,6 +636,45 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 34,
+    // A turn keeps the subscription it ran on, written when it begins; null for one from before
+    // and one that never began. A turn can fail because its subscription's folder moved or
+    // changed: the turns' table is made again with that kind allowed, as in 12.
+    sql: `
+      PRAGMA defer_foreign_keys = ON;
+      CREATE TABLE turns_old AS SELECT * FROM turns;
+      DROP TABLE turns;
+      CREATE TABLE turns (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('queued', 'running', 'finished', 'stopped', 'failed')),
+        can_steer INTEGER NOT NULL DEFAULT 0,
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        ended_at INTEGER,
+        failure_kind TEXT CHECK (failure_kind IN ('usage-limit', 'not-found', 'not-signed-in',
+          'process-ended', 'engine-restarted', 'model-refused', 'home-changed', 'other')),
+        failure_message TEXT,
+        resets_at INTEGER,
+        stop_reason TEXT CHECK (stop_reason IN ('limit')),
+        failure_detail TEXT,
+        subscription_id TEXT
+      );
+      INSERT INTO turns (id, task_id, message_id, status, can_steer, stop_requested, created_at,
+          started_at, ended_at, failure_kind, failure_message, resets_at, stop_reason,
+          failure_detail)
+        SELECT id, task_id, message_id, status, can_steer, stop_requested, created_at,
+          started_at, ended_at, failure_kind, failure_message, resets_at, stop_reason,
+          failure_detail
+        FROM turns_old;
+      DROP TABLE turns_old;
+      CREATE INDEX turns_by_task ON turns (task_id, status);
+    `,
+  },
+  {
+    version: 35,
     // The device's key for its notifications' briefs, given with its push address: its P-256
     // public key and auth secret, base64url, as JSON; null when it gave none.
     sql: `

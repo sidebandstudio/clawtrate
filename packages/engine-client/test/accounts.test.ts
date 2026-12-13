@@ -328,6 +328,7 @@ describe("accounts on the engine", () => {
     const run = await until(me.client, (state) =>
       state.transcripts[key]?.runs.find((each) => each.state === "failed"),
     );
-    expect(run.error).toEqual({ message: "No codex.", kind: "not-found" });
+    // On the agent's default, the one it was to run on.
+    expect(run.error).toEqual({ message: "No codex.", kind: "not-found", subscription: "codex" });
   });
 });

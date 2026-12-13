@@ -7,8 +7,14 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 /** Takes the push key's migration back out, for a test that stands in for a record from before it. */
 export const BEFORE_PUSH_KEY = "ALTER TABLE devices DROP COLUMN push_key_json;";
 
+/**
+ * Takes the turn's subscription's migration back out, for a test that stands in for a record from
+ * before it. The turns' table keeps the failure kind it allows: nothing before it wrote one.
+ */
+export const BEFORE_TURN_SUBSCRIPTION = `${BEFORE_PUSH_KEY} ALTER TABLE turns DROP COLUMN subscription_id;`;
+
 /** Takes the push choices' migration back out, for a test that stands in for a record from before it. */
-export const BEFORE_PUSH_CHOICES = `${BEFORE_PUSH_KEY} ALTER TABLE devices DROP COLUMN push_choices_json;`;
+export const BEFORE_PUSH_CHOICES = `${BEFORE_TURN_SUBSCRIPTION} ALTER TABLE devices DROP COLUMN push_choices_json;`;
 
 /** Takes the item input's migration back out, for a test that stands in for a record from before it. */
 export const BEFORE_ITEM_INPUT = `${BEFORE_PUSH_CHOICES} ALTER TABLE items DROP COLUMN input_json;`;

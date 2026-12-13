@@ -380,6 +380,10 @@ export interface FolderFilePiece {
 export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";
 /** `not-found`: the bot's agent program is not on the engine's computer. */
 /** `model-refused`: the agent's program would not run the turn's model, effort or speed. */
+/**
+ * `home-changed`: the folder of the subscription the turn was to run on has moved or changed since
+ * it was added, so the program was not started (`homeChangedLine`).
+ */
 export type FailureKind =
   | "usage-limit"
   | "not-found"
@@ -387,6 +391,7 @@ export type FailureKind =
   | "process-ended"
   | "engine-restarted"
   | "model-refused"
+  | "home-changed"
   | "other";
 
 /** Why the engine stopped a turn: `limit`, it ran for the engine's `turnLimitMinutes`. */
@@ -413,6 +418,12 @@ export interface Turn {
   failureDetail?: string;
   /** When a usage limit resets, in milliseconds since the epoch. */
   resetsAt: number | null;
+  /**
+   * The subscription it ran on, kept from when it began, whatever the bot runs on since; on
+   * `turn.began` and `turn.ended` too. Not there for a turn that never began, or one an engine
+   * from before kept: which one it ran on is not known.
+   */
+  subscriptionId?: string;
   /**
    * Set when the engine stopped it, not a person: kept from its stop being asked for, and on its
    * end when it ended stopped. Null for a person's stop and every other end.

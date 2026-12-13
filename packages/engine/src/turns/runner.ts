@@ -165,7 +165,11 @@ export interface TurnRunner {
   closeBot(botId: string): Promise<void>;
 }
 
-const FAILURE_KINDS: Record<TurnFailure["kind"], FailureKind> = {
+/** How a turn ended badly: as its agent's program said, or the engine's own reason. */
+type Failure = TurnFailure | { readonly kind: "home_changed"; readonly message?: string };
+
+const FAILURE_KINDS: Record<Failure["kind"], FailureKind> = {
+  home_changed: "home-changed",
   usage_limit: "usage-limit",
   not_found: "not-found",
   not_signed_in: "not-signed-in",
@@ -272,11 +276,19 @@ const reason = (error: unknown): string => (error instanceof Error ? error.messa
 /** A turn that could not start, in the engine's own line for the person, which is kept as it is. */
 class LineError extends Error {}
 
-/** A turn that could not run: its agent's program is not on this computer, or the error's words. */
-const failureOf = (error: unknown): TurnFailure =>
+/** A turn that did not start because its subscription's folder moved or changed. */
+class HomeChangedError extends LineError {}
+
+/**
+ * A turn that could not run: its agent's program is not on this computer, its subscription's folder
+ * changed, or the error's words.
+ */
+const failureOf = (error: unknown): Failure =>
   error instanceof ProgramNotFoundError
     ? { kind: "not_found", message: error.message }
-    : { kind: "other", message: reason(error) };
+    : error instanceof HomeChangedError
+      ? { kind: "home_changed" }
+      : { kind: "other", message: reason(error) };
 
 /** A task's open agent session, kept for its later turns. */
 interface Held {
@@ -492,7 +504,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const finish = (
     turn: Running,
     status: "finished" | "stopped" | "failed",
-    failure?: TurnFailure,
+    failure?: Failure,
     line?: string,
   ): void => {
     if (turn.ended) return;
@@ -567,7 +579,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const report = (payload: Payload) =>
       commitAs(turn.taskId, `${turn.id}:home`, "subscription.home", payload);
     if (subscription === undefined || !homeChecked(subscription, report)) {
-      throw new LineError(homeChangedLine(subscription?.name ?? bot.agent, true));
+      throw new HomeChangedError(homeChangedLine(subscription?.name ?? bot.agent, true));
     }
   };
 
@@ -895,10 +907,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return stored === null ? null : (JSON.parse(stored) as KeptModel[]);
     });
     const { choice, fastUnavailable } = choiceFor(task, bot, models);
+    // The subscription is kept on the turn as it begins: what it reports, and how it ends, are
+    // that subscription's, whatever the bot runs on later.
     const begun = mustCommit(turn.taskId, `${turn.id}:${++turn.count}`, "turn.begin", {
       turnId: turn.id,
       canSteer,
       fastUnavailable,
+      subscriptionId: subscription,
     });
     if (!begun?.events.length) return;
     active.set(turn.taskId, turn);
