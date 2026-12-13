@@ -7479,15 +7479,33 @@ describe("the iOS app", () => {
               expect((button!.y1 + button!.y2) / 2, id).toBeLessThan((title!.y1 + title!.y2) / 2);
             }
           }
+          // Forget asks first, naming this machine. At the largest size the explanation can run past
+          // the sheet's first view: it is scrolled to its last words, which must be reachable, and
+          // both choices must be there to press.
+          const forgetMessage = MACHINE_WORDS.forgetMessage(computer);
+          const lastWords = forgetMessage.split(" ").slice(-4).join(" ");
           await steps(`engine-machines-forget-${tag}`, [
             tap({ id: "forget-computer" }),
-            waitFor(lit(MACHINE_WORDS.forgetMessage(computer)), 20_000),
-            see(lit(MACHINE_WORDS.forgetTitle(computer))),
+            waitFor(lit(MACHINE_WORDS.forgetTitle(computer)), 20_000),
+            {
+              scrollUntilVisible: {
+                element: { text: `.*${lit(lastWords)}` },
+                direction: "DOWN",
+                timeout: 30_000,
+                visibilityPercentage: 100,
+              },
+            },
+            still,
+            see(lit(forgetMessage)),
+            see({ text: "Cancel", enabled: true }),
+            see({ text: "Forget", enabled: true }),
           ]);
           await shoot(`engine-machines-forget-${tag}`, "dark");
+          // Cancel keeps it: the sheet goes, and the page still names this machine.
           await steps(`engine-machines-kept-${tag}`, [
             tap("Cancel"),
-            see({ id: "forget-computer" }),
+            waitGone(lit(MACHINE_WORDS.forgetTitle(computer)), 10_000),
+            see({ id: "forget-computer", text: lit(MACHINE_WORDS.forget(computer)) }),
           ]);
         }
       } finally {
