@@ -105,3 +105,70 @@
   color: var(--text-muted);
   font-size: var(--text-sm);
 }
+
+/* The reader uses its own colours in either theme. Numbers aren't part of the
+   passage's text or a heading's words in the outline. */
+.docx mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--warn) 19%, transparent);
+  box-shadow: inset 0 -1px var(--warn-line);
+}
+
+.docx-comment-count {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.docx .docx-comment-ref {
+  position: relative;
+  display: inline-grid;
+  min-width: 24px;
+  min-height: 24px;
+  place-items: center;
+  margin: 0 3px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+  cursor: pointer;
+  vertical-align: baseline;
+}
+
+[data-input="touch"] .docx .docx-comment-ref {
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
+}
+
+.docx .docx-comment-ref::before {
+  content: attr(data-number);
+}
+
+.docx .docx-comment-ref[aria-expanded="true"] {
+  background: var(--accent);
+  color: var(--accent-on);
+}
+
+.docx .docx-comment {
+  grid-column: 2;
+  margin: 0 0 var(--space-3);
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-md);
+}
+
+.docx .docx-comment > strong {
+  font-size: var(--text-sm);
+  color: var(--accent);
+}
+
+.docx .docx-comment p {
+  margin: 4px 0 0;
+}

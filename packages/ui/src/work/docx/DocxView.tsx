@@ -4,9 +4,10 @@
 // own and every string is text; nothing from the file is markup, an attribute or an address,
 // except a link's address that `safeHref` let through, which opens as a Markdown link does.
 
-import { Fragment, useMemo, type ReactNode } from "react";
+import { Fragment, useId, useMemo, useState, type ReactNode } from "react";
 import { OpenablePicture } from "../../PictureViewer.tsx";
 import { bytesAddress } from "../artifact.ts";
+import type { Comment } from "./comments.ts";
 import type { Block, DocxDocument, Inline, ListBlock, Marks } from "./docx.ts";
 import { DOCX_WORDS } from "./words.ts";
 import "./docx.css";
@@ -19,16 +20,39 @@ function marked(text: string, marks: Marks): ReactNode {
   if (marks.underline) out = <u>{out}</u>;
   if (marks.italic) out = <em>{out}</em>;
   if (marks.bold) out = <strong>{out}</strong>;
+  if (marks.highlight) out = <mark>{out}</mark>;
   return out;
 }
 
-function Inlines({ content, pictures }: { content: Inline[]; pictures: Array<string | null> }) {
+type TextProps = { content: Inline[]; pictures: Array<string | null> };
+type Selection = { current: Comment | null; show: (comment: Comment | null) => void; id: string };
+
+function Inlines({ content, pictures, selection }: TextProps & { selection: Selection }) {
   return content.map((each, index) => {
     switch (each.kind) {
       case "text":
         return <Fragment key={index}>{marked(each.text, each.marks)}</Fragment>;
       case "break":
         return <br key={index} />;
+      case "comment": {
+        const comment = each.comment;
+        if (!comment) return null;
+        const selected = comment === selection.current;
+        const name = `Comment ${comment.number}` + (comment.author ? " by " + comment.author : "");
+        return (
+          <button
+            type="button"
+            className="docx-comment-ref"
+            key={index}
+            title={name}
+            aria-label={name}
+            aria-expanded={selected}
+            aria-controls={selected ? selection.id : undefined}
+            data-number={comment.number}
+            onClick={() => selection.show(selected ? null : comment)}
+          />
+        );
+      }
       case "note":
         return (
           <sup key={index} className="docx-note-ref">
@@ -38,10 +62,10 @@ function Inlines({ content, pictures }: { content: Inline[]; pictures: Array<str
       case "link":
         return each.href ? (
           <a key={index} href={each.href} target="_blank" rel="noreferrer noopener">
-            <Inlines content={each.content} pictures={pictures} />
+            <Inlines content={each.content} pictures={pictures} selection={selection} />
           </a>
         ) : (
-          <Inlines key={index} content={each.content} pictures={pictures} />
+          <Inlines key={index} content={each.content} pictures={pictures} selection={selection} />
         );
       case "picture": {
         const url = pictures[each.picture];
@@ -60,6 +84,48 @@ function Inlines({ content, pictures }: { content: Inline[]; pictures: Array<str
   });
 }
 
+/** The note follows the paragraph. It never becomes part of a heading or link. */
+function Passage({
+  tag: Tag,
+  className,
+  content,
+  pictures,
+}: TextProps & {
+  tag: "p" | "span" | (typeof HEADINGS)[number];
+  className?: string | undefined;
+}) {
+  const [opened, setOpened] = useState<{ content: Inline[]; comment: Comment } | null>(null);
+  const current = opened?.content === content ? opened.comment : null;
+  const show = (comment: Comment | null) => setOpened(comment ? { content, comment } : null);
+  const id = useId();
+  return (
+    <>
+      <Tag className={className}>
+        <Inlines content={content} pictures={pictures} selection={{ current, show, id }} />
+      </Tag>
+      {current && (
+        <aside
+          className="docx-comment"
+          role="note"
+          id={id}
+          aria-label={`Comment ${current.number}`}
+        >
+          <strong>
+            {`Comment ${current.number}`}
+            {current.author && (
+              <>
+                {" "}
+                · <bdi>{current.author}</bdi>
+              </>
+            )}
+          </strong>
+          <p>{current.text}</p>
+        </aside>
+      )}
+    </>
+  );
+}
+
 function List({ list, pictures }: { list: ListBlock; pictures: Array<string | null> }) {
   const Tag = list.ordered ? "ol" : "ul";
   return (
@@ -67,9 +133,7 @@ function List({ list, pictures }: { list: ListBlock; pictures: Array<string | nu
       {list.items.map((item, index) => (
         <li key={index}>
           {item.label && <span className="docx-label">{item.label}</span>}
-          <span className="docx-item">
-            <Inlines content={item.content} pictures={pictures} />
-          </span>
+          <Passage tag="span" className="docx-item" content={item.content} pictures={pictures} />
           {item.lists.map((sub, at) => (
             <List key={at} list={sub} pictures={pictures} />
           ))}
@@ -88,16 +152,24 @@ function Blocks({ blocks, pictures }: { blocks: Block[]; pictures: Array<string 
         // One of the six heading elements, by lookup: never a name built from the file.
         const Tag = HEADINGS[block.level - 1] ?? "h6";
         return (
-          <Tag key={index} className={block.title ? "docx-title" : undefined}>
-            <Inlines content={block.content} pictures={pictures} />
-          </Tag>
+          <Passage
+            tag={Tag}
+            key={index}
+            className={block.title ? "docx-title" : undefined}
+            content={block.content}
+            pictures={pictures}
+          />
         );
       }
       case "paragraph":
         return (
-          <p key={index} className="docx-p">
-            <Inlines content={block.content} pictures={pictures} />
-          </p>
+          <Passage
+            tag="p"
+            key={index}
+            className="docx-p"
+            content={block.content}
+            pictures={pictures}
+          />
         );
       case "list":
         return <List key={index} list={block} pictures={pictures} />;
