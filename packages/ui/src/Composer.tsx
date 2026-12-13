@@ -1067,8 +1067,19 @@ export function Composer({
     !queryTooLong &&
     (menuLoading || (menuRows !== null && menuRows.error !== null) || shownRows.length > 0);
   const watchCaret = (value: string, caret: number) => {
+    // An "@" query goes on past a space only while it continues the open "@" menu and the list may
+    // still hold a match: before it is read, while it may hold more than was read, or while a row
+    // read matches. Once read with nothing matching, or failed, the menu closes and the words stay.
+    const continues = (phrase: string, start: number) =>
+      picker?.trigger === "@" &&
+      picker.start === start &&
+      menuRows?.trigger === "@" &&
+      menuRows.error === null &&
+      (menuRows.rows === null ||
+        !menuRows.complete ||
+        menuRows.rows.some((row) => matches(row, phrase)));
     // "/" only at the start, and only while no skill or command is chosen (`menuAt`).
-    const at = menuAt(value.slice(0, caret), tokens.length > 0);
+    const at = menuAt(value.slice(0, caret), tokens.length > 0, continues);
     if (!at) {
       setPicker(null);
       return;

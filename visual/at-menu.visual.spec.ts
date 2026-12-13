@@ -1,8 +1,10 @@
 // The composer's "@" menu with a long list (F-070), dark at 1440 and at phone width: its tasks
 // asked in groups the bridge takes, so an exact title is found among more than 200; an exact task
 // ahead of 50 that only start with it, and a line to type more; a group that fails said as a
-// failure; and a reply from before another engine not shown. The host here refuses more than 200
-// keys in one `linkTasks`, as the bridge does. Every name is made up.
+// failure; and a reply from before another engine not shown. A title with a space is typed in
+// full, and the menu closes once nothing continues to match, the words kept and only a choice
+// linking a task. The host here refuses more than 200 keys in one `linkTasks`, as the bridge
+// does. Every name is made up.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
@@ -109,6 +111,21 @@ const menuReads = (page: Page) =>
 const groups = (page: Page) =>
   page.evaluate(() => (window as unknown as { atGroups: number[] }).atGroups);
 const menu = (page: Page) => page.getByTestId("composer-menu");
+const field = (page: Page) => page.getByTestId("composer-input");
+const chips = (page: Page) => page.getByTestId("thread-chip");
+const steps = (count: number) =>
+  Array.from({ length: count }, (_, n) => `Garden plan step ${n + 1}`);
+/** Each key the field let through to the window from now on, and whether the page took it. */
+const watchKeys = (page: Page) =>
+  page.evaluate(() => {
+    const win = window as unknown as { atKeys: [string, boolean][] };
+    win.atKeys = [];
+    window.addEventListener("keydown", (event) =>
+      win.atKeys.push([event.key, event.defaultPrevented]),
+    );
+  });
+const keys = (page: Page) =>
+  page.evaluate(() => (window as unknown as { atKeys: [string, boolean][] }).atKeys);
 const fillers = (count: number) => Array.from({ length: count }, (_, n) => `Filler ${n}`);
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
@@ -221,6 +238,126 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.keyboard.press("Backspace");
       await expect.poll(async () => (await menuReads(page)).at(-1)).toBe("x".repeat(256));
       await expect(page.getByText("Loading bots, routines and tasks…")).toHaveCount(0);
+    });
+
+    test("a title with a space, typed in full: offered first, ahead of 60 that start with it", async ({
+      page,
+    }) => {
+      await open(page, [...steps(60), "Garden plan"]);
+      await page.keyboard.type("@Garden plan");
+      await expect(menu(page).getByRole("option").first()).toHaveAttribute(
+        "data-name",
+        "Garden plan",
+      );
+      await expect(page.getByTestId("composer-menu-more")).toHaveText(
+        "Showing 50 matches. Type more to narrow the list.",
+      );
+      // One more word that only the steps go on with.
+      await page.keyboard.type(" step 6");
+      await expect(menu(page).getByRole("option").first()).toHaveAttribute(
+        "data-name",
+        "Garden plan step 6",
+      );
+    });
+
+    test("words that no title goes on with close the menu, keep the words, and Enter sends them", async ({
+      page,
+    }) => {
+      await open(page, ["Garden plan", ...steps(1)]);
+      await page.keyboard.type("@Garden plan");
+      await expect(menu(page).getByRole("option")).toHaveCount(2);
+      await page.keyboard.type(" is due");
+      await expect(menu(page)).toHaveCount(0);
+      await expect(field(page)).toHaveValue("@Garden plan is due");
+      // Closed, Enter is the field's own: it sends the words, with no task linked.
+      await page.keyboard.press("Enter");
+      const sent = page.getByTestId("outgoing").last();
+      await expect(sent).toContainText("@Garden plan is due");
+      await expect(sent.locator(".thread-link")).toHaveCount(0);
+      await expect(field(page)).toHaveValue("");
+      // And Tab is let through as well, once words that match nothing closed the menu.
+      await page.keyboard.type("@Bed and then some ordinary words");
+      await expect(menu(page)).toHaveCount(0);
+      await watchKeys(page);
+      await page.keyboard.press("Tab");
+      expect((await keys(page)).filter(([key]) => key === "Tab")).toEqual([["Tab", false]]);
+    });
+
+    test("a whole title typed links nothing until it is chosen; a later @ starts afresh", async ({
+      page,
+    }) => {
+      await open(page, ["Garden plan", "Bed"]);
+      await page.keyboard.type("@Garden plan");
+      await expect(menu(page).getByRole("option").first()).toHaveAttribute(
+        "data-name",
+        "Garden plan",
+      );
+      // Escape closes it: the words stay, nothing is linked, and more words don't open it again.
+      await page.keyboard.press("Escape");
+      await expect(menu(page)).toHaveCount(0);
+      await expect(field(page)).toHaveValue("@Garden plan");
+      await expect(chips(page)).toHaveCount(0);
+      await page.keyboard.type(" now");
+      await expect(menu(page)).toHaveCount(0);
+      await expect(chips(page)).toHaveCount(0);
+      // Chosen, it is linked and its words leave the field.
+      await field(page).fill("");
+      await page.keyboard.type("@Garden plan");
+      await expect(menu(page).getByRole("option").first()).toBeVisible();
+      await page.keyboard.press("Enter");
+      await expect(chips(page)).toHaveCount(1);
+      await expect(field(page)).toHaveValue("");
+      // An "@" later in the sentence is a query of its own.
+      await page.keyboard.type("see @Bed");
+      await expect(menu(page).getByRole("option").first()).toHaveAttribute("data-name", "Bed");
+    });
+
+    test("a bare @, an email address, a new line and an input method stay as they were", async ({
+      page,
+    }) => {
+      await open(page, ["Garden plan"]);
+      await page.keyboard.type("@");
+      await expect(menu(page).getByRole("option").first()).toBeVisible();
+      await field(page).fill("");
+      await page.keyboard.type("me@Garden plan");
+      await expect(menu(page)).toHaveCount(0);
+      await field(page).fill("");
+      await page.keyboard.type("@Garden");
+      await expect(menu(page).getByRole("option").first()).toBeVisible();
+      await page.keyboard.press("Shift+Enter");
+      await page.keyboard.type("plan");
+      await expect(menu(page)).toHaveCount(0);
+      await expect(field(page)).toHaveValue("@Garden\nplan");
+      // An Enter an input method takes chooses nothing.
+      await field(page).fill("");
+      await page.keyboard.type("@Garden pl");
+      await expect(menu(page).getByRole("option").first()).toBeVisible();
+      await field(page).dispatchEvent("keydown", {
+        key: "Enter",
+        isComposing: true,
+        bubbles: true,
+      });
+      await expect(menu(page).getByRole("option").first()).toBeVisible();
+      await expect(chips(page)).toHaveCount(0);
+      await expect(field(page)).toHaveValue("@Garden pl");
+    });
+
+    test("a title with a space over a change of engine: read again there, the first reply not shown", async ({
+      page,
+    }) => {
+      await open(page, [...fillers(10), "Garden plan"], { hold: true });
+      await page.keyboard.type("@Garden pl");
+      await anotherEngine(page);
+      await expect(menu(page).getByRole("option").first()).toHaveAttribute(
+        "data-name",
+        "Garden plan",
+      );
+      await page.evaluate(() => (window as unknown as { atRelease: () => void }).atRelease());
+      await expect(menu(page).getByRole("option").first()).toHaveAttribute(
+        "data-name",
+        "Garden plan",
+      );
+      expect((await groups(page)).length).toBe(2);
     });
   });
 }
