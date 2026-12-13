@@ -339,14 +339,19 @@ export type InstallAnswer =
     };
 
 export type SignInAnswer =
-  | { result: "started" | "already" }
+  | { result: "already" }
+  /**
+   * `id`: this sign-in's own mark, the one its end carries on the row (`lastSignInId`), so a page
+   * tells its own end from an earlier one's whatever order the two reach it in. Nothing else.
+   */
+  | { result: "started"; id: string }
   /**
    * An away sign-in under way, for the client that asked only: the page's address (and, the device
    * way, the short code to type there). `expiresAt` is when the engine's own limit ends it, in
    * milliseconds since the epoch.
    */
-  | { result: "started"; way: "paste"; url: string; expiresAt: number }
-  | { result: "started"; way: "device"; url: string; code: string; expiresAt: number }
+  | { result: "started"; id: string; way: "paste"; url: string; expiresAt: number }
+  | { result: "started"; id: string; way: "device"; url: string; code: string; expiresAt: number }
   | {
       result: "failed";
       /**
@@ -481,6 +486,8 @@ interface Away {
 }
 
 interface SignIn {
+  /** Its own mark, random, made as it is: given with its start and kept with its end. */
+  id: string;
   /** What it signs in. */
   target: Target;
   /**
@@ -705,7 +712,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const installersRunning = new Set<BotAgent>();
   const signIns = new Map<string, SignIn>();
   /** How each subscription's last sign-in ended, with the folder it was of (null for a default). */
-  const lastSignIns = new Map<string, { end: SignInEnd; identity: string | null }>();
+  const lastSignIns = new Map<string, { end: SignInEnd; identity: string | null; id: string }>();
   const listeners = new Set<() => void>();
   const closing = new AbortController();
   let closed = false;
@@ -766,6 +773,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         installUnfinished: seen?.installUnfinished ?? false,
         signingIn: signIns.get(agent)?.child !== undefined,
         lastSignIn: lastSignIns.get(agent)?.end ?? null,
+        lastSignInId: lastSignIns.get(agent)?.id ?? null,
         ...(looking || seen.checkFailed === undefined ? {} : { checkFailed: seen.checkFailed }),
       };
     });
@@ -1140,7 +1148,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (signIns.get(target.id) === signIn) signIns.delete(target.id);
     // How a sign-in of a folder since replaced ended is not said of the one now there.
     if (signIn.child !== undefined && !stale(target)) {
-      lastSignIns.set(target.id, { end, identity: target.identity ?? null });
+      lastSignIns.set(target.id, { end, identity: target.identity ?? null, id: signIn.id });
     }
     changed();
     void signIn.child?.end().then(() => {
@@ -1243,7 +1251,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (held !== undefined && stale(held.target)) dropStale(held.target, held);
     if (signIns.has(target.id)) return { result: "failed", reason: "signing-in" };
     // Held from now, before any wait: a second call finds it. It shows once its program starts.
-    const going: SignIn = { target, child: undefined, over: false, cancel: [], stop: () => {} };
+    const going: SignIn = {
+      id: randomUUID(),
+      target,
+      child: undefined,
+      over: false,
+      cancel: [],
+      stop: () => {},
+    };
     if (by !== undefined) {
       const way = agents.get(target.agent)?.deviceSignIn === undefined ? "paste" : "device";
       going.away = { way, by, codeSent: false };
@@ -1306,7 +1321,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     }
     changed();
     waitForSignIn(target, going, going.child);
-    return { result: "started" };
+    return { result: "started", id: going.id };
   };
 
   /**
@@ -1353,7 +1368,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       return { result: "failed", reason: "no-address" };
     }
     going.away!.write = (text) => child.write(text);
-    return { result: "started", way: "paste", url, expiresAt };
+    return { result: "started", id: going.id, way: "paste", url, expiresAt };
   };
 
   /** Codex's away sign-in, the device way: its page and short code go only in the answer. */
@@ -1390,7 +1405,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     changed();
     waitForSignIn(target, going, going.child);
     const { url, code } = device;
-    return { result: "started", way: "device", url, code, expiresAt };
+    return { result: "started", id: going.id, way: "device", url, code, expiresAt };
   };
 
   const subscriptionLook = (

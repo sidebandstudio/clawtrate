@@ -957,6 +957,11 @@ export interface ShellAgent {
   /** How the last sign-in the engine started for it ended; null before one has. */
   lastSignIn: SignInEnd | null;
   /**
+   * That sign-in's own mark, as its start gave it (`agent.sign-in`); null before one has ended.
+   * Absent from an engine from before it.
+   */
+  lastSignInId?: string | null;
+  /**
    * Why the last look did not finish, while it is the last one: cut by its deadline or the
    * engine's close (`timed-out`), it failed (`failed`), or the program was there but could not be
    * looked at (`could-not-look`). None of them says anything of the sign-in or the program; the
