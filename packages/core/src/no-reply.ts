@@ -159,7 +159,8 @@ function textHeld(text: string, items: readonly TranscriptItem[]): boolean {
  *   history can place it;
  * - it is a steer's own id, which the gateway took into another run;
  * - anything after that message gives back text, a picture or file, a question, a message, a
- *   started task or helper, or media (`handsBack`), or a card is still pending;
+ *   started task or helper, or media (`handsBack`), or a card is still pending, or the engine
+ *   recorded the run giving back a started task or a question after it (`gaveBack`);
  * - with no steer, the run holds text, or history holds a final reply of it; with steers, the run
  *   holds text no row of it holds;
  * - its rows end where a turn the gateway started itself begins.
@@ -173,7 +174,7 @@ export function unansweredMessage(
 ): string | null {
   if (run.state !== "completed" || !run.outcomeKnown || run.finishedBeforeStop) return null;
   if (!run.endReadWhole || run.endUnread || replyAwaited(run, transcript.items)) return null;
-  if (run.pendingCards.length > 0) return null;
+  if (run.pendingCards.length > 0 || run.gaveBack) return null;
   if (
     Object.hasOwn(transcript.steerAliases, run.id) ||
     transcript.runs.some((other) => other.steers?.includes(run.id) === true)

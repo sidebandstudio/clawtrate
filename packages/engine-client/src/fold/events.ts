@@ -122,8 +122,9 @@ function lineUndone(record: TaskRecord, match: (line: NonNullable<Message["line"
 }
 
 /**
- * A bot message begins now, after every item its turn holds (`TaskRecord.begun`), unless the
- * record already knows the message: then where it began is known already, or not at all.
+ * A bot message begins now, or a steer is sent into its turn now, after every item its turn holds
+ * (`TaskRecord.begun`), unless the record already knows the message: then where it began is known
+ * already, or not at all.
  */
 export function begin(record: TaskRecord, messageId: string, turnId: string): TaskRecord {
   if (
@@ -162,7 +163,11 @@ export const PROJECT: Record<string, Projector> = {
       createdAt: event.occurredAt,
       ordinal: Number(payload.ordinal),
     };
-    const next = { ...record, messages: [...record.messages, message].sort(byOrdinal) };
+    const at =
+      message.status === "steered" && message.turnId !== null
+        ? begin(record, message.id, message.turnId)
+        : record;
+    const next = { ...at, messages: [...at.messages, message].sort(byOrdinal) };
     const { startsTurn } = payload;
     return typeof startsTurn === "string" ? queue(next, event, startsTurn, message.id) : next;
   },
