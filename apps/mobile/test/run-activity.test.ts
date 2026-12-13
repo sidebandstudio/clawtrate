@@ -66,7 +66,8 @@ function project(t: Transcript, open = false) {
 
 /** A call `id` of `name` the run started at `at`, on a file named after it unless it is `exec`. */
 const call = (id: string, at: number, name = "read", fields: Partial<Step> = {}): Step => {
-  const args = name === "exec" ? { command: "pwd" } : name === "ask_user" ? { questions: [] } : null;
+  const args =
+    name === "exec" ? { command: "pwd" } : name === "ask_user" ? { questions: [] } : null;
   const path = `${id}.md`;
   return toolStep(id, name, {
     startedAt: at,
@@ -89,15 +90,13 @@ const callsRow = (at: number, ...ids: string[]) =>
   said(
     "assistant",
     "row-1:1",
-    ids.map(
-      (id): TranscriptBlock => ({
-        kind: "tool-call",
-        callId: id,
-        name: "read",
-        argumentsText: JSON.stringify({ path: `${id}.md` }, null, 2),
-        result: null,
-      }),
-    ),
+    ids.map((id): TranscriptBlock => ({
+      kind: "tool-call",
+      callId: id,
+      name: "read",
+      argumentsText: JSON.stringify({ path: `${id}.md` }, null, 2),
+      result: null,
+    })),
     { timestamp: at, runless: true },
   );
 

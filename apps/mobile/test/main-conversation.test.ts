@@ -110,7 +110,13 @@ describe("F-427: a bot's main conversation on iPhone", () => {
   it("opens an unlisted main conversation from a message result and guards against a replacement", () => {
     const hit = { botId: bot.id, key, sessionId: "before", wasListed: false };
     expect(placeLine(state(), () => bot.name, hit)).toBeNull();
-    const replaced = listedTask({ key, sessionId: "after", botId: bot.id, title: "Main", isMain: true });
+    const replaced = listedTask({
+      key,
+      sessionId: "after",
+      botId: bot.id,
+      title: "Main",
+      isMain: true,
+    });
     expect(placeLine(state([replaced]), () => bot.name, hit)).toContain("replaced");
     expect(placeLine(state(), () => bot.name, { ...hit, key: "agent:otto:missing" })).toContain(
       "isn't in this device's task list",

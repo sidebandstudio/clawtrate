@@ -1,9 +1,4 @@
-import {
-  AVATAR_MOTIONS,
-  type Bot,
-  type Task,
-  type TranscriptItem,
-} from "@clawtrate/core";
+import { AVATAR_MOTIONS, type Bot, type Task, type TranscriptItem } from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
