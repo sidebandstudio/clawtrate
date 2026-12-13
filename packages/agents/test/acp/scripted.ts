@@ -72,6 +72,8 @@ export class ScriptedAcp {
   readonly process: CodexProcess;
   /** How many times the adapter asked the program to stop. */
   stops = 0;
+  /** Whether a stop ends it at once; false leaves it running until the test calls `exit`. */
+  exitsOnStop = true;
   readonly #handlers = new Map<string, Handler>();
   readonly #unclaimed: Call[] = [];
   readonly #waiting: { method: string; resolve: (call: Call) => void }[] = [];
@@ -86,7 +88,7 @@ export class ScriptedAcp {
       call.answer({
         protocolVersion: 1,
         agentCapabilities: capabilities,
-        agentInfo: { name: "Scripted", version: "0" },
+        agentInfo: { name: "Scripted", version: "1.19.6" },
         authMethods: [],
       }),
     );
@@ -115,7 +117,7 @@ export class ScriptedAcp {
       },
       stop: () => {
         this.stops += 1;
-        this.exit({ status: "cancelled" });
+        if (this.exitsOnStop) this.exit({ status: "cancelled" });
       },
     };
   }
@@ -139,9 +141,14 @@ export class ScriptedAcp {
     return this.sent.filter((frame) => frame.method === method);
   }
 
-  /** Sends a frame as the agent. */
+  /** Sends a frame as the agent, while it runs. */
   send(frame: unknown): void {
     for (const listener of [...this.#frameListeners]) listener(frame);
+  }
+
+  /** Whether it has ended. */
+  get exited(): boolean {
+    return this.#exited;
   }
 
   update(update: Record<string, unknown>, sessionId = SESSION): void {
