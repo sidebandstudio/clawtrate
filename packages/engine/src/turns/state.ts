@@ -416,7 +416,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
           : JSON.stringify(event.payload.input),
       turnId,
       typeof event.payload.startedTaskId === "string" ? event.payload.startedTaskId : null,
-      event.occurredAt,
+      // An item first reported already done was never seen start: it has an end and no start.
+      event.payload.status === "running" ? event.occurredAt : null,
       event.payload.status === "running" ? null : event.occurredAt,
     );
     if (event.payload.status === "completed") {

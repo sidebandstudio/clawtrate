@@ -265,6 +265,24 @@ describe("turns", () => {
     ]);
   });
 
+  it("F-448: a work item first reported already done keeps its end and no start", async () => {
+    const agent = new ScriptedAgent({
+      turns: [
+        [
+          { type: "work", id: "w1", kind: "command", title: "ls", status: "completed" },
+          { type: "say", pieces: ["Done"] },
+        ],
+      ],
+    });
+    const { record, clock, worker } = engine(agent);
+    const taskId = taskIdOf(createTask(record));
+    send(record, taskId);
+    await worker.drain();
+    const [item] = record.snapshot(taskId).items;
+    expect(item).toMatchObject({ status: "completed", endedAt: clock.now() });
+    expect(item).not.toHaveProperty("startedAt");
+  });
+
   it("F-448: a work item its turn's stop interrupted ends when the turn ended", async () => {
     const agent = new ScriptedAgent({
       turns: [
@@ -585,7 +603,7 @@ describe("turns", () => {
   });
 });
 
-describe("migration 40", () => {
+describe("migration 38", () => {
   it("F-448: keeps every work item from before, with no times: none were kept", () => {
     const path = recordPath();
     const record = testRecord(path);
@@ -598,7 +616,7 @@ describe("migration 40", () => {
         VALUES ('u1', '${taskId}', 'm1', 'finished', 1);
       INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, ordinal)
         VALUES ('u1', 'w1', '${taskId}', 'command', 'completed', 'ls', 'null', 1);
-      UPDATE meta SET value = '39' WHERE key = 'schema_version';
+      UPDATE meta SET value = '37' WHERE key = 'schema_version';
     `);
     const before = db.prepare("SELECT * FROM items").all();
     db.close();

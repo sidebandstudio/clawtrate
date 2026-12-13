@@ -435,8 +435,10 @@ export const PROJECT: Record<string, Projector> = {
       detail: payload.detail ?? null,
       ...startedTask(payload.startedTaskId),
     };
-    // The times the engine's projector keeps: its first event's, and its first not running.
-    const ended = fields.status === "running" ? {} : { endedAt: event.occurredAt };
+    // The times the engine's projector keeps: a start only when first seen running, and the
+    // first time it was seen not running.
+    const running = fields.status === "running";
+    const ended = running ? {} : { endedAt: event.occurredAt };
     const known = record.items.find((item) => item.turnId === turnId && item.id === id);
     if (known !== undefined) {
       const items = change(
@@ -456,8 +458,7 @@ export const PROJECT: Record<string, Projector> = {
       taskId: event.taskId ?? "",
       ...fields,
       ordinal: last + 1,
-      startedAt: event.occurredAt,
-      ...ended,
+      ...(running ? { startedAt: event.occurredAt } : ended),
     };
     return { ...record, items: [...record.items, item] };
   },
