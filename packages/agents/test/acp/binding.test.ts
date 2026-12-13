@@ -2,6 +2,8 @@
 // only on that model, confirmed with nothing awaited before the prompt's write, and nothing is
 // sent with no model chosen. Scripted only: no program and no model runs here.
 
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { OpenSessionInput, ProgramLaunch, TurnEndedEvent } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
@@ -13,6 +15,7 @@ import {
   openCodeBinding,
   openCodeOverride,
 } from "../../src/acp/opencode.ts";
+import { tempDir } from "../../../../test/temp-dir.ts";
 import {
   CONFIG,
   Heard,
@@ -68,7 +71,13 @@ describe("the program", () => {
       small_model: "local/small",
       enabled_providers: ["local"],
       provider: { local: { whitelist: ["small"] } },
-      agent: Object.fromEntries(OPENCODE_AGENTS.map((name) => [name, { model: "local/small" }])),
+      // Every agent of OpenCode's own, named here and not taken from the list the binding uses.
+      agent: Object.fromEntries(
+        ["build", "plan", "general", "explore", "compaction", "title", "summary"].map((name) => [
+          name,
+          { model: "local/small" },
+        ]),
+      ),
       mode: Object.fromEntries(
         ["build", "plan", "compaction", "title", "summary"].map((name) => [
           name,
@@ -133,6 +142,23 @@ describe("the program", () => {
       "/etc/opencode/opencode.json",
       "/etc/opencode/opencode.jsonc",
     ]);
+  });
+
+  it("takes the test folder's variable by its exact name off Windows, and refuses a relative one", () => {
+    const seen: string[] = [];
+    const look = (platform: NodeJS.Platform, env: Record<string, string>) =>
+      openCodeOverride(env, { platform, exists: (path) => (seen.push(path), false) }, () => "pip");
+    // Another case is another variable on Linux, and the same one on Windows.
+    expect(look("linux", { opencode_test_managed_config_dir: "/managed" })).toBeUndefined();
+    expect(look("win32", { opencode_test_managed_config_dir: "C:\\managed" })).toBeUndefined();
+    expect(seen).toEqual([
+      "/etc/opencode/opencode.json",
+      "/etc/opencode/opencode.jsonc",
+      "C:\\managed\\opencode.json",
+      "C:\\managed\\opencode.jsonc",
+    ]);
+    // A folder named relative to wherever the program runs can't be checked: the program isn't started.
+    expect(look("linux", { OPENCODE_TEST_MANAGED_CONFIG_DIR: "managed" })).toBe("managed");
   });
 });
 
@@ -244,9 +270,14 @@ describe("settings written one after another with the prompt", () => {
     const { session, heard } = await open({ model: "local/large" }, acp);
     acp.on("session/prompt", (call) => call.answer({ stopReason: "end_turn" }));
     const starting = session.startTurn({ turnId: "t1", text: "hi", files: [] });
-    await (session as unknown as { setMode(value: string): Promise<void> }).setMode("plan");
+    let told = false;
+    const choosing = (session as unknown as { setMode(value: string): Promise<void> })
+      .setMode("plan")
+      .then(() => (told = true));
     await starting;
     await heard.ended("t1");
+    // Not told it took effect: nothing has confirmed it yet.
+    expect(told).toBe(false);
     // Nothing was written for the mode while the turn started, so its prompt ran as checked.
     expect(acp.sentOf("session/set_config_option")).toMatchObject([
       { params: { configId: "model", value: "local/large" } },
@@ -257,6 +288,9 @@ describe("settings written one after another with the prompt", () => {
       params: { configId: "mode", value: "plan" },
     });
     expect(acp.sentOf("session/prompt")).toHaveLength(2);
+    // Told once the next turn confirmed it.
+    await choosing;
+    expect(told).toBe(true);
   });
 });
 
@@ -303,54 +337,47 @@ describe("a process started with no model chosen", () => {
   });
 });
 
-describe("the model a process is held to", () => {
-  it("is the one it was started with, though the caller's object changes while it opens", async () => {
-    const acp = new ScriptedAcp();
-    acp.on("session/prompt", (call) => call.answer({ stopReason: "end_turn" }));
-    const given: OpenSessionInput = {
-      cwd: "/work",
-      instructions: "",
-      env: {},
-      model: "local/small",
-    };
-    const change = (model: string) => ((given as { model?: string }).model = model);
-    const launched: ProgramLaunch[] = [];
-    const answerInit = acp.process;
-    acp.on("initialize", (call) => {
-      // Changed while the session waits for the handshake.
-      change("local/large");
-      call.answer({
-        protocolVersion: 1,
-        agentCapabilities: OPENCODE_CAPABILITIES,
-        agentInfo: { name: "OpenCode", version: "1.19.6" },
-      });
-    });
+describe("the model and folder a process is started with", () => {
+  it("are the caller's as they were when it opened, though its object changes while the program is looked for", async () => {
+    // The real look for the program, and a real child: Node running the project's made-up agent,
+    // which says the folder it was started in and the model it was held to.
+    const fake = fileURLToPath(new URL("./fake-acp.mjs", import.meta.url));
+    const first = realpathSync(tempDir("acp-capture-"));
+    const second = realpathSync(tempDir("acp-capture-"));
     const adapter = new AcpAdapter({
-      agent: OPENCODE,
+      agent: { ...OPENCODE, args: [fake, "acp"] },
       version: "1",
-      clock: new ManualClock(),
+      programPath: process.execPath,
       host: NO_FILES,
-      start: (launch) => {
-        launched.push(launch);
-        // And changed again as the program starts.
-        change("other/model");
-        return answerInit;
-      },
     });
-    const session = await adapter.openSession(given);
-    const heard = new Heard(session);
-    expect(JSON.parse(launched[0]!.env.OPENCODE_CONFIG_CONTENT!).model).toBe("local/small");
-    await session.startTurn({ turnId: "t1", text: "hi", files: [] });
-    await heard.ended("t1");
-    await session.startTurn({
-      turnId: "t2",
-      text: "hi",
-      files: [],
-      choice: { model: "local/large", fast: false },
-    });
-    expect(await heard.ended("t2")).toMatchObject({ failure: { kind: "model_refused" } });
-    expect(acp.sentOf(SET_OPTION)).toEqual([]);
-    expect(acp.sentOf("session/prompt")).toHaveLength(1);
+    const given: OpenSessionInput = { cwd: first, env: {}, instructions: "", model: "fake/one" };
+    const opening = adapter.openSession(given);
+    // Changed before anything about the program is known.
+    const caller = given as { model?: string; cwd: string };
+    caller.model = "fake/two";
+    caller.cwd = second;
+    const session = await opening;
+    try {
+      const heard = new Heard(session);
+      expect(heard.events[0]).toMatchObject({ agentSessionId: `fake in ${first}` });
+      const ended = async (turnId: string, model?: string) => {
+        await session.startTurn({
+          turnId,
+          text: "hi",
+          files: [],
+          ...(model === undefined ? {} : { choice: { model, fast: false } }),
+        });
+        const end = (await heard.ended(turnId)) as TurnEndedEvent & {
+          failure?: { kind: string };
+        };
+        return end.outcome === "failed" ? end.failure?.kind : end.outcome;
+      };
+      expect(await ended("default")).toBe("finished");
+      expect(await ended("same", "fake/one")).toBe("finished");
+      expect(await ended("other", "fake/two")).toBe("model_refused");
+    } finally {
+      await session.close();
+    }
   });
 });
 
@@ -388,12 +415,41 @@ describe("the program's reported version", () => {
     expect(acp.stops).toBe(1);
   });
 
+  it("keeps a secret out of both the words and the version of a refused one", async () => {
+    const acp = reporting("2.0.0-sk-hidden");
+    const refused = (await open({ secrets: ["sk-hidden"] }, acp).catch(
+      (error: unknown) => error,
+    )) as UnsupportedVersionError;
+    expect(refused).toBeInstanceOf(UnsupportedVersionError);
+    expect(refused.message).not.toContain("sk-hidden");
+    expect(refused.version).not.toContain("sk-hidden");
+    expect(refused.message).toContain("only OpenCode 1.x is supported here");
+  });
+
   it("tells a check that could not be made from a refused version", async () => {
     const acp = new ScriptedAcp().on("initialize", (call) => call.fail(-32603, "crashed"));
     const failed = await open({}, acp).catch((error: unknown) => error);
     expect(failed).not.toBeInstanceOf(UnsupportedVersionError);
     expect((failed as Error).message).toContain("crashed");
     expect(acp.sent.map((frame) => frame.method)).toEqual(["initialize"]);
+  });
+});
+
+describe("an id in error text", () => {
+  it("is quoted with any line break or control character escaped", async () => {
+    const { session, heard } = await open({ model: "local/small" });
+    await session.startTurn({
+      turnId: "t1",
+      text: "hi",
+      files: [],
+      choice: { model: "local/x\nInjected: yes", fast: false },
+    });
+    const { message } = failureOf(await heard.ended("t1"));
+    expect(message).toContain('"local/x\\nInjected: yes"');
+    expect(message).not.toContain("\n");
+    await expect(open({ model: "no-slash\u0007" })).rejects.toThrow(
+      'OpenCode cannot be held to the model "no-slash\\u0007"',
+    );
   });
 });
 

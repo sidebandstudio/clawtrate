@@ -155,8 +155,11 @@ export function openCodeBinding(model: string): Record<string, string> | undefin
   return { [OPENCODE_BINDING_VARIABLE]: JSON.stringify(binding) };
 }
 
-const variable = (env: Readonly<Record<string, string>>, name: string) =>
-  Object.entries(env).find(([key]) => key.toUpperCase() === name.toUpperCase())?.[1];
+/** A variable by its name: exactly on POSIX, where names are case-sensitive; any case on Windows. */
+const variable = (env: Readonly<Record<string, string>>, name: string, windows: boolean) =>
+  Object.entries(env).find(([key]) =>
+    windows ? key.toUpperCase() === name.toUpperCase() : key === name,
+  )?.[1];
 
 /**
  * OpenCode reads an administrator's setup after the binding, which can change where a call goes:
@@ -170,10 +173,14 @@ export function openCodeOverride(
 ): string | undefined {
   const windows = host.platform === "win32";
   const join = windows ? win32.join : posix.join;
+  const test = variable(env, "OPENCODE_TEST_MANAGED_CONFIG_DIR", windows);
+  // A folder named relative to wherever the program runs can't be checked from here: refused.
+  if (test !== undefined && !(windows ? win32.isAbsolute(test) : posix.isAbsolute(test)))
+    return test;
   const folder =
-    variable(env, "OPENCODE_TEST_MANAGED_CONFIG_DIR") ??
+    test ??
     (windows
-      ? join(variable(env, "ProgramData") ?? "C:\\ProgramData", "opencode")
+      ? join(variable(env, "ProgramData", windows) ?? "C:\\ProgramData", "opencode")
       : host.platform === "darwin"
         ? "/Library/Application Support/opencode"
         : "/etc/opencode");

@@ -14,7 +14,7 @@ import { ProgramNotFoundError } from "../find.ts";
 import type { ProgramLaunch } from "../adapter.ts";
 import { THIS_HOST, type LaunchHost } from "../codex/launch.ts";
 import { acpLaunch, findAcpProgram, type AcpAgent } from "./launch.ts";
-import { AcpSession } from "./session.ts";
+import { AcpSession, shownId } from "./session.ts";
 
 export interface AcpAdapterOptions {
   readonly agent: AcpAgent;
@@ -61,7 +61,9 @@ export class AcpAdapter implements AgentAdapter {
     // Taken once, before anything is awaited: a change to the caller's object later changes nothing.
     const input: OpenSessionInput = { ...given, env: { ...given.env } };
     if (input.permissionMode !== undefined)
-      throw new Error(`${agent.name} does not offer the permission mode "${input.permissionMode}"`);
+      throw new Error(
+        `${agent.name} does not offer the permission mode ${shownId(input.permissionMode)}`,
+      );
     const host = this.#options.host ?? THIS_HOST;
     // The model the program is held to, for an agent that is held to one: null when none was
     // chosen, and the process only shows what can be chosen.
@@ -122,8 +124,13 @@ export class AcpAdapter implements AgentAdapter {
     this.#override(input, host);
     if (input.model === undefined) return {};
     const binding = agent.bind(input.model);
-    if (binding === undefined)
-      throw new Error(`${agent.name} cannot be held to the model "${input.model}"`);
+    if (binding === undefined) {
+      // The id as text shows it, and without a secret the caller gave.
+      const secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
+      throw new Error(
+        secrets.text(`${agent.name} cannot be held to the model ${shownId(input.model)}`),
+      );
+    }
     return binding;
   }
 }

@@ -360,8 +360,13 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
     const { session, heard } = await start();
     await session.startTurn({ turnId: "t1", text: words("Something to compact"), files: [] });
     await heard.ended("t1");
+    // Only what /compact asks for counts: the first turn's requests are left behind.
+    const before = routes().length;
     await session.startTurn({ turnId: "t2", text: "/compact", files: [], command: true });
-    await heard.ended("t2");
+    expect(await heard.ended("t2")).toMatchObject({ outcome: "finished" });
+    const compaction = routes().slice(before);
+    expect(compaction.length).toBeGreaterThan(0);
+    expect(compaction.filter((request) => request.route !== CHOSEN)).toEqual([]);
     expect(routes().filter((request) => request.route !== CHOSEN)).toEqual([]);
     await session.close();
   }, 60_000);

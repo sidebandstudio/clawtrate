@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentEvent, OpenSessionInput } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
 import { OPENCODE } from "../../src/acp/opencode.ts";
+import { RETIRED_EXIT_MS } from "../../src/acp/session.ts";
 import { CONFIG, flush, Heard, ManualClock, ScriptedAcp, SESSION } from "./scripted.ts";
 
 const NO_FILES = { platform: "darwin" as const, exists: () => false };
@@ -404,6 +405,251 @@ describe("an older agent's model list after a mode change", () => {
     expect(JSON.stringify(ended)).toContain("Keep the mode it opens in");
     // One restore, no loop.
     expect(agents).toHaveLength(2);
+    expect(agents.map(prompts)).toEqual([0, 0]);
+  });
+});
+
+describe("a retired program that has not ended yet", () => {
+  it("is waited for: its replacement starts only once it has ended, and nothing it says counts", async () => {
+    const { session, heard, agents, clock } = await restartable(
+      { model: "local/large" },
+      (agent, n) => {
+        if (n === 0) {
+          agent.on(SET, undefined);
+          agent.exitsOnStop = false;
+        }
+      },
+    );
+    const [old] = agents;
+    const first = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await old!.next(SET);
+    clock.pass(ANSWER_WAIT_MS);
+    await first;
+    // A turn started now waits for the replacement, which waits for the old program to end.
+    const second = session.startTurn({ turnId: "t2", text: "again", files: [] });
+    await flush();
+    expect(old!.stops).toBe(1);
+    expect(agents).toHaveLength(1);
+    // What it says while it lingers reaches no one.
+    old!.say("from the lingering program");
+    old!.update({ sessionUpdate: "config_option_update", configOptions: CONFIG });
+    old!.exit({ status: "cancelled" });
+    await second;
+    await heard.ended("t2");
+    expect(agents).toHaveLength(2);
+    expect(JSON.stringify(heard.events)).not.toContain("from the lingering program");
+    expect(agents[1]!.sentOf(SET)).toMatchObject([{ params: { value: "local/large" } }]);
+    expect(agents.map(prompts)).toEqual([0, 1]);
+  });
+
+  it("closes the session, starting no other, when it doesn't end in time", async () => {
+    const { session, heard, agents, clock } = await restartable(
+      { model: "local/large" },
+      (agent, n) => {
+        if (n === 0) {
+          agent.on(SET, undefined);
+          agent.exitsOnStop = false;
+        }
+      },
+    );
+    const [old] = agents;
+    const first = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await old!.next(SET);
+    clock.pass(ANSWER_WAIT_MS);
+    await first;
+    const second = session.startTurn({ turnId: "t2", text: "again", files: [] });
+    await flush();
+    clock.pass(RETIRED_EXIT_MS);
+    await second;
+    const ended = await heard.ended("t2");
+    expect(ended).toMatchObject({ outcome: "failed", failure: { kind: "process_ended" } });
+    expect(JSON.stringify(ended)).toContain("its earlier program did not end in time");
+    expect(sessionEvents(heard)).toEqual(["ready", "starting retired", "closed retired"]);
+    expect(agents).toHaveLength(1);
+    // Late words of the old program, and its end, change nothing.
+    old!.say("late");
+    old!.exit({ status: "cancelled" });
+    await flush();
+    expect(agents).toHaveLength(1);
+    expect(JSON.stringify(heard.events)).not.toContain("late");
+    expect(prompts(old)).toBe(0);
+  });
+
+  it("lets a turn started from the retired event wait for the replacement", async () => {
+    const { session, heard, agents, clock } = await restartable({}, (agent, n) => {
+      if (n === 0) agent.on(SET, undefined);
+    });
+    let started: Promise<void> | undefined;
+    session.subscribe((event: AgentEvent) => {
+      if (event.type === "session" && event.retired && event.status === "starting")
+        started = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    });
+    const setting = (session as unknown as { setMode(value: string): Promise<void> }).setMode(
+      "plan",
+    );
+    await agents[0]!.next(SET);
+    clock.pass(ANSWER_WAIT_MS);
+    await expect(setting).rejects.toThrow("did not answer");
+    await started;
+    expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
+    expect(agents.map(prompts)).toEqual([0, 1]);
+  });
+});
+
+describe("Stop while a mode write of its own is out", () => {
+  it("retires the process, and tells that mode's caller it isn't confirmed; the next process sets it", async () => {
+    const { session, heard, agents } = await restartable({}, (agent, n) => {
+      if (n === 0) agent.on(SET, undefined);
+    });
+    const setting = (session as unknown as { setMode(value: string): Promise<void> }).setMode(
+      "plan",
+    );
+    await agents[0]!.next(SET);
+    // A turn queued behind that write, stopped before its prompt.
+    const first = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await session.interruptTurn();
+    await first;
+    await expect(setting).rejects.toThrow(
+      'OpenCode was restarted before it confirmed the mode "plan"',
+    );
+    expect(heard.of("turn_ended")).toMatchObject([{ turnId: "t1", outcome: "stopped" }]);
+    // The new process gets the mode set and confirmed before its first prompt, and a Stop there
+    // with nothing out retires nothing.
+    await session.startTurn({ turnId: "t2", text: "again", files: [] });
+    expect(await heard.ended("t2")).toMatchObject({ outcome: "finished" });
+    expect(agents[1]!.sentOf(SET)).toMatchObject([{ params: { configId: "mode", value: "plan" } }]);
+    const third = session.startTurn({ turnId: "t3", text: "more", files: [] });
+    await session.interruptTurn();
+    await third;
+    expect(agents).toHaveLength(2);
+  });
+});
+
+describe("modes chosen one after another", () => {
+  it("keeps the later choice when an earlier write is answered after it", async () => {
+    const { session, heard, agents } = await restartable({}, (agent, n) => {
+      if (n === 0) agent.on(SET, undefined);
+    });
+    const [only] = agents;
+    const setMode = (value: string) =>
+      (session as unknown as { setMode(value: string): Promise<void> }).setMode(value);
+    const plan = setMode("plan");
+    const write = await only!.next(SET);
+    const first = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    // Chosen while that turn waits: kept for the next one.
+    const build = setMode("build");
+    write.answer({
+      configOptions: CONFIG.map((o) => (o.id === "mode" ? { ...o, currentValue: "plan" } : o)),
+    });
+    await plan;
+    await first;
+    await heard.ended("t1");
+    const second = session.startTurn({ turnId: "t2", text: "again", files: [] });
+    const next = await only!.next(SET);
+    expect(next.params).toMatchObject({ configId: "mode", value: "build" });
+    next.answer({
+      configOptions: CONFIG.map((o) => (o.id === "mode" ? { ...o, currentValue: "build" } : o)),
+    });
+    await second;
+    expect(await heard.ended("t2")).toMatchObject({ outcome: "finished" });
+    await build;
+  });
+
+  it("drops a mode chosen during a turn that the next turn's write is refused, and tells its caller", async () => {
+    const { session, heard, agents } = await restartable({}, (agent) => {
+      agent.on(SET, (call) => {
+        if (call.params.configId === "mode") return call.fail(-32602, "not now");
+        call.answer({ configOptions: CONFIG });
+      });
+    });
+    const first = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    const choosing = (session as unknown as { setMode(value: string): Promise<void> }).setMode(
+      "plan",
+    );
+    await first;
+    await heard.ended("t1");
+    await session.startTurn({ turnId: "t2", text: "again", files: [] });
+    expect(await heard.ended("t2")).toMatchObject({ failure: { kind: "model_refused" } });
+    await expect(choosing).rejects.toThrow();
+    // Later turns ask for the mode chosen before (none), and run.
+    await session.startTurn({ turnId: "t3", text: "more", files: [] });
+    expect(await heard.ended("t3")).toMatchObject({ outcome: "finished" });
+    expect(
+      agents[0]!.sentOf(SET).filter((f) => (f.params as { configId?: string }).configId === "mode"),
+    ).toHaveLength(1);
+  });
+});
+
+describe("a conversation opened again whose answer names no settings", () => {
+  it.each([
+    ["keeps those its updates said while it opened", true],
+    ["has none, and refuses a model it can't confirm, sending nothing", false],
+  ])("%s", async (_, updates) => {
+    const { session, heard, agents, clock } = await restartable(
+      { model: "local/large" },
+      (agent, n) => {
+        if (n === 0) agent.on(SET, undefined);
+        else
+          agent.on("session/load", (call) => {
+            if (updates)
+              agent.update({ sessionUpdate: "config_option_update", configOptions: CONFIG });
+            call.answer({});
+          });
+      },
+    );
+    const first = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await agents[0]!.next(SET);
+    clock.pass(ANSWER_WAIT_MS);
+    await first;
+    await session.startTurn({ turnId: "t2", text: "again", files: [] });
+    const ended = await heard.ended("t2");
+    if (updates) expect(ended).toMatchObject({ outcome: "finished" });
+    else {
+      expect(ended).toMatchObject({ failure: { kind: "model_refused" } });
+      expect(prompts(agents[1])).toBe(0);
+    }
+  });
+});
+
+describe("a restore that fails", () => {
+  it("names why on an older agent's model-list path", async () => {
+    const options = (mode: string) => [{ ...CONFIG[1]!, currentValue: mode }];
+    const models = { currentModelId: "p/a", availableModels: [{ modelId: "p/a" }] };
+    const { session, heard, agents } = await restartable(
+      { model: "p/a", mode: "plan" },
+      (agent, n) => {
+        agent
+          .on("session/new", (call) =>
+            call.answer({ sessionId: SESSION, models, configOptions: options("build") }),
+          )
+          .on(SET, (call) => call.answer({ configOptions: options(String(call.params.value)) }));
+        if (n === 1) agent.on("session/load", (call) => call.fail(-32603, "gone"));
+      },
+    );
+    await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    const ended = await heard.ended("t1");
+    expect(ended).toMatchObject({ outcome: "failed", failure: { kind: "process_ended" } });
+    expect(JSON.stringify(ended)).toContain("the conversation could not be opened again");
+    expect(agents.map(prompts)).toEqual([0, 0]);
+  });
+
+  it("ends the waiting turn once when the replacement exits while it opens", async () => {
+    const { session, heard, agents, clock } = await restartable(
+      { model: "local/large" },
+      (agent, n) => {
+        if (n === 0) agent.on(SET, undefined);
+        else agent.on("session/load", () => agent.exit({ status: "error", error: { code: 1 } }));
+      },
+    );
+    const first = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await agents[0]!.next(SET);
+    clock.pass(ANSWER_WAIT_MS);
+    await first;
+    const second = session.startTurn({ turnId: "t2", text: "again", files: [] });
+    await second;
+    await heard.next((event) => event.type === "session" && event.status === "closed");
+    await flush();
+    expect(heard.of("turn_ended").filter((e) => e.turnId === "t2")).toHaveLength(1);
     expect(agents.map(prompts)).toEqual([0, 0]);
   });
 });

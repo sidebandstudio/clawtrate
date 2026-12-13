@@ -52,6 +52,24 @@ import { TurnUpdates } from "./updates.ts";
 /** How long a stopped turn's agent has to answer its prompt before its program is ended. */
 export const CANCEL_WAIT_MS = 15_000;
 
+/**
+ * How long a retired program has to end before its replacement would start. One program on a
+ * conversation at a time: past this, none is started, and the session closes.
+ */
+export const RETIRED_EXIT_MS = 10_000;
+
+/**
+ * A setting written to a process that was retired before it answered: it may have taken effect
+ * there, and is set again and confirmed on the new process before the next prompt.
+ */
+export class AcpRestartedError extends Error {
+  override readonly name = "AcpRestartedError";
+}
+
+/** An id as error text shows it: quoted, any control character or line break escaped, kept short. */
+export const shownId = (id: string): string =>
+  JSON.stringify(id.length > 80 ? `${id.slice(0, 80)}…` : id);
+
 const INSTRUCTIONS = mark("bot-instructions");
 
 interface Turn {
@@ -119,8 +137,19 @@ export class AcpSession implements AgentSession {
   /** The settings being written, one after another: a later write waits for those before it. */
   #writing: Promise<unknown> = Promise.resolve();
   #inFlight = 0;
-  /** Settings written and not answered yet. */
+  /** Which process is current: a write belongs to the process it went to, and counts only there. */
+  #generation = 0;
+  /** Settings written to the current process and not answered yet. */
   #writes = 0;
+  /** How many modes were chosen: a write's outcome is the mode only if none was chosen since. */
+  #modeChoices = 0;
+  /** A mode chosen while a turn ran, told to its caller only once a later write confirms it. */
+  #modeWaiting: {
+    readonly value: string;
+    readonly before: string | undefined;
+    readonly resolve: () => void;
+    readonly reject: (error: Error) => void;
+  } | null = null;
   /** The session is closing, or a restore failed: no turn starts from here. */
   #notReady = false;
   /** How many `config_option_update`s arrived: an answer to a set they overtook is older. */
@@ -172,8 +201,9 @@ export class AcpSession implements AgentSession {
     this.#version = version;
     try {
       await this.#handshake();
+      const updatesBefore = this.#configUpdates;
       const { setup, gone } = await this.#startConversation();
-      this.#settings = readSettings(setup);
+      this.#settled(setup, updatesBefore);
       const model = this.#settings.model?.current;
       this.#emit({
         type: "session",
@@ -231,16 +261,20 @@ export class AcpSession implements AgentSession {
    */
   #retire() {
     if (this.#restoring || this.#state.status === "closed") return;
+    const old = this.#process;
+    // Heard from before it is asked to stop: an exit can come at once.
+    const ended = exitOf(old);
+    this.#generation += 1;
+    this.#writes = 0;
     this.#rpc.detach();
-    this.#process.stop();
+    old.stop();
     this.#forgetAll();
-    this.#emit(this.#retiredEvent("starting"));
-    // Closed by a listener of that event: nothing is started again. Otherwise the new process
-    // starts a moment later, so a close from what follows (a turn's end) still wins.
-    if (this.#isClosed()) return;
+    // In place before anything is heard, so a turn started from the event below waits for it. The
+    // new process starts a moment later, so a close from what follows (a turn's end) still wins.
     this.#restoring = Promise.resolve()
-      .then(() => this.#restore())
+      .then(() => this.#restore(ended))
       .finally(() => (this.#restoring = null));
+    this.#emit(this.#retiredEvent("starting"));
   }
 
   /**
@@ -248,10 +282,21 @@ export class AcpSession implements AgentSession {
    * settings read afresh from that answer. When it cannot be, the session closes: no new
    * conversation is started, and nothing is resent.
    */
-  async #restore(): Promise<void> {
+  async #restore(ended: Promise<true>): Promise<void> {
     const sessionId = this.#sessionId;
+    let why: "exit" | undefined;
     try {
       if (!this.#restart || !sessionId) throw new Error("nothing to open again");
+      if (this.#isClosed()) throw new Error("the session was closed");
+      // One program on the conversation at a time: the old one has ended, within its time.
+      const gone = await Promise.race([
+        ended,
+        this.#clock.sleep(RETIRED_EXIT_MS).then(() => false as const),
+      ]);
+      if (!gone) {
+        why = "exit";
+        throw new Error("the retired program did not end");
+      }
       if (this.#isClosed()) throw new Error("the session was closed");
       this.#process = this.#restart();
       this.#rpc = this.#connect(this.#process);
@@ -266,9 +311,12 @@ export class AcpSession implements AgentSession {
       if (method === undefined) throw new Error("it no longer offers to load or resume");
       const { cwd } = this.#input;
       const params = { cwd, mcpServers: this.#toolServers(), ...this.#systemPrompt(), sessionId };
+      const updatesBefore = this.#configUpdates;
       const setup = await this.#rpc.request<SessionSetup>(method, params);
       if (this.#isClosed()) throw new Error("the session was closed");
-      this.#settings = readSettings(setup);
+      // Only what the new process says counts: its answer, else its updates while it opened,
+      // else nothing; never what the old one reported.
+      this.#settled(setup, updatesBefore);
       const model = this.#settings.model?.current;
       this.#emit({
         type: "session",
@@ -282,7 +330,8 @@ export class AcpSession implements AgentSession {
       this.#process.stop();
       // No turn may start from here: the one waiting ends, and the session closes.
       this.#notReady = true;
-      if (this.#turn) this.#end(this.#turn, { failure: this.#notRestored() });
+      this.#dropModeWaiting();
+      if (this.#turn) this.#end(this.#turn, { failure: this.#notRestored(why) });
       this.#emit(this.#retiredEvent("closed"));
     }
   }
@@ -292,11 +341,26 @@ export class AcpSession implements AgentSession {
     return this.#state.status === "closed";
   }
 
-  #notRestored(): TurnFailure {
+  #notRestored(why?: "exit"): TurnFailure {
+    const agent = this.#agent.name;
     return {
       kind: "process_ended",
-      message: `${this.#agent.name} was restarted because its settings could not be confirmed, and the conversation could not be opened again`,
+      message:
+        why === "exit"
+          ? `${agent} was restarted because its settings could not be confirmed, and the conversation was not opened again: its earlier program did not end in time`
+          : `${agent} was restarted because its settings could not be confirmed, and the conversation could not be opened again`,
     };
+  }
+
+  /**
+   * The settings a new, loaded or resumed conversation's answer says. An answer that says none
+   * leaves those its updates said while it opened, from `updatesBefore` on, or none at all.
+   */
+  #settled(setup: SessionSetup | undefined, updatesBefore: number) {
+    const carries =
+      isRecord(setup) && (Array.isArray(setup.configOptions) || setup.models != null);
+    if (carries) this.#settings = readSettings(setup);
+    else if (this.#configUpdates === updatesBefore) this.#settings = {};
   }
 
   /** A retired process's session event: what is known now, and nothing of the old process. */
@@ -328,10 +392,23 @@ export class AcpSession implements AgentSession {
     const mode = this.#settings.mode;
     if (!mode) throw new Error(`${this.#agent.name} offers no mode to set`);
     if (!mode.values.includes(value)) throw new Error(this.#unlisted("mode", value));
-    // While a turn is under way the mode is kept for the next one, which sets and confirms it.
+    const choice = ++this.#modeChoices;
+    // A choice made while a turn ran and not yet confirmed is replaced, and its caller told so.
+    const earlier = this.#modeWaiting;
+    this.#modeWaiting = null;
+    earlier?.reject(
+      new Error(
+        `Another mode was chosen before ${this.#agent.name} confirmed the mode ${shownId(earlier.value)}`,
+      ),
+    );
+    // While a turn is under way the mode is kept for the next one, which sets and confirms it;
+    // the caller is told then, and never before.
     if (this.#turn) {
+      const before = earlier ? earlier.before : this.#mode;
       this.#mode = value;
-      return;
+      return new Promise((resolve, reject) => {
+        this.#modeWaiting = { value, before, resolve, reject };
+      });
     }
     try {
       await this.#serially(async () => {
@@ -339,12 +416,36 @@ export class AcpSession implements AgentSession {
         await this.#set("mode", value);
       });
     } catch (error) {
-      // Unanswered, it may have taken effect: kept, and set again and confirmed before a prompt.
-      // Refused, it is not kept, and the mode chosen before stays the one asked for.
-      if (error instanceof AcpNoAnswerError) this.#mode = value;
+      // Unanswered, or cut off by a restart, it may have taken effect: kept while still the latest
+      // choice, and set again and confirmed before a prompt. Refused, it is not kept.
+      const unknown = error instanceof AcpNoAnswerError || error instanceof AcpRestartedError;
+      if (unknown && choice === this.#modeChoices) this.#mode = value;
       throw error;
     }
-    this.#mode = value;
+    // A choice made since it was written stays the one asked for.
+    if (choice === this.#modeChoices) this.#mode = value;
+  }
+
+  /**
+   * The mode chosen while a turn ran, as a later turn's write of it went: confirmed, its caller is
+   * told so; refused, the choice is dropped (the mode chosen before is asked for again) and its
+   * caller told why; unanswered or cut off, it is kept and its caller told it isn't confirmed.
+   */
+  #modeHeard(value: string | undefined, error?: unknown) {
+    const waiting = this.#modeWaiting;
+    if (waiting === null || waiting.value !== value) return;
+    this.#modeWaiting = null;
+    if (error === undefined) return waiting.resolve();
+    const unknown = error instanceof AcpNoAnswerError || error instanceof AcpRestartedError;
+    if (!unknown && this.#mode === value) this.#mode = waiting.before;
+    waiting.reject(error instanceof Error ? error : new Error(String(error)));
+  }
+
+  /** A mode chosen while a turn ran, never confirmed: the session closed. */
+  #dropModeWaiting() {
+    const waiting = this.#modeWaiting;
+    this.#modeWaiting = null;
+    waiting?.reject(new Error("the session is closed"));
   }
 
   subscribe(listener: (event: AgentEvent) => void): () => void {
@@ -375,7 +476,13 @@ export class AcpSession implements AgentSession {
     if (failed !== undefined) return this.#end(turn, { failure: failed });
     // From here to the prompt's write nothing is awaited, so no update can come between them.
     const refused = this.#confirmed(plan.wanted);
-    if (refused !== undefined) return this.#end(turn, { failure: refused });
+    const mode = plan.wanted.find(([name]) => name === "mode")?.[1];
+    if (refused !== undefined) {
+      this.#modeHeard(mode, new Error(refused.message ?? "the mode could not be confirmed"));
+      return this.#end(turn, { failure: refused });
+    }
+    // In force as the prompt goes out: a mode chosen while the last turn ran is confirmed.
+    this.#modeHeard(mode);
     // The model this prompt goes out on, kept as a value: what any later answer is about.
     const choice = plan.wanted.find(([name]) => name === "model")?.[1];
     if (choice !== undefined) turn.choice = choice;
@@ -446,6 +553,7 @@ export class AcpSession implements AgentSession {
     // Before anything a listener hears: no turn starts from here, and a restore under way finds
     // the session closed and ends its new process.
     this.#notReady = true;
+    this.#dropModeWaiting();
     const turn = this.#turn;
     if (turn) {
       if (turn.dispatched) this.#rpc.notify("session/cancel", { sessionId: this.#sessionId });
@@ -539,7 +647,7 @@ export class AcpSession implements AgentSession {
     if (model === undefined) return refused(`No model is chosen for ${agent}, so nothing was sent`);
     if (held !== undefined && model !== held)
       return refused(
-        `${agent} is held to "${held}" in this process: "${model}" needs a new session`,
+        `${agent} is held to ${shownId(held)} in this process: ${shownId(model)} needs a new session`,
       );
     // The mode first: a mode, like an effort, can change the model.
     return {
@@ -584,8 +692,14 @@ export class AcpSession implements AgentSession {
     for (const [name, value] of wanted) {
       if (this.#turn !== turn || turn.stopWanted) return;
       if (name === "model" && this.#settings.model?.route === "model-list") continue;
-      if (value !== undefined && value !== this.#settings[name]?.current)
+      if (value === undefined || value === this.#settings[name]?.current) continue;
+      try {
         await this.#set(name, value);
+      } catch (error) {
+        if (name === "mode") this.#modeHeard(value, error);
+        throw error;
+      }
+      if (name === "mode") this.#modeHeard(value);
     }
   }
 
@@ -630,10 +744,17 @@ export class AcpSession implements AgentSession {
     // Nothing updates an older agent's model list: once any setting is sent, its model is unknown.
     this.#forget(this.#settings.model?.route === "model-list" ? "model" : undefined);
     let answer: SessionSetup | null;
+    const generation = this.#generation;
+    const restarted = () =>
+      new AcpRestartedError(
+        `${agent} was restarted before it confirmed the ${name} ${shownId(value)}; it is set again and confirmed before the next prompt`,
+      );
     this.#writes += 1;
     try {
       answer = await this.#rpc.request<SessionSetup | null>(method, params);
     } catch (error) {
+      // Its process was retired while it waited (a Stop, or another write): not confirmed.
+      if (generation !== this.#generation) throw restarted();
       // It may have taken the value without saying so, and a mode or an effort can move the
       // model: none of them is known until each is set again and confirmed.
       this.#forgetAll();
@@ -642,8 +763,10 @@ export class AcpSession implements AgentSession {
       if (error instanceof AcpNoAnswerError) this.#retire();
       throw error;
     } finally {
-      this.#writes -= 1;
+      // Only its own process's count: a retired process's writes are no longer counted.
+      if (generation === this.#generation) this.#writes -= 1;
     }
+    if (generation !== this.#generation) throw restarted();
     if (
       this.#configUpdates === updatesBefore &&
       isRecord(answer) &&
@@ -687,12 +810,12 @@ export class AcpSession implements AgentSession {
   }
 
   #unlisted(name: SettingName, value: string): string {
-    return `${this.#agent.name} does not list the ${name} "${value}"`;
+    return `${this.#agent.name} does not list the ${name} ${shownId(value)}`;
   }
 
   #unconfirmed(name: SettingName, value: string, current: string | undefined): string {
-    const says = current === undefined ? "none" : `"${current}"`;
-    return `${this.#agent.name} did not confirm the ${name} "${value}"; it says ${says}`;
+    const says = current === undefined ? "none" : shownId(current);
+    return `${this.#agent.name} did not confirm the ${name} ${shownId(value)}; it says ${says}`;
   }
 
   #ending(answer: unknown): Ending {
@@ -760,6 +883,7 @@ export class AcpSession implements AgentSession {
     if (this.#state.status === "closed") return;
     // Before anything a listener hears: no turn starts from here.
     this.#notReady = true;
+    this.#dropModeWaiting();
     const turn = this.#turn;
     if (turn) {
       const message =
@@ -792,7 +916,13 @@ export class AcpSession implements AgentSession {
 
   /** An error for the caller, without a secret. A missed deadline keeps its kind and step. */
   #error(error: unknown): Error {
-    if (error instanceof AcpNoAnswerError || error instanceof UnsupportedVersionError) return error;
+    if (error instanceof AcpNoAnswerError) return error;
+    // Its type kept, and both its words and the version it quotes without a secret.
+    if (error instanceof UnsupportedVersionError)
+      return new UnsupportedVersionError(
+        this.#secrets.text(error.message),
+        error.version === undefined ? undefined : this.#secrets.text(error.version),
+      );
     const message = error instanceof Error ? error.message : String(error);
     return new Error(this.#secrets.text(message));
   }
@@ -812,4 +942,17 @@ export class AcpSession implements AgentSession {
     }
     for (const listener of [...this.#listeners]) listener(shown);
   }
+}
+
+/** Resolves once `process` has ended, whenever that is, as its transport says. */
+function exitOf(process: AgentProcess): Promise<true> {
+  return new Promise((resolve) => {
+    let heard = false;
+    const off = process.transport.onExit(() => {
+      heard = true;
+      resolve(true);
+    });
+    // Heard at once (it had already ended): nothing more to hear.
+    if (heard) off();
+  });
 }
