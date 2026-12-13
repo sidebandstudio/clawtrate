@@ -341,9 +341,9 @@ describe.runIf(process.platform === "win32")("a reported path on Windows", () =>
     let named: unknown[] = [];
     const reported = [
       "out\\prefix C:\\Users\\ExampleFixture\\back.txt",
-      "out/prefix c:/Users/ExampleFixture/slash.txt",
+      "out/prefix c:/Profiles/ExampleFixture/slash.txt",
       `${folder}\\out\\prefix C:\\Users\\ExampleFixture\\..\\..\\..\\undone.txt`,
-      `${folder}/out/prefixC:/Users/ExampleFixture/glued.txt`,
+      `${folder}/out/prefixC:/Profiles/ExampleFixture/glued.txt`,
       `\\\\?\\${folder}\\out\\prefix C:\\Users\\ExampleFixture\\verbatim.txt`,
     ];
     expect(askedWhile(() => (named = reported.map(name)))).toEqual([]);

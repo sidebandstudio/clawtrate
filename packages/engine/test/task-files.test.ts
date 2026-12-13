@@ -2200,11 +2200,11 @@ describe("a task's files", () => {
     ];
     expect(
       checkedChanges([
-        { path: "out/C:/Users/ExampleFixture/draft.txt", kind: "changed" },
+        { path: "out/C:/Profiles/ExampleFixture/draft.txt", kind: "changed" },
         { path: "out/a\\C:\\Users\\ExampleFixture\\draft.txt", kind: "made" },
         // A drive's root past a space or another letter in a name, with either separator.
         { path: "out/prefix C:\\Users\\ExampleFixture\\draft.txt", kind: "made" },
-        { path: "out/prefix c:/Users/ExampleFixture/draft.txt", kind: "made" },
+        { path: "out/prefix c:/Profiles/ExampleFixture/draft.txt", kind: "made" },
         { path: "prefixC:\\draft.txt", kind: "made", outside: true },
         ...named,
         // A stream's name past a file's, and a colon in a longer name, are kept.
@@ -2233,12 +2233,12 @@ describe("a task's files", () => {
           // Past a space in a name, with either separator, relative and in full. Elsewhere a
           // `\` is part of the name, and such a name is dropped.
           { path: "out/prefix C:\\Users\\ExampleFixture\\back.txt", kind: "made" },
-          { path: "out/prefix C:/Users/ExampleFixture/slash.txt", kind: "made" },
+          { path: "out/prefix C:/Profiles/ExampleFixture/slash.txt", kind: "made" },
           { path: `${cwd}/out/prefix c:\\Users\\ExampleFixture\\full-back.txt`, kind: "made" },
-          { path: `${cwd}/out/prefix c:/Users/ExampleFixture/full-slash.txt`, kind: "made" },
+          { path: `${cwd}/out/prefix c:/Profiles/ExampleFixture/full-slash.txt`, kind: "made" },
           // Undone again on the way, and right past a letter.
           { path: "out/prefix C:\\Users\\ExampleFixture\\..\\..\\..\\undone.txt", kind: "made" },
-          { path: "out/prefixC:/Users/ExampleFixture/glued.txt", kind: "made" },
+          { path: "out/prefixC:/Profiles/ExampleFixture/glued.txt", kind: "made" },
           // A path in the bot's folder from a drive's top is its own.
           { path: join(cwd, "out", "kept.txt"), kind: "made" },
         ]),
@@ -2284,7 +2284,7 @@ describe("a task's files", () => {
         changed("w1", [
           // With `\` alone, and begun with a `/`, as Windows reads either.
           { path: network, kind: "changed" },
-          { path: "/\\example-host/share/Users/ExampleFixture/mixed.md", kind: "made" },
+          { path: "/\\example-host/share/Profiles/ExampleFixture/mixed.md", kind: "made" },
           { path: join(cwd, "out", "plain.md"), kind: "made" },
         ]),
         {
