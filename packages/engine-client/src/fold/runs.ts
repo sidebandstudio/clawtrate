@@ -67,7 +67,7 @@ const text = (value: string) => ({ text: value, totalChars: value.length });
  * The bot a call messaged, by its id and its name, the task the call started and that task's first
  * turn when the engine named it (`messagedOf`).
  */
-export type Messaged = { botId: string; name: string; taskId: string; turnId?: string };
+export type Messaged = NonNullable<Step["messaged"]> & { name: string };
 
 /**
  * `messaged`: the bot and task a `message_bot` call reached. The call is then the Messaged card's
@@ -128,6 +128,7 @@ export function stepOf(
           messaged: {
             botId: messaged.botId,
             taskId: messaged.taskId,
+            ...(messaged.unavailable ? { unavailable: messaged.unavailable } : {}),
             ...(messaged.turnId === undefined ? {} : { turnId: messaged.turnId }),
           },
         }),

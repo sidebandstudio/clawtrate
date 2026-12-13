@@ -446,7 +446,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           reaching.delete(wait);
           wait.done();
         }
-        const { gatewayId, target, connectedAt } = store.get().connection;
+        const before = store.get();
+        const { gatewayId, target, connectedAt } = before.connection;
         const read = { gatewayId, target, connectedAt };
         const fold = () =>
           update((state) =>
@@ -469,6 +470,23 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           shellRead = false;
           fold();
         } else asNews(fold);
+        const after = store.get();
+        if (before.bots !== after.bots || before.tasksByBot !== after.tasksByBot) {
+          for (const taskId of records.keys()) {
+            const changed = after.transcripts[taskId]?.runs.some((run) =>
+              run.steps.some(({ messaged }) => {
+                if (!messaged) return false;
+                const { botId, taskId: targetId } = messaged;
+                const name = (state: ClawtrateState) =>
+                  state.bots.find((bot) => bot.id === botId)?.name;
+                const listed = (state: ClawtrateState) =>
+                  state.tasksByBot[botId]?.some((task) => task.key === targetId);
+                return name(before) !== name(after) || listed(before) !== listed(after);
+              }),
+            );
+            if (changed) show(taskId);
+          }
+        }
         pictures.follow(frame.bots);
         for (const listener of [...shellListeners]) listener();
         return;
