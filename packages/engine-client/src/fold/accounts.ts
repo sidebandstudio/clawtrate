@@ -102,11 +102,12 @@ function accountOf(
     keptBy: null,
     logoutSupported: false,
     title: subscription.isDefault ? PLAN_TITLES[agent](max) : subscription.name,
-    // Where the program isn't, the row's state says so: the line doesn't place it there.
+    // The line places the program on the computer only once a look has found it there: not
+    // before the first look ends, after one cut short, or where it isn't.
     detail:
-      status === "not-found"
-        ? `Through ${AGENT_NAMES[agent]}.`
-        : `Through ${AGENT_NAMES[agent]} on ${computer}.`,
+      status === "ok" || status === "missing" || status === "unknown"
+        ? `Through ${AGENT_NAMES[agent]} on ${computer}.`
+        : `Through ${AGENT_NAMES[agent]}.`,
     ...(plan === undefined ? {} : { plan }),
     ...(subscription.isDefault ? {} : { nameMax: SUBSCRIPTION_NAME_MAX_CHARS }),
     ...(subscription.startsHere ? { startsHere: true as const } : {}),
