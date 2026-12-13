@@ -68,6 +68,9 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
       // What was chosen shows while it waits; the gateway still has Medium.
       await expect(page.getByTestId("task-effort-select")).toHaveAccessibleName("Effort: High");
       await settle(page);
+      // The Work pane's live region, where the control speaks on the next frame.
+      await expect(page.getByTestId("work-announcer")).toBeAttached();
+      await expect(page.getByTestId("work-announcer")).toHaveText("Held until Otto's turn ends");
       await expect(page).toHaveScreenshot(`task-model-held-dark-${size.name}.png`);
     });
 
@@ -79,8 +82,10 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
       await chooseEffort(page, "High");
       // The running turn keeps the model it started on; nothing waits for it to end.
       await expect(page.getByTestId("task-model-line")).toHaveText("Saving…");
-      await expect(page.getByTestId("announcer")).not.toContainText("Held until");
       await settle(page);
+      // The same live region the gateway's "Held until" is spoken in.
+      await expect(page.getByTestId("work-announcer")).toBeAttached();
+      await expect(page.getByTestId("work-announcer")).not.toContainText("Held until");
       await expect(page).toHaveScreenshot(`task-model-engine-saving-dark-${size.name}.png`);
     });
 
