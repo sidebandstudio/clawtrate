@@ -178,6 +178,8 @@ for (const size of [WIDE, PHONE]) {
         name: "SOUL.md",
         content: next,
       });
+      await page.getByRole("button", { name: "Back to settings" }).click();
+      await expect(row.getByRole("button", { name: "View personality" })).toBeFocused();
     });
 
     test("F-627: the job shows in the bot's Settings, and changes in place", async ({ page }) => {
