@@ -852,6 +852,7 @@ function ModeSwitch({
 export function RoutinesView({
   state,
   info,
+  owner,
   nav,
   onNav,
   onClose,
@@ -861,6 +862,8 @@ export function RoutinesView({
 }: {
   state: ClawtrateState;
   info: HostInfo;
+  /** The verified id of the engine or gateway these routines are on; null until it is known. */
+  owner: string | null;
   nav: RoutinesNav;
   onNav: (nav: RoutinesNav) => void;
   onClose: () => void;
@@ -921,12 +924,29 @@ export function RoutinesView({
     if (match) onNav({ ...nav, run: match });
   }, [match, nav, onNav]);
   const run = isRun(nav.run) ? nav.run : undefined;
-  const deleted =
+  // Said only from the routines' own engine, connected to it: its removal of the routine, or a
+  // complete read of its list. A reconnect or another machine's list never says it.
+  const fromOwner =
+    owner !== null &&
+    state.connection.status === "connected" &&
+    state.connection.gatewayId === owner;
+  const deletedNow =
     shown !== null &&
     !routine &&
+    fromOwner &&
     (store.removed?.id === nav.routine ||
       (store.status === "loaded" &&
         (store.omitted === 0 || (botRead.status === "ready" && botRead.value.omitted === 0))));
+  // A deletion its own engine already said, held for this routine on this page while a
+  // gateway's identity is being read again after a reconnect: the note stays and nothing that
+  // writes comes back. Nothing learnt while the identity is unknown says or ends one; it ends on
+  // leaving this routine, on a remount (another machine), or when its own engine lists it again.
+  const [established, setEstablished] = useState<string | null>(null);
+  if (deletedNow && established !== nav.routine) setEstablished(nav.routine);
+  else if (established !== null && (established !== nav.routine || (fromOwner && routine)))
+    setEstablished(null);
+  const deleted =
+    deletedNow || (shown !== null && established !== null && established === nav.routine);
   const modes = phone ? MODES.slice(0, 2) : MODES;
   const mode = phone && nav.mode !== "list" ? "day" : nav.mode;
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -976,6 +996,13 @@ export function RoutinesView({
     shownStamp(state.connection),
   );
   const [editor, setEditor] = useState<EditorTarget | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [deleting, setDeleting] = useState<Routine | null>(null);
   const [menu, setMenu] = useState<{ routine: Routine; x: number; y: number } | null>(null);
   const edit = (target: EditorTarget) => admin && setEditor(target);
@@ -1289,6 +1316,9 @@ export function RoutinesView({
           shown={shownStamp(state.connection)}
           onCancel={() => setDeleting(null)}
           onDeleted={() => {
+            // A reply that comes back once this view is gone (closed, covered, another machine)
+            // is said, focused and followed nowhere.
+            if (!mounted.current) return;
             announce(`Deleted ${deleting.name}`);
             setDeleting(null);
             onNav({ ...nav, routine: null, run: null });

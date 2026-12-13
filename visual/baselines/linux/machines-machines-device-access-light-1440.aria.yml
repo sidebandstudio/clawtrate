@@ -63,7 +63,6 @@
     - listitem:
       - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
-  - status: Waiting for the gateway's owner to approve access. The change is made once they do.
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
 - separator "Sidebar width"
@@ -153,12 +152,11 @@
     - term: What it's for
     - definition: Looks after the home server and tells me when something needs me.
     - heading "Model" [level=3]
-    - 'button "Account: OpenAI openai:work, Locked. Open."': Account OpenAI openai:work Locked
+    - button "Runs on, openai · Work. Open.": Runs on openai · Work
     - 'button "Model: gpt-5.5" [disabled]': Model gpt-5.5
     - 'button "Effort: Medium" [disabled]': Effort Medium
-    - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision.
-    - text: "Fast mode Quicker and costs more: it uses your limit faster, or you pay extra."
-    - switch "Fast mode" [disabled]
+    - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
+    - switch "Ask before changes" [disabled]
     - button "Memory"
     - 'button "Usage: 1.64M of 2.5M tokens this week. Open."': Usage 1.64M of 2.5M tokens this week
     - heading "Runs on" [level=3]
@@ -168,8 +166,5 @@
     - button "About Duplicate"
     - button "Export…"
     - button "Delete bot…"
-    - region "Access":
-      - text: Admin access needed. Changing Otto's settings needs admin access.
-      - button "Request admin access"
   - status
 - status

@@ -1,9 +1,11 @@
 // The rail's task actions and arrangement, as baselines at every width in both
 // themes: the task menu, rename in place, the Archived group, the delete and
-// Stop and archive confirmations, pins and sections, unread, the waiting rows,
-// the "+" menu and Re-pair in Settings.
+// Stop and archive confirmations, pins and sections, unread, the waiting rows
+// and the "+" menu. Each is on the engine (`rail-engine.ts`) but the pins and
+// sections the gateway keeps for its user, which the engine doesn't keep.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, settle, showList, SIZES, THEMES } from "./fixture.ts";
+import { railOnEngine } from "./rail-engine.ts";
 
 const OTTO = "bot=otto&task=agent:otto:disk-space";
 
@@ -35,6 +37,8 @@ type Scene = {
   prepare: (page: Page) => Promise<void>;
   /** Recorded in the dark theme alone. */
   darkOnly?: true;
+  /** On the gateway, whose arrangement it shows. */
+  gateway?: true;
 };
 
 export const RAIL_TASK_SCENES: Scene[] = [
@@ -121,6 +125,7 @@ export const RAIL_TASK_SCENES: Scene[] = [
     name: "rail-pins-sections",
     rows: "F-014 F-016",
     query: `scene=rail-synced&${OTTO}`,
+    gateway: true,
     prepare: showList,
   },
   {
@@ -132,6 +137,12 @@ export const RAIL_TASK_SCENES: Scene[] = [
       await taskMenu(page, "Certificate renewal");
       await page.getByRole("menuitem", { name: "Mark as unread" }).click();
       await expect(taskRow(page, "Certificate renewal").locator(".unread-dot")).toHaveCount(1);
+      // The pointer leaves the row the menu closed over, and that row's tooltip goes with it. On a
+      // wide window the marked row keeps focus, and its own tooltip.
+      await page.mouse.move(0, 0);
+      await expect(
+        page.getByTestId("rail-tooltip").filter({ hasNotText: "Certificate renewal warning" }),
+      ).toHaveCount(0);
     },
   },
   {
@@ -160,6 +171,7 @@ for (const size of SIZES) {
         if (scene.darkOnly && theme !== "dark") continue;
         test(`${scene.rows}: ${scene.name}`, async ({ page }) => {
           await openFixture(page, scene.query, theme);
+          if (!scene.gateway) await railOnEngine(page);
           await settle(page);
           await scene.prepare(page);
           await settle(page);

@@ -102,6 +102,8 @@ export interface StateView
   mainTask(botId: string): Task | undefined;
   messages(taskId: string): Message[];
   message(id: string): Message | undefined;
+  /** The receipt kept for the command `commandId`, if one came. */
+  receipt(commandId: string): Pick<Receipt, "kind" | "status" | "made"> | undefined;
   /**
    * Whether a client sent the message with `message.send`: what the person wrote, never a
    * bot's, a check-in's, an import's or the first message of a task a bot started.
@@ -196,8 +198,12 @@ export interface UntoldUnlink {
 }
 
 export type Decision =
-  /** `made`: ids the decider chose itself, given back before those `newId` made. */
-  | { events: NewEvent[]; effects: NewEffect[]; made?: string[] }
+  /**
+   * `made`: ids the decider chose itself, given back before those `newId` made. `seal`: for
+   * `import.settle` alone, the start id whose receipt is written now as settled; any other kind
+   * that gives one fails its commit, and nothing of it is written.
+   */
+  | { events: NewEvent[]; effects: NewEffect[]; made?: string[]; seal?: string }
   /** `refusedFor`: when it is refused for one of the ids the command sent, that id. */
   | { refused: string; refusedFor?: string };
 

@@ -2,6 +2,4 @@
 # The lists split the spec files held from the gateway suite until their engine replacements land,
 # so the shards end together (#485). A spec file goes in one list; one in no list runs in the last
 # shard (e2e/shards.ts). test/e2e-shards.test.ts checks the lists.
-# The spec that uses the accounts instance (e2e/accounts-instance.ts) starts it on its shard, which
-# takes about a minute.
-machines.spec.ts
+connect-phone.spec.ts

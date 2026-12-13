@@ -4,6 +4,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { FOREIGN_ANSWER, ForeignAnswerError } from "../src/at-menu.ts";
 import { MenuFailed } from "../src/Composer.tsx";
 import { ENGINE_NOT_AVAILABLE, isNotAvailable, notAvailable } from "../src/NotAvailable.tsx";
 import { modelForm } from "../src/TaskModel.tsx";
@@ -61,6 +62,23 @@ describe("the screens that use it", () => {
     );
     expect(other).toContain('role="alert"');
     expect(other).not.toContain("available yet");
+  });
+
+  it("the composer menu says a backend's reason as before, and only that it couldn't load for an answer of another engine", () => {
+    // A genuine failure keeps its reason, word for word.
+    expect(
+      renderToStaticMarkup(
+        createElement(MenuFailed, { error: "No answer.", failure: new Error("No answer.") }),
+      ),
+    ).toBe(
+      '<p class="composer-menu-note" role="alert">Couldn&#x27;t load the list: No answer.</p>',
+    );
+    // An answer of another engine: the plain line, its reason never shown.
+    const foreign = new ForeignAnswerError();
+    expect(foreign.message).toBe(FOREIGN_ANSWER);
+    expect(
+      renderToStaticMarkup(createElement(MenuFailed, { error: foreign.message, failure: foreign })),
+    ).toBe('<p class="composer-menu-note" role="alert">Couldn&#x27;t load the list.</p>');
   });
 
   it("keeps a task's model and effort as facts when its models aren't listed", () => {

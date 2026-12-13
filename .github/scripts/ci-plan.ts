@@ -79,6 +79,7 @@ export const KNOWN = [
   "tsconfig.json",
   "visual",
   "vitest.config.ts",
+  "vitest.older-clients.config.ts",
 ];
 
 // The lists below are git pathspecs, read with :(glob).
@@ -110,6 +111,7 @@ export const MACOS_PATHS = [
   "apps/desktop/src/host/saved-view.ts",
   "apps/desktop/src/host/machine-socket.ts",
   "apps/desktop/src/host/phone-wifi.ts",
+  "apps/desktop/src/host/paired-devices.ts",
   "apps/desktop/src/host/gateway-before.ts",
   "apps/desktop/src/engine/**",
   "apps/desktop/src/web-host/setup-look.ts",

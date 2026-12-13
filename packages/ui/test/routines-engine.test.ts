@@ -126,6 +126,8 @@ function view(state: ClawtrateState, nav: Partial<RoutinesNav> = {}): string {
     createElement(RoutinesView, {
       state,
       info,
+      // The fixture's verified engine.
+      owner: state.connection.gatewayId,
       nav: { ...ROUTINES_HOME, ...nav },
       onNav: () => {},
       onClose: () => {},
@@ -190,7 +192,8 @@ describe("the Routines page on the engine", () => {
       "other: The same task every time",
     ]);
     expect(engine).not.toContain('id="e-results"');
-    expect(engine).not.toContain('id="e-tz"');
+    // A new daily routine's zone is shown before Save (F-196).
+    expect(engine).toContain('id="e-tz"');
   });
 
   it("says a run that sent its message started, in no tone of its own", () => {
