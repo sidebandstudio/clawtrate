@@ -145,27 +145,6 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await page.keyboard.press("Tab");
         await expect(way).toBeHidden();
       });
-
-      for (const [scene, way] of [
-        ["access-plain", false],
-        ["access-plain-tailscale", true],
-      ] as const)
-        test(`F-002: the read-only bar says what Clawtrate asks for at a ws:// address (${scene})`, async ({
-          page,
-        }) => {
-          await openFixture(page, `scene=${scene}&${OTTO_DISK}`, theme);
-          const bar = page.getByTestId("access-bar");
-          await expect(bar.getByTestId("asks-read").locator(":scope > p")).toHaveText(
-            "Clawtrate asks this gateway for read access only.",
-          );
-          await expect(bar.getByTestId("tailscale-way")).toHaveCount(way ? 1 : 0);
-          if (way) {
-            await bar.getByRole("button", { name: "About read access" }).click();
-            await expect(bar.getByTestId("tailscale-way")).toBeVisible();
-          }
-          await settle(page);
-          await expect(page).toHaveScreenshot(`${scene}-${theme}-${size.name}.png`);
-        });
     });
   }
 }

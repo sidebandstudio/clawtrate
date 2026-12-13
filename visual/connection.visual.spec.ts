@@ -2,7 +2,15 @@
 // against a real development gateway in e2e/preview.spec.ts.
 import { expect, test, type Page } from "@playwright/test";
 import { defaultApprovalInstructions, type ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, openFixture, OTTO_DISK, pictureOnly, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  pictureOnly,
+  SIZES,
+  THEMES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 
@@ -289,23 +297,97 @@ test("F-009: Connect shows fixed refusal sentences and puts the gateway's scrubb
   await expect(setupCard).toContainText("The gateway's code: AUTH_TOKEN_MISMATCH");
 });
 
-test("F-263: a gateway on another protocol gets a full-window notice naming both versions, with Retry and Choose another gateway", async ({
-  page,
-}) => {
-  // Even with bots saved from before, the notice covers the window.
-  await openFixture(page, `scene=protocol-mismatch&${OTTO_DISK}`, "light");
-  const notice = page.getByTestId("protocol-notice");
-  await expect(notice.getByRole("heading")).toHaveText("This gateway speaks another protocol");
-  await expect(notice).toContainText("127.0.0.1:18789 speaks protocol 5");
-  await expect(notice).toContainText("This version of Clawtrate speaks protocol 4");
-  await expect(page.getByTestId("bot-list")).toHaveCount(0);
-  await expect(page.locator(".conversation")).toHaveCount(0);
-  // Retry repeats the handshake; the gateway still speaks protocol 5.
-  await notice.getByRole("button", { name: "Retry" }).click();
-  await expect(page.getByTestId("protocol-notice")).toBeVisible();
-  expect((await sent(page)).filter((type) => type === "retry")).toHaveLength(1);
-  await page.getByRole("button", { name: "Choose another gateway" }).click();
-  await expect(page.getByRole("button", { name: "Connect a gateway" })).toBeVisible();
+// A gateway on another protocol: the address form says both versions and what to do, with Try
+// again, which repeats the handshake alone. No code is on the first level.
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  for (const theme of THEMES) {
+    test.describe(`${size.name} ${theme}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("F-263: a gateway on another protocol: the form names both versions and offers Try again, with no code first", async ({
+        page,
+      }) => {
+        // Even with bots saved from before, the connection screen covers the window.
+        await openFixture(page, `scene=protocol-mismatch&${OTTO_DISK}`, theme);
+        const alert = page.getByRole("alert");
+        await expect(alert.locator("strong")).toHaveText("Could not connect");
+        await expect(alert).toContainText(
+          "This gateway speaks protocol 5. This version of Clawtrate speaks protocol 4. Update the one that is older, then try again.",
+        );
+        await expect(page.getByText("PROTOCOL_MISMATCH")).toHaveCount(0);
+        await expect(page.getByTestId("bot-list")).toHaveCount(0);
+        await picture(page, `protocol-mismatch-form-${theme}-${size.name}.png`);
+        // Nothing goes to a gateway on another protocol but the handshake, and only on Try again.
+        expect(await sent(page)).toEqual([]);
+        await alert.getByRole("button", { name: "Try again" }).click();
+        await expect(page.getByRole("alert")).toContainText("This gateway speaks protocol 5.");
+        expect(await sent(page)).toEqual(["retry"]);
+      });
+    });
+  }
+}
+
+/** The connection failure's Get help, beside its Try again, then the panel's AI prompt. */
+async function openPrompt(page: Page) {
+  await page.getByRole("alert").getByRole("button", { name: "Get help" }).click();
+  const panel = page.getByTestId("get-help-panel");
+  await expect(panel.getByTestId("help-checks")).toBeVisible();
+  await panel.getByTestId("help-prompt").click();
+  await expect(panel.getByRole("heading", { name: "AI prompt" })).toBeVisible();
+  return panel;
+}
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  test.describe(`${size.name} dark`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("F-653 F-677: the connection failure's Get help, and its AI prompt's preview", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=protocol-mismatch&${OTTO_DISK}`, "dark");
+      const panel = await openPrompt(page);
+      const text = panel.getByTestId("help-prompt-text");
+      await expect(text).toContainText("- Error code: PROTOCOL_MISMATCH");
+      await expect(text).not.toContainText("127.0.0.1");
+      await expect(panel.getByTestId("help-prompt-copy")).toBeFocused();
+      await picture(page, `protocol-mismatch-prompt-dark-${size.name}.png`);
+    });
+  });
+}
+
+test.describe("1440 dark, the AI prompt", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("F-677: Copy prompt copies exactly what the preview shows, sends nothing, and Back returns to the checks", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=protocol-mismatch&${OTTO_DISK}`, "dark");
+    await page.evaluate(() => {
+      const written: string[] = [];
+      (window as unknown as { written: string[] }).written = written;
+      navigator.clipboard.writeText = async (text: string) => {
+        written.push(text);
+      };
+    });
+    const panel = await openPrompt(page);
+    const shown = await panel.getByTestId("help-prompt-text").textContent();
+    expect(shown).toContain("https://clawtrate.dev/docs/#troubleshooting");
+    // Nothing is copied until Copy prompt is pressed.
+    expect(await page.evaluate(() => (window as unknown as { written: string[] }).written)).toEqual(
+      [],
+    );
+    await panel.getByTestId("help-prompt-copy").click();
+    await expect(panel.getByTestId("help-prompt-status")).toHaveText(
+      "Copied. Paste it into the AI assistant you use.",
+    );
+    expect(await page.evaluate(() => (window as unknown as { written: string[] }).written)).toEqual(
+      [shown],
+    );
+    await panel.getByTestId("help-prompt-back").click();
+    await expect(panel.getByTestId("help-prompt")).toBeFocused();
+    await expect(panel.getByTestId("help-checks")).toBeVisible();
+    expect(await sent(page)).toEqual(["helpCheck"]);
+  });
 });
 
 test("F-227: Cmd/Ctrl+, opens Settings, which has a Gateway section; focus stays inside it, and Escape gives it back", async ({
