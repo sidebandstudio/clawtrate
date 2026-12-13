@@ -227,4 +227,4 @@ A pull request is judged on these points:
 - It follows the design that governs it, at 1440, 1100 and 800 px and the 390 px one-pane layout, in light and dark, by keyboard and with a screen reader.
 - It claims nothing the gateway does not do, asks for the smallest scope that works (read first, the interactive tier on first use, admin only on an explicit request), and records in `docs/decisions.md` what a later contributor needs to know, including what the gateway really returned where it differs from the map.
 - It develops only against development gateway instances, never a real provider, a real key or an OpenClaw profile you use.
-- Commits are small and in plain sentences, and the change carries no secrets, private host names, addresses, user names, home paths or third-party images: the repository is public.
+- Commits are small and in plain sentences, and the change carries no secrets, private host names, addresses, user names or home paths. The repository is public.
