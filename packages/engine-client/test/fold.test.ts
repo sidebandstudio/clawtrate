@@ -878,6 +878,35 @@ describe("an ended run while the next turn's reply streams (#2590)", () => {
     const renamed = changed(held, [bots[0]!, { id: "pip", name: "Pippa" }]);
     expect(renamed?.steps[0]?.args).toEqual({ label: "Pippa" });
   });
+
+  it("is made again when the task is read again with a changed step and a new one", () => {
+    const held = streaming("Pip");
+    const kept = runs(held)[0];
+    const sent = held.items[0]!;
+    // The same turn rows, as a store that keeps a row nothing changed in would give them.
+    const reread = fromSnapshot(
+      {
+        t: "task.snapshot",
+        taskId: "t1",
+        sequence: held.sequence,
+        task: held.task,
+        messages: [...held.messages],
+        turns: [...held.turns],
+        items: [
+          { ...sent, detail: "Sent" },
+          { ...sent, id: "i2", kind: "command", title: "ls", ordinal: 2 },
+        ],
+        requests: [...held.requests],
+        earlier: false,
+      },
+      held,
+    );
+    const transcript = transcriptOf("t1", reread, 5, undefined, bots, { pip: [{ key: "t9" }] });
+    expect(transcript.runs[0]).not.toBe(kept);
+    expect(transcript.runs[0]?.steps.map((step) => step.result?.text)).toEqual(["Sent", ""]);
+    // The reply began after the first call alone, as this client saw it: a read keeps that.
+    expect(transcript.items.find((item) => item.id === "b1")?.followsCall).toBe("i1");
+  });
 });
 
 describe("a turn's reply's place", () => {
