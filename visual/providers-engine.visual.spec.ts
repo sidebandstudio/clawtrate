@@ -685,6 +685,34 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(["retryNotRun", "sendAgain"]).toContain(sent[0]!.type);
     });
 
+    test("used up, after the move: Try again waits while the chat catches up after a reconnect", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"], { movedTo: "claude:work" });
+      const card = page.getByTestId("used-up");
+      const again = card.getByTestId("used-up-retry");
+      await expect(again).toBeEnabled();
+      // Back after a reconnect, this chat's follow not answered yet: nothing is sent again.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          transcripts: Object.fromEntries(
+            Object.entries(state.transcripts).map(([key, transcript]) => [
+              key,
+              { ...transcript, behind: true as const },
+            ]),
+          ),
+        }));
+      });
+      await expect(again).toBeDisabled();
+      await keepCommands(page, true);
+      await again.click({ force: true });
+      expect(await commands(page)).toEqual([]);
+    });
+
     test("used up with no reset time: used up for now, and Move to", async ({ page }) => {
       await usedUp(page, ["claude:claude"], { forNow: true });
       const card = page.getByTestId("used-up");

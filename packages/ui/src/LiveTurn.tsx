@@ -486,7 +486,7 @@ export function RunEnding({
         binding={binding}
         accounts={accounts}
         connection={connection}
-        retry={resend ? { send: tryAgain, busy: retrying, error: retryError } : null}
+        retry={resend ? { send: tryAgain, busy: retrying, error: retryError, held: behind } : null}
       />
     );
   }

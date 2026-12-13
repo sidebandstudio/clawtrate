@@ -368,10 +368,11 @@ export function Composer({
     if (files.length > 0) keptFiles.set(draftKey, files);
     else keptFiles.delete(draftKey);
   }, [draftKey, files]);
-  // Files live only in this window: a restart asks first while any wait here.
+  // Files live only in this window: a restart asks first while any wait here, also while this
+  // composer is away and its files are kept for its return (`keptFiles`).
   useEffect(() => {
     holdFiles(draftKey, files.length);
-    return () => holdFiles(draftKey, 0);
+    return () => holdFiles(draftKey, keptFiles.get(draftKey)?.length ?? 0);
   }, [draftKey, files.length]);
   // Passages from "Ask about this", sent above the words; they stay with this task and gateway.
   // The task's session, once its history named one: a task that later takes this key is another.
@@ -1072,6 +1073,12 @@ export function Composer({
   };
   const choose = (row: MenuRow) => {
     if (!picker) return;
+    // A skill attaches as it is chosen: while nothing is written (held, or offline), choosing it
+    // changes nothing in the draft, its words and chips as they were.
+    if (row.attach && !connected) {
+      setPicker(null);
+      return;
+    }
     const caret = focusRef.current?.selectionStart ?? text.length;
     // A mention stays where it was typed, as text; a skill or command becomes a chip (`chosenText`).
     const chosen = chosenText(text, picker, caret, row);

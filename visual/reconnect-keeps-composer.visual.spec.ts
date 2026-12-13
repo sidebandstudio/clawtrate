@@ -252,6 +252,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
       const notice = page.getByRole("alert").filter({ hasText: "Couldn't stop Otto." });
       const retry = notice.getByRole("button", { name: "Try again" });
       await expect(retry).toHaveAttribute("aria-disabled", "true");
+      await picture(page, "reconnect-stop-notice-held-dark-1440.png");
       await retry.click({ force: true });
     });
     expect(sent).toEqual([]);
@@ -397,6 +398,88 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     await page.getByRole("button", { name: "Close settings" }).click();
     await expect(page.getByText(READ_ONLY)).toBeVisible();
     await expect(field(page)).toHaveCount(0);
+  });
+
+  test("F-287: a held file away on Routines still makes a restart ask first, and comes back", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&updates=ready`);
+    await fixture(page, (state) => ({
+      ...state,
+      connection: {
+        ...state.connection,
+        engine: true as const,
+        computer: "this Mac",
+        requestedScopes: [],
+      },
+    }));
+    await page
+      .locator('.composer input[type="file"]')
+      .setInputFiles([
+        { name: "disk-notes.txt", mimeType: "text/plain", buffer: Buffer.from("du") },
+      ]);
+    await expect(page.locator(".composer .attachments")).toContainText("disk-notes.txt");
+    await drop(page);
+    await page.locator(".rail-top").getByRole("button", { name: "Routines" }).click();
+    await expect(page.getByTestId("routines-view")).toBeVisible();
+    // Settings > Updates: restarting asks first, the file still counted though no composer shows.
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "Updates", exact: true }).click();
+    await settings.getByRole("button", { name: "Restart to Update" }).click();
+    const confirm = page
+      .locator(":popover-open")
+      .getByRole("button", { name: "Restart", exact: true });
+    if (await confirm.count()) await confirm.click();
+    const ask = page.getByRole("alertdialog", { name: "Restart to update?" });
+    await expect(ask).toContainText(
+      "1 file added to a message hasn't been sent yet. Restarting discards it.",
+    );
+    await ask.getByRole("button", { name: "Cancel" }).click();
+    await expect(ask).toHaveCount(0);
+    await settings.getByRole("button", { name: "Close settings" }).click();
+    await expect(settings).toHaveCount(0);
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: /^Disk almost full/ })
+      .click();
+    await expect(page.locator(".composer .attachments")).toContainText("disk-notes.txt");
+  });
+
+  test("F-287: a skill chosen while held from a menu read before changes nothing", async ({
+    page,
+  }) => {
+    await onEngine(page);
+    await page.evaluate(() => {
+      const fixture = (
+        window as unknown as { clawtrateFixture: { invoke: (c: unknown) => Promise<unknown> } }
+      ).clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = async (command: unknown) => {
+        const each = command as { type: string; trigger?: string };
+        const answer = await invoke(command);
+        if (each.type !== "readComposerMenu" || each.trigger !== "/") return answer;
+        return [
+          {
+            kind: "your-skill",
+            name: "moon-phase",
+            description: "Use when someone asks about tonight's moon.",
+            insert: "/skill s_moon_phase",
+            attach: { skillId: "moon-phase-skill", revision: "0123456789abcdef" },
+          },
+          ...(answer as unknown[]),
+        ];
+      };
+    });
+    await field(page).click();
+    await page.keyboard.type("/moon");
+    await expect(page.getByRole("option", { name: /moon-phase/ })).toBeVisible();
+    const from = (await commands(page)).length;
+    await drop(page);
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("token-chip")).toHaveCount(0);
+    await expect(field(page)).toHaveValue("/moon");
+    expect(await sentSince(page, from)).toEqual([]);
   });
 
   test("F-287: a read-only host keeps its read-only bar, reconnecting or not", async ({ page }) => {
