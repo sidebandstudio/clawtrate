@@ -643,7 +643,11 @@ describe("#55: a long chat while a reply streams", () => {
         ]),
       ],
       runs: [
-        finished("run-0", "u1:0", [...HISTORY.runs[0]!.steps, sent("m1", "marlow", "run-m"), sent("m2", "pip", "run-p")]),
+        finished("run-0", "u1:0", [
+          ...HISTORY.runs[0]!.steps,
+          sent("m1", "marlow", "run-m"),
+          sent("m2", "pip", "run-p"),
+        ]),
       ],
     };
     const { client, renderer, stream } = await opened(history);

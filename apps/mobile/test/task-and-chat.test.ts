@@ -148,7 +148,10 @@ const HISTORY = [
   botSaid("b1:1", BOT_TEXT),
 ];
 /** The page before `HISTORY`. */
-const EARLIER = [said("user", "u0:0", "Pack the tent", { messageId: "u0" }), botSaid("b0:1", "Tent packed.")];
+const EARLIER = [
+  said("user", "u0:0", "Pack the tent", { messageId: "u0" }),
+  botSaid("b0:1", "Tent packed."),
+];
 /** The question the run asks, as core keeps it. */
 const QUESTION: QuestionCard = {
   id: ASKED,
@@ -248,7 +251,13 @@ async function phone(
       ],
       ...(options.links && {
         main: [
-          task({ key: HIDDEN, botId: "main", sessionId: "s-hidden", title: "Routing", updatedAt: 5 }),
+          task({
+            key: HIDDEN,
+            botId: "main",
+            sessionId: "s-hidden",
+            title: "Routing",
+            updatedAt: 5,
+          }),
         ],
       }),
     },
@@ -269,7 +278,10 @@ async function phone(
   const leave = (key: string) =>
     client.store.update((now) => ({
       ...now,
-      tasksByBot: { ...now.tasksByBot, otto: now.tasksByBot.otto!.filter((each) => each.key !== key) },
+      tasksByBot: {
+        ...now.tasksByBot,
+        otto: now.tasksByBot.otto!.filter((each) => each.key !== key),
+      },
     }));
   const send = async (command: BridgeCommand): Promise<unknown> => {
     sent.push(command);

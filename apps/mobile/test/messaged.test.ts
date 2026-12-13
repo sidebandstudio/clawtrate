@@ -726,9 +726,17 @@ function sentHistory(message = MESSAGE): Earlier {
         outcomeKnown: false,
         steps: [
           ran("c1", "read", "Read", { path: "plan.md" }, "the plan", AT + 3000),
-          ran("c2", "sessions_send", "Sessions Send", ASKED_MARLOW(message), MARLOW_ANSWER, AT + 4000, {
-            sessionKey: MARLOW_KEY,
-          }),
+          ran(
+            "c2",
+            "sessions_send",
+            "Sessions Send",
+            ASKED_MARLOW(message),
+            MARLOW_ANSWER,
+            AT + 4000,
+            {
+              sessionKey: MARLOW_KEY,
+            },
+          ),
           ran("c3", "sessions_send", "Sessions Send", ASKED_PIP, PIP_ANSWER, AT + 5000, {
             sessionKey: PIP_KEY,
           }),
@@ -1381,9 +1389,17 @@ describe("where the cards meet how a run ended, on iPhone (#55, #58, #818)", () 
             unansweredInHistory: true,
             ...(together ? {} : { errorItemId: "a4:3" }),
             steps: [
-              ran("c2", "sessions_send", "Sessions Send", ASKED_MARLOW(MESSAGE), MARLOW_ANSWER, AT + 3000, {
-                sessionKey: MARLOW_KEY,
-              }),
+              ran(
+                "c2",
+                "sessions_send",
+                "Sessions Send",
+                ASKED_MARLOW(MESSAGE),
+                MARLOW_ANSWER,
+                AT + 3000,
+                {
+                  sessionKey: MARLOW_KEY,
+                },
+              ),
             ],
           }),
         ],

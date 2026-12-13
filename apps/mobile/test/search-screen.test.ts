@@ -107,11 +107,16 @@ const PLAN = "agent:pip:plan";
 const AT = Date.UTC(2026, 10, 16, 14, 0);
 const DISK_HISTORY = [
   said("user", "u1:0", "Is the disk full?", { timestamp: AT, messageId: "u1" }),
-  said("assistant", "b1:1", [{ kind: "text", text: "Yes. Clear the transcode cache.", messageId: "b1" }], {
-    timestamp: AT + 60_000,
-    messageId: "b1",
-    runless: true,
-  }),
+  said(
+    "assistant",
+    "b1:1",
+    [{ kind: "text", text: "Yes. Clear the transcode cache.", messageId: "b1" }],
+    {
+      timestamp: AT + 60_000,
+      messageId: "b1",
+      runless: true,
+    },
+  ),
 ];
 
 const PLAN_HISTORY = [said("user", "p1:0", "Plan the week", { timestamp: AT, messageId: "p1" })];
@@ -158,9 +163,23 @@ async function phone(
       ],
       tasksByBot: {
         otto: [
-          task({ key: DISK, botId: "otto", sessionId: "s-disk", title: "Disk almost full", updatedAt: 20 }),
+          task({
+            key: DISK,
+            botId: "otto",
+            sessionId: "s-disk",
+            title: "Disk almost full",
+            updatedAt: 20,
+          }),
         ],
-        pip: [task({ key: PLAN, botId: "pip", sessionId: "s-plan", title: "Plan the week", updatedAt: 10 })],
+        pip: [
+          task({
+            key: PLAN,
+            botId: "pip",
+            sessionId: "s-plan",
+            title: "Plan the week",
+            updatedAt: 10,
+          }),
+        ],
       },
       transcripts: { [PLAN]: transcript(PLAN, PLAN_HISTORY) },
     }),
@@ -551,9 +570,7 @@ describe("a message still being read", () => {
 
 describe("where a result opens", () => {
   it("Open the task at its latest opens no conversation that replaced the one searched", async () => {
-    const { client, renderer, opened } = await found("cache", [
-      hit({ messageId: "gone-1" }),
-    ]);
+    const { client, renderer, opened } = await found("cache", [hit({ messageId: "gone-1" })]);
     await press(option(renderer, `message:${DISK}:gone-1`));
     await settle(() => all(renderer, `search-option-message:${DISK}:gone-1:latest`).length === 1);
     // Another conversation replaces the task's.
@@ -571,11 +588,16 @@ describe("where a result opens", () => {
   it("a task not in this device's task list says so in the list's words, and isn't read", async () => {
     const other = "agent:otto:other";
     const history = Promise.resolve([
-      said("assistant", "o1:0", [{ kind: "text", text: "Clear the transcode cache.", messageId: "o1" }], {
-        timestamp: AT,
-        messageId: "o1",
-        runless: true,
-      }),
+      said(
+        "assistant",
+        "o1:0",
+        [{ kind: "text", text: "Clear the transcode cache.", messageId: "o1" }],
+        {
+          timestamp: AT,
+          messageId: "o1",
+          runless: true,
+        },
+      ),
     ]);
     const { renderer, commands, opened } = await found(
       "cache",

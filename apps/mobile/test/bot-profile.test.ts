@@ -22,12 +22,7 @@ import {
   type ProfileRoute,
   type RoutinesRoute,
 } from "../src/navigation.ts";
-import {
-  createProfileReader,
-  profileConnection,
-  profileIssue,
-  profileWords,
-} from "../src/profile-read.ts";
+import { createProfileReader, profileConnection, profileWords } from "../src/profile-read.ts";
 
 import { BotProfile } from "../src/screens/BotProfile.tsx";
 import { themeFor, ThemeContext, TOUCH } from "../src/theme/index.ts";
@@ -103,7 +98,11 @@ function fixture(admin = false) {
       refreshProfileBot: vi.fn(async (_bot: string, _stamp: unknown, _why?: string) => {}),
       readProfileSettings: vi.fn(async (_bot: string, _stamp: unknown) => SETTINGS),
       readProfileInstruction: vi.fn(
-        async (_bot: string, _stamp: unknown, _name: string): Promise<{
+        async (
+          _bot: string,
+          _stamp: unknown,
+          _name: string,
+        ): Promise<{
           text: string;
           cut: boolean;
         } | null> => null,
