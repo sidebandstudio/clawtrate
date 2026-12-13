@@ -64,6 +64,7 @@ import {
   parseModelRef,
   type ChosenDefaults,
   type DefaultsBackupEdit,
+  type FolderRemoval,
   type ModelList,
   type ModelRefresh,
 } from "./accounts.ts";
@@ -1405,7 +1406,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   chooseSignInAccount: void;
   saveApiKey: { profileId: string | null };
   setAccountLabel: void;
-  disconnectAccount: void;
+  /** On the engine, what became of its folder; nothing from a gateway. */
+  disconnectAccount: { folder?: FolderRemoval } | void;
   setNewBotsStart: void;
   confirmAccountHome: void;
   createBot: CreatedBot;
