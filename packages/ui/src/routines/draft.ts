@@ -188,6 +188,19 @@ function readDraft(routine: Routine, now: number): Draft {
   return { ...base, locked: schedule };
 }
 
+/**
+ * The draft the editor opens with (F-189): an existing routine's own, its time and zone kept, so
+ * a save sends its schedule only once the person changes it; a new routine's in this device's zone.
+ */
+export function openingDraft(
+  routine: Routine | undefined,
+  botId: string,
+  routines: Routine[],
+  now: number,
+): Draft {
+  return routine ? draftOf(routine, now) : { ...newDraft(botId, routines, now), tz: "auto" };
+}
+
 export const zoneOf = (draft: Draft) => (draft.tz === "auto" ? viewerZone() : draft.tz);
 
 const schedule = (over: Partial<RoutineSchedule>): RoutineSchedule => ({
