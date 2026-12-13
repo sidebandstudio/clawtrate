@@ -5650,7 +5650,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-017 jobs: on iPhone, a bot's job shows beside its name on Home only when it fits whole, and a row shows its task's reply",
+    "on the engine: F-017 jobs: on iPhone, a bot's job shows beside its name on Home only when it fits whole, and Recent shows the task's reply",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -5662,7 +5662,7 @@ describe("the iOS app", () => {
         label: "Tidies the media box and checks backups",
       });
       await engineCommand(url, credential, "bot.update", { botId: pip, label: "Trips" });
-      await engineTask(url, credential, otto!, "Water the beds", "Garden");
+      const garden = await engineTask(url, credential, otto!, "Water the beds", "Garden");
       if (await shoot()) {
         simctlOnce(["ui", env.device, "appearance", "dark"]);
         onTestFinished(() => {
@@ -5672,7 +5672,7 @@ describe("the iOS app", () => {
       launch({ fresh: true, engine: true });
       await steps("engine-home-jobs", [
         waitFor({ id: "home" }, 120_000),
-        waitFor({ id: `bot-preview-${otto}`, text: lit(ENGINE_REPLY) }, 120_000),
+        waitFor({ id: `recent-preview-${garden}`, text: lit(ENGINE_REPLY) }, 120_000),
         see({ id: `bot-name-${otto}`, text: "Otto" }),
         see({ id: `bot-time-${otto}` }),
         notSee({ id: `bot-label-${otto}` }),
@@ -5686,7 +5686,7 @@ describe("the iOS app", () => {
       try {
         await steps("engine-home-jobs-largest", [
           waitFor({ id: `bot-label-${otto}`, text: "Tidies the media box and checks backups" }),
-          see({ id: `bot-preview-${otto}`, text: lit(ENGINE_REPLY) }),
+          see({ id: `recent-preview-${garden}`, text: lit(ENGINE_REPLY) }),
         ]);
         await shoot(`engine-home-jobs-largest-${form}`, "dark");
       } finally {
@@ -6562,7 +6562,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-017: on iPhone, Home shows the latest interaction's preview and time beside the bot's name and avatar, and a working creature moves unless Reduce Motion is on",
+    "on the engine: F-017: on iPhone, Home shows the latest interaction in Recent and the time beside the bot's name and avatar, and a working creature moves unless Reduce Motion is on",
     { tags: ["engine"] },
     async ({ annotate }) => {
       const engine = env.engine;
@@ -6606,12 +6606,12 @@ describe("the iOS app", () => {
       await steps("engine-home-interaction", [
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: `bot-name-${otto}`, text: "Wren" }, 60_000),
-        waitFor({ id: `bot-preview-${otto}`, text: `${lit(source!.slice(0, 20))}.*` }, 60_000),
+        waitFor({ id: `recent-preview-${latest}`, text: `${lit(source!.slice(0, 20))}.*` }, 60_000),
       ]);
       await shoot("engine-home-interaction");
       const earliestClock = Date.now() - 30_000;
       const home = await layout();
-      const preview = home.get(`bot-preview-${otto}`)![0]!;
+      const preview = home.get(`recent-preview-${latest}`)![0]!;
       const stamp = home.get(`bot-time-${otto}`)![0]!;
       const expectedTimes = [earliestClock, Date.now()].map((now) =>
         rowTime(shown.updatedAt, now).replace(/\s+/g, " "),
@@ -6624,13 +6624,13 @@ describe("the iOS app", () => {
       expect(expectedTimes).toContain(time);
       expect(preview.y2 - preview.y1).toBeLessThan(2 * SIZE_TOKENS["text-md"]);
       expect(stamp.x1).toBeGreaterThan(home.get(`bot-name-${otto}`)![0]!.x2);
-      expect(Math.abs(home.get(`bot-${otto}`)![0]!.x2 - stamp.x2 - 10)).toBeLessThanOrEqual(2);
+      expect(Math.abs(home.get(`bot-${otto}`)![0]!.x2 - stamp.x2 - 12)).toBeLessThanOrEqual(2);
 
       // Map points inside the shared scene to the Home row's avatar.
       const side = TOUCH.avatarRow;
       const avatarBounds = (positions: Awaited<ReturnType<typeof layout>>, id: string) => {
         const row = positions.get(`bot-${id}`)![0]!;
-        return [row.x1 + 10, (row.y1 + row.y2 - side) / 2] as const;
+        return [row.x1 + 12, (row.y1 + row.y2 - side) / 2] as const;
       };
       const expectPaint = (
         positions: Awaited<ReturnType<typeof layout>>,
@@ -6710,7 +6710,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-015 F-017 F-019: on iPhone, Home lifts no bot, not one named Clawtrate Main Bot either, and lists the bots by latest activity with their avatar, name, label, preview and time",
+    "on the engine: F-015 F-017 F-019: on iPhone, Home lifts no bot, not one named Clawtrate Main Bot either, and lists the bots by latest activity with their avatar, name, label and time, with previews in Recent",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -6767,7 +6767,7 @@ describe("the iOS app", () => {
           waitFor({ id: `bot-${bot.id}`, text: `${lit(bot.name)}, 1 task.*` }, 60_000),
           notSee({ id: `bot-${bot.id}`, text: ".*, primary bot.*" }),
           see({ id: `bot-label-${bot.id}`, text: lit(bot.label) }),
-          see({ id: `bot-preview-${bot.id}`, text: lit(bot.line) }),
+          notSee({ id: `bot-preview-${bot.id}` }),
           see({ id: `bot-time-${bot.id}`, text: ".+" }),
         ]),
         // In order of their latest activity, newest first, the one named Clawtrate Main Bot too.
@@ -6793,14 +6793,15 @@ describe("the iOS app", () => {
         expect(plainPreview(newest(bot.tasks.filter((task) => !task.isMain)).preview)).toBe(
           bot.line,
         );
-        expect(positions.get(`bot-preview-${bot.id}`)?.[0]?.text).toBe(bot.line);
+        const preview = positions.get(`recent-preview-${latest.key}`)?.[0]?.text;
+        expect(preview).toBe(order.indexOf(bot) < 3 ? bot.line : undefined);
       }
       await shoot("engine-home");
     },
   );
 
   it(
-    "on the engine: F-016 F-027 F-266 F-417 F-624: on iPhone, Home offers no way to arrange the bots: no Sort or Edit order, no Hidden bots, a swiped row shows no Pin or Hide, and a held bot's sheet has no Hide, Move to… or Move up and down",
+    "on the engine: F-016 F-027 F-266 F-417 F-624: on iPhone, Home offers no way to arrange the bots: no Sort or Edit order, no Hidden bots, a swiped row shows no Pin or Hide, and a held bot's menu has no Hide, Move to… or Move up and down",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -6850,7 +6851,7 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-arrange-sheet", "dark");
         await steps("engine-arrange-sheet-closed", [
-          tap("Cancel"),
+          tap({ point: "50%,95%" }),
           waitGone("Profile"),
           waitFor(row!),
         ]);
@@ -9936,6 +9937,148 @@ describe("the iOS app", () => {
     if (!env.engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
     return env.engine;
   };
+
+  it(
+    "on the engine: F-704 F-705 F-706 F-238: iPhone Home opens waiting work, starts tasks, keeps drafts and switches chats",
+    { tags: ["engine"], timeout: 40 * 60_000 },
+    async () => {
+      const { url, credential } = ownEngine();
+      const names = ["Pip", "Otto", "Ada"];
+      const [pip] = await engineBots(url, credential, ["Pip"], ENGINE_WORK_ASKER);
+      const [otto] = await engineBots(url, credential, ["Otto"], ENGINE_APPROVER);
+      const [ada] = await engineBots(url, credential, ["Ada"], ENGINE_NOTER);
+      onTestFinished(() => engineRemoveBots(url, credential, names));
+      const question = await engineTask(
+        url,
+        credential,
+        pip!,
+        "Water the garden",
+        "Watering schedule",
+      );
+      await until("the first question", async () =>
+        (await engineRequests(url, credential, question)).find((row) => row.status === "open"),
+      );
+      const approval = await engineTask(url, credential, otto!, "Tidy the shed", "Garden tools");
+      const recent = await engineTask(url, credential, ada!, "Two packets of beans", "Seed order");
+      const back = { id: "back" };
+      const home = { id: "home" };
+      const field = { id: "composer-field" };
+      const start = { id: "home-new-task" };
+      const words = "Plan a Saturday walk";
+      const shots = await shoot();
+      if (shots) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      onTestFinished(() => {
+        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+      launch({ fresh: true, engine: true });
+      await steps("home-work", [
+        waitFor(home, 120_000),
+        waitFor({ id: `need-${question}`, text: ".*Question.*" }, 60_000),
+        waitFor({ id: `need-${approval}`, text: ".*Approval.*" }, 60_000),
+        waitFor({ id: `recent-${recent}` }),
+        see(start),
+      ]);
+      await shoot("home-work", "dark");
+      await steps("home-question", [
+        tap({ id: `need-${question}` }),
+        waitFor({ id: "question-card" }, 60_000),
+        see({ id: "question-title", text: lit(ENGINE_BED) }),
+      ]);
+      await shoot("home-question", "dark");
+      await steps("home-approval", [
+        tap(back),
+        waitFor({ id: `need-${approval}` }),
+        tap({ id: `need-${approval}` }),
+        waitFor({ id: "pending-approval" }, 60_000),
+      ]);
+      await shoot("home-approval", "dark");
+      await steps("home-recent", [
+        tap(back),
+        waitFor({ id: `recent-${recent}` }),
+        tap({ id: `recent-${recent}` }),
+        waitFor(lit("Noted: Two packets of beans"), 60_000),
+        typeInto("composer-field", "Add another packet"),
+        tap(back),
+        waitFor({ id: `recent-${recent}`, text: ".*Draft.*Add another packet.*" }),
+      ]);
+      await shoot("home-draft", "dark");
+      await steps("home-all", [
+        scrollTo({ id: "home-all" }, "DOWN"),
+        tap({ id: "home-all" }),
+        waitFor({ id: `all-${recent}` }),
+      ]);
+      await shoot("home-all", "dark");
+      await steps("home-resume", [
+        tap({ id: `all-${recent}` }),
+        waitFor({ id: "composer-field", text: ".*Add another packet.*" }),
+        tap(back),
+        waitFor({ id: "all-tasks" }),
+        tap(back),
+        waitFor(start),
+        tap(start),
+        waitFor(field),
+      ]);
+      await shoot("home-new", "dark");
+      await steps("home-choose", [
+        typeInto("composer-field", words),
+        tap({ id: "new-task-bot" }),
+        waitFor({ id: `choose-${ada}` }),
+      ]);
+      await shoot("home-bots", "dark");
+      await steps("home-unsent", [
+        tap({ id: `choose-${ada}` }),
+        waitFor({ id: "new-task-bot", text: ".*Ada.*" }),
+        see({ id: "composer-field", text: `.*${words}.*` }),
+        tap(back),
+        waitFor({ id: `recent-new:${ada}`, text: `.*Draft.*${words}.*` }),
+      ]);
+      expect(await engineTasks(url, credential, ada!)).toHaveLength(2);
+      await shoot("home-unsent", "dark");
+      await steps("home-send", [
+        tap({ id: `recent-new:${ada}` }),
+        waitFor({ id: "composer-field", text: `.*${words}.*` }),
+        tap({ id: "send" }),
+        waitFor(lit(`Noted: ${words}`), 90_000),
+        { longPressOn: back },
+        waitFor("Home"),
+        see(".*Seed order.*"),
+      ]);
+      await shoot("home-back-menu", "dark");
+      await steps("home-switch", [
+        tap(".*Seed order.*"),
+        waitFor({ id: "composer-field", text: ".*Add another packet.*" }),
+        { longPressOn: back },
+        tap("Home"),
+        waitFor(start),
+        tap(start),
+        waitFor({ id: "new-task-bot", text: ".*Ada.*" }),
+        tap(back),
+        waitFor(home),
+        notSee({ id: `recent-new:${ada}` }),
+        scrollTo({ id: `bot-${ada}` }, "DOWN"),
+      ]);
+      await shoot("home-roster", "dark");
+      await steps("home-held", [
+        ...holdUntilShown({ id: `bot-${ada}` }, "Profile", "Hold Ada"),
+        see("Copy link"),
+      ]);
+      await shoot("home-held", "dark");
+      await steps("home-close-menu", [tap({ point: "5%,10%" }), waitGone("Profile")]);
+      if (shots) {
+        textSize("accessibility-extra-extra-extra-large");
+        try {
+          await steps("home-large", [
+            scrollTo({ id: `need-${question}` }, "UP", LARGEST_TEXT_SCROLL_MS),
+            still,
+          ]);
+          await shoot("home-large", "dark");
+        } finally {
+          textSize("large");
+        }
+      }
+      expect(await engineTasks(url, credential, ada!, 3)).toHaveLength(3);
+    },
+  );
 
   // Three turns that each wait on a question, and their Maestro steps: most of an hour on a hosted
   // runner, as the gateway's version took.

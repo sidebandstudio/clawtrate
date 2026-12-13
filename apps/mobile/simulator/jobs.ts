@@ -125,6 +125,7 @@ export const OWN_START: readonly string[] = [
   "F-014:", // pairs with write to pin and unpin
   "F-648:", // pairs with write at a protected address of its own
   "on the engine: on iPhone, Home lists", // runs on an engine, with no gateway
+  "on the engine: F-704 F-705 F-706 F-238:",
   "on the engine: hidden controls:", // runs on an engine, with no gateway
   "on the engine: joins by a setup code:", // runs on an engine, with no gateway
   "on the engine: connecting, can't reach and Machines:", // runs on an engine, with no gateway
