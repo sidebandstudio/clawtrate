@@ -93,13 +93,13 @@ export const RESOLVE_TRIES = 3;
 
 /** Why a turn did not start: its bot's settings kept changing as it was about to. */
 export const SETTINGS_CHANGED_LINE =
-  "This bot's settings changed as this was starting. Send it again.";
+  "This bot's settings changed before it could start. Try again.";
 
 /**
  * What a turn runs on as the record has it now, for a task: its bot's agent, subscription (its
  * agent's default when the one it names is not of its agent, as `resolveBot` takes it), model,
- * effort, speed and model choice, and the task's own model. Compared before and after a bot is
- * resolved, to tell whether any of them changed meanwhile.
+ * effort, speed, permissions and model choice, and the task's own model. Compared before and
+ * after a bot is resolved, to tell whether any of them changed meanwhile.
  */
 function settingsOf(state: StateView, taskId: string, botId: string): string {
   const row = state.bot(botId);
@@ -107,8 +107,17 @@ function settingsOf(state: StateView, taskId: string, botId: string): string {
   if (row === undefined || task === undefined) return "";
   const named = state.subscription(row.subscription);
   const subscription = named?.agent === row.agent ? row.subscription : row.agent;
-  const { agent, model, effort, fast, modelSubscription } = row;
-  return JSON.stringify([agent, subscription, model, effort, fast, modelSubscription, task.model]);
+  const { agent, model, effort, fast, permissions, modelSubscription } = row;
+  return JSON.stringify([
+    agent,
+    subscription,
+    model,
+    effort,
+    fast,
+    permissions,
+    modelSubscription,
+    task.model,
+  ]);
 }
 
 /** How a bot runs: what `resolveBot` answers. */

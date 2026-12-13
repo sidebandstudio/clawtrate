@@ -772,3 +772,88 @@ describe("a bot a newer build made on an agent this one doesn't offer, kept as i
     ).toEqual({ model: "m1", model_subscription: "work", subscription: "codex" });
   });
 });
+
+describe("a bot's permissions changed as its turn is about to start", () => {
+  /**
+   * A Codex bot behind the engine's own resolver, and a change committed while the resolver runs,
+   * after it has read the record: the turn must not start on what it read.
+   */
+  function engineWith(change: (record: EngineRecord, botId: string) => void) {
+    const path = recordPath();
+    const record = testRecord(path, { newId: randomUUID });
+    const root = tempDir("bots-");
+    const clock = manualClock();
+    clock.advance(10_000);
+    const scripted = new ScriptedAgent({ turns: [[SAY], [SAY]], sessionId: "session-1" });
+    const adapter: AgentAdapter = {
+      kind: "codex",
+      capabilities: () => scripted.capabilities(),
+      openSession: (input) => (afterOpen?.(), scripted.openSession(input)),
+    };
+    let afterOpen: (() => void) | undefined;
+    let pending = true;
+    const real = createBotResolver({ record, botsRoot: root, rules: "" });
+    const resolveBot = async (botId: string) => {
+      const resolved = await real(botId);
+      if (pending) {
+        pending = false;
+        change(record, botId);
+      }
+      return resolved;
+    };
+    const runner = createTurnRunner({
+      record,
+      agents: new Map([["codex", adapter]]),
+      resolveBot,
+      live: new Live(),
+      clock,
+      env: { ENGINE_TEST: "yes" },
+    });
+    onTestFinished(() => runner.close());
+    const worker = record.startWorker({
+      handlers: { ...runner.handlers, ...botEffectHandlers(record, root) },
+      now: clock.now,
+    });
+    const setUp = async (permissions: "full" | "ask") => {
+      const made = commit(record, "bot.create", {
+        name: "Ada",
+        job: "Helps.",
+        agent: "codex",
+        permissions,
+      });
+      await worker.drain();
+      const taskId = madeId(commit(record, "task.create", { botId: madeId(made), title: "Plan" }));
+      return { taskId, botId: madeId(made) };
+    };
+    const turn = async (taskId: string) => {
+      commit(record, "message.send", { taskId, text: "Hello" });
+      await worker.drain();
+      return record.snapshot(taskId).turns.at(-1)!;
+    };
+    return { record, scripted, setUp, turn, onOpen: (fn: () => void) => (afterOpen = fn) };
+  }
+  const setPermissions = (to: "full" | "ask") => (record: EngineRecord, botId: string) =>
+    commit(record, "bot.update", { botId, permissions: to });
+
+  it("from full access to ask: the turn starts with ask, never with full access", async () => {
+    const e = engineWith(setPermissions("ask"));
+    const { taskId } = await e.setUp("full");
+    expect(await e.turn(taskId)).toMatchObject({ status: "finished" });
+    expect(e.scripted.opened.map((each) => each.permissionMode)).toEqual(["ask"]);
+  });
+
+  it("from ask to full access: the turn starts on the change, never on what was read before", async () => {
+    const e = engineWith(setPermissions("full"));
+    const { taskId } = await e.setUp("ask");
+    expect(await e.turn(taskId)).toMatchObject({ status: "finished" });
+    expect(e.scripted.opened.map((each) => each.permissionMode)).toEqual(["full-access"]);
+  });
+
+  it("changed once the turn has begun: the begun turn keeps what it began with", async () => {
+    const e = engineWith(() => {});
+    const { taskId, botId } = await e.setUp("full");
+    e.onOpen(() => setPermissions("ask")(e.record, botId));
+    expect(await e.turn(taskId)).toMatchObject({ status: "finished" });
+    expect(e.scripted.opened.map((each) => each.permissionMode)).toEqual(["full-access"]);
+  });
+});
