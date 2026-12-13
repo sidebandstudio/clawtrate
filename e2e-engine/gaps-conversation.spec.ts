@@ -10,7 +10,14 @@ import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { seedBot, seedCommand, seedTask } from "./seed.ts";
 import { STEER_ME } from "../apps/desktop/src/engine/scripted-agents.ts";
 import { HANDED_OVER } from "./handed.ts";
-import { HEDGE, LONG_REPLY, SAID, startScriptEngine, type ScriptEngine } from "./script-engine.ts";
+import {
+  HEDGE,
+  LONG_REPLY,
+  SAID,
+  startScriptEngine,
+  SWEEP,
+  type ScriptEngine,
+} from "./script-engine.ts";
 import { openViewer } from "./viewer.ts";
 
 let own: ScriptEngine;
@@ -1359,6 +1366,61 @@ test("F-566 F-587 F-565: a task a bot started with the engine's start_task is a 
   ).toBe(true);
 });
 
+// The engine's card has no brief line and no report (packages/core/src/started-task-card.ts:376
+// `brief: null`, :385 `reportedBack: null`), and the engine's start_task sends nothing back to the
+// task it was started from (packages/engine/src/tools/start-task.ts:21-33). So the gateway's
+// `started-task-brief`, "‹Bot› reported back." (`started-task-reported`), its one report and the
+// focus on "‹label› finished." have no engine form yet; the brief is checked where the engine draws
+// it, as the started task's first turn, and the card's own announcement of its state stands for
+// the report (packages/ui/src/cards/StartedTaskCard.tsx:57-62).
+test("F-587: a task a bot starts with the engine's start_task is a card where it was asked, works, reaches Done and says so, and opens that task, which ran the bot's brief to its end", async ({
+  page,
+}) => {
+  const { botId, key } = await botWithTask(page, "Goldeneye", "Path chores");
+  await send(page, "Please start a slow task for the path");
+  await expect(said(page, SAID.startedSlow)).toBeVisible();
+  // A card where it was asked, with the bot doing the work and the task's name.
+  const card = transcript(page).getByRole("group", { name: `Started a task: ${SWEEP.title}` });
+  await expect(card).toHaveCount(1);
+  await expect(card.locator(".messaged-verb")).toHaveText("Started a task");
+  await expect(card.locator(".messaged-who")).toHaveText("Goldeneye");
+  await expect(card.locator(".started-title")).toHaveText(SWEEP.title);
+  // While the brief's run goes on, the card says the task works.
+  await expect(card.locator(".state")).toHaveText("Working");
+  const started = (await listedTasks(botId)).find((task) => task.title === SWEEP.title)!;
+  expect(started.startedBy).toEqual({ botId, fromKey: key });
+  // Let go, the run ends: the card reads Done, and says so once, in words.
+  await expect
+    .poll(async () => {
+      own.release();
+      return card.locator(".state").textContent();
+    })
+    .toBe("Done");
+  await expect(page.getByTestId("card-announcer")).toHaveText(`${SWEEP.title}: Done`);
+  await expect(transcript(page).getByText("Started a helper")).toHaveCount(0);
+  await expect(transcript(page).getByTestId("started-task-card")).toHaveCount(1);
+  // Open task opens that task: the bot's brief its first turn, run to its end.
+  await card.getByRole("button", { name: `Open ${SWEEP.title}` }).click();
+  await expect(
+    page.getByRole("button", { name: `Goldeneye, ${SWEEP.title}. Show details.` }),
+  ).toBeVisible();
+  await expect(page.getByTestId("started-by")).toContainText(
+    "Goldeneye started this task from Path chores",
+  );
+  const brief = transcript(page).getByTestId("task-brief");
+  await expect(brief.locator("figcaption")).toHaveText("Goldeneye's brief");
+  await expect(brief).toContainText(SWEEP.brief);
+  await expect(said(page, SAID.done)).toHaveCount(1);
+  expect(own.turns.filter((turn) => turn.text === SWEEP.brief)).toHaveLength(1);
+  // Back where it was asked, the one card still reads Done.
+  await page.getByRole("button", { name: "Open Path chores" }).click();
+  await expect(
+    page.getByRole("button", { name: "Goldeneye, Path chores. Show details." }),
+  ).toBeVisible();
+  await expect(transcript(page).getByTestId("started-task-card")).toHaveCount(1);
+  await expect(card.locator(".state")).toHaveText("Done");
+});
+
 test("F-074 F-285: a file chosen with + reaches the agent; one over the engine's limit stays a marked chip, holds Send until removed, and the valid 1 MiB file then sends", async ({
   page,
 }) => {
@@ -1472,10 +1534,11 @@ test.describe("on an agent that steers", () => {
     await send(page, "Please steer me");
     await expect(said(page, STEER_ME)).toBeVisible();
     await send(page, "Only the photos from this year.");
+    // The person's own turn: the reply echoes the steer's words.
     const steer = transcript(page)
-      .getByTestId("transcript-turn")
-      .filter({ hasText: "Only the photos from this year." })
-      .first();
+      .locator('[data-testid="transcript-turn"][data-role="user"]')
+      .filter({ hasText: "Only the photos from this year." });
+    await expect(steer).toHaveCount(1);
     await expect(steer.locator(".msg-caption")).toHaveText("Steer");
     const reply = transcript(page)
       .getByTestId("transcript-turn")
@@ -1502,13 +1565,14 @@ test.describe("on an agent that steers", () => {
     steering.release();
     await expect(line).toHaveText("Gadwall finished without replying.");
     const steer = transcript(page)
-      .getByTestId("transcript-turn")
-      .filter({ hasText: words })
-      .first();
+      .locator('[data-testid="transcript-turn"][data-role="user"]')
+      .filter({ hasText: words });
+    await expect(steer).toHaveCount(1);
     await expect(steer.locator(".msg-caption")).toHaveText("Steer");
     const top = async (locator: Locator) => (await locator.boundingBox())!.y;
     expect(await top(line)).toBeGreaterThan(await top(steer));
-    const runLine = transcript(page).getByTestId("run-line").last();
+    const runLine = transcript(page).getByTestId("run-line");
+    await expect(runLine).toHaveCount(1);
     expect(await top(runLine)).toBeGreaterThan(await top(line));
     await page.reload();
     await botRow(page, "Gadwall").click();

@@ -1,15 +1,10 @@
 // The shell against a real development gateway: the checks held from the gateway suite until
-// their engine end-to-end replacements land (the rail's rows, Settings' Disconnect and Reconnect,
-// the status line, a bubble's actions, a draft's card, Stop on a stuck call and on a messaged
-// bot's run, and quick sends under Steer).
+// their engine end-to-end replacements land (a bubble's actions, and Stop on a messaged bot's run).
 import { expect, test, type Page } from "@playwright/test";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { openInstance, recordedStartOptions } from "../tools/dev-gateway/src/cli.ts";
+import { openInstance } from "../tools/dev-gateway/src/cli.ts";
 import { parseJsonOutput } from "../tools/dev-gateway/src/env.ts";
-import { devGateway, FORBIDDEN_PORTS, startHost, stopChild } from "./global-setup.ts";
+import { devGateway } from "./global-setup.ts";
 import { leaveIdle } from "./teardown.ts";
 
 /** This run's own development gateway instance, created by global setup. */
@@ -44,12 +39,6 @@ type SessionRow = {
   lastMessagePreview?: string;
   totalTokens?: number;
   contextTokens?: number;
-};
-type AgentRow = {
-  id: string;
-  kind?: string;
-  name?: string;
-  identity?: { name?: string; theme?: string };
 };
 
 const SESSION_LIST = {
@@ -123,51 +112,6 @@ function newTaskName(botId: string, label: string): { key: string; title: string
 }
 
 /**
- * Remove a task a check made on the gateway, so a run it left failed or stopped does not
- * stay in its bot's rail state for a later check (the bot's row reports the most urgent of
- * all its tasks, and a failed one outranks a later routine run's "working"). Stops any run,
- * archives, then deletes it with its transcript; a task already gone is left alone.
- */
-async function removeGatewayTask(key: string): Promise<void> {
-  const row = await gatewayCall<{ session: SessionRow & { sessionId?: string } }>(
-    "sessions.describe",
-    { key },
-  )
-    .then((result) => result.session)
-    .catch(() => null);
-  if (!row?.sessionId) return;
-  await gatewayCall("chat.abort", { sessionKey: key }).catch(() => {});
-  if (!row.archived)
-    await gatewayCall("sessions.patch", {
-      key,
-      archived: true,
-      expectedSessionId: row.sessionId,
-    }).catch(() => {});
-  await gatewayCall("sessions.delete", {
-    key,
-    archivedOnly: true,
-    deleteTranscript: true,
-    expectedSessionId: row.sessionId,
-  }).catch(() => {});
-}
-
-/**
- * A bot's task rows, all of them: past six the rail lists the newest, the rest behind Show all.
- * The bot is unfolded without being opened, so the conversation on screen stays.
- */
-async function allTasks(page: Page, bot: string) {
-  const row = botRow(page, bot);
-  if ((await row.getAttribute("aria-expanded")) === "false") {
-    await row.focus();
-    await page.keyboard.press("ArrowRight");
-  }
-  const list = page.getByRole("list", { name: `${bot}'s tasks` });
-  const showAll = list.getByRole("button", { name: /^Show all/ });
-  if ((await showAll.count()) > 0) await showAll.click();
-  return list.getByTestId("task");
-}
-
-/**
  * A task of Otto's for one check alone, opened in the page: no other check's run, stop or
  * queued message can be in it. Its title is its label.
  */
@@ -235,14 +179,11 @@ async function inFlightRunId(key: string): Promise<string> {
 
 /** When the running check began: a check that fails leaves nothing it started after this. */
 let checkStarted = 0;
-/** The preview hosts the running check started for itself, stopped when it ends. */
-let ownHosts: Array<() => Promise<void>> = [];
 /** Tasks the running check made that must be gone when it ends (`ownTaskRemovedAfter`). */
 type MadeTask = { key: string; sessionId: string | null };
 let madeTasks: MadeTask[] = [];
 test.beforeEach(() => {
   checkStarted = Date.now();
-  ownHosts = [];
   madeTasks = [];
 });
 // A device request another check's device left on screen, already settled on the gateway ("This
@@ -261,7 +202,6 @@ test.beforeEach(async ({ page }) => {
 test.afterEach(async ({}, testInfo) => {
   test.setTimeout(testInfo.timeout + 120_000);
   try {
-    for (const stop of ownHosts) await stop();
     if (testInfo.status !== testInfo.expectedStatus) await leaveIdle(gatewayCall, checkStarted);
   } finally {
     for (const made of madeTasks) await removeTask(made);
@@ -302,23 +242,6 @@ async function removeTask(made: MadeTask): Promise<void> {
     if (Date.now() > deadline) throw new Error(`The gateway still lists ${made.key}.`);
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
-}
-
-/**
- * A preview host of the running check's own, with no device and no pairing yet: a check that
- * pairs, or that asks for access, does it here, and leaves the shared host as it was.
- */
-async function freshHost(): Promise<string> {
-  const data = mkdtempSync(join(tmpdir(), "clawtrate-e2e-fresh-"));
-  const started = startHost(INSTANCE, process.env.CLAWTRATE_E2E_STATIC!, data);
-  started.gated.release();
-  ownHosts.push(async () => {
-    await stopChild(started.host);
-    rmSync(data, { recursive: true, force: true });
-  });
-  const url = await started.url;
-  expect(FORBIDDEN_PORTS).not.toContain(Number(new URL(url).port));
-  return url;
 }
 
 /** Pair a page's host with the gateway, as its owner approves the request. */
@@ -376,213 +299,7 @@ const stopNote = (page: Page, runId: string) =>
 // task of its own or on seeded tasks it leaves as it found them, so one failing on timing
 // does not keep the others from running.
 
-test("F-015 F-017 F-019 F-031 F-425: the rail lists the gateway's bots by recent activity, each its picture and name with the primary bot's star and labels, and no preview or time", async ({
-  page,
-}) => {
-  await openShell(page);
-  // The gateway's own bot, which carries the star, is out of view by default (F-562): shown for
-  // this check, and out of view again afterwards, as the other checks on this host expect.
-  await showGatewayBot(page, true);
-  try {
-    await railOfEveryBot(page);
-  } finally {
-    await showGatewayBot(page, false);
-  }
-});
-
-async function showGatewayBot(page: Page, on: boolean): Promise<void> {
-  await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "General", exact: true }).click();
-  await settings.getByRole("button", { name: "Other chats", exact: true }).click();
-  const toggle = settings.getByRole("switch", { name: "The gateway's own bot" });
-  if ((await toggle.getAttribute("aria-checked")) !== String(on)) await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-checked", String(on));
-  await page.keyboard.press("Escape");
-  await expect(settings).toHaveCount(0);
-  await expect(page.getByTestId("bot")).toHaveCount(on ? 5 : 4);
-}
-
-async function railOfEveryBot(page: Page): Promise<void> {
-  const [{ sessions }, agents] = await Promise.all([
-    gatewayCall<{ sessions: SessionRow[] }>("sessions.list", SESSION_LIST),
-    gatewayCall<{ defaultId: string; agents: AgentRow[] }>("agents.list", {}),
-  ]);
-  const latest = new Map<string, number>();
-  for (const row of sessions) {
-    if (row.archived || !row.agentId) continue;
-    latest.set(row.agentId, Math.max(latest.get(row.agentId) ?? 0, row.updatedAt ?? 0));
-  }
-  const bots = agents.agents.filter((agent) => agent.kind !== "system");
-  const name = (agent: AgentRow) => agent.identity?.name ?? agent.name ?? agent.id;
-  // F-031: recent activity, the default order: the latest message in any task, newest first.
-  const expected = [...bots]
-    .sort((a, b) => (latest.get(b.id) ?? -Infinity) - (latest.get(a.id) ?? -Infinity))
-    .map(name);
-  await expect(page.locator(".bot-list > .bot-group > .bot .bot-name")).toHaveText(expected);
-  await expect(page.getByRole("button", { name: /^Sort bots/ })).toHaveAccessibleName(
-    "Sort bots: Recent activity",
-  );
-
-  for (const agent of bots) {
-    const row = botRow(page, name(agent));
-    // F-015: the gateway's default bot carries the star, and only it.
-    await expect(row.getByTestId("primary-star")).toHaveCount(
-      agent.id === agents.defaultId ? 1 : 0,
-    );
-    // F-019: the label is the agent's identity theme; the gateway's own bot has none.
-    if (agent.identity?.theme)
-      await expect(row.locator(".bot-label")).toHaveText(agent.identity.theme);
-    else await expect(row.locator(".bot-label")).toHaveCount(0);
-    // F-017: the picture and the name, and no preview of the latest message or time.
-    await expect(row.locator(".presence")).toBeVisible();
-    await expect(row.locator(".bot-name")).toHaveText(name(agent));
-    await expect(row.locator("time")).toHaveCount(0);
-    await expect(row.locator(".bot-line")).toHaveText(
-      `${name(agent)}${agent.identity?.theme ?? ""}`,
-    );
-  }
-  expect(agents.defaultId).toBe("main");
-  await expect(page.getByTestId("primary-star")).toHaveCount(1);
-
-  // F-425: a bot's tasks show their titles and times, and its fold is remembered.
-  const ottoTasks = await allTasks(page, "Otto");
-  await expect(ottoTasks.first()).toBeVisible();
-  await expect(ottoTasks.locator(".task-time")).toHaveText(
-    Array(await ottoTasks.count()).fill(/^(\d{1,2}:\d{2}\s[AP]M|Yesterday)$/),
-  );
-  await botRow(page, "Pip").focus();
-  await page.keyboard.press("ArrowRight");
-  await page.reload();
-  // The gateway's own bot is still shown: the switch is kept on this device.
-  await expect(page.getByTestId("bot")).toHaveCount(5, { timeout: 20_000 });
-  await expect(botRow(page, "Pip")).toHaveAttribute("aria-expanded", "true");
-}
-
-test("F-227 F-387 F-457: Settings shows the gateway, this device and its granted scopes; Disconnect keeps the pairing until Reconnect", async ({
-  page,
-}) => {
-  // A host of this check's own, paired for reading only: its scopes are exactly that.
-  await pairOn(page, await freshHost());
-  await page.keyboard.press("ControlOrMeta+,");
-  const dialog = page.getByRole("dialog", { name: "Settings" });
-  await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
-  const state = dialog.getByTestId("gateway-state");
-  await expect(state).toHaveText("Connected");
-  // The connection's facts are one level down, on Details.
-  await dialog.getByRole("button", { name: "Details", exact: true }).click();
-  await expect(dialog.getByTestId("gateway-facts")).toContainText(
-    `Address${process.env.CLAWTRATE_E2E_GATEWAY ?? "ws://127.0.0.1:"}`,
-  );
-  await expect(dialog.getByTestId("gateway-facts")).toContainText("This deviceClawtrate Web · ");
-  // The scopes the gateway granted, from its hello.
-  await expect(dialog.getByTestId("granted-scopes")).toHaveText("operator.read");
-  // The version this run's gateway runs, as its start recorded it (#609).
-  const version = recordedStartOptions(openInstance(INSTANCE)).openclaw;
-  expect(version, "the instance records the OpenClaw it runs").toBeTruthy();
-  await expect(dialog.getByTestId("gateway-facts")).toContainText(
-    `OpenClaw ${version} · protocol 4`,
-  );
-
-  await dialog.getByRole("button", { name: "Back to Gateway" }).click();
-  await dialog.getByRole("button", { name: "Disconnect" }).click();
-  await expect(state).toHaveText("Disconnected");
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("status-strip")).toContainText("Disconnected");
-  await expect(page.getByTestId("bot")).toHaveCount(4);
-  // It stays disconnected, and reconnects with its own device token: no new pairing request.
-  await page.waitForTimeout(1500);
-  await page.keyboard.press("ControlOrMeta+,");
-  await expect(state).toHaveText("Disconnected");
-  await dialog.getByRole("button", { name: "Reconnect" }).click();
-  await expect(state).toHaveText("Connected", { timeout: 15_000 });
-  const listed = parseJsonOutput<{ pending?: unknown[] }>(
-    await openclaw(["devices", "list", "--json"]),
-  );
-  expect(listed.pending ?? []).toEqual([]);
-});
-
-// The live conversation against this run's real development gateway. The
-// scripted model answers a message sent from the app with a short reply and
-// a reasoning segment; it cannot yet stream slowly, ask or need approval.
-
-/** Record, on every change, what the live turn and the status line show. */
-async function watchRun(page: Page) {
-  await page.evaluate(() => {
-    const seen: Array<Record<string, unknown>> = [];
-    (window as unknown as { __seen: unknown }).__seen = seen;
-    new MutationObserver(() => {
-      const live = document.querySelector("[data-testid=live-turn] .bubble");
-      seen.push({
-        at: performance.now(),
-        live: live?.textContent ?? null,
-        writing: !!document.querySelector("[data-testid=live-turn][data-writing]"),
-        status: !!document.querySelector("[data-testid=status-line]"),
-        phrase: document.querySelector("[data-testid=status-phrase]")?.textContent ?? null,
-        steer: [...document.querySelectorAll("[data-testid=outgoing] .msg-caption")].some(
-          (caption) => caption.textContent === "Steer requested",
-        ),
-        // Steer on your bubble once the run took it in, or on its row once history shows that.
-        joined: [
-          ...document.querySelectorAll(
-            "[data-testid=outgoing] .msg-caption, [data-testid=transcript-turn] .msg-caption",
-          ),
-        ].some((caption) => caption.textContent === "Steer"),
-      });
-    }).observe(document.body, { subtree: true, childList: true, characterData: true });
-  });
-  return () =>
-    page.evaluate(
-      () =>
-        (window as unknown as { __seen: Array<Record<string, unknown>> }).__seen as Array<{
-          at: number;
-          live: string | null;
-          writing: boolean;
-          status: boolean;
-          phrase: string | null;
-          steer: boolean;
-          joined: boolean;
-        }>,
-    );
-}
-
 const composer = (page: Page) => page.getByTestId("composer-input");
-
-test("F-081 F-082 F-083 F-085 F-089 F-095 F-433: a sent message shows the status line within a second, its reply waits behind three dots, and the line leaves when the run completes", async ({
-  page,
-}) => {
-  await openShell(page);
-  await ownTask(page, "Status line");
-  const seen = await watchRun(page);
-  // A reply that streams for a few seconds, so it is on screen while the run goes on.
-  await composer(page).fill("How full is the backup disk this week? #stream 3");
-  const sent = Date.now();
-  await page.keyboard.press("Enter");
-  await expect(page.getByTestId("status-line")).toBeVisible({ timeout: 1000 });
-  expect(Date.now() - sent).toBeLessThan(1000);
-  await expect(page.getByTestId("status-line")).toHaveCount(0, { timeout: 30_000 });
-
-  const samples = await seen();
-  // The phrase was never empty, never named the bot, and started at Thinking.
-  const phrases = samples.flatMap((sample) => (sample.phrase === null ? [] : [sample.phrase]));
-  expect(phrases[0]).toBe("Thinking");
-  expect(phrases.every((phrase) => phrase.trim().length > 0 && !/Otto/.test(phrase))).toBe(true);
-  // While the run was still going, the reply waited behind three dots, none of its words shown.
-  expect(samples.some((sample) => sample.writing && sample.live === "" && sample.status)).toBe(
-    true,
-  );
-  // Once complete, history holds the message and its reply once each.
-  await expect(
-    page.getByText("How full is the backup disk this week? #stream 3", { exact: true }),
-  ).toHaveCount(1);
-  await expect(
-    page
-      .getByTestId("transcript-turn")
-      .filter({ hasText: "Here is a long answer, streamed slowly." }),
-  ).toHaveCount(1);
-  await expect(page.getByTestId("outgoing")).toHaveCount(0);
-  await expect(page.getByTestId("live-turn")).toHaveCount(0);
-});
 
 test("F-066 F-283 F-067: on a real turn of a progress bubble and a final one, each bubble's actions name its own row: a reaction is set and taken back on the gateway, and a reply sent from its thread names it", async ({
   page,
@@ -679,91 +396,6 @@ test("F-066 F-283 F-067: on a real turn of a progress bubble and a final one, ea
   await expect.poll(() => gatewayIdle(key), { timeout: 60_000 }).toBe(true);
 });
 
-test("F-669: a bot's draft for somewhere else is a card; discarded, it stays folded when the conversation is opened again", async ({
-  page,
-}) => {
-  await openShell(page);
-  const { key, title } = await ownTask(page, "Draft a reply");
-  await composer(page).fill("#draft-reply");
-  await page.keyboard.press("Enter");
-  await expect.poll(() => gatewayIdle(key), { timeout: 60_000 }).toBe(true);
-  const card = page.locator('[data-testid="draft-card"][data-kind="reply"]');
-  await expect(card).toBeVisible({ timeout: 30_000 });
-  await expect(card.locator(".draft-head")).toHaveText("DraftReply on XNot sent");
-  await expect(card.getByTestId("draft-text")).toHaveText(
-    "Fair. Mine sits on two open projects and says so in the readme.",
-  );
-  // The bot's own words are bubbles of their own, outside the card.
-  await expect(card).not.toContainText("Want it shorter?");
-  await expect(page.locator(".bubble").filter({ hasText: "Want it shorter?" })).toHaveCount(1);
-  // Discard is on the saved row: one reaction, kept on the gateway with the conversation. Its
-  // control shows once the reply is saved, so history holds the row by then.
-  await expect(card.getByTestId("draft-discard")).toBeVisible({ timeout: 30_000 });
-  const [row] = (
-    await gatewayCall<{ messages: Array<{ role: string; __openclaw?: { id?: string } }> }>(
-      "chat.history",
-      { sessionKey: key, limit: 5 },
-    )
-  ).messages.filter((each) => each.role === "assistant");
-  const id = row!.__openclaw!.id!;
-  await card.getByTestId("draft-discard").click();
-  await expect(page.getByTestId("draft-folded")).toHaveText("Draft discardedreply to @rin", {
-    timeout: 30_000,
-  });
-  const listed = async () =>
-    (
-      await gatewayCall<{ reactions: Record<string, Array<{ emoji: string }>> }>(
-        "session.reactions.list",
-        { sessionKey: key },
-      )
-    ).reactions[id]?.map((each) => each.emoji) ?? [];
-  await expect.poll(listed, { timeout: 30_000 }).toEqual(["🗑️"]);
-  // Opened again from nothing: the conversation comes back with it folded.
-  await page.reload();
-  await openShell(page);
-  await openTask(page, "Otto", title);
-  await expect(page.getByTestId("draft-folded")).toHaveText("Draft discardedreply to @rin", {
-    timeout: 30_000,
-  });
-  await expect(page.getByTestId("draft-card")).toHaveCount(0);
-  // Opened to read here, then brought back and discarded again in another window: it follows,
-  // and folds again.
-  await page.getByTestId("draft-folded").click();
-  await expect(card.getByTestId("draft-state")).toHaveText("Discarded");
-  const other = await page.context().newPage();
-  await openShell(other);
-  await openTask(other, "Otto", title);
-  await other.getByTestId("draft-folded").click({ timeout: 30_000 });
-  await other.getByTestId("draft-bring-back").click();
-  await expect(card.getByTestId("draft-state")).toHaveText("Not sent", { timeout: 30_000 });
-  await other.getByTestId("draft-discard").click();
-  await expect(page.getByTestId("draft-folded")).toHaveText("Draft discardedreply to @rin", {
-    timeout: 30_000,
-  });
-  await expect(page.getByTestId("draft-card")).toHaveCount(0);
-  await other.close();
-  await removeGatewayTask(key);
-});
-
-test("F-099: a run stuck on a tool call that never returns reaches stopped within 30 seconds of Stop", async ({
-  page,
-}) => {
-  await openShell(page);
-  const { key } = await ownTask(page, "Stuck tool");
-  // The stand-in coding agent's call that does not finish for an hour.
-  await composer(page).fill("Start the long coding task. #mcp-stop");
-  await page.keyboard.press("Enter");
-  const runId = await inFlightRunId(key);
-  await expect.poll(() => toolStarted(key, runId), { timeout: 60_000 }).toBe(true);
-  const pressed = Date.now();
-  await page.getByRole("button", { name: "Stop Otto" }).click();
-  const note = stopNote(page, runId);
-  await expect(note).toContainText("Completed actions are not undone.", { timeout: 30_000 });
-  expect(Date.now() - pressed).toBeLessThan(30_000);
-  await expect(page.getByTestId("status-line")).toHaveCount(0);
-  await expect.poll(() => gatewayIdle(key), { timeout: 30_000 }).toBe(true);
-});
-
 test("F-296 F-298: Stop also stops the exact run of the bot this run messaged, and the turn the gateway then starts by itself, and the notes name them", async ({
   page,
 }) => {
@@ -840,127 +472,6 @@ test("F-296 F-298: Stop also stops the exact run of the bot this run messaged, a
   await expect.poll(() => gatewayIdle(key), { timeout: 30_000 }).toBe(true);
 });
 
-/** A task's rows on the gateway: each row's role and visible text, in order. */
-async function historyRows(key: string): Promise<Array<{ role: string; text: string }>> {
-  const history = await gatewayCall<{
-    messages: Array<{ role: string; content?: unknown }>;
-  }>("chat.history", { sessionKey: key, limit: 60 });
-  const textOf = (content: unknown): string =>
-    typeof content === "string"
-      ? content
-      : Array.isArray(content)
-        ? content
-            .map((part: { type?: string; text?: string }) =>
-              part.type === "text" ? (part.text ?? "") : "",
-            )
-            .join("")
-        : "";
-  return history.messages
-    .map((row) => ({ role: row.role, text: textOf(row.content).trim() }))
-    .filter((row) => (row.role === "user" || row.role === "assistant") && row.text !== "");
-}
-
-/** The transcript's turns as the page shows them: each one's role and text, in order. */
-async function shownTurns(page: Page): Promise<Array<{ role: string; text: string }>> {
-  return page.getByTestId("transcript-turn").evaluateAll((all) =>
-    all.map((turn) => ({
-      role: turn.getAttribute("data-role") ?? "",
-      text: (turn.textContent ?? "").trim(),
-    })),
-  );
-}
-
-/** Where each message is among a task's rows of that role: once, and in the order sent. */
-function placesOf(rows: Array<{ role: string; text: string }>, texts: string[]): number[] {
-  return texts.map((text) => {
-    const at = rows.flatMap((row, index) =>
-      row.role === "user" && row.text.includes(text) ? [index] : [],
-    );
-    expect(at, `"${text}" appears once`).toHaveLength(1);
-    return at[0]!;
-  });
-}
-
-const QUICK = ["Also the photos folder.", "And the music folder.", "Then send me a summary."];
-
-/**
- * Enter on the words in the composer until it takes them. The field empties as a send starts,
- * before the host has taken it; an Enter in that moment is not taken, the words stay with a
- * notice, and the person sends them again, as this does.
- */
-async function enterUntilTaken(page: Page): Promise<void> {
-  await expect(async () => {
-    if ((await composer(page).inputValue()) !== "") await page.keyboard.press("Enter");
-    await expect(composer(page)).toHaveValue("", { timeout: 1_000 });
-  }).toPass({ timeout: 10_000 });
-}
-
-test("F-106: under Steer, a slow message and three quick ones are each answered, and appear once each in the order the gateway records them; again after a reload", async ({
-  page,
-}) => {
-  test.setTimeout(240_000);
-  await openShell(page);
-  const { key, title } = await ownTask(page, "Quick messages, steered");
-  await composer(page).fill("Look at the disk use. #slow 15");
-  await page.keyboard.press("Enter");
-  // The run is under way on the gateway: the next three go as steers, the default.
-  const runId = await inFlightRunId(key);
-  for (const text of QUICK) {
-    await composer(page).fill(text);
-    await expect(page.getByRole("button", { name: "How to send: Steer" })).toBeVisible();
-    // The next message is typed only once the composer took this one.
-    await enterUntilTaken(page);
-  }
-  await expect.poll(() => gatewayIdle(key), { timeout: 120_000 }).toBe(true);
-  await expect(page.getByTestId("status-line")).toHaveCount(0, { timeout: 60_000 });
-  const all = ["Look at the disk use.", ...QUICK];
-  /** The messages in the order these rows hold them, each once, the first one first. */
-  const check = (rows: Array<{ role: string; text: string }>) => {
-    const places = placesOf(rows, all);
-    expect(Math.min(...places)).toBe(places[0]);
-    expect(
-      rows.slice(Math.max(...places) + 1).filter((row) => row.role === "assistant").length,
-      "a reply after the last message",
-    ).toBeGreaterThan(0);
-    return [...all].sort((a, b) => places[all.indexOf(a)]! - places[all.indexOf(b)]!);
-  };
-  await expect
-    .poll(async () => (await historyRows(key)).length, { timeout: 30_000 })
-    .toBeGreaterThan(4);
-  const recorded = check(await historyRows(key));
-  // By the gateway's record each steer's own id ended without an error, and each was answered.
-  // Whether a steer joined the running turn or ran as a turn of its own is the gateway's: it takes
-  // them in one boundary at a time, and one still waiting when the turn finishes runs after it,
-  // stored after a later one that joined (docs/research/steer-stop.md). So the order recorded is
-  // the gateway's too, and the page shows that order.
-  for (const text of QUICK) {
-    expect(await answeredInsideRun(key, text, runId), text).not.toBe("none");
-    const id = await sendIdOf(key, text);
-    expect(id, text).not.toBeNull();
-    expect(await runRecord(id!), text).toMatchObject({ status: "ok" });
-  }
-  await expect
-    .poll(async () => (await shownTurns(page)).filter((t) => t.role === "user").length, {
-      timeout: 30_000,
-    })
-    .toBe(4);
-  // The page shows them as the gateway's history records them.
-  await expect
-    .poll(async () => check(await shownTurns(page)), { timeout: 30_000 })
-    .toEqual(recorded);
-  // No message the gateway took is shown as not sent, and none is left on the shelf.
-  await expect(page.getByTestId("shelf-row")).toHaveCount(0);
-  await page.reload();
-  await expect(page.getByTestId("bot")).toHaveCount(4, { timeout: 20_000 });
-  await openTask(page, "Otto", title);
-  await expect
-    .poll(async () => (await shownTurns(page)).filter((t) => t.role === "user").length, {
-      timeout: 30_000,
-    })
-    .toBe(4);
-  expect(check(await shownTurns(page))).toEqual(recorded);
-});
-
 /**
  * Whether the gateway has nothing in flight or waiting in a task, so a check leaves it as it found
  * it. An input it withdrew stays listed, `cancelled`, and is not waiting.
@@ -974,75 +485,6 @@ async function gatewayIdle(key: string): Promise<boolean> {
     !history.inFlightRun &&
     (history.pendingInputs?.items ?? []).every((item) => item.state === "cancelled")
   );
-}
-
-/** The send id (its idempotency key, the gateway's run id for it) of a message history holds. */
-async function sendIdOf(key: string, text: string): Promise<string | null> {
-  type Row = {
-    role: string;
-    content?: unknown;
-    idempotencyKey?: string;
-    __openclaw?: { idempotencyKey?: string };
-  };
-  const history = await gatewayCall<{ messages: Row[] }>("chat.history", {
-    sessionKey: key,
-    limit: 40,
-  });
-  const row = history.messages.find(
-    (each) => each.role === "user" && JSON.stringify(each.content ?? "").includes(text),
-  );
-  const id = row?.__openclaw?.idempotencyKey ?? row?.idempotencyKey;
-  return id?.endsWith(":user") ? id.slice(0, -":user".length) : null;
-}
-
-/** The gateway's record of how a run ended, or that it has not. */
-const runRecord = (runId: string) =>
-  gatewayCall<{ status?: string; stopReason?: string }>("agent.wait", {
-    runId,
-    timeoutMs: 10_000,
-  });
-
-/** Whether a run's tool call is under way on the gateway: its in-flight run's events show the tool started. */
-async function toolStarted(key: string, runId: string): Promise<boolean> {
-  type Event = { stream?: string; data?: { phase?: string; kind?: string } };
-  const history = await gatewayCall<{ inFlightRun?: { runId?: string; events?: Event[] } }>(
-    "chat.history",
-    { sessionKey: key, limit: 1 },
-  );
-  return (
-    history.inFlightRun?.runId === runId &&
-    (history.inFlightRun.events ?? []).some(
-      (event) =>
-        (event.stream === "tool" && event.data?.phase === "start") ||
-        (event.stream === "item" && event.data?.kind === "tool" && event.data.phase === "start"),
-    )
-  );
-}
-
-/**
- * Where the gateway's history answers a message of yours: "inside" when the first reply after
- * it belongs to `runId` (it was steered into that run), "own" when it belongs to another run (a
- * turn of its own), "none" while history holds no reply after it, or no such message.
- */
-async function answeredInsideRun(
-  key: string,
-  text: string,
-  runId: string,
-): Promise<"inside" | "own" | "none"> {
-  type Row = { role: string; content?: unknown; __openclaw?: { runId?: string } };
-  const history = await gatewayCall<{ messages: Row[] }>("chat.history", {
-    sessionKey: key,
-    limit: 40,
-  });
-  const asked = history.messages.findIndex(
-    (row) => row.role === "user" && JSON.stringify(row.content ?? "").includes(text),
-  );
-  if (asked < 0) return "none";
-  const reply = history.messages
-    .slice(asked + 1)
-    .find((row) => row.role !== "user" && typeof row.__openclaw?.runId === "string");
-  if (!reply) return "none";
-  return reply.__openclaw!.runId === runId ? "inside" : "own";
 }
 
 // The checks here read the action cards themselves, so they run with "Show commands" on

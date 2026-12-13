@@ -138,6 +138,61 @@ for (const size of SIZES) {
   });
 }
 
+const STOPS =
+  "Clawtrate will cancel this bot's queued work and ask it to stop any work in progress. Other bots can keep working.";
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  test.describe(`on the engine ${size.name}`, () => {
+    test.use(contextFor(size, "light"));
+
+    test("F-050: on the engine, the delete dialog says ahead what happens to the bot's work, for either folder choice, and nothing goes until it is confirmed", async ({
+      page,
+    }) => {
+      await openFixture(page, `${PIP}&access=admin`, "light");
+      await setConnection(page, { engine: true, computer: "this Mac", requestedScopes: [] });
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      const dialog = page.getByTestId("delete-bot");
+      const alert = page.getByRole("alertdialog", { name: "Delete Pip?" });
+      await expect(alert).toBeVisible();
+      // Beside what doesn't come back, ahead of the name entry, and announced with the dialog.
+      const stops = dialog.getByTestId("delete-stops");
+      await expect(stops).toHaveText(STOPS);
+      await expect(alert).toHaveAccessibleDescription(
+        new RegExp(`${STOPS.replace(/[.?]/g, "\\$&")}$`),
+      );
+      const final = dialog.getByTestId("delete-final");
+      const field = dialog.getByRole("textbox");
+      expect(
+        await stops.evaluate(
+          (el, [final, field]) =>
+            Boolean(
+              final!.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING &&
+              el.compareDocumentPosition(field!) & Node.DOCUMENT_POSITION_FOLLOWING,
+            ),
+          [await final.elementHandle(), await field.elementHandle()],
+        ),
+      ).toBe(true);
+      await settle(page);
+      await expect(page).toHaveScreenshot(
+        `delete-bot-engine-stops-before-confirm-${size.name}.png`,
+      );
+      // The same with the folder box ticked; nothing about work in progress now, and no count.
+      const box = dialog.getByRole("checkbox", { name: "Also remove this bot's workspace folder" });
+      await box.check();
+      await expect(stops).toHaveText(STOPS);
+      await expect(dialog).not.toContainText(
+        /working now|is working|\d+ (?:task|turn|run)s? (?:running|queued)/i,
+      );
+      await box.uncheck();
+      // Nothing of any kind is sent until the name is typed and Delete is pressed.
+      expect(await sentDeletes(page)).toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      expect(await sentDeletes(page)).toEqual([]);
+    });
+  });
+}
+
 test.describe("dark", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
 

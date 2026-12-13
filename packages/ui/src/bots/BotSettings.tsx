@@ -497,6 +497,7 @@ export function BotSettings({
           <SubscriptionRow
             account={account}
             bindings={accounts.bindings}
+            siblings={accounts.accounts}
             onOpen={() => setMoving(true)}
           />
         </dl>
