@@ -18,6 +18,7 @@ export { ACCOUNT_GONE, CHANGED_SINCE_READ } from "./commands/bots.ts";
 export { accountIdOf, AGENT_NAMES, DEFAULT_MODEL, defaultModelName } from "./fold/accounts.ts";
 export { ENGINE_ATTACHMENTS, fileTooLarge, NO_FILES } from "./commands/files.ts";
 export { handedForSave } from "./commands/handed.ts";
+export { runningTurn } from "./fold/record.ts";
 export type { HostClient } from "./host.ts";
 export {
   computerOf,
