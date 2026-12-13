@@ -7330,14 +7330,32 @@ describe("the iOS app", () => {
       onTestFinished(() => proxy.stop());
       const through = new URL(engine.url);
       through.port = String(proxy.port);
-      // Named as its last hello named it, kept from the join. `silent` never answers: connecting.
+      // Named as its last hello named it, kept from the join.
       const named = computer;
-      const silent = createServer();
-      onTestFinished(() => void silent.close());
-      const release = () => {
-        silent.closeAllConnections();
-        return new Promise((resolve) => silent.close(resolve));
+      // A listener of the check's own, where the machine was: it takes the phone's socket and its
+      // hello, and holds back the engine's welcome, so the phone stays connecting until the check
+      // has seen it. Of each frame, only that one came is noted: the hello carries the session's
+      // token. Then it closes the sockets and goes, which is how the machine is lost.
+      let held: WebSocketServer | null = null;
+      let helloCame = false;
+      const holdWelcome = async () => {
+        helloCame = false;
+        const listener = new WebSocketServer({ host: "127.0.0.1", port: proxy.port });
+        await new Promise<void>((resolve, reject) => {
+          listener.once("listening", resolve);
+          listener.once("error", reject);
+        });
+        listener.on("connection", (socket) => socket.once("message", () => (helloCame = true)));
+        held = listener;
       };
+      const release = () => {
+        const listener = held;
+        held = null;
+        if (!listener) return Promise.resolve();
+        for (const client of listener.clients) client.terminate();
+        return new Promise<void>((resolve) => listener.close(() => resolve()));
+      };
+      onTestFinished(release);
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
@@ -7361,8 +7379,11 @@ describe("the iOS app", () => {
             ]),
           );
           await proxy.cut();
-          await new Promise<void>((resolve) => silent.listen(proxy.port, "127.0.0.1", resolve));
+          await holdWelcome();
           launch({ engine: "joined" });
+          // The phone dialled the listener and said hello: until the check releases it, nothing
+          // answers, so the phone shows it is connecting however long the driver takes to look.
+          await until("the phone's hello", async () => helloCame, 120_000);
           await steps(`engine-machines-connecting-${tag}`, [
             waitFor(lit(ENGINE_CONNECT_WORDS.connecting(named)), 120_000),
             scrollTo(
