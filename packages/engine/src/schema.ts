@@ -759,6 +759,16 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 38,
+    // When a work item started and ended, by the engine's clock as it recorded the item's events;
+    // null for one from before, `started_at` null for one first reported already done, and
+    // `ended_at` null while it runs. Never the agent's own times.
+    sql: `
+      ALTER TABLE items ADD COLUMN started_at INTEGER;
+      ALTER TABLE items ADD COLUMN ended_at INTEGER;
+    `,
+  },
+  {
+    version: 39,
     // How many of its turn's calls (its items but its thinking) there were when a message came into
     // it, a bot's or a person's steer. Null for any other message, and for one from before, whose
     // place among its turn's calls was never kept.

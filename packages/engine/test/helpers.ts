@@ -4,11 +4,14 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
-/** Takes where bot messages began back out, for a test that stands in for a record from before it. */
+/** Takes where messages came into their turns back out, for a test that stands in for a record from before it. */
 export const BEFORE_MESSAGE_PLACE = "ALTER TABLE messages DROP COLUMN calls_before;";
 
+/** Takes the work items' times back out, for a test that stands in for a record from before them. */
+export const BEFORE_ITEM_TIMES = `${BEFORE_MESSAGE_PLACE} ALTER TABLE items DROP COLUMN started_at; ALTER TABLE items DROP COLUMN ended_at;`;
+
 /** Takes the started tasks' bindings back out, for a test that stands in for a record from before them. */
-export const BEFORE_HANDOFFS = `${BEFORE_MESSAGE_PLACE} DROP TABLE handoffs;`;
+export const BEFORE_HANDOFFS = `${BEFORE_ITEM_TIMES} DROP TABLE handoffs;`;
 
 /** Takes the made homes' migration back out, for a test that stands in for a record from before it. */
 export const BEFORE_MADE_HOME = `${BEFORE_HANDOFFS} ALTER TABLE subscriptions DROP COLUMN home_made; ALTER TABLE subscriptions DROP COLUMN made_identity; DROP TABLE subscription_removals;`;

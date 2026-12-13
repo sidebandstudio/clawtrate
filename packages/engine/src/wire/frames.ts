@@ -100,7 +100,7 @@ export interface Message {
    * On a message in a turn, a bot's or a person's steer: how many of its turn's calls (its items
    * but its thinking, in their ordinal order) there were when it came into the turn, so those calls
    * came before it. Absent on any other message, and on one from before the engine kept it
-   * (schema 38).
+   * (schema 39).
    */
   callsBefore?: number;
 }
@@ -504,6 +504,13 @@ export interface WorkItem {
   ordinal: number;
   /** On a call of `message_bot` or `start_task` that started a task: that task's id. */
   startedTaskId?: string;
+  /**
+   * When the engine recorded the item's first event, running, by its own clock; none on an item
+   * first reported already done, or from an engine before it kept one.
+   */
+  startedAt?: number;
+  /** When the engine recorded the item no longer running; none while it runs, or from before. */
+  endedAt?: number;
 }
 
 export interface AgentRequest {
