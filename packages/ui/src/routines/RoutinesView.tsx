@@ -852,6 +852,7 @@ function ModeSwitch({
 export function RoutinesView({
   state,
   info,
+  owner,
   nav,
   onNav,
   onClose,
@@ -861,6 +862,8 @@ export function RoutinesView({
 }: {
   state: ClawtrateState;
   info: HostInfo;
+  /** The verified id of the engine or gateway these routines are on; null until it is known. */
+  owner: string | null;
   nav: RoutinesNav;
   onNav: (nav: RoutinesNav) => void;
   onClose: () => void;
@@ -921,9 +924,16 @@ export function RoutinesView({
     if (match) onNav({ ...nav, run: match });
   }, [match, nav, onNav]);
   const run = isRun(nav.run) ? nav.run : undefined;
+  // Said only from the routines' own engine, connected to it: its removal of the routine, or a
+  // complete read of its list. A reconnect or another machine's list never says it.
+  const fromOwner =
+    owner !== null &&
+    state.connection.status === "connected" &&
+    state.connection.gatewayId === owner;
   const deleted =
     shown !== null &&
     !routine &&
+    fromOwner &&
     (store.removed?.id === nav.routine ||
       (store.status === "loaded" &&
         (store.omitted === 0 || (botRead.status === "ready" && botRead.value.omitted === 0))));

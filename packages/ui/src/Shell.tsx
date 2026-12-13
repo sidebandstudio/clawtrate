@@ -261,6 +261,22 @@ export function Shell({
   }, []);
 
   const [routines, setRoutines] = useState<RoutinesNav | null>(null);
+  // Whose Routines are open: the engine's or gateway's verified id, once connected to it. On a
+  // confirmed change of that id the view is the new one's Routines home, mounted anew, so no page,
+  // filter, run, editor, menu, confirmation or read of the one before reaches it, even where the
+  // ids are the same on both. A reconnect, or the same identity at another address, keeps it.
+  const [routinesOwner, setRoutinesOwner] = useState<string | null>(null);
+  const [routinesMount, setRoutinesMount] = useState(0);
+  const verifiedId = state.connection.status === "connected" ? state.connection.gatewayId : null;
+  if (routines === null) {
+    if (routinesOwner !== null) setRoutinesOwner(null);
+  } else if (verifiedId !== null && verifiedId !== routinesOwner) {
+    if (routinesOwner !== null) {
+      setRoutines(ROUTINES_HOME);
+      setRoutinesMount((n) => n + 1);
+    }
+    setRoutinesOwner(verifiedId);
+  }
   const routinesOpen = routines !== null;
   // A conversation that failed to draw shows none of the task: nothing is read while it does.
   const [conversationFailed, setConversationFailed] = useState(false);
@@ -1706,12 +1722,13 @@ export function Shell({
             cover
           ) : routines ? (
             <PanelBoundary
-              key="routines"
+              key={`routines:${routinesMount}`}
               back={{ label: "Close Routines", onClick: closeRoutines }}
             >
               <RoutinesView
                 state={state}
                 info={info}
+                owner={routinesOwner}
                 nav={routines}
                 onNav={setRoutines}
                 onClose={closeRoutines}
