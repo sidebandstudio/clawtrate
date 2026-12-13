@@ -102,6 +102,13 @@ export interface StateView
   mainTask(botId: string): Task | undefined;
   messages(taskId: string): Message[];
   message(id: string): Message | undefined;
+  /** The receipt kept for the command `commandId`, if one came. */
+  receipt(commandId: string): Pick<Receipt, "kind" | "status" | "made"> | undefined;
+  /**
+   * The ids an accepted `task.start` made, `[task, message, first turn]`, for the message it sent:
+   * the one record of a started task's brief from before handoffs were kept.
+   */
+  startOf(messageId: string): readonly string[] | undefined;
   /**
    * Whether a client sent the message with `message.send`: what the person wrote, never a
    * bot's, a check-in's, an import's or the first message of a task a bot started.
@@ -136,6 +143,8 @@ export interface StateView
   turnHome(turnId: string): string | null;
   /** Every attempt of a message: its own turn, then each retry of it, in order. */
   turnsOfMessage(messageId: string): Turn[];
+  /** How many calls the turn holds: its work items but its thinking. */
+  callCount(turnId: string): number;
   /** The tasks the turn's tools started, as each was bound when made, in the order made. */
   handoffsOf(turnId: string): Handoff[];
   /** The started task whose first turn this is, if a tool started one with it. */
@@ -194,8 +203,12 @@ export interface UntoldUnlink {
 }
 
 export type Decision =
-  /** `made`: ids the decider chose itself, given back before those `newId` made. */
-  | { events: NewEvent[]; effects: NewEffect[]; made?: string[] }
+  /**
+   * `made`: ids the decider chose itself, given back before those `newId` made. `seal`: for
+   * `import.settle` alone, the start id whose receipt is written now as settled; any other kind
+   * that gives one fails its commit, and nothing of it is written.
+   */
+  | { events: NewEvent[]; effects: NewEffect[]; made?: string[]; seal?: string }
   /** `refusedFor`: when it is refused for one of the ids the command sent, that id. */
   | { refused: string; refusedFor?: string };
 

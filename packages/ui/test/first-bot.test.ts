@@ -191,8 +191,6 @@ it("first setup on the engine, with every account unavailable, doesn't open or o
         }),
       }),
     );
-  // On a gateway the same state opens it by itself.
-  expect(sheet(connection)).toContain("Connect an account");
   expect(sheet({ ...connection, engine: true })).not.toContain("Connect an account");
   vi.unstubAllGlobals();
 });

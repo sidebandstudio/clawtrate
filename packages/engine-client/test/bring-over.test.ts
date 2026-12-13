@@ -8,11 +8,11 @@ import { avatarFor, choiceFromPicture, defaultAvatar } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
 import { listedCreature, listedPictures } from "../../ui/src/import/run.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { makeHome, message, writeChat } from "../../import/test/make-home.ts";
+import { makeHome, message, writeChat, writeEvents } from "../../import/test/make-home.ts";
 import { IMPORT_COMMANDS, IMPORT_MOVED, IMPORT_STILL_RUNNING } from "../src/commands/imports.ts";
 import { RETRY_FIRST_MS } from "../src/index.ts";
 import type { Viewer } from "../src/session.ts";
-import { engine, peer, until } from "./engine.ts";
+import { engine, peer, stamp, until } from "./engine.ts";
 
 /** A home's two bots brought over; `turns` scripts what their agent does when given a task. */
 async function broughtOver(turns: Parameters<typeof engine>[0] = []) {
@@ -52,6 +52,45 @@ async function broughtOver(turns: Parameters<typeof engine>[0] = []) {
   const result = await me.apply({ type: "importResult", importId });
   expect(result.status).toBe("done");
   return { me, home, importId, result, preview, made };
+}
+
+/** Pebble brought over, then a second run that adds two new chats, "Seven" and "Eight", to it. */
+async function addedLater() {
+  const { me, home, result, made } = await broughtOver();
+  const pebble = result.bots[0]!;
+  const titles = () => (me.client.state.tasksByBot[pebble.botId!] ?? []).map((task) => task.title);
+  const earlier = titles();
+  const path = join(made.dir, "agents/main/agent/openclaw-agent.sqlite");
+  const later = async () => {
+    const run = await me.apply({
+      type: "importStart",
+      home,
+      bots: [pebble.source],
+      agent: "codex",
+    });
+    if (run.importId === null) throw new Error("the start was not confirmed");
+    await until(me.client, (state) => state.engineImport === undefined);
+    return {
+      importId: run.importId,
+      ...(await me.apply({ type: "importResult", importId: run.importId })),
+    };
+  };
+  const db = new DatabaseSync(path, { enableForeignKeyConstraints: false });
+  for (const [n, label] of ["Seven", "Eight"].entries()) {
+    const rows = [
+      { seq: 1, event: message(`c${n}a`, "user", "Ping") },
+      { seq: 2, event: message(`c${n}b`, "assistant", "Pong") },
+    ];
+    const entry = { sessionId: `s-c${n}`, label, updatedAt: 12 + n };
+    writeChat(db, `agent:main:discord:channel:${7 + n}`, entry, [{ id: `s-c${n}`, rows }]);
+  }
+  db.close();
+  const second = await later();
+  expect(second.bots[0]!.botId).toBe(pebble.botId);
+  expect(second.bots[0]!.came.chats).toBe(2);
+  expect(second.bots[0]!.added).toBe(2);
+  await until(me.client, () => titles().length === earlier.length + 2);
+  return { me, pebble, titles, earlier, path, later, second };
 }
 
 describe("bringing bots over through the client", () => {
@@ -125,44 +164,42 @@ describe("bringing bots over through the client", () => {
     expect(left.map((bot) => bot.id)).toEqual([scout]);
   });
 
-  it("Undo of a later run that only added chats leaves a bot an earlier run made", async () => {
-    const { me, home, result, made } = await broughtOver();
-    const pebble = result.bots[0]!;
-    // A new chat in Pebble's home since: the second run adds it to the Pebble already here.
-    const db = new DatabaseSync(join(made.dir, "agents/main/agent/openclaw-agent.sqlite"), {
-      enableForeignKeyConstraints: false,
-    });
-    const rows = [
-      { seq: 1, event: message("c1", "user", "Ping") },
-      { seq: 2, event: message("c2", "assistant", "Pong") },
-    ];
-    writeChat(db, "agent:main:discord:channel:7", { sessionId: "s-c", updatedAt: 12 }, [
-      { id: "s-c", rows },
-    ]);
-    db.close();
-    const again = await me.apply({
-      type: "importStart",
-      home,
-      bots: [pebble.source],
-      agent: "codex",
-    });
-    if (again.importId === null) throw new Error("the start was not confirmed");
-    await until(me.client, (state) => state.engineImport === undefined);
-    const second = await me.apply({ type: "importResult", importId: again.importId });
-    expect(second.bots[0]!.botId).toBe(pebble.botId);
-    expect(second.bots[0]!.came.chats).toBe(1);
-    await me.apply({ type: "importUndo", importId: again.importId, sources: [pebble.source] });
-    await me.apply({ type: "refreshAccounts" });
+  it("Undo of a later run that only added chats removes those it can and leaves the bot", async () => {
+    const { me, pebble, titles, earlier, path, later, second } = await addedLater();
+    // One more message in "Seven" since, which a third run brings into its chat here.
+    const more = new DatabaseSync(path, { enableForeignKeyConstraints: false });
+    writeEvents(more, "s-c0", [{ seq: 3, event: message("c0c", "user", "And later") }]);
+    more.close();
+    expect((await later()).bots[0]!.added).toBeUndefined();
+    expect(
+      await me.apply({ type: "importUndo", importId: second.importId, sources: [pebble.source] }),
+    ).toEqual({ removed: 1, notRemoved: 0, unsure: 0, kept: 1 });
+    await until(me.client, () => !titles().includes("Eight"));
+    expect(titles().sort()).toEqual([...earlier, "Seven"].sort());
     expect(me.client.state.bots.map((bot) => bot.id)).toContain(pebble.botId);
   });
 
-  it("a later run shows a bot already here, with only what is new", async () => {
-    const { me, home } = await broughtOver();
+  it("Undo keeps a chat the person changed after it was brought over, and counts it apart", async () => {
+    const { me, pebble, titles, earlier, second } = await addedLater();
+    const eight = me.client.state.tasksByBot[pebble.botId!]!.find(
+      (task) => task.title === "Eight",
+    )!;
+    await me.apply({ type: "pinTask", key: eight.key, pinned: true, stamp: stamp(me.client) });
+    expect(
+      await me.apply({ type: "importUndo", importId: second.importId, sources: [pebble.source] }),
+    ).toEqual({ removed: 1, notRemoved: 0, unsure: 0, changed: 1 });
+    await until(me.client, () => !titles().includes("Seven"));
+    expect(titles().sort()).toEqual([...earlier, "Eight"].sort());
+  });
+
+  it("a later run shows a bot already here, which one it is, with only what is new", async () => {
+    const { me, home, preview, result } = await broughtOver();
+    expect(preview.bots.map((bot) => "botId" in bot)).toEqual([false, false]);
     const again = await me.apply({ type: "importPreview", home });
-    expect(again.bots.map((bot) => [bot.before, bot.new?.chats])).toEqual([
-      [true, 0],
-      [true, 0],
-    ]);
+    expect(again.bots.map((bot) => [bot.before, bot.botId, bot.new?.chats])).toEqual(
+      result.bots.map((bot) => [true, bot.botId, 0]),
+    );
+    expect(result.bots.every((bot) => typeof bot.botId === "string")).toBe(true);
   });
 
   it("brings bots over from a folder the person chose, its path going with each call", async () => {
@@ -379,6 +416,103 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
     const sent = me.sockets.flatMap((socket) => socket.sent);
     expect(sent.filter((frame) => frame.kind === "bot.remove")).toHaveLength(1);
   });
+
+  it.each([
+    ["never came", { removed: 0, notRemoved: 0, unsure: 1 }],
+    ["came, and only the shell was lost", { removed: 1, notRemoved: 0, unsure: 0 }],
+  ])("says a bot's last chat removal whose answer %s is unsure, or taken", async (_, said) => {
+    const { me, pebble, second } = await addedLater();
+    const sent = () =>
+      me.sockets
+        .flatMap((socket) => socket.sent)
+        .filter((frame) => frame.kind === "import.undo.task");
+    let answered = false;
+    // The first chat's removal goes through; the second's answer, or every shell after it, is held.
+    me.hold.when = (frame) => {
+      const next = sent()[1]?.id;
+      if (frame.t === "result" && next !== undefined && frame.id === next) answered = true;
+      return said.unsure === 1
+        ? frame.t === "result" && frame.id === next
+        : frame.t === "shell" && next !== undefined;
+    };
+    const undo = me.apply({
+      type: "importUndo",
+      importId: second.importId,
+      sources: [pebble.source],
+      stamp: stampOf(me.client.state),
+    });
+    await vi.waitFor(() => expect(answered).toBe(true));
+    me.session.dispose();
+    me.client.stop();
+    expect(await undo).toEqual(said);
+    expect(sent()).toHaveLength(2);
+  });
+
+  it("stops between two chats of one bot once the viewer goes, and says the bot wasn't removed", async () => {
+    const { me, pebble, titles, earlier, second } = await addedLater();
+    const sent = () =>
+      me.sockets
+        .flatMap((socket) => socket.sent)
+        .filter((frame) => frame.kind === "import.undo.task");
+    me.hold.when = (frame) => frame.t === "result" && frame.id === sent()[0]?.id;
+    const undo = me.apply({
+      type: "importUndo",
+      importId: second.importId,
+      sources: [pebble.source],
+      stamp: stampOf(me.client.state),
+    });
+    await until(me.client, () => me.hold.frames.length > 0);
+    me.session.dispose();
+    me.hold.when = null;
+    for (const held of me.hold.frames.splice(0)) held.deliver();
+    expect(await undo).toEqual({ removed: 0, notRemoved: 1, unsure: 0 });
+    expect(sent()).toHaveLength(1);
+    await until(me.client, () => titles().length === earlier.length + 1);
+  });
+
+  it.each([
+    ["confirmed", { removed: 0, notRemoved: 1, unsure: 0 }],
+    ["taken, with only its shell update lost", { removed: 0, notRemoved: 1, unsure: 0 }],
+    ["never answered", { removed: 0, notRemoved: 0, unsure: 1 }],
+  ])(
+    "sends a bot's second chat to no other machine when the app switches after its first was %s",
+    async (how, said) => {
+      const { me, titles, earlier, pebble, second } = await addedLater();
+      const elsewhere = await engine([]);
+      const here = me.client.state.connection.gatewayUrl!;
+      const sent = () =>
+        me.sockets
+          .flatMap((socket) => socket.sent)
+          .filter((frame) => frame.kind === "import.undo.task");
+      let answered = false;
+      let shellSince = false;
+      // The first chat's answer is held, or the shell after it, so the switch lands before the
+      // second chat would go.
+      me.hold.when = (frame) => {
+        if (frame.t === "result") answered = true;
+        if (frame.t === "shell" && answered) shellSince = true;
+        return how === "never answered" ? frame.t === "result" : frame.t === "shell";
+      };
+      const undo = me.apply({
+        type: "importUndo",
+        importId: second.importId,
+        sources: [pebble.source],
+        stamp: stampOf(me.client.state),
+      });
+      await vi.waitFor(() => expect(how === "confirmed" ? shellSince : answered).toBe(true));
+      // Confirmed: the shell reaches the client, and the switch comes before Undo goes on.
+      if (how === "confirmed") for (const held of me.hold.frames.splice(0)) held.deliver();
+      void me.client.connect({ url: elsewhere.address });
+      me.hold.when = null;
+      expect(await undo).toEqual(said);
+      expect(sent()).toHaveLength(1);
+      // Back on the first machine, where what waits would go again on the welcome: nothing does,
+      // and the second chat is still there.
+      await me.client.connect({ url: here });
+      await until(me.client, () => titles().length === earlier.length + 1);
+      expect(sent()).toHaveLength(1);
+    },
+  );
 
   it("refuses an Undo of an import that is still running, before removing anything", async () => {
     const commands: string[] = [];

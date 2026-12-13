@@ -21,6 +21,7 @@ import {
   isDrawn,
   messagesGroup,
   SEARCH_WORDS,
+  searchPlace,
   searchStatus,
   type GroupFacts,
   type GroupId,
@@ -237,5 +238,36 @@ describe("F-033: search on a gateway still searches routines", () => {
       "No results for “kayak”.",
       `Messages, files and routines weren't searched: ${GATEWAY} isn't connected.`,
     ]);
+  });
+
+  it("F-033: before the engine's first welcome, offline names the machine, never the gateway (#2570)", () => {
+    // Still connecting: the engine hasn't said it is one, but the host runs on it.
+    const before = { ...initialState.connection, status: "connecting" as const };
+    expect(before.engine).toBeUndefined();
+    expect(searchPlace(before, true)).toBe("your machine");
+    expect(searchPlace({ ...before, computer: "studio-mini" }, true)).toBe("studio-mini");
+    // A gateway's host keeps the gateway's line.
+    expect(searchPlace(before, false)).toBeUndefined();
+    const status = searchStatus({
+      query: "kayak",
+      pending: false,
+      groups: [],
+      firstReply: null,
+      discoveryFailed: false,
+      connected: false,
+      notSearched: "Messages and files",
+      gatewayName: GATEWAY,
+      where: searchPlace(before, true),
+    });
+    expect(status).toContain(
+      "Messages and files weren't searched. Clawtrate isn't connected to your machine.",
+    );
+    expect(status.join(" ")).not.toContain(GATEWAY);
+  });
+
+  it("F-033: a bot's files not searched behind a stuck folder read are said so, with no other claim (#2570)", () => {
+    expect(SEARCH_WORDS.filesUnsent("Pip")).toBe(
+      "Pip's files weren't searched. Clawtrate was waiting for another folder.",
+    );
   });
 });

@@ -58,7 +58,7 @@ const turnsOf = (engine: Awaited<ReturnType<typeof startAccountsEngine>>, botId:
     botId,
   );
 
-test("a bot moved to Claude Code from its Runs on sheet is on Claude Code's default subscription, and its next turn runs there", async ({
+test("F-679: a bot moved to Claude Code from its Runs on sheet is on Claude Code's default subscription, and its next turn runs there", async ({
   page,
 }) => {
   const engine = await startAccountsEngine({ claude: true, codex: true });
@@ -110,7 +110,7 @@ test("a bot moved to Claude Code from its Runs on sheet is on Claude Code's defa
   }
 });
 
-test("F-034 F-472: New bot lists two named subscriptions of one agent, makes the bot on the second, and its first turn runs in that subscription's own folder", async ({
+test("F-034 F-472 F-476: New bot lists two named subscriptions of one agent, makes the bot on the second, and its first turn runs in that subscription's own folder", async ({
   page,
 }) => {
   const engine = await startAccountsEngine({ claude: true, codex: true });

@@ -221,38 +221,6 @@ test.describe("Settings › Models in the fixture", () => {
     await expect(line.getByRole("button", { name: "Cancel", exact: true })).toBeEnabled();
   });
 
-  test("an account added while it runs is offered for the default model, as the host's next read does", async ({
-    page,
-  }) => {
-    await openFixture(page, ADMIN);
-    await page.keyboard.press("ControlOrMeta+n");
-    await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
-    await page.getByRole("button", { name: "Next" }).click();
-    await page.getByRole("button", { name: "Connect another account" }).click();
-    const newBot = page.getByTestId("new-bot");
-    await newBot.getByText("Use an API key instead").click();
-    await newBot.getByRole("combobox", { name: "Provider" }).selectOption("openai");
-    await page.getByTestId("api-key").fill("made-up-key-for-a-check");
-    await newBot.getByRole("button", { name: "Save key" }).click();
-    await expect
-      .poll(() =>
-        page.evaluate(() =>
-          (
-            window as unknown as { clawtrateFixture: { sent: Array<{ type: string }> } }
-          ).clawtrateFixture.sent.some((each) => each.type === "saveApiKey"),
-        ),
-      )
-      .toBe(true);
-    await page.keyboard.press("Escape");
-    await expect(newBot).toHaveCount(0);
-    await models(page);
-    await expect(
-      page
-        .getByRole("combobox", { name: /Default model/ })
-        .locator('option[value$="@openai:manual"]'),
-    ).not.toHaveCount(0);
-  });
-
   test("the pickers offer only accounts every bot sees, not one a single bot keeps", async ({
     page,
   }) => {

@@ -50,7 +50,15 @@ import {
   type StoredEvent,
   type ToolEndpoint,
 } from "../src/index.ts";
-import { BEFORE_HANDOFFS, recordPath, testRecord } from "./helpers.ts";
+import {
+  BEFORE_MESSAGE_PLACE,
+  BEFORE_HANDOFFS,
+  createTask,
+  recordPath,
+  sendMessage,
+  taskIdOf,
+  testRecord,
+} from "./helpers.ts";
 import { manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
 
 /** A turn that waits until the test lets it go, then says "Done". */
@@ -2103,5 +2111,27 @@ describe("migration 37", () => {
         )
         .run(),
     ).toThrow();
+  });
+});
+
+describe("migration 42", () => {
+  it("adds where a message came into its turn, unknown for every message from before", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = taskIdOf(createTask(record));
+    sendMessage(record, taskId, "send-1");
+    record.close();
+    const db = new DatabaseSync(path);
+    db.exec(`
+      ${BEFORE_MESSAGE_PLACE}
+      UPDATE meta SET value = '41' WHERE key = 'schema_version';
+    `);
+    db.close();
+    testRecord(path).close();
+    const after = new DatabaseSync(path);
+    onTestFinished(() => after.close());
+    expect(
+      after.prepare("SELECT calls_before FROM messages WHERE task_id = ?").all(taskId),
+    ).toEqual([{ calls_before: null }]);
   });
 });

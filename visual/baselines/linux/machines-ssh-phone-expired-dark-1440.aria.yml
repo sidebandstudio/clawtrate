@@ -24,6 +24,11 @@
       - button "Close"
       - status: This code has expired.
       - button "Make a new code"
+    - region "Paired devices":
+      - heading "Paired devices" [level=4]
+      - text: iPhone Connected
+      - button "Rename iPhone": Rename
+      - button "Remove iPhone": Remove
     - button "Details"
     - button "Remove Clawtrate from homelab…"
   - status

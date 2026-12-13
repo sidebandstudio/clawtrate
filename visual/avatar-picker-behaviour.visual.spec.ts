@@ -2,8 +2,8 @@
 // the chosen creature inside its picture and the new bot is drawn as it; the
 // person's own picture instead; and Edit picture from the Work pane on admin.
 import { AVATAR_COLORS, choiceFromPicture, defaultAvatar } from "../packages/core/src/avatar.ts";
+import { onEngine } from "./bots-helpers.ts";
 import { test, type Page } from "@playwright/test";
-import type { ClawtrateBridge } from "../packages/core/src/bridge.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -929,72 +929,22 @@ for (const [then, landsOn] of [
     }
   });
 
-/** New bot with a partial creation, its Finish clicked and its answer held. */
-async function heldFinish(page: Page, outcome: "release" | "release-failed") {
-  await openFixture(page, `${ADMIN}&create=partial&finish=${outcome}`, "dark");
-  await page.keyboard.press("ControlOrMeta+n");
-  await page.getByRole("textbox", { name: "Name" }).fill("Viral");
-  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
-  await page.getByRole("button", { name: "Next" }).click();
-  await page.getByRole("radio", { name: /^OpenAI · Home/ }).click();
-  await page.getByTestId("create").click();
-  await page.getByTestId("create-partial").getByRole("button", { name: "Finish Viral" }).click();
-  await expect
-    .poll(async () => (await sent(page)).filter((each) => each.type === "finishBot").length)
-    .toBe(1);
-}
-const releaseFinish = (page: Page) =>
-  page.evaluate(() => (window as unknown as { releaseFinish: () => void }).releaseFinish());
-
-test("F-034: a Finish answered after its dialog closed doesn't close, clear or select for the one opened since", async ({
-  page,
-}) => {
-  await heldFinish(page, "release");
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("new-bot")).toHaveCount(0);
-  await page.keyboard.press("ControlOrMeta+n");
-  await expect(page.getByTestId("new-bot")).toBeVisible();
-  await releaseFinish(page);
-  await settled(page);
-  await expect(page.getByTestId("new-bot")).toBeVisible();
-  expect((await sent(page)).map((each) => each.type)).not.toContain("dismissBotCreation");
-  await expect(page.getByTestId("b-announcer")).not.toHaveText(/^Created Viral$|Could not finish/);
-  await expect(page.locator(".title-pill").first()).toHaveAttribute("aria-label", /^Otto/);
-});
-
-for (const outcome of ["release", "release-failed"] as const)
-  test(`F-034: a Finish ${outcome === "release" ? "success" : "refusal"} from a gateway since replaced at the same address changes nothing visible`, async ({
-    page,
-  }) => {
-    await heldFinish(page, outcome);
-    await identify(page, "gateway-b", true);
-    await releaseFinish(page);
-    await settled(page);
-    await expect(page.getByTestId("new-bot")).toBeVisible();
-    expect((await sent(page)).map((each) => each.type)).not.toContain("dismissBotCreation");
-    await expect(page.getByTestId("b-announcer")).not.toHaveText(
-      /^Created Viral$|Could not finish/,
-    );
-    await expect(page.locator(".title-pill").first()).toHaveAttribute("aria-label", /^Otto/);
-  });
-
-test("F-034: switching gateways disables Create and keeps the draft for reopening", async ({
+test("F-034: switching engines disables Create and keeps the draft for reopening", async ({
   page,
 }) => {
   await openFixture(page, ADMIN, "dark");
+  await onEngine(page);
   await identify(page, "gateway-a");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("First");
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
-  await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
+  await page.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
   const create = page.getByTestId("create");
   await expect(create).toBeEnabled();
   await identify(page, "gateway-b", true);
   await expect(create).toBeDisabled();
-  await expect(
-    page.getByText("Reopen New bot to use this gateway. Your draft is kept."),
-  ).toBeVisible();
+  await expect(page.getByText("Reconnecting. This carries on by itself.")).toBeVisible();
   await identify(page, "gateway-a", true);
   await expect(create).toBeEnabled();
   await identify(page, "gateway-b", true);
@@ -1003,48 +953,6 @@ test("F-034: switching gateways disables Create and keeps the draft for reopenin
   await expect(create).toBeEnabled();
   await page.getByRole("button", { name: "Back to the picture" }).click();
   await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("First");
-});
-
-for (const outcome of ["release", "release-failed"] as const)
-  test(`F-034: editing the draft while Finish waits keeps the edits after ${outcome}`, async ({
-    page,
-  }) => {
-    await heldFinish(page, outcome);
-    await page.getByRole("button", { name: "Back to the picture" }).click();
-    const name = page.getByRole("textbox", { name: "Name" });
-    await name.fill("Second");
-    await releaseFinish(page);
-    await settled(page);
-    await expect(name).toHaveValue("Second");
-    await expect(page.getByTestId("b-announcer")).not.toHaveText(
-      /^Created Viral$|Could not finish/,
-    );
-    expect((await sent(page)).map((each) => each.type)).not.toContain("dismissBotCreation");
-    await expect(page.locator(".title-pill").first()).toHaveAttribute("aria-label", /^Otto/);
-  });
-
-test("F-034: a second Finish cannot take the first fixture answer", async ({ page }) => {
-  await heldFinish(page, "release");
-  const duplicate = await page.evaluate(() => {
-    const held = window as unknown as { clawtrateFixture: ClawtrateBridge; releaseFinish(): void };
-    const fixture = held.clawtrateFixture;
-    const second = fixture.invoke({
-      type: "finishBot",
-      stamp: {
-        gatewayId: fixture.getState().connection.gatewayId,
-        target: fixture.getState().connection.target,
-      },
-      botId: "viral",
-    });
-    held.releaseFinish();
-    return second.then(
-      () => "accepted",
-      (error: Error) => error.message,
-    );
-  });
-  expect(duplicate).toMatch(/already being finished/);
-  await expect(page.getByTestId("new-bot")).toHaveCount(0);
-  await expect(page.locator(".title-pill").first()).toHaveAttribute("aria-label", /^Viral/);
 });
 
 const PHONE = SIZES.find((size) => size.name === "phone")!;

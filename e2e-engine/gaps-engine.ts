@@ -61,6 +61,14 @@ const say = (words: string): ScriptStep => ({ type: "say", pieces: [words] });
 
 /** The script a turn of this file's agents plays, by the words of its text. */
 export function gapScript(text: string): ScriptStep[] {
+  // "start a task to …, then message Kestrel about …": both of the engine's starts in one turn.
+  const both = /\bstart a task to (.+?), then message (\S+) about (.+)$/i.exec(text);
+  if (both !== null)
+    return [
+      tool("start-1", "start_task", { message: both[1]!, title: both[1]! }),
+      tool("message-1", "message_bot", { bot: both[2]!, message: both[3]!.trim() }),
+      say(`I started a task and messaged ${both[2]}.`),
+    ];
   // "message Kestrel about …": the words after "about" go to that bot with `message_bot`, and
   // are the other bot's to act on, so this is matched first.
   const message = /\bmessage (\S+) about (.+)$/i.exec(text);

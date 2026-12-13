@@ -791,6 +791,32 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX retries_by_retry_turn ON retries (retry_turn_id);
     `,
   },
+  {
+    version: 40,
+    // The message of its task a person's message replies to, as it was when sent. Messages sent
+    // before have none. And the accepted task starts by the message each sent, which names a
+    // started task's brief from before handoffs were kept.
+    sql: `
+      ALTER TABLE messages ADD COLUMN reply_json TEXT;
+      CREATE INDEX receipts_by_started_message ON receipts (json_extract(made_json, '$[1]'))
+        WHERE kind = 'task.start' AND status = 'accepted';
+    `,
+  },
+  {
+    version: 41,
+    // The device's key for its notifications' briefs, given with its push address: its P-256
+    // public key and auth secret, base64url, as JSON; null when it gave none.
+    sql: `
+      ALTER TABLE devices ADD COLUMN push_key_json TEXT;
+    `,
+  },
+  {
+    version: 42,
+    // How many of its turn's calls (its items but its thinking) there were when a message came into
+    // it, a bot's or a person's steer. Null for any other message, and for one from before, whose
+    // place among its turn's calls was never kept.
+    sql: "ALTER TABLE messages ADD COLUMN calls_before INTEGER;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

@@ -112,6 +112,7 @@ function narrowSession(home: string, scopes: string[]): string {
       claimed: true,
       pushAddress: null,
       pushChoices: null,
+      pushKey: null,
     });
   } finally {
     record.close();

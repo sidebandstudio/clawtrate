@@ -72,6 +72,8 @@ import {
 } from "./other-computer-commands.ts";
 import { answerMachineCommand, isMachineCommand } from "./machine-commands.ts";
 import { answerPhoneWifiCommand, isPhoneWifiCommand } from "./phone-wifi-commands.ts";
+import { answerPairedDeviceCommand, isPairedDeviceCommand } from "./paired-device-commands.ts";
+import { pairedDevicesHost } from "../host/paired-devices.ts";
 import { phoneWifiHost, type OwnerEngine, type PhoneWifiHost } from "../host/phone-wifi.ts";
 import { ENGINE_PACKAGE } from "./engine-package.ts";
 import { machineTransport } from "./machines/transport.ts";
@@ -155,6 +157,10 @@ let engineProcess: DesktopEngine | null = null;
 let engine: MachinesRuntime | null = null;
 /** A phone on the same Wi-Fi, on this computer's own engine, whichever computer's bots show. */
 let thisMacPhone: PhoneWifiHost | null = null;
+/** Paired devices, on the engine in use while there is one. */
+const pairedDevices = pairedDevicesHost(() =>
+  engine?.closed === false ? engine.devicesOn() : null,
+);
 
 let window: BrowserWindow | null = null;
 /** Set once the IPC handlers are in place, so a window can be opened for a link. */
@@ -527,8 +533,12 @@ async function startOnEngine(): Promise<boolean> {
       open: (url) => new WebSocket(url) as unknown as EngineSocket,
       deviceName: deviceNameOf(hostname()),
     }),
-    // The person's own `ssh`, settings and agent; the home as the system has it.
-    transport: machineTransport({ env: process.env, home: userInfo().homedir }),
+    // The person's own `ssh`, settings and agent; the home and account as the system has them.
+    transport: machineTransport({
+      env: process.env,
+      home: userInfo().homedir,
+      localUser: userInfo().username,
+    }),
     store: sealedMachineStore(join(app.getPath("userData"), "machine"), box),
     views: savedViews(join(app.getPath("userData"), "machine-views"), box),
     // The engine package this build's release ships; a build given none answers `no-package`.
@@ -616,6 +626,9 @@ async function main(): Promise<void> {
     // This computer on the same Wi-Fi, and Turn off sharing: the same guard, on its own engine.
     if (isPhoneWifiCommand(command))
       return answerPhoneWifiCommand(command, thisMacPhone, stillAppPage(event));
+    // A device let in to the engine in use, renamed or removed: the same guard, on the list read.
+    if (isPairedDeviceCommand(command))
+      return answerPairedDeviceCommand(command, pairedDevices, stillAppPage(event));
     // Only the command's plain-data answer crosses back to the renderer. A refusal that names its
     // task crosses as a value, as IPC keeps only an error's words; any other error as it is.
     return session.apply(command).catch(crossedRefusal);
