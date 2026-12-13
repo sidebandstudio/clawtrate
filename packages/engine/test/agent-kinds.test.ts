@@ -498,7 +498,7 @@ describe("migration 35", () => {
     );
     // A message from before has no place among its turn's items kept.
     const [messages = [], ...rest] = others;
-    expect(kept(after)).toEqual([messages.map((row) => ({ ...row, after_items: null })), ...rest]);
+    expect(kept(after)).toEqual([messages.map((row) => ({ ...row, calls_before: null })), ...rest]);
     expect(after.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
     expect(after.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     // A model chosen before is kept, the subscription it was chosen under unknown.

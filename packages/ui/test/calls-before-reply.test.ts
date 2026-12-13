@@ -100,10 +100,10 @@ const ran = (itemId: string, title: string): Work => [
   },
 ];
 
-/** A bot message that came into the turn after `afterItems` of its items, as the engine keeps it. */
-const said = (messageId: string, text: string, ordinal: number, afterItems: number): Work => [
+/** A bot message that came into the turn after `callsBefore` of its items, as the engine keeps it. */
+const said = (messageId: string, text: string, ordinal: number, callsBefore: number): Work => [
   "bot.message",
-  { messageId, turnId: "u1", text, status: "whole", ordinal, afterItems },
+  { messageId, turnId: "u1", text, status: "whole", ordinal, callsBefore },
 ];
 
 /** A turn that ran a command, then replied. */

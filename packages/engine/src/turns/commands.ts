@@ -502,7 +502,7 @@ const PERSON: Record<string, Decider> = {
     const messageId = newId();
     const ordinal = nextOrdinal(state, taskId);
     const turnId = running.id;
-    const afterItems = state.itemCount(turnId);
+    const callsBefore = state.callCount(turnId);
     const sent = {
       messageId,
       role: "person",
@@ -510,7 +510,7 @@ const PERSON: Record<string, Decider> = {
       ordinal,
       status: "steered",
       turnId,
-      afterItems,
+      callsBefore,
     };
     const own = ownFiles(carries.files, newId);
     return {
@@ -650,7 +650,7 @@ const PERSON: Record<string, Decider> = {
         messageId: message.id,
         queuedTurnId: turn.id,
         turnId: running.id,
-        afterItems: state.itemCount(running.id),
+        callsBefore: state.callCount(running.id),
       };
       return {
         events: [{ kind: "message.steered", taskId, payload }],
@@ -839,10 +839,10 @@ const RUNNER: Record<string, Decider> = {
       ordinal: known?.ordinal ?? nextOrdinal(state, turn.taskId),
       // Where it came into its turn among the calls, fixed by its first piece.
       ...(known === undefined
-        ? { afterItems: state.itemCount(turn.id) }
-        : known.afterItems === undefined
+        ? { callsBefore: state.callCount(turn.id) }
+        : known.callsBefore === undefined
           ? {}
-          : { afterItems: known.afterItems }),
+          : { callsBefore: known.callsBefore }),
     };
     return { events: [{ kind: "bot.message", taskId: turn.taskId, payload }], effects: [] };
   },

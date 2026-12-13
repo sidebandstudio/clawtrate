@@ -80,15 +80,15 @@ function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
   };
 }
 
-/** Where a message came into its turn among the calls (`Message.afterItems`), when the engine says. */
-const afterItemsOf = (value: unknown) => (typeof value === "number" ? { afterItems: value } : {});
+/** Where a message came into its turn among the calls (`Message.callsBefore`), when the engine says. */
+const callsBeforeOf = (value: unknown) => (typeof value === "number" ? { callsBefore: value } : {});
 
 /** A turn for the message; a message that could not steer the turn it was sent to has its own. */
 function queue(record: TaskRecord, event: StoredEvent, turnId: string, messageId: string) {
   const messages = change(
     record.messages,
     (message) => message.id === messageId && message.status === "steered",
-    ({ afterItems: _, ...message }) => ({ ...message, status: "sent", turnId: null }),
+    ({ callsBefore: _, ...message }) => ({ ...message, status: "sent", turnId: null }),
   );
   return { ...record, messages, turns: [...record.turns, queuedTurn(event, turnId, messageId)] };
 }
@@ -149,7 +149,7 @@ export const PROJECT: Record<string, Projector> = {
       commandId: payload.byClient === true ? commandIdOf(event.commandId) : null,
       createdAt: event.occurredAt,
       ordinal: Number(payload.ordinal),
-      ...afterItemsOf(payload.afterItems),
+      ...callsBeforeOf(payload.callsBefore),
     };
     const next = { ...record, messages: [...record.messages, message].sort(byOrdinal) };
     const { startsTurn } = payload;
@@ -364,7 +364,7 @@ export const PROJECT: Record<string, Projector> = {
           ...message,
           status: "steered",
           turnId: text(payload, "turnId"),
-          ...afterItemsOf(payload.afterItems),
+          ...callsBeforeOf(payload.callsBefore),
         }),
       ),
     };
@@ -413,7 +413,7 @@ export const PROJECT: Record<string, Projector> = {
       commandId: null,
       createdAt: known?.createdAt ?? event.occurredAt,
       ordinal: known?.ordinal ?? Number(payload.ordinal),
-      ...afterItemsOf(payload.afterItems ?? known?.afterItems),
+      ...callsBeforeOf(payload.callsBefore ?? known?.callsBefore),
     };
     const others = record.messages.filter((each) => each.id !== id);
     return { ...record, messages: [...others, message].sort(byOrdinal) };

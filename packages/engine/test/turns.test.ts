@@ -545,13 +545,15 @@ describe("turns", () => {
     expect(shown.messages).toHaveLength(1);
   });
 
-  it("keeps how many items its turn held when each message came into it, after the record is opened again", async () => {
+  it("keeps how many calls its turn held when each message came into it, after the record is opened again", async () => {
     const path = recordPath();
     const before = engine(
       new ScriptedAgent({
         capabilities: { canSteer: true },
         turns: [
           [
+            // Thinking is no call: it counts for nothing.
+            { type: "work", id: "t1", kind: "thinking", title: "Thinking", status: "completed" },
             { type: "say", pieces: ["First"] },
             { type: "work", id: "w1", kind: "command", title: "ls", status: "completed" },
             { type: "ask", id: "q1", kind: "approval", prompt: "Go?", options: YES_NO },
@@ -584,14 +586,14 @@ describe("turns", () => {
       .eventsAfter(0, { taskId })
       .filter((event) => event.kind === "bot.message" || event.kind === "message.sent");
     expect(
-      new Set(events.map((event) => [event.payload.text, event.payload.afterItems].join())),
+      new Set(events.map((event) => [event.payload.text, event.payload.callsBefore].join())),
     ).toEqual(new Set(placed.map((each) => each.join())));
     before.record.close();
 
     const after = testRecord(path);
     onTestFinished(() => after.close());
     const { messages } = after.snapshot(taskId);
-    const said = (read: readonly Message[]) => read.map((each) => [each.text, each.afterItems]);
+    const said = (read: readonly Message[]) => read.map((each) => [each.text, each.callsBefore]);
     expect(said(messages)).toEqual(placed);
     const history = after.readers()["task.history"]!({
       taskId,

@@ -77,7 +77,7 @@ function record(ended: boolean): TaskRecord {
         text: REPLY,
         turnId: turn.id,
         ordinal: 2,
-        afterItems: 1,
+        callsBefore: 1,
       }),
     ],
     turns: [turn],

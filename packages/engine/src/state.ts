@@ -97,7 +97,7 @@ const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message =>
   commandId: row.command_id == null ? null : String(row.command_id),
   createdAt: Number(row.created_at),
   ordinal: Number(row.ordinal),
-  ...(row.after_items == null ? {} : { afterItems: Number(row.after_items) }),
+  ...(row.calls_before == null ? {} : { callsBefore: Number(row.calls_before) }),
 });
 
 /** Reads the state rows; it has no way to write them. */
@@ -243,7 +243,7 @@ export const PROJECTORS: Record<string, Projector> = {
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
-         after_items)
+         calls_before)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
@@ -263,7 +263,7 @@ export const PROJECTORS: Record<string, Projector> = {
       event.payload.line == null ? null : JSON.stringify(event.payload.line),
       // Only a message a client sent keeps the command that sent it.
       event.payload.byClient === true ? event.commandId : null,
-      typeof event.payload.afterItems === "number" ? event.payload.afterItems : null,
+      typeof event.payload.callsBefore === "number" ? event.payload.callsBefore : null,
     );
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);

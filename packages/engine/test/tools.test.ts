@@ -51,7 +51,7 @@ import {
   type ToolEndpoint,
 } from "../src/index.ts";
 import {
-  BEFORE_AFTER_ITEMS,
+  BEFORE_MESSAGE_PLACE,
   BEFORE_HANDOFFS,
   createTask,
   recordPath,
@@ -2123,15 +2123,15 @@ describe("migration 38", () => {
     record.close();
     const db = new DatabaseSync(path);
     db.exec(`
-      ${BEFORE_AFTER_ITEMS}
+      ${BEFORE_MESSAGE_PLACE}
       UPDATE meta SET value = '37' WHERE key = 'schema_version';
     `);
     db.close();
     testRecord(path).close();
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
-    expect(after.prepare("SELECT after_items FROM messages WHERE task_id = ?").all(taskId)).toEqual(
-      [{ after_items: null }],
-    );
+    expect(
+      after.prepare("SELECT calls_before FROM messages WHERE task_id = ?").all(taskId),
+    ).toEqual([{ calls_before: null }]);
   });
 });

@@ -815,7 +815,7 @@ describe("an ended run while the next turn's reply streams (#2590)", () => {
       text: "Asked.",
       status: "whole",
       ordinal: 2,
-      afterItems: 1,
+      callsBefore: 1,
     }),
     event("turn.ended", { turnId: "u1", status: "finished" }),
     event("message.sent", {
@@ -934,7 +934,7 @@ describe("a turn's reply's place", () => {
               text: step.bot,
               status: "whole",
               ordinal: ordinal++,
-              afterItems: items,
+              callsBefore: items,
             })
           : "command" in step
             ? event("item.changed", {
@@ -953,7 +953,7 @@ describe("a turn's reply's place", () => {
                   status: "steered",
                   turnId: "u1",
                   ordinal: ordinal++,
-                  afterItems: items,
+                  callsBefore: items,
                 })
               : "from" in step
                 ? event("message.sent", {
@@ -1040,7 +1040,7 @@ describe("a turn's reply's place", () => {
     const opened = read(record.messages);
     expect(replyRow(opened.runs[0]!, opened.items)).toEqual({ itemId: "b2", block: 0 });
     // A message from before the engine kept where it came into its turn.
-    const older = read(record.messages.map(({ afterItems: _, ...message }) => message));
+    const older = read(record.messages.map(({ callsBefore: _, ...message }) => message));
     expect(older.runs[0]!.text).toBe("");
     expect(replyRow(older.runs[0]!, older.items)).toBeNull();
   });
@@ -1073,16 +1073,16 @@ describe("a turn's reply's place", () => {
         messageId: "m2",
         queuedTurnId: "u2",
         turnId: "u1",
-        afterItems: 1,
+        callsBefore: 1,
       }),
     ]);
     const m2 = (held: TaskRecord) => held.messages.find((message) => message.id === "m2");
-    expect(m2(steered)).toMatchObject({ status: "steered", turnId: "u1", afterItems: 1 });
+    expect(m2(steered)).toMatchObject({ status: "steered", turnId: "u1", callsBefore: 1 });
     const requeued = applyEvents(steered, [
       event("turn.queued", { turnId: "u3", messageId: "m2" }),
     ]);
     expect(m2(requeued)).toMatchObject({ status: "sent", turnId: null });
-    expect(m2(requeued)).not.toHaveProperty("afterItems");
+    expect(m2(requeued)).not.toHaveProperty("callsBefore");
   });
 });
 

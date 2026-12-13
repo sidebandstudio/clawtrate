@@ -97,7 +97,7 @@ describe("queued.send-now", () => {
     expect(turns.map((turn) => [turn.id, turn.status])).toEqual([[first.turnId, "running"]]);
     // It came into the turn before any of its items.
     expect(
-      messages.map(({ id, status, turnId, afterItems }) => [id, status, turnId, afterItems]),
+      messages.map(({ id, status, turnId, callsBefore }) => [id, status, turnId, callsBefore]),
     ).toEqual([
       [first.messageId, "sent", null, undefined],
       [second.messageId, "steered", first.turnId, 0],

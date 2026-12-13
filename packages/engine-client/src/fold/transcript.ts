@@ -120,19 +120,21 @@ function senderOf(message: Message): NonNullable<TranscriptItem["sender"]> | nul
 /** One item a stored message: the same message object always gives the same item. */
 const items = new WeakMap<Message, TranscriptItem>();
 
+/** A turn's calls, every item but its thinking, in the engine's order. */
+const callsOf = (record: TaskRecord, turnId: string | null) =>
+  record.items
+    .filter((item) => item.turnId === turnId && item.kind !== "thinking")
+    .sort((a, b) => a.ordinal - b.ordinal);
+
 /**
- * The last call of its turn a bot message began after, as the engine kept it (`afterItems`), never
- * by its time. Undefined when no call came first, or where it began was not kept.
+ * The last call of its turn a bot message began after, as the engine counted them then
+ * (`callsBefore`), never by its time. Undefined when no call came first, or where it began was not
+ * kept.
  */
 function followsOf(record: TaskRecord, message: Message): string | undefined {
-  const began = message.afterItems;
-  if (began === undefined || message.role !== "bot") return undefined;
-  return record.items
-    .filter(
-      (item) => item.turnId === message.turnId && item.ordinal <= began && item.kind !== "thinking",
-    )
-    .sort((a, b) => a.ordinal - b.ordinal)
-    .at(-1)?.id;
+  const before = message.callsBefore;
+  if (before === undefined || before === 0 || message.role !== "bot") return undefined;
+  return callsOf(record, message.turnId)[before - 1]?.id;
 }
 
 function itemOf(message: Message, followsCall: string | undefined): TranscriptItem {
@@ -267,7 +269,7 @@ function writing(record: TaskRecord, turn: Turn): { messageId: string; text: str
 /**
  * The turn's reply as the run draws it: what it is writing now, which no row holds yet; else its
  * last message, whole, only where history's row of it is known to be the reply's (`replyRow`):
- * the engine kept that it began after every item of its turn (`Message.afterItems`), and no
+ * the engine kept that it began after every call of its turn (`Message.callsBefore`), and no
  * message the conversation draws (`drawn`) stands between the turn's own message and it. Any other
  * message is drawn from history alone, once.
  */
@@ -282,10 +284,8 @@ function replyOf(
     (message) => message.turnId === turn.id && message.role === "bot",
   );
   if (last === undefined || !drawn.has(turn.messageId)) return null;
-  const began = last.afterItems;
-  const afterCalls =
-    began !== undefined &&
-    record.items.every((item) => item.turnId !== turn.id || item.ordinal <= began);
+  const before = last.callsBefore;
+  const afterCalls = before !== undefined && callsOf(record, turn.id).length <= before;
   const from = record.messages.findIndex((message) => message.id === turn.messageId);
   const at = record.messages.indexOf(last);
   const first = record.messages.slice(from + 1, at).every((message) => !drawn.has(message.id));
