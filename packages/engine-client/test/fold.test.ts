@@ -789,6 +789,97 @@ describe("a turn's reply", () => {
   });
 });
 
+describe("an ended run while the next turn's reply streams (#2590)", () => {
+  const call = { turnId: "u1", itemId: "i1", kind: "tool_call", title: "message_bot" };
+  const record = applyEvents(empty, [
+    event("message.sent", {
+      messageId: "m1",
+      role: "person",
+      text: "Ask Pip",
+      ordinal: 1,
+      startsTurn: "u1",
+    }),
+    event("turn.began", { turnId: "u1", canSteer: false }),
+    event("item.changed", { ...call, status: "completed", startedTaskId: "t9" }),
+    event("request.changed", {
+      turnId: "u1",
+      requestId: "q",
+      kind: "question",
+      prompt: "Which?",
+      options: [{ id: "a", label: "A" }],
+      status: "open",
+    }),
+    event("bot.message", {
+      messageId: "b1",
+      turnId: "u1",
+      text: "Asked.",
+      status: "whole",
+      ordinal: 2,
+    }),
+    event("turn.ended", { turnId: "u1", status: "finished" }),
+    event("message.sent", {
+      messageId: "m2",
+      role: "person",
+      text: "And then?",
+      ordinal: 3,
+      startsTurn: "u2",
+    }),
+    event("turn.began", { turnId: "u2", canSteer: false }),
+  ]);
+  const streaming = (text: string) =>
+    applyLive(record, { taskId: "t1", turnId: "u2", messageId: "b2", text });
+  const bots = [
+    { id: "ada", name: "Ada" },
+    { id: "pip", name: "Pip" },
+  ];
+  const runs = (held: TaskRecord, named = bots) =>
+    transcriptOf("t1", held, 5, undefined, named, { pip: [{ key: "t9" }] }).runs;
+
+  it("keeps the same run while the reply streams", () => {
+    const before = runs(streaming("Pip"));
+    const after = runs(streaming("Pip said"));
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).not.toBe(before[1]);
+    expect(after[1]?.text).toBe("Pip said");
+  });
+
+  it("is made again when its own part changes: a step, a card, the bot it messaged", () => {
+    const held = streaming("Pip");
+    /** The ended run folded from `change`, checked against the one `held` folds just before. */
+    const changed = (change: TaskRecord, named = bots) => {
+      const kept = runs(held)[0];
+      const run = runs(change, named)[0];
+      expect(run).not.toBe(kept);
+      return run;
+    };
+    expect(runs(held)[0]?.steps[0]?.messaged).toEqual({ botId: "pip", taskId: "t9" });
+    expect(runs(held)[0]?.pendingCards).toHaveLength(1);
+
+    const stepped = changed(
+      applyEvents(held, [
+        event("item.changed", {
+          ...call,
+          status: "completed",
+          detail: "Sent",
+          startedTaskId: "t9",
+        }),
+      ]),
+    );
+    expect(stepped?.steps[0]?.result?.text).toBe("Sent");
+
+    const answered = changed(
+      applyEvents(held, [
+        event("request.answered", { turnId: "u1", requestId: "q", answer: { optionId: "a" } }),
+      ]),
+    );
+    expect(answered?.pendingCards).toEqual([]);
+    expect(answered?.closedCards).toMatchObject([{ id: "u1:q", reason: "answered" }]);
+
+    const renamed = changed(held, [bots[0]!, { id: "pip", name: "Pippa" }]);
+    expect(renamed?.steps[0]?.args).toEqual({ label: "Pippa" });
+  });
+});
+
 describe("a turn's reply's place", () => {
   type Step =
     { bot: string } | { command: string } | { steer: string } | { from: string } | { end: true };
