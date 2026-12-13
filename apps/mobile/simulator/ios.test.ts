@@ -184,6 +184,7 @@ import {
   typeInto,
   until,
   waitFor,
+  waitForLayout,
   waitGone,
   whereAre,
   withSetupCode,
@@ -9956,17 +9957,20 @@ describe("the iOS app", () => {
       /** The card's title, brought into view with the keyboard put away. */
       const toTitle: Step[] = [
         waitFor({ id: "question-card" }, 300_000),
-        // A short drag beside the card puts the keyboard away without pressing an option.
-        { swipe: { start: "98%,35%", end: "98%,40%", duration: 800 } },
+        // The folded Duo's right edge is outside the transcript.
+        dismissKeyboard,
+        still,
         scrollTo({ id: "question-title" }, "UP"),
         still,
-        // The keyboard's own key.
-        notSee({ id: "delete" }),
       ];
       /** Sage is asked again: the next turn's question comes. */
       const ask = (text: string): Step[] => [
         typeInto("composer-field", text),
+        // The cover's keyboard can move Send after Maestro reads its position.
+        dismissKeyboard,
+        still,
         tap({ id: "send" }),
+        waitGone({ id: "send" }),
         ...toTitle,
       ];
       const open: Step[] = [
@@ -9977,11 +9981,24 @@ describe("the iOS app", () => {
         tap({ id: `task-${key}` }),
         waitFor({ id: "composer-field" }, 120_000),
       ];
-      launch({ fresh: true, engine: true });
+      // Only a paired phone keeps drafts across launches.
+      onTestFinished(async () => void (await revokeDevices(url, credential)));
+      launch({ fresh: true, engine: "joined" });
+      const link = await engineLink(url, credential);
+      await withSetupCode("engine-questions-join", link, () =>
+        steps("engine-questions-join", [
+          waitFor({ id: "welcome" }, 120_000),
+          scrollTo({ id: "paste-setup-code" }, "DOWN"),
+          tap({ id: "paste-setup-code" }),
+          typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+          { pressKey: "Enter" },
+          waitFor({ id: "setup-code-review" }),
+          scrollTo({ id: "connect-setup-code" }, "DOWN"),
+          tap({ id: "connect-setup-code" }),
+        ]),
+      );
       await steps("engine-questions-open", open);
-      // Where the composer rests with no keyboard: once the keyboard is up, it sits on it.
-      const resting = (await layout()).get("composer")?.[0];
-      expect(resting).toBeDefined();
+      const resting = await waitForLayout("composer at rest", (at) => at.get("composer")?.[0]);
 
       // One question: shown in full, and the chat waits for you.
       await steps("engine-questions-ask", [
@@ -10017,22 +10034,34 @@ describe("the iOS app", () => {
       await steps("engine-questions-typed-ask", [
         ...ask("And a name for it?"),
         ...scrollToChat({ id: "question-own" }, "DOWN"),
+      ]);
+      await waitForLayout(
+        "the keyboard to close",
+        (at) => at.get("composer")?.[0]?.y2 === resting.y2,
+      );
+      await steps("engine-questions-own-answer", [
         tap({ id: "question-own" }),
-        waitFor({ id: "delete" }),
         see(bar),
         notSee({ id: "question-own-row" }),
+      ]);
+      // Check focus before typeInto taps the field itself.
+      const raised = resting.y2 * 0.8;
+      await waitForLayout("Own answer raises the composer", (at) => {
+        const composer = at.get("composer")?.[0];
+        return composer && composer.y2 < raised;
+      });
+      await steps("engine-questions-type", [
         typeInto("composer-field", "Coast weekend"),
         notSee({ id: "mode-word" }),
       ]);
-      await until("the question and Send above the keyboard", async () => {
-        const at = await layout();
+      await waitForLayout("the question and Send above the keyboard", (at) => {
         const question = at.get("answer-bar")?.[0];
         const send = at.get("send")?.[0];
         const composer = at.get("composer")?.[0];
         return question &&
           send &&
           composer &&
-          resting!.y2 - composer.y2 > resting!.y2 * 0.2 &&
+          composer.y2 < raised &&
           question.y2 <= composer.y1 + 1 &&
           send.y2 <= composer.y2 + 1
           ? true
@@ -10053,7 +10082,7 @@ describe("the iOS app", () => {
         see(draft),
         still,
       ]);
-      launch({ engine: true });
+      launch({ engine: "joined" });
       await steps("engine-questions-relaunch", [
         ...open,
         waitFor(bar, 120_000),
@@ -10073,7 +10102,10 @@ describe("the iOS app", () => {
       // Dismissed: no answer is sent, the card folds to Dismissed, and the turn goes on.
       await steps("engine-questions-dismiss", [
         ...ask("Plan it once more"),
-        ...scrollToChat({ id: "question-dismiss" }, "UP"),
+        // Centering the card's × can scroll it behind the answer bar's × on the cover.
+        { tapOn: { id: "jump-to-latest", optional: true } },
+        waitGone({ id: "jump-to-latest" }, 20_000),
+        still,
         tap({ id: "question-dismiss" }),
         waitFor({ id: "question-folded", text: `${lit(ENGINE_ROUTE)} Dismissed\\.` }, 60_000),
         waitGone({ id: "running" }, 180_000),
@@ -10102,7 +10134,7 @@ describe("the iOS app", () => {
         "Tidy the shed",
         "Pending approval check",
       );
-      launch({ fresh: true, engine: true });
+      launch({ engine: "joined" });
       await steps("engine-approval-chat", [
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: `bot-${bracken}` }, 60_000),
