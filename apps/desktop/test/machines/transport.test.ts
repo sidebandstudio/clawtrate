@@ -330,7 +330,7 @@ describe("settingsText", () => {
     expect(await read()).toEqual([]);
   });
 
-  it("follows Include as ssh does: relative, glob, nested, missing and a cycle", async () => {
+  it("follows Include as ssh does: relative, glob, nested, missing, twice and a cycle", async () => {
     fake = fakes([]);
     const ssh = join(fake.home, ".ssh");
     const elsewhere = join(fake.home, "elsewhere");
@@ -349,15 +349,16 @@ describe("settingsText", () => {
     write(join(ssh, "conf.d", ".hidden"), "Host hidden\n");
     write(join(ssh, "nested"), "Include config\nInclude conf.d/a\n");
     write(join(elsewhere, "with space"), "Host spaced\n");
-    write(join(fake.home, "last"), "Host last\n");
+    write(join(fake.home, "last"), "Host last\n  Include conf.d/b\n");
 
-    expect((await read()).map((file) => file.path)).toEqual([
-      join(ssh, "config"),
-      join(ssh, "conf.d", "a"),
-      join(ssh, "nested"),
-      join(ssh, "conf.d", "b"),
-      join(elsewhere, "with space"),
-      join(fake.home, "last"),
+    expect((await read()).map(({ path, from }) => ({ path, from }))).toEqual([
+      { path: join(ssh, "config"), from: undefined },
+      { path: join(ssh, "conf.d", "a"), from: { file: 0, line: 1 } },
+      { path: join(ssh, "nested"), from: { file: 1, line: 0 } },
+      { path: join(ssh, "conf.d", "b"), from: { file: 0, line: 1 } },
+      { path: join(elsewhere, "with space"), from: { file: 0, line: 2 } },
+      { path: join(fake.home, "last"), from: { file: 0, line: 4 } },
+      { path: join(ssh, "conf.d", "b"), from: { file: 5, line: 1 } },
     ]);
   });
 
