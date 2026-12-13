@@ -1,0 +1,299 @@
+// An engine of its own for the account checks, started in this process as the desktop app starts
+// its engine (`startEngine`, with sign-ins allowed), and the app's host on it in one of two ways:
+// as the owner, the desktop app on this computer; or paired by a setup code, as an app on another
+// computer, whose sign-ins go by code. Its two agents are scripted: each keeps the sessions it
+// opened, with the folder each was given (a named subscription's own; none for the default), and
+// says one line a turn. Their programs are files on the engine's PATH that nothing runs. Claude
+// Code's sign-in by code is a stand-in that prints a made-up address and takes what is written to
+// it; Codex's device way answers a made-up page and code. Nothing here is real or reaches outside.
+// The engine holds its record alone while it runs: `record` reads it once `close` has stopped it.
+
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type { Page } from "@playwright/test";
+import { sealedComputerStore, withOtherComputer } from "../apps/desktop/src/host/other-computer.ts";
+import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
+import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
+import {
+  CLAUDE_SIGN_IN,
+  CLAUDE_SIGN_IN_AWAY,
+  CODEX_SIGN_IN,
+  programOnPath,
+  ScriptedAgent,
+  SIGN_IN_BROWSER,
+  type AgentAdapter,
+} from "../packages/agents/src/index.ts";
+import {
+  createEngineClient,
+  engineLink,
+  type EngineClient,
+  type EngineSocket,
+} from "../packages/engine-client/src/index.ts";
+import { startEngine, type AwayChild, type SetUpEnd } from "../packages/engine/src/index.ts";
+import { AGENTS } from "../packages/engine/src/wire/frames.ts";
+import { lookingAgents } from "./machine-box.ts";
+
+// Made up: no sign-in page, code or account is real.
+export const SIGN_IN_ADDRESS = "https://claude.ai/oauth/authorize?code=true&state=made-up-e2e-4c1d";
+export const PASTED = "made-up-e2e-pasted-code-7b31#state-9e";
+export const DEVICE_PAGE = "https://auth.example.com/codex/device-made-up-e2e";
+export const SHORT_CODE = "MADE-UP-E2E-5K2";
+/** What every scripted turn says. */
+export const REPLY = "Hello from the accounts check.";
+/** The computer the engine says it runs on. */
+export const COMPUTER = "studio";
+
+const SECRET = "owner-secret-e2e-accounts-made-up-8f2a";
+type Agent = "claude" | "codex";
+
+/** A session an agent opened: which agent, and the folder its program was given. */
+export type Opened = { agent: string; home: string | undefined };
+/** A sign-in the engine asked an agent for: which agent, on which folder, and whether by code. */
+export type SignInAsked = { agent: string; home: string | undefined; away: boolean };
+
+export async function startAccountsEngine(signedIn: Record<Agent, boolean>) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "accounts-engine-")));
+  const home = join(dir, "engine");
+  const path = join(dir, "path");
+  mkdirSync(path);
+  for (const program of ["claude", "codex"]) {
+    writeFileSync(join(path, program), "#!/bin/sh\nexit 3\n");
+    chmodSync(join(path, program), 0o755);
+  }
+  const signed = { ...signedIn };
+  const opened: Opened[] = [];
+  const asked: SignInAsked[] = [];
+  /** What was written to each of Claude Code's sign-ins by code, in order. */
+  const written: string[] = [];
+  /** Whether Claude Code's sign-in takes the code it is given, or refuses it. */
+  const paste = { takes: true };
+  let device: ((end: "completed" | "expired" | "failed") => void) | null = null;
+
+  const adapterFor = (kind: string): AgentAdapter => ({
+    kind: "scripted",
+    capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
+    // A named subscription's folder is signed in; the default is as the check says.
+    look: async (input) => ({
+      found: true,
+      signedIn: input.home !== undefined || signed[kind as Agent] === true,
+    }),
+    async signInLaunch(input) {
+      asked.push({ agent: kind, home: input.home, away: input.away === true });
+      const command = await programOnPath(kind, input.env);
+      if (command === undefined) return undefined;
+      if (input.away !== true) {
+        const args = kind === "claude" ? CLAUDE_SIGN_IN : CODEX_SIGN_IN;
+        return { command, args, cwd: input.cwd, env: { ...input.env } };
+      }
+      const env = { ...input.env, BROWSER: SIGN_IN_BROWSER };
+      return { command, args: CLAUDE_SIGN_IN_AWAY, cwd: input.cwd, env };
+    },
+    // Codex signs in from another computer the device way.
+    ...(kind === "codex"
+      ? {
+          async deviceSignIn(input) {
+            asked.push({ agent: kind, home: input.home, away: true });
+            const ended = new Promise<"completed" | "expired" | "failed">(
+              (resolve) => (device = resolve),
+            );
+            const stop = async () => device?.("failed");
+            return { started: { url: DEVICE_PAGE, code: SHORT_CODE, ended, stop } };
+          },
+        }
+      : {}),
+    async openSession(input) {
+      opened.push({ agent: kind, home: input.home });
+      const script = [[{ type: "say" as const, pieces: [REPLY] }]];
+      const session = await new ScriptedAgent({ turns: script }).openSession(input);
+      return {
+        subscribe: (listener) => session.subscribe(listener),
+        startTurn(turn) {
+          script.push([{ type: "say", pieces: [REPLY] }]);
+          return session.startTurn(turn);
+        },
+        steerTurn: (steer) => session.steerTurn(steer),
+        interruptTurn: () => session.interruptTurn(),
+        respond: (answer) => session.respond(answer),
+        close: () => session.close(),
+      };
+    },
+  });
+
+  /** Claude Code's sign-in by code: it prints its address, and ends once a code is written. */
+  const startAway = (_launch: unknown, pick: (line: string) => string | undefined): AwayChild => {
+    let ended!: (end: SetUpEnd) => void;
+    const exited = new Promise<SetUpEnd>((resolve) => (ended = resolve));
+    let took = false;
+    return {
+      exited,
+      end: async () => ended({ code: null, signal: "SIGTERM", started: true }),
+      address: Promise.resolve(pick(SIGN_IN_ADDRESS)),
+      write(text) {
+        if (took) return false;
+        took = true;
+        written.push(text);
+        // As the program does: a code it takes signs it in, then it ends.
+        if (paste.takes) signed.claude = true;
+        queueMicrotask(() => ended({ code: paste.takes ? 0 : 1, signal: null, started: true }));
+        return true;
+      },
+    };
+  };
+
+  const stops: (() => Promise<unknown>)[] = [];
+  let closed: Promise<void> | null = null;
+  const close = () =>
+    (closed ??= (async () => {
+      for (const each of stops) await each().catch(() => {});
+    })());
+  const remove = async () => {
+    await close();
+    rmSync(dir, { recursive: true, force: true });
+  };
+
+  try {
+    const engine = await startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: new Map(AGENTS.map((kind) => [kind, adapterFor(kind)])),
+      env: { PATH: path },
+      computer: { host: COMPUTER, os: "macOS 26.1", arch: "arm64" },
+      setUp: {
+        // Only a sign-in by code is started here, by its stand-in.
+        start: () => {
+          throw new Error("nothing is installed or signed in here");
+        },
+        startAway,
+        platform: "darwin",
+        home: join(dir, "person"),
+        canRun: () => true,
+      },
+    });
+    stops.push(() => engine.close());
+    const open = (url: string) => new WebSocket(url) as unknown as EngineSocket;
+    const owner = createEngineClient({ credential: SECRET, open });
+    stops.unshift(async () => owner.stop());
+    await owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
+
+    /** Serves the built renderer to `page` from a host on `runtime`, and opens it. */
+    const serve = async (page: Page, runtime: Parameters<typeof startWebHost>[0]["runtime"]) => {
+      // A page the app opens goes nowhere: what it would have opened is kept.
+      await page.addInitScript(() => {
+        const kept: string[] = [];
+        Object.assign(window, { openedPages: kept });
+        window.open = (url?: string | URL) => {
+          kept.push(String(url));
+          return null;
+        };
+      });
+      const token = createAccessToken();
+      const host = startWebHost({
+        runtime,
+        staticDir: process.env.CLAWTRATE_E2E_STATIC!,
+        host: "127.0.0.1",
+        port: 0,
+        accessToken: token,
+      });
+      stops.unshift(() => host.close());
+      await new Promise((listening) => host.server.once("listening", listening));
+      const { port } = host.server.address() as AddressInfo;
+      const url = `http://127.0.0.1:${port}/?token=${token}`;
+      await page.goto(url);
+      return url;
+    };
+
+    return {
+      home,
+      owner: owner as EngineClient,
+      signed,
+      opened,
+      asked,
+      written,
+      paste,
+      /** Ends Codex's device-way sign-in as its program says it ended. */
+      endDevice(end: "completed" | "expired" | "failed") {
+        if (end === "completed") signed.codex = true;
+        device?.(end);
+      },
+      /** The pages the app opened, in order. */
+      openedPages: (page: Page) =>
+        page.evaluate(() => (window as unknown as { openedPages: string[] }).openedPages),
+
+      /** The desktop app on this engine, as its owner; the host's startup link. */
+      async openAsOwner(page: Page) {
+        const runtime = (await startHostRuntime({
+          kind: "web",
+          displayName: "Clawtrate Web",
+          version: "0.2.0",
+          engine: {
+            port: engine.port,
+            ownerSecret: SECRET,
+            engineId: engine.engineId,
+            dropped: () => {},
+          },
+        })) as EngineHostRuntime;
+        stops.unshift(() => runtime.stop());
+        return serve(page, runtime);
+      },
+
+      /**
+       * An app on another computer, with an engine of its own there, paired with this one by a
+       * setup code its owner made, as Connect does with a pasted code. Every frame it sends this
+       * engine is kept.
+       */
+      async openPaired(page: Page) {
+        const frames: string[] = [];
+        const local = (await startHostRuntime({
+          kind: "web",
+          displayName: "Clawtrate Web",
+          version: "0.2.0",
+          engine: { home: join(dir, "here"), agents: lookingAgents(), env: {} },
+        })) as EngineHostRuntime;
+        stops.unshift(() => local.stop());
+        const computers = await withOtherComputer({
+          local,
+          store: sealedComputerStore(join(dir, "other"), null),
+          open(url) {
+            const socket = new WebSocket(url);
+            if (url.includes(`:${engine.port}/`)) {
+              const send = socket.send.bind(socket);
+              socket.send = ((data: string) => {
+                frames.push(data);
+                send(data);
+              }) as typeof socket.send;
+            }
+            return socket as unknown as EngineSocket;
+          },
+          deviceName: "Clawtrate e2e",
+        });
+        stops.unshift(() => computers.stop());
+        const { code } = (await owner.call("device.code.create", {})) as { code: string };
+        const joined = await computers.connect(engineLink(`127.0.0.1:${engine.port}`, code));
+        if (joined.kind !== "connected") throw new Error(`pairing ended ${joined.kind}`);
+        await serve(page, computers);
+        return { frames };
+      },
+
+      close,
+      remove,
+      /** Rows of the engine's record, read once `close` has stopped it. */
+      record(sql: string, ...params: (string | number | null)[]) {
+        const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+        try {
+          return db
+            .prepare(sql)
+            .all(...params)
+            .map((row) => ({ ...row }));
+        } finally {
+          db.close();
+        }
+      },
+    };
+  } catch (error) {
+    await remove();
+    throw error;
+  }
+}
