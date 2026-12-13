@@ -11,12 +11,7 @@
 import { toBase64, utf8Bytes } from "@clawtrate/core";
 
 /** The expo-secure-store options this host passes. */
-export type KeychainOptions = {
-  keychainService: string;
-  keychainAccessible: number;
-  /** A group another target of the app reads too: its App Group (`host/push.ts`). */
-  accessGroup?: string;
-};
+export type KeychainOptions = { keychainService: string; keychainAccessible: number };
 
 /** The part of expo-secure-store the host uses. */
 export type SecureStoreLike = {

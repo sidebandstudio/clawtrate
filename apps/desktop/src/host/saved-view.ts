@@ -47,6 +47,8 @@ const SIDEBAR_AGAIN_MS = 60_000;
 const SAVED_TASKS_PER_BOT = 100;
 const SAVED_BOTS = 200;
 const SIDEBAR = "sidebar";
+/** A sidebar's mark that it was kept by a build that keeps drafts per engine. */
+const PER_ENGINE = "per-engine";
 
 /** Which pairing a view is of: the machine reached over SSH or the computer paired by a code, and this device's session there. */
 export type Pairing = { kind: "machine" | "computer"; device: string };
@@ -59,6 +61,11 @@ export type SavedView = {
   engineId: string;
   /** The address its drafts are kept under. */
   url: string | null;
+  /**
+   * Kept by a build that keeps drafts per engine: then it proves nothing about an older build's
+   * drafts. Absent from a sidebar an older build kept.
+   */
+  draftsPerEngine?: true;
   bots: Bot[];
   tasksByBot: Record<string, Task[]>;
   /** The task open when it was kept, and its text, when that was kept too. */
@@ -527,7 +534,9 @@ export function savedViews(
       !stale() &&
       (written.get(path) !== content || now() - (sidebarAt.get(path) ?? 0) >= SIDEBAR_AGAIN_MS)
     ) {
-      await seal(path, { ...base, kind: SIDEBAR, ...sidebar() });
+      // Kept by a build that keeps drafts per engine: never proof of whose an older build's draft
+      // was (`withSaved`).
+      await seal(path, { ...base, kind: SIDEBAR, ...sidebar(), drafts: PER_ENGINE });
       written.set(path, content);
       sidebarAt.set(path, now());
     }
@@ -657,6 +666,7 @@ export function savedViews(
         at: kept.at as number,
         engineId,
         url: (kept.url as string | null) ?? null,
+        ...(kept.drafts === PER_ENGINE ? { draftsPerEngine: true as const } : {}),
         bots,
         tasksByBot,
         selected,

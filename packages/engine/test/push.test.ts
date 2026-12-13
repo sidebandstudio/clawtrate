@@ -541,14 +541,14 @@ describe("pushAllowed", () => {
 });
 
 describe("pushBody", () => {
-  it("F-709: holds the five fields and, with a key, the brief sealed to it, within the bound", () => {
+  it("F-709: keeps the empty name older senders require with or without a sealed brief", () => {
     const moment = {
       kind: "finished" as const,
       engineId: "e".repeat(36),
       botId: "b".repeat(36),
       taskId: "t".repeat(36),
     };
-    const fields = ["address", "kind", "engineId", "botId", "taskId"];
+    const fields = ["address", "kind", "engineId", "botId", "taskId", "botName"];
     const phone = phoneKey();
     expect(Object.keys(JSON.parse(pushBody("a", moment, phone.key)))).toEqual(fields);
     // The longest address, all of it characters JSON escapes, and the longest brief in bytes.
@@ -565,9 +565,14 @@ describe("pushBody", () => {
     expect(Buffer.byteLength(body)).toBeLessThanOrEqual(PUSH_BODY_MAX_BYTES);
     const parsed = JSON.parse(body) as Record<string, string>;
     expect(Object.keys(parsed)).toEqual([...fields, "brief"]);
+    expect(parsed.botName).toBe("");
     expect(phone.open(parsed.brief!)).toBe(brief);
-    // No key, no brief.
-    expect(Object.keys(JSON.parse(pushBody("a", { ...moment, brief }, null)))).toEqual(fields);
+    for (const key of [null, phone.key]) {
+      const long = { ...moment, botId: "b".repeat(256) };
+      const fixed = pushBody(address, { ...long, brief }, key);
+      expect(Buffer.byteLength(fixed)).toBeLessThanOrEqual(PUSH_BODY_MAX_BYTES);
+      expect(JSON.parse(fixed)).toEqual({ address, ...long, botName: "" });
+    }
   });
 
   it("takes the sender's address from the environment, https only, and says when one set can't be used", () => {
@@ -737,7 +742,7 @@ const parsed = (sender: StandInSender) =>
   sender.bodies.map((body) => JSON.parse(body) as Record<string, string>);
 
 describe("notifications to a closed device", () => {
-  it("sends each kind once, with the five fields alone and no bot name, to a device with an address and no socket", async () => {
+  it("sends each kind once, with an empty bot name, to a device with an address and no socket", async () => {
     const sender = await standInSender();
     const { engine, me, lines } = await engineWith([[say("Done"), FAIL, APPROVAL], [QUESTION]], {
       pushUrl: sender.url,
@@ -750,6 +755,7 @@ describe("notifications to a closed device", () => {
       engineId: engine.engineId,
       botId,
       taskId: task,
+      botName: "",
     });
 
     await message(me, taskId);

@@ -117,7 +117,7 @@ describe("the push sender", () => {
     }
   });
 
-  it("F-709: writes each kind's sentence for the extension to change, with the ids and the sealed brief as custom keys", async () => {
+  it("F-709: keeps fixed alerts and routing ids with or without a sealed brief", async () => {
     const { apnsStandIn, register, push } = await setUp();
     const address = await register({ apnsToken: TOKEN, environment: "production" });
     expect(Object.keys(PUSH_WORDS)).toEqual([
@@ -131,9 +131,8 @@ describe("the push sender", () => {
       expect((await push(address, kind)).status).toBe(200);
       expect(apnsStandIn.pushed.at(-1)?.payload).toEqual({
         aps: {
-          alert: { body: PUSH_WORDS[kind as keyof typeof PUSH_WORDS] },
+          alert: { title: "Clawtrate", body: PUSH_WORDS[kind as keyof typeof PUSH_WORDS] },
           sound: "default",
-          "mutable-content": 1,
         },
         engineId: "engine-1",
         botId: "bot-1",

@@ -89,11 +89,6 @@ const answer = (status: number, body?: object): Response =>
     ? new Response(null, { status })
     : Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
-/**
- * What APNs is sent for one moment: option A's sentence, the ids the phone opens the task with, and
- * the brief as the engine sealed it. `mutable-content` lets the phone's extension name the bot and
- * open the brief; when it fails or runs out of time, iOS shows the sentence.
- */
 export function apnsPayload(moment: {
   kind: PushKind;
   engineId: string;
@@ -103,7 +98,7 @@ export function apnsPayload(moment: {
 }): object {
   const { kind, engineId, botId, taskId, brief } = moment;
   return {
-    aps: { alert: { body: PUSH_WORDS[kind] }, sound: "default", "mutable-content": 1 },
+    aps: { alert: { title: "Clawtrate", body: PUSH_WORDS[kind] }, sound: "default" },
     engineId,
     botId,
     taskId,

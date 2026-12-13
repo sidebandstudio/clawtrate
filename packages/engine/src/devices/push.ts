@@ -13,7 +13,7 @@ export type PushKind = "question" | "approval" | "finished" | "failed" | "routin
 
 /** The environment setting that names the sender's address, https only. */
 export const PUSH_URL_ENV = "CLAWTRATE_ENGINE_PUSH_URL";
-/** A notification's whole body is this many bytes at most: the brief's own bound keeps it there. */
+/** A notification's whole body is this many bytes at most: a brief that won't fit is omitted. */
 export const PUSH_BODY_MAX_BYTES = 2048;
 /** A network error or a 5xx is tried once more, this long after. */
 export const PUSH_RETRY_MS = 1000;
@@ -73,20 +73,15 @@ export interface PushTarget {
   key: PushKey | null;
 }
 
-/**
- * The JSON body for `address`: the moment's kind and ids, and its brief sealed to `key` when there
- * are both. Nothing else: the bot's name stays on the engine, and the phone names the bot itself.
- */
 export function pushBody(address: string, moment: PushMoment, key: PushKey | null): string {
   const { kind, engineId, botId, taskId, brief } = moment;
-  return JSON.stringify({
-    address,
-    kind,
-    engineId,
-    botId,
-    taskId,
-    ...(key !== null && brief !== undefined && { brief: sealBrief(key, brief) }),
-  });
+  // Older senders require a string and use the app title when it is empty.
+  const body = { address, kind, engineId, botId, taskId, botName: "" };
+  if (key !== null && brief !== undefined) {
+    const sealed = JSON.stringify({ ...body, brief: sealBrief(key, brief) });
+    if (Buffer.byteLength(sealed) <= PUSH_BODY_MAX_BYTES) return sealed;
+  }
+  return JSON.stringify(body);
 }
 
 /**

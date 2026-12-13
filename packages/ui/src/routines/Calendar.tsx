@@ -33,8 +33,6 @@ type Chip = {
   past: boolean;
   failed: boolean;
   running: boolean;
-  /** Drawn only at its next run: the rest is the gateway's to decide. */
-  guessed: boolean;
 };
 
 function startOfDay(ms: number): number {
@@ -107,7 +105,6 @@ export function Calendar({
       past: true,
       failed: run.status === "error" || run.completion === "failed",
       running: false,
-      guessed: false,
     });
   }
   for (const routine of routines) {
@@ -119,7 +116,6 @@ export function Calendar({
         past: false,
         failed: false,
         running: true,
-        guessed: false,
       });
     if (frequent(routine)) continue;
     const ahead = occurrences(routine, Math.max(start, now), end);
@@ -131,7 +127,6 @@ export function Calendar({
         past: false,
         failed: false,
         running: false,
-        guessed: ahead.length === 1 && routine.nextRunAt === at && routine.gated,
       });
   }
   chips.sort((a, b) => a.at - b.at || a.routine.name.localeCompare(b.routine.name));
@@ -333,9 +328,8 @@ export function Calendar({
                         ? ", failed"
                         : ", ran"
                       : "";
-                  const later = chip.guessed
-                    ? ", and later, as the gateway decides"
-                    : !chip.past && !chip.running && mayStagger(chip.routine)
+                  const later =
+                    !chip.past && !chip.running && mayStagger(chip.routine)
                       ? ", may start up to 5 minutes later"
                       : "";
                   return (

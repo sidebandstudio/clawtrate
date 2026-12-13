@@ -91,8 +91,12 @@ async function command(peer: Peer, kind: string, payload: Frame): Promise<string
   return (result.made as string[])[0]!;
 }
 
+const TITLE = "Shed plan";
+const MESSAGE = "Tidy the shed by the roses";
+const REPLY = "The shed is tidy";
+
 describe("the engine through the push sender", () => {
-  it("F-709: notifies a closed phone at the stand-in APNs with the sentence, the ids and the brief only the phone opens", async () => {
+  it("F-207 F-709: sends the fixed alert, task ids and a brief only the device can open", async () => {
     const dir = tempDir("push-sender-engine-");
     const apnsStandIn = await standInApns();
     onTestFinished(() => apnsStandIn.close());
@@ -124,7 +128,7 @@ describe("the engine through the push sender", () => {
       home: join(dir, "home"),
       ownerSecret: SECRET,
       agents: new Map([
-        ["codex", new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Done"] }]] })],
+        ["codex", new ScriptedAgent({ turns: [[{ type: "say", pieces: [REPLY] }]] })],
       ]),
       env: {},
       pushUrl: pushUrl!,
@@ -140,7 +144,7 @@ describe("the engine through the push sender", () => {
         frame.t === "shell" &&
         (frame.bots as Frame[]).some((bot) => bot.id === botId && bot.status === "ready"),
     );
-    const taskId = await command(me, "task.create", { botId, title: "Plan" });
+    const taskId = await command(me, "task.create", { botId, title: TITLE });
 
     // A phone pairs, keeps the sender's address, and closes its socket.
     const { value } = (await ask(me, "call", "device.code.create")) as { value: { code: string } };
@@ -169,13 +173,13 @@ describe("the engine through the push sender", () => {
       expect(listed.value.some((device) => device.connected)).toBe(false);
     });
 
-    await command(me, "message.send", { taskId, text: "Hi" });
+    await command(me, "message.send", { taskId, text: MESSAGE });
     await vi.waitFor(() => expect(apnsStandIn.pushed).toHaveLength(1), { timeout: 10_000 });
     expect(apnsStandIn.pushed[0]).toMatchObject({
       token: TOKEN,
       headers: { "apns-topic": "dev.clawtrate.mobile", "apns-push-type": "alert" },
       payload: {
-        aps: { alert: { body: "Finished." }, "mutable-content": 1 },
+        aps: { alert: { title: "Clawtrate", body: "Finished." } },
         engineId: engine.engineId,
         botId,
         taskId,
@@ -183,7 +187,8 @@ describe("the engine through the push sender", () => {
       },
     });
     const brief = String(apnsStandIn.pushed[0]!.payload.brief);
-    expect(openBrief(brief, own.getPrivateKey(), auth)).toBe("Done");
-    expect(JSON.stringify(apnsStandIn.pushed[0])).not.toContain("Ada");
+    expect(openBrief(brief, own.getPrivateKey(), auth)).toBe(REPLY);
+    const sent = JSON.stringify(apnsStandIn.pushed[0]);
+    for (const words of ["Ada", TITLE, MESSAGE, REPLY]) expect(sent).not.toContain(words);
   });
 });

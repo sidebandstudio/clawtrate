@@ -24,7 +24,13 @@ export const untilWords = (until: number, now: number): string =>
     : fullDate(until);
 
 /** The not-run card's Try again, as the card holds it: null where it has none. */
-export type Retry = { send: () => void; busy: boolean; error: string | null };
+export type Retry = {
+  send: () => void;
+  busy: boolean;
+  error: string | null;
+  /** Nothing is written now: the connection is away, or this chat hasn't caught up on it. */
+  held?: boolean;
+};
 
 export function UsedUp({
   runId,
@@ -104,7 +110,7 @@ export function UsedUp({
               data-size="sm"
               data-variant="primary"
               data-testid="used-up-retry"
-              disabled={retry.busy}
+              disabled={retry.busy || retry.held === true}
               onClick={retry.send}
             >
               Try again

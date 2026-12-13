@@ -8,6 +8,7 @@ import { memoryStorage } from "./fixtures/waits.ts";
 import { App } from "../src/App.tsx";
 import { SwipeBack } from "../src/components/SwipeBack.tsx";
 import { ThreadLinksContext } from "../src/thread-links.ts";
+import type { Tap } from "../src/host/push.ts";
 import type { WindowShape } from "../src/presentation/panes.ts";
 import { backOffset, endsBack, isBackSwipe } from "../src/presentation/swipe.ts";
 import type { Chat } from "../src/screens/Chat.tsx";
@@ -31,6 +32,9 @@ const native = vi.hoisted(() => ({
   gateways: [] as { url: string }[],
   appChanged: null as ((status: string) => void) | null,
   cancelSetup: vi.fn(async () => {}),
+  /** The notification tap that launched the app, and the one listening for taps since. */
+  launchTap: null as Tap | null,
+  tapped: null as ((tap: Tap) => void) | null,
 }));
 
 vi.mock("react-native", async () => ({
@@ -65,6 +69,15 @@ vi.mock("../src/runtime.ts", async () => ({
   })(),
   useRuntime: (() => {
     const setupCodes = { cancel: native.cancelSetup };
+    const taps = {
+      launched: () => native.launchTap,
+      listen: (listener: (tap: Tap) => void) => {
+        native.tapped = listener;
+        return () => {
+          native.tapped = null;
+        };
+      },
+    };
     return () => ({
       client,
       ...(client.store.get().connection.engine && {
@@ -75,6 +88,7 @@ vi.mock("../src/runtime.ts", async () => ({
         arrangements: { get: () => null },
       }),
       setupCodes,
+      taps,
       gateways: { store: { entries: () => native.gateways, subscribe: () => () => {} } },
     });
   })(),
@@ -296,6 +310,7 @@ afterEach(async () => {
   native.reduce = true;
   native.gateways = [];
   native.cancelSetup.mockClear();
+  native.launchTap = null;
 });
 
 async function engineHome() {
@@ -740,4 +755,74 @@ it("F-242: profile swipe returns to the header or the held bot's Home row", asyn
   expect(host(renderer.root, "BotProfile")).toHaveLength(1);
   await goBack(swipeHandlers(renderer.root)[0]!);
   expect(host(renderer.root, "BotTasks")).toHaveLength(1);
+});
+
+describe("F-207: a tapped notification", () => {
+  const engineId = "engine-1";
+  const tap: Tap = { engineId, botId: bot.id, taskId: first.key };
+  /** The engine said welcome and listed its tasks. */
+  const onEngine = () =>
+    act(async () => {
+      const now = client.store.get();
+      client.store.set({
+        ...now,
+        connection: { ...now.connection, status: "connected", gatewayId: engineId, connectedAt: 1 },
+        discovery: {
+          ...now.discovery,
+          tasksRead: { gatewayId: engineId, target: 0, connectedAt: 1 },
+        },
+      });
+    });
+
+  it("that launched the app opens its task once the engine's welcome and list are in", async () => {
+    native.launchTap = tap;
+    client.store.set({ ...initialState, bots: [bot], tasksByBot: { [bot.id]: [first, second] } });
+    const renderer = await draw();
+    const { root } = renderer;
+    expect(host(root, "Chat")).toHaveLength(0);
+    await onEngine();
+    // This mock's state is read as the app draws: drawn again, as the store's change would.
+    await act(async () => renderer.update(createElement(App, {})));
+    expect(host(root, "Chat").map((chat) => chat.props.name)).toEqual([first.key]);
+  });
+
+  it("while the app runs opens its task's chat afresh, so it comes to its card even when open", async () => {
+    const { root } = await shell();
+    await onEngine();
+    await act(async () => native.tapped!(tap));
+    const { name, place } = host(root, "Chat")[0]!.props;
+    expect(name).toBe(first.key);
+    await act(async () => native.tapped!(tap));
+    expect(host(root, "Chat")[0]!.props.name).toBe(first.key);
+    expect(host(root, "Chat")[0]!.props.place).not.toBe(place);
+  });
+
+  it("closes New bot without losing its draft", async () => {
+    const { root } = await shell();
+    await onEngine();
+    const newBot = () => press(host(root, "Home")[0]!, "onNewBot");
+    await newBot();
+    await act(async () => host(root, "NewBotSheet")[0]!.props.draftState.patch({ name: "Ada" }));
+    await act(async () => native.tapped!(tap));
+    expect(host(root, "NewBotSheet")).toHaveLength(0);
+    expect(host(root, "Chat")[0]!.props.name).toBe(first.key);
+    await act(async () => native.tapped!({ ...tap, taskId: "gone" }));
+    await newBot();
+    expect(host(root, "NewBotSheet")[0]!.props.draftState.draft.name).toBe("Ada");
+  });
+
+  it("from another engine, or for a task that's gone, opens Home", async () => {
+    const { root } = await shell();
+    await onEngine();
+    for (const other of [
+      { ...tap, engineId: "engine-2" },
+      { ...tap, taskId: "gone" },
+    ]) {
+      await act(async () => native.tapped!(tap));
+      expect(host(root, "Chat")).toHaveLength(1);
+      await act(async () => native.tapped!(other));
+      expect(host(root, "Chat")).toHaveLength(0);
+      expect(host(root, "Home")).toHaveLength(1);
+    }
+  });
 });

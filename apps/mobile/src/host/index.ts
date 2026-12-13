@@ -8,9 +8,13 @@ import { Directory, Paths } from "expo-file-system";
 import { getIosPushNotificationServiceEnvironmentAsync } from "expo-application";
 import { requestCameraPermissionsAsync } from "expo-image-picker";
 import {
+  addNotificationResponseReceivedListener,
+  clearLastNotificationResponse,
   getDevicePushTokenAsync,
+  getLastNotificationResponse,
   getPermissionsAsync,
   requestPermissionsAsync,
+  type NotificationResponse,
 } from "expo-notifications";
 import * as SecureStore from "expo-secure-store";
 import { Settings, type ViewProps } from "react-native";
@@ -31,13 +35,7 @@ import { createGatewayStore, type GatewayStore } from "./gateways.ts";
 import { createKeychainStore } from "./store.ts";
 import { createDocumentPreviews, type DocumentPreviews, type NativePreview } from "./preview.ts";
 import { createPickers, type CameraCheck, type Pickers } from "./pickers.ts";
-import {
-  apnsEnvironment,
-  createPushShare,
-  pushSender,
-  type PushHost,
-  type PushSystem,
-} from "./push.ts";
+import { pushSender, tapOf, type PushHost, type PushSystem, type Taps } from "./push.ts";
 import { createSecrets, learningStore, type Secrets } from "./secrets.ts";
 import { createSharing, type ShareFile, type SheetEnd, type ShareSystem } from "./share.ts";
 
@@ -89,6 +87,8 @@ export type IosHost = {
   prepareScan: (canInspect: boolean, current: () => boolean) => Promise<ScannerStatus>;
   /** Notifications while the app is closed, in a build that names their sender (`host/push.ts`). */
   push: PushHost | null;
+  /** Notifications tapped, for the task each names (`host/push.ts`). */
+  taps: Taps;
 };
 
 /** The app's own folder in its cache for files offered to the share sheet: nothing else is in it. */
@@ -136,7 +136,7 @@ function iosShareSystem(native: NativeShare): ShareSystem {
 }
 
 /** Alerts, sounds and the badge: not provisional, time-sensitive or critical (design 4.1). */
-const iosPushSystem = (simulator: boolean): PushSystem => ({
+const iosPushSystem: PushSystem = {
   permission: async () => (await getPermissionsAsync()).status,
   ask: async () =>
     (
@@ -145,15 +145,35 @@ const iosPushSystem = (simulator: boolean): PushSystem => ({
       })
     ).status,
   registration: async () => {
-    const environment = apnsEnvironment(
-      await getIosPushNotificationServiceEnvironmentAsync(),
-      simulator,
-    );
+    const environment = await getIosPushNotificationServiceEnvironmentAsync();
     if (environment === null) return null;
     const { data } = await getDevicePushTokenAsync();
     return { apnsToken: String(data), environment };
   },
-});
+};
+
+// A remote notification's own keys are in its trigger's payload; `data` holds only a `body` key.
+const tapIn = (response: NotificationResponse | null) => {
+  const trigger = response?.notification.request.trigger;
+  return tapOf(trigger && "payload" in trigger ? trigger.payload : null);
+};
+
+const iosTaps: Taps = {
+  launched: () => {
+    const tap = tapIn(getLastNotificationResponse());
+    clearLastNotificationResponse();
+    return tap;
+  },
+  listen: (listener) => {
+    const subscription = addNotificationResponseReceivedListener((response) => {
+      const tap = tapIn(response);
+      if (!tap) return;
+      listener(tap);
+      clearLastNotificationResponse();
+    });
+    return () => subscription.remove();
+  },
+};
 
 export function createIosHost(): IosHost {
   const accessible = SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY;
@@ -177,18 +197,8 @@ export function createIosHost(): IosHost {
   >("ClawtrateFetch");
   const sender = pushSender(process.env.EXPO_PUBLIC_CLAWTRATE_PUSH_URL, fetch);
   return {
-    push:
-      sender === null
-        ? null
-        : {
-            sender,
-            system: iosPushSystem(fetch.isSimulator()),
-            share: createPushShare(
-              SecureStore,
-              SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
-              getRandomBytes,
-            ),
-          },
+    push: sender === null ? null : { sender, system: iosPushSystem },
+    taps: iosTaps,
     createSetupSocket: createSetupSocketFactory(fetch),
     devGateway,
     ...(typeof Settings.get(DEV_GATEWAY_URL_ARG) === "string" && {

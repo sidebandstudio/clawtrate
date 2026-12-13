@@ -17,7 +17,7 @@ import {
 } from "./parity.ts";
 
 const ROOT = join(import.meta.dirname, "..");
-// Five listings in parallel (Vitest once at the root, the Simulator suite, and three Playwright
+// Six listings in parallel (Vitest once at the root, the Simulator suite, and four Playwright
 // configs). Collecting all ~250 Vitest files takes ~10 s idle and ~97 s at load ~110, so give
 // it room for heavier queues without racing a real assertion failure.
 const LISTING = 240_000;
@@ -30,6 +30,7 @@ describe("the parity table", () => {
       expect(rows.length).toBeGreaterThan(400);
       const configs = [
         "playwright.config.ts",
+        "playwright.engine.config.ts",
         "playwright.visual.config.ts",
         "playwright.updates.config.ts",
       ];
@@ -53,7 +54,16 @@ describe("the parity table", () => {
       expect(ios.length).toBeGreaterThan(5);
       expect(parityProblems(rows, new Set(checkIds(desktop)), new Set(checkIds(ios)))).toEqual([]);
       // No file that names a row skips any of its checks. The guard's own tests are exempt.
-      const files = ["e2e", "e2e-updates", "visual", "test", "packages", "apps", "tools"]
+      const files = [
+        "e2e",
+        "e2e-engine",
+        "e2e-updates",
+        "visual",
+        "test",
+        "packages",
+        "apps",
+        "tools",
+      ]
         .flatMap((dir) => testFiles(join(ROOT, dir)))
         .map((path) => relative(ROOT, path))
         .filter((path) => !path.startsWith("test/parity"));

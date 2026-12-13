@@ -48,7 +48,6 @@ jobs:
       e2e-engine: ${{ steps.plan.outputs.e2e-engine }}
       macos: ${{ steps.plan.outputs.macos }}
       visual: ${{ steps.plan.outputs.visual }}
-      scenarios: ${{ steps.plan.outputs.scenarios }}
       engine: ${{ steps.plan.outputs.engine }}
       windows: ${{ steps.plan.outputs.windows }}
       keychain: ${{ steps.plan.outputs.keychain }}
@@ -306,30 +305,6 @@ jobs:
           name: visual-linux-results-${{ matrix.shard }}
           path: test-results/
           retention-days: 3
-
-  # `pnpm scenarios` on the development gateway's own pinned OpenClaw, the version
-  # docs/decisions.md names (#693). On a pull request it runs only when the changes job says the
-  # check's files changed; every push runs it.
-  scenario-check:
-    needs: changes
-    if: needs.changes.outputs.scenarios == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      # The pinned OpenClaw, and a Node it supports, into the tool's own folder.
-      - run: pnpm dev-gateway setup
-      # The computer checks start the Chromium that Playwright installs.
-      - run: bash .github/scripts/install-browser.sh
-      - run: pnpm scenarios
 
   # `pnpm engine:package` for each Linux target on its own architecture, unsigned, then the
   # packaged engine run through a link to its launcher, as an install lays it out: here, then in a
@@ -620,7 +595,6 @@ jobs:
         e2e-engine,
         macos,
         visual-linux,
-        scenario-check,
         engine-package,
         windows,
         keychain,

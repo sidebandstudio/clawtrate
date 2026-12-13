@@ -6,11 +6,15 @@
 // model's record of which account each request came from. Nothing here
 // reaches a real provider.
 //
+// Held from the gateway suite until their engine end-to-end replacements land: two labelled
+// accounts of one provider in New bot, Edit picture, a new bot's own identity and files, a bot's own
+// rename with Undo, and a sign-in with a link and a code, with the code pasted back, and refused.
+//
 // With CLAWTRATE_ACCOUNT_SHOTS=<folder outside the repository>, it also saves
 // screenshots of what it checked there, at 1440 and 390 px in both themes.
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import type { ChildProcess } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { choiceFromPicture } from "../packages/core/src/avatar.ts";
@@ -18,7 +22,7 @@ import { runTag } from "../packages/core/src/bot-names.ts";
 import { createBridgeSession } from "../packages/core/src/bridge.ts";
 import { ClawtrateClient } from "../packages/core/src/client.ts";
 import { createNodeHost } from "../packages/core/src/node/index.ts";
-import { ACCOUNT_CLIENTS, SIGNIN_CHOICES } from "../tools/dev-gateway/src/account-checks.ts";
+import { ACCOUNT_CLIENTS } from "../tools/dev-gateway/src/account-checks.ts";
 import { openInstance, openOperator, readDevConnection } from "../tools/dev-gateway/src/cli.ts";
 import { TERMINAL_CHAT_STATES, type OperatorSession } from "../tools/dev-gateway/src/operator.ts";
 import { ACCOUNTS, test } from "./accounts-instance.ts";
@@ -27,8 +31,6 @@ import { devGateway, listInstances, startHost, stopChild } from "./global-setup.
 const INSTANCE = ACCOUNTS;
 const STATIC = process.env.CLAWTRATE_E2E_STATIC!;
 const SHOTS = process.env.CLAWTRATE_ACCOUNT_SHOTS ?? null;
-/** A made-up key for the scripted API-key sign-in: its account is `acme:typed`. */
-const TYPED_KEY = "clawtrate-dev-key.acme.typed";
 
 test.describe.configure({ mode: "serial" });
 
@@ -175,17 +177,6 @@ async function hostCommand(command: Json): Promise<void> {
       }),
     command,
   );
-}
-
-/** Every file under the host's data folder, as text: what the host keeps on disk. */
-function hostFiles(dir: string): string {
-  let text = "";
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name);
-    if (statSync(path).isDirectory()) text += hostFiles(path);
-    else text += readFileSync(path, "latin1");
-  }
-  return text;
 }
 
 test.beforeAll(async ({ accountsInstance, browser }) => {
@@ -338,34 +329,6 @@ test("F-037: Edit picture saves a new creature in the bot's settings only, its I
     color: "sky",
   });
   await expect(botRow("Second").locator('svg.creature[data-family="lantern"]')).toBeVisible();
-  await page.keyboard.press("ControlOrMeta+\\");
-});
-
-test("F-472: a bot created with Let the gateway choose is stored with no account and an empty fallback list", async () => {
-  await page.keyboard.press("ControlOrMeta+n");
-  const create = dialog("New bot");
-  await create.getByRole("textbox", { name: "Name" }).fill("Chooser");
-  await create.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
-  await create.getByRole("button", { name: "Next" }).click();
-  const account = dialog("Account");
-  const choose = account.getByRole("radio", { name: /^Let the gateway choose/ });
-  await expect(choose).toContainText("No fixed account.");
-  await choose.click();
-  await account.getByRole("button", { name: "Create" }).click();
-  await expect(account).toHaveCount(0, { timeout: 30_000 });
-  // The gateway's default model, without an account, and no fallbacks.
-  expect(entry(await config(), "chooser")!.model).toEqual({
-    primary: "scripted/dev-1",
-    fallbacks: [],
-  });
-  // Its settings show the third state.
-  await page.keyboard.press("ControlOrMeta+\\");
-  await page.getByRole("tab", { name: "Settings" }).click();
-  await page.getByRole("button", { name: /^Account: .*Gateway chooses\. Open\.$/ }).click();
-  await expect(page.getByTestId("gateway-note")).toContainText("The gateway chooses.");
-  await expect(page.getByTestId("retained-order")).toHaveCount(0);
-  await shots("account-page-gateway");
-  await page.getByRole("button", { name: "Back to settings" }).click();
   await page.keyboard.press("ControlOrMeta+\\");
 });
 
@@ -791,7 +754,7 @@ test("F-474: a browser sign-in with the code pasted back lands where the screen 
   });
   await paste.fill(answered.code);
   // Answered while other bots' refreshing reads are out (#1008): main's own read confirms it.
-  const reads = readsUnderTheSave(["chooser", "maple", "marlow", "otto", "pip"]);
+  const reads = readsUnderTheSave(["second", "maple", "marlow", "otto", "pip"]);
   let refused: number;
   try {
     await settings.getByRole("button", { name: "Continue" }).click();
@@ -848,64 +811,6 @@ test("F-474: a browser sign-in with the code pasted back lands where the screen 
   await page.keyboard.press("Escape");
 });
 
-test("F-474 F-475: an API key typed into the key path reaches the gateway once and is kept nowhere in Clawtrate", async () => {
-  const settings = await connectFromSettings();
-  await settings.getByRole("button", { name: "Connect an account" }).first().click();
-  // Never open by default, never chosen: a disclosure under the sign-ins.
-  const disclosure = settings.locator("details.b-disclosure");
-  await expect(disclosure).not.toHaveAttribute("open", "");
-  await disclosure.locator("summary").click();
-  await settings.getByRole("combobox", { name: "Provider" }).selectOption("acme");
-  // Acme's key goes through its own sign-in, which adds an account: nothing is replaced.
-  await expect(settings.getByText(/This replaces the Acme key/)).toHaveCount(0);
-  const field = settings.getByTestId("api-key");
-  await field.fill(TYPED_KEY);
-  // Saved while other bots' refreshing reads are out (#1008): main's own read confirms it.
-  const reads = readsUnderTheSave(["chooser", "maple", "marlow", "otto", "pip"]);
-  let refused: number;
-  try {
-    await settings.getByRole("button", { name: "Save key" }).click();
-    await expect(field).toHaveCount(0, { timeout: 30_000 });
-    await expect(settings.getByRole("heading", { name: "Key saved" })).toBeVisible({
-      timeout: 30_000,
-    });
-  } finally {
-    // Whatever threw above, the reads end here, not in teardown.
-    refused = await reads.stop();
-  }
-  await landedSaid(settings, refused, /^Every bot can use it/);
-  expect(
-    (await view("main", "acme"))?.profiles.find((p) => p.profileId === "acme:typed")?.type,
-  ).toBe("api_key");
-  // Kept nowhere: not in anything the host sent the page, not in the host's files, not on the page.
-  expect(frames.some((frame) => frame.includes(TYPED_KEY))).toBe(false);
-  expect(hostFiles(host!.data).includes(TYPED_KEY)).toBe(false);
-  expect(await page.content()).not.toContain(TYPED_KEY);
-  await settings.getByRole("textbox", { name: "Label" }).fill("Typed");
-  await settings.getByRole("button", { name: "Done" }).click();
-  await expect(settings.getByRole("button", { name: /^Acme · Typed, API key/ })).toBeVisible({
-    timeout: 20_000,
-  });
-  await page.keyboard.press("Escape");
-});
-
-test("F-474 #932: Claude's tile opens the Anthropic API key path", async () => {
-  const settings = await connectFromSettings();
-  await settings.getByRole("button", { name: "Connect an account" }).first().click();
-  const tiles = settings.getByRole("list", { name: "Providers" }).getByRole("button");
-  // A key alone is billed per token: Claude's tile waits behind Show more, after the plans.
-  await expect(tiles.filter({ hasText: /^Claude/ })).toHaveCount(0);
-  await settings.getByRole("button", { name: "Show more" }).click();
-  // One grey line: connected, or else billed per token.
-  const claude = tiles.filter({ hasText: /^Claude\s*(Connected|Billed per token)$/ });
-  await expect(claude).toHaveCount(1);
-  await claude.click();
-  await expect(settings.getByRole("button", { name: /^Paste a setup token/ })).toHaveCount(0);
-  await expect(settings.getByRole("combobox", { name: "Provider" })).toHaveValue("anthropic");
-  await expect(settings.getByTestId("api-key")).toHaveValue("");
-  await page.keyboard.press("Escape");
-});
-
 test("F-474: a sign-in that is refused says so, and what the gateway now has", async () => {
   const settings = await connectFromSettings();
   await settings.getByRole("button", { name: "Connect an account" }).first().click();
@@ -929,341 +834,4 @@ test("F-474: a sign-in that is refused says so, and what the gateway now has", a
     false,
   );
   await page.keyboard.press("Escape");
-});
-
-/**
- * The tool's lock or unlock, then the app reconnected. From OpenClaw 2026.10.10 the tool stops the
- * gateway and starts it again, as its owner does. This development host connects only to an
- * instance it can prove is running, so it stops retrying while the gateway is stopped; Retry opens
- * the connection again once the gateway is back. On 2026.10.6 the connection never dropped, and
- * Retry only reads again.
- */
-async function toolOrder(...args: string[]): Promise<void> {
-  devGateway(INSTANCE, ...args);
-  await hostCommand({ type: "retry" });
-}
-
-/** Second's Account page, in the Work pane's Settings tab. */
-async function accountPage() {
-  await botRow("Second").click();
-  if (!(await page.getByTestId("work-panel").isVisible()))
-    await page.keyboard.press("ControlOrMeta+\\");
-  await page.getByRole("tab", { name: "Settings" }).click();
-  // From the lock's own page, back to the Account page.
-  const toAccount = page.getByRole("button", { name: "Back to account" });
-  if (await toAccount.isVisible()) await toAccount.click();
-  const back = page.getByRole("button", { name: "Back to settings" });
-  if (!(await back.isVisible())) await page.getByRole("button", { name: /^Account: / }).click();
-  return page.getByTestId("bot-settings");
-}
-
-/** Second's lock page: the Account page's "Only this account" row (the product desk's design). */
-async function lockPage() {
-  const settings = await accountPage();
-  await settings.getByRole("button", { name: /^Only this account: / }).click();
-  return settings;
-}
-
-/** The order read again, by the lock page's Check now, and back on the Account page. */
-async function recheck(settings: Locator) {
-  await settings.getByRole("button", { name: /^Only this account: / }).click();
-  await settings.getByRole("button", { name: "Check now" }).click();
-  await page.getByRole("button", { name: "Back to account" }).click();
-}
-
-test("F-476 F-490 F-592: a bot locked with the tool's command shows as Locked, and Unlock clears it on the running gateway", async () => {
-  test.setTimeout(480_000);
-  const settings = await lockPage();
-  await expect(settings.getByTestId("lock-does")).toContainText(
-    "A lock keeps Second on Acme · Home alone",
-  );
-  // The lock command, for the gateway's owner to run, in the instance's own form; on a gateway
-  // that changes orders only while stopped, between the steps that stop and start it.
-  const command = settings.getByTestId("command").filter({ hasText: "models auth order set" });
-  await expect(command).toContainText(
-    `openclaw --profile clawtrate-dev-${INSTANCE} models auth order set --provider acme --agent second acme:home`,
-  );
-  await expect(settings.getByTestId("lock-state-words")).toHaveText("Not locked");
-  await expect(settings.getByTestId("evidence")).toContainText("Checked at");
-  await shots("account-page-bound");
-  await toolOrder("lock", "--agent", "second", "--provider", "acme", "acme:home");
-  // Check now is offered once Clawtrate has reconnected.
-  const checkNow = settings.getByRole("button", { name: "Check now" });
-  await expect(checkNow).toBeEnabled({ timeout: 180_000 });
-  await checkNow.click();
-  await expect(settings.getByTestId("locked-note")).toHaveText("Locked", { timeout: 20_000 });
-  await expect(settings.getByTestId("lock-does")).toContainText(
-    "Second's ordinary runs use Acme · Home alone",
-  );
-  await expect(settings.getByTestId("evidence")).toContainText("Checked with the gateway at");
-  await shots("account-page-locked");
-  await page.getByRole("button", { name: "Back to account" }).click();
-  await page.getByRole("button", { name: "Back to settings" }).click();
-  await expect(page.getByTestId("account-word")).toHaveText("Locked");
-  // Unlock, with admin: one confirmation, then the gateway clears the order while it runs.
-  await page.getByRole("button", { name: /^Account: / }).click();
-  await settings.getByRole("button", { name: /^Only this account: / }).click();
-  await settings.getByRole("button", { name: "Unlock…" }).click();
-  await page
-    .getByRole("alertdialog", { name: "Unlock Second?" })
-    .getByRole("button", {
-      name: "Unlock",
-      exact: true,
-    })
-    .click();
-  await expect(settings.getByTestId("clear-outcome")).toContainText(
-    "Unlocked. The gateway no longer keeps an order for Second that names only Acme · Home",
-    { timeout: 30_000 },
-  );
-  await expect(settings.getByTestId("lock-does")).toContainText("A lock keeps Second");
-  await expect(settings.getByText(/The lock is gone/)).toHaveCount(0);
-  await shots("account-page-unlocked");
-  // No restart: "Unlocked." comes only from a read on the connection the press was sent on, and
-  // the gateway's own read keeps no order.
-  expect((await view("second", "acme"))?.profileOrder ?? null).toBeNull();
-});
-
-test("F-473: changing a locked bot to another account of its provider shows the lock out of date", async () => {
-  test.setTimeout(480_000);
-  await toolOrder("lock", "--agent", "second", "--provider", "acme", "acme:home");
-  const settings = await lockPage();
-  // Check now is offered once Clawtrate has reconnected.
-  const checkNow = settings.getByRole("button", { name: "Check now" });
-  await expect(checkNow).toBeEnabled({ timeout: 180_000 });
-  await checkNow.click();
-  await expect(settings.getByTestId("locked-note")).toBeVisible({ timeout: 20_000 });
-  await page.getByRole("button", { name: "Back to account" }).click();
-  await settings.getByRole("button", { name: "Change account" }).click();
-  await settings.getByRole("radio", { name: /^Acme · Work/ }).click();
-  await expect(
-    settings.getByText(
-      /Second is locked to Acme · Home\. After saving, Second runs on Acme · Work first/,
-    ),
-  ).toBeVisible();
-  await settings.getByRole("button", { name: "Save" }).click();
-  await settings
-    .getByRole("button", { name: "Only this account: Out of date. Open." })
-    .click({ timeout: 20_000 });
-  await expect(settings.getByTestId("stale-note")).toContainText(
-    "The lock is out of date. Second runs on Acme · Work first, but the gateway's order for Second still lists only Acme · Home",
-    { timeout: 20_000 },
-  );
-  await expect(
-    settings.getByTestId("command").filter({ hasText: "models auth order set" }),
-  ).toContainText("order set --provider acme --agent second acme:work");
-  expect(entry(await config(), "second")!.model).toEqual({
-    primary: "acme/dev-1@acme:work",
-    fallbacks: [],
-  });
-  // The gateway still keeps the old one-account order: the next run goes to the new account first.
-  expect((await view("second", "acme"))?.profileOrder).toEqual(["acme:home"]);
-  // Unlock clears the old order too, from this page, with the gateway running.
-  await settings.getByRole("button", { name: "Unlock…" }).click();
-  await expect(page.getByRole("alertdialog", { name: "Unlock Second?" })).toContainText(
-    "The gateway's order for Second still lists only Acme · Home.",
-  );
-  await page.getByRole("button", { name: "Unlock", exact: true }).click();
-  await expect(settings.getByTestId("clear-outcome")).toContainText("Unlocked.", {
-    timeout: 30_000,
-  });
-  expect((await view("second", "acme"))?.profileOrder ?? null).toBeNull();
-});
-
-test("F-490: a bot whose model on the gateway lists fallbacks, or lost its account, is reported with the way to correct it", async () => {
-  test.setTimeout(120_000);
-  // Fallbacks written on the gateway, not by Clawtrate.
-  await patchConfig({
-    agents: { entries: { second: { model: { fallbacks: ["globex/dev-1"] } } } },
-  });
-  const settings = await accountPage();
-  await recheck(settings);
-  const note = settings.getByTestId("fallbacks-note");
-  await expect(note).toContainText(
-    "Second can move to another model. Its model on the gateway lists fallbacks (globex/dev-1)",
-    { timeout: 20_000 },
-  );
-  await note.getByRole("button", { name: "Remove fallbacks" }).click();
-  await expect(note).toHaveCount(0, { timeout: 20_000 });
-  expect(entry(await config(), "second")!.model).toEqual({
-    primary: "acme/dev-1@acme:work",
-    fallbacks: [],
-  });
-  // The account suffix removed on the gateway, where Clawtrate set one: reported as such,
-  // not as "Gateway chooses".
-  await patchConfig({ agents: { entries: { second: { model: { primary: "acme/dev-1" } } } } });
-  await recheck(settings);
-  await expect(
-    settings.getByText(
-      "The gateway's model for Second has no account. It now uses the gateway's choice of Acme account.",
-    ),
-  ).toBeVisible({ timeout: 30_000 });
-  await expect(settings.getByRole("button", { name: "Choose an account" })).toBeVisible();
-  await patchConfig({
-    agents: { entries: { second: { model: { primary: "acme/dev-1@acme:work" } } } },
-  });
-});
-
-test("F-476 F-490: an order in the gateway's settings is named as that, never as a lock", async () => {
-  test.setTimeout(120_000);
-  // Second on Acme · Work; the gateway's owner orders Acme's accounts in the settings: that one alone.
-  // A patch that changes nothing makes no new revision to wait for, so it is made only when needed.
-  const onWork = { primary: "acme/dev-1@acme:work", fallbacks: [] };
-  if (JSON.stringify(entry(await config(), "second")?.model) !== JSON.stringify(onWork))
-    await patchConfig({ agents: { entries: { second: { model: onWork } } } });
-  await patchConfig({ auth: { order: { acme: ["acme:work"] } } });
-  try {
-    const status = await view("second", "acme");
-    expect(status?.profileOrder).toEqual(["acme:work"]);
-    const settings = await lockPage();
-    await settings.getByRole("button", { name: "Check now" }).click();
-    await expect(settings.getByTestId("evidence")).toContainText(
-      "The gateway's settings order Acme's accounts as Acme · Work. That order is the gateway's, not Second's own, so it is not a lock.",
-      { timeout: 20_000 },
-    );
-    await expect(settings.getByTestId("locked-note")).toHaveCount(0);
-    await page.getByRole("button", { name: "Back to account" }).click();
-    await expect(settings.getByTestId("account-line")).toBeVisible();
-    await page.getByRole("button", { name: "Back to settings" }).click();
-    await expect(page.getByTestId("account-word")).toHaveText("Bound");
-  } finally {
-    await patchConfig({ auth: { order: { acme: null } } }, ["auth.order.acme"]);
-  }
-});
-
-test("F-476 F-490: an account only another bot keeps is no account for this bot, and never a lock", async () => {
-  test.setTimeout(120_000);
-  // acme:studio is in Otto's own store: Otto's view lists it, Second's does not.
-  expect((await view("otto", "acme"))?.profiles.some((p) => p.profileId === "acme:studio")).toBe(
-    true,
-  );
-  expect((await view("second", "acme"))?.profiles.some((p) => p.profileId === "acme:studio")).toBe(
-    false,
-  );
-  await patchConfig({
-    agents: { entries: { second: { model: { primary: "acme/dev-1@acme:studio" } } } },
-  });
-  try {
-    // Opening the Account page reads Second's model again, after the patch above. No "Check now"
-    // here: that read can land first, and the No account page it brings has no such button.
-    const settings = await accountPage();
-    // This instance isn't seeded, so Otto has no name of its own and is shown by its id.
-    await expect(
-      settings.getByText(
-        "No account. Second's account, Acme · Studio, is kept by otto only, so Second can't use it.",
-        { exact: false },
-      ),
-    ).toBeVisible({ timeout: 20_000 });
-    await expect(settings.getByTestId("locked-note")).toHaveCount(0);
-    await page.getByRole("button", { name: "Back to settings" }).click();
-    await expect(page.getByTestId("account-word")).toHaveText("No account");
-  } finally {
-    await patchConfig({
-      agents: { entries: { second: { model: { primary: "acme/dev-1@acme:work" } } } },
-    });
-  }
-});
-
-/** A merge patch of the gateway's config, as the gateway's owner might make it, applied. */
-async function patchConfig(patch: Json, replacePaths?: string[]): Promise<void> {
-  const before = await admin.request<{ hash: string; configRevisionHash?: string }>(
-    "config.get",
-    {},
-  );
-  await admin.request("config.patch", {
-    raw: JSON.stringify(patch),
-    baseHash: before.hash,
-    ...(replacePaths ? { replacePaths } : {}),
-  });
-  await expect
-    .poll(
-      async () => {
-        const now = await admin.request<{
-          configRevisionHash?: string;
-          appliedConfigHash?: string;
-        }>("config.get", {});
-        return (
-          now.configRevisionHash !== before.configRevisionHash &&
-          now.appliedConfigHash === now.configRevisionHash
-        );
-      },
-      { timeout: 20_000 },
-    )
-    .toBe(true);
-}
-
-/** An Acme account of its own, through the scripted API-key sign-in, for main (shared). */
-async function signInKey(name: string): Promise<string> {
-  const sessionId = `accounts-e2e-${name}`;
-  await admin.request("models.authLogin", {
-    sessionId,
-    authChoice: SIGNIN_CHOICES.apiKey,
-    agentId: "main",
-  });
-  let answer: { stepId: string; value: unknown } | undefined;
-  for (let i = 0; i < 20; i += 1) {
-    const next = await admin.request<{
-      done: boolean;
-      status?: string;
-      step?: { id: string; type: string; sensitive?: boolean };
-    }>("wizard.next", { sessionId, ...(answer ? { answer } : {}) });
-    if (next.done) {
-      expect(next.status).toBe("done");
-      return `acme:${name}`;
-    }
-    const step = next.step!;
-    answer =
-      step.type === "text" && step.sensitive
-        ? { stepId: step.id, value: `clawtrate-dev-key.acme.${name}` }
-        : { stepId: step.id, value: true };
-  }
-  throw new Error(`the sign-in of acme:${name} did not finish`);
-}
-
-test("F-476 F-490: a locked bot whose account answers 401, 402 or 429 fails the run, and no request reaches another account", async () => {
-  // A rate-limited account is retried with growing pauses: ten times on OpenClaw 2026.10.6, minutes
-  // on a loaded machine; sixteen times with pauses up to a minute on 2026.11.10, about ten minutes.
-  // There each lock also stops the gateway and starts it again.
-  test.setTimeout(2_400_000);
-  const created = await admin.request<{ agentId: string }>("agents.create", {
-    name: "Fence",
-    model: "acme/dev-1@acme:work",
-  });
-  const bot = created.agentId;
-  for (const status of [401, 402, 429] as const) {
-    // A fresh account for each failure: the gateway rests an account after one.
-    const account = await signInKey(`fence${status}`);
-    await patchConfig({
-      agents: {
-        entries: { [bot]: { model: { primary: `acme/dev-1@${account}`, fallbacks: [] } } },
-      },
-    });
-    await toolOrder("lock", "--agent", bot, "--provider", "acme", account);
-    expect((await view(bot, "acme"))?.profileOrder).toEqual([account]);
-    await scripted("/scripted/accounts/fail", { account, status });
-    const session = `agent:${bot}:fence-${status}`;
-    const sent = await admin.send(session, "#text");
-    const end = await admin.terminal(String(sent.runId), 900_000);
-    expect(end.state, `the run on ${account} answering ${status}`).toBe("error");
-    const requests = await requestsFor(session);
-    expect(requests.length).toBeGreaterThan(0);
-    // Every request went to the locked account; none reached another Acme account.
-    expect(requests.map((each) => each.account)).toEqual(requests.map(() => account));
-    await scripted("/scripted/accounts/clear", { account });
-  }
-  // The interface says what the gateway's order shows, once it reads the bots again: a bot
-  // another client made appears with the next read of the gateway's bots.
-  await hostCommand({ type: "retry" });
-  await expect(botRow("Fence")).toBeVisible({ timeout: 30_000 });
-  await botRow("Fence").click();
-  if (!(await page.getByTestId("work-panel").isVisible()))
-    await page.keyboard.press("ControlOrMeta+\\");
-  await page.getByRole("tab", { name: "Settings" }).click();
-  await page.getByRole("button", { name: /^Account: / }).click();
-  await page.getByRole("button", { name: /^Only this account: / }).click();
-  // Its account has no label: it is named by its provider and its id on the gateway.
-  await expect(page.getByTestId("lock-does")).toContainText(
-    "Fence's ordinary runs use Acme acme:fence429 alone",
-    { timeout: 30_000 },
-  );
-  await toolOrder("unlock", "--agent", bot, "--provider", "acme");
 });

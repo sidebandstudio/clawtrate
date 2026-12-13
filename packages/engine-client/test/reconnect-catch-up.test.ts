@@ -1,0 +1,241 @@
+// A followed task after the engine connection comes back (#2569): it is in sync again only once its
+// follow on the new connection is answered, an answer that changes nothing included, and never
+// before that answer, however soon after the welcome it is read. A socket and clock made here.
+import type { ClawtrateState } from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import { transcriptInSync } from "../../ui/src/live-flags.ts";
+import { createEngineClient, type EngineSocket } from "../src/index.ts";
+
+const task = {
+  id: "t1",
+  botId: "ada",
+  title: "Garden",
+  status: "idle",
+  waitingFor: null,
+  agentSessionId: null,
+  agentSubscription: null,
+  titleSource: "person",
+  pinned: false,
+  unread: false,
+  archivedAt: null,
+  startedBy: null,
+  isMain: false,
+  model: null,
+  effort: null,
+  fast: null,
+  fastUnavailable: false,
+  createdAt: 1,
+  updatedAt: 2,
+  lastSequence: 3,
+};
+const shell = {
+  t: "shell",
+  sequence: 4,
+  tasks: [{ ...task, lastMessageAt: 5, preview: "Hi" }],
+  bots: [
+    {
+      id: "ada",
+      name: "Ada",
+      label: null,
+      createdAt: 1,
+      checkIns: 0,
+      nextCheckInAt: null,
+      picture: null,
+      agent: "codex",
+      model: null,
+      effort: null,
+      fast: false,
+      permissions: "full",
+      subscription: "codex",
+      status: "ready",
+      failure: null,
+      nameBy: null,
+      previousName: null,
+      renameId: null,
+      commandsRev: 0,
+      pictureRev: 0,
+    },
+  ],
+  subscriptions: [],
+};
+const snapshot = {
+  t: "task.snapshot",
+  taskId: "t1",
+  sequence: 3,
+  task,
+  messages: [],
+  turns: [],
+  items: [],
+  requests: [],
+  earlier: false,
+};
+
+/** A client on a socket made here, its clock at `now`. */
+function setUp() {
+  let now = 100;
+  let socket: EngineSocket & { onopen?: () => void; onmessage?: (e: { data: string }) => void };
+  const sent: Record<string, unknown>[] = [];
+  const client = createEngineClient({
+    credential: "example",
+    reconnect: false,
+    clock: { now: () => now, after: () => () => {} },
+    open: () =>
+      (socket = {
+        readyState: 1,
+        send: (data: string) => void sent.push(JSON.parse(data) as Record<string, unknown>),
+        close() {},
+      } as unknown as typeof socket),
+  });
+  const give = (frame: object) => socket.onmessage!({ data: JSON.stringify(frame) });
+  const welcome = (engineId: string) =>
+    give({
+      t: "welcome",
+      engineId,
+      startId: `start-${now}`,
+      version: "example",
+      protocol: 1,
+      scopes: ["owner", "operate", "manage"],
+    });
+  const connect = async (url = "ws://engine.invalid/ws", engineId?: string) => {
+    await client.connect({ url, token: "example", ...(engineId ? { engineId } : {}) });
+    socket.onopen!();
+  };
+  const inSync = (state: ClawtrateState = client.state) =>
+    transcriptInSync(state.connection, state.transcripts.t1);
+  /** The task open and in sync on a first connection; then the connection dropped. */
+  const openThenDrop = async () => {
+    await connect();
+    welcome("engine-1");
+    give(shell);
+    client.follow("t1");
+    give(snapshot);
+    expect(inSync()).toBe(true);
+    client.suspend();
+  };
+  const lastFollow = () => sent.filter((frame) => frame.stream === "task").at(-1)!;
+  return {
+    client,
+    give,
+    welcome,
+    connect,
+    inSync,
+    openThenDrop,
+    lastFollow,
+    sent,
+    at: (ms: number) => (now = ms),
+  };
+}
+
+describe("a followed task after the engine connection comes back", () => {
+  it("is in sync again after an empty catch-up answer, and not before it", async () => {
+    const it = setUp();
+    await it.openThenDrop();
+    it.at(200);
+    await it.connect();
+    it.welcome("engine-1");
+    it.give(shell);
+    expect(it.client.state.transcripts.t1?.behind).toBe(true);
+    expect(it.inSync()).toBe(false);
+    expect(it.lastFollow()).toMatchObject({ taskId: "t1", after: 3 });
+    it.at(300);
+    it.give({ t: "task.events", taskId: "t1", events: [] });
+    expect(it.client.state.transcripts.t1?.behind).toBeUndefined();
+    expect(it.inSync()).toBe(true);
+  });
+
+  it("is in sync again after an answer holding only events it already has", async () => {
+    const it = setUp();
+    await it.openThenDrop();
+    it.at(200);
+    await it.connect();
+    it.welcome("engine-1");
+    it.give(shell);
+    it.at(300);
+    it.give({
+      t: "task.events",
+      taskId: "t1",
+      events: [{ sequence: 2, at: 2, kind: "task.renamed", payload: { title: "Garden" } }],
+    });
+    expect(it.inSync()).toBe(true);
+  });
+
+  it("isn't in sync before its follow is answered, even when the welcome comes in the same tick", async () => {
+    const it = setUp();
+    await it.openThenDrop();
+    // The clock never moves: the transcript's load and the welcome share a millisecond.
+    await it.connect();
+    it.welcome("engine-1");
+    it.give(shell);
+    expect(it.client.state.connection.connectedAt).toBe(it.client.state.transcripts.t1?.loadedAt);
+    expect(it.inSync()).toBe(false);
+    it.give({ t: "task.events", taskId: "t1", events: [] });
+    expect(it.inSync()).toBe(true);
+  });
+
+  it("is in sync again after a snapshot answer, as before", async () => {
+    const it = setUp();
+    await it.openThenDrop();
+    it.at(200);
+    await it.connect();
+    it.welcome("engine-1");
+    it.at(300);
+    it.give(snapshot);
+    expect(it.inSync()).toBe(true);
+  });
+
+  it("is never in sync on another engine at the same address before that engine's answer", async () => {
+    const it = setUp();
+    await it.openThenDrop();
+    it.at(200);
+    await it.connect();
+    it.welcome("engine-2");
+    it.give(shell);
+    expect(it.inSync()).toBe(false);
+  });
+
+  it("asks the engine nothing but reads of its own while it comes back and catches up", async () => {
+    const it = setUp();
+    await it.openThenDrop();
+    it.at(200);
+    await it.connect();
+    it.welcome("engine-1");
+    it.give(shell);
+    it.give({ t: "task.events", taskId: "t1", events: [] });
+    expect(it.sent.filter((frame) => frame.t === "command")).toEqual([]);
+  });
+
+  it("keeps what it holds when the same engine comes back on another port, as its host says", async () => {
+    const it = setUp();
+    await it.openThenDrop();
+    it.at(200);
+    await it.connect("ws://engine.invalid/other", "engine-1");
+    // Before the welcome: the same bots, the chat and the engine's id, at the new address.
+    const held = it.client.state;
+    expect(held.connection.gatewayId).toBe("engine-1");
+    expect(held.connection.gatewayUrl).toBe("ws://engine.invalid/other");
+    expect(held.bots.map((bot) => bot.id)).toEqual(["ada"]);
+    expect(held.transcripts.t1?.status).toBe("ready");
+    it.welcome("engine-1");
+    expect(it.inSync()).toBe(false);
+    it.at(300);
+    it.give({ t: "task.events", taskId: "t1", events: [] });
+    expect(it.inSync()).toBe(true);
+  });
+
+  it("forgets what it held when another engine answers there, whatever the host said", async () => {
+    const it = setUp();
+    await it.openThenDrop();
+    await it.connect("ws://engine.invalid/other", "engine-1");
+    it.welcome("engine-2");
+    expect(it.client.state.connection.gatewayId).toBe("engine-2");
+    expect(it.client.state.transcripts.t1?.status).not.toBe("ready");
+  });
+
+  it("starts afresh at a new address when the host names no engine, as before", async () => {
+    const it = setUp();
+    await it.openThenDrop();
+    await it.connect("ws://engine.invalid/other");
+    expect(it.client.state.connection.gatewayId).toBeNull();
+    expect(it.client.state.bots).toEqual([]);
+  });
+});

@@ -56,6 +56,7 @@ function render(
 ) {
   const props: Props = {
     name: NAME,
+    where: "this Mac",
     online: true,
     canEdit: true,
     busy: false,

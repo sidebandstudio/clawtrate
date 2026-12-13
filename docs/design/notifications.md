@@ -46,9 +46,7 @@ still notifies, and choosing a notification opens the window.
   question and no failure's words. The bot's name and the task's name lose every format character
   (direction overrides and isolates, zero-width marks), are made one line (control characters and
   line breaks become spaces) and cut to 120 characters; a name with nothing left is as none. The
-  text as a whole is at most 144. On iPhone, the person's "Show what bots say" (off by default) lets
-  a notification from the engine show a few of the bot's words, sealed to the phone on the way
-  ([push.md](push.md), 3.3, option B).
+  text as a whole is at most 144.
 - **One notification per event.** A task notifies when its status moves, not while it stays. A run
   that ends and asks at once gives one notification, the one that needs the person: a "Finished."
   waits 1.5 s, and is let go the moment its task's status changes at all (waiting, failed, running
