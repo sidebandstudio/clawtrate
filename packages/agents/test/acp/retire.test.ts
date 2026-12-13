@@ -2,11 +2,15 @@
 // same conversation is opened again on a new one. Nothing reaches the old process after it, a
 // turn started from a turn's end goes to the new one, and nothing is resent. Scripted only.
 
+import type { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, OpenSessionInput } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
 import { OPENCODE } from "../../src/acp/opencode.ts";
 import { RETIRED_EXIT_MS } from "../../src/acp/session.ts";
+import { spawnCodex } from "../../src/codex/transport.ts";
 import { CONFIG, flush, Heard, ManualClock, ScriptedAcp, SESSION } from "./scripted.ts";
 
 const NO_FILES = { platform: "darwin" as const, exists: () => false };
@@ -651,5 +655,75 @@ describe("a restore that fails", () => {
     await flush();
     expect(heard.of("turn_ended").filter((e) => e.turnId === "t2")).toHaveLength(1);
     expect(agents.map(prompts)).toEqual([0, 0]);
+  });
+});
+
+describe("a retired program behind the real transport", () => {
+  /**
+   * The child process transport around a stand-in child: asked to stop, it refuses the kill as
+   * the system can (the child's `error`, no `exit`), or takes it and ends when the test says.
+   */
+  function standIn(refuses: boolean) {
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      exitCode: null as number | null,
+      signalCode: null as NodeJS.Signals | null,
+      kill() {
+        if (refuses)
+          queueMicrotask(() =>
+            child.emit("error", Object.assign(new Error("kill EPERM"), { code: "EPERM" })),
+          );
+        return !refuses;
+      },
+      end() {
+        child.signalCode = "SIGTERM";
+        child.emit("exit", null, "SIGTERM");
+      },
+    });
+    const process = spawnCodex(
+      { command: "stand-in", args: [], cwd: "/work", env: {} },
+      (() => child) as unknown as typeof spawn,
+    );
+    return { child, process };
+  }
+
+  it.each([
+    ["ends after its stop", false],
+    ["refuses the kill, so its end is never seen", true],
+  ])("starts the replacement only once it is seen to end: one that %s", async (_, refuses) => {
+    const old = standIn(refuses);
+    const { session, heard, agents, clock } = await restartable(
+      { model: "local/large" },
+      (agent, n) => {
+        if (n !== 0) return;
+        agent.on(SET, undefined);
+        // Its end is what the real transport reports of the stand-in child, not the script's.
+        Object.assign(agent.process.transport, { onExit: old.process.transport.onExit });
+        Object.assign(agent.process, { stop: old.process.stop });
+      },
+    );
+    const first = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await agents[0]!.next(SET);
+    clock.pass(ANSWER_WAIT_MS);
+    await first;
+    const second = session.startTurn({ turnId: "t2", text: "again", files: [] });
+    await flush();
+    // Asked to stop, and nothing started in its place yet.
+    expect(agents).toHaveLength(1);
+    if (refuses) clock.pass(RETIRED_EXIT_MS);
+    else old.child.end();
+    await second;
+    const ended = await heard.ended("t2");
+    if (refuses) {
+      // The kill failed: no replacement, no prompt, and the session closes as retired.
+      expect(ended).toMatchObject({ outcome: "failed", failure: { kind: "process_ended" } });
+      expect(agents).toHaveLength(1);
+      expect(agents.map(prompts)).toEqual([0]);
+      expect(sessionEvents(heard).at(-1)).toBe("closed retired");
+    } else {
+      expect(ended).toMatchObject({ outcome: "finished" });
+      expect(agents.map(prompts)).toEqual([0, 1]);
+    }
   });
 });

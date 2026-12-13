@@ -23,7 +23,7 @@ import { UNHEARD_NOTICES } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { SYSTEM_CLOCK } from "../codex/rpc.ts";
 import { Secrets } from "../codex/scrub.ts";
-import type { CodexProcess as AgentProcess } from "../codex/transport.ts";
+import { childEnded, type CodexProcess as AgentProcess } from "../codex/transport.ts";
 import { turnText } from "../context.ts";
 import { TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { guardMarks, mark } from "../marks.ts";
@@ -943,11 +943,15 @@ export class AcpSession implements AgentSession {
   }
 }
 
-/** Resolves once `process` has ended, whenever that is, as its transport says. */
+/**
+ * Resolves once `process` itself has ended, whenever that is. A failure only of its transport (a
+ * kill that failed) proves no end: then this never resolves, and the wait's bound decides.
+ */
 function exitOf(process: AgentProcess): Promise<true> {
   return new Promise((resolve) => {
     let heard = false;
-    const off = process.transport.onExit(() => {
+    const off = process.transport.onExit((exit) => {
+      if (!childEnded(exit)) return;
       heard = true;
       resolve(true);
     });
