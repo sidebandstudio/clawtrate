@@ -43,7 +43,6 @@ function start(): void {
       "--with-accounts",
       "--with-plugin",
       "clawtrate-dev-signin",
-      // Edit picture saves through the bots plugin (F-037).
       "--with-plugin",
       "clawtrate-bots",
       "--with-node",
