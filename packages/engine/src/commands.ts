@@ -9,6 +9,7 @@ import { MAIN_TASK_DECIDERS } from "./tasks/main.ts";
 import { IMPORT_DECIDERS, IMPORT_WORK_DECIDERS } from "./import/record.ts";
 import { PUT_DECIDERS } from "./tools/put.ts";
 import { TOOL_DECIDERS } from "./tools/record.ts";
+import { RETRY_DECIDERS } from "./turns/retry.ts";
 import {
   FIRST_MESSAGE_FILES,
   firstMessage,
@@ -50,6 +51,7 @@ export const DECIDERS: Record<string, Decider> = {
   },
 
   ...TURN_DECIDERS,
+  ...RETRY_DECIDERS,
 
   /** A message reaches only a ready bot's task. */
   "message.send"(state, command, newId) {

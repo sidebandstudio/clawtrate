@@ -169,7 +169,7 @@ const tool = (name: string, args: Record<string, unknown>): ReplyStep => ({
 });
 const mcp = (name: string, args: Record<string, unknown>) =>
   tool(`${CODING_AGENT_SERVER}__${name}`, args);
-/** T3 Code's send tool on the stand-in (`--with-t3-code`), as the gateway names it. */
+/** T3 Code's send tool on the stand-in (`--with-t3-code-sign-in`), as the gateway names it. */
 export const T3_SEND_TOOL = `${T3_CODE_SERVER}__t3_thread_send`;
 /** What `#t3-send` and `#t3-refused` ask the thread to do. */
 export const T3_SEND_MESSAGE = "Add a dark mode toggle to the settings page.";
@@ -1377,7 +1377,7 @@ export const SCENARIOS: Scenario[] = [
     name: "schedule",
     phrase: "schedule a reminder",
     summary:
-      'Creates a routine, then removes it (automations). The gateway offers this tool only in runs started as its owner, as the scenario check does through the CLI; a paired client\'s run gets "Tool automations not found".',
+      'Creates a routine, then removes it (automations). The gateway offers this tool only in runs started as its owner, as one started through the CLI is; a paired client\'s run gets "Tool automations not found".',
     steps: () => [
       think("I will set up a routine, then remove it again."),
       tool("automations", {
@@ -1863,7 +1863,7 @@ export const SCENARIOS: Scenario[] = [
   {
     name: "t3-send",
     phrase: "hand this to the t3 code thread",
-    bots: "any bot, on an instance started with `--with-t3-code`",
+    bots: "any bot, on an instance with T3 Code's tools (`--with-t3-code-sign-in`)",
     summary: `Sends work to a seeded T3 Code thread with the stand-in's \`t3_thread_send\` (mode \`queue\`); the result carries T3 Code's fields and a link on the reserved \`.example\` domain. \`#t3-send <thread> <message>\` sends that one word to that thread instead, as the hosted check does on a real T3 Code.`,
     steps: () => [
       think("This is a coding change. I will send it to the T3 Code thread."),
@@ -1891,7 +1891,7 @@ export const SCENARIOS: Scenario[] = [
   {
     name: "t3-refused",
     phrase: "hand this to a t3 code thread that is gone",
-    bots: "any bot, on an instance started with `--with-t3-code`",
+    bots: "any bot, on an instance with T3 Code's tools (`--with-t3-code-sign-in`)",
     summary:
       "Sends work to a T3 Code thread the stand-in does not hold; T3 Code's failure (`thread_not_found`) comes back as an error result, and nothing is sent again.",
     steps: () => [

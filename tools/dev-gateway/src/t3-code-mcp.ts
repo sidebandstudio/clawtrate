@@ -4,11 +4,10 @@
 // its name, its arguments and its result fields. A check that passes against it shows that the card
 // handles that contract, not that a real T3 Code accepts the call.
 //
-// The development gateway runs it as a stdio command server named `t3code`, on instances started
-// with `--with-t3-code` (see `devConfig`). It speaks newline-delimited JSON-RPC on stdin and stdout,
-// keeps its threads in memory, makes no network request and writes no file. Its ids are seeded and
-// numbered in order, so the same calls always get the same answers, and its links use the reserved
-// `.example` domain, so they never resolve.
+// T3 Code's HTTP stand-in (t3-code-http.ts) answers its JSON-RPC calls with it, on instances
+// started with `--with-t3-code-sign-in`. It keeps its threads in memory, makes no network request
+// and writes no file. Its ids are seeded and numbered in order, so the same calls always get the
+// same answers, and its links use the reserved `.example` domain, so they never resolve.
 //
 // Tools, as the model sees them (`t3code__<tool>`):
 //   t3_thread_send { threadId, environmentId?, message, mode?, freshContext?, clientRequestId? }
@@ -16,8 +15,6 @@
 //     or an OrchestratorMcpFailure ({code, message}, `isError: true`): `thread_not_found` for a
 //     thread it doesn't hold, `invalid_request` for another environment or a message out of bounds,
 //     `thread_not_sendable` for `steer` with nothing running.
-
-import { createInterface } from "node:readline";
 
 export const T3_CODE_SERVER = "t3code";
 /** The T3 Code build whose send tool this mirrors. */
@@ -179,20 +176,4 @@ export function createT3Code() {
   }
 
   return { handle };
-}
-
-if (import.meta.main) {
-  const server = createT3Code();
-  const lines = createInterface({ input: process.stdin });
-  lines.on("line", (line) => {
-    let message: JsonRpcMessage;
-    try {
-      message = JSON.parse(line) as JsonRpcMessage;
-    } catch {
-      return;
-    }
-    const out = server.handle(message);
-    if (out) process.stdout.write(`${JSON.stringify(out)}\n`);
-  });
-  lines.on("close", () => process.exit(0));
 }

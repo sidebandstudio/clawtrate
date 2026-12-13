@@ -117,6 +117,8 @@ export interface EngineServerOptions {
    * when a client follows the shell, which is when they are first looked at.
    */
   programs?: Pick<AgentWork, "list" | "signInOf" | "subscribe" | "followed">;
+  /** Told in the shell: the engine runs under its own service, whether or not Clawtrate is open. */
+  runsOnItsOwn?: boolean;
   /**
    * Tailscale as last looked at, sent in the shell as `programs` is. While its entry serves the
    * engine, its host lets in device sessions as a code's host does, and a code the owner makes
@@ -339,6 +341,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...programs?.signInOf(each),
       })),
       ...(programs === undefined ? {} : { agents: programs.list() }),
+      runsOnItsOwn: options.runsOnItsOwn === true,
       sharing: devices.sharing(),
       ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
       ...(lan === undefined ? {} : { lan: lan.shell(full) }),
