@@ -17,9 +17,9 @@ import {
 import { Fragment, useContext, useEffect, useId, useRef, useState } from "react";
 import { useBridge } from "./bridge.tsx";
 import { HandedCode, HandedPage, isCodeFile, isPageFile } from "./HandedPreview.tsx";
-import { FileIcon } from "./icons.tsx";
+import { DownloadIcon, FileIcon } from "./icons.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
-import { metaLine } from "./work/artifact.ts";
+import { kindOf, metaLine } from "./work/artifact.ts";
 import { collectBytes } from "./work/content.ts";
 import { downloadBytes, saveHandedFile, type DownloadOutcome } from "./work/download.ts";
 import { WorkLinksContext } from "./work/links.tsx";
@@ -161,9 +161,14 @@ function BotFile({
 
   const note = fileNote(file, phase, hostReads);
   const details = fileDetails(file);
+  const kind = kindOf(file.name, file.mimeType);
+  const preview = artifactId !== null && !isTooLargeToSave(file.sizeBytes) && kind !== "other";
   const text = (
     <>
-      <FileIcon aria-hidden="true" />
+      <span className="bot-file-icon" data-kind={kind} aria-hidden="true">
+        <FileIcon aria-hidden="true" />
+        {kind === "word" && <b>W</b>}
+      </span>
       <span className="bot-file-text">
         <span className="bot-file-name">{file.name}</span>
         {details && <span className="bot-file-details">{details}</span>}
@@ -188,6 +193,9 @@ function BotFile({
           onClick={() => open({ taskKey, file, sentAt, shown, rowId })}
         >
           {text}
+          <span className="bot-file-view" aria-hidden="true">
+            {preview ? "Preview" : "Details"}
+          </span>
         </button>
       ) : (
         text
@@ -196,11 +204,13 @@ function BotFile({
         <button
           ref={button}
           type="button"
-          className="button"
+          className="button bot-file-save"
+          data-size="sm"
           aria-label={`Save ${file.name}`}
           aria-disabled={phase.status === "saving" ? true : undefined}
           onClick={save}
         >
+          <DownloadIcon aria-hidden="true" />
           Save
         </button>
       )}

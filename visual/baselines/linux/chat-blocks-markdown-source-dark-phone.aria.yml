@@ -74,7 +74,8 @@
         - tab "Source" [selected]
         - tab "Preview"
       - button "Copy the code"
-      - code: "## Lantern notes ### What went well? The [restore drill](https://example.com/lantern/41) worked on the first try."
+      - tabpanel "Source":
+        - code: "## Lantern notes ### What went well? The [restore drill](https://example.com/lantern/41) worked on the first try."
     - status
   - button "Attach files"
   - textbox "Message Otto"
