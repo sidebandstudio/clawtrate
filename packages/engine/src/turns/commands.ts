@@ -831,18 +831,15 @@ const RUNNER: Record<string, Decider> = {
     const known = state.message(messageId);
     // A whole message is final.
     if (known?.status === "whole") return NOTHING;
+    // Where it came into its turn among the calls, fixed by its first piece.
+    const callsBefore = known === undefined ? state.callCount(turn.id) : known.callsBefore;
     const payload = {
       messageId,
       turnId: turn.id,
       text: String(command.payload.text ?? ""),
       status: command.payload.whole === true ? "whole" : "streaming",
       ordinal: known?.ordinal ?? nextOrdinal(state, turn.taskId),
-      // Where it came into its turn among the calls, fixed by its first piece.
-      ...(known === undefined
-        ? { callsBefore: state.callCount(turn.id) }
-        : known.callsBefore === undefined
-          ? {}
-          : { callsBefore: known.callsBefore }),
+      ...(callsBefore === undefined ? {} : { callsBefore }),
     };
     return { events: [{ kind: "bot.message", taskId: turn.taskId, payload }], effects: [] };
   },
