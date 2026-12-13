@@ -100,7 +100,8 @@ export function JobRow({
                   })
                   .catch((error: unknown) => {
                     // The other edit stays: read it, so the field opens on it next time.
-                    if (error instanceof Error && error.message === JOB_CHANGED) setReads(reads + 1);
+                    if (error instanceof Error && error.message === JOB_CHANGED)
+                      setReads(reads + 1);
                     throw error;
                   });
                 // A first job is offered; an offer still standing follows the job's new text.
