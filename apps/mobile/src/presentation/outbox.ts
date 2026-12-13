@@ -112,7 +112,7 @@ const RESEND: OutgoingAction[] = [
  * One message of the outbox as the chat draws it; `writes` false keeps only what takes it away.
  * A held one says where to answer: above, when `answersHere`, else on the computer. A queued one
  * offers Send now only when `sendNow`: not while the run stops or a question is pending; on the
- * engine (`on`), Edit too, when it has no files.
+ * engine (`on`), Edit too, when it has no files and replies to no message.
  */
 export function outgoingRow(
   message: OutgoingMessage,
@@ -201,8 +201,9 @@ function drawnRow(
         ...row,
         caption: W.queued,
         actions: [
-          // The engine takes a queued message back; a file it keeps can't join this phone's draft.
-          ...(on !== undefined && message.attachments.length === 0
+          // The engine takes a queued message back; a file it keeps can't join this phone's draft,
+          // and a reply's words would come back without the message it answers.
+          ...(on !== undefined && message.attachments.length === 0 && !message.replyToId
             ? [{ label: "Edit", command: "takeBackMessage" } as const]
             : []),
           ...(sendNow ? [{ label: "Send now", command: "sendQueuedNow" } as const] : []),

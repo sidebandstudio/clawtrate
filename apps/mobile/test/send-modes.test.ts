@@ -308,9 +308,14 @@ async function working(drawn: Drawn, opened: Opened) {
  * serves it and its client folds it (`fromSnapshot`, `transcriptOf`), drawn with no engine behind
  * it: the store is the test's, so it can say another engine answers at the address. The running
  * turn takes a message when it `canSteer`, and a Stop was asked of it when `stopRequested`; it asks
- * a question when `asking`.
+ * a question when `asking`. With `reply`, "Later" replies to "Start".
  */
-async function waitingOnEngine({ canSteer = false, stopRequested = false, asking = false } = {}) {
+async function waitingOnEngine({
+  canSteer = false,
+  stopRequested = false,
+  asking = false,
+  reply = false,
+} = {}) {
   const key = "task-saturday";
   const message = (id: string, text: string, ordinal: number) => ({
     id,
@@ -372,7 +377,13 @@ async function waitingOnEngine({ canSteer = false, stopRequested = false, asking
       updatedAt: 1,
       lastSequence: 1,
     },
-    messages: [message("m1", "Start", 1), message("m2", "Later", 2)],
+    messages: [
+      message("m1", "Start", 1),
+      {
+        ...message("m2", "Later", 2),
+        ...(reply && { replyTo: { messageId: "m1", text: "Start", from: null } }),
+      },
+    ],
     turns: [turn("t1", "m1", "running"), turn("t2", "m2", "queued")],
     items: [],
     requests: asking
@@ -860,6 +871,64 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     await expect(asked[0]).rejects.toThrow("That message is not waiting.");
     expect(field(drawn).props.value).toBe("");
     expect(all(drawn, "outgoing")).toHaveLength(0);
+  });
+
+  it("F-067: a queued reply offers no Edit, which would lose the message it answers, and goes with its parent; Edit still takes back a queued message that replies to none", async () => {
+    const task = await opened();
+    const drawn = await draw(task);
+    const answer = task.transcript().items.find((item) => item.role === "assistant")!.messageId!;
+    await working(drawn, task);
+    const { session, key } = task.chat;
+    // A reply in the answer's thread, sent from another device.
+    await act(async () => {
+      await session.apply({
+        type: "sendMessage",
+        key,
+        text: "Which part?",
+        mode: "auto",
+        attachmentIds: [],
+        replyToId: answer,
+      });
+    });
+    await type(drawn, "And the logs");
+    await press(one(drawn, "send"));
+    await settle(() => queued(task).length === 2);
+    expect(task.transcript().outbox).toMatchObject([
+      { text: "Which part?", replyToId: answer },
+      { text: "And the logs" },
+    ]);
+    expect(texts(drawn, "reply-quote")).toHaveLength(1);
+    expect(texts(drawn, "reply-quote")[0]).toContain("Saturday looks dry.");
+    expect(all(drawn, "outgoing-cancelQueued")).toHaveLength(2);
+    // The one Edit is the plain message's.
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await settle(() => queued(task).length === 1);
+    expect(queued(task)).toEqual(["Which part?"]);
+    expect(field(drawn).props.value).toBe("And the logs");
+    expect(of(drawn, "takeBackMessage")).toHaveLength(1);
+    // The turn ends: the reply runs, still answering its parent.
+    await act(() => task.pace.next());
+    await settle(() => queued(task).length === 0 && running(task) !== undefined);
+    const sent = task.chat.me.client.record(key)!.messages.find((m) => m.text === "Which part?");
+    expect(sent!.replyTo?.messageId).toBe(answer);
+  });
+
+  it("F-067 F-280 F-281: on a queued reply, Send now and Cancel work, with no Edit", async () => {
+    const { client, commands, renderer } = await waitingOnEngine({ canSteer: true, reply: true });
+    const drawn = { renderer, commands } as unknown as Drawn;
+    expect(client.state.transcripts["task-saturday"]!.outbox).toMatchObject([
+      { id: "m2", replyToId: "m1" },
+    ]);
+    expect(all(drawn, "outgoing-takeBackMessage")).toHaveLength(0);
+    await press(one(drawn, "outgoing-sendQueuedNow"));
+    await press(one(drawn, "outgoing-cancelQueued"));
+    expect(of(drawn, "sendQueuedNow")).toEqual([
+      { type: "sendQueuedNow", key: "task-saturday", messageId: "m2" },
+    ]);
+    expect(of(drawn, "cancelQueued")).toEqual([
+      { type: "cancelQueued", key: "task-saturday", messageId: "m2" },
+    ]);
+    expect(of(drawn, "takeBackMessage")).toEqual([]);
   });
 });
 
