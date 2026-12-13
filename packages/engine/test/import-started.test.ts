@@ -342,3 +342,37 @@ describe("import.settle, one decision", () => {
     }
   });
 });
+
+describe("a record from before these id formats", () => {
+  // A command of another kind kept under an id that now has a start's or a settle's form, as an
+  // engine from before these formats could have taken it: never answered from, never changed.
+  for (const under of ["the settle's id", "the start's id", "the settle's target"] as const) {
+    it(`never gives back another kind's receipt kept under ${under}`, async () => {
+      const e = await engine();
+      const target = startId();
+      const occupied = under === "the settle's id" ? settleIdOf(target) : target;
+      const old = e.record().commit({
+        id: occupied,
+        kind: "task.create",
+        payload: { botId: "bot-1" },
+        at: 1,
+      });
+      expect(old.receipt).toMatchObject({ kind: "task.create", status: "accepted" });
+      expect(old.receipt.made.length).toBeGreaterThan(0);
+      await e.reopen();
+      const kept = e.receipt(occupied);
+      const app = await e.peer();
+      const answer =
+        under === "the start's id" ? await start(app, target) : await settle(app, target);
+      expect(answer).toEqual({ refused: NOT_SETTLEABLE });
+      expect(e.receipt(occupied)).toEqual(kept);
+      expect(await read(app, target)).toEqual({ state: "no-receipt" });
+      expect(e.imports()).toEqual([]);
+      // Asked again: the same, and still nothing of it given back or changed.
+      const again =
+        under === "the start's id" ? await start(app, target) : await settle(app, target);
+      expect(again).toEqual({ refused: NOT_SETTLEABLE });
+      expect(e.receipt(occupied)).toEqual(kept);
+    });
+  }
+});

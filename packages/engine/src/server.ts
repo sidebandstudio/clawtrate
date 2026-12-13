@@ -419,6 +419,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     try {
       const { committed, receipt } = record.commit({ id, kind, payload, at: clock.now() });
+      // Under a start's or a settle's id, only that kind's own receipt is answered from, or a start
+      // settled before it came: one of another kind kept under the id by a record from before these
+      // formats is never given back, nor any of its words or ids.
+      if (
+        (kind === "import.settle" && receipt.kind !== "import.settle") ||
+        (kind === "import.start" &&
+          isStartId(id) &&
+          receipt.kind !== "import.start" &&
+          receipt.kind !== "import.settled")
+      ) {
+        return { t: "result", id, ok: false, reason: NOT_SETTLEABLE };
+      }
       if (receipt.status === "refused") {
         const { refusedFor } = receipt;
         const reason = receipt.error ?? "refused";

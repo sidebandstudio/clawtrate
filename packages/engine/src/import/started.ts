@@ -73,6 +73,10 @@ export const IMPORT_SETTLE_DECIDERS: Record<string, Decider> = {
     }
     const receipt = state.receipt(commandId);
     if (receipt === undefined) return { ...NOTHING, seal: commandId };
+    // A receipt of another kind under it, from a record before these formats: not a start.
+    if (receipt.kind !== "import.start" && receipt.kind !== "import.settled") {
+      return { refused: NOT_SETTLEABLE };
+    }
     if (receipt.kind === "import.start" && receipt.status === "accepted") {
       return { ...NOTHING, made: receipt.made.slice(0, 1) };
     }
