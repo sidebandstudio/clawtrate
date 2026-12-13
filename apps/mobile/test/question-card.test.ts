@@ -643,6 +643,7 @@ describe("a bot's question in a task's chat, on the engine (F-112)", () => {
     const drawn = await (await askedOnEngine()).draw();
     expect(textOf(one(drawn, "question-title"))).toBe("Which route should I plan for Saturday?");
     expect(one(drawn, "question-title").props.accessibilityRole).toBe("header");
+    expect(one(drawn, "question-title").props.lineBreakStrategyIOS).toBe("push-out");
     expect(buttons(drawn, "Dismiss Otto's question")).toHaveLength(1);
     expect(["A", "B", "C"].map((letter) => option(drawn, letter).props)).toMatchObject([
       {

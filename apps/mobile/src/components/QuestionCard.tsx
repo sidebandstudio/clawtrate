@@ -560,6 +560,7 @@ function Pending({
         <Txt
           testID="question-title"
           accessibilityRole="header"
+          lineBreakStrategyIOS="push-out"
           size={S["text-lg"]}
           weight="strong"
           style={{ flex: 1 }}
