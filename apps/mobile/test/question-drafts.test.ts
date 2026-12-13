@@ -3,7 +3,8 @@
 // connection names it, without a press that waited; another connection's goes.
 
 import { describe, expect, it } from "vitest";
-import { draftKey } from "../src/drafts.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
+import { createDrafts, draftKey } from "../src/drafts.ts";
 import { createQuestionDrafts, MAX_QUESTION_DRAFTS, questionKey } from "../src/question-drafts.ts";
 
 const TASK = "agent:otto:saturday";
@@ -73,4 +74,41 @@ describe("an answer put together before the gateway named itself", () => {
     expect(questions.get(key(0)).choices).toEqual({});
     expect(questions.get(key(MAX_QUESTION_DRAFTS)).choices).toEqual(typed);
   });
+});
+
+it("F-704 F-073: the answer and its question survive relaunch together, until changed to a message or dropped", async () => {
+  const storage = memoryStorage();
+  const key = draftKey({ gatewayId: "machine", target: 1 }, TASK);
+  const first = createDrafts(storage);
+  await first.ready;
+  first.set(key, "Coast", undefined, undefined, "trip");
+  const next = createDrafts(storage);
+  await next.ready;
+  expect(next.get(key)).toBe("Coast");
+  expect(next.questionId(key)).toBe("trip");
+  next.set(key, "Coast");
+  expect(next.questionId(key)).toBeNull();
+  next.set(key, "Weekend", undefined, undefined, "name");
+  await next.drop(key);
+  expect(next.questionId(key)).toBeNull();
+});
+
+it("F-704: closing the preview survives a relaunch even with no words, only for that question", async () => {
+  const storage = memoryStorage();
+  const key = draftKey({ gatewayId: "machine", target: 1 }, TASK);
+  const first = createDrafts(storage);
+  await first.ready;
+  first.set(key, "", undefined, undefined, { separateFor: "route" });
+  const next = createDrafts(storage);
+  await next.ready;
+  expect(next.separateFor(key)).toBe("route");
+  expect(next.questionId(key)).toBeNull();
+  next.set(key, "One more thing");
+  expect(next.separateFor(key)).toBe("route");
+  next.set(key, "One more thing", undefined, undefined, "route");
+  expect(next.questionId(key)).toBe("route");
+  expect(next.separateFor(key)).toBeNull();
+  next.set(key, "", undefined, undefined, { separateFor: "route" });
+  await next.drop(key);
+  expect(next.separateFor(key)).toBeNull();
 });

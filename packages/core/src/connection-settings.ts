@@ -19,4 +19,12 @@ export type ConnectionSettings = {
   gatewayId?: string;
 };
 
-export type ConnectOptions = { url: string; token?: string | null };
+export type ConnectOptions = {
+  url: string;
+  token?: string | null;
+  /**
+   * On the engine, the engine the address is expected to answer as, by its id: the same engine at
+   * a new address keeps what is held. Any other that answers is forgotten at its welcome, as ever.
+   */
+  engineId?: string;
+};

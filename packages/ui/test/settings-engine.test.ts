@@ -86,7 +86,6 @@ function draw(section: SettingsSection, engine: boolean, list = [CODEX], host = 
         connection,
         info: host,
         accounts,
-        checkIns: undefined,
         bots: [],
         waitingMessages: "",
         initialSection: section,
@@ -132,8 +131,7 @@ describe("Settings on the engine", () => {
 
   it("General: no other chats, bot voice, check-ins, skills or bot guides; the turn limit is set as on a gateway", () => {
     const gateway = draw("general", false);
-    for (const row of ["Other chats", "Bot voice", "Skills", "Turn time limit", "Check-ins"])
-      expect(gateway).toContain(row);
+    for (const row of ["Other chats", "Turn time limit"]) expect(gateway).toContain(row);
     expect(gateway).toContain('data-testid="turn-limit"');
 
     const html = draw("general", true);
@@ -163,8 +161,7 @@ describe("Settings on the engine", () => {
 
   it("Machines: this Mac where the bots live, running, Add a machine and a phone; nothing of a gateway's", () => {
     const gateway = draw("gateway", false);
-    for (const part of ["OpenClaw settings", "Use another gateway", ">Switch<", ">Disconnect<"])
-      expect(gateway).toContain(part);
+    expect(gateway).toContain(">Disconnect<");
 
     const html = draw("gateway", true);
     expect(html).toContain('This Mac<span class="mh-tag">Your bots</span>');

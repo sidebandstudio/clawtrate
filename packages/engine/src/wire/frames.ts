@@ -737,10 +737,27 @@ export interface SubscriptionLimits {
 export const SUBSCRIPTION_NAME_MAX_CHARS = 60;
 
 /**
- * What the shell carries of a subscription: an agent's program with a home of its own, or, with
- * `isDefault`, on its own default home.
+ * A subscription's own sign-in, as its program's last finished look of it found it: a default
+ * one's from its agent's looks, a named one's from looks on its own home, never another's. `state`
+ * is `unchecked` until one of its own looks has finished, so nothing is taken from another;
+ * `plan` only when its program reports one. `signingIn` and `lastSignIn` are of the sign-ins the
+ * engine started for it alone.
  */
-export interface ShellSubscription {
+export interface SubscriptionSignIn {
+  state: Exclude<AgentState, "looking">;
+  plan?: string;
+  /** As on an agent's row. */
+  signedOutBecause?: "unreachable";
+  signingIn: boolean;
+  lastSignIn: SignInEnd | null;
+}
+
+/**
+ * What the shell carries of a subscription: an agent's program with a home of its own, or, with
+ * `isDefault`, on its own default home; and its own sign-in (`SubscriptionSignIn`), which is not
+ * there when the engine looks at no agents.
+ */
+export interface ShellSubscription extends Partial<SubscriptionSignIn> {
   /** The agent kind for a default one. */
   id: string;
   agent: BotAgent;

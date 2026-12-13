@@ -306,12 +306,12 @@ test.describe("the default conversation (7.11)", () => {
     await expect(commands).toHaveAttribute("aria-checked", "false");
     await expect(thinking).toHaveAttribute("aria-checked", "false");
     await expect(thinking).toHaveAccessibleDescription(/Thought lines/);
-    // General's switches, in this order: the two that show more of a run, then Bot voice.
+    // General's switches, in this order: the two that show more of a run.
     expect(
       await settings
         .getByRole("switch")
         .evaluateAll((all) => all.map((s) => s.getAttribute("aria-labelledby"))),
-    ).toEqual(["show-thinking-label", "show-commands-label", "bot-voice-label"]);
+    ).toEqual(["show-thinking-label", "show-commands-label"]);
     // Other chats, one level down: the two that hide other apps' sessions, then the gateway's own bot.
     await settings.getByRole("button", { name: "Other chats", exact: true }).click();
     expect(
