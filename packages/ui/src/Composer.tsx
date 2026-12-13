@@ -1069,15 +1069,18 @@ export function Composer({
   const watchCaret = (value: string, caret: number) => {
     // An "@" query goes on past a space only while it continues the open "@" menu and the list may
     // still hold a match: before it is read, while it may hold more than was read, or while a row
-    // read matches. Once read with nothing matching, or failed, the menu closes and the words stay.
+    // read matches. A read that completed with nothing matching closes the menu, the words kept. A
+    // read of these words that failed keeps saying so, as no title can be told missing from it;
+    // typing on closes it, the words kept.
     const continues = (phrase: string, start: number) =>
       picker?.trigger === "@" &&
       picker.start === start &&
       menuRows?.trigger === "@" &&
-      menuRows.error === null &&
-      (menuRows.rows === null ||
-        !menuRows.complete ||
-        menuRows.rows.some((row) => matches(row, phrase)));
+      (menuRows.error !== null
+        ? menuRows.query === phrase
+        : menuRows.rows === null ||
+          !menuRows.complete ||
+          menuRows.rows.some((row) => matches(row, phrase)));
     // "/" only at the start, and only while no skill or command is chosen (`menuAt`).
     const at = menuAt(value.slice(0, caret), tokens.length > 0, continues);
     if (!at) {
@@ -1212,6 +1215,8 @@ export function Composer({
     );
   };
 
+  // An "@" query that went on past a space (`menuAt`): a single word or a "/" never holds one.
+  const continuedPhrase = picker?.trigger === "@" && /\s/.test(picker.query);
   const onFieldKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (pickerOpen && !event.nativeEvent.isComposing) {
       if (event.key === "Escape") {
@@ -1235,9 +1240,10 @@ export function Composer({
           choose(shownRows[Math.min(active, shownRows.length - 1)]!);
           return;
         }
-      } else if (choosing && menuRereading && !isTypedStop(text)) {
+      } else if (choosing && menuRereading && !isTypedStop(text) && !continuedPhrase) {
         // Reading again over an earlier answer with no matching row yet: Enter and Tab wait for
-        // the rows, and never send the typed query as words. A typed stop never waits on a list.
+        // the rows, and never send the typed query as words. A typed stop never waits on a list,
+        // nor do words an "@" query went on with past a space: those are the field's own.
         event.preventDefault();
         return;
       }

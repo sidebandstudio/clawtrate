@@ -128,6 +128,56 @@ const keys = (page: Page) =>
   page.evaluate(() => (window as unknown as { atKeys: [string, boolean][] }).atKeys);
 const fillers = (count: number) => Array.from({ length: count }, (_, n) => `Filler ${n}`);
 
+/**
+ * The "@" menu's own rows as the host reads them: a full 200 that match "Garden" for a query of
+ * one word, so what is typed after it is read again. Every read past the first, by its query:
+ * `held` answers only on `window.atLate()`, with no rows; `failed` fails; and `first: "failed"`
+ * holds the first read until `window.atFailFirst()` fails it, and fails every read after it.
+ */
+async function gardenRows(
+  page: Page,
+  options: { held?: string; failed?: string; first?: "failed" },
+) {
+  await page.evaluate((options) => {
+    const win = window as unknown as {
+      clawtrateFixture: Fixture;
+      atLate: () => void;
+      atFailFirst: () => void;
+    };
+    const fixture = win.clawtrateFixture;
+    const invoke = fixture.invoke.bind(fixture);
+    const full = Array.from({ length: 200 }, (_, n) => ({
+      kind: "bot",
+      name: `Garden bot ${n}`,
+      description: null,
+      insert: `@Garden-bot-${n}`,
+    }));
+    let reads = 0;
+    fixture.invoke = (command) => {
+      const each = command as { type: string; trigger?: string; query?: string };
+      if (each.type !== "readComposerMenu" || each.trigger !== "@") return invoke(command);
+      reads++;
+      if (options.first === "failed")
+        return reads === 1
+          ? new Promise((_, refuse) => {
+              win.atFailFirst = () => refuse(new Error("No answer."));
+            })
+          : Promise.reject(new Error("No answer."));
+      if (each.query !== undefined && each.query === options.held)
+        return new Promise((answer) => (win.atLate = () => answer([])));
+      if (each.query !== undefined && each.query === options.failed)
+        return Promise.reject(new Error("No answer."));
+      return Promise.resolve(full);
+    };
+  }, options);
+}
+/** How many messages went with exactly `words`, and how many of them link a task. */
+const sentWith = async (page: Page, words: string) => {
+  const sent = page.getByTestId("outgoing").filter({ hasText: words });
+  return { sent: await sent.count(), links: await sent.locator(".thread-link").count() };
+};
+const PROSE = "@Garden plan is what I meant";
+
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`The @ menu with a long list, at ${size.name}`, () => {
     test.use(contextFor(size));
@@ -358,6 +408,110 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Garden plan",
       );
       expect((await groups(page)).length).toBe(2);
+    });
+
+    test("words past a space while the list reads again: Enter sends them once, no link; the late answer changes nothing", async ({
+      page,
+    }) => {
+      await open(page, ["Garden plan"]);
+      await gardenRows(page, { held: "Garden " });
+      await page.keyboard.type("@Garden");
+      await expect(menu(page).getByRole("option")).toHaveCount(50);
+      await page.keyboard.type(PROSE.slice("@Garden".length));
+      await expect(field(page)).toHaveValue(PROSE);
+      await page.keyboard.press("Enter");
+      await expect(field(page)).toHaveValue("");
+      expect(await sentWith(page, PROSE)).toEqual({ sent: 1, links: 0 });
+      await page.evaluate(() => (window as unknown as { atLate: () => void }).atLate());
+      await expect(menu(page)).toHaveCount(0);
+      await expect(chips(page)).toHaveCount(0);
+      expect(await sentWith(page, PROSE)).toEqual({ sent: 1, links: 0 });
+    });
+
+    test("words past a space while the list reads again: Tab leaves the field with the draft kept", async ({
+      page,
+    }) => {
+      await open(page, ["Garden plan"]);
+      await gardenRows(page, { held: "Garden " });
+      await page.keyboard.type("@Garden");
+      await expect(menu(page).getByRole("option")).toHaveCount(50);
+      await page.keyboard.type(PROSE.slice("@Garden".length));
+      await watchKeys(page);
+      await page.keyboard.press("Tab");
+      expect(await keys(page)).toEqual([["Tab", false]]);
+      await expect(field(page)).not.toBeFocused();
+      await page.evaluate(() => (window as unknown as { atLate: () => void }).atLate());
+      await expect(menu(page)).toHaveCount(0);
+      await expect(chips(page)).toHaveCount(0);
+      await expect(field(page)).toHaveValue(PROSE);
+      expect(await sentWith(page, PROSE)).toEqual({ sent: 0, links: 0 });
+    });
+
+    test("a first read that fails under words past a space says so; typing on closes it, and Enter sends", async ({
+      page,
+    }) => {
+      await open(page, ["Garden plan"]);
+      await gardenRows(page, { first: "failed" });
+      await page.keyboard.type("@Garden plan");
+      await page.evaluate(() => (window as unknown as { atFailFirst: () => void }).atFailFirst());
+      await expect(menu(page).getByRole("alert")).toContainText("Couldn't load the list:");
+      await page.keyboard.type(" is what I meant");
+      await expect(menu(page)).toHaveCount(0);
+      await expect(field(page)).toHaveValue(PROSE);
+      await page.keyboard.press("Enter");
+      await expect(field(page)).toHaveValue("");
+      expect(await sentWith(page, PROSE)).toEqual({ sent: 1, links: 0 });
+    });
+
+    test("a read again that fails under words past a space says so, and Enter sends them once", async ({
+      page,
+    }) => {
+      await open(page, ["Garden plan"]);
+      await gardenRows(page, { failed: PROSE.slice(1) });
+      await page.keyboard.type("@Garden");
+      await expect(menu(page).getByRole("option")).toHaveCount(50);
+      await page.keyboard.type(PROSE.slice("@Garden".length));
+      await expect(menu(page).getByRole("alert")).toContainText("Couldn't load the list:");
+      await page.keyboard.press("Enter");
+      await expect(field(page)).toHaveValue("");
+      expect(await sentWith(page, PROSE)).toEqual({ sent: 1, links: 0 });
+    });
+
+    test("a read again that fails under words past a space says so, and Tab leaves with the draft", async ({
+      page,
+    }) => {
+      await open(page, ["Garden plan"]);
+      await gardenRows(page, { failed: PROSE.slice(1) });
+      await page.keyboard.type("@Garden");
+      await expect(menu(page).getByRole("option")).toHaveCount(50);
+      await page.keyboard.type(PROSE.slice("@Garden".length));
+      await expect(menu(page).getByRole("alert")).toContainText("Couldn't load the list:");
+      await watchKeys(page);
+      await page.keyboard.press("Tab");
+      expect(await keys(page)).toEqual([["Tab", false]]);
+      await expect(field(page)).not.toBeFocused();
+      await expect(field(page)).toHaveValue(PROSE);
+      expect(await sentWith(page, PROSE)).toEqual({ sent: 0, links: 0 });
+    });
+
+    test("one word while the list reads again: Enter and Tab still wait for its rows and send nothing", async ({
+      page,
+    }) => {
+      await open(page, ["Garden plan"]);
+      await gardenRows(page, { held: "Gardenz" });
+      await page.keyboard.type("@Garden");
+      await expect(menu(page).getByRole("option")).toHaveCount(50);
+      await page.keyboard.type("z");
+      await watchKeys(page);
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("Tab");
+      expect(await keys(page)).toEqual([
+        ["Enter", true],
+        ["Tab", true],
+      ]);
+      await expect(field(page)).toBeFocused();
+      await expect(field(page)).toHaveValue("@Gardenz");
+      expect(await sentWith(page, "@Gardenz")).toEqual({ sent: 0, links: 0 });
     });
   });
 }
