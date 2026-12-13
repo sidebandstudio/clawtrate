@@ -268,11 +268,14 @@ export function Shell({
   // both. A reconnect, or the same identity at another address, keeps it.
   const [lastVerified, setLastVerified] = useState<string | null>(state.connection.gatewayId);
   const [routinesMount, setRoutinesMount] = useState(0);
+  // What "Show in chat" last said: on another machine, nothing of the one before is left to read.
+  const [chatNote, setChatNote] = useState("");
   const verifiedId = state.connection.status === "connected" ? state.connection.gatewayId : null;
   if (verifiedId !== null && verifiedId !== lastVerified) {
     if (lastVerified !== null) {
       setRoutinesMount((n) => n + 1);
       if (routines !== null) setRoutines(ROUTINES_HOME);
+      setChatNote("");
     }
     setLastVerified(verifiedId);
   }
@@ -436,7 +439,6 @@ export function Shell({
   const artifactNonce = useRef(0);
   const [openFilePath, setOpenFilePath] = useState<string | null>(null);
   const [backTo, setBackTo] = useState<{ path: string; stepId: string } | null>(null);
-  const [chatNote, setChatNote] = useState("");
   /** Set while "Show in chat" closes the drawer: focus goes to the step, not back to the opener. */
   const keepFocus = useRef(false);
   /** "Back to <file>" while a step offers it, for ⌘[ in the conversation. */
@@ -1772,6 +1774,7 @@ export function Shell({
                   <WorkLinksContext.Provider value={workLinks}>
                     <Conversation
                       confirmations={confirmations}
+                      machine={lastVerified}
                       task={task}
                       bot={bot}
                       taskCount={selection.tasks.length}
@@ -1854,6 +1857,7 @@ export function Shell({
                   bot={bot}
                   task={task}
                   transcript={transcript}
+                  machine={lastVerified}
                   // The engine has no Computer tab: a pane kept on it opens on Details.
                   tab={state.connection.engine && workTab === "computer" ? "details" : workTab}
                   onTab={setWorkTab}

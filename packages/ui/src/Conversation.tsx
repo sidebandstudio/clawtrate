@@ -32,6 +32,7 @@ import {
   userMessageAfter,
 } from "@clawtrate/core";
 import { refreshNoteWords } from "./StatusStrip.tsx";
+import { useMachineChange } from "./machine-change.ts";
 import {
   changesHere,
   recordedRunEffort,
@@ -1527,9 +1528,12 @@ export function Conversation({
   firstConversation = false,
   setupAsk = null,
   confirmations = NO_CONFIRMATIONS,
+  machine = null,
 }: {
   /** Each task the window saw writable and in sync on the engine (the shell's). */
   confirmations?: Confirmations;
+  /** The engine or gateway last verified, by its id (the shell's): another is another machine. */
+  machine?: string | null;
   task: Task | null;
   bot: Bot | undefined;
   taskCount: number;
@@ -1774,8 +1778,12 @@ export function Conversation({
   // the connection and access, and the result of what the person did; not
   // each phrase. A repeated message is spoken again.
   const [announcement, setAnnouncement] = useState("");
-  const onAnnounce = (text: string) =>
+  // Nothing said on another machine is left to be read, or said late (#2652).
+  const stillOn = useMachineChange(machine, () => setAnnouncement(""));
+  const onAnnounce = (text: string) => {
+    if (!stillOn()) return;
     setAnnouncement((current) => (current === text ? `${text}\u00a0` : text));
+  };
   const lastRun = transcript?.runs.filter((run) => run.state !== "queued").at(-1);
   const heard = [
     bot ? lifecycleWords(bot, active, lastRun) : null,
