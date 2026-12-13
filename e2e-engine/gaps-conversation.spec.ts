@@ -1534,10 +1534,11 @@ test.describe("on an agent that steers", () => {
     await send(page, "Please steer me");
     await expect(said(page, STEER_ME)).toBeVisible();
     await send(page, "Only the photos from this year.");
+    // The person's own turn: the reply echoes the steer's words.
     const steer = transcript(page)
-      .getByTestId("transcript-turn")
-      .filter({ hasText: "Only the photos from this year." })
-      .first();
+      .locator('[data-testid="transcript-turn"][data-role="user"]')
+      .filter({ hasText: "Only the photos from this year." });
+    await expect(steer).toHaveCount(1);
     await expect(steer.locator(".msg-caption")).toHaveText("Steer");
     const reply = transcript(page)
       .getByTestId("transcript-turn")
@@ -1564,13 +1565,14 @@ test.describe("on an agent that steers", () => {
     steering.release();
     await expect(line).toHaveText("Gadwall finished without replying.");
     const steer = transcript(page)
-      .getByTestId("transcript-turn")
-      .filter({ hasText: words })
-      .first();
+      .locator('[data-testid="transcript-turn"][data-role="user"]')
+      .filter({ hasText: words });
+    await expect(steer).toHaveCount(1);
     await expect(steer.locator(".msg-caption")).toHaveText("Steer");
     const top = async (locator: Locator) => (await locator.boundingBox())!.y;
     expect(await top(line)).toBeGreaterThan(await top(steer));
-    const runLine = transcript(page).getByTestId("run-line").last();
+    const runLine = transcript(page).getByTestId("run-line");
+    await expect(runLine).toHaveCount(1);
     expect(await top(runLine)).toBeGreaterThan(await top(line));
     await page.reload();
     await botRow(page, "Gadwall").click();
