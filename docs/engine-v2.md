@@ -728,6 +728,8 @@ Limits come from the sessions themselves: a `limits` event carries windows (`id`
 
 A named subscription's row carries its own `models`, `modelsListed` and `modelsAt`, from its program's last look. A bot on it runs on that list ahead of its agent's. A default's row has an empty list, so the shell carries each list once, on the agent's row.
 
+Each subscription row in the shell also carries its own sign-in: `state`, `plan` when its program reports one, `signedOutBecause`, `signingIn` and `lastSignIn`. A default row's are its agent's, from the looks at the agent's own home. A named row's come only from looks at its own folder and the sign-ins started for it, and read `unchecked`, with no plan, until one of its own looks has finished. `checkFailed` and the program's `version` stay on the agent's row and in `agents.look`'s answer; the subscription row has neither. The fields are not there when the engine looks at no agents. The shell is sent again when the record changes and when a look or a sign-in changes what a row shows, the folder a named look is of included, so a new folder's answer is told even when it reads like the old one's.
+
 A subscription's sign-in state and its models belong to the folder it was confirmed on. A look of a named subscription is kept, shared and answered only as that folder's: once the folder at its path is replaced, its row reads `unchecked`, and its kept models and what was read of them are cleared, whether the replacement is found by a check or confirmed directly. A look or a sign-in under way on the folder before stores, answers and starts nothing for the one now there. Confirming the same folder again keeps everything.
 
 ### Installs

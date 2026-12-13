@@ -39,6 +39,7 @@ import {
   AWAY_SIGN_IN_LIMIT_MS,
   ENGINE_PROTOCOL,
   LOOK_AGAIN_MS,
+  SIGN_IN_LOOK_MS,
   SIGN_IN_ADDRESS_WAIT_MS,
   subscriptionDeciders,
   type ShellAgent,
@@ -1527,7 +1528,7 @@ describe("a sign-in under way belongs to the folder it began on", () => {
       });
     /** The latest child ends; `which` names an earlier one by its place. */
     const exit = (how = "finished", which = exits.length - 1) => exits[which]?.(how);
-    return { record, state, during, call, row, signIn, replace, confirm, exit };
+    return { record, clock, state, during, call, row, signIn, replace, confirm, exit };
   }
   const turn = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -1615,6 +1616,21 @@ describe("a sign-in under way belongs to the folder it began on", () => {
     await vi.waitFor(() => expect(e.row().homeChanged).toBe(true));
     await turn();
     expect(e.state.looks).toBe(looks);
+    // Retired once: the check that found the change and the end after it stop it one time.
+    expect(e.state.stops).toBe(1);
+    expect(e.signIn()).toMatchObject({ signingIn: false, lastSignIn: null });
+  });
+
+  it("a device sign-in whose folder is replaced with nothing noticing: the next check while it waits retires it once, with no look", async () => {
+    const e = underWay("codex");
+    await e.call("agent.sign-in.away");
+    e.replace();
+    const looks = e.state.looks;
+    e.clock.advance(SIGN_IN_LOOK_MS);
+    await turn();
+    expect(e.row().homeChanged).toBe(true);
+    expect(e.state.looks).toBe(looks);
+    expect(e.state.stops).toBe(1);
     expect(e.signIn()).toMatchObject({ signingIn: false, lastSignIn: null });
   });
 

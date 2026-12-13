@@ -656,6 +656,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    * back, with nothing of it said of the folder now there.
    */
   const dropStale = (target: Target, signIn: SignIn): void => {
+    // Once: a check that finds the change retires it as it records it, and the caller after.
+    if (signIn.over) return;
     signIn.over = true;
     signIn.stop();
     for (const cancel of signIn.cancel) cancel();
