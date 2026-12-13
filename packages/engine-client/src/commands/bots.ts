@@ -29,11 +29,11 @@ const STALE = "stale";
 const JOB = "SOUL.md";
 
 type BotFile = { text: string; hash: string | null };
+type FileEntry = { name: string; size: number; hash: string | null };
 
-/** The job a `SOUL.md` holds: none when there is no file, or only blank text (a cleared Personality). */
+/** The job a `SOUL.md` holds: none without the file, or with only blank text in it. */
 const jobOf = ({ text, hash }: BotFile) =>
   hash === null || text.trim() === "" ? null : text.replace(/\n$/, "");
-type FileEntry = { name: string; size: number; hash: string | null };
 
 /** Nothing is sent to an engine other than the one the screen was read from. */
 export function heldTo(client: EngineClient, stamp: GatewayStamp): void {
