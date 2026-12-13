@@ -186,7 +186,6 @@ export const ENGINE_PATHS = [
   "pnpm-workspace.yaml",
   "apps/desktop/packaging/**",
   "apps/desktop/src/main/identity.ts",
-  "apps/desktop/src/main/carried-plugins.ts",
   "apps/desktop/src/main/engine-package.ts",
   "apps/desktop/src/main/update/**",
   "site/install.sh",
