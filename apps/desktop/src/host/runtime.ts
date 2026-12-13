@@ -7,28 +7,32 @@ import {
   defaultApprovalInstructions,
   type ApprovalInstructions,
   type BridgePolicy,
+  type BridgeSession,
   type ClientOptions,
+  type GatewayStamp,
   type HostInfo,
+  type ThisMacHost,
 } from "@clawtrate/core";
-import { createNodeHost, type SecretBox } from "@clawtrate/core/node";
+
+/** Where the computer node's own key is kept: a credential key, so secure storage seals it. */
+export const THIS_MAC_NODE_KEY = `deviceToken:${encodeURIComponent("this-mac")}:node:key`;
+import { createNodeHost, storedKeySigner, type SecretBox } from "@clawtrate/core/node";
+import type { AgentAdapter } from "@clawtrate/agents";
+import type { ImportFrom } from "@clawtrate/engine";
+import type { EngineClient, HostClient } from "@clawtrate/engine-client";
 import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { provenEndpoint } from "../../../../tools/dev-gateway/src/endpoint.ts";
 import {
-  DEFAULT_GATEWAY_URL,
+  isNamedInstancePort,
   runDirFor,
   validateInstanceName,
 } from "../../../../tools/dev-gateway/src/instance.ts";
 import type { Identify } from "../../../../tools/dev-gateway/src/state-guard.ts";
 
 export { selectInstance } from "../../../../tools/dev-gateway/src/instance.ts";
-
-export const APP_VERSION = "0.1.0";
-
-/** The default development instance's endpoint (`openclaw --dev`, loopback). */
-export const DEV_GATEWAY_URL = DEFAULT_GATEWAY_URL;
 
 export type DevGatewayConnection = {
   url: string;
@@ -71,6 +75,23 @@ export function readDevConnection(
   return "refusal" in proof ? null : proof;
 }
 
+/**
+ * The T3 Code stand-in of the development instance, when it was started with one
+ * (`--with-t3-code-sign-in`): only a loopback address on a port of a named instance's own block.
+ * Anything else, T3 Code's own port included, is none.
+ */
+export function devT3CodeAddress(repoRoot: string, instance: string | null): string | undefined {
+  if (instance === null) return undefined;
+  let text: string;
+  try {
+    text = readFileSync(join(devRunDir(repoRoot, instance), "t3-code-address"), "utf8").trim();
+  } catch {
+    return undefined;
+  }
+  const port = /^http:\/\/127\.0\.0\.1:(\d+)\/mcp$/.exec(text)?.[1];
+  return port !== undefined && isNamedInstancePort(Number(port)) ? text : undefined;
+}
+
 /** The approve command to show. Only the development gateway gets the dev tooling's command. */
 export function approvalInstructionsFor(
   devGateway: DevGatewayConnection | null,
@@ -93,6 +114,72 @@ export type HostRuntime = {
   policy: BridgePolicy;
   /** Where a host with secure storage keeps this device's credentials; absent without it. */
   credentialStatus?: () => Promise<"secure" | "cleanup-pending" | "session" | "locked">;
+  /**
+   * Whether a pasted setup code can pair this device (F-508): it keeps the paired device's token
+   * in secure storage and allows writes, which core checks again before it will pair with a code.
+   */
+  takesSetupCodes?: boolean;
+};
+
+export type EngineRuntimeOptions = {
+  kind: HostInfo["kind"];
+  displayName: string;
+  /** The version the app runs (`app.getVersion()` in the desktop app), as the host info says it. */
+  version: string;
+  /**
+   * Runs the engine in this process instead of connecting to a gateway, or connects to one the
+   * host started in a process of its own and that already listens.
+   */
+  engine:
+    | {
+        /** The engine's folder. Required: there is no default. */
+        home: string;
+        /** The adapter for each agent kind a bot can run on. */
+        agents: ReadonlyMap<string, AgentAdapter>;
+        /** The whole environment the agents' programs get: nothing else of this process reaches them. */
+        env: Readonly<Record<string, string>>;
+        /** Where bots are brought over from; without it, the engine doesn't look anywhere. */
+        importFrom?: ImportFrom;
+      }
+    | {
+        /** The loopback port it listens on. */
+        port: number;
+        /** The owner's secret the host gave this start of it. */
+        ownerSecret: string;
+        /** The id it said it has: a welcome from any other engine is refused. */
+        engineId: string;
+        /** The client's socket to it closed: the client dials nothing more by itself. */
+        dropped(): void;
+        /** A window's Try again: the host brings the client back, starting the engine if it is down. */
+        retry?(): void;
+      };
+};
+
+/** A runtime on the engine: its client, and a session of the engine for each viewer. */
+export type EngineHostRuntime = {
+  client: HostClient & Pick<EngineClient, "handlingEvent">;
+  info: HostInfo;
+  policy: BridgePolicy;
+  session(policy: BridgePolicy): BridgeSession;
+  /**
+   * A file a bot handed over in a task the client follows, for a save: its size as the engine gave
+   * it and its bytes a piece at a time, read only from the engine `stamp` names (`handedForSave`).
+   */
+  handedFile(
+    stamp: GatewayStamp,
+    taskId: string,
+    fileId: string,
+  ): { size: number; pieces(): AsyncGenerator<Uint8Array> };
+  /**
+   * The engine listens again, after its process restarted: the client goes there now, with the
+   * secret of its new start, and is let in only by that engine. Rejects, the client let go, when
+   * another engine answers, the engine refuses it or the socket closes first.
+   */
+  reattach(engine: { port: number; ownerSecret: string; engineId: string }): Promise<void>;
+  /** The engine is down: the client lets go and dials nothing until `reattach`. */
+  detach(): void;
+  /** Stops the client, and closes the engine when it runs in this process. */
+  stop(): Promise<void>;
 };
 
 export class SavedGatewayRefusedError extends Error {
@@ -105,9 +192,22 @@ export class SavedGatewayRefusedError extends Error {
   }
 }
 
-export async function startHostRuntime(options: {
+/**
+ * Whether a host asks the gateway's account finder (`found-accounts.ts`), which runs the agent
+ * tools of the computer the gateway runs on. A development build's gateways, any of them, run on
+ * the developer's own computer: only the packaged app asks by itself, and a development build or
+ * the web host asks only when run with CLAWTRATE_DEV_FINDER=1, as the hosted end-to-end check on
+ * a discarded runner is.
+ */
+export function asksAccountFinder(packaged: boolean, env: NodeJS.ProcessEnv): boolean {
+  return packaged || env.CLAWTRATE_DEV_FINDER === "1";
+}
+
+type GatewayRuntimeOptions = {
   kind: HostInfo["kind"];
   displayName: string;
+  /** The version the app runs (`app.getVersion()` in the desktop app), as the host info says it. */
+  version: string;
   dataDir: string;
   devGateway: DevGatewayConnection | null;
   /** Connect to the development gateway at startup when nothing else is saved. */
@@ -131,6 +231,14 @@ export async function startHostRuntime(options: {
    * alone, never asks for more access, and tells the interface so.
    */
   readOnly?: boolean;
+  /** The packaged desktop app (`app.isPackaged`): the only host that asks the finder by itself. */
+  packaged?: boolean;
+  /** `HostInfo.t3CodeAddress`: where Connect first tries T3 Code. */
+  t3CodeAddress?: string | undefined;
+  /** A build run from the checkout: T3 Code's own port on this machine is never used, whoever typed it. */
+  devBuild?: boolean;
+  /** `ClientOptions.catchT3Return`: the browser's return for a gateway on another computer. */
+  catchT3Return?: ClientOptions["catchT3Return"];
   /**
    * The system's secure storage for this device's credentials. Without it they stay
    * in the data folder's files, as before, and the host has no full access.
@@ -147,7 +255,17 @@ export async function startHostRuntime(options: {
    * never resume a saved gateway, whatever its address.
    */
   resume?: boolean;
-}): Promise<HostRuntime> {
+  /** This Mac for the bot (`this-mac.ts`): the desktop app on a Mac gives its helper and its pill. */
+  thisMac?: Omit<ThisMacHost, "signer" | "version">;
+};
+
+export function startHostRuntime(options: EngineRuntimeOptions): Promise<EngineHostRuntime>;
+export function startHostRuntime(options: GatewayRuntimeOptions): Promise<HostRuntime>;
+export async function startHostRuntime(
+  options: GatewayRuntimeOptions | EngineRuntimeOptions,
+): Promise<HostRuntime | EngineHostRuntime> {
+  // Loaded only here, so a host that never asks for the engine never loads it.
+  if ("engine" in options) return (await import("./engine-runtime.ts")).startEngineRuntime(options);
   if (options.devOnly && !options.devGateway) {
     throw new Error(
       "Development-only mode needs the development gateway. Run `pnpm dev-gateway up`.",
@@ -166,7 +284,7 @@ export async function startHostRuntime(options: {
     dataDir: options.dataDir,
     client: {
       displayName: options.displayName,
-      version: APP_VERSION,
+      version: options.version,
       platform: process.platform,
     },
     approvalInstructions: approvalInstructionsFor(options.devGateway),
@@ -175,6 +293,13 @@ export async function startHostRuntime(options: {
       if (level !== "debug") console[level === "info" ? "log" : level](`[core] ${message}`);
     },
   });
+  // The computer node's own key, apart from the operator's, sealed with the device tokens.
+  if (options.thisMac)
+    host.thisMac = {
+      ...options.thisMac,
+      signer: storedKeySigner(host.storage, THIS_MAC_NODE_KEY),
+      version: options.version,
+    };
   // A first pairing asks for full control once wherever this device's credentials are in secure
   // storage and the host allows writes; there is no switch for it (docs/decisions.md, 2026-11-25).
   const full = !!options.secretBox && !options.readOnly;
@@ -185,7 +310,15 @@ export async function startHostRuntime(options: {
       return !options.devOnly;
     },
     ...(options.readOnly ? { readOnly: true } : {}),
+    findAccounts: asksAccountFinder(options.packaged === true, process.env),
+    ...(options.devBuild ? { devBuild: true } : {}),
+    ...(options.catchT3Return ? { catchT3Return: options.catchT3Return } : {}),
+    ...(options.t3CodeAddress ? { t3CodeAddress: options.t3CodeAddress } : {}),
     ...(options.localConnect ? { localConnect: options.localConnect } : {}),
+    // A task's own model and effort, in its Details (F-045). A change waiting for its turn never
+    // holds, delays or reorders a message here.
+    taskModelSettings: true,
+    taskModelHoldsSends: false,
   });
   const devOnly = options.devOnly ? dev : null;
   if (devOnly) {
@@ -193,8 +326,10 @@ export async function startHostRuntime(options: {
     if (saved && saved.url !== devOnly.url) throw new SavedGatewayRefusedError(saved.url);
   }
   await client.start({ resume: options.resume !== false });
-  // A session-only start never asks for full control (`SESSION_ONLY`), so it shows no consent line.
+  // A session-only start never asks for full control, so it shows no consent line.
   const fullControl = full && (await host.credentialStatus?.()) !== "session";
+  // As core checks before it pairs with a setup code: secure storage, on a host that writes.
+  const takesSetupCodes = full && (await host.secureCredentials?.().catch(() => false)) === true;
   if (options.autoConnectDev && devGateway && client.state.connection.status === "idle") {
     await client.connect(devGateway);
   }
@@ -202,7 +337,7 @@ export async function startHostRuntime(options: {
     client,
     info: {
       kind: options.kind,
-      version: APP_VERSION,
+      version: options.version,
       deviceName: options.displayName,
       // How a command reaches that instance on its machine, for the commands the app shows.
       devGateway: dev
@@ -216,6 +351,7 @@ export async function startHostRuntime(options: {
         : null,
       ...(options.readOnly ? { readOnly: true } : {}),
       ...(fullControl ? { fullControl: true } : {}),
+      ...(options.t3CodeAddress ? { t3CodeAddress: options.t3CodeAddress } : {}),
     },
     // Files viewers add before sending, held in this process until a message takes them.
     policy: {
@@ -223,5 +359,6 @@ export async function startHostRuntime(options: {
       attachments: new AttachmentStore({ newId: randomUUID }),
     },
     ...(host.credentialStatus ? { credentialStatus: host.credentialStatus } : {}),
+    takesSetupCodes,
   };
 }

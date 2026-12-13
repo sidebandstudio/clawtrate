@@ -14,14 +14,19 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
-import { BackIcon, CheckIcon, LockIcon, WarnIcon } from "../icons.tsx";
+import { BackIcon, ChevronIcon, LockIcon } from "../icons.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AccountRow } from "./AccountChoices.tsx";
+import { ClaudePlan } from "./ClaudePlan.tsx";
+import { CLAUDE_PLAN_WORDS } from "./claude-plan-words.ts";
 import { Connect, keptLabel } from "./Connect.tsx";
+import { foundChoices, FoundRows, useFindAccounts, type FoundPath } from "./FoundAccounts.tsx";
 import { Confirm } from "./Dialog.tsx";
-import { AdminBar, GrantedBar, useGranted } from "./parts.tsx";
+import { GrantedBar, Note, StateDot, useGranted } from "./parts.tsx";
 import {
   accountGroups,
   accountName,
+  failedReadsNote,
   howMade,
   kindWord,
   lockText,
@@ -30,30 +35,37 @@ import {
   usedBy,
 } from "./words.ts";
 
-export type SectionView = { title: string; back: ReactNode; body: ReactNode; foot: ReactNode };
+export type SectionView = { title: ReactNode; back: ReactNode; body: ReactNode; foot: ReactNode };
 
-/** The section's page: the list, an account, or the connect component. */
+/** The section's page: the list, an account, the connect component, or an existing sign-in. */
 type Page =
   | { page: "list" }
+  | { page: "existing" }
   | { page: "account"; id: string }
-  | { page: "connect"; startWith: string | null };
+  | { page: "connect"; startWith: string | null; found?: FoundPath; foundKind?: string };
 
 export function useAccountsSection({
   accounts,
   refreshOnOpen,
+  shown = true,
   bots,
   connection,
   info,
   announce,
   toNav,
+  openBot = null,
 }: {
   accounts: AccountsState;
   refreshOnOpen: boolean;
+  /** The section is on screen: only then is the gateway's finder asked. */
+  shown?: boolean;
   bots: readonly Bot[];
   connection: ConnectionState;
   info: HostInfo;
   announce: (text: string) => void;
   toNav: ReactNode;
+  /** Closes Settings and opens a bot's own conversation; null when the shell isn't shown. */
+  openBot?: ((botId: string) => void) | null;
 }): { view: SectionView | null; connect: ReactNode | null } {
   const bridge = useBridge();
   // A label step left open comes back where it was left (section 6).
@@ -70,6 +82,9 @@ export function useAccountsSection({
   const [now] = useState(() => Date.now());
   const granted = useGranted(connection);
   const admin = connection.canAdmin;
+  const engine = connection.engine === true;
+  const computer = engine ? (connection.computer ?? "this computer") : undefined;
+  useFindAccounts(connection, shown);
 
   // Settings reads the accounts when it opens, and so the locks of the bots on them.
   const refreshed = useRef(false);
@@ -79,13 +94,30 @@ export function useAccountsSection({
     void bridge.send({ type: "refreshAccounts" }).catch(() => {});
   }, [bridge, refreshOnOpen]);
 
-  const focusTitle = () =>
-    requestAnimationFrame(() => document.querySelector<HTMLElement>("#b-section-title")?.focus());
+  // Opening a page puts focus on its heading; back to the list puts it on the row that opened the
+  // page (the account's, Connect an account, or Your Claude plan), as Settings' other pages do, else the heading.
   const go = (next: Page) => {
+    const opener =
+      next.page === "list"
+        ? page.page === "account"
+          ? `[data-account="${CSS.escape(page.id)}"]`
+          : page.page === "connect"
+            ? page.foundKind
+              ? `[data-found="${CSS.escape(page.foundKind)}"]`
+              : '[data-open="connect"]'
+            : page.page === "existing"
+              ? '[data-open="existing"]'
+              : null
+        : null;
     setPage(next);
     setEditing(false);
     setLabelError(null);
-    focusTitle();
+    requestAnimationFrame(() =>
+      (
+        (opener ? document.querySelector<HTMLElement>(opener) : null) ??
+        document.querySelector<HTMLElement>("#b-section-title")
+      )?.focus(),
+    );
   };
   const back = (label: string, to: () => void) => (
     <button
@@ -98,15 +130,7 @@ export function useAccountsSection({
       <BackIcon />
     </button>
   );
-  const adminFoot = granted ? (
-    <GrantedBar />
-  ) : admin ? null : (
-    <AdminBar
-      connection={connection}
-      info={info}
-      need="Connecting and changing accounts needs admin access."
-    />
-  );
+  const adminFoot = granted ? <GrantedBar /> : null;
 
   if (page.page === "connect") {
     return {
@@ -124,6 +148,7 @@ export function useAccountsSection({
           onDone={() => go({ page: "list" })}
           onLeave={() => go({ page: "list" })}
           {...(page.startWith ? { startWith: page.startWith } : {})}
+          {...(page.found ? { startFound: page.found } : {})}
         >
           {(view) => (
             <>
@@ -142,6 +167,29 @@ export function useAccountsSection({
     };
   }
 
+  // A bot on the person's Claude plan, through Claude Code on the gateway's Mac (#1657).
+  if (page.page === "existing") {
+    return {
+      view: {
+        title: CLAUDE_PLAN_WORDS.title,
+        back: back("Back to accounts", () => go({ page: "list" })),
+        body: (
+          <ClaudePlan
+            // One gateway's page: another, or the same pointed at anew, starts it again.
+            key={`${connection.gatewayId}\n${connection.target}`}
+            accounts={accounts}
+            bots={bots}
+            connection={connection}
+            announce={announce}
+            onMessage={openBot}
+          />
+        ),
+        foot: adminFoot,
+      },
+      connect: null,
+    };
+  }
+
   const account =
     page.page === "account" ? accounts.accounts.find((each) => each.id === page.id) : undefined;
   if (page.page === "account" && account) {
@@ -150,7 +198,7 @@ export function useAccountsSection({
       connected: connection.status === "connected",
       connectedAt: connection.connectedAt,
     });
-    const { tone, word } = stateWord(account, now);
+    const { tone, word } = stateWord(account, now, computer);
     const keeper = account.keptBy
       ? (bots.find((bot) => bot.id === account.keptBy)?.name ?? account.keptBy)
       : null;
@@ -238,11 +286,10 @@ export function useAccountsSection({
                 {accounts.labels ? (
                   <>
                     <span>{account.label ?? "None"}</span>
-                    {admin && (
+                    {admin && !engine && (
                       <button
                         type="button"
                         className="button"
-                        data-variant="quiet"
                         data-size="sm"
                         aria-label={account.label ? "Edit label" : "Add a label"}
                         onClick={() => {
@@ -267,43 +314,46 @@ export function useAccountsSection({
           <div>
             <dt>State</dt>
             <dd>
-              <span className="b-state" data-tone={tone ?? "ok"}>
-                {tone ? <WarnIcon /> : <CheckIcon />}
-                {word}
-              </span>
+              <StateDot tone={tone ?? "ok"} word={word} />
             </dd>
           </div>
-          <div>
-            <dt>Used by</dt>
-            <dd>
-              {account.keptBy
-                ? `Only ${keeper} can use it`
-                : users.length > 0
-                  ? users
-                      .map((each) =>
-                        each.lock
-                          ? `${each.bot.name} (${lockText(each.lock, true)})`
-                          : each.bot.name,
-                      )
-                      .join(", ")
-                  : "No bots"}
-            </dd>
-          </div>
-          <div>
-            <dt>On the gateway</dt>
-            <dd className="mono b-wrap-value">{account.id}</dd>
-          </div>
+          {!engine && (
+            <div>
+              <dt>Used by</dt>
+              <dd>
+                {account.keptBy
+                  ? `Only ${keeper} can use it`
+                  : users.length > 0
+                    ? users
+                        .map((each) =>
+                          each.lock
+                            ? `${each.bot.name} (${lockText(each.lock, true)})`
+                            : each.bot.name,
+                        )
+                        .join(", ")
+                    : "No bots"}
+              </dd>
+            </div>
+          )}
+          {!engine && (
+            <div>
+              <dt>On the gateway</dt>
+              <dd className="mono b-wrap-value">{account.id}</dd>
+            </div>
+          )}
         </dl>
         {labelError && (
           <p className="b-field-error" id="b-relabel-error" role="alert">
             {labelError}
           </p>
         )}
-        <p className="b-hint">
-          {howMade(account)}. The gateway keeps the sign-in; Clawtrate can't read it.
-          {keeper ? ` Kept in ${keeper}'s own store. Other bots can't use it.` : ""}
-        </p>
-        {admin && (
+        {!engine && (
+          <p className="b-hint">
+            {howMade(account)}. The gateway keeps the sign-in; Clawtrate can't read it.
+            {keeper ? ` Kept in ${keeper}'s own store. Other bots can't use it.` : ""}
+          </p>
+        )}
+        {admin && !engine && (
           <div className="b-actions" style={{ marginTop: 18 }}>
             {account.kind === "subscription" && method ? (
               <button
@@ -393,104 +443,181 @@ export function useAccountsSection({
   }
 
   const groups = accountGroups(accounts.accounts, true);
+  // Found on the gateway's computer, after the accounts it already holds.
+  const found = admin ? foundChoices(accounts, connection) : [];
   const loading = accounts.status === "loading" || accounts.status === "idle";
-  const body = (
-    <>
-      <div className="b-headrow">
-        <p className="b-lead" style={{ margin: 0 }}>
-          Your bots run on these. Your gateway signs in and keeps each sign-in; Clawtrate never sees
-          a password or keeps a sign-in.
-        </p>
-        {admin && accounts.accounts.length > 0 && (
+  // Some bots' reads failed while others answered: the rows may not be all of them (#1292).
+  const partial = failedReadsNote(accounts, bots);
+  // The saved accounts couldn't be read: one line with Try again, and what still works below it.
+  const failed = accounts.status === "error" && accounts.accounts.length === 0;
+  // The page's one filled button, named by its row's title.
+  const connectRow = engine ? (
+    <div className="settings-card-row">
+      <span className="settings-card-text">
+        <small>Adding another subscription isn&apos;t available yet.</small>
+      </span>
+    </div>
+  ) : (
+    admin &&
+    (accounts.accounts.length > 0 || found.length > 0 || failed) && (
+      <div className="settings-card-row">
+        <span className="settings-card-text">
+          <span className="settings-card-title" id="connect-account-title">
+            Connect an account
+          </span>
+          <small>Use a plan or a key you already have.</small>
+        </span>
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          data-open="connect"
+          aria-labelledby="connect-account-title"
+          onClick={() => go({ page: "connect", startWith: null })}
+        >
+          Connect
+        </button>
+      </div>
+    )
+  );
+  // A bot on the person's Claude plan, through Claude Code on the gateway's Mac (#1657): its own
+  // page one level down, shown also when there are no accounts.
+  const moreRows = (
+    <dl className="facts settings-card settings-more-rows">
+      {connectRow}
+      {!engine && (
+        <div>
           <button
             type="button"
-            className="button"
-            data-size="sm"
-            onClick={() => go({ page: "connect", startWith: null })}
+            className="b-open"
+            data-testid="existing-sign-in"
+            data-open="existing"
+            aria-label={`${CLAUDE_PLAN_WORDS.title}. ${CLAUDE_PLAN_WORDS.elsewhere.line} Open.`}
+            onClick={() => go({ page: "existing" })}
           >
-            Connect an account
+            <span className="settings-card-text">
+              <span>{CLAUDE_PLAN_WORDS.title}</span>
+              {/* Drawn before any check, so it says only what is true wherever the gateway runs. */}
+              <small>{CLAUDE_PLAN_WORDS.elsewhere.line}</small>
+            </span>
+            <ChevronIcon />
           </button>
-        )}
-      </div>
+        </div>
+      )}
+    </dl>
+  );
+  // The first level as cards under their labels: each group of accounts, the ones found, then
+  // Connect an account and an existing sign-in.
+  const body = (
+    <div className="settings-cards settings-accounts">
       {loading && accounts.accounts.length === 0 ? (
         <div aria-busy="true" aria-label="Loading accounts" style={{ marginTop: 16 }}>
           <div className="skeleton" style={{ height: 58, width: "100%" }} />
           <div className="skeleton" style={{ height: 58, width: "100%" }} />
         </div>
-      ) : accounts.status === "error" && accounts.accounts.length === 0 ? (
-        <div className="work-empty">
-          <span className="empty-mark">
-            <WarnIcon />
-          </span>
-          <h4>Couldn't load the gateway's accounts</h4>
-          <p>{accounts.error}</p>
-          <div style={{ marginTop: 10 }}>
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              onClick={() => void bridge.send({ type: "refreshAccounts" })}
-            >
-              Try again
-            </button>
-          </div>
-        </div>
-      ) : groups.length > 0 ? (
-        groups.map((group) => (
-          <div key={group.title}>
-            <h4 className="b-group">{group.title}</h4>
-            <ul className="b-choices">
-              {group.accounts.map((each) => (
-                <AccountRow
-                  key={each.id}
-                  account={each}
-                  accounts={accounts}
-                  bots={bots}
-                  now={now}
-                  onOpen={() => go({ page: "account", id: each.id })}
-                  {...(admin
-                    ? {
-                        // Straight to the label field, which takes the focus.
-                        onLabel: () => {
-                          setPage({ page: "account", id: each.id });
-                          setLabel("");
-                          setLabelError(null);
-                          setEditing(true);
-                        },
-                      }
-                    : {})}
-                />
-              ))}
-            </ul>
-          </div>
-        ))
       ) : (
-        <div className="work-empty">
-          <span className="empty-mark">
-            <LockIcon />
-          </span>
-          <h4>No accounts yet</h4>
-          <p>Connect a subscription you already have, and choose it when you create a bot.</p>
-          {admin && (
-            <div style={{ marginTop: 12 }}>
-              <button
-                type="button"
-                className="button"
-                data-variant="primary"
-                onClick={() => go({ page: "connect", startWith: null })}
-              >
-                Connect an account
-              </button>
+        <>
+          {failed && !engine && (
+            <Note tone="warn" testId="accounts-failed">
+              <p>Couldn't load the gateway's accounts.</p>
+              <div className="b-actions">
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  onClick={() => void bridge.send({ type: "refreshAccounts" })}
+                >
+                  Try again
+                </button>
+              </div>
+            </Note>
+          )}
+          {partial && !failed && (
+            <Note tone="warn" testId="accounts-partial">
+              <p>{partial}</p>
+              <div className="b-actions">
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  onClick={() => void bridge.send({ type: "refreshAccounts" })}
+                >
+                  Try again
+                </button>
+              </div>
+            </Note>
+          )}
+          {groups.length > 0 ? (
+            groups.map((group, at) => (
+              <div key={group.title}>
+                <h4 className="b-group">
+                  {group.title}
+                  {/* Who keeps the sign-ins, behind the first group's "i". */}
+                  {at === 0 && !engine && <InfoTip id="accounts-note" about="Accounts" />}
+                </h4>
+                {at === 0 && !engine && (
+                  <InfoCard id="accounts-note">
+                    Your bots run on these. Your gateway signs in and keeps each sign-in; Clawtrate
+                    never sees a password or keeps a sign-in.
+                    {!accounts.labels &&
+                      " Labels are shown to admin connections only, so accounts are named by provider and id here."}
+                  </InfoCard>
+                )}
+                <ul className="b-choices settings-account-rows settings-card">
+                  {group.accounts.map((each) => (
+                    <AccountRow
+                      key={each.id}
+                      account={each}
+                      accounts={accounts}
+                      bots={bots}
+                      now={now}
+                      onOpen={() => go({ page: "account", id: each.id })}
+                      computer={computer}
+                    />
+                  ))}
+                </ul>
+              </div>
+            ))
+          ) : found.length > 0 || failed || engine ? null : (
+            <div className="work-empty">
+              <span className="empty-mark">
+                <LockIcon />
+              </span>
+              <h4>No accounts yet</h4>
+              <p>Connect a subscription you already have, and choose it when you create a bot.</p>
+              {admin && (
+                <div style={{ marginTop: 12 }}>
+                  <button
+                    type="button"
+                    className="button"
+                    data-variant="primary"
+                    data-open="connect"
+                    onClick={() => go({ page: "connect", startWith: null })}
+                  >
+                    Connect an account
+                  </button>
+                </div>
+              )}
             </div>
           )}
-        </div>
+          <FoundRows
+            choices={found}
+            connection={connection}
+            onChoose={(path) => {
+              // Back returns to the found row that was pressed.
+              const foundKind = found.find((each) => each.path === path)?.row.kind;
+              go({
+                page: "connect",
+                startWith: null,
+                found: path,
+                ...(foundKind ? { foundKind } : {}),
+              });
+            }}
+          />
+          {moreRows}
+        </>
       )}
-      {!accounts.labels && accounts.accounts.length > 0 && (
-        <p className="b-hint">
-          Labels are shown to admin connections only, so accounts are named by provider and id here.
-        </p>
-      )}
-    </>
+    </div>
   );
   return { view: { title: "Accounts", back: toNav, body, foot: adminFoot }, connect: null };
 }

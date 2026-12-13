@@ -12,17 +12,67 @@ private let holdBytes = 1 << 20
 public final class ClawtrateFetchModule: Module {
   private let queue = DispatchQueue(label: "dev.clawtrate.fetch")
   private let reads: Reads
+  private let setupSockets: ClawtrateSetupSockets
 
   public required init(appContext: AppContext) {
     reads = Reads(queue: queue)
+    setupSockets = ClawtrateSetupSockets(queue: queue)
     super.init(appContext: appContext)
   }
 
   public func definition() -> ModuleDefinition {
     Name("ClawtrateFetch")
+    Events("setupSocket")
+
+    // Whether the app runs in the iOS Simulator, and its environment there, where the Simulator
+    // checks name a test engine (src/host/dev-engine.ts). A device reads nothing.
+    Function("isSimulator") { () -> Bool in
+      #if targetEnvironment(simulator)
+        return true
+      #else
+        return false
+      #endif
+    }
+    Function("simulatorEnvironment") { (name: String) -> String? in
+      #if targetEnvironment(simulator)
+        return ProcessInfo.processInfo.environment[name]
+      #else
+        return nil
+      #endif
+    }
+
+    // The model's machine identifier, such as "iPhone18,3", which the app names for the engine it
+    // joins (src/engine-link.ts); in the Simulator, the model it simulates.
+    Function("deviceModel") { () -> String in
+      if let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] {
+        return simulated
+      }
+      var info = utsname()
+      uname(&info)
+      return withUnsafeBytes(of: &info.machine) { bytes in
+        String(decoding: bytes.prefix(while: { $0 != 0 }), as: UTF8.self)
+      }
+    }
+
+    AsyncFunction("openSetupSocket") { (id: String, url: String) in
+      self.setupSockets.open(id: id, url: url) { [weak self] id, kind, data in
+        var event = ["id": id, "kind": kind]
+        if let data { event["data"] = data }
+        self?.sendEvent("setupSocket", event)
+      }
+    }.runOnQueue(queue)
+
+    AsyncFunction("sendSetupSocket") { (id: String, data: String) in
+      self.setupSockets.send(id: id, data: data)
+    }.runOnQueue(queue)
+
+    AsyncFunction("closeSetupSocket") { (id: String) in
+      self.setupSockets.close(id: id)
+    }.runOnQueue(queue)
 
     OnDestroy {
       self.reads.close()
+      self.setupSockets.closeAll()
     }
 
     AsyncFunction("start") { (id: String, url: String, authorization: String?, promise: Promise) in

@@ -13,7 +13,16 @@ import {
 } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { EyeIcon } from "../icons.tsx";
-import { barText, deviceTimeZone, meterTone, PERIODS, reportFits, type BarRow } from "./words.ts";
+import {
+  barRows,
+  barText,
+  deviceTimeZone,
+  meterTone,
+  PERIODS,
+  reportFits,
+  stillCounted,
+  type BarRow,
+} from "./words.ts";
 
 /** A meter: a 6 px bar with its numbers in text beside it, never alone. */
 export function Meter({
@@ -21,14 +30,12 @@ export function Meter({
   limit,
   words,
   label,
-  right,
   testId,
 }: {
   used: number;
   limit: number;
   words: string;
   label: string;
-  right?: string;
   testId?: string;
 }) {
   const share = limit > 0 ? used / limit : 0;
@@ -47,7 +54,7 @@ export function Meter({
       </div>
       <div className="c-meter-text">
         <span>{words}</span>
-        <span>{right ?? `${percent}%`}</span>
+        <span>{percent}%</span>
       </div>
     </div>
   );
@@ -57,17 +64,31 @@ export function Meter({
  * Horizontal bars, one row each: the name, the bar, the figure in text. A
  * figure that couldn't be read is "Unavailable", with no bar.
  */
-export function Bars({ rows, testId }: { rows: BarRow[]; testId?: string }) {
-  const max = Math.max(1, ...rows.map((row) => row.tokens ?? 0));
+/** A bar without its own time, for a group whose heading says it. */
+function withoutAge(row: BarRow): BarRow {
+  const { age: _age, ...rest } = row;
+  return rest;
+}
+
+export function Bars({
+  rows,
+  testId,
+  when,
+}: {
+  rows: BarRow[];
+  testId?: string;
+  /** The group's time, said by its heading: a row shows its own only when it differs. */
+  when?: string | null;
+}) {
   return (
     <ul className="c-bars" data-testid={testId}>
-      {rows.map((row) => (
+      {barRows(rows).map((row) => (
         <li key={row.id} aria-label={`${row.name}: ${barText(row)}`}>
           <span>{row.name}</span>
           <span className="c-meter-bar" aria-hidden="true">
-            {row.tokens !== null && <span style={{ width: `${(row.tokens / max) * 100}%` }} />}
+            {row.width !== null && <span style={{ width: `${row.width}%` }} />}
           </span>
-          <span aria-hidden="true">{barText(row)}</span>
+          <span aria-hidden="true">{barText(row.age === when ? withoutAge(row) : row)}</span>
         </li>
       ))}
     </ul>
@@ -160,15 +181,6 @@ export type ReportState =
   | { status: "loading"; report: UsageReport | null; waiting?: boolean }
   | { status: "ready"; report: UsageReport }
   | { status: "error"; report: UsageReport | null; error: string };
-
-/** Whether any figure of a report is one the gateway said it is still counting. */
-export function stillCounted(report: UsageReport): boolean {
-  return (
-    report.figure.counting ||
-    report.detailCounting ||
-    (report.bots ?? []).some((each) => each.figure?.counting === true)
-  );
-}
 
 /** How soon a figure the gateway is still counting is read again. */
 export const COUNTING_AGAIN_MS = 5_000;

@@ -83,6 +83,8 @@ async function openTask() {
   // A waiting message goes only to the gateway that names itself as the one it was written for.
   gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-test" });
   gateway.handlers["question.list"] = () => ({ questions: [] });
+  // Files wait for the gateway to say who it is.
+  gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway" });
   for (const method of ["exec.approval.list", "plugin.approval.list", "openclaw.approval.list"]) {
     gateway.handlers[method] = () => [];
   }

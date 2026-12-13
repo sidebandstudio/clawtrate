@@ -523,24 +523,27 @@ describe.skipIf(platform !== "darwin")(
       }
     });
 
-    it("passes 2026.11.11 with fs-safe 0.27.1's module, as 2026.11.10, and refuses any other", async () => {
+    it("passes 2026.11.11, 2026.11.12 and 2026.11.13 with fs-safe 0.27.1's module, as 2026.11.10, and refuses any other", async () => {
       const at = path();
       const lock = named(at);
-      const v1111 = { name: "openclaw", version: "2026.11.11" };
-      for (const arch of ["arm64", "x64"]) {
-        const sha256 = FS_SAFE_1110_SHA256[`darwin-${arch}`]!;
-        expect(await prove(at, answer({ lock, pkg: v1111, arch, sha256 })), arch).toEqual({
-          proved: true,
-        });
-        // 2026.10.6's module, a module that is no one's, and the other architecture's.
-        for (const wrong of [
-          FS_SAFE_NATIVE_SHA256[`darwin-${arch}`]!,
-          "0".repeat(64),
-          FS_SAFE_1110_SHA256[`darwin-${arch === "arm64" ? "x64" : "arm64"}`]!,
-        ])
-          expect(await prove(at, answer({ lock, pkg: v1111, arch, sha256: wrong })), arch).toEqual(
-            refused("pin"),
-          );
+      for (const version of ["2026.11.11", "2026.11.12", "2026.11.13"]) {
+        const pkg = { name: "openclaw", version };
+        for (const arch of ["arm64", "x64"]) {
+          const label = `${version} ${arch}`;
+          const sha256 = FS_SAFE_1110_SHA256[`darwin-${arch}`]!;
+          expect(await prove(at, answer({ lock, pkg, arch, sha256 })), label).toEqual({
+            proved: true,
+          });
+          // 2026.10.6's module, a module that is no one's, and the other architecture's.
+          for (const wrong of [
+            FS_SAFE_NATIVE_SHA256[`darwin-${arch}`]!,
+            "0".repeat(64),
+            FS_SAFE_1110_SHA256[`darwin-${arch === "arm64" ? "x64" : "arm64"}`]!,
+          ])
+            expect(await prove(at, answer({ lock, pkg, arch, sha256: wrong })), label).toEqual(
+              refused("pin"),
+            );
+        }
       }
     });
 
@@ -559,7 +562,7 @@ describe.skipIf(platform !== "darwin")(
       // A newer version, an install laid out otherwise (the module's package isn't OpenClaw's),
       // and a holder that maps no module at all (another runtime).
       const unpinned = [
-        { pkg: { name: "openclaw", version: "2026.11.12" }, sha256: "0".repeat(64) },
+        { pkg: { name: "openclaw", version: "2026.11.14" }, sha256: "0".repeat(64) },
         { pkg: { name: "openclaw", version: "2026.12.1" }, sha256: "-" },
         { pkg: { name: "not-openclaw", version: PINNED_OPENCLAW_VERSION }, sha256: "0".repeat(64) },
         { pkg: {}, sha256: "0".repeat(64) },

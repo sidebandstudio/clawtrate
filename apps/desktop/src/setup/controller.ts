@@ -26,15 +26,30 @@ import {
   SETUP_PAIRING_APPEARED,
   SETUP_PAIRING_GONE,
   PROOF_REFUSAL_LINES,
+  openSetupCode,
+  parseSetupCode as parsePastedCode,
+  phoneCodeConfirmation,
+  randomId,
   type ClawtrateClient,
   type ClawtrateState,
+  type PhoneStamp,
   type InstallAction,
   type InstallFailure,
   type InstallRecovery,
+  type PhoneCodeAnswer,
+  type SetupCode,
+  type SetupCodeAttempt,
+  type SetupCodeAnswer,
+  type SetupCodeFailure,
+  type SetupCodeRead,
+  type SetupCodeUse,
+  type WebSocketFactory,
   type SetupFailure,
   type SetupHost,
   type SetupInstall,
+  type SetupRemoval,
   type SetupState,
+  type InstalledOpenClaw,
 } from "@clawtrate/core";
 import { proveFor, provedSockets, routeOf, type LocalConnect } from "./local-connect.ts";
 import {
@@ -49,9 +64,29 @@ import { anythingHere, boundedFileIdentity, LIMITS, lookHere, type FoundGateway 
 import { parseAuthMode, parseSetupCode, parseStatus } from "./parse.ts";
 import type { ProgramResult } from "./programs.ts";
 import type { Opened } from "./sandbox.ts";
-import type { InstallOutcome, Installer } from "./install.ts";
+import type { InstallOutcome, Installer, RemovalOutcome } from "./install.ts";
 import type { HeldToken } from "./settings-reader.ts";
 import { guardPort, programPath, SetupRefusedError } from "./world.ts";
+
+/**
+ * Codes one run of the app remembers having tried, until each expires (OpenClaw's live ten
+ * minutes): past it, a new code isn't tried until one of them expires.
+ */
+export const MAX_TRIED_CODES = 32;
+
+/** What a code's connect ended in, as the screen says it. */
+export function codeFailure(kind: string, triedHere: boolean): SetupCodeFailure {
+  if (kind === "code-refused") return triedHere ? "used-here" : "code-refused";
+  if (
+    kind === "expired" ||
+    kind === "unreachable" ||
+    kind === "unfinished" ||
+    kind === "pairing-ended" ||
+    kind === "too-old"
+  )
+    return kind;
+  return "failed";
+}
 
 /** A prepared operation expires after this long and can't be repeated (§2). */
 export const OPERATION_LIFETIME_MS = 2 * 60_000;
@@ -79,11 +114,33 @@ type PendingStart = {
   request: Promise<{ accepted: boolean; until: number }>;
 };
 
-/** What the host's own dialog shows: its words, nothing the page wrote. */
-export type Confirmation = { message: string; detail: string; confirm: string };
+/**
+ * What the host's own dialog shows: its words, nothing the page wrote. `destructive`: its default
+ * button is Cancel, so Return changes nothing.
+ */
+export type Confirmation = { message: string; detail: string; confirm: string; destructive?: true };
+
+/** The host's dialog for a confirmation, as Electron's `dialog.showMessageBox` takes it. */
+export function messageBoxOptions(confirmation: Confirmation) {
+  const cancel = 1;
+  return {
+    type: "question" as const,
+    message: confirmation.message,
+    detail: confirmation.detail,
+    buttons: [confirmation.confirm, "Cancel"],
+    defaultId: confirmation.destructive ? cancel : 0,
+    cancelId: cancel,
+    noLink: true,
+  };
+}
 
 export type SetupControllerOptions = {
   client: ClawtrateClient;
+  /**
+   * Pasted setup codes (setup.md §13, F-508): the socket a code's connect opens. Absent: this
+   * host takes no codes.
+   */
+  codeSocket?: WebSocketFactory;
   /**
    * The world the look and Connect run against and what answers their
    * commands, opened again for every look and every Connect: the real
@@ -139,6 +196,18 @@ const RECOVERY_CONFIRMATION: Record<InstallAction, Confirmation> = {
     confirm: "Remove and Start Again",
   },
 };
+
+/** The host's dialog after Remove OpenClaw on the page's sheet (§11): what goes, and the data's fate. */
+export function removalConfirmation(keepData: boolean): Confirmation {
+  return {
+    message: "Remove OpenClaw from this Mac?",
+    detail: keepData
+      ? "Clawtrate stops and removes the gateway's service, the OpenClaw program and its record of the setup. The gateway's settings, bots and conversations stay in the .openclaw-clawtrate folder in your home folder."
+      : "Clawtrate stops and removes the gateway's service, the OpenClaw program and its record of the setup, and deletes the gateway's settings, bots and conversations. They can't be brought back.",
+    confirm: "Remove OpenClaw",
+    destructive: true,
+  };
+}
 
 function recoveryAllows(recovery: InstallRecovery | undefined, action: InstallAction): boolean {
   return action === "continue"
@@ -206,6 +275,26 @@ export class SetupController implements SetupHost {
   private unasked = false;
   /** The connection this setup attempt opened, by attempt and address: the only one Back closes. */
   private owned: Owned | null = null;
+  /**
+   * The pasted code read last: in memory only, until its Connect, another read, Cancel, Back or
+   * its own expiry (`expiry`, the timer that drops it then).
+   */
+  private heldCode: {
+    code: SetupCode;
+    host: string;
+    expiry: ReturnType<typeof setTimeout>;
+    /** The read that found it, which Connect must name. */
+    readId: string;
+  } | null = null;
+  /**
+   * Digests of codes this run of the app has started a connect with, each until the code
+   * expires: one attempt per code across screens. At most `MAX_TRIED_CODES`; nothing of it
+   * is written anywhere.
+   */
+  private readonly triedCodes = new Map<string, number>();
+  private codeAttempt: SetupCodeAttempt | null = null;
+  /** The last code attempt ended paired: a Cancel after it is no longer the attempt's. */
+  private codePaired = false;
   /** Closing `owned`, while that is under way: one at a time, for that owner only. */
   private cleaning: { owned: Owned; done: Promise<boolean> } | null = null;
   private slowTimer: ReturnType<typeof setTimeout> | null = null;
@@ -220,6 +309,8 @@ export class SetupController implements SetupHost {
   private closed = false;
   /** Setting OpenClaw up, from its dialog to the look that follows, while it runs. */
   private operation: Promise<void> | null = null;
+  /** A removal waiting on its id or the host's dialog: another press meanwhile changes nothing. */
+  private confirmingRemoval = false;
   /** The card of a step whose program may still be running: shown again by each look until it ends. */
   private stillRunning: SetupInstall | null = null;
 
@@ -238,9 +329,11 @@ export class SetupController implements SetupHost {
     return this.state;
   }
 
+  /** A removal's report or refusal stays until it is closed: a state that doesn't name it keeps it. */
   private publish(next: SetupState): void {
-    this.state = next;
-    this.options.client.setSetup(next);
+    const removal = this.state.removal;
+    this.state = next.removal === undefined && removal ? { ...next, removal } : next;
+    this.options.client.setSetup(this.state);
   }
 
   private log(line: string): void {
@@ -485,9 +578,10 @@ export class SetupController implements SetupHost {
     // that attempt's files. A step's own card stays; Try again looks once more. A gateway that
     // answers, Clawtrate's own included, is offered as usual: Connect reads its settings and
     // pairs, and moves nothing of the attempt's.
-    const held = this.installer?.().running?.() === true;
+    const held = (await this.installer?.().running?.()) === true;
+    // A look that something newer has replaced changes nothing, the step's card included.
+    if (attempt !== this.attempt) return;
     if (held && look.outcome !== "running") {
-      if (attempt !== this.attempt) return;
       this.publish({
         ...initialSetupState,
         phase: "install-failed",
@@ -517,6 +611,7 @@ export class SetupController implements SetupHost {
           failure: null,
           recovery: recovery.action,
           ...(recovery.location ? { recoveryLocation: recovery.location } : {}),
+          ...(recovery.version ? { version: recovery.version } : {}),
         },
       });
       return;
@@ -696,7 +791,198 @@ export class SetupController implements SetupHost {
     }
   }
 
+  /**
+   * Connect a phone (F-506): the host's own dialog, naming the gateway this device is connected
+   * to and what holding a code means. Only on its yes is the gateway asked for a limited code, by
+   * the client, which checks `caller` (the page that asked) and the connection `stamp` names at the
+   * moment the request leaves and again when the answer comes. Every outcome is a value: nothing
+   * is thrown, and no words of the gateway's come back.
+   */
+  async phoneCode(stamp: PhoneStamp, caller: () => boolean = () => true): Promise<PhoneCodeAnswer> {
+    try {
+      const client = this.options.client;
+      const confirm = this.options.confirm;
+      if (confirm === null) return { kind: "failed" };
+      if (!caller()) return { kind: "gone" };
+      const connection = client.state.connection;
+      const url = connection.gatewayUrl;
+      if (url === null || connection.status !== "connected" || connection.hello !== stamp.hello)
+        return { kind: "ended" };
+      let gateway = url;
+      try {
+        gateway = new URL(url).host;
+      } catch {
+        // The address as saved.
+      }
+      if (!(await confirm(phoneCodeConfirmation(gateway)))) return { kind: "cancelled" };
+      return await client.makePhoneCode(stamp, caller);
+    } catch {
+      return { kind: "failed" };
+    }
+  }
+
+  /**
+   * A pasted setup code (§13): read and checked here, held in memory for one Connect until it is
+   * used, cancelled, replaced by another read, or expires. The answer names the address it leads
+   * to, the code's first and the only one dialled (its host, with its port when that isn't 443),
+   * and when it expires, as the code itself says them, with this read's own random id, never its
+   * token. Never throws.
+   */
+  async readCode(text: string, caller: () => boolean = () => true): Promise<SetupCodeRead> {
+    try {
+      this.dropHeldCode();
+      // Another code: an earlier pairing no longer answers this screen's Cancel.
+      this.codePaired = false;
+      if (!this.options.codeSocket) return { kind: "failed" };
+      if (!caller()) return { kind: "gone" };
+      const parsed = parsePastedCode(text, this.now());
+      if (parsed.kind !== "ready") return { kind: parsed.kind };
+      // Exactly what is dialled: the code's first address, its port too when it isn't 443.
+      const host = new URL(parsed.code.url).host;
+      const code = parsed.code;
+      const readId = randomId();
+      // Gone at its own expiry, read or not.
+      const expiry = setTimeout(
+        () => {
+          if (this.heldCode?.code === code) this.dropHeldCode();
+        },
+        Math.max(0, code.expiresAtMs - this.now()),
+      );
+      this.heldCode = { code, host, expiry, readId };
+      return { kind: "ready", host, expiresAtMs: code.expiresAtMs, readId };
+    } catch {
+      this.dropHeldCode();
+      return { kind: "failed" };
+    }
+  }
+
+  /**
+   * Connect with the code the read `readId` found, if it is still the one held; else nothing is
+   * sent. Its request waits for the gateway's owner; the screen follows `SetupState.code`. A code
+   * this run has already tried isn't sent again. The attempt goes on only while `caller`, the page
+   * that asked, is still the app's own: asked as the code is claimed, and by the client with no
+   * wait before each socket, the frame that carries the code and its point of no return, just
+   * before the pairing's first write; a no ends it with nothing more sent and nothing stored.
+   * Past that point the pairing is saved as any pairing is. Never throws.
+   */
+  async connectCode(readId: string, caller: () => boolean = () => true): Promise<SetupCodeAnswer> {
+    let attempt: SetupCodeAttempt | null = null;
+    let host: string | null = null;
+    try {
+      const codeSocket = this.options.codeSocket;
+      if (!codeSocket) return { kind: "failed" };
+      if (this.codeAttempt) return { kind: "busy" };
+      const held = this.heldCode;
+      // Only the code the person was shown: a Connect naming another read sends nothing.
+      if (!held || held.readId !== readId) return { kind: "no-code" };
+      clearTimeout(held.expiry);
+      this.heldCode = null;
+      host = held.host;
+      if (!caller()) {
+        held.code.discard();
+        return { kind: "gone" };
+      }
+      let triedHere = false;
+      let left = false;
+      this.publishCode({ phase: "connecting", host, failure: null });
+      const shown = host;
+      attempt = openSetupCode(this.options.client, held.code, {
+        createSocket: codeSocket,
+        // The address the read named, its first, and no other in the code.
+        url: held.code.url,
+        // The attempt's guard: a no ends it as cancelled, with nothing more sent and nothing stored.
+        allowed: () => {
+          if (caller()) return true;
+          left = true;
+          return false;
+        },
+        claim: async (digest, expiresAtMs) => {
+          if (!caller()) {
+            left = true;
+            return false;
+          }
+          const claimed = this.claimCode(digest, expiresAtMs);
+          triedHere = !claimed;
+          return claimed;
+        },
+        onWaiting: () => {
+          if (this.codeAttempt === attempt)
+            this.publishCode({ phase: "waiting", host: shown, failure: null });
+        },
+        now: this.now,
+      });
+      this.codeAttempt = attempt;
+      const result = await attempt.result;
+      if (this.codeAttempt !== attempt) return { kind: "cancelled" };
+      this.codeAttempt = null;
+      if (left) {
+        await attempt.cancel();
+        this.publishCode(null);
+        return { kind: "gone" };
+      }
+      if (result.kind === "paired" || result.kind === "cancelled") {
+        this.codePaired = result.kind === "paired";
+        this.publishCode(null);
+        return { kind: result.kind === "paired" ? "connected" : "cancelled" };
+      }
+      this.publishCode({ phase: "failed", host, failure: codeFailure(result.kind, triedHere) });
+      return { kind: "ended" };
+    } catch {
+      if (attempt && this.codeAttempt === attempt) {
+        this.codeAttempt = null;
+        await attempt.cancel().catch(() => {});
+      }
+      if (host !== null) this.publishCode({ phase: "failed", host, failure: "failed" });
+      return { kind: "failed" };
+    }
+  }
+
+  /**
+   * Stop the code's connect under way and drop the code held. Before its point of no return
+   * nothing of it was stored; past it, the pairing is saved as any pairing is, and the answer says
+   * this computer is connecting to that gateway, never that it was cancelled.
+   */
+  async cancelCode(): Promise<SetupCodeAnswer> {
+    try {
+      this.dropHeldCode();
+      const attempt = this.codeAttempt;
+      if (attempt ? !(await attempt.cancel()) : this.codePaired) return { kind: "connected" };
+      // A newer attempt's progress is left as it is.
+      if (this.codeAttempt === attempt || this.codeAttempt === null) {
+        this.codeAttempt = null;
+        this.publishCode(null);
+      }
+      return { kind: "cancelled" };
+    } catch {
+      this.publishCode(null);
+      return { kind: "failed" };
+    }
+  }
+
+  /** The code held for Connect, if any, is gone: its token with it. */
+  private dropHeldCode(): void {
+    const held = this.heldCode;
+    this.heldCode = null;
+    if (!held) return;
+    clearTimeout(held.expiry);
+    held.code.discard();
+  }
+
+  /** One attempt per code in this run: false if it was tried and hasn't expired. */
+  private claimCode(digest: string, expiresAtMs: number): boolean {
+    const now = this.now();
+    for (const [each, until] of this.triedCodes) if (until <= now) this.triedCodes.delete(each);
+    if (this.triedCodes.has(digest) || this.triedCodes.size >= MAX_TRIED_CODES) return false;
+    this.triedCodes.set(digest, expiresAtMs);
+    return true;
+  }
+
+  private publishCode(code: SetupCodeUse | null): void {
+    this.publish({ ...this.state, code });
+  }
+
   reset(): void {
+    this.dropHeldCode();
     if (this.installing) return;
     this.attempt += 1;
     this.clearSlow();
@@ -752,6 +1038,119 @@ export class SetupController implements SetupHost {
   private async letGo(): Promise<void> {
     const status = this.options.client.state.connection.status;
     if (status !== "idle" && status !== "connected") await this.options.client.disconnect();
+  }
+
+  /** The OpenClaw Clawtrate set up on this computer, by its record (F-514); null where it sets none up. */
+  async installed(): Promise<InstalledOpenClaw | null> {
+    return this.options.installer ? this.options.installer().installed() : null;
+  }
+
+  /**
+   * Removes the OpenClaw Clawtrate set up here once the host's dialog says yes (F-514), with each
+   * step in `removal`: the install whose id the record named as the dialog was asked, and no
+   * other. Refused while OpenClaw is being set up. Once it is removed, the gateway it ran is
+   * forgotten when it is the one selected.
+   */
+  async remove(keepData: boolean): Promise<void> {
+    const make = this.options.installer;
+    const confirm = this.options.confirm;
+    if (!make || !confirm) throw new Error("This host doesn't remove OpenClaw from its computer.");
+    const base: SetupRemoval = {
+      phase: "removing",
+      step: 0,
+      keepData,
+      refusal: null,
+      failure: null,
+      report: [],
+    };
+    // A second press while one asks or runs changes nothing; setting OpenClaw up meanwhile refuses it.
+    if (this.state.removal?.phase === "removing" || this.confirmingRemoval || this.closed) return;
+    if (this.busy) {
+      this.publish({ ...this.state, removal: { ...base, phase: "refused", refusal: "busy" } });
+      return;
+    }
+    this.busy = true;
+    this.confirmingRemoval = true;
+    const installer = make();
+    const id = await installer.installedId().catch(() => null);
+    const at = this.now();
+    const yes = id !== null && (await confirm(removalConfirmation(keepData)).catch(() => false));
+    this.confirmingRemoval = false;
+    if (id === null) {
+      this.busy = false;
+      this.publish({ ...this.state, removal: { ...base, phase: "refused", refusal: "record" } });
+      return;
+    }
+    // An answer past the consent's two minutes counts for nothing, as a Cancel would.
+    if (!yes || this.closed || this.now() - at > OPERATION_LIFETIME_MS) {
+      if (yes) this.log("the removal's confirmation expired");
+      // Nothing was removed: the page's sheet still asks.
+      this.busy = false;
+      return;
+    }
+    this.publish({ ...this.state, removal: base });
+    // The quit waits for all of it, the removed gateway forgotten and the report published.
+    const operation = this.removeAndReport(installer, id, base);
+    this.operation = operation;
+    try {
+      await operation;
+    } finally {
+      this.busy = false;
+      this.operation = null;
+    }
+  }
+
+  private async removeAndReport(installer: Installer, id: string, base: SetupRemoval) {
+    const outcome = await installer
+      .remove(id, base.keepData, (step) =>
+        this.publish({ ...this.state, removal: { ...base, step } }),
+      )
+      .catch((error: unknown): RemovalOutcome => {
+        const refused = error instanceof Error && error.name === "InstallRefusedError";
+        this.log(refused ? (error as Error).message : "removing OpenClaw stopped");
+        return refused
+          ? { phase: "refused", refusal: "unreadable", failure: null, report: [], port: null }
+          : { phase: "failed", refusal: null, failure: "uninstall", report: [], port: null };
+      });
+    const { port, ...ended } = outcome;
+    this.log(`removing OpenClaw ${outcome.phase}${outcome.refusal ? `: ${outcome.refusal}` : ""}`);
+    // Forgotten before the report shows, so Done knows whether a gateway is left to look past.
+    const url = port === null ? null : `ws://127.0.0.1:${port}`;
+    const stayed = outcome.phase === "done" && url !== null && !(await this.forgetRemoved(url));
+    this.publish({
+      ...this.state,
+      removal: {
+        ...base,
+        step: this.state.removal?.step ?? 0,
+        ...ended,
+        ...(stayed
+          ? { report: [...ended.report, { item: "gateway", state: "left" }], forget: url }
+          : {}),
+      },
+    });
+  }
+
+  /** The gateway a removal took away, forgotten when it is the selected one; false if it stayed. */
+  private async forgetRemoved(url: string): Promise<boolean> {
+    if (this.options.client.state.connection.gatewayUrl !== url) return true;
+    return this.options.client.disconnect(url).then(
+      () => true,
+      () => {
+        this.log("the removed OpenClaw's gateway couldn't be forgotten");
+        return false;
+      },
+    );
+  }
+
+  /** Closes a removal's report or refusal; once removed, with no gateway left, setup looks again. */
+  closeRemoval(): void {
+    const removal = this.state.removal;
+    if (!removal || removal.phase === "removing") return;
+    this.publish({ ...this.state, removal: null });
+    if (removal.phase === "done" && this.options.client.state.connection.gatewayUrl === null) {
+      this.reset();
+      void this.lookAtStart();
+    }
   }
 
   /**
@@ -909,6 +1308,7 @@ export class SetupController implements SetupHost {
           ...(recovery?.action === "inspect" ? { step: 0, nodeChecked: false } : {}),
           ...(recovery ? { recovery: recovery.action } : {}),
           ...(recovery?.location ? { recoveryLocation: recovery.location } : {}),
+          ...(recovery?.version ? { version: recovery.version } : {}),
         },
       });
       if (outcome.failure.cleanup === "running") this.stillRunning = this.state.install ?? null;
@@ -1426,15 +1826,15 @@ export class SetupController implements SetupHost {
               ? "grant"
               : code === "AUTH_BOOTSTRAP_TOKEN_INVALID"
                 ? "code-refused"
-                : code === "UNREACHABLE"
-                  ? local
-                    ? "unanswered"
-                    : "unreachable"
-                  : code === SETUP_ENDPOINT_CHANGED
-                    ? "changed"
-                    : code === "LOCAL_UNVERIFIED"
-                      ? "unverified"
-                      : "other",
+                : code === "UNFINISHED" || (local && code === "UNREACHABLE")
+                  ? "unanswered"
+                  : code === "UNREACHABLE"
+                    ? "unreachable"
+                    : code === SETUP_ENDPOINT_CHANGED
+                      ? "changed"
+                      : code === "LOCAL_UNVERIFIED"
+                        ? "unverified"
+                        : "other",
           port,
         });
       }

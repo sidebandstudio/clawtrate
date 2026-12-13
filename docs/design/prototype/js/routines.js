@@ -357,7 +357,7 @@
         run(0, 8, 0, { sessionKey: "agent:marlow:cron:digest:run:run-1", summary: DIGEST_SUMMARY, history: recorded("Summarise the notes I added yesterday, and list anything I need to answer today.", DIGEST_SUMMARY) }),
         // Recorded before the instruction was last edited: the run shows what it was sent.
         run(1, 11, 40, { manual: true, dur: 3.1, tokens: 214, summary: "Two notes from yesterday, both about the venue.", history: recorded("Summarise the notes I added yesterday.", "Two notes from yesterday, both about the venue.") }),
-        run(1, 8, 0, { completion: "failed", delivery: "No channel is set up to deliver to." }),
+        run(1, 8, 0, { completion: "failed", error: "No channel is set up to deliver to." }),
         run(2, 8, 0, { status: "error", completion: "failed", error: "The model didn't answer within 120 seconds.\nThe gateway will try again at the next run." }),
         run(5, 8, 0, { status: "skipped", completion: "unknown" }),
         run(6, 8, 0, {}),
@@ -480,12 +480,17 @@
   // only runAtMs), so until its own `finished`, with the same runAtMs, it is known by that.
   const runKey = (x) => (x.running || !x.runId ? `at:${x.at}` : x.runId);
   const runOf = (r, key) => (r.running && key === `at:${r.running}` ? { at: r.running, running: true } : r.runs.find((x) => runKey(x) === key));
+  // As the app's `runOutcome` says it (packages/ui/src/routines/schedule.ts).
   function outcome(x) {
-    if (x.status === "error") return { mark: "failed", tone: "danger", short: "failed", text: `Failed: ${x.error.split("\n")[0]}` };
-    if (x.status === "skipped") return { mark: "stopped", short: "skipped", text: "Skipped" };
-    if (x.completion === "failed") return { mark: "failed", tone: "danger", short: "not delivered", text: `Ran, but its result wasn't delivered: ${x.delivery}` };
-    if (x.completion === "unknown") return { mark: "", short: "ran", text: "Ran · whether it finished isn't known" };
-    return { mark: "", short: "succeeded", text: `Succeeded · ${x.dur} s · ${x.tokens} tokens` };
+    const first = (words) => words.split("\n")[0];
+    if (x.status === "error") return { mark: "failed", tone: "danger", short: "failed", text: `Failed: ${first(x.error || "no reason given")}` };
+    if (x.status === "skipped") return { mark: "stopped", short: "skipped", text: x.error ? `Skipped: ${first(x.error)}` : "Skipped" };
+    if (x.status === "ok" && x.completion === "failed") return { mark: "failed", tone: "danger", short: "not delivered", text: `Ran, but its result wasn't delivered${x.error ? `: ${first(x.error)}` : ""}` };
+    if (x.status === "ok" && x.completion === "unknown") return { mark: "", short: "ran", text: "Ran · whether it finished isn't known" };
+    const parts = ["Succeeded"];
+    if (typeof x.dur === "number") parts.push(`${x.dur.toFixed(1)} s`);
+    if (typeof x.tokens === "number") parts.push(`${x.tokens.toLocaleString("en-US")} tokens`);
+    return { mark: "", short: "succeeded", text: parts.join(" · ") };
   }
   function rowLine(r) {
     if (r.running) return [`Running since ${clock(r.running)}`, `running since ${clock(r.running)}`];
@@ -875,7 +880,7 @@
           (isAdmin() && !S.deleted ? `<div class="b-actions">${button("Edit routine", `data-size="sm" data-r="edit" data-id="${r.id}"`)}</div>` : "") +
           // Every finished run says how it ended; only a failed one in the danger tone.
           `<span data-testid="run-outcome"${o.mark === "failed" ? ' data-tone="danger"' : ""}>${esc(o.text)}</span>` +
-          `<span class="r-run-facts">scripted/dev-1 · ${x.inT} in, ${x.outT} out tokens</span>`) + `</div>`;
+          `<span class="r-run-facts">scripted/dev-1${typeof x.inT === "number" && typeof x.outT === "number" ? ` · ${x.inT} in, ${x.outT} out tokens` : ""}</span>`) + `</div>`;
     }
     return { head, body: `<div class="r-convo">${body}</div>`, r: "run" };
   }
@@ -941,8 +946,9 @@
   const fromFinished = (ev) => ({
     runId: ev.runId, sessionKey: ev.sessionKey,
     sharedSessionKey: ev.job?.sessionTarget === "current" ? ev.job.sessionKey : undefined,
-    at: ev.runAtMs, status: ev.status, completion: ev.completionStatus, error: ev.error, delivery: ev.deliveryError, summary: ev.summary,
-    dur: (ev.durationMs ?? 0) / 1000, inT: ev.usage?.input_tokens ?? 0, outT: ev.usage?.output_tokens ?? 0, tokens: ev.usage?.total_tokens ?? 0, manual: !!ev.manual, history: ev.history,
+    at: ev.runAtMs, status: ev.status, completion: ev.completionStatus, error: ev.error, summary: ev.summary,
+    // A number the gateway didn't send is unknown, never 0.
+    dur: typeof ev.durationMs === "number" ? ev.durationMs / 1000 : null, inT: ev.usage?.input_tokens ?? null, outT: ev.usage?.output_tokens ?? null, tokens: ev.usage?.total_tokens ?? null, manual: !!ev.manual, history: ev.history,
   });
   let completedOneShot = null;
   function applyEvent(ev) {

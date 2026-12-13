@@ -7,16 +7,23 @@ export const STEPS = [
   "first-bot-replies",
 ] as const;
 
-export type Step = (typeof STEPS)[number];
+/**
+ * The walk while the app runs on its own engine: a clean Mac, then the app open on its engine. The
+ * steps of setting a gateway up are not taken.
+ */
+export const ENGINE_STEPS = ["clean-mac", "opens-on-engine"] as const;
+
+export type Step = (typeof STEPS)[number] | (typeof ENGINE_STEPS)[number];
 export type StepStatus = "passed" | "failed" | "not-reached";
 
 export function verdict(
   results: readonly { step: string; status: StepStatus }[],
+  steps: readonly Step[] = STEPS,
 ): "passed" | "failed" {
-  return STEPS.every((step, index) => {
+  return steps.every((step, index) => {
     const result = results[index];
     return result?.step === step && result.status === "passed";
-  }) && results.length === STEPS.length
+  }) && results.length === steps.length
     ? "passed"
     : "failed";
 }

@@ -1,0 +1,49 @@
+// A bot's "Ask before changes" switch, on the engine: on exactly while the bot's record says it
+// asks first ("ask"), off ("full") by default. A press writes the one value pressed.
+
+import { useState } from "react";
+import { FastSwitch } from "./FastModeSwitch.tsx";
+
+export const ASK_FIRST_LABEL = "Ask before changes";
+
+export const askFirstLine = (name: string): string =>
+  `${name} asks you before it changes anything or runs a command that changes something.`;
+
+export function BotAskFirst({
+  name,
+  permissions,
+  admin,
+  save,
+}: {
+  name: string;
+  /** As the bot's record has it; a bot whose record names none never asks. */
+  permissions: "full" | "ask" | undefined;
+  admin: boolean;
+  save: (permissions: "full" | "ask") => Promise<void>;
+}) {
+  // While a press goes, the switch shows what was chosen; then what the record has.
+  const [going, setGoing] = useState<boolean | null>(null);
+  // The engine's sentence when it refused, in the grey line's place until the next press.
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <FastSwitch
+      id="bot-ask-first"
+      testId="bot-ask-first"
+      label={ASK_FIRST_LABEL}
+      on={going ?? permissions === "ask"}
+      line={error ?? askFirstLine(name)}
+      disabled={!admin || going !== null}
+      onSwitch={(next) => {
+        setError(null);
+        setGoing(next);
+        save(next ? "ask" : "full").then(
+          () => setGoing(null),
+          (failure: unknown) => {
+            setGoing(null);
+            setError(failure instanceof Error ? failure.message : String(failure));
+          },
+        );
+      }}
+    />
+  );
+}

@@ -56,13 +56,14 @@
       - code: transcode-cache.old
       - text: "instead of deleting it. To undo:"
     - code: mv /var/lib/transcode-cache.old /var/lib/transcode-cache
+    - button "Copy the text"
     - paragraph:
       - text: I will remove it in a week unless you say otherwise. The size check (
       - code: du
       - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: Worked 1 action
     - group: Worked 5 actions 1 unknown
-    - 'group "Otto, working: Editing files."': Editing files
+    - 'group "Otto, working: Editing files."': Editing files · 2 actions
     - status
   - region "Access":
     - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
@@ -72,6 +73,7 @@
 - dialog "Work":
   - button "Close work panel"
   - heading "Otto" [level=2]
+  - button "About changing Otto's name"
   - paragraph: home server operations
   - tablist "Work":
     - tab "Details"
@@ -113,6 +115,7 @@
         - button "AGENTS.md, 189 B, changed Fri": AGENTS.md Fri 189 B
       - listitem:
         - button "inventory.md, 235 B, changed Nov 9": inventory.md Nov 9 235 B
+    - heading "Workspace" [level=3]
     - list:
       - listitem:
         - button "Otto's workspace, all files, by folder": Otto's workspace All files, by folder

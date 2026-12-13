@@ -26,7 +26,6 @@ import {
 import type { InstallOutcome, Installer } from "../src/setup/install.ts";
 import { type ProgramRequest } from "../src/setup/programs.ts";
 import { anythingHere } from "../src/setup/look.ts";
-import { quitGate } from "../src/setup/quit.ts";
 import type { Opened } from "../src/setup/sandbox.ts";
 import { productionWorld } from "../src/setup/world.ts";
 import { lookLocally, readToken } from "../src/setup/local-look.ts";
@@ -87,6 +86,7 @@ function harness(
       id: string;
       action: "continue" | "replace" | "staged";
       location?: "staging";
+      version?: string;
     };
     recoveryCalls?: unknown[];
     /** Whether a program an install started may still be running. */
@@ -371,6 +371,18 @@ describe("F-502 F-505: the steps, then the look of the gateway just set up", () 
     expect(readToken).not.toHaveBeenCalled();
   });
 
+  it("F-505: an attempt made under an earlier pin is shown with the version its records name, and a new attempt's card names none", async () => {
+    const fake = harness({ recovery: { id: "pending", action: "replace", version: "2026.11.10" } });
+    await fake.setup.lookAtStart();
+    expect(fake.setup.current).toMatchObject({
+      phase: "install-failed",
+      install: { recovery: "replace", version: "2026.11.10" },
+    });
+    const fresh = harness({ recovery: { id: "pending", action: "replace" } });
+    await fresh.setup.lookAtStart();
+    expect(fresh.setup.current.install).not.toHaveProperty("version");
+  });
+
   it("F-505: the bridge accepts only the two recovery actions and takes no path or profile", () => {
     expect(
       parseBridgeCommand({ type: "setupInstall", action: "replace", path: "ignored" }),
@@ -602,6 +614,49 @@ describe("F-502 F-505: the steps, then the look of the gateway just set up", () 
     expect(fake.setup.current).toMatchObject({ install: { recovery: "continue" } });
   });
 
+  it("F-502: a look that a newer install replaced while it waited changes nothing, the install's card included", async () => {
+    const failure = {
+      kind: "installer" as const,
+      step: 1,
+      exitCode: null,
+      classification: null,
+      retry: false,
+      cleanup: "running" as const,
+    };
+    // The running check: answered at once, or held back for one look.
+    let left = false;
+    let release: (value: boolean) => void = () => {};
+    let holdNext = false;
+    // Resolved when the older look reaches its running check, whatever its file checks took.
+    let entered: () => void = () => {};
+    const reached = new Promise<void>((done) => (entered = done));
+    const fake = harness({
+      outcome: { ok: false, failure },
+      running: (() => {
+        if (!holdNext) return left;
+        holdNext = false;
+        entered();
+        return new Promise<boolean>((done) => (release = done));
+      }) as unknown as () => boolean,
+    });
+    await notFound(fake);
+    // An older look waits on its running check.
+    holdNext = true;
+    const older = fake.setup.look();
+    await reached;
+    // A newer look, then an install that ends with its program still running: its card is kept.
+    await notFound(fake);
+    left = true;
+    await fake.setup.install();
+    expect(fake.setup.current).toMatchObject({ phase: "install-failed", install: { failure } });
+    // The older look resumes: nothing still runs, as far as it was told.
+    release(false);
+    await older;
+    // Without the rule: it cleared the install's card, and the next look shows the generic one.
+    await fake.setup.look();
+    expect(fake.setup.current).toMatchObject({ phase: "install-failed", install: { failure } });
+  });
+
   it("F-502: an install the installer refuses as still running offers no recovery on its card", async () => {
     const failure = {
       kind: "running" as const,
@@ -792,30 +847,5 @@ describe("F-502 F-505: the steps, then the look of the gateway just set up", () 
     await expect(stuck.setup.install()).rejects.toThrow(/nothing to set up/);
     expect(stuck.dialogs).toHaveLength(1);
     expect(stuck.runs).toBe(1);
-  });
-});
-
-describe("F-502: the app's quit while setting up drains", () => {
-  it("F-502: every quit asked while setup drains is held, and the app quits once, after the drain", async () => {
-    let drained: () => void = () => {};
-    let quits = 0;
-    const gate = quitGate(
-      () => new Promise<void>((done) => (drained = done)),
-      () => (quits += 1),
-    );
-    const prevented: boolean[] = [];
-    const event = () => ({ preventDefault: () => void prevented.push(true) });
-    expect(gate(event())).toBe(false);
-    // The person quits again while it drains: held, not let through.
-    expect(gate(event())).toBe(false);
-    expect(gate(event())).toBe(false);
-    expect(prevented).toHaveLength(3);
-    expect(quits).toBe(0);
-    drained();
-    await new Promise((done) => setImmediate(done));
-    expect(quits).toBe(1);
-    // The quit the gate asked for goes ahead.
-    expect(gate(event())).toBe(true);
-    expect(prevented).toHaveLength(3);
   });
 });

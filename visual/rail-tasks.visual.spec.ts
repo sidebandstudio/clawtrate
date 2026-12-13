@@ -1,9 +1,11 @@
 // The rail's task actions and arrangement, as baselines at every width in both
 // themes: the task menu, rename in place, the Archived group, the delete and
-// Stop and archive confirmations, pins and sections, unread, the waiting rows,
-// the "+" menu and Re-pair in Settings.
+// Stop and archive confirmations, pins and sections, unread, the waiting rows
+// and the "+" menu. Each is on the engine (`rail-engine.ts`) but the pins and
+// sections the gateway keeps for its user, which the engine doesn't keep.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, settle, showList, SIZES, THEMES } from "./fixture.ts";
+import { railOnEngine } from "./rail-engine.ts";
 
 const OTTO = "bot=otto&task=agent:otto:disk-space";
 
@@ -28,7 +30,16 @@ async function taskMenu(page: Page, title: string) {
   await expect(page.getByRole("menu")).toBeVisible();
 }
 
-type Scene = { name: string; rows: string; query: string; prepare: (page: Page) => Promise<void> };
+type Scene = {
+  name: string;
+  rows: string;
+  query: string;
+  prepare: (page: Page) => Promise<void>;
+  /** Recorded in the dark theme alone. */
+  darkOnly?: true;
+  /** On the gateway, whose arrangement it shows. */
+  gateway?: true;
+};
 
 export const RAIL_TASK_SCENES: Scene[] = [
   {
@@ -50,6 +61,32 @@ export const RAIL_TASK_SCENES: Scene[] = [
       await taskRow(page, "Certificate renewal").focus();
       await page.keyboard.press("F2");
       await expect(page.getByTestId("task-rename")).toBeVisible();
+    },
+  },
+  {
+    // "Regenerate name" on its way, on a task Clawtrate made: the row's title breathes until the
+    // answer comes (#1673).
+    name: "rail-regenerating",
+    rows: "F-056",
+    query: `scene=rail-write&${OTTO}`,
+    darkOnly: true,
+    prepare: async (page) => {
+      await showList(page);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { holdRail(type: string): void };
+        };
+        clawtrateFixture.holdRail("regenerateTaskName");
+      });
+      await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
+      await page.getByRole("menu", { name: "New" }).getByRole("menuitem").first().click();
+      await expect(page.locator(".title-pill-task")).toHaveText("New task");
+      // A phone shows the new task's chat: back to the list.
+      await showList(page);
+      await taskMenu(page, "New task");
+      await page.getByRole("menuitem", { name: "Regenerate name" }).click();
+      await page.mouse.move(0, 0);
+      await expect(taskRow(page, "New task")).toHaveAttribute("aria-busy", "true");
     },
   },
   {
@@ -88,6 +125,7 @@ export const RAIL_TASK_SCENES: Scene[] = [
     name: "rail-pins-sections",
     rows: "F-014 F-016",
     query: `scene=rail-synced&${OTTO}`,
+    gateway: true,
     prepare: showList,
   },
   {
@@ -99,6 +137,12 @@ export const RAIL_TASK_SCENES: Scene[] = [
       await taskMenu(page, "Certificate renewal");
       await page.getByRole("menuitem", { name: "Mark as unread" }).click();
       await expect(taskRow(page, "Certificate renewal").locator(".unread-dot")).toHaveCount(1);
+      // The pointer leaves the row the menu closed over, and that row's tooltip goes with it. On a
+      // wide window the marked row keeps focus, and its own tooltip.
+      await page.mouse.move(0, 0);
+      await expect(
+        page.getByTestId("rail-tooltip").filter({ hasNotText: "Certificate renewal warning" }),
+      ).toHaveCount(0);
     },
   },
   {
@@ -117,19 +161,6 @@ export const RAIL_TASK_SCENES: Scene[] = [
       await expect(page.getByRole("menu", { name: "New" })).toBeVisible();
     },
   },
-  {
-    name: "settings-repair",
-    rows: "F-456",
-    query: `scene=main&${OTTO}`,
-    prepare: async (page) => {
-      await page.keyboard.press("ControlOrMeta+,");
-      // On a phone Settings opens on its list of sections.
-      const gateway = page.getByRole("button", { name: "Gateway", exact: true });
-      if (await gateway.isVisible()) await gateway.click();
-      await page.getByRole("button", { name: "Re-pair" }).click();
-      await expect(page.getByTestId("repair-pending")).toContainText("Request 7c41d09e");
-    },
-  },
 ];
 
 for (const size of SIZES) {
@@ -137,8 +168,10 @@ for (const size of SIZES) {
     test.describe(`${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));
       for (const scene of RAIL_TASK_SCENES) {
+        if (scene.darkOnly && theme !== "dark") continue;
         test(`${scene.rows}: ${scene.name}`, async ({ page }) => {
           await openFixture(page, scene.query, theme);
+          if (!scene.gateway) await railOnEngine(page);
           await settle(page);
           await scene.prepare(page);
           await settle(page);

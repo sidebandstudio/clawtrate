@@ -58,6 +58,7 @@
       - code: transcode-cache.old
       - text: "instead of deleting it. To undo:"
     - code: mv /var/lib/transcode-cache.old /var/lib/transcode-cache
+    - button "Copy the text"
     - paragraph:
       - text: I will remove it in a week unless you say otherwise. The size check (
       - code: du
@@ -82,6 +83,8 @@
   - definition: Send from anywhere in the window
   - term: ⌘.
   - definition: Stop
+  - term: Esc
+  - definition: Stop, from the message field
   - term: ⌘J
   - definition: Go to what needs you
   - term: ⌘I
@@ -102,6 +105,10 @@
   - definition: The bot above or below
   - term: ⌃Tab
   - definition: The next bot; ⇧⌃Tab, the one before
+  - term: ⌘[ ⌘]
+  - definition: Back and forward, or swipe with two fingers; Alt+← Alt+→ on Windows and Linux
+  - term: ⌘B
+  - definition: Fold the sidebar to its pictures, and back
   - term: ⌘\
   - definition: Show or hide the work panel
   - term: ⌘N

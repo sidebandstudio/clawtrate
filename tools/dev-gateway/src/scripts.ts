@@ -88,15 +88,24 @@ function earlierUnanswered(text: string): { earlier: string; current: string } |
 }
 
 /**
+ * How the gateway's own prompt to go on with a run starts (CONTINUATION_PROMPT in OpenClaw
+ * 2026.10.6 and 2026.12.1, which word the rest differently). A run whose start was slow gets it as
+ * its input, behind EARLIER_UNANSWERED_LINE and the person's message (#1479).
+ */
+const CONTINUE_OPENING = "Continue the current task from the existing transcript";
+
+/**
  * The text a user message asks the model to answer: the message itself, or for one the gateway
  * marked with EARLIER_UNANSWERED_LINE, the run's own input. The line says the latest instruction
- * wins, and the sender of that input waits on this run's reply. With no input of its own, the
- * run takes up the earlier message, so that one is answered. Scenarios are chosen from this text
- * and take their arguments from it.
+ * wins, and the sender of that input waits on this run's reply. With no input of its own, or only
+ * the gateway's prompt to go on, the run takes up the earlier message, so that one is answered.
+ * Scenarios are chosen from this text and take their arguments from it.
  */
 export function answeredText(text: string): string {
   const queued = earlierUnanswered(text);
-  return queued ? answeredText(queued.current || queued.earlier) : text;
+  if (!queued) return text;
+  const input = queued.current.trimStart().startsWith(CONTINUE_OPENING) ? "" : queued.current;
+  return answeredText(input || queued.earlier);
 }
 
 /**
@@ -269,9 +278,17 @@ export function effectivePrompt(messages: ChatMessage[]): string {
   return parts.map((part) => part.text).join("");
 }
 
+/**
+ * The user message OpenClaw's completions transport adds after a tool result with pictures, for a
+ * model that takes images (@openclaw/ai 2026.10.6, openai-completions-transport): the `computer`
+ * tool's screenshot comes this way.
+ */
+const isToolImages = (message: ChatMessage) =>
+  /^Image\(s\) from tool result #\d+( \([^)]*\))?:/.test(messageText(message));
+
 /** A user message the gateway wrote itself beside the prompt. */
 const isGatewayAside = (message: ChatMessage) =>
-  isRuntimeContext(message) || isPromptUpdate(message);
+  isRuntimeContext(message) || isPromptUpdate(message) || isToolImages(message);
 
 /** The gateway's own follow-up after a reply that had reasoning but no visible text. */
 export const VISIBLE_ANSWER_REPROMPTS = [
@@ -391,6 +408,11 @@ export const startedTaskReply = ({ label, visible }: { label: string; visible: b
 export const IMAGE_READY_REPLY = "Here is the picture you asked for.";
 export const IMAGE_FAILED_REPLY = "The picture could not be made.";
 
+/** Who a reply from another session is from, when its session is no bot's. */
+export const UNKNOWN_SENDER = "another bot";
+/** The acknowledgement of a reply another bot sent later. */
+export const replyArrived = (name: string) => `${name}'s reply arrived. It is shown above.`;
+
 /**
  * The gateway's note that a `sessions_send` delivery failed, which it sends in the recipient's name
  * (OpenClaw 2026.10.6 and 2026.11.10, `runSessionsSendA2AFlow`), and how long a bot works on it.
@@ -415,15 +437,8 @@ export const isSessionStateNotice = (text: string) =>
 export const isGatewayTurn = (prompt: string) =>
   GATEWAY_TURN_PROMPTS.some((start) => prompt.startsWith(start)) || isSessionStateNotice(prompt);
 
-/** Which of GATEWAY_TURN_PROMPTS a request's prompt is, or null for any other prompt. */
-export function gatewayTurnPrompt(messages: ChatMessage[]): string | null {
-  const last = messages.findLast((m) => m.role === "user" && !isGatewayAside(m));
-  const prompt = last ? normalizePrompt(messageText(last)) : "";
-  return GATEWAY_TURN_PROMPTS.find((start) => prompt.startsWith(start)) ?? null;
-}
-
 /** The tool results among these messages, each named by the call it answers. */
-function toolResults(messages: ChatMessage[]): { name: string; text: string }[] {
+export function toolResults(messages: ChatMessage[]): { name: string; text: string }[] {
   const names = new Map<string, string>();
   for (const m of messages) {
     for (const call of m.tool_calls ?? []) {
@@ -584,7 +599,7 @@ export function planReply(
 
   // A reply another bot sent later gets a short acknowledgement.
   if (forwarded) {
-    const from = /sourceSession=agent:([A-Za-z0-9_-]+):/.exec(forwarded)?.[1] ?? "another bot";
+    const from = /sourceSession=agent:([A-Za-z0-9_-]+):/.exec(forwarded)?.[1] ?? UNKNOWN_SENDER;
     const name = SEED_BOTS.find((bot) => bot.id === from)?.name ?? from;
     // The gateway's own note that a message to another bot failed, sent in that bot's name once
     // its run ended without a reply (a Stop of it, say): a bot works on it for a while, as one that
@@ -599,7 +614,7 @@ export function planReply(
         { kind: "text", text: `${parts.join("")}\n\nDone.`, delayMs: 250 },
       ];
     }
-    return [{ kind: "text", text: `${name}'s reply arrived. It is shown above.` }];
+    return [{ kind: "text", text: replyArrived(name) }];
   }
 
   // Unscripted prompts get a short, stable answer so manual testing still works.

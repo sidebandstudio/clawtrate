@@ -1,0 +1,1315 @@
+import {
+  gatewayStamp,
+  initialState,
+  NO_FAST_MODE,
+  halfWords,
+  type Bot,
+  type BridgeCommand,
+  type ClawtrateState,
+} from "@clawtrate/core";
+import { createElement, useSyncExternalStore } from "react";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { expect, it, vi } from "vitest";
+import { cutText } from "../../../packages/core/src/bounds.ts";
+import { connected, plainBot, plainClient } from "./fixtures/plain-state.ts";
+import { deferred, until } from "./fixtures/waits.ts";
+import { createSecrets } from "../src/host/secrets.ts";
+import {
+  HOME,
+  back,
+  panesFor,
+  settled,
+  type ProfileRoute,
+  type RoutinesRoute,
+} from "../src/navigation.ts";
+import {
+  createProfileReader,
+  profileConnection,
+  profileIssue,
+  profileWords,
+} from "../src/profile-read.ts";
+
+import { BotProfile } from "../src/screens/BotProfile.tsx";
+import { themeFor, ThemeContext, TOUCH } from "../src/theme/index.ts";
+import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
+
+vi.mock("react-native", async () => ({
+  ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  View: "View",
+  Text: "Text",
+  Switch: "Switch",
+  TextInput: "TextInput",
+  Pressable: "Pressable",
+  ScrollView: "ScrollView",
+  RefreshControl: "RefreshControl",
+  AccessibilityInfo: {
+    addEventListener: () => ({ remove: () => {} }),
+    isReduceMotionEnabled: async () => true,
+    sendAccessibilityEvent: vi.fn(),
+    announceForAccessibilityWithOptions: vi.fn(),
+  },
+}));
+vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton" }));
+vi.mock("../src/components/Creature.tsx", () => ({ Creature: "Creature" }));
+vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
+vi.mock("../src/components/icons.tsx", () => ({ ChevronIcon: "ChevronIcon", EyeIcon: "EyeIcon" }));
+vi.mock("../src/screens/Usage.tsx", () => ({ Usage: "Usage" }));
+const runtime = vi.hoisted(() => vi.fn());
+vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const botId = "pip";
+
+/** What a profile reads of the bot's settings, unless a test says otherwise. */
+const SETTINGS = {
+  model: { text: "demo/one", cut: false },
+  hasOwnModel: true,
+  fast: false as boolean | null,
+  gatewayFast: null,
+  effort: { text: "", cut: false },
+};
+
+/**
+ * Pip listed on a connection that reads, or with `admin` one that writes and manages, its bots
+ * read on it, and the client's reads of a profile answered here: the settings above, no
+ * instructions, no skills, and no model in a list of models to name one by.
+ */
+function fixture(admin = false) {
+  const stamp = { gatewayId: "gateway", target: 1 };
+  const connectedAt = 1_000;
+  const read = { ...stamp, connectedAt };
+  const state = connected();
+  const client = Object.assign(
+    plainClient({
+      ...state,
+      connection: {
+        ...state.connection,
+        ...stamp,
+        connectedAt,
+        scopes: admin
+          ? ["operator.read", "operator.write", "operator.approvals", "operator.admin"]
+          : ["operator.read"],
+        canWrite: admin,
+        canAnswer: admin,
+        canApprove: admin,
+        canAdmin: admin,
+      },
+      bots: [plainBot(botId, "Pip", { theme: "Research", model: "demo/one" })],
+      discovery: { ...initialState.discovery, status: "ready", tasksRead: read, botsRead: read },
+    }),
+    {
+      refreshProfileBot: vi.fn(async (_bot: string, _stamp: unknown, _why?: string) => {}),
+      readProfileSettings: vi.fn(async (_bot: string, _stamp: unknown) => SETTINGS),
+      readProfileInstruction: vi.fn(
+        async (
+          _bot: string,
+          _stamp: unknown,
+          _name: string,
+        ): Promise<{
+          text: string;
+          cut: boolean;
+        } | null> => null,
+      ),
+      readProfileSkills: vi.fn(async (_bot: string, _stamp: unknown) => ({
+        rows: [] as unknown[],
+        truncated: false,
+      })),
+      readProfileSkillCard: vi.fn(async (_bot: string, _stamp: unknown, _key: string) => ({
+        text: "",
+        cut: false,
+      })),
+      readProfileSkillFile: vi.fn(async (_bot: string, _stamp: unknown, _path: string) => ({
+        text: "",
+        cut: false,
+      })),
+      readProfileModel: vi.fn(
+        async (
+          _bot: string,
+          _stamp: unknown,
+          _ref: { provider: string; model: string },
+        ): Promise<{
+          provider: string;
+          id: string;
+          name: string;
+          available: boolean;
+          levels: unknown[];
+          defaultLevel: string | null;
+          supportsFast: boolean;
+        } | null> => null,
+      ),
+    },
+  );
+  const open = async () => gatewayStamp(client.state.connection);
+  return { client, open };
+}
+/** What the client answers that no test of the profile answers itself. */
+const refuse = async (_command: BridgeCommand): Promise<never> => {
+  throw new Error("Not answered here.");
+};
+
+it("F-242: a repeated read joins the first, a changed selection drops it, and a failure can be retried", async () => {
+  const read = createProfileReader();
+  const first = deferred<string>();
+  const load = vi.fn(() => first.promise);
+  let selection = "pip";
+  const one = read("notes", "pip", () => selection === "pip", load);
+  const same = read("notes", "pip", () => selection === "pip", load);
+  await Promise.resolve();
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(same).toBe(one);
+  selection = "marlow";
+  const otherLoad = vi.fn(async () => "second");
+  const two = read("notes", "marlow", () => selection === "marlow", otherLoad);
+  expect(otherLoad).not.toHaveBeenCalled();
+  const rejected = expect(one).rejects.toThrow("connection changed");
+  first.resolve("first");
+  await rejected;
+  await expect(two).resolves.toBe("second");
+
+  await expect(
+    read(
+      "notes",
+      "marlow",
+      () => true,
+      async () => {
+        throw new Error("refused");
+      },
+    ),
+  ).rejects.toThrow("refused");
+  await expect(
+    read(
+      "notes",
+      "marlow",
+      () => true,
+      async () => "retry",
+    ),
+  ).resolves.toBe("retry");
+  const stale = vi.fn(async () => "stale");
+  await expect(read("notes", "pip", () => false, stale)).rejects.toThrow("connection changed");
+  expect(stale).not.toHaveBeenCalled();
+});
+
+it("F-211: a refused read of the notes says only that they couldn't load, never the refusal's words", () => {
+  expect(profileIssue("Refused with private detail", "notes")).toBe("Couldn't load notes.");
+});
+
+it("F-242: a profile and its destinations belong to the bot and gateway they opened on", async () => {
+  const { client, open } = fixture();
+  try {
+    const stamp = await open();
+    const state = client.state;
+    const route: ProfileRoute = { ...stamp, name: "profile", botId, page: "overview" };
+    expect(back(route)).toEqual({ name: "bot", botId });
+    for (const page of ["files", "usage"] as const) expect(back({ ...route, page })).toEqual(route);
+    const routines: RoutinesRoute = { ...stamp, name: "routines", botId, id: null, profile: route };
+    expect(back(routines)).toEqual(route);
+    expect(back({ ...routines, id: "morning" })).toEqual(routines);
+    expect(panesFor(route, false)).toEqual({ list: null, chat: "profile" });
+    expect(panesFor(route, true)).toEqual({ list: "bot", chat: "profile" });
+    expect(back({ ...route, fromHome: true })).toBe(HOME);
+    expect(panesFor({ ...route, fromHome: true }, true)).toEqual({ list: "home", chat: "profile" });
+    expect(profileConnection(state, stamp, botId)).toBe(state.connection.connectedAt);
+    for (const connection of [
+      { ...state.connection, gatewayId: "replacement" },
+      { ...state.connection, target: stamp.target + 1 },
+    ]) {
+      const changed: ClawtrateState = { ...state, connection };
+      expect(profileConnection(changed, stamp, botId)).toBeNull();
+      expect(settled(route, changed)).toEqual({ name: "bot", botId });
+    }
+    const removed = { ...state, bots: [] };
+    expect(profileConnection(removed, stamp, botId)).toBeNull();
+    expect(settled(route, removed)).toBe(HOME);
+  } finally {
+    client.stop();
+  }
+});
+
+it("F-040 F-361: an instruction excerpt hides a credential piece at the core bound", async () => {
+  const secrets = createSecrets();
+  secrets.learn("connection", JSON.stringify({ token: "token-prefix-tail" }));
+  {
+    // The file as core reads it: cut at its bound of 64 KiB, inside the credential.
+    const content = "a".repeat(65_522) + " token-prefix-tail";
+    const value = { text: cutText(content, 64 * 1024), cut: true };
+    expect(value.text).not.toBe(content);
+    expect(
+      profileWords(value!, { redact: secrets.redact, redactExcerpt: secrets.excerpt }),
+    ).toMatch(/ •••…$/);
+    expect(
+      profileWords(
+        { text: "A token-prefix-tail\u202e label", cut: false },
+        {
+          redact: secrets.redact,
+          redactExcerpt: secrets.excerpt,
+        },
+      ),
+    ).toBe("A ••• label");
+    // A direction control inside a credential doesn't hide it.
+    expect(
+      profileWords(
+        { text: "A token-prefix\u202e-tail label", cut: false },
+        { redact: secrets.redact, redactExcerpt: secrets.excerpt },
+      ),
+    ).toBe("A ••• label");
+  }
+});
+
+it("F-034 F-627: the profile restores its draft only after the same bot and job are read on the new connection", async () => {
+  const { client, open } = fixture();
+  let view: ReactTestRenderer | undefined;
+  try {
+    const stamp = await open();
+    const first = "Plans the week.";
+    const edited = "Plans the week and the weekend.";
+    const reader = createProfileReader();
+    const slow = deferred<{ job: string; stamp: typeof stamp }>();
+    const read = vi.fn(async () => ({ job: first, stamp }));
+    const write = vi.fn(async (job: string) => ({ job }));
+    const send = (command: BridgeCommand) =>
+      command.type === "readBotJob"
+        ? read()
+        : command.type === "setBotJob"
+          ? write(command.job)
+          : refuse(command);
+    runtime.mockReturnValue({ client, send, redact: String, redactExcerpt: String });
+    // draw supplies the roster from each hello, including the interval before the new one arrives.
+    vi.spyOn(client, "refreshProfileBot").mockResolvedValue();
+    const bot = client.state.bots[0]!;
+    const route: ProfileRoute = { ...stamp, botId: bot.id, name: "profile", page: "overview" };
+    const hello = { ...client.state.connection, scopes: ["operator.admin"], canAdmin: true };
+    const draw = async (
+      connection: typeof hello,
+      rosterAt = connection.connectedAt,
+      visible = true,
+      visiting = route,
+    ) => {
+      const listed = { ...bot, id: visiting.botId };
+      client.store.update((state) => ({
+        ...state,
+        connection,
+        bots: [listed],
+        discovery: { ...state.discovery, botsRead: { ...visiting, connectedAt: rosterAt } },
+      }));
+      expect(settled(visiting, client.state)).toBe(visiting);
+      const element = createElement(
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(BotProfile, {
+          bot: listed,
+          state: client.state,
+          stamp: visiting,
+          reader,
+          visible,
+          left: 0,
+          preview: null,
+          onBack: vi.fn(),
+          onRoutines: vi.fn(),
+          onUsage: vi.fn(),
+          onFiles: vi.fn(),
+        }),
+      );
+      await act(async () => {
+        if (view) view.update(element);
+        else view = create(element);
+      });
+    };
+    const find = (id: string) =>
+      view!.root.findAll((n) => typeof n.type === "string" && n.props.testID === id)[0];
+    const press = (id: string) => act(async () => find(id)!.props.onPress({ nativeEvent: {} }));
+    const field = () => find("bot-job-field");
+    await draw(hello);
+    await press("bot-job-change");
+    await act(async () => field()!.props.onChangeText(edited));
+    const oldSave = find("bot-job-save")!.props.onPress;
+    read.mockImplementationOnce(() => slow.promise);
+    await draw({ ...hello, status: "reconnecting", gatewayId: null, canAdmin: false, scopes: [] });
+    expect(field()).toBeUndefined();
+    const next = { ...hello, connectedAt: hello.connectedAt! + 1 };
+    await draw(next, hello.connectedAt);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(field()).toBeUndefined();
+    await draw(next);
+    expect(field()).toBeUndefined();
+    await act(async () => slow.resolve({ job: first, stamp }));
+    expect(field()?.props.value).toBe(edited);
+    await act(async () => oldSave({ nativeEvent: {} }));
+    expect(write).not.toHaveBeenCalled();
+    const save = find("bot-job-save")!.props.onPress;
+    await act(async () => {
+      save({ nativeEvent: {} });
+      save({ nativeEvent: {} });
+    });
+    await act(async () => save({ nativeEvent: {} }));
+    expect(write).toHaveBeenCalledExactlyOnceWith(edited);
+    expect(find("bot-job-value")?.props.children).toBe(edited);
+
+    await press("bot-job-change");
+    await act(async () => field()!.props.onChangeText("An unsaved edit."));
+    read.mockResolvedValueOnce({ job: "Someone else's change.", stamp });
+    const changed = { ...next, connectedAt: next.connectedAt + 1 };
+    await draw(changed);
+    expect(field()).toBeUndefined();
+    expect(find("bot-job-value")?.props.children).toBe("Someone else's change.");
+    await press("bot-job-change");
+    await act(async () => field()!.props.onChangeText(edited));
+    const left = find("bot-job-save")!.props.onPress;
+    await draw(changed, changed.connectedAt, false);
+    await act(async () => left({ nativeEvent: {} }));
+    await draw(changed);
+    expect(field()).toBeUndefined();
+    await press("bot-job-change");
+    await act(async () => field()!.props.onChangeText(edited));
+    await draw({ ...changed, scopes: ["operator.read"], canAdmin: false });
+    expect(field()).toBeUndefined();
+    await draw(changed);
+    expect(field()).toBeUndefined();
+    for (const visiting of [
+      { ...route, gatewayId: "another-gateway" },
+      { ...route, botId: "another-bot" },
+    ]) {
+      const prior = find("bot-job-value")!.props.children as string;
+      await press("bot-job-change");
+      await act(async () => field()!.props.onChangeText("Only in this profile."));
+      const oldField = field()!.props.onChangeText;
+      const saveHere = find("bot-job-save")!.props.onPress;
+      // Even the same saved text on the new profile cannot inherit the old field.
+      read.mockResolvedValueOnce({ job: prior, stamp: visiting });
+      await draw(
+        { ...changed, gatewayId: visiting.gatewayId },
+        changed.connectedAt,
+        true,
+        visiting,
+      );
+      expect(find("bot-job-value")?.props.children).toBe(prior);
+      expect(field()).toBeUndefined();
+      await press("bot-job-change");
+      await act(async () => {
+        oldField("Late typing.");
+        saveHere({ nativeEvent: {} });
+      });
+      expect(field()?.props.value).toBe(prior);
+      await draw(changed);
+    }
+    expect(write).toHaveBeenCalledTimes(1);
+  } finally {
+    if (view) await act(async () => view!.unmount());
+    client.stop();
+  }
+});
+
+it("F-038: the profile shows confirmed and unfinished rename warnings for the current name and gateway", async () => {
+  const { client, open } = fixture();
+  let view: ReactTestRenderer | undefined;
+  try {
+    const stamp = await open();
+    const state = client.state;
+    const bot = state.bots[0]!;
+    const line = {
+      botId: bot.id,
+      from: "Old",
+      to: bot.name,
+      stamp,
+      run: "rename",
+      whose: "person",
+      source: null,
+      status: "renamed",
+      reason: null,
+      after: null,
+      error: "Undo and the rename count may be missing.",
+    } as const;
+    const reader = createProfileReader();
+    const secrets = createSecrets();
+    runtime.mockReturnValue({
+      client,
+      send: refuse,
+      redact: secrets.redact,
+      redactExcerpt: secrets.excerpt,
+    });
+    const draw = (names: NonNullable<ClawtrateState["botNames"]>) =>
+      createElement(
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(BotProfile, {
+          bot,
+          state: { ...state, botNames: names },
+          stamp,
+          reader,
+          visible: true,
+          left: 0,
+          preview: null,
+          onBack: vi.fn(),
+          onRoutines: vi.fn(),
+          onUsage: vi.fn(),
+          onFiles: vi.fn(),
+        }),
+      );
+    await act(async () => {
+      view = create(draw([line]));
+    });
+    const warnings = () =>
+      view!.root.findAll(
+        (n) => typeof n.type === "string" && n.props.testID === "profile-rename-warning",
+      );
+    expect(warnings()[0]?.props.children).toBe(line.error);
+    const partial = {
+      ...line,
+      from: bot.name,
+      to: "Maple",
+      status: "failed",
+      error: halfWords("Maple", bot.name, "rename"),
+    } as const;
+    await act(async () => view!.update(draw([partial])));
+    expect(warnings()[0]?.props.children).toBe(partial.error);
+    for (const unrelated of [
+      { ...line, to: "Other" },
+      { ...line, stamp: { ...stamp, target: stamp.target + 1 } },
+      { ...line, error: null },
+      { ...partial, from: "Other" },
+      { ...partial, stamp: { ...stamp, target: stamp.target + 1 } },
+    ]) {
+      await act(async () => view!.update(draw([unrelated])));
+      expect(warnings()).toHaveLength(0);
+    }
+  } finally {
+    if (view) await act(async () => view!.unmount());
+    client.stop();
+  }
+});
+
+it("F-040 F-211 F-242 F-361: renders partial reads, opens documents, refreshes and uses the Duo pane edge", async () => {
+  const { client, open } = fixture();
+  const secrets = createSecrets();
+  const token = "private-fixture-token";
+  secrets.learn("connection", JSON.stringify({ token }));
+  const hash = "f".repeat(64);
+  const modifiedAt = 1_700_000_000_000;
+  // What the bot is for, its notes and its two root files, which the profile reads through the
+  // session.
+  const send = vi.fn(async (command: BridgeCommand) => {
+    if (command.type === "readBotJob")
+      return { job: `Plan with ${token}`, stamp: gatewayStamp(client.state.connection) };
+    if (command.type === "listMemory")
+      return {
+        files: [{ path: "memory/review.md", hash, modifiedAt }],
+        notesError: null,
+        truncated: false,
+      };
+    if (command.type === "readMemory")
+      return {
+        path: command.path,
+        hash,
+        modifiedAt,
+        content: command.path === "memory/review.md" ? "Review notes." : `Plan with ${token}`,
+      };
+    return refuse(command);
+  });
+  runtime.mockReturnValue({
+    client,
+    send,
+    redact: secrets.redact,
+    redactExcerpt: secrets.excerpt,
+  });
+  // The settings wait until the test lets them go.
+  const first = deferred<typeof SETTINGS>();
+  client.readProfileSettings.mockImplementation(() => first.promise);
+  // The personality is refused, its reason carrying the credential.
+  const instruction = async (_bot: string, _stamp: unknown, name: string) => {
+    if (name === "SOUL.md") throw new Error(token);
+    return { text: `Plan with ${token}`, cut: false };
+  };
+  client.readProfileInstruction.mockImplementation(instruction);
+  client.readProfileSkills.mockResolvedValue({
+    rows: [
+      {
+        key: "demo",
+        name: { text: "Demo", cut: false },
+        description: { text: "Find notes", cut: false },
+        enabled: true,
+        hasCard: false,
+        path: "skills/demo/SKILL.md",
+      },
+    ],
+    truncated: false,
+  });
+  client.readProfileSkillFile.mockResolvedValue({ text: "Search the notes.", cut: false });
+  let view: ReactTestRenderer | undefined;
+  try {
+    const stamp = await open();
+    const read = createProfileReader();
+    const onBack = vi.fn();
+    const onRoutines = vi.fn();
+    const onUsage = vi.fn();
+    const onFiles = vi.fn();
+    function Live() {
+      const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+      return createElement(BotProfile, {
+        bot: state.bots[0]!,
+        state,
+        stamp,
+        left: 480,
+        reader: read,
+        visible: true,
+        preview: null,
+        onBack,
+        onRoutines,
+        onUsage,
+        onFiles,
+      });
+    }
+    await act(async () => {
+      view = create(
+        createElement(ThemeContext.Provider, { value: themeFor("dark") }, createElement(Live)),
+      );
+    });
+    const node = (name: string, matches: (node: ReactTestInstance) => boolean) =>
+      view!.root.find(
+        (node) =>
+          typeof node.type === "string" &&
+          node.type === (name as ReactTestInstance["type"]) &&
+          matches(node),
+      );
+    const press = (match: (node: ReactTestInstance) => boolean) =>
+      act(async () => node("Pressable", match).props.onPress({ nativeEvent: {} }));
+    const backDetail = () =>
+      act(async () =>
+        node("BackButton", (node) => node.props.label === "Back to profile").props.onPress({
+          nativeEvent: {},
+        }),
+      );
+    const tree = () =>
+      JSON.stringify(view!.toJSON(), (key, value: unknown) =>
+        key === "refreshControl" ? undefined : value,
+      );
+    // VoiceOver's Headings rotor stops at Model and Effort, as before they shared a row (#1947),
+    // while Effort loads as well as once it is read: two rows, each a heading (#2210).
+    const headings = () =>
+      view!.root
+        .findAll(
+          (node) =>
+            node.type === ("Text" as ReactTestInstance["type"]) &&
+            node.props.accessibilityRole === "header",
+        )
+        .map((node) => node.children.join(""));
+    expect(tree()).toContain("Loading ");
+    expect(tree()).toContain("demo/one");
+    expect(headings()).toEqual(expect.arrayContaining(["Model", "Effort"]));
+    await act(async () =>
+      first.resolve({
+        model: { text: "", cut: false },
+        hasOwnModel: false,
+        fast: null,
+        gatewayFast: null,
+        effort: { text: "medium", cut: false },
+      }),
+    );
+    expect(tree()).toContain("Medium");
+    expect(headings()).toEqual(expect.arrayContaining(["Model", "Effort"]));
+    expect(tree()).toContain("Couldn't load personality.");
+    expect(tree()).not.toContain(token);
+    client.readProfileInstruction.mockResolvedValue({ text: `Plan with ${token}`, cut: false });
+    await press((node) => node.props.accessibilityLabel === "Try again");
+    expect(tree()).toContain("profile-SOUL.md");
+    // #2433: the first level names each file as the desktop does; its file name is one level down.
+    const rowNames = view!.root
+      .findAll((node) => node.type === ("Pressable" as ReactTestInstance["type"]))
+      .map((node) => String(node.props.accessibilityLabel));
+    expect(rowNames).toEqual(
+      expect.arrayContaining([
+        "How it works",
+        "Personality",
+        expect.stringMatching(/^What Pip remembers, /),
+        expect.stringMatching(/^What Pip knows about you, /),
+      ]),
+    );
+    expect(rowNames.filter((name) => /\b(AGENTS|SOUL|MEMORY|USER)\.md\b/.test(name))).toEqual([]);
+
+    const scroll = node("ScrollView", (node) => !!node.props.refreshControl);
+    const count = client.readProfileSettings.mock.calls.length;
+    await act(async () => scroll.props.refreshControl.props.onRefresh());
+    expect(client.readProfileSettings.mock.calls).toHaveLength(count + 1);
+    expect(
+      node("SafeAreaView", (node) => node.props.testID === "bot-profile").props.style
+        .backgroundColor,
+    ).toBe(themeFor("dark").c.bg);
+    const instruction = node("Pressable", (node) => node.props.testID === "profile-AGENTS.md");
+    expect(instruction.props.accessibilityRole).toBe("button");
+    expect(instruction.props.style({ pressed: false }).minHeight).toBe(TOUCH.taskRow);
+    await press((node) => node.props.testID === "profile-AGENTS.md");
+    expect(tree()).toContain("Plan with •••");
+    expect(node("Text", (node) => node.props.testID === "profile-file-name").children).toEqual([
+      "Kept in the bot's workspace as AGENTS.md.",
+    ]);
+    expect(tree()).not.toContain(token);
+
+    const [front] = swipeHandlers(view!.root);
+    const swipe = await startSwipe(front!, { x: 488 });
+    expect(swipe.captured).toBe(true);
+    await swipe.release(220);
+    expect(tree()).not.toContain("profile-detail");
+
+    await press((node) => node.props.accessibilityLabel.startsWith("memory/review.md, "));
+    await act(() => until(() => tree().includes("Review notes.")));
+    await backDetail();
+    await press((node) => node.props.accessibilityLabel === "Demo, On · Find notes");
+    await act(() =>
+      until(
+        () =>
+          client.readProfileSkillFile.mock.calls.length > 0 ||
+          tree().includes("This file is empty."),
+      ),
+    );
+    expect(client.readProfileSkillFile.mock.calls.map(([bot, , path]) => [bot, path])).toEqual([
+      [botId, "skills/demo/SKILL.md"],
+    ]);
+    await act(() => until(() => tree().includes("Search the notes.")));
+    const heading = node(
+      "View",
+      (node) =>
+        node.props.accessibilityRole === "header" && node.props.accessibilityLabel === "Demo",
+    );
+    expect(
+      heading.findByType("Text" as ReactTestInstance["type"]).props.numberOfLines,
+    ).toBeUndefined();
+    await backDetail();
+    for (const [id, callback] of [
+      ["routines", onRoutines],
+      ["usage", onUsage],
+      ["files", onFiles],
+    ] as const) {
+      await press((node) => node.props.testID === `profile-${id}`);
+      expect(callback).toHaveBeenCalledOnce();
+    }
+    expect(send.mock.calls.filter(([command]) => command.type.startsWith("write"))).toEqual([]);
+  } finally {
+    await act(async () => view?.unmount());
+    client.stop();
+  }
+});
+
+it.each([true, false])(
+  "F-043: a mounted profile edits advertised effort with catalogue available=%s and preserves the configured account",
+  checkProfileEffort,
+);
+
+async function checkProfileEffort(available: boolean) {
+  const { client, open } = fixture(true);
+  const boundModel = "demo/one@demo:work";
+  // The bot's own settings: the list of bots reports demo/one; only its settings carry the
+  // shared account. `defaults` stands in for a bot with no model of its own.
+  let entry: { model: string; thinkingDefault?: string } = {
+    model: boundModel,
+    thinkingDefault: "low",
+  };
+  let own = true;
+  client.readProfileSettings.mockImplementation(async () => ({
+    model: { text: entry.model, cut: false },
+    hasOwnModel: own,
+    fast: null,
+    gatewayFast: null,
+    effort: { text: entry.thinkingDefault ?? "", cut: false },
+  }));
+  // demo/one's levels, named only when it is available; `levels` null when it isn't listed.
+  let levels: string[] | null = ["low", "high"];
+  client.readProfileModel.mockImplementation(async (_bot, _stamp, ref) =>
+    levels === null || ref.provider !== "demo" || ref.model !== "one"
+      ? null
+      : {
+          provider: "demo",
+          id: "one",
+          name: available ? "Demo One" : "one",
+          available,
+          levels,
+          defaultLevel: null,
+          supportsFast: false,
+        },
+  );
+  // How a save is answered: acknowledged with nothing changed, applied, or refused when the
+  // bot's model is no longer the one the choice was for.
+  let saves: "acknowledged" | "applied" = "acknowledged";
+  const send = vi.fn(async (command: BridgeCommand) => {
+    if (command.type !== "setBotEffort") return refuse(command);
+    if (entry.model.split("@")[0] !== `${command.provider}/${command.model}`)
+      throw new Error("The bot's model has changed since its settings were read.");
+    if (saves === "applied") entry = { ...entry, thinkingDefault: command.effort };
+  });
+  runtime.mockReturnValue({
+    client,
+    send,
+    redact: (s: string) => s,
+    redactExcerpt: (s: string) => s,
+  });
+  let view: ReactTestRenderer | undefined;
+  const read = createProfileReader();
+  try {
+    const stamp = await open();
+    const state = client.state;
+    const bot = state.bots[0]!;
+    const normal = {
+      bot,
+      state,
+      stamp,
+      left: 0,
+      reader: read,
+      visible: true,
+      preview: null,
+      onBack: vi.fn(),
+      onRoutines: vi.fn(),
+      onUsage: vi.fn(),
+      onFiles: vi.fn(),
+    };
+    const draw = async (props: Partial<typeof normal> = {}) => {
+      const tree = createElement(
+        ThemeContext.Provider,
+        { value: themeFor("light") },
+        createElement(BotProfile, { ...normal, ...props }),
+      );
+      await act(async () => {
+        if (view) view.update(tree);
+        else view = create(tree);
+      });
+    };
+    const hosts = (id: string) =>
+      view!.root.findAll((n) => typeof n.type === "string" && n.props.testID === id);
+    const change = () => hosts("profile-effort");
+    const modelName = () => hosts("profile-model-value")[0]?.props.children;
+    const choices = () => hosts("profile-effort-choice");
+    const press = async (n: ReactTestInstance) =>
+      act(async () => n.props.onPress({ nativeEvent: {} }));
+    for (const changed of [
+      { bot: { ...bot, id: "other" } },
+      { stamp: { ...stamp, gatewayId: "elsewhere" } },
+      { bot: { ...bot, model: "demo/two" } },
+      { state: { ...state, connection: { ...state.connection, canAdmin: false } } },
+      { visible: false },
+    ]) {
+      await draw();
+      // #2433: the Effort row itself opens the choices; there is no second button for it.
+      expect(change()).toHaveLength(1);
+      expect(change()[0]!.props.accessibilityLabel).toBe("Effort, Low");
+      expect(change()[0]!.props.accessibilityState.expanded).toBe(false);
+      expect(change()[0]!.findAllByType("ChevronIcon" as ReactTestInstance["type"])).toHaveLength(
+        1,
+      );
+      expect(view!.root.findAll((n) => n.props.accessibilityLabel === "Change effort")).toEqual([]);
+      // "Effort" stays a heading of its own, outside any button, so VoiceOver's Headings rotor
+      // still stops on it (#1947): a button reads its contents as one element.
+      const effortHeading = view!.root.find(
+        (n) =>
+          n.type === ("Text" as ReactTestInstance["type"]) &&
+          n.props.accessibilityRole === "header" &&
+          n.children.join("") === "Effort",
+      );
+      for (let up = effortHeading.parent; up; up = up.parent)
+        expect(up.props.accessibilityRole === "button" || up.props.accessible === true).toBe(false);
+      await press(change()[0]!);
+      expect(change()[0]!.props.accessibilityState.expanded).toBe(true);
+      expect(
+        choices().map((n) => [n.props.accessibilityLabel, n.props.accessibilityState.checked]),
+      ).toEqual([
+        ["Low", true],
+        ["High", false],
+      ]);
+      const stale = choices()[1]!.props.onPress;
+      await draw(changed);
+      expect(change()).toHaveLength(0);
+      expect(choices()).toHaveLength(0);
+      await act(async () => stale({ nativeEvent: {} }));
+      expect(send.mock.calls.filter(([c]) => c.type === "setBotEffort")).toEqual([]);
+    }
+    await draw();
+    await press(change()[0]!);
+    expect(modelName()).toBe(available ? "Demo One" : "one");
+    const reads = client.readProfileSettings.mock.calls.length;
+    // An acknowledged write alone doesn't establish the displayed value.
+    await press(choices()[1]!);
+    expect(send).toHaveBeenCalledWith({
+      type: "setBotEffort",
+      botId: "pip",
+      provider: "demo",
+      model: "one",
+      effort: "high",
+      stamp,
+    });
+    // The profile reads its settings again once the save is answered.
+    expect(client.readProfileSettings.mock.calls.length).toBeGreaterThan(reads);
+    expect(hosts("profile-effort-value")[0]!.props.children).toBe("Low");
+    await press(change()[0]!);
+    saves = "applied";
+    const sent = () => send.mock.calls.filter(([command]) => command.type === "setBotEffort");
+    const saved = sent().length;
+    client.readProfileSettings.mockRejectedValueOnce(new Error("Read timed out."));
+    await press(choices()[1]!);
+    expect(hosts("profile-effort-value")).toHaveLength(0);
+    await press(hosts("profile-effort-retry")[0]!);
+    expect(hosts("profile-effort-value")[0]!.props.children).toBe("High");
+    await act(async () => view!.unmount());
+    view = undefined;
+    await draw();
+    expect(hosts("profile-effort-value")[0]!.props.children).toBe("High");
+    expect(sent().slice(saved)).toEqual([[expect.objectContaining({ effort: "high" })]]);
+    // Another admin changed the configured model before this phone's menu caught up.
+    await press(change()[0]!);
+    entry = { ...entry, model: "demo/two" };
+    await press(choices()[0]!);
+    expect(sent()).toHaveLength(3);
+    expect(hosts("profile-effort-error")[0]!.props.children).toContain("model has changed");
+
+    const reopen = async () => {
+      await act(async () => view!.unmount());
+      view = undefined;
+      await draw();
+    };
+    entry = { model: boundModel };
+    await reopen();
+    expect(hosts("profile-effort-value")[0]!.props.children).toBe("Not reported");
+    await press(change()[0]!);
+    expect(choices().every((n) => !n.props.accessibilityState.checked)).toBe(true);
+
+    // demo/one not listed, then listed with no levels: no choices.
+    for (const listed of [null, []]) {
+      levels = listed;
+      await reopen();
+      expect(change()).toHaveLength(0);
+    }
+    entry = { model: boundModel, thinkingDefault: "medium" };
+    own = false;
+    const catalogs = client.readProfileModel.mock.calls.length;
+    await reopen();
+    expect(hosts("profile-effort-value")[0]!.props.children).toBe("Medium");
+    // The default model still has its model read for the bot switch.
+    expect(client.readProfileModel.mock.calls.slice(catalogs).map(([, , ref]) => ref)).toEqual([
+      expect.objectContaining({ provider: "demo", model: "one" }),
+    ]);
+    expect(change()).toHaveLength(0);
+  } finally {
+    if (view) await act(async () => view!.unmount());
+    client.stop();
+  }
+}
+
+it.each([true, false])(
+  "F-043: an effort save keeps its outcome while the profile reads its settings again, saved=%s",
+  async (saved) => {
+    const { client, open } = fixture(true);
+    const entry = { model: "demo/one", thinkingDefault: "low" };
+    const write = deferred<void>();
+    const reading = deferred<void>();
+    let hold = false;
+    // A read of the settings answers as they were asked for; `hold` keeps the next one waiting.
+    client.readProfileSettings.mockImplementation(async () => {
+      const answer = {
+        model: { text: entry.model, cut: false },
+        hasOwnModel: true,
+        fast: null,
+        gatewayFast: null,
+        effort: { text: entry.thinkingDefault, cut: false },
+      };
+      if (hold) {
+        hold = false;
+        await reading.promise;
+      }
+      return answer;
+    });
+    client.readProfileModel.mockImplementation(async (_bot, _stamp, ref) => ({
+      provider: ref.provider,
+      id: ref.model,
+      name: ref.model,
+      available: true,
+      levels: ["low", "high"],
+      defaultLevel: null,
+      supportsFast: false,
+    }));
+    // A save waits until the test lets it go, then is refused or applied.
+    const send = vi.fn(async (command: BridgeCommand) => {
+      if (command.type !== "setBotEffort") return refuse(command);
+      await write.promise;
+      if (!saved) throw new Error("Config refused.");
+      entry.thinkingDefault = command.effort;
+    });
+    const sent = () => send.mock.calls.filter(([command]) => command.type === "setBotEffort");
+    runtime.mockReturnValue({
+      client,
+      send,
+      redact: (s: string) => s,
+      redactExcerpt: (s: string) => s,
+    });
+    let view: ReactTestRenderer | undefined;
+    try {
+      const stamp = await open();
+      const read = createProfileReader();
+      function Live() {
+        const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+        return createElement(BotProfile, {
+          bot: state.bots[0]!,
+          state,
+          stamp,
+          left: 0,
+          reader: read,
+          visible: true,
+          preview: null,
+          onBack: vi.fn(),
+          onRoutines: vi.fn(),
+          onUsage: vi.fn(),
+          onFiles: vi.fn(),
+        });
+      }
+      await act(async () => {
+        view = create(
+          createElement(ThemeContext.Provider, { value: themeFor("light") }, createElement(Live)),
+        );
+      });
+      const hosts = (id: string) =>
+        view!.root.findAll((n) => typeof n.type === "string" && n.props.testID === id);
+      const press = async (n: ReactTestInstance) =>
+        act(async () => n.props.onPress({ nativeEvent: {} }));
+      const saving = () =>
+        view!.root.findAll(
+          (n) => typeof n.type === "string" && n.props.children === "Saving effort…",
+        );
+      const refresh = () =>
+        act(async () =>
+          view!.root
+            .find((n) => typeof n.type === "string" && !!n.props.refreshControl)
+            .props.refreshControl.props.onRefresh(),
+        );
+      await press(hosts("profile-effort")[0]!);
+      await press(hosts("profile-effort-choice")[1]!);
+      expect(sent()).toHaveLength(1);
+
+      // Read again before the write lands: the save is still under way and takes no second choice.
+      await refresh();
+      expect(hosts("profile-effort-value")[0]!.props.children).toBe("Low");
+      expect(saving()).toHaveLength(1);
+      expect(
+        hosts("profile-effort-choice").map((n) => n.props.accessibilityState.disabled),
+      ).toEqual([true, true]);
+      await press(hosts("profile-effort-choice")[0]!);
+      expect(sent()).toHaveLength(1);
+
+      // Read again, still unanswered when the write lands.
+      hold = true;
+      await refresh();
+      expect(hosts("profile-effort-choice")).toHaveLength(0);
+      await act(async () => write.resolve());
+      await act(async () => reading.resolve());
+      if (saved) {
+        await act(() => until(() => hosts("profile-effort-value")[0]?.props.children === "High"));
+        expect(hosts("profile-effort")[0]!.props.accessibilityState.expanded).toBe(false);
+      } else {
+        expect(hosts("profile-effort-value")[0]!.props.children).toBe("Low");
+        expect(hosts("profile-effort-error")[0]!.props.children).toContain("Config refused.");
+        expect(saving()).toHaveLength(0);
+
+        // Closing the choices on the level that is set ends the refusal: a later read keeps them closed.
+        await press(hosts("profile-effort-choice")[0]!);
+        await refresh();
+        await act(() =>
+          until(() => hosts("profile-effort")[0]?.props.accessibilityState.expanded === false),
+        );
+        expect(hosts("profile-effort-error")).toHaveLength(0);
+
+        // A refusal for one model doesn't open the next model's choices.
+        await press(hosts("profile-effort")[0]!);
+        await press(hosts("profile-effort-choice")[1]!);
+        await act(() => until(() => hosts("profile-effort-error").length === 1));
+        entry.model = "demo/two";
+        await act(async () =>
+          client.store.update((state) => ({
+            ...state,
+            bots: state.bots.map((row) => ({ ...row, model: "demo/two" })),
+          })),
+        );
+        await act(() =>
+          until(() => hosts("profile-effort")[0]?.props.accessibilityState.expanded === false),
+        );
+        expect(hosts("profile-effort-error")).toHaveLength(0);
+      }
+    } finally {
+      if (view) await act(async () => view!.unmount());
+      client.stop();
+    }
+  },
+);
+
+it("F-040 F-211 #2433: an empty job is one grey line, no job heading stands alone, and Memory says one thing", async () => {
+  const { client, open } = fixture();
+  let view: ReactTestRenderer | undefined;
+  try {
+    const stamp = await open();
+    vi.spyOn(client, "refreshProfileBot").mockResolvedValue();
+    client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, scopes: ["read", "operate", "manage"], engine: true },
+    }));
+    const hash = "a".repeat(64);
+    let roots: string[] = [];
+    let job: string | null = null;
+    const send = vi.fn((command: BridgeCommand) =>
+      command.type === "readBotJob"
+        ? Promise.resolve({ job, stamp })
+        : command.type === "listMemory"
+          ? Promise.resolve({ files: [], notesError: null, truncated: false })
+          : command.type === "readMemory"
+            ? Promise.resolve(
+                roots.includes(command.path)
+                  ? { path: command.path, content: "Likes ferns.", hash, modifiedAt: 1 }
+                  : { path: command.path, content: "", hash: null, modifiedAt: null },
+              )
+            : refuse(command),
+    );
+    runtime.mockReturnValue({ client, send, redact: String, redactExcerpt: String, engine: true });
+    const draw = async (state = client.state) => {
+      if (view) await act(async () => view!.unmount());
+      await act(async () => {
+        view = create(
+          createElement(
+            ThemeContext.Provider,
+            { value: themeFor("dark") },
+            createElement(BotProfile, {
+              bot: state.bots[0]!,
+              state,
+              stamp,
+              reader: createProfileReader(),
+              visible: true,
+              left: 0,
+              preview: null,
+              onBack: vi.fn(),
+              onRoutines: vi.fn(),
+              onUsage: vi.fn(),
+              onFiles: vi.fn(),
+            }),
+          ),
+        );
+      });
+      await act(() => until(() => !texts().some((text) => text.startsWith("Loading"))));
+    };
+    const texts = () =>
+      view!.root
+        .findAll((node) => node.type === ("Text" as ReactTestInstance["type"]))
+        .map((node) => node.children.map(String).join(""));
+    const muted = themeFor("dark").c["text-muted"];
+
+    // No SOUL.md, and on the engine an empty or blank one, which is how the job reads there.
+    for (const unset of [null, "", "\n"]) {
+      job = unset;
+      await draw();
+      const value = view!.root.find(
+        (node) => typeof node.type === "string" && node.props.testID === "bot-job-value",
+      );
+      expect(value.children).toEqual(["Not set yet"]);
+      expect(JSON.stringify(value.props.style)).toContain(muted);
+    }
+    // No memory file and no notes: the one line says so.
+    expect(texts().filter((text) => text === "No notes yet")).toHaveLength(1);
+
+    // A memory file is shown by its row alone, with no "No notes yet" under it.
+    roots = ["MEMORY.md"];
+    await draw();
+    expect(texts()).toContain("What Pip remembers");
+    expect(texts()).not.toContain("No notes yet");
+
+    // With the bot list not read on this connection, there's no job to show, and no heading.
+    await draw({ ...client.state, discovery: { ...client.state.discovery, botsRead: null } });
+    expect(texts()).not.toContain("What it's for");
+    expect(texts()).toContain("Routines");
+  } finally {
+    if (view) await act(async () => view!.unmount());
+    client.stop();
+  }
+});
+
+it("F-043 #2074 #2243: a fast-mode press that raced a change to a model without it names that model through the profile's reload, never by its id, until a reconnect", async () => {
+  const { client, open } = fixture(true);
+  let view: ReactTestRenderer | undefined;
+  try {
+    const stamp = await open();
+    vi.spyOn(client, "refreshProfileBot").mockResolvedValue();
+    vi.spyOn(client, "readProfileSettings").mockResolvedValue({
+      model: { text: "demo/one", cut: false },
+      hasOwnModel: true,
+      fast: false,
+      gatewayFast: null,
+      effort: { text: "", cut: false },
+    });
+    // The new model's details come only once released: until then the profile knows its id alone.
+    const named = deferred<void>();
+    const readModel = vi.spyOn(client, "readProfileModel");
+    readModel.mockImplementation(async (_bot, _stamp, ref) => {
+      if (ref.model === "two") await named.promise;
+      return {
+        provider: "demo",
+        id: ref.model,
+        name: ref.model === "one" ? "Garden Large" : "Garden Small",
+        available: true,
+        levels: [],
+        defaultLevel: null,
+        supportsFast: ref.model === "one",
+      };
+    });
+    vi.spyOn(client, "readProfileInstruction").mockResolvedValue(null);
+    vi.spyOn(client, "readProfileSkills").mockResolvedValue({ rows: [], truncated: false });
+    // As the engine refuses it: another device's change of model has already reached the store.
+    const send = vi.fn(async (command: BridgeCommand) => {
+      if (command.type !== "setBotFastMode") return refuse(command);
+      client.store.update((state) => ({
+        ...state,
+        bots: state.bots.map((bot) => (bot.id === botId ? { ...bot, model: "demo/two" } : bot)),
+      }));
+      throw new Error(NO_FAST_MODE);
+    });
+    runtime.mockReturnValue({ client, send, redact: String, redactExcerpt: String });
+    function Live() {
+      const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+      return createElement(BotProfile, {
+        bot: state.bots[0]!,
+        state,
+        stamp,
+        left: 0,
+        reader: createProfileReader(),
+        visible: true,
+        preview: null,
+        onBack: vi.fn(),
+        onRoutines: vi.fn(),
+        onUsage: vi.fn(),
+        onFiles: vi.fn(),
+      });
+    }
+    await act(async () => {
+      view = create(
+        createElement(ThemeContext.Provider, { value: themeFor("dark") }, createElement(Live)),
+      );
+    });
+    const byId = (id: string) =>
+      view!.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+    await act(() => until(() => byId("bot-fast-mode").length > 0));
+    await act(async () => byId("bot-fast-mode")[0]!.props.onValueChange(true));
+    await act(() => until(() => byId("bot-fast-mode-refused").length > 0));
+    expect(byId("bot-fast-mode")).toHaveLength(0);
+    const refusal = () => byId("bot-fast-mode-refused")[0]?.props.children as string | undefined;
+    expect(refusal()).toBe(
+      "This model doesn't offer fast mode. In Clawtrate on your computer, choose a model that offers fast mode.",
+    );
+    await act(async () => named.resolve());
+    await act(() => until(() => refusal()?.startsWith("Garden Small") === true));
+    expect(refusal()).toBe(
+      "Garden Small doesn't offer fast mode. In Clawtrate on your computer, choose a model that offers fast mode.",
+    );
+    // A reconnect reads the profile again, and what it read before the refusal no longer holds.
+    await act(async () =>
+      client.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, connectedAt: state.connection.connectedAt! + 1 },
+      })),
+    );
+    const readsOfTwo = () => readModel.mock.calls.filter(([, , ref]) => ref.model === "two").length;
+    await act(() => until(() => readsOfTwo() > 1));
+    await act(() => until(() => view!.root.findAllByProps({ value: "Garden Small" }).length > 0));
+    expect(byId("bot-fast-mode-refused")).toHaveLength(0);
+  } finally {
+    await act(async () => view?.unmount());
+    client.stop();
+  }
+});
+
+it("F-043 #2264 #2293: a fast-mode refusal names only the model it was for, holds through a rename, goes when the bot's model changes even if that model's read fails, and a change back doesn't bring it back", async () => {
+  const { client, open } = fixture(true);
+  let view: ReactTestRenderer | undefined;
+  try {
+    const stamp = await open();
+    vi.spyOn(client, "refreshProfileBot").mockResolvedValue();
+    vi.spyOn(client, "readProfileSettings").mockResolvedValue({
+      model: { text: "demo/one", cut: false },
+      hasOwnModel: true,
+      fast: false,
+      gatewayFast: null,
+      effort: { text: "", cut: false },
+    });
+    const named = deferred<void>();
+    const readModel = vi.spyOn(client, "readProfileModel");
+    readModel.mockImplementation(async (_bot, _stamp, ref) => {
+      if (ref.model === "two") await named.promise;
+      if (ref.model === "three") throw new Error("The engine didn't answer.");
+      return {
+        provider: "demo",
+        id: ref.model,
+        name: ref.model === "one" ? "Garden Large" : "Garden Small",
+        available: true,
+        levels: [],
+        defaultLevel: null,
+        supportsFast: ref.model === "one",
+      };
+    });
+    vi.spyOn(client, "readProfileInstruction").mockResolvedValue(null);
+    vi.spyOn(client, "readProfileSkills").mockResolvedValue({ rows: [], truncated: false });
+    // The engine client refuses from the bot's model as its store holds it: another device's change
+    // has reached the store, and the profile still shows the model it replaced.
+    const send = vi.fn(async (command: BridgeCommand) => {
+      if (command.type !== "setBotFastMode") return refuse(command);
+      client.store.update((state) => ({
+        ...state,
+        bots: state.bots.map((bot) => (bot.id === botId ? { ...bot, model: "demo/two" } : bot)),
+      }));
+      throw new Error(NO_FAST_MODE);
+    });
+    runtime.mockReturnValue({ client, send, redact: String, redactExcerpt: String });
+    const change = (patch: Partial<Bot>) =>
+      act(async () =>
+        client.store.update((state) => ({
+          ...state,
+          bots: state.bots.map((bot) => (bot.id === botId ? { ...bot, ...patch } : bot)),
+        })),
+      );
+    function Live() {
+      const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+      return createElement(BotProfile, {
+        bot: state.bots[0]!,
+        state,
+        stamp,
+        left: 0,
+        reader: createProfileReader(),
+        visible: true,
+        preview: null,
+        onBack: vi.fn(),
+        onRoutines: vi.fn(),
+        onUsage: vi.fn(),
+        onFiles: vi.fn(),
+      });
+    }
+    await act(async () => {
+      view = create(
+        createElement(ThemeContext.Provider, { value: themeFor("dark") }, createElement(Live)),
+      );
+    });
+    const byId = (id: string) =>
+      view!.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+    const refusal = () => byId("bot-fast-mode-refused")[0]?.props.children as string | undefined;
+    await act(() => until(() => byId("bot-fast-mode").length > 0));
+    await act(async () => byId("bot-fast-mode")[0]!.props.onValueChange(true));
+    await act(() => until(() => byId("bot-fast-mode-refused").length > 0));
+    // While the refused model's details load the line names no model, never the one it replaced.
+    await act(() => until(() => readModel.mock.calls.some(([, , ref]) => ref.model === "two")));
+    expect(byId("bot-fast-mode")).toHaveLength(0);
+    expect(refusal()).toMatch(/^This model doesn't offer fast mode\./);
+    await act(async () => named.resolve());
+    await act(() => until(() => refusal()?.startsWith("Garden Small") === true));
+    await change({ name: "Otto Two", avatarUrl: "https://example.invalid/otto.png" });
+    expect(refusal()).toMatch(/^Garden Small doesn't offer fast mode\./);
+    expect(byId("bot-fast-mode")).toHaveLength(0);
+    // Another change of model ends it, though that model's read fails.
+    await change({ model: "demo/three" });
+    await act(() => until(() => readModel.mock.calls.some(([, , ref]) => ref.model === "three")));
+    await act(async () => {});
+    expect(byId("bot-fast-mode-refused")).toHaveLength(0);
+    // Back on the refused model, with no press since, the profile reads it and offers nothing.
+    await change({ model: "demo/two" });
+    await act(() => until(() => view!.root.findAllByProps({ value: "Garden Small" }).length > 0));
+    expect(byId("bot-fast-mode-refused")).toHaveLength(0);
+    expect(byId("bot-fast-mode")).toHaveLength(0);
+  } finally {
+    await act(async () => view?.unmount());
+    client.stop();
+  }
+});

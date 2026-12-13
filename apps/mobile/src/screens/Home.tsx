@@ -1,111 +1,168 @@
-// Home (visual-language.md, section 12): the bots, pinned tiles first, then
-// rows at touch size with the avatar, the name, the newest task's line, the
-// time, the unread dot and the state mark. A row does not unfold; it is the
-// bot's summary and opens the bot's task list. Pulling the list down asks the
-// gateway for its bots and tasks again, as Retry now does.
-
-import type { ClawtrateState } from "@clawtrate/core";
+import { createStore, type ClawtrateState } from "@clawtrate/core";
 import { LIST_WORDS, listNote } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
-import { useState } from "react";
-import { Pressable, RefreshControl, ScrollView, useWindowDimensions, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useCallback, useContext, useState } from "react";
+import {
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+  type FlatListProps,
+} from "react-native";
+import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { Avatar } from "../components/Avatar.tsx";
-import { SettingsButton, Top } from "../components/Top.tsx";
-import { Txt, UnreadDot } from "../components/ui.tsx";
+import { ChatMenuHost } from "../components/ChatMenuButton.tsx";
+import { useBotActions, type HeldBot } from "../components/BotActions.tsx";
+import { ChevronIcon } from "../components/icons.tsx";
+import { SwipeRow } from "../components/SwipeRow.tsx";
+import type { HeldRow } from "../components/TaskActions.tsx";
+import { canWrite } from "../../../../packages/ui/src/access.ts";
+import { ComposeIcon, PinIcon, PlusIcon, SortIcon } from "../components/icons.tsx";
+import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
+import { barBack, barAction } from "../presentation/vertical-bar.ts";
+import {
+  BackButton,
+  SearchButton,
+  SettingsButton,
+  settingsButtonLabel,
+  settingsButtonValue,
+  Top,
+} from "../components/Top.tsx";
+import { Button, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
 import { StateMark } from "../components/StateMark.tsx";
-import { homeModel, type BotRow } from "../lists.ts";
+import { PriorityRow } from "../components/PriorityRow.tsx";
+import { BotTaskHost, HostedList, type TaskActions } from "./ConversationList.tsx";
+import { homeModel, newTaskBots, type homeWork, type WorkRow, type BotRow } from "../lists.ts";
+import { BOT_ACTION_WORDS, hiddenToggleWords, movesAt } from "../presentation/bot-actions.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { engineMachine, rowTime } from "../../../../packages/ui/src/format.ts";
 
-function Row({ row, onOpen }: { row: BotRow; onOpen: () => void }) {
+type BotItem = { row: BotRow; onOpen: () => void; held: HeldBot; animate: boolean };
+
+function Row({
+  row,
+  onOpen,
+  held: { context, ...held },
+  animate,
+  compact = false,
+  pinned = false,
+  divided = false,
+}: BotItem & { compact?: boolean; pinned?: boolean; divided?: boolean }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
   const { fontScale } = useWindowDimensions();
   const stack = stacked(fontScale);
+  const nameText = redact(row.name);
+  // One line, so the width the row measures is the whole label's.
+  const labelText = row.label ? redact(row.label).replace(/\s+/g, " ") : null;
   const name = (
-    <Txt
+    <Name
       testID={`bot-name-${redact(row.bot.id)}`}
       size={TOUCH.bodyText}
-      weight="medium"
+      weight="strong"
       numberOfLines={stack ? undefined : 1}
-      style={{ flexShrink: 1 }}
     >
-      {redact(row.name)}
+      {nameText}
+    </Name>
+  );
+  const label = labelText && (
+    <Txt
+      testID={`bot-label-${redact(row.bot.id)}`}
+      size={S["text-xs"]}
+      color="text-muted"
+      numberOfLines={stack ? undefined : 1}
+    >
+      {labelText}
     </Txt>
   );
-  const label = row.label && (
-    <View
-      style={{
-        backgroundColor: c["bg-bubble"],
-        borderRadius: 999,
-        paddingHorizontal: 8,
-        paddingVertical: 1,
-        flexShrink: 2,
-        alignSelf: "flex-start",
-      }}
-    >
-      <Txt
-        testID={`bot-label-${redact(row.bot.id)}`}
-        size={S["text-xs"]}
-        color="text-faint"
-        numberOfLines={1}
-      >
-        {redact(row.label)}
-      </Txt>
-    </View>
-  );
-  const time = (
+  const pill = { backgroundColor: c["bg-bubble"], borderRadius: 999, paddingVertical: 1 };
+  const time = row.time ? (
     <Txt
       testID={`bot-time-${redact(row.bot.id)}`}
       size={S["text-xs"]}
       color="text-faint"
-      style={[{ fontVariant: ["tabular-nums"] }, stack ? null : { marginLeft: "auto" }]}
+      numberOfLines={1}
+      style={{ fontVariant: ["tabular-nums"] }}
     >
       {row.time}
     </Txt>
-  );
-  const preview = (
+  ) : null;
+  const preview = row.preview !== "" && (
     <Txt
       testID={`bot-preview-${redact(row.bot.id)}`}
       size={S["text-md"]}
-      color={row.waiting ? "warn" : "text-muted"}
+      color="text-muted"
       numberOfLines={stack ? 2 : 1}
       style={{ flex: 1 }}
     >
       {redact(row.preview)}
     </Txt>
   );
-  return (
+  const host = useContext(ChatMenuHost);
+  const native = compact && host && context;
+  const content = (
     <Pressable
-      testID={`bot-${redact(row.bot.id)}`}
+      testID={`${pinned ? "pin" : "bot"}-${redact(row.bot.id)}`}
       accessibilityRole="button"
       accessibilityLabel={redact(row.spoken)}
-      onPress={onOpen}
+      {...held}
+      {...(native && { onLongPress: undefined })}
+      onPress={() => onOpen()}
       style={({ pressed }) => ({
         minHeight: TOUCH.row,
         flexDirection: "row",
         alignItems: stack ? "flex-start" : "center",
         gap: S["space-3"],
-        paddingHorizontal: 10,
+        paddingHorizontal: compact ? S["space-3"] : 10,
         paddingVertical: stack ? S["space-2"] : 0,
         borderRadius: S["radius-lg"],
         backgroundColor: pressed ? c["bg-hover"] : "transparent",
       })}
     >
+      {divided && (
+        <View
+          style={{
+            position: "absolute",
+            top: 0,
+            left: TOUCH.avatarRow + 2 * S["space-3"],
+            right: S["space-3"],
+            height: StyleSheet.hairlineWidth,
+            backgroundColor: c.border,
+          }}
+        />
+      )}
       <Avatar
         bot={row.bot}
         size={TOUCH.avatarRow}
+        native
+        animate={animate}
         primary={row.primary}
         state={row.state === "done-with-failures" ? "done" : (row.state ?? "idle")}
       />
       {stack ? (
         <View style={{ flex: 1, gap: 4 }}>
-          {name}
-          {label}
+          <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
+            {name}
+            {pinned && <PinIcon color={c["text-muted"]} />}
+          </View>
+          {label && (
+            // A job that wraps sits in a rounded box: a round pill would cut its first and last lines.
+            <View
+              style={{
+                ...pill,
+                alignSelf: "flex-start",
+                paddingHorizontal: 8,
+                borderRadius: S["radius-sm"],
+              }}
+            >
+              {label}
+            </View>
+          )}
           <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
             {row.state && <StateMark state={row.state} />}
-            {preview}
+            {!compact && preview}
           </View>
           <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
             {time}
@@ -114,35 +171,69 @@ function Row({ row, onOpen }: { row: BotRow; onOpen: () => void }) {
         </View>
       ) : (
         <View style={{ flex: 1, gap: 2 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
-            {name}
-            {label}
-            {time}
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            <View style={{ flex: 1 }}>
+              <PriorityRow
+                name={name}
+                nameKey={nameText}
+                pin={pinned ? <PinIcon color={c["text-muted"]} /> : null}
+                time={time}
+                {...(labelText && label
+                  ? { tag: { text: labelText, node: label, padding: 8, style: pill, whole: true } }
+                  : {})}
+                gap={S["space-2"]}
+                alignTimeRight
+              />
+            </View>
+            {compact && row.unread && <UnreadDot />}
           </View>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
-            {row.state && <StateMark state={row.state} />}
-            {preview}
-            {row.unread && <UnreadDot />}
-          </View>
+          {!compact && (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
+              {row.state && <StateMark state={row.state} />}
+              {preview}
+              {row.unread && <UnreadDot />}
+            </View>
+          )}
         </View>
       )}
     </Pressable>
   );
+  if (!native) return content;
+  return (
+    <host.MenuButton
+      rowMenu
+      buttonLabel={nameText}
+      menu={context.menu}
+      tint={c.text}
+      focus={false}
+      onChoose={({ nativeEvent }) => context.choose(nativeEvent)}
+    >
+      {content}
+    </host.MenuButton>
+  );
 }
 
-function Tile({ row, onOpen }: { row: BotRow; onOpen: () => void }) {
+function Tile({
+  row,
+  onOpen,
+  held: { context: _context, ...held },
+  animate,
+  featured = false,
+  pinned = true,
+}: BotItem & { featured?: boolean; pinned?: boolean }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
   // As in the rows: the name stays whole at the sizes where rows stack.
   const stack = stacked(useWindowDimensions().fontScale);
   return (
     <Pressable
-      testID={`pin-${redact(row.bot.id)}`}
+      testID={`${pinned ? "pin" : "bot"}-${redact(row.bot.id)}`}
       accessibilityRole="button"
       accessibilityLabel={redact(row.spoken)}
-      onPress={onOpen}
+      {...held}
+      onPress={() => onOpen()}
       style={({ pressed }) => ({
-        width: "33.333%",
+        width: featured ? "100%" : "33.333%",
         alignItems: "center",
         gap: 6,
         paddingVertical: 10,
@@ -150,10 +241,13 @@ function Tile({ row, onOpen }: { row: BotRow; onOpen: () => void }) {
         backgroundColor: pressed ? c["bg-hover"] : "transparent",
       })}
     >
-      <View>
+      <View testID={featured ? "main-bot-face" : undefined} collapsable={false}>
         <Avatar
           bot={row.bot}
-          size={S["avatar-pin"]}
+          size={featured ? 84 : S["avatar-pin"]}
+          centred={featured}
+          native
+          animate={animate}
           primary={row.primary}
           state={row.state === "done-with-failures" ? "done" : (row.state ?? "idle")}
         />
@@ -173,40 +267,267 @@ function Tile({ row, onOpen }: { row: BotRow; onOpen: () => void }) {
         )}
       </View>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 4, maxWidth: "90%" }}>
-        <Txt
-          testID={`pin-name-${redact(row.bot.id)}`}
-          size={S["text-sm"]}
+        <Name
+          testID={`${pinned ? "pin" : "bot"}-name-${redact(row.bot.id)}`}
+          size={featured ? TOUCH.bodyText : S["text-sm"]}
+          weight={featured ? "medium" : "regular"}
           numberOfLines={stack ? undefined : 1}
           style={{ flexShrink: 1 }}
         >
           {redact(row.name)}
-        </Txt>
+        </Name>
         {row.unread && <UnreadDot />}
       </View>
     </Pressable>
   );
 }
 
+function WorkItem({
+  row,
+  group,
+  now,
+  held,
+  onOpen,
+  divided,
+}: {
+  row: WorkRow;
+  group: string;
+  now: number;
+  held: HeldRow;
+  onOpen: () => void;
+  divided: boolean;
+}) {
+  const { redact, redactExcerpt } = useRuntime();
+  const { c } = useTheme();
+  const stack = stacked(useWindowDimensions().fontScale);
+  const title = redactExcerpt(row.title);
+  const name = row.task?.isMain ? null : redact(row.bot.name);
+  const badge = row.badge === "Draft" ? null : row.badge;
+  const when = badge ?? rowTime(row.at || null, now);
+  const preview = redactExcerpt(row.draft ?? row.preview);
+  const status = (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
+      {badge === "Working" ? (
+        <StateMark state="working" />
+      ) : !badge && row.unread ? (
+        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.text }} />
+      ) : null}
+      <Txt
+        size={S["text-xs"]}
+        color={badge ? "text-muted" : "text-faint"}
+        numberOfLines={1}
+        style={{ fontVariant: ["tabular-nums"] }}
+      >
+        {when}
+      </Txt>
+    </View>
+  );
+  return (
+    <Pressable
+      testID={`${group}-${redact(row.key)}`}
+      accessibilityRole="button"
+      accessibilityLabel={[
+        title,
+        name,
+        when,
+        row.unread ? "Unread" : null,
+        row.draft !== undefined ? "Draft" : null,
+        preview,
+      ]
+        .filter(Boolean)
+        .join(", ")}
+      {...held}
+      onPress={() => onOpen()}
+      style={({ pressed }) => ({
+        minHeight: TOUCH.taskRow,
+        justifyContent: "center",
+        paddingHorizontal: S["space-3"],
+        borderRadius: S["radius-sm"],
+        backgroundColor: pressed ? c["bg-hover"] : "transparent",
+      })}
+    >
+      <View
+        style={{
+          paddingVertical: S["space-1"],
+          gap: 2,
+          borderTopWidth: divided ? StyleSheet.hairlineWidth : 0,
+          borderTopColor: c.border,
+        }}
+      >
+        <View
+          style={{
+            flexDirection: stack ? "column" : "row",
+            alignItems: stack ? "flex-start" : "center",
+            gap: S["space-2"],
+          }}
+        >
+          <Txt
+            weight="strong"
+            size={S["text-base"]}
+            numberOfLines={stack ? undefined : 1}
+            style={{ flexShrink: 1 }}
+          >
+            {title}
+          </Txt>
+          {name && (
+            <Txt size={S["text-sm"]} color="text-muted" numberOfLines={stack ? undefined : 1}>
+              {name}
+            </Txt>
+          )}
+          {!stack && <View style={{ marginLeft: "auto" }}>{status}</View>}
+        </View>
+        {(preview || row.draft !== undefined) && (
+          <Txt
+            testID={`${group}-preview-${redact(row.key)}`}
+            size={S["text-md"]}
+            color="text-muted"
+            numberOfLines={stack ? 2 : 1}
+          >
+            {row.draft !== undefined && (
+              <Txt size={S["text-md"]} weight="medium">
+                Draft{" "}
+              </Txt>
+            )}
+            {preview}
+          </Txt>
+        )}
+        {stack && status}
+      </View>
+    </Pressable>
+  );
+}
+
+type Work = ReturnType<typeof homeWork> & {
+  allTasks: boolean;
+  open: (row: WorkRow) => void;
+  start: (botId: string) => void;
+  toggle: () => void;
+};
+
+type Entry =
+  | { kind: "work"; id: string; group: string; row: WorkRow; divided: boolean }
+  | { kind: "heading"; id: string; name: string; more?: boolean; bots?: boolean }
+  | { kind: "main"; id: string; row: BotRow; group: BotRow[]; pinned: boolean }
+  | { kind: "pin"; id: string; rows: BotRow[] }
+  | { kind: "row"; id: string; row: BotRow; group: BotRow[] }
+  | { kind: "section"; id: string; name: string }
+  | { kind: "hidden-toggle"; id: string }
+  | { kind: "hidden"; id: string; row: BotRow };
+
 export function Home({
   state,
+  work,
+  showStatus = true,
+  besideChat = false,
   seen,
   now,
   kept,
+  active = true,
   onOpenBot,
+  onNewBot,
+  onProfile,
+  onNewTask,
   onSettings,
+  onSearch,
 }: {
   state: ClawtrateState;
+  work?: Work | undefined;
+  showStatus?: boolean;
+  besideChat?: boolean;
   seen: SeenMap;
   now: number;
   /** The bot the person keeps open, listed even when F-562 would leave it out. */
   kept: string | null;
+  active?: boolean;
   onOpenBot: (botId: string) => void;
+  onNewBot?: () => void;
+  onProfile: (botId: string) => void;
+  /** A held bot's New task: its new task's chat. */
+  onNewTask: (botId: string) => void;
   onSettings: () => void;
+  /** The round button at the top right: Search, pushed over Home. */
+  onSearch: () => void;
 }) {
-  const { send, redact } = useRuntime();
+  const { send, redact, sample, drafts } = useRuntime();
+  const [hosts] = useState(() => createStore<ReadonlyMap<string, TaskActions>>(new Map()));
   const { c } = useTheme();
   const [refreshing, setRefreshing] = useState(false);
-  const model = homeModel(state, seen, now, kept);
+  const actions = useBotActions({ state, kept, onNewTask, onProfile });
+  const vertical = useVerticalBar();
+  const settingsValue = settingsButtonValue(state);
+  const model = homeModel(state, seen, now, kept, actions.arrangement);
+  // The engine has no Main Bot: there Home starts with the list, as the sample bots' Home does.
+  const mainId = state.connection.engine === true ? null : "clawtrate-main-bot";
+  const mainGroup = [model.pinned, model.rows, ...model.sections.map(({ rows }) => rows)].find(
+    (group) => group.some(({ bot }) => bot.id === mainId),
+  );
+  const main = mainGroup?.find(({ bot }) => bot.id === mainId);
+  const [visible, setVisible] = useState<Set<string>>(() => new Set());
+  const onViewableItemsChanged = useCallback<
+    NonNullable<FlatListProps<Entry>["onViewableItemsChanged"]>
+  >(({ viewableItems }) => {
+    setVisible(new Set(viewableItems.map(({ item }) => item.id)));
+  }, []);
+  // The row swiped open: one at a time, closed by a scroll or a tap on any row, and when its bot
+  // leaves the rows, as one pinned or hidden on another device does.
+  const [swiped, setSwiped] = useState<string | null>(null);
+  const listedRows = [
+    ...(work ? model.pinned : []),
+    ...model.rows,
+    ...model.sections.flatMap((section) => section.rows),
+  ];
+  if (swiped !== null && !listedRows.some((row) => row.bot.id === swiped)) setSwiped(null);
+  const [hiddenOpen, setHiddenOpen] = useState(false);
+  // The section goes with its last bot, and comes back folded.
+  if (hiddenOpen && model.hidden.length === 0) setHiddenOpen(false);
+  const everyBotHidden =
+    model.hidden.length > 0 &&
+    model.pinned.length === 0 &&
+    model.rows.length === 0 &&
+    model.sections.length === 0;
+  const sort = [model.pinned, model.rows, ...model.sections.map((s) => s.rows)].some(
+    (group) => group.length > 1,
+  )
+    ? actions.sort
+    : null;
+  const open = (botId: string) => {
+    if (swiped !== null) return setSwiped(null);
+    onOpenBot(botId);
+  };
+  /** A row of the list or a section: held for its sheet, swiped for Pin or Unpin and Hide. */
+  const listed = (row: BotRow, index: number, group: BotRow[], animate: boolean) => {
+    const id = row.bot.id;
+    const pinned = group === model.pinned;
+    const swipe = actions.swipe(row.bot, () => setSwiped(null), pinned);
+    const drawn = (key?: string) => (
+      <Row
+        key={key}
+        compact={!!work}
+        pinned={pinned}
+        divided={!!work && (index > 0 || (group === model.rows && model.pinned.length > 0))}
+        row={row}
+        animate={animate}
+        onOpen={() => open(id)}
+        held={actions.held(row.bot, {
+          pinned,
+          hidden: false,
+          moves: movesAt(index, group.length),
+        })}
+      />
+    );
+    return swipe.length === 0 ? (
+      drawn(id)
+    ) : (
+      <SwipeRow
+        key={id}
+        actions={swipe}
+        open={swiped === id}
+        onOpenChange={(opened) => setSwiped(opened ? id : null)}
+      >
+        {drawn()}
+      </SwipeRow>
+    );
+  };
   const refresh = async () => {
     setRefreshing(true);
     try {
@@ -219,65 +540,446 @@ export function Home({
     }
   };
   // No bots: loading, a failed read (never "No bots" then), or a gateway that has none.
-  const note = listNote(state.bots.length, state.discovery);
+  const note = listNote(state.bots.length, state.discovery, engineMachine(state.connection));
+  const newBot = !!onNewBot && canWrite(state.connection);
+  const entries: Entry[] = [];
+  const all = work?.allTasks;
+  const preset =
+    work && canWrite(state.connection)
+      ? newTaskBots(
+          state,
+          model.pinned.map((row) => row.bot),
+          drafts.lastBot(state.connection.gatewayId),
+        ).preset
+      : undefined;
+  const start = work && preset ? () => work.start(preset.id) : null;
+  const hostsFor = new Set<string>();
+  if (work) {
+    const add = (group: string, rows: WorkRow[]) =>
+      rows.forEach((row, i) => {
+        entries.push({
+          kind: "work",
+          id: `${group}:${row.card ?? row.key}`,
+          row,
+          group,
+          divided: i !== 0,
+        });
+        if (row.task) hostsFor.add(row.bot.id);
+      });
+    if (all) {
+      entries.push({ kind: "heading", id: "all-heading", name: "All tasks" });
+      add("all", work.all);
+    } else {
+      if (work.needs.length) {
+        entries.push({ kind: "heading", id: "needs", name: "Needs you" });
+        add("need", work.needs);
+      }
+      if (work.all.length) {
+        entries.push({
+          kind: "heading",
+          id: "recent",
+          name: work.recent.length ? "Recent" : "",
+          more: true,
+        });
+        add("recent", work.recent);
+      }
+      if (state.bots.length || newBot)
+        entries.push({ kind: "heading", id: "bots", name: "Bots", bots: true });
+    }
+  }
+  if (!all) {
+    const addMain = (row: BotRow, group: BotRow[], pinned: boolean) =>
+      entries.push({ kind: "main", id: `main:${row.bot.id}`, row, group, pinned });
+    // With no saved position, show the Main Bot first. A pin or an edited order
+    // gives it a place in its own group, like any other bot.
+    const lifted = main && mainGroup !== model.pinned && !actions.arrangement?.order.length;
+    if (lifted && main && mainGroup) addMain(main, mainGroup, false);
+    let tiles: BotRow[] = [];
+    const addTiles = () => {
+      if (tiles.length) entries.push({ kind: "pin", id: `pin:${tiles[0]!.bot.id}`, rows: tiles });
+      tiles = [];
+    };
+    for (const row of model.pinned) {
+      if (work) {
+        entries.push({ kind: "row", id: `row:${row.bot.id}`, row, group: model.pinned });
+        continue;
+      }
+      if (row === main) {
+        addTiles();
+        addMain(row, model.pinned, true);
+      } else {
+        tiles.push(row);
+        if (tiles.length === 3) addTiles();
+      }
+    }
+    addTiles();
+    const addRows = (group: BotRow[]) => {
+      for (const row of group) {
+        if (row !== main) entries.push({ kind: "row", id: `row:${row.bot.id}`, row, group });
+        else if (!lifted) addMain(row, group, false);
+      }
+    };
+    addRows(model.rows);
+    for (const section of model.sections) {
+      if (lifted && section.rows.every((row) => row === main)) continue;
+      entries.push({ kind: "section", id: `section:${section.name}`, name: section.name });
+      addRows(section.rows);
+    }
+    if (model.hidden.length) entries.push({ kind: "hidden-toggle", id: "hidden-toggle" });
+    if (hiddenOpen)
+      for (const row of model.hidden)
+        entries.push({ kind: "hidden", id: `hidden:${row.bot.id}`, row });
+  }
+  const hiddenToggle = (
+    <View testID="hidden-section" style={{ marginTop: S["space-2"] }}>
+      <Pressable
+        testID="hidden-toggle"
+        accessibilityRole="button"
+        accessibilityLabel={`${hiddenToggleWords(everyBotHidden, hiddenOpen)}, ${model.hidden.length}`}
+        accessibilityState={{ expanded: hiddenOpen }}
+        onPress={() => setHiddenOpen((was) => !was)}
+        style={({ pressed }) => ({
+          minHeight: TOUCH.taskRow,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: S["space-2"],
+          paddingHorizontal: 10,
+          borderRadius: S["radius-sm"],
+          backgroundColor: pressed ? c["bg-hover"] : "transparent",
+        })}
+      >
+        <View style={{ transform: [{ rotate: hiddenOpen ? "90deg" : "0deg" }] }}>
+          <ChevronIcon color={c["text-faint"]} />
+        </View>
+        <Txt size={S["text-base"]} color="text-muted">
+          {hiddenToggleWords(everyBotHidden, hiddenOpen)}
+        </Txt>
+        <Txt size={S["text-sm"]} color="text-faint">
+          {String(model.hidden.length)}
+        </Txt>
+      </Pressable>
+    </View>
+  );
+  const botControls = (
+    <>
+      {sort && (
+        <RoundButton label="Sort" testID="home-sort" onPress={sort}>
+          <SortIcon color={c.text} />
+        </RoundButton>
+      )}
+      {newBot && (
+        <RoundButton label="New bot" testID="new-bot-open" onPress={onNewBot}>
+          <PlusIcon color={c.text} />
+        </RoundButton>
+      )}
+    </>
+  );
+  if (actions.orderEditor) return actions.orderEditor;
   return (
-    <SafeAreaView edges={["top", "left", "right"]} style={{ flex: 1, backgroundColor: c.bg }}>
+    <ScreenFrame
+      rail={vertical}
+      pane={besideChat ? "list" : undefined}
+      bottom={!!work}
+      style={{ flex: 1, backgroundColor: c.bg }}
+    >
+      {vertical && (
+        <VerticalBar
+          actions={[
+            ...(all && work
+              ? [barBack("Back to Home", work.toggle)]
+              : [
+                  barAction(
+                    "settings-button",
+                    "slider.horizontal.3",
+                    "Settings",
+                    "leading",
+                    onSettings,
+                    {
+                      label: sample ? "Settings" : settingsButtonLabel(state),
+                      ...(!sample && settingsValue !== undefined && { value: settingsValue }),
+                    },
+                  ),
+                  ...(!work && sort
+                    ? [barAction("home-sort", "line.3.horizontal.decrease", "Sort", "pinned", sort)]
+                    : []),
+                  ...(!work && newBot
+                    ? [barAction("new-bot-open", "plus", "New bot", "pinned", () => onNewBot?.())]
+                    : []),
+                  barAction("search-button", "magnifyingglass", "Search", "pinned", onSearch),
+                ]),
+            ...(start
+              ? [barAction("home-new-task", "square.and.pencil", "New task", "pinned", start)]
+              : []),
+          ]}
+        />
+      )}
       <Top
+        vertical={vertical}
         state={state}
-        taskKey={null}
-        left={<SettingsButton state={state} onPress={onSettings} />}
+        showStatus={showStatus}
+        left={
+          !vertical &&
+          (all && work ? (
+            <BackButton label="Back to Home" onPress={work.toggle} />
+          ) : (
+            <SettingsButton state={state} onPress={onSettings} showConnection={!sample} />
+          ))
+        }
+        right={
+          !vertical && (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-3"] }}>
+              {!work && botControls}
+              {!all && <SearchButton onPress={onSearch} />}
+              {start && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="New task"
+                  testID="home-new-task"
+                  onPress={() => start()}
+                  hitSlop={2}
+                  style={({ pressed }) => ({
+                    minHeight: TOUCH.roundButton,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 6,
+                    paddingHorizontal: S["space-4"],
+                    borderRadius: 999,
+                    backgroundColor: c["bg-inverse"],
+                    opacity: pressed ? 0.7 : 1,
+                  })}
+                >
+                  <ComposeIcon color={c["text-inverse"]} />
+                  <Txt
+                    weight="strong"
+                    numberOfLines={1}
+                    maxFontSizeMultiplier={1.4}
+                    color="text-inverse"
+                  >
+                    New task
+                  </Txt>
+                </Pressable>
+              )}
+            </View>
+          )
+        }
       />
-      <ScrollView
-        testID="home"
-        accessibilityLabel="Bots"
+      {sample && (
+        <View
+          testID="sample-bots-strip"
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            columnGap: S["space-2"],
+            rowGap: S["space-1"],
+            paddingHorizontal: S["space-3"],
+            paddingVertical: S["space-2"],
+            marginHorizontal: S["space-3"],
+            marginBottom: S["space-2"],
+            borderRadius: S["radius-sm"],
+            // The pill's fill would not show on a raised fill: a hairline, no fill.
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: c.border,
+          }}
+        >
+          <Txt size={S["text-sm"]} color="text-muted" style={{ flexShrink: 1 }}>
+            Sample bots. Nothing here is real.
+          </Txt>
+          <Button
+            label="Connect to your computer"
+            small
+            onPress={sample.leave}
+            testID="leave-sample-bots"
+          />
+        </View>
+      )}
+      {/* A refused change, where it is seen however far Home is scrolled. */}
+      {actions.notice && <View style={{ paddingHorizontal: S["space-2"] }}>{actions.notice}</View>}
+      <HostedList<Entry>
+        hosts={hosts}
+        testID={all ? "all-tasks" : "home"}
+        accessibilityLabel={all ? "All tasks" : work ? "Home" : "Bots"}
+        data={entries}
+        keyExtractor={(entry) => entry.id}
+        onViewableItemsChanged={onViewableItemsChanged}
+        onScrollBeginDrag={() => {
+          actions.scrolled();
+          hosts.get().forEach((each) => each.scrolled());
+          setSwiped(null);
+        }}
         contentContainerStyle={{ paddingHorizontal: S["space-2"], paddingBottom: S["space-8"] }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
-      >
-        {model.pinned.length > 0 && (
-          <View
-            testID="pin-grid"
-            style={{ flexDirection: "row", flexWrap: "wrap", marginBottom: S["space-2"] }}
-          >
-            {model.pinned.map((row) => (
-              <Tile key={row.bot.id} row={row} onOpen={() => onOpenBot(row.bot.id)} />
-            ))}
-          </View>
-        )}
-        {model.rows.map((row) => (
-          <Row key={row.bot.id} row={row} onOpen={() => onOpenBot(row.bot.id)} />
-        ))}
-        {model.sections.map((section) => (
-          <View key={section.name}>
-            <Txt
-              size={S["text-sm"]}
-              color="text-faint"
-              style={{ marginTop: 14, marginBottom: 6, paddingHorizontal: 10 }}
-            >
-              {redact(section.name)}
-            </Txt>
-            {section.rows.map((row) => (
-              <Row key={row.bot.id} row={row} onOpen={() => onOpenBot(row.bot.id)} />
-            ))}
-          </View>
-        ))}
-        {note && (
-          <View
-            testID={`list-note-${note.state}`}
-            style={{ padding: S["space-5"], gap: S["space-1"] }}
-            accessibilityState={{ busy: note.state === "loading" }}
-          >
-            <Txt weight="medium">{note.title}</Txt>
-            <Txt size={S["text-sm"]} color="text-faint">
-              {redact(note.body)}
-            </Txt>
-          </View>
-        )}
-        {state.discovery.partial && (
-          <Txt size={S["text-sm"]} color="text-faint" style={{ padding: 10 }}>
-            {LIST_WORDS.partial}
-          </Txt>
-        )}
-      </ScrollView>
-    </SafeAreaView>
+        renderRow={({ item, index }, taskActions) => {
+          const animate = active && visible.has(item.id);
+          switch (item.kind) {
+            case "heading":
+              return (
+                <View
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    paddingHorizontal: S["space-3"],
+                    marginTop: index ? S["space-6"] : 0,
+                    minHeight: TOUCH.taskRow,
+                    gap: S["space-2"],
+                  }}
+                >
+                  <Txt
+                    accessibilityRole="header"
+                    testID={`home-${item.id}`}
+                    weight="strong"
+                    size={S["text-lg"]}
+                    style={{ flex: 1 }}
+                  >
+                    {item.name}
+                  </Txt>
+                  {item.more && work && (
+                    <Pressable
+                      accessibilityRole="button"
+                      testID="home-all"
+                      onPress={() => work.toggle()}
+                      style={({ pressed }) => ({
+                        minHeight: TOUCH.taskRow,
+                        justifyContent: "center",
+                        backgroundColor: pressed ? c["bg-hover"] : "transparent",
+                      })}
+                    >
+                      <Txt color="text-muted">All tasks</Txt>
+                    </Pressable>
+                  )}
+                  {item.bots && botControls}
+                </View>
+              );
+            case "work": {
+              const row = item.row;
+              const host = taskActions.get(row.bot.id);
+              return (
+                <WorkItem
+                  row={row}
+                  now={now}
+                  divided={item.divided}
+                  group={item.group}
+                  held={row.task && host ? host.row(row.task, row.unread) : {}}
+                  onOpen={() => work?.open(row)}
+                />
+              );
+            }
+            case "main":
+              return (
+                <Tile
+                  row={item.row}
+                  featured
+                  pinned={item.pinned}
+                  animate={animate}
+                  onOpen={() => open(item.row.bot.id)}
+                  held={actions.held(item.row.bot, {
+                    pinned: item.pinned,
+                    hidden: false,
+                    moves: movesAt(item.group.indexOf(item.row), item.group.length),
+                  })}
+                />
+              );
+            case "pin":
+              return (
+                <View style={{ flexDirection: "row", marginBottom: S["space-2"] }}>
+                  {item.rows.map((row) => (
+                    <Tile
+                      key={row.bot.id}
+                      row={row}
+                      animate={animate}
+                      onOpen={() => open(row.bot.id)}
+                      held={actions.held(row.bot, {
+                        pinned: true,
+                        hidden: false,
+                        moves: movesAt(model.pinned.indexOf(row), model.pinned.length),
+                      })}
+                    />
+                  ))}
+                </View>
+              );
+            case "row":
+              return listed(item.row, item.group.indexOf(item.row), item.group, animate);
+            case "section":
+              return (
+                <Txt
+                  accessibilityRole="header"
+                  testID={`section-${redact(item.name)}`}
+                  size={S["text-sm"]}
+                  color="text-faint"
+                  style={{ marginTop: 14, marginBottom: 6, paddingHorizontal: 10 }}
+                >
+                  {redact(item.name)}
+                </Txt>
+              );
+            case "hidden-toggle":
+              return hiddenToggle;
+            case "hidden": {
+              const { row } = item;
+              const unhide = actions.unhide(row.bot);
+              return (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
+                  <View style={{ flex: 1 }}>
+                    <Row
+                      compact={!!work}
+                      row={row}
+                      animate={animate}
+                      onOpen={() => open(row.bot.id)}
+                      held={actions.held(row.bot, { pinned: false, hidden: true })}
+                    />
+                  </View>
+                  {unhide && (
+                    <Button
+                      testID={`unhide-${redact(row.bot.id)}`}
+                      label={BOT_ACTION_WORDS.unhide}
+                      spoken={redact(`${BOT_ACTION_WORDS.unhide} ${row.name}`)}
+                      style={{ minHeight: TOUCH.taskRow }}
+                      onPress={unhide}
+                    />
+                  )}
+                </View>
+              );
+            }
+          }
+        }}
+        ListFooterComponent={
+          <>
+            {note && (
+              <View
+                testID={`list-note-${note.state}`}
+                style={{ padding: S["space-5"], gap: S["space-1"] }}
+                accessibilityState={{ busy: note.state === "loading" }}
+              >
+                <Txt weight="medium">{note.title}</Txt>
+                <Txt size={S["text-sm"]} color="text-faint">
+                  {redact(note.body)}
+                </Txt>
+              </View>
+            )}
+            {state.discovery.partial && (
+              <Txt size={S["text-sm"]} color="text-faint" style={{ padding: 10 }}>
+                {LIST_WORDS.partial}
+              </Txt>
+            )}
+          </>
+        }
+      />
+      {work &&
+        state.bots
+          .filter((bot) => hostsFor.has(bot.id))
+          .map((bot) => (
+            <BotTaskHost
+              key={bot.id}
+              hosts={hosts}
+              state={state}
+              bot={bot}
+              now={now}
+              openKey={null}
+              onTaskGone={() => {}}
+            />
+          ))}
+      {actions.sectionSheet}
+    </ScreenFrame>
   );
 }

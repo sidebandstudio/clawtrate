@@ -295,10 +295,6 @@ export function listVerdict(
   return unknown ? "unknown" : "refuses";
 }
 
-/** Whether a list's entries allow the model, as above; `unknown` counts as not shown to allow. */
-export const listAllows = (keys: string[], ref: AllowRef, serverVersion: string | null) =>
-  listVerdict(keys, ref, serverVersion) === "allows";
-
 /** What one write adds to a bot's model list, beside the model it sets. */
 export type AllowAddition = {
   patch: Raw;

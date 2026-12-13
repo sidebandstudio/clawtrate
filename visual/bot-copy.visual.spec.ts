@@ -1,0 +1,113 @@
+// Duplicate <Bot> (docs/parity.md F-048) in the fixture mode, on the engine: the dialog asks for
+// the copy's name and makes the copy whole, which then opens; a create whose answer didn't come
+// is followed only by reading; and Duplicate… is shown but not offered without admin. The
+// fixture answers the copy (bot-copy.ts in the fixture lists its states), as the engine's client
+// folds it (visual/bots-helpers.ts). The engine's refusal of a name is bot-names-engine's. Dark,
+// at 1440 and phone width.
+import { test, type Page } from "@playwright/test";
+import { onEngine } from "./bots-helpers.ts";
+import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
+
+const PIP = "scene=main&bot=pip&panel=open&tab=settings";
+const SHOWN = SIZES.filter((size) => size.name === "1440" || size.phone === true);
+
+const sentCopies = (page: Page) =>
+  page.evaluate(() =>
+    (
+      window as unknown as { clawtrateFixture: { sent: Array<{ type: string }> } }
+    ).clawtrateFixture.sent.filter((command) => command.type === "duplicateBot"),
+  );
+
+async function openCopy(page: Page, query: string) {
+  await openFixture(page, `${PIP}&access=admin&${query}`, "dark");
+  await onEngine(page);
+  await page.getByRole("button", { name: "Duplicate…" }).click();
+  const dialog = page.getByTestId("duplicate-bot");
+  await expect(dialog.getByRole("heading", { name: "Duplicate Pip" })).toBeVisible();
+  await expect(dialog.getByTestId("copy-name")).toBeVisible();
+  return dialog;
+}
+
+for (const size of SHOWN) {
+  test.describe(size.name, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("F-048: Duplicate asks only for the copy's name", async ({ page }) => {
+      const dialog = await openCopy(page, "");
+      await expect(dialog.getByTestId("copy-name")).toBeFocused();
+      await expect(dialog.getByTestId("copy-name")).toHaveValue("Pip copy");
+      await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+      await expect(dialog.getByRole("textbox", { name: "What is it for?" })).toHaveCount(0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`copy-bot-form-${size.name}.png`);
+    });
+
+    test("F-048: a create whose answer didn't come writes nothing more and offers Open", async ({
+      page,
+    }) => {
+      const dialog = await openCopy(page, "copyresult=unconfirmed");
+      await dialog.getByTestId("copy-send").click();
+      await expect(dialog.getByTestId("copy-unconfirmed")).toHaveText(
+        "Couldn't confirm creation. This Mac lists a bot called Pip copy. Open it to review it.",
+      );
+      await expect(dialog.getByRole("button", { name: "Open" })).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Try again" })).toHaveCount(0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`copy-bot-unconfirmed-${size.name}.png`);
+    });
+  });
+}
+
+test.describe("behaviour", () => {
+  test.use(contextFor(SIZES[0]!, "dark"));
+
+  test("F-048: Duplicate makes the copy once, whole, and the copy opens", async ({ page }) => {
+    const dialog = await openCopy(page, "");
+    await dialog.getByTestId("copy-send").click();
+    await expect(page.getByTestId("duplicate-bot")).toHaveCount(0);
+    expect(await sentCopies(page)).toEqual([
+      expect.objectContaining({ name: "Pip copy", copy: [], job: "" }),
+    ]);
+  });
+
+  test("F-048: a list that can't be read after a lost create offers Check again, which only reads", async ({
+    page,
+  }) => {
+    const dialog = await openCopy(page, "copyresult=unknown");
+    await dialog.getByTestId("copy-send").click();
+    await expect(dialog.getByTestId("copy-unconfirmed")).toHaveText(
+      "Couldn't check whether Pip copy was created.",
+    );
+    await dialog.getByRole("button", { name: "Check again" }).click();
+    await expect(dialog.getByTestId("copy-unconfirmed")).toHaveText(
+      "Couldn't confirm creation. This Mac doesn't list a bot called Pip copy.",
+    );
+    expect(await sentCopies(page)).toHaveLength(1);
+  });
+
+  test("F-048: without admin, Duplicate… is shown and not offered, with the reason behind its “i”", async ({
+    page,
+  }) => {
+    await openFixture(page, `${PIP}&access=read`, "dark");
+    await onEngine(page);
+    const button = page.getByRole("button", { name: "Duplicate…" });
+    await expect(button).toBeDisabled();
+    await page.getByRole("button", { name: "About Duplicate" }).click();
+    await expect(page.getByText("Duplicating Pip needs admin access.")).toBeVisible();
+  });
+
+  test("F-048: Duplicate… in a bot's menu opens the dialog, and closing returns focus to the bot", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=main&access=admin", "dark");
+    await onEngine(page);
+    const row = page.getByTestId("bot-list").getByRole("button", { name: /^Pip\b/ });
+    await row.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Duplicate…" }).click();
+    const dialog = page.getByTestId("duplicate-bot");
+    await expect(dialog.getByRole("heading", { name: "Duplicate Pip" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(row).toBeFocused();
+  });
+});

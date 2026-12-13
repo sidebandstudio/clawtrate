@@ -38,7 +38,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { homedir } from "node:os";
+import { homedir, networkInterfaces } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -90,6 +90,7 @@ import {
   devStateDir,
   gatedSpawn,
   instancePaths,
+  mayTrustCheckName,
   parseJsonOutput,
   providerEnv,
   refuseWindows,
@@ -98,9 +99,12 @@ import {
   type InstancePaths,
   type RunResult,
 } from "./env.ts";
+import { DESKTOP_RECORD_FILE } from "./scripted-desktop.ts";
 import {
   BROWSER_PORT_OFFSET,
+  DESKTOP_PORT_OFFSET,
   PAGES_PORT_OFFSET,
+  T3_CODE_PORT_OFFSET,
   PROVIDER_PORT_OFFSET,
   isNamedInstancePort,
   profileArgs,
@@ -130,6 +134,7 @@ import {
   type InstancePorts,
 } from "./registry.ts";
 import { CODING_AGENT_SERVER } from "./coding-agent-mcp.ts";
+import { T3_CODE_SERVER } from "./t3-code-mcp.ts";
 import { CODING_AGENT_IDLE_MS, childrenReport, readProcessTable } from "./children.ts";
 import { IMAGE_API_KEY, IMAGE_MODEL_REF, IMAGE_PROVIDER_ID } from "./scripted-images.ts";
 import { contractProblems, matching, optional, type Contract } from "./contract.ts";
@@ -163,6 +168,7 @@ import {
   SEED_ANSWER_MS,
   SEED_CAPS,
   SEED_SCOPES,
+  examplesToSeed,
   offeredInAnswer,
   seedExampleExplained,
   seedExamples,
@@ -182,7 +188,6 @@ import {
 import {
   MESSAGING_PAIR,
   messagingPartner,
-  SCENARIO_EXAMPLES,
   SEED_BOTS,
   SHELL_BOT,
   sessionKeyFor,
@@ -354,6 +359,12 @@ export function browserPorts(ports: InstancePorts, bots: readonly string[]) {
   };
 }
 
+/** The port of T3 Code's HTTP stand-in on an instance started with `--with-t3-code-sign-in`. */
+export const t3CodePort = (ports: InstancePorts) => ports.gatewayPort + T3_CODE_PORT_OFFSET;
+export const t3CodeAddress = (ports: InstancePorts) => `http://127.0.0.1:${t3CodePort(ports)}/mcp`;
+/** The run folder's file naming that address, for a host of the same checkout. */
+export const T3_CODE_ADDRESS_FILE = "t3-code-address";
+
 /** The block offsets an instance with `count` bot browsers also needs free. */
 export const browserPortOffsets = (count: number) => [
   PROVIDER_PORT_OFFSET + PAGES_PORT_OFFSET,
@@ -444,8 +455,16 @@ export function browserConfig(
   };
 }
 
+/** The browser of `--with-browser`: no bot has one of its own (the timings go unused). */
+const NO_BOT_BROWSERS: BotBrowsers = { bots: [], drainTimeoutMs: 2000, renewTimeoutMs: 6000 };
+
 /** What a start adds to the base config, beyond plugins. */
 export type StartOptions = {
+  /**
+   * The gateway's own browser without any plugin: its default managed profile, headless and
+   * confined to the scripted pages, offered to every bot; named instances only.
+   */
+  browser?: boolean;
   /** The scripted provider accounts (accounts.ts); named instances only. */
   accounts?: boolean;
   /** Only the gateway's own bot, with scripted sign-in available and no saved credentials. */
@@ -472,6 +491,12 @@ export type StartOptions = {
    */
   messageTool?: boolean;
   /**
+   * The `computer` tool offered to every bot, and image input for the scripted model, which the
+   * gateway requires before it offers that tool; named instances only. A bot drives a paired node
+   * that declares `computer.act` and `screen.snapshot` (the app's own, packages/core/src/computer-node.ts).
+   */
+  computer?: boolean;
+  /**
    * The gateway's OpenAI-compatible HTTP API (`POST /v1/chat/completions`), on the gateway's own
    * loopback port with its token; named instances only. Another tool's sessions come from it.
    */
@@ -482,6 +507,31 @@ export type StartOptions = {
    * review only after `#learn` (scenarios.ts, `skillReviewReply`).
    */
   skillReview?: boolean;
+  /**
+   * No stand-in coding agent: no `mcp.servers.coder`, and no seeded example that calls it. The
+   * gateway starts that server for each task's first turn, three processes and about 270 MB, and
+   * the turn waits for it, up to 30 s on a loaded runner; the iPhone checks never call it (#1479).
+   */
+  noCodingAgent?: boolean;
+  /**
+   * T3 Code's HTTP stand-in (t3-code-http.ts) on a port of the instance's own block, and its tools
+   * offered to every bot (`t3code__*` on the allowlist) with no server written: the app writes
+   * `mcp.servers.t3code` at the stand-in's address, and the gateway signs in to it; named
+   * instances only.
+   */
+  t3CodeSignIn?: boolean;
+  /**
+   * What listens on the instance's desktop port (`desktop.host.port`): the scripted desktop
+   * signing in with an Apple account (`account`, the default) or a VNC password (`password`), or
+   * nothing (`none`), for a real VNC server of your own on that port (README, "A real desktop").
+   */
+  desktop?: "account" | "password" | "none";
+  /**
+   * The npm beside the gateway's Node on its `PATH`, which `plugins.install` runs by name
+   * (`--with-npm`): a folder in the instance's state with that one link (env.ts, `giveNpm`),
+   * after the stand-ins. Absent, the gateway's `PATH` has no npm.
+   */
+  withNpm?: boolean;
   /**
    * The OpenClaw version the gateway runs, the start's program's (versions.ts); absent, the pin.
    * The config is written in that version's form, and its stamps are checked against it.
@@ -514,7 +564,10 @@ export function devConfig(
         chromium ?? developmentChromium(),
         options.renewTimeoutMs ?? owner.botBrowsers.renewTimeoutMs,
       )
-    : null;
+    : options.browser
+      ? // No bot of its own: the default profile alone, and no plugin config to give.
+        browserConfig(ports, NO_BOT_BROWSERS, chromium ?? developmentChromium())
+      : null;
   const entryOf = (plugin: DevPlugin) => {
     const entry = pluginEntry(plugin, stateDir, ports.providerPort);
     return plugin === owner && browsers
@@ -533,6 +586,9 @@ export function devConfig(
       ...(options.httpApi ? { http: { endpoints: { chatCompletions: { enabled: true } } } } : {}),
     },
     discovery: { mdns: { mode: "off" } },
+    // Host Desktop stays off until the app turns it on, and then attaches only to this
+    // instance's own port: never to this computer's own screen sharing on its default port.
+    desktop: { host: { enabled: false, port: ports.gatewayPort + DESKTOP_PORT_OFFSET } },
     update: { checkOnStart: false },
     // No skill-folder watcher: on macOS, closing it could hold a restart 15 s to minutes while
     // the system's file-event service was busy (#914).
@@ -555,7 +611,7 @@ export function devConfig(
               id: MODEL_ID,
               name: "Scripted dev model",
               reasoning: true,
-              input: ["text"],
+              input: options.computer ? ["text", "image"] : ["text"],
               cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
               contextWindow: 128000,
               maxTokens: 8192,
@@ -626,10 +682,12 @@ export function devConfig(
         ...(browsers ? ["browser"] : []),
         ...(options.images ? ["image_generate"] : []),
         ...(options.messageTool ? ["message"] : []),
+        ...(options.computer ? ["computer"] : []),
         // A tool only the running version has that a scenario uses (versions.ts).
         ...form.extraAllowedTools,
         // 2026.11.10 adds skill_library beside skill_workshop itself (skillLibraryToolSplit).
         ...(options.skillReview ? form.skillReviewTools : []),
+        ...(options.t3CodeSignIn ? [`${T3_CODE_SERVER}__*`] : []),
       ],
       // Denied as well, so a change to the allowlist cannot bring them back:
       // tools that reach the network, manage the gateway or its installation,
@@ -642,6 +700,7 @@ export function devConfig(
           !(browsers && tool === "browser") &&
           !(options.images && tool === "image_generate") &&
           !(options.messageTool && tool === "message") &&
+          !(options.computer && tool === "computer") &&
           !(options.skillReview && form.skillReviewTools.includes(tool)),
       ),
     },
@@ -653,13 +712,20 @@ export function devConfig(
       // server for each task, three processes and about 270 MB each (#845). It ends a
       // server once its task has been idle this long, checking once a minute.
       sessionIdleTtlMs: CODING_AGENT_IDLE_MS,
+      // MCP Apps, for show_board: the gateway serves them from its own sandbox listener on the
+      // port after its own, which an instance's port block keeps free.
+      apps: { enabled: true },
       servers: {
-        [CODING_AGENT_SERVER]: {
-          transport: "stdio",
-          command: process.execPath,
-          args: [CODING_AGENT_SCRIPT],
-          cwd: stateDir,
-        },
+        ...(options.noCodingAgent
+          ? {}
+          : {
+              [CODING_AGENT_SERVER]: {
+                transport: "stdio",
+                command: process.execPath,
+                args: [CODING_AGENT_SCRIPT],
+                cwd: stateDir,
+              },
+            }),
       },
     },
     // No "Recent session creations" notice queued in a bot's main task for
@@ -850,6 +916,24 @@ export function devConfigContract(
       ...(bot.theme === undefined ? {} : { theme: bot.theme }),
     });
   }
+  // T3 Code's entry as the app writes it (packages/core/src/t3-code.ts), off or on, and only at
+  // the instance's own stand-in.
+  if (options.t3CodeSignIn) {
+    const mcp = contract.mcp!.servers as Record<string, Contract>;
+    mcp[T3_CODE_SERVER] = optional({
+      enabled: matching("true or false", (value) => typeof value === "boolean"),
+      url: t3CodeAddress(ports),
+      transport: "streamable-http",
+      auth: "oauth",
+      toolFilter: { include: ["t3_thread_send"] },
+    });
+  }
+  // The app switches Host Desktop on (`desktop.host.enabled` alone); its port stays this
+  // instance's scripted desktop, never this computer's own screen sharing.
+  (contract.desktop!.host as Record<string, unknown>).enabled = matching(
+    "true or false",
+    (value) => typeof value === "boolean",
+  );
   // The CLI stamps the version that last wrote the config, and the migrations
   // it considers applied, whenever it writes it.
   (contract as Record<string, unknown>).meta = optional({
@@ -932,8 +1016,14 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
         key !== "renewTimeoutMs" &&
         key !== "images" &&
         key !== "messageTool" &&
+        key !== "computer" &&
         key !== "httpApi" &&
         key !== "skillReview" &&
+        key !== "noCodingAgent" &&
+        key !== "t3CodeSignIn" &&
+        key !== "browser" &&
+        key !== "withNpm" &&
+        key !== "desktop" &&
         key !== "openclaw" &&
         key !== "standIns",
     ) ||
@@ -942,9 +1032,15 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).defaultLocalPairing) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).images) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).messageTool) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).computer) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).httpApi) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).skillReview) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).noCodingAgent) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).t3CodeSignIn) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).browser) ||
     !renewChoice((recorded as StartOptions).renewTimeoutMs) ||
+    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).withNpm) ||
+    ![undefined, "password", "none"].includes((recorded as StartOptions).desktop) ||
     ((recorded as StartOptions).openclaw !== undefined &&
       !isOpenclawVersion((recorded as StartOptions).openclaw)) ||
     !recordedStandIns((recorded as StartOptions).standIns)
@@ -1256,6 +1352,36 @@ export function execScopeProblem(scope: ExecScope): string | null {
     : `exec for ${scope.agentId ?? "the default scope"} must be denied; it is ${got}`;
 }
 
+/**
+ * OpenClaw's answer to `approvals get` when the gateway that owns the state changed under the
+ * request, as it does while a restart settles (#1230). In 2026.10.6, 2026.11.10 and 2026.11.11 the
+ * gateway's `exec.approvals.get` checks its owner when the request starts and again after its
+ * read, and sends "Error: Gateway state owner or requester changed; rerun against the current
+ * owner." from either. The CLI puts that in its own sentence after the state folder and port, and
+ * ends it by which check it was: after the read, that the outcome may be partial (a read changes
+ * nothing); at the start, that nothing was attempted. It prints the sentence as its one
+ * `cli_error` on stdout, and again on stderr.
+ */
+const APPROVALS_OWNER_CHANGED =
+  /^Gateway owning \/[^\n]* on local port \d{1,5} could not complete exec\.approvals\.get for default exec approvals: /;
+const APPROVALS_OWNER_CHANGED_ENDS: readonly string[] = [
+  "Error: Gateway state owner or requester changed; rerun against the current owner.. The outcome may be partial; inspect openclaw approvals get --json and the target before retrying. No local fallback was attempted.",
+  "Error: Gateway state owner or requester changed; rerun against the current owner.. No local mutation was attempted. Update the Gateway or fix authentication and retry. To run offline, stop the Gateway through its service owner, wait for ownership to release, then rerun this exact command.",
+];
+
+/**
+ * An `approvals get` that failed with that answer: its output holds exactly one top-level `ok:
+ * false` failure, of any type, and that one is a `cli_error` whose message is the whole sentence.
+ */
+function isApprovalsOwnerChanged(error: unknown): boolean {
+  const failures = commandFailures(error);
+  if (failures.length !== 1 || failures[0]!.type !== "cli_error") return false;
+  const message = failures[0]!.message;
+  if (typeof message !== "string") return false;
+  const head = APPROVALS_OWNER_CHANGED.exec(message);
+  return head !== null && APPROVALS_OWNER_CHANGED_ENDS.includes(message.slice(head[0].length));
+}
+
 /** Ask the running gateway what exec policy each bot actually gets. */
 export async function execPolicyProblems(inst: DevInstance): Promise<string[]> {
   // A read, so safe to try again.
@@ -1307,7 +1433,13 @@ function instancePortsToCheck(inst: DevInstance): number[] {
   } catch {
     // An unreadable record adds nothing; the processes are checked anyway.
   }
-  if (bots.length > 0 && ports.length === 2) {
+  let browser = false;
+  try {
+    browser = recordedStartOptions(inst).browser === true;
+  } catch {
+    // As above.
+  }
+  if ((bots.length > 0 || browser) && ports.length === 2) {
     const { pagesPort, defaultCdpPort, botCdpPorts } = browserPorts(
       { gatewayPort: ports[0]!, providerPort: ports[1]! },
       bots,
@@ -1439,10 +1571,24 @@ export async function start(
     images?: boolean;
     /** The message tool for every bot (`StartOptions.messageTool`). */
     messageTool?: boolean;
+    /** The computer tool for every bot (`StartOptions.computer`). */
+    computer?: boolean;
     /** The gateway's HTTP API (`StartOptions.httpApi`). */
     httpApi?: boolean;
     /** The background skill review (`StartOptions.skillReview`). */
     skillReview?: boolean;
+    /** No stand-in coding agent (`StartOptions.noCodingAgent`). */
+    noCodingAgent?: boolean;
+    /** T3 Code's tools with the app's own entry (`StartOptions.t3CodeSignIn`). */
+    t3CodeSignIn?: boolean;
+    iosT3ProofCa?: string;
+    iosT3ProofOrigin?: string;
+    /** The gateway's own browser without a plugin (`StartOptions.browser`). */
+    browser?: boolean;
+    /** The npm beside the gateway's Node on its `PATH` (`StartOptions.withNpm`). */
+    withNpm?: boolean;
+    /** What listens on the instance's desktop port (`StartOptions.desktop`). */
+    desktop?: "account" | "password" | "none";
   } = {},
 ): Promise<void> {
   assertInstanceStateDir(inst.stateDir, inst.name, inst.home);
@@ -1462,12 +1608,44 @@ export async function start(
   if (options.messageTool && inst.name === null) {
     throw new Error("the default instance never offers the message tool; use --instance <name>");
   }
+  if (options.computer && inst.name === null)
+    throw new Error("the default instance never offers the computer tool; use --instance <name>");
   if (options.httpApi && inst.name === null) {
     throw new Error("the default instance never serves the HTTP API; use --instance <name>");
   }
   if (options.skillReview && inst.name === null) {
     throw new Error("the default instance never reviews tasks for skills; use --instance <name>");
   }
+  let iosT3ProofAuthority: string | undefined;
+  if (options.iosT3ProofCa || options.iosT3ProofOrigin) {
+    const origin = URL.parse(options.iosT3ProofOrigin ?? "");
+    const ownAddress = Object.values(networkInterfaces()).some((interfaces) =>
+      interfaces?.some(
+        (address) =>
+          !address.internal && address.family === "IPv4" && address.address === origin?.hostname,
+      ),
+    );
+    // The iPhone check proves its stand-in this way.
+    if (
+      !mayTrustCheckName(inst.name) ||
+      (inst.name?.startsWith("ios-") && !options.t3CodeSignIn) ||
+      !options.iosT3ProofCa ||
+      !origin ||
+      origin.protocol !== "https:" ||
+      origin.origin !== options.iosT3ProofOrigin ||
+      Number(origin.port) < 49152 ||
+      !ownAddress
+    ) {
+      throw new Error(
+        "The T3 Code proof needs a named iPhone instance, its CA and its local HTTPS fixture.",
+      );
+    }
+    iosT3ProofAuthority = origin.host;
+  }
+  if (options.t3CodeSignIn && inst.name === null)
+    throw new Error("the default instance never offers T3 Code's tools; use --instance <name>");
+  if (options.browser && inst.name === null)
+    throw new Error("the default instance has no browser; use --instance <name>");
   if (!renewChoice(options.renewTimeoutMs)) {
     throw new Error(
       `--renew-timeout-ms must be one of ${BOT_BROWSER_CHOICES.renewTimeoutMs.join(", ")}`,
@@ -1480,8 +1658,14 @@ export async function start(
     ...(options.renewTimeoutMs !== undefined ? { renewTimeoutMs: options.renewTimeoutMs } : {}),
     ...(options.images ? { images: true } : {}),
     ...(options.messageTool ? { messageTool: true } : {}),
+    ...(options.computer ? { computer: true } : {}),
     ...(options.httpApi ? { httpApi: true } : {}),
     ...(options.skillReview ? { skillReview: true } : {}),
+    ...(options.noCodingAgent ? { noCodingAgent: true } : {}),
+    ...(options.t3CodeSignIn ? { t3CodeSignIn: true } : {}),
+    ...(options.browser ? { browser: true } : {}),
+    ...(options.withNpm ? { withNpm: true } : {}),
+    ...(options.desktop && options.desktop !== "account" ? { desktop: options.desktop } : {}),
   };
   // A test's stand-ins, refused here if they name a folder outside the temporary folder.
   const standIns = standInsDir(process.env);
@@ -1496,6 +1680,8 @@ export async function start(
     );
   }
   const browserBots = plugins.find((plugin) => plugin.botBrowsers)?.botBrowsers?.bots ?? [];
+  // A browser runs with a plugin's bot browsers, or with `--with-browser` alone.
+  const browsing = browserBots.length > 0 || startOptions.browser === true;
   if (options.renewTimeoutMs !== undefined && browserBots.length === 0) {
     throw new Error("--renew-timeout-ms needs a plugin that gives bots browsers (--with-plugin)");
   }
@@ -1504,7 +1690,7 @@ export async function start(
     return [pagesPort, defaultCdpPort, ...botCdpPorts];
   };
   // Found before anything changes, so a missing Chromium refuses the start.
-  if (browserBots.length > 0) developmentChromium(inst.checkout);
+  if (browsing) developmentChromium(inst.checkout);
   const runner = inst.runner;
   await withInstanceLock(inst, async () => {
     if (ownership(inst.stateDir) === "foreign") throw new ForeignStateError(inst.stateDir);
@@ -1521,16 +1707,17 @@ export async function start(
         const picked =
           inst.name === null
             ? DEFAULT_PORTS
-            : await choosePorts(
-                inst.name,
-                inst.home,
-                undefined,
-                browserPortOffsets(browserBots.length),
-              );
+            : await choosePorts(inst.name, inst.home, undefined, [
+                ...browserPortOffsets(browserBots.length),
+                DESKTOP_PORT_OFFSET,
+                ...(startOptions.t3CodeSignIn ? [T3_CODE_PORT_OFFSET] : []),
+              ]);
         for (const port of [
           picked.gatewayPort,
           picked.providerPort,
-          ...(browserBots.length > 0 ? browserPortsOf(picked) : []),
+          picked.gatewayPort + DESKTOP_PORT_OFFSET,
+          ...(browsing ? browserPortsOf(picked) : []),
+          ...(startOptions.t3CodeSignIn ? [t3CodePort(picked)] : []),
         ]) {
           if (await inst.listening(port)) {
             throw new Error(`port ${port} is in use by a process this tool did not start`);
@@ -1565,6 +1752,7 @@ export async function start(
         console.log(trustedCodeNotice(plugin));
         copyPlugin(plugin, inst.stateDir, PLUGIN_RULE);
       }
+      if (startOptions.withNpm) runner.giveNpm();
       writeFileAtomic(
         pluginsFile(inst),
         `${JSON.stringify(plugins.map(({ name, digest }) => ({ name, digest })))}\n`,
@@ -1589,10 +1777,23 @@ export async function start(
                 : {}),
               // The background skill review's answers, on an instance that reviews.
               ...(startOptions.skillReview ? { SCRIPTED_SKILL_REVIEW: "1" } : {}),
+              // The computer Host Desktop attaches to, on the port the config names.
+              ...(startOptions.desktop === "none"
+                ? {}
+                : {
+                    SCRIPTED_DESKTOP_PORT: String(ports.gatewayPort + DESKTOP_PORT_OFFSET),
+                    SCRIPTED_DESKTOP_RECORD: join(inst.runDir, DESKTOP_RECORD_FILE),
+                    SCRIPTED_DESKTOP_KIND: startOptions.desktop ?? "account",
+                  }),
               // The pages the development browser may open, when there is one.
-              ...(browserBots.length > 0
+              ...(browsing
                 ? { SCRIPTED_PAGES_PORT: String(browserPorts(ports, browserBots).pagesPort) }
                 : {}),
+              // T3 Code's stand-in, signed in to over HTTP (t3-code-http.ts).
+              ...(startOptions.t3CodeSignIn
+                ? { SCRIPTED_T3_CODE_PORT: String(t3CodePort(ports)) }
+                : {}),
+              ...(iosT3ProofAuthority ? { SCRIPTED_T3_HTTPS_AUTHORITY: iosT3ProofAuthority } : {}),
             },
           },
         ),
@@ -1602,9 +1803,17 @@ export async function start(
         scriptedWatch(inst, "the scripted provider", ports.providerPort),
         SCRIPTED_START_MS,
       );
-      if (browserBots.length > 0) {
+      if (browsing) {
         const { pagesPort } = browserPorts(ports, browserBots);
         await waitForStart(scriptedWatch(inst, "the scripted pages", pagesPort), SCRIPTED_START_MS);
+      }
+      if (startOptions.t3CodeSignIn) {
+        await waitForStart(
+          scriptedWatch(inst, "T3 Code's stand-in", t3CodePort(ports)),
+          SCRIPTED_START_MS,
+        );
+        // Where a host of this checkout finds it (`readDevConnection`), once the instance is proven.
+        writeFileAtomic(join(inst.runDir, T3_CODE_ADDRESS_FILE), `${t3CodeAddress(ports)}\n`);
       }
 
       const gatewayLog = openSync(join(inst.runDir, "gateway.log"), "w");
@@ -1612,6 +1821,7 @@ export async function start(
         runner.spawnGated(
           ["gateway", "run", "--port", String(ports.gatewayPort), "--bind", "loopback"],
           { stdio: ["ignore", gatewayLog, gatewayLog] },
+          options.iosT3ProofCa,
         ),
       );
       closeSync(gatewayLog);
@@ -1647,7 +1857,8 @@ export async function start(
     if (options.node) {
       console.log(`  machine         ${SCRIPTED_NODE_NAME}, node host pid ${marker?.nodePid}`);
     }
-    if (browserBots.length > 0) {
+    if (startOptions.t3CodeSignIn) console.log(`  T3 Code         ${t3CodeAddress(ports)}`);
+    if (browsing) {
       const { pagesPort, botCdpPorts } = browserPorts(ports, browserBots);
       console.log(`  scripted pages  http://127.0.0.1:${pagesPort}/scripted/pages/sign-in`);
       browserBots.forEach((bot, i) =>
@@ -1655,7 +1866,7 @@ export async function start(
       );
     }
     // Pip's workspace holds a picture and a git checkout for the Work pane's Files tab,
-    // seeded or not: the scenario check reads the picture on an unseeded instance.
+    // seeded or not.
     if (!options.firstBot) {
       const filesWorkspace = join(inst.stateDir, "workspaces", FILES_BOT);
       assertInside(filesWorkspace, inst.stateDir);
@@ -1876,6 +2087,7 @@ async function stopProcess(target: StopTarget, identify: Identify): Promise<bool
  */
 async function stopLocked(inst: DevInstance): Promise<void> {
   if (!lstatOrNull(inst.runFile)) {
+    forgetStandInAddress(inst);
     console.log(
       `Nothing to stop: this checkout has no running processes on record for ${label(inst)}.`,
     );
@@ -1898,6 +2110,7 @@ async function stopLocked(inst: DevInstance): Promise<void> {
     // The folder is gone or holds another run: the file proves nothing about
     // any process, so it is dropped and nothing is signalled.
     rmSync(inst.runFile, { force: true });
+    forgetStandInAddress(inst);
     console.log(
       `Discarded this checkout's stale run file for ${label(inst)}: ` +
         `${marker ? "its folder now holds another run" : "its folder is gone"}. Nothing was signalled.`,
@@ -1958,6 +2171,12 @@ async function stopLocked(inst: DevInstance): Promise<void> {
     );
   }
   rmSync(inst.runFile, { force: true });
+  forgetStandInAddress(inst);
+}
+
+/** T3 Code's stand-in goes with the run, so no later run finds its address. */
+function forgetStandInAddress(inst: DevInstance): void {
+  rmSync(join(inst.runDir, T3_CODE_ADDRESS_FILE), { force: true });
 }
 
 function lstatOrNull(path: string) {
@@ -2031,6 +2250,8 @@ export async function status(
   const owner = ownership(runner.stateDir);
   log(`instance    ${inst.name ?? "(default)"}`);
   log(`state dir   ${runner.stateDir} (${owner})`);
+  if (connection)
+    log(`desktop     127.0.0.1:${Number(new URL(connection.url).port) + DESKTOP_PORT_OFFSET}`);
   const marker = owner === "owned" ? readMarker(runner.stateDir) : null;
   for (const role of ["provider", "gateway", "node"] as const) {
     if (role === "node" && marker?.nodePid === undefined && marker?.nodePending !== true) continue;
@@ -2293,8 +2514,33 @@ export function isTransportFailure(error: unknown): boolean {
   // other than `gateway call`, such as `approvals get`, report that as a `cli_error`. They word
   // a connect the gateway didn't finish within the CLI's fixed 15 s as "gateway closed (4000):
   // connect timeout" (#883); `gateway call` reports the same as a transport error.
-  return /"type":\s*"gateway_transport_error"|Gateway not reachable at |gateway closed \(4000\): connect timeout/.test(
-    text,
+  return (
+    /"type":\s*"gateway_transport_error"|Gateway not reachable at |gateway closed \(4000\): connect timeout/.test(
+      text,
+    ) || isConnectTimeout(error)
+  );
+}
+
+/**
+ * The CLI's own failure when its `connect` request to the gateway timed out (#1233). In OpenClaw
+ * 2026.10.6, 2026.11.10 and 2026.11.11 the gateway client times that request out with
+ * `GatewayClientRequestTimeoutError` and wraps it in an error whose message is its name and
+ * words, and `gateway call` and `agent` print that message on stdout as their `cli_error`. They
+ * send their own request only once the connect has finished, so it wasn't sent. A request that
+ * timed out after the connect names its own method instead.
+ */
+const CONNECT_TIMED_OUT = "GatewayClientRequestTimeoutError: gateway request timeout for connect";
+
+/**
+ * A command that failed with `CONNECT_TIMED_OUT`: its output holds exactly one top-level `ok:
+ * false` failure, of any type, and that one is a `cli_error` with exactly those words.
+ */
+function isConnectTimeout(error: unknown): boolean {
+  const failures = commandFailures(error);
+  return (
+    failures.length === 1 &&
+    failures[0]!.type === "cli_error" &&
+    failures[0]!.message === CONNECT_TIMED_OUT
   );
 }
 
@@ -2309,9 +2555,10 @@ export const SEED_RETRY_DELAYS_MS: readonly number[] = [
 ];
 
 /**
- * `call`, tried again after each delay while it fails on transport; any other failure is thrown.
- * Only for reads. A write the gateway didn't answer may still be carried out, so the seed reads
- * what it did before writing again (`createSeedSession`, `runSeedTurn`).
+ * `call`, tried again after each delay while it fails on transport, or while `approvals get` meets
+ * the gateway's state owner changing (#1230); any other failure is thrown. Only for reads. A write
+ * the gateway didn't answer may still be carried out, so the seed reads what it did before writing
+ * again (`createSeedSession`, `runSeedTurn`).
  */
 export async function retryOnTransport<T>(
   call: () => Promise<T>,
@@ -2329,9 +2576,12 @@ export async function retryOnTransport<T>(
     try {
       return await call();
     } catch (error) {
-      if (!isTransportFailure(error) || attempt >= delays.length) throw error;
+      const ownerChanged = isApprovalsOwnerChanged(error);
+      if (!(ownerChanged || isTransportFailure(error)) || attempt >= delays.length) throw error;
       log(
-        `  the gateway didn't answer ${options.what ?? "a call"}; trying again in ${delays[attempt]! / 1000} s`,
+        ownerChanged
+          ? `  the gateway's state owner changed under ${options.what ?? "a call"}; asking again in ${delays[attempt]! / 1000} s`
+          : `  the gateway didn't answer ${options.what ?? "a call"}; trying again in ${delays[attempt]! / 1000} s`,
       );
       await wait(delays[attempt]!);
     }
@@ -2494,7 +2744,10 @@ export function isTurnTransportFailure(error: unknown): boolean {
 export function neverReachedGateway(error: unknown): boolean {
   const text = error instanceof Error ? error.message : String(error);
   if (/Gateway agent call timed out|\(accepted run /.test(text)) return false;
-  return /Gateway not reachable at |connect timeout|Opening handshake has timed out/.test(text);
+  return (
+    /Gateway not reachable at |connect timeout|Opening handshake has timed out/.test(text) ||
+    isConnectTimeout(error)
+  );
 }
 
 /**
@@ -3146,7 +3399,7 @@ async function seedScenarioExamples(
     return offeredInAnswer(answer.status, await answer.json(), session);
   };
   try {
-    await seedExamples(op, SCENARIO_EXAMPLES, {
+    await seedExamples(op, examplesToSeed(recordedStartOptions(inst)), {
       seeded: (example, key) => keys.get(example.botId)?.has(key) === true,
       seed: (example) => seedExampleExplained(op, example, console.log, offeredTools),
       log: console.log,
@@ -3655,11 +3908,16 @@ export async function restartGateway(inst: DevInstance, account?: string): Promi
 }
 
 const USAGE =
-  "usage: pnpm dev-gateway setup   (OpenClaw 2026.10.6 for this tool; start does it when needed)\n" +
-  "       pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-http-api] [--with-skill-review] [--with-plugin <plugin>]... [--renew-timeout-ms <ms>]\n" +
+  "usage: pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-computer] [--with-http-api] [--with-skill-review] [--no-coding-agent] [--with-browser] [--with-plugin <plugin>]... [--with-npm] [--renew-timeout-ms <ms>] [--desktop account|password|none]\n" +
   "       pnpm dev-gateway lock --instance <name> --agent <bot> --provider <provider> <profileId>\n" +
   "       pnpm dev-gateway unlock --instance <name> --agent <bot> --provider <provider>\n" +
   "       pnpm dev-gateway <list [--json]|prune>   (every instance on this machine)";
+
+const desktopKind = (value: string) => {
+  if (value !== "account" && value !== "password" && value !== "none")
+    throw new Error(`--desktop takes account, password or none, not ${JSON.stringify(value)}`);
+  return value;
+};
 
 export async function main(
   argv: string[],
@@ -3677,13 +3935,21 @@ export async function main(
       "run-id": { type: "string" },
       "with-plugin": { type: "string", multiple: true },
       "with-accounts": { type: "boolean", default: false },
+      "with-browser": { type: "boolean", default: false },
       "with-node": { type: "boolean", default: false },
       "default-local-pairing": { type: "boolean", default: false },
       "renew-timeout-ms": { type: "string" },
       "with-images": { type: "boolean", default: false },
       "with-message-tool": { type: "boolean", default: false },
+      "with-computer": { type: "boolean", default: false },
       "with-http-api": { type: "boolean", default: false },
       "with-skill-review": { type: "boolean", default: false },
+      "no-coding-agent": { type: "boolean", default: false },
+      "with-t3-code-sign-in": { type: "boolean", default: false },
+      "ios-t3-proof-ca": { type: "string" },
+      "ios-t3-proof-origin": { type: "string" },
+      "with-npm": { type: "boolean", default: false },
+      desktop: { type: "string" },
       agent: { type: "string" },
       provider: { type: "string" },
     },
@@ -3693,29 +3959,28 @@ export async function main(
   // The selector is validated before any command runs or any path is built.
   const selected = selectInstance(values.instance, env);
   const [command, ...rest] = positionals;
-  // Start options are refused before any command runs, setup, list and prune included.
+  // Start options are refused before any command runs, list and prune included.
   if (command && command !== "start" && command !== "up") {
     for (const option of [
       "default-local-pairing",
       "first-bot",
       "with-images",
       "with-message-tool",
+      "with-computer",
       "with-http-api",
       "with-skill-review",
+      "no-coding-agent",
+      "with-t3-code-sign-in",
+      "ios-t3-proof-ca",
+      "ios-t3-proof-origin",
+      "with-browser",
+      "with-npm",
       "renew-timeout-ms",
+      "desktop",
     ] as const) {
       if (values[option] !== undefined && values[option] !== false)
         throw new Error(`--${option} is a start option; ${command} does not take it`);
     }
-  }
-  if (command === "setup") {
-    if (selected !== null)
-      throw new Error("setup is for this checkout; it does not take --instance");
-    if (env.OPENCLAW_BIN) {
-      const { version } = openclawProgram(env);
-      console.log(`OPENCLAW_BIN is OpenClaw ${version}; nothing to set up.`);
-    } else await setupOpenclaw(PINNED_DIR, env);
-    return;
   }
   if (command === "list" || command === "prune") {
     if (selected !== null) {
@@ -3759,13 +4024,23 @@ export async function main(
         ...(runId ? { runId } : {}),
         plugins: values["with-plugin"] ?? [],
         accounts: values["with-accounts"],
+        browser: values["with-browser"],
         firstBot: values["first-bot"],
         defaultLocalPairing: values["default-local-pairing"],
         node: values["with-node"],
         images: values["with-images"],
         messageTool: values["with-message-tool"],
+        computer: values["with-computer"],
         httpApi: values["with-http-api"],
         skillReview: values["with-skill-review"],
+        noCodingAgent: values["no-coding-agent"],
+        t3CodeSignIn: values["with-t3-code-sign-in"],
+        ...(values["ios-t3-proof-ca"] ? { iosT3ProofCa: values["ios-t3-proof-ca"] } : {}),
+        ...(values["ios-t3-proof-origin"]
+          ? { iosT3ProofOrigin: values["ios-t3-proof-origin"] }
+          : {}),
+        withNpm: values["with-npm"],
+        ...(values.desktop !== undefined ? { desktop: desktopKind(values.desktop) } : {}),
         ...(renew !== undefined ? { renewTimeoutMs: Number(renew) } : {}),
       });
     case "stop":

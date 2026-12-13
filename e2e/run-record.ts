@@ -7,8 +7,8 @@
 
 import {
   existsSync,
-  lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -19,6 +19,8 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
+import { RUN_DIR } from "../tools/dev-gateway/src/env.ts";
+import { runDirFor } from "../tools/dev-gateway/src/instance.ts";
 import {
   processIdentity,
   processVerdict,
@@ -26,6 +28,7 @@ import {
   type Identify,
 } from "../tools/dev-gateway/src/state-guard.ts";
 
+const ROOT = join(import.meta.dirname, "..");
 export const TEMP_PREFIX = "clawtrate-e2e-";
 
 export type Proc = { pid: number; identity: string };
@@ -33,12 +36,8 @@ export type Proc = { pid: number; identity: string };
 export type RunRecord = {
   run: string;
   runner: Proc;
-  /**
-   * Each instance with the run id this run gave it, written before its start, and the home folder
-   * the tool started it under when that is one of the run's own folders rather than the runner's
-   * home (e2e/dev-gateway-path.spec.ts): its state folder is there, so its reset runs there too.
-   */
-  instances: { name: string; runId: string; home?: string }[];
+  /** Each instance with the run id this run gave it, written before its start. */
+  instances: { name: string; runId: string }[];
   /** Written before the preview host is spawned; it is gated until `host` is written. */
   hostPending?: true;
   host: Proc | null;
@@ -73,26 +72,30 @@ const isProc = (p: unknown): p is Proc =>
 
 /**
  * What follows `e2e-<run>` in the name of each instance a run starts: the run's own and the
- * sentinel (e2e/global-setup.ts), and each spec's own instance, named in that spec.
+ * sentinel (e2e/global-setup.ts), and each spec's own instance, named in that spec. The suffixes
+ * of specs since removed stay, so a run of theirs that was cut short is still recovered.
  */
 export const INSTANCE_SUFFIXES = [
   "",
   "-other",
   "-acct",
-  "-computer",
-  "-voice",
-  "-setup",
   "-skills",
-  "-firstrun",
   "-gwbot",
   "-tools",
   "-path",
+  "-phone",
+  "-native",
+  "-help",
+  "-helpbot",
+  "-found",
+  "-claude",
+  // The engine's own runs (e2e-engine/global-setup.ts): an engine's home, with no gateway.
+  "-engine",
 ] as const;
 
 export function readRecord(path: string): RunRecord | null {
   try {
     const record = JSON.parse(readFileSync(path, "utf8")) as RunRecord;
-    const root = tempRoot(record);
     if (
       /^[0-9a-f]{8}$/.test(record.run) &&
       (record.tmp === undefined || isTempRoot(record.tmp)) &&
@@ -102,17 +105,16 @@ export function readRecord(path: string): RunRecord | null {
       (record.hostPending === undefined || record.hostPending === true) &&
       Array.isArray(record.instances) &&
       Array.isArray(record.dirs) &&
-      // Only this run's own instances, each with a run id of the tool's format, and a home only
-      // when it is one of the run's own temporary folders and stays there.
+      // Only this run's own instances, each with a run id of the tool's format. A record with any
+      // entry naming a `home` (an earlier version's, for a check started under a home in the
+      // run's folders) is not read at all, whatever that entry's suffix: the whole record, its
+      // instances and folders are left alone, since a reset would run in the wrong home.
       record.instances.every(
         (entry) =>
           INSTANCE_SUFFIXES.some((suffix) => entry?.name === `e2e-${record.run}${suffix}`) &&
           typeof entry.runId === "string" &&
           /^[0-9a-f]{48}$/.test(entry.runId) &&
-          (entry.home === undefined ||
-            (record.dirs.includes(entry.home) &&
-              isRunTempDir(entry.home, root) &&
-              staysIn(entry.home, root))),
+          !("home" in entry),
       )
     ) {
       return record;
@@ -169,6 +171,17 @@ export function successorAtCleanUp(path: string, runner: Proc): Proc | undefined
 export const isRunTempDir = (dir: unknown, root: string = tmpdir()): dir is string =>
   typeof dir === "string" && dirname(dir) === root && basename(dir).startsWith(TEMP_PREFIX);
 
+/**
+ * A folder of the run's own at the temporary root resolved, for a check that needs a path with
+ * no link on the way, with the record's `tmp` set to that root: a folder made at a root reached
+ * through a link and recorded against the link would never be removed (#1401, 13).
+ */
+export function resolvedRunDir(record: RunRecord): string {
+  const root = realpathSync(tmpdir());
+  record.tmp = root;
+  return mkdtempSync(join(root, TEMP_PREFIX));
+}
+
 /** The temporary folder a record's run made its folders in. */
 const tempRoot = (record: RunRecord) => record.tmp ?? tmpdir();
 
@@ -192,41 +205,68 @@ export function isTempRoot(dir: unknown): dir is string {
   }
 }
 
+export function defaultLogsDir(env: NodeJS.ProcessEnv = process.env): string | null {
+  const run = env.CLAWTRATE_E2E_RUN;
+  return run && /^[0-9a-f]{8}$/.test(run) ? join(ROOT, "test-results", run, "logs") : null;
+}
+
 /**
- * Whether a run's folder stays inside its temporary folder: a folder, not a link, whose real
- * path is directly in the temporary folder's. One already gone leads nowhere.
+ * Copy an instance's gateway and scripted-model logs before `reset` removes its run folder,
+ * redacting the instance's gateway token. Reads only an instance whose `connection.json`
+ * carries `runId`. Never throws, so a log that cannot be saved never blocks teardown.
  */
-function staysIn(dir: string, root: string): boolean {
-  let stat;
+export function saveInstanceLogs(
+  instance: string,
+  runId: string,
+  output: string,
+  runRoot: string = RUN_DIR,
+): void {
   try {
-    stat = lstatSync(dir);
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT";
-  }
-  if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
-  try {
-    return realpathSync(dir) === join(realpathSync(root), basename(dir));
+    const runDir = runDirFor(instance, runRoot);
+    const connectionPath = join(runDir, "connection.json");
+    if (!existsSync(connectionPath)) return;
+    const connection = JSON.parse(readFileSync(connectionPath, "utf8")) as {
+      token?: unknown;
+      runId?: unknown;
+    };
+    if (typeof connection.token !== "string" || !connection.token || connection.runId !== runId) {
+      return;
+    }
+    for (const file of ["gateway.log", "provider.log"]) {
+      try {
+        const text = readFileSync(join(runDir, file), "utf8");
+        mkdirSync(output, { recursive: true });
+        writeFileSync(join(output, file), text.replaceAll(connection.token, "[redacted]"), {
+          mode: 0o600,
+        });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+          console.warn(`Could not save ${instance}'s ${file}.`);
+        }
+      }
+    }
   } catch {
-    return false;
+    console.warn(`Could not save ${instance}'s logs.`);
   }
 }
 
 /**
  * Remove everything a record lists, synchronously, so it also works from a
  * signal or exit handler. The preview host is signalled only while it is
- * still the recorded process. Each instance goes through `reset` by name and
- * run id, which proves its processes itself, under the home it was started in.
+ * still the recorded process. Each instance's logs are saved to the run's
+ * results folder before `reset` removes its run folder; each instance then
+ * goes through `reset` by name and run id, which proves its processes itself.
  * The run's folders go last, only once the host is proven gone and every reset
- * has succeeded: an instance's home is one of them. If that cannot be
- * determined, they are kept. Returns what could not be cleaned up; the record
- * is removed only when nothing is left.
+ * has succeeded. If that cannot be determined, they are kept. Returns what
+ * could not be cleaned up; the record is removed only when nothing is left.
  */
 export function cleanUp(
   dir: string,
   record: RunRecord,
-  reset: (name: string, runId: string, home?: string) => void,
+  reset: (name: string, runId: string) => void,
   identify: Identify = processIdentity,
   hostStopMs = 10_000,
+  options: { logsDir?: string | null; runRoot?: string } = {},
 ): string[] {
   const problems: string[] = [];
   // A pending host without a record never ran: its gate opens only after the record.
@@ -254,9 +294,11 @@ export function cleanUp(
       );
     }
   }
-  for (const { name, runId, home } of [...record.instances].reverse()) {
+  const logsDir = options.logsDir === undefined ? defaultLogsDir() : options.logsDir;
+  for (const { name, runId } of [...record.instances].reverse()) {
+    if (logsDir !== null) saveInstanceLogs(name, runId, join(logsDir, name), options.runRoot);
     try {
-      reset(name, runId, home);
+      reset(name, runId);
     } catch (error) {
       problems.push(`reset ${name}: ${String(error)}`);
     }
@@ -278,7 +320,7 @@ export function cleanUp(
  */
 export function recoverDeadRuns(
   dir: string,
-  reset: (name: string, runId: string, home?: string) => void,
+  reset: (name: string, runId: string) => void,
   log: (line: string) => void = console.log,
   identify: Identify = processIdentity,
 ): void {
@@ -303,7 +345,7 @@ export function recoverDeadRuns(
       continue;
     }
     log(`Cleaning up interrupted end-to-end run ${record.run}`);
-    const problems = cleanUp(dir, record, reset, identify);
+    const problems = cleanUp(dir, record, reset, identify, undefined, { logsDir: null });
     for (const problem of problems) log(problem);
   }
   forgetFinishedCleanUps(dir, identify);

@@ -13,10 +13,14 @@ import {
   SIDEBAR_WRITE_ATTEMPTS,
   type SidebarContext,
 } from "../src/sidebar.ts";
+import { parseBridgeCommand } from "../src/bridge.ts";
 import { MAX_BOTS } from "../src/state-bounds.ts";
 
 /** A user-preference store that answers like `users.prefs` (compare-and-set). */
-function prefsStore(initial: unknown, options: { identity?: boolean; meddle?: number } = {}) {
+function prefsStore(
+  initial: unknown,
+  options: { identity?: boolean; meddle?: number; bots?: string[] } = {},
+) {
   let value: unknown = initial;
   let meddle = options.meddle ?? 0;
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
@@ -25,6 +29,13 @@ function prefsStore(initial: unknown, options: { identity?: boolean; meddle?: nu
     request: async (method, raw) => {
       const params = raw as Record<string, unknown>;
       calls.push({ method, params });
+      if (method === "agents.list")
+        return {
+          mainKey: "main",
+          scope: "per-sender",
+          defaultId: "a",
+          agents: options.bots?.map((id) => ({ id })),
+        };
       if (options.identity === false) return { status: "no_durable_identity" };
       if (method === "users.prefs.get")
         return { status: "ok", entries: value === undefined ? {} : { [SIDEBAR_PREF_KEY]: value } };
@@ -170,6 +181,27 @@ describe("the rail's arrangement on the gateway", () => {
     ).toThrow(`At most ${MAX_SIDEBAR_BOTS} bots can be pinned.`);
   });
 
+  it("F-014: hiding past the cap is refused before the pin is touched; Unhide and a Hide below the cap still work", () => {
+    const hidden = Array.from({ length: MAX_SIDEBAR_BOTS }, (_, index) => `b${index}`);
+    const full = parseSidebar({ pins: ["otto"], hidden });
+    expect(() => applySidebarChange(full, { op: "hide", botId: "otto", hidden: true })).toThrow(
+      `At most ${MAX_SIDEBAR_BOTS} bots can be hidden.`,
+    );
+    const fewer = applySidebarChange(full, { op: "hide", botId: "b0", hidden: false });
+    expect(applySidebarChange(fewer, { op: "hide", botId: "otto", hidden: true })).toMatchObject({
+      pins: [],
+      hidden: [...hidden.slice(1), "otto"],
+    });
+  });
+
+  it("F-014: a hidden bot can't be pinned; a pin it kept can still be taken away", () => {
+    const prefs = parseSidebar({ pins: ["otto"], hidden: ["otto", "pip"] });
+    expect(() => applySidebarChange(prefs, { op: "pin", botId: "pip", pinned: true })).toThrow(
+      "A hidden bot can't be pinned.",
+    );
+    expect(applySidebarChange(prefs, { op: "pin", botId: "otto", pinned: false }).pins).toEqual([]);
+  });
+
   it("F-014: a move keeps every other bot where the gateway holds it, so another device's move made meanwhile survives", async () => {
     // Another device moves Cato to the front between our read and our write.
     let value: unknown = {
@@ -214,6 +246,143 @@ describe("the rail's arrangement on the gateway", () => {
       shown: ["bree", "cato", "atlas"],
     });
     expect(moved.order).toEqual(["bree", "cato", "atlas"]);
+  });
+
+  it("F-417: Done saves reordered pins and a section in one revision, preserving the slots of other bots", async () => {
+    const prefs = parseSidebar({
+      pins: ["a", "b"],
+      sections: [{ name: "Planning", bots: ["e", "c"] }],
+      order: ["c", "d", "e", "hidden"],
+      hidden: ["hidden"],
+    });
+    const bots = ["a", "b", "c", "d", "e", "hidden"];
+    const store = prefsStore(prefs, { bots });
+    const change = {
+      op: "edit-order" as const,
+      shown: ["d", "c", "e"],
+      groups: [
+        { from: ["a", "b"], to: ["b", "a"] },
+        { section: "Planning", from: ["c", "e"], to: ["e", "c"] },
+      ],
+    };
+    const result = await changeSidebar(store.ctx, change, null);
+    expect(result.prefs).toEqual({
+      ...prefs,
+      pins: ["b", "a"],
+      order: ["e", "d", "c", "hidden"],
+      rev: 1,
+    });
+    expect(store.calls.filter((call) => call.method === "users.prefs.set")).toHaveLength(1);
+    const stale = prefsStore({ ...prefs, order: ["e", "d", "c", "hidden"] }, { bots });
+    await expect(changeSidebar(stale.ctx, change, null)).rejects.toThrow("bots changed");
+    expect(stale.calls.some((call) => call.method === "users.prefs.set")).toBe(false);
+  });
+
+  it("F-417: a full order keeps saved slots and refuses a move that cannot fit", () => {
+    const shown = Array.from({ length: MAX_SIDEBAR_BOTS }, (_, i) => `bot-${i}`);
+    const prefs = parseSidebar({ order: ["bot-0", "offscreen", "bot-1"] });
+    const reorder = (from: string[], to: string[]) =>
+      applySidebarChange(prefs, { op: "edit-order", shown, groups: [{ section: null, from, to }] });
+    const next = reorder(["bot-0", "bot-1"], ["bot-1", "bot-0"]);
+    expect(next.order).toEqual(["bot-1", "offscreen", "bot-0", ...shown.slice(2, -1)]);
+    expect(() => reorder(["bot-0", shown.at(-1)!], [shown.at(-1)!, "bot-0"])).toThrow(
+      "at most 32 bots",
+    );
+  });
+
+  it("F-417: an incomplete roster cannot remove a saved position", async () => {
+    const store = prefsStore({ order: ["a", "offscreen", "b"] });
+    await expect(
+      changeSidebar(
+        store.ctx,
+        {
+          op: "edit-order",
+          shown: ["a", "b"],
+          groups: [{ section: null, from: ["a", "b"], to: ["b", "a"] }],
+        },
+        null,
+      ),
+    ).rejects.toThrow("bot list didn't come back whole");
+    expect(store.calls.some((call) => call.method === "users.prefs.set")).toBe(false);
+  });
+
+  it("F-417: the bridge requires a permutation of each group's bots", () => {
+    const command = (groups: unknown) => ({
+      type: "changeSidebar",
+      base: null,
+      change: { op: "edit-order", shown: ["a", "b"], groups },
+    });
+    const group = { section: null, from: ["a", "b"], to: ["b", "a"] };
+    expect(parseBridgeCommand(command([group]))).toEqual(command([group]));
+    for (const groups of [
+      [null],
+      [group, group],
+      [{ ...group, to: ["b", "c"] }],
+      [{ ...group, from: ["b", "b"] }],
+      [{ ...group, to: ["a", "a"] }],
+    ])
+      expect(() => parseBridgeCommand(command(groups))).toThrow();
+  });
+
+  it("F-624: a pinned bot moves among the pinned bots, in their own order, and leaves the list's order alone", () => {
+    const from = parseSidebar({ pins: ["atlas", "bree", "cato"], order: ["dax", "eve"] });
+    const moved = applySidebarChange(from, {
+      op: "move",
+      botId: "cato",
+      before: "atlas",
+      shown: ["atlas", "bree", "cato"],
+      pinned: true,
+    });
+    expect(moved.pins).toEqual(["cato", "atlas", "bree"]);
+    expect(moved.order).toEqual(["dax", "eve"]);
+    // A bot that is not pinned is not moved among the pins.
+    expect(
+      applySidebarChange(from, { op: "move", botId: "dax", before: null, shown: [], pinned: true }),
+    ).toEqual(from);
+  });
+
+  it("F-624: a move from another sort starts the order again from the order shown", () => {
+    const from = parseSidebar({ order: ["atlas", "bree", "cato"] });
+    // Shown by recent activity as Cato, Atlas, Bree; Bree is dragged to the top.
+    const moved = applySidebarChange(from, {
+      op: "move",
+      botId: "bree",
+      before: "cato",
+      shown: ["cato", "atlas", "bree"],
+      restart: true,
+    });
+    expect(moved.order).toEqual(["bree", "cato", "atlas"]);
+    // Without restart, the stored order is where it moves.
+    expect(
+      applySidebarChange(from, {
+        op: "move",
+        botId: "bree",
+        before: "cato",
+        shown: ["cato", "atlas", "bree"],
+      }).order,
+    ).toEqual(["atlas", "bree", "cato"]);
+  });
+
+  it("F-624: a bot that is gone leaves the order on the next move; a bot made later is not in it, so it goes last", () => {
+    const from = parseSidebar({ order: ["atlas", "gone", "bree"], pins: ["cato", "lost"] });
+    const moved = applySidebarChange(from, {
+      op: "move",
+      botId: "bree",
+      before: "atlas",
+      shown: ["atlas", "bree"],
+      known: ["atlas", "bree", "cato", "dax"],
+    });
+    expect(moved.order).toEqual(["bree", "atlas"]);
+    expect(moved.pins).toEqual(["cato", "lost"]);
+    const pins = applySidebarChange(from, {
+      op: "move",
+      botId: "cato",
+      before: null,
+      shown: ["cato"],
+      pinned: true,
+      known: ["atlas", "bree", "cato"],
+    });
+    expect(pins.pins).toEqual(["cato"]);
   });
 
   it("gives up after a bounded number of conflicts", async () => {

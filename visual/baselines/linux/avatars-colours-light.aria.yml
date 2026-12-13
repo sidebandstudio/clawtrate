@@ -1,0 +1,108 @@
+- main:
+  - table:
+    - rowgroup:
+      - row "clawling idle clawling working shellfolk idle shellfolk working lantern idle lantern working":
+        - columnheader
+        - columnheader "clawling idle"
+        - columnheader "clawling working"
+        - columnheader "shellfolk idle"
+        - columnheader "shellfolk working"
+        - columnheader "lantern idle"
+        - columnheader "lantern working"
+    - rowgroup:
+      - row "black 32":
+        - rowheader "black 32"
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+      - row "black 40":
+        - rowheader "black 40"
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+      - row "white 32":
+        - rowheader "white 32"
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+      - row "white 40":
+        - rowheader "white 40"
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+      - row "grey 32":
+        - rowheader "grey 32"
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+      - row "grey 40":
+        - rowheader "grey 40"
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+      - row "teal 32":
+        - rowheader "teal 32"
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+      - row "teal 40":
+        - rowheader "teal 40"
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+      - row "navy 32":
+        - rowheader "navy 32"
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+      - row "navy 40":
+        - rowheader "navy 40"
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+      - row "magenta 32":
+        - rowheader "magenta 32"
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+      - row "magenta 40":
+        - rowheader "magenta 40"
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell
+        - cell

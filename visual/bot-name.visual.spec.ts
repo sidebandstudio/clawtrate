@@ -4,7 +4,7 @@
 // named for what they do; a name the bot wrote is shown only as text; the bot's settings list its
 // recent name changes; a connection that can't change bots shows no Undo. The scenes
 // are written in the gateway's own shapes (apps/desktop/src/fixture/bot-name.ts); the live check
-// is in e2e/accounts.spec.ts.
+// is in e2e-engine/accounts-more.spec.ts.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/types.ts";
 import { contextFor, expect, openFixture, settle, SIZES, THEMES } from "./fixture.ts";
@@ -37,8 +37,19 @@ for (const size of [WIDE, PHONE]) {
       test.use(contextFor(size, theme));
       const scenes =
         size === WIDE && theme === "dark"
-          ? ["bot-name", "bot-name-own", "bot-name-file", "bot-name-undone", "bot-name-read-only"]
-          : ["bot-name"];
+          ? [
+              "bot-name",
+              "bot-name-own",
+              "bot-name-file",
+              "bot-name-undone",
+              "bot-name-read-only",
+              "bot-name-changes",
+              "bot-name-code-mode",
+              "bot-name-found",
+            ]
+          : theme === "dark"
+            ? ["bot-name", "bot-name-changes", "bot-name-code-mode", "bot-name-found"]
+            : ["bot-name"];
       for (const scene of scenes) {
         test(`F-552: ${scene} matches its baseline`, async ({ page }) => {
           await open(page, scene, theme);
@@ -47,6 +58,16 @@ for (const size of [WIDE, PHONE]) {
           await expect(page).toHaveScreenshot(`bot-name-${scene}-${theme}-${size.name}.png`);
         });
       }
+      if (theme === "dark")
+        test("F-552: the identity file's name, renamed with its pill, matches its baseline", async ({
+          page,
+        }) => {
+          await open(page, "bot-name-found", theme);
+          await line(page).getByRole("button", { name: "Rename to Johnny" }).click();
+          await expect(line(page).getByRole("status")).toHaveText("Renamed to Johnny");
+          await settle(page);
+          await expect(page).toHaveScreenshot(`bot-name-found-pressed-${theme}-${size.name}.png`);
+        });
       if (size === WIDE && theme === "dark")
         test("F-552: the bot's recent name changes match their baseline", async ({ page }) => {
           await open(page, "bot-name", theme, SETTINGS);
@@ -77,6 +98,51 @@ test.describe("bot name behaviour", () => {
     );
     await expect(line(page).getByRole("button", { name: "Undo: back to New bot" })).toBeVisible();
     expect(await sent(page)).toEqual([]);
+  });
+
+  test("F-552: an edit by the file's absolute path, as a list of changes or from a Code Mode cell, renames the bot everywhere, with Undo", async ({
+    page,
+  }) => {
+    for (const scene of ["bot-name-changes", "bot-name-code-mode"]) {
+      await open(page, scene, "dark");
+      await expect(line(page).getByRole("status"), scene).toHaveText(
+        "New bot renamed itself to Johnny",
+      );
+      await expect(
+        line(page).getByRole("button", { name: "Undo: back to New bot" }),
+        scene,
+      ).toBeVisible();
+      await expect(page.locator(".title-pill-name"), scene).toHaveText("Johnny");
+      await expect(page.getByTestId("bot-list"), scene).toContainText("Johnny");
+      await expect(page.getByTestId("bot-list"), scene).not.toContainText("New bot");
+    }
+  });
+
+  test("F-552: an identity file that names the bot otherwise offers the name, and the pill renames it by hand", async ({
+    page,
+  }) => {
+    await open(page, "bot-name-found", "dark");
+    await expect(line(page).getByRole("status")).toHaveText("New bot now calls itself Johnny.");
+    await expect(page.locator(".title-pill-name")).toHaveText("New bot");
+    // The ordinary grey pill, and no Undo: nothing was renamed.
+    const pill = line(page).getByRole("button", { name: "Rename to Johnny" });
+    await expect(pill).toHaveClass(/\bbutton\b/);
+    await expect(pill).not.toHaveAttribute("data-variant");
+    await expect(line(page).getByRole("button", { name: /^Undo/ })).toHaveCount(0);
+    await pill.click();
+    const commands = await page.evaluate(() =>
+      (window as unknown as Fixture).clawtrateFixture.sent.filter(
+        (command) => command.type === "renameBot",
+      ),
+    );
+    expect(commands).toEqual([
+      expect.objectContaining({ botId: "new-bot", name: "Johnny", seen: "New bot" }),
+    ]);
+    await expect(line(page).getByRole("status")).toHaveText("Renamed to Johnny");
+    // Announced as the hand rename is.
+    await expect(page.getByTestId("announcer")).toHaveText("Renamed to Johnny");
+    await expect(line(page).getByRole("button", { name: "Undo: back to New bot" })).toBeVisible();
+    await expect(page.locator(".title-pill-name")).toHaveText("Johnny");
   });
 
   test("F-552: a turn with no name write leaves the bot named as it was", async ({ page }) => {
@@ -246,5 +312,7 @@ test.describe("bot name behaviour", () => {
     await changes.getByRole("button", { name: "Undo: back to New bot" }).click();
     await expect(changes).toContainText("Put back to New bot");
     await expect(changes.getByRole("button")).toHaveCount(0);
+    // A screen reader hears it, in the line's words.
+    await expect(page.getByTestId("work-announcer")).toHaveText("Back to New bot.");
   });
 });

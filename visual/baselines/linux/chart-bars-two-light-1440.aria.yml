@@ -1,0 +1,191 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+        - listitem:
+          - button "Printer offline again"
+        - listitem:
+          - button "Show all 14"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
+    - status: The gateway didn't hand this file over, so it can't be saved.
+    - toolbar "Message actions":
+      - button "More"
+    - group: Worked 1 action
+    - paragraph: And the route as a spreadsheet?
+    - toolbar "Message actions":
+      - button "More"
+    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+    - button "Save route.csv": Save
+    - status
+    - paragraph: Send the leg log as a table.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Here it is.
+    - button "trail-log.csv, CSV, 507 B. Open in the Work pane.": trail-log.csv CSV · 507 B
+    - button "Save trail-log.csv": Save
+    - status
+    - toolbar "Message actions":
+      - button "More"
+    - status
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Close work panel"
+  - heading "Otto" [level=2]
+  - button "About changing Otto's name"
+  - paragraph: home server operations
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files" [selected]
+    - tab "Computer"
+    - tab "Settings"
+  - tabpanel "Files":
+    - button "Back to this task's files"
+    - heading "trail-log.csv" [level=3]
+    - button "About trail-log.csv"
+    - button "Download trail-log.csv"
+    - button "Copy the text of trail-log.csv"
+    - button "Show in the whole window"
+    - paragraph:
+      - button "Show in chat"
+    - button "Previous file"
+    - text: File 5 of 5
+    - button "Next file" [disabled]
+    - tablist "View":
+      - tab "Preview" [selected]
+      - tab "Source"
+    - textbox "Filter rows"
+    - tablist "See as":
+      - tab "Table"
+      - tab "Chart" [selected]
+    - status: 12 rows
+    - button "Copy table"
+    - radiogroup "Kind of chart":
+      - radio "Bars" [checked]
+      - radio "Line"
+    - text: By
+    - combobox "By category":
+      - option "leg" [selected]
+      - option "stop"
+      - option "km"
+      - option "climb_m"
+      - option "surface"
+      - option "note"
+      - option "Row number"
+    - group "Values drawn":
+      - button "km values" [pressed]: km
+      - button "climb_m values" [pressed]: climb_m
+    - group "Chart of km, climb_m by leg. Arrow keys go through the values."
+    - status
+    - 'table "trail-log.csv: km, climb_m by leg"':
+      - caption: "trail-log.csv: km, climb_m by leg"
+      - rowgroup:
+        - row "leg km climb_m":
+          - columnheader "leg"
+          - columnheader "km"
+          - columnheader "climb_m"
+      - rowgroup:
+        - row "L1 0 0":
+          - rowheader "L1"
+          - cell "0"
+          - cell "0"
+        - row "L2 3.1 120":
+          - rowheader "L2"
+          - cell "3.1"
+          - cell "120"
+        - row "L10 21.4 15":
+          - rowheader "L10"
+          - cell "21.4"
+          - cell "15"
+        - row "L3 6.0 410":
+          - rowheader "L3"
+          - cell "6.0"
+          - cell "410"
+        - row "L4 7.5 -35":
+          - rowheader "L4"
+          - cell "7.5"
+          - cell "-35"
+        - row "L5 8.2 160":
+          - rowheader "L5"
+          - cell "8.2"
+          - cell "160"
+        - row "L6 9.0 -120":
+          - rowheader "L6"
+          - cell "9.0"
+          - cell "-120"
+        - row "L7 13.8 -300":
+          - rowheader "L7"
+          - cell "13.8"
+          - cell "-300"
+        - row "L8 16.1 -40":
+          - rowheader "L8"
+          - cell "16.1"
+          - cell "-40"
+        - row "L9 18.0 30":
+          - rowheader "L9"
+          - cell "18.0"
+          - cell "30"
+        - row "L11 23.0 No value":
+          - rowheader "L11"
+          - cell "23.0"
+          - cell "No value"
+        - row "L12 24.2 10":
+          - rowheader "L12"
+          - cell "24.2"
+          - cell "10"
+    - status
+  - status
+- status

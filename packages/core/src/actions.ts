@@ -11,6 +11,7 @@
 // `action-words.ts`.
 
 import { T3_CODE_TOOLS } from "./cards.ts";
+import { mcpAppOf } from "./mapping.ts";
 import {
   FORMS,
   LABELS,
@@ -23,6 +24,7 @@ import {
   PROBLEM_WORDS,
   SCHEDULE,
   SHORT_WORDS,
+  SHORT_WORDS_MANY,
   STATE_WORDS,
   VERBS,
   count,
@@ -33,7 +35,6 @@ import {
   someonesTask,
   spokenSeconds,
   theGoalStatus,
-  tookWords,
   type VerbForms,
 } from "./action-words.ts";
 
@@ -133,6 +134,8 @@ export type ReadingContext = {
    * leaves out command lines, exit codes and the readable view's command.
    */
   quiet?: boolean;
+  /** Where a command that names no host ran, when not the gateway's host (`Transcript.runsOn`). */
+  runsOn?: string;
 };
 
 // Small helpers ----------------------------------------------------------------------
@@ -437,6 +440,46 @@ const TABLE: Record<string, ActionKind> = {
 };
 
 /**
+ * What a `subagents` call does that gives the person nothing: listing helpers, waiting on them,
+ * stopping one, or steering one (OpenClaw 2026.11.10: `list`, `wait`, `cancel`; 2026.10.6: `list`,
+ * `kill`, `steer`). Their results come back to the bot, not to the person.
+ */
+const subagentWork = (action: string) =>
+  action === "list" ||
+  action === "wait" ||
+  action === "cancel" ||
+  action === "kill" ||
+  action === "steer";
+
+/**
+ * A call of this tool hands something back to the person, or will: a message to them or to
+ * another bot (whose result comes back), a task or helper it starts, a question, a picture or
+ * other media, a message in a chat. Every other call is work toward an answer, not one (#1244). A
+ * `subagents` call is judged by its action (`argumentsText`, as history keeps its arguments): one
+ * that gives the person nothing is work; an action that can't be read counts as handing back.
+ */
+export function handsBack(name: string, argumentsText?: string): boolean {
+  const kind = TABLE[name];
+  if (name === "subagents") {
+    let args: { action?: unknown } | null;
+    try {
+      args = JSON.parse(argumentsText ?? "") as { action?: unknown } | null;
+    } catch {
+      return true;
+    }
+    const action = args?.action;
+    return typeof action !== "string" || !subagentWork(action);
+  }
+  return (
+    kind === "message" ||
+    kind === "helper" ||
+    kind === "question" ||
+    kind === "media" ||
+    kind === "channel"
+  );
+}
+
+/**
  * A tool-server call's server and tool: as its result names them
  * (`details.mcpServer`, `details.mcpTool`), else as the gateway's name map
  * gives them for its effective name. `mapped` says which.
@@ -641,6 +684,8 @@ export function withPayload(call: ActionCall, ctx: ReadingContext = {}): ActionC
     value && kindOf(call, ctx).kind === "computer" ? { result: value } : value,
   );
   if (!parsed) return call;
+  // Only the gateway's details mark an MCP App, never what the tool wrote.
+  delete parsed.mcpApp;
   return { ...call, details: { ...parsed, ...(call.details ?? {}) } };
 }
 
@@ -722,11 +767,6 @@ type General = OutcomeOf & { signal: "problem" | "word" };
  * either level outranks a value shown only as received at the other: a
  * nested `ok: false` under an unknown top-level `status` is Failed.
  */
-export function payloadOutcome(details: Rec | null): OutcomeOf | null {
-  const general = generalReading(details);
-  return general && { outcome: general.outcome, ...(general.word ? { word: general.word } : {}) };
-}
-
 function generalReading(details: Rec | null): General | null {
   if (!details) return null;
   const levels = [details, rec(details.result) ?? {}];
@@ -1858,6 +1898,24 @@ function baseVerbOf(forms: VerbForms): string {
   return map[forms[0]] ?? forms[0];
 }
 
+/**
+ * A `computer` call the gateway refused with `COMPUTER_DRIVER_UNAVAILABLE` (#1780): the screen
+ * driver it chose can't run. OpenClaw 2026.10.6 sends the code only at the start of the error's
+ * message (`details.error`, and the result's JSON text in history), or wrapped (e.g.
+ * `INVALID_REQUEST: Error: COMPUTER_DRIVER_UNAVAILABLE: …`) when a connected machine refused.
+ * Returns `"node"` when wrapped, `"gateway"` when at the start, or null otherwise.
+ */
+export function screenControlRefusal(call: ActionCall): "gateway" | "node" | null {
+  if (call.name !== "computer" || outcomeOf(call).outcome !== "failed") return null;
+  const reason = (reasonOf(call) || textReason(call.text)).trim();
+  if (!/\bCOMPUTER_DRIVER_UNAVAILABLE:/.test(reason)) return null;
+  return /^COMPUTER_DRIVER_UNAVAILABLE:/.test(reason) ? "gateway" : "node";
+}
+
+export function noScreenControl(call: ActionCall): boolean {
+  return screenControlRefusal(call) !== null;
+}
+
 /** A failure's or refusal's reason: the received text when the payload's error is only a code. */
 function reasonOf(call: ActionCall): string {
   const e = call.details?.error;
@@ -1913,6 +1971,8 @@ export type ActionLine = {
   detail: string;
   /** The detail is a command line. */
   mono: boolean;
+  /** The whole command line, where the line shows it (its program may be the object). */
+  command?: string;
   /** "exit 1": the command's answer, in plain text after the detail. */
   exit: string;
   /** What shows at the right. */
@@ -1925,6 +1985,8 @@ export type ActionLine = {
   spoken: string;
   /** The tooltip: the whole line. */
   title: string;
+  /** A failure's reason as the gateway gave it, when the detail is that reason shortened. */
+  uncut?: string;
 };
 
 /** The duration of a call, when the gateway reported both ends. */
@@ -2070,6 +2132,7 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
   }
   let [verb, object] = pair;
   let detail = w.detail;
+  let uncut: string | null = null;
   let mono = Boolean(w.mono);
   // A blocked command keeps its command line as the detail (8.4).
   if (o.outcome === "blocked" && info.kind === "command") detail = str(call.args.command);
@@ -2086,9 +2149,17 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
     mono = false;
   } else if (o.outcome === "failed") {
     // A failure's detail is what went wrong, never a count from a result it did not give.
-    const reason = (reasonOf(call) || textReason(call.text)).slice(0, 120);
+    // A line holds 120 characters of it; a longer reason ends with an ellipsis, and is kept whole.
+    const whole = reasonOf(call) || textReason(call.text);
+    const reason = whole.length > 120 ? `${whole.slice(0, 119).trimEnd()}…` : whole;
+    if (reason !== whole) uncut = whole;
     detail = reason || (info.kind === "command" ? detail : "");
     mono = info.kind === "command" && !reason;
+    // The gateway's code, not its words, says why: nothing it has can drive a screen (#1780).
+    if (noScreenControl(call)) {
+      detail = FORMS.noScreenControl;
+      uncut = null;
+    }
   }
   const proposed = str(call.details?.proposedEffect);
   if (o.outcome === "refused" && proposed) detail = FORMS.wouldDo(proposed);
@@ -2111,13 +2182,25 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
     if (info.kind === "command" && call.name !== "code_execution" && object)
       object = OBJECTS.aCommand;
     // A reason read from the gateway's text names no command either.
-    if (info.kind === "command" && call.name !== "code_execution") detail = quietOutput(detail);
+    if (info.kind === "command" && call.name !== "code_execution") {
+      detail = quietOutput(detail);
+      if (uncut !== null) uncut = quietOutput(uncut);
+    }
     if (mono) detail = "";
     mono = false;
     exit = "";
   }
+  // A command line that starts with its program names it once: "Ran cat AGENTS.md", not
+  // "Ran cat cat AGENTS.md". A path, a wrapper or anything else before it keeps the whole line.
+  // Only the command line itself: a refusal's reason or a warning in its place is left whole.
+  const line = mono && info.kind === "command" && detail === str(call.args.command);
+  const head = line ? /^\s*(\S+)\s*([\s\S]*)$/.exec(detail) : null;
+  const once = head !== null && object !== "" && head[1] === object;
+  const command = line ? detail : null;
+  if (once) detail = head[2]!;
   const mark = stateMark(call, info, o);
   const words = [verb, object].filter(Boolean).join(" ");
+  const said = (gap: string) => `${words}${detail ? `${once ? " " : gap}${detail}` : ""}`;
   const running = (
     ctx.quiet && info.kind === "command" && call.name !== "code_execution"
       ? [runningPair[0], OBJECTS.aCommand]
@@ -2141,8 +2224,10 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
     running,
     problem: problemOf(o.outcome),
     short: shortOf(o.outcome),
-    spoken: `${words}${detail ? `, ${detail}` : ""}${exit ? `, ${exit}` : ""}, ${spokenState(call, mark, o)}`,
-    title: `${words}${detail ? ` · ${detail}` : ""}${exit ? ` · ${exit}` : ""}`,
+    spoken: `${said(", ")}${exit ? `, ${exit}` : ""}, ${spokenState(call, mark, o)}`,
+    title: `${said(" · ")}${exit ? ` · ${exit}` : ""}`,
+    ...(uncut !== null ? { uncut } : {}),
+    ...(command !== null ? { command } : {}),
   };
 }
 
@@ -2398,7 +2483,7 @@ export function foldLineOf(calls: ActionCall[], ctx: ReadingContext = {}): FoldL
   const countWords = counts.map(([p, n]) => `${n} ${PROBLEM_WORDS[p]}`).join(" · ");
   const allWords = [
     ...counts.map(([p, n]) => `${n} ${PROBLEM_WORDS[p]}`),
-    ...shorts.map(([s, n]) => `${n} ${SHORT_WORDS[s]}`),
+    ...shorts.map(([s, n]) => `${n} ${(n > 1 && SHORT_WORDS_MANY[s]) || SHORT_WORDS[s]}`),
   ].join(" · ");
   const danger = counts.some(([p]) => p === "failed" || p === "notRun");
   const busy = waiting !== null || live !== null;
@@ -2475,11 +2560,6 @@ export function foldLineOf(calls: ActionCall[], ctx: ReadingContext = {}): FoldL
   };
 }
 
-/** "0.6s" for a time state, or null when it is not reported. */
-export function foldTime(state: FoldLine["state"]): string | null {
-  return state.type === "time" && state.ms !== null ? tookWords(state.ms) : null;
-}
-
 // Projections the engine keeps ---------------------------------------------------------
 
 /** The most a step's projected arguments or details take, in JSON characters. */
@@ -2487,6 +2567,8 @@ export const MAX_ACTION_FACTS_CHARS = 2_048;
 
 /** Keys of `details` the reading reads; everything else is left to the raw payload. */
 const DETAIL_KEYS: Record<string, true> = {
+  // The node a `computer` call was sent to, as the gateway's tool names it.
+  node: true,
   status: true,
   ok: true,
   error: true,
@@ -2567,16 +2649,65 @@ function prune(value: unknown, chars: number, items: number, depth: number): unk
   return out;
 }
 
-function fit(value: Rec, attempts: Array<[number, number, number]>): Rec | null {
+function fit(
+  value: Rec,
+  attempts: Array<[number, number, number]>,
+  max = MAX_ACTION_FACTS_CHARS,
+): Rec | null {
   for (const [chars, items, depth] of attempts) {
     const pruned = prune(value, chars, items, depth) as Rec;
-    if (JSON.stringify(pruned).length <= MAX_ACTION_FACTS_CHARS) return pruned;
+    if (JSON.stringify(pruned).length <= max) return pruned;
   }
   return null;
 }
 
-/** What the reading needs of a call's arguments, within `MAX_ACTION_FACTS_CHARS`. */
-export function projectArgs(args: unknown): Rec | null {
+/** The gateway's contract for `ask_user`: one to three questions of two to four options. */
+const ASK_QUESTIONS = 3;
+const ASK_OPTIONS = 4;
+const ASK_ID_CHARS = 64;
+const ASK_LABEL_CHARS = 80;
+
+/** A string cut to `chars`, an ellipsis saying so. */
+const cutText = (text: string, chars: number) =>
+  text.length > chars ? `${text.slice(0, chars - 1)}…` : text;
+
+/**
+ * An `ask_user` call's arguments, as a late card reads them (`late-questions.ts`): at most three
+ * questions of four options, kept before anything is mapped; each sentence and label through
+ * `scrub` whole, then cut with an ellipsis, so no cut ever splits a held credential; each option
+ * by its label alone. Null when nothing fits.
+ */
+function projectAskUser(r: Rec, scrub: (text: string) => string): Rec | null {
+  const list = Array.isArray(r.questions) ? r.questions.slice(0, ASK_QUESTIONS) : [];
+  const timeoutSeconds = typeof r.timeoutSeconds === "number" ? r.timeoutSeconds : undefined;
+  for (const sentence of [240, 160, 96]) {
+    const questions = list.map((each) => {
+      const item = rec(each);
+      const options = Array.isArray(item?.options) ? item.options.slice(0, ASK_OPTIONS) : [];
+      return {
+        id: cutText(typeof item?.id === "string" ? item.id : "", ASK_ID_CHARS),
+        question: cutText(scrub(typeof item?.question === "string" ? item.question : ""), sentence),
+        options: options.map((option) => {
+          const label = rec(option)?.label;
+          return cutText(scrub(typeof label === "string" ? label : ""), ASK_LABEL_CHARS);
+        }),
+      };
+    });
+    const out: Rec = { questions, ...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}) };
+    if (JSON.stringify(out).length <= MAX_ACTION_FACTS_CHARS) return out;
+  }
+  return null;
+}
+
+/**
+ * What the reading needs of a call's arguments, within `MAX_ACTION_FACTS_CHARS`. `tool` is the
+ * call's tool: only `ask_user` is kept another way (`projectAskUser`), through `scrub`.
+ */
+export function projectArgs(
+  args: unknown,
+  tool?: string | null,
+  scrub: (text: string) => string = (text) => text,
+): Rec | null {
   let value = args;
   if (typeof value === "string") {
     try {
@@ -2587,6 +2718,7 @@ export function projectArgs(args: unknown): Rec | null {
   }
   const r = rec(value);
   if (!r) return null;
+  if (tool === "ask_user") return projectAskUser(r, scrub);
   // A patch's input is read for its file lines only.
   const input = typeof r.input === "string" ? patchHeads(r.input) : undefined;
   const base = input !== undefined ? { ...r, input } : r;
@@ -2635,6 +2767,7 @@ export function projectDetails(details: unknown): Rec | null {
     kept.diffStat = diffStat(d);
     kept.diff = d.diff.slice(0, 600);
   }
+  const app = mcpAppOf(d);
   if (Array.isArray(d.results))
     kept.results = d.results.map((r) => {
       const each = rec(r);
@@ -2642,12 +2775,20 @@ export function projectDetails(details: unknown): Rec | null {
         ? { title: each.title, url: each.url, path: each.path, snippet: each.snippet }
         : r;
     });
-  return fit(kept, [
-    [256, 24, 4],
-    [96, 12, 3],
-    [48, 8, 2],
-    [24, 4, 2],
-  ]);
+  // The app's marker is bounded already and is never cut: a view id is whole or absent. The rest
+  // is fitted into the room it leaves.
+  const room = app ? MAX_ACTION_FACTS_CHARS - JSON.stringify({ mcpApp: app }).length : undefined;
+  const fitted = fit(
+    kept,
+    [
+      [256, 24, 4],
+      [96, 12, 3],
+      [48, 8, 2],
+      [24, 4, 2],
+    ],
+    room,
+  );
+  return app ? { ...fitted, mcpApp: app } : fitted;
 }
 
 // The readable view ---------------------------------------------------------------------
@@ -2755,8 +2896,14 @@ export function readableOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): 
     }
     case "command":
       // Without commands shown, what ran is not spelled out; where and what came back are (7.11).
-      if (!ctx.quiet) add(LABELS.command, a.command ?? a.task, true);
-      if (call.name !== "code_execution") add(LABELS.runsOn, str(a.host) || LABELS.gatewayHost);
+      // Nor is it where the card's line shows it already, whole once opened (rule 16).
+      if (!ctx.quiet) {
+        const shown = lineOf(given, ctx);
+        if ((shown.command ?? shown.detail) !== (a.command ?? a.task))
+          add(LABELS.command, a.command ?? a.task, true);
+      }
+      if (call.name !== "code_execution")
+        add(LABELS.runsOn, str(a.host) || ctx.runsOn || LABELS.gatewayHost);
       if (!ctx.quiet) add(LABELS.folder, a.workdir ?? a.cwd, true);
       label = LABELS.output;
       // Without commands shown, no exit code either (7.11).
@@ -2879,12 +3026,16 @@ export function readableOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): 
       // The gateway's own English title for the call, shown as sent (8.3, point 5).
       if (kind === "tool") add(LABELS.gatewayCallsIt, call.gatewayTitle);
   }
+  const app = rec(d.mcpApp);
+  if (app) label = LABELS.appFrom(str(app.serverName));
   const received = result || (open ? (call.partial ?? "") : (call.text ?? ""));
   const text =
     ctx.quiet && kind === "command" && call.name !== "code_execution"
       ? quietOutput(received)
       : received;
   if (text) {
+    // The result is there to read: the "call made" sentence would only say it can't be judged.
+    if (o.outcome === "made") view.sentence = null;
     view.block = {
       label: open ? LABELS.outputSoFar : call.isError ? LABELS.error : label,
       text,
@@ -2893,6 +3044,9 @@ export function readableOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): 
     };
   } else if (open) {
     view.empty = kindOf(call, ctx).leaves ? LABELS.nothingUntilReturn : LABELS.noOutputYet;
+  } else if (app) {
+    // An app's result with no text (an image, say) is still there: the card names the app.
+    view.empty = LABELS.appFrom(str(app.serverName));
   } else if (!view.links.length && !view.plan.length && !view.files.length) {
     view.empty = LABELS.noResult;
   }

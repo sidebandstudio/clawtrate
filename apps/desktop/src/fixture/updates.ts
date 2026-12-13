@@ -54,6 +54,9 @@ export const FIXTURE_BUILD = {
   commit: "0123456789abcdef0123456789abcdef01234567",
 } as const;
 
+/** The Beta build numbered with three numbers that `buildTrack=nightly&short=1` runs (F-561). */
+export const FIXTURE_SHORT_BETA = "0.2.2";
+
 /** A fixed host reading for the screenshot fixture. No transfer or clock runs here. */
 export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
   const runningTrack = params.get("buildTrack") === "nightly" ? "nightly" : "stable";
@@ -61,7 +64,7 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
   const short = params.get("short") === "1";
   const notes = short ? FIXTURE_SHORT_NOTES : FIXTURE_BETA_NOTES;
   const runningVersion =
-    runningTrack === "nightly" ? (short ? "0.2.2" : "0.1.0-beta.20261115.1") : "0.1.0";
+    runningTrack === "nightly" ? (short ? FIXTURE_SHORT_BETA : "0.1.0-beta.20261115.1") : "0.1.0";
   const selection = params.get("track") ?? runningTrack;
   const selectedTrack =
     params.get("tracks") === "nightly"
@@ -89,7 +92,12 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
     "nothing-newer": { kind: "nothing-newer" },
     offered: { kind: "offered", ...offer },
     inspecting: { kind: "downloading", version, received: 120000, expected: 120000 },
-    downloading: { kind: "downloading", version, received: 41000, expected: 120000 },
+    downloading: {
+      kind: "downloading",
+      version,
+      received: 41 * 1_048_576,
+      expected: 120 * 1_048_576,
+    },
     verified: { kind: "verified", version, size: 120000, offerId: offer.offerId },
     preferences: { kind: "not-checked" },
     pending: { kind: "not-checked" },
@@ -271,6 +279,13 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
       if (snapshot.install.kind !== "restart-available" || snapshot.install.offerId !== id)
         return reply("invalid");
       publish({ state: { kind: "preparing", version: snapshot.state.version, offerId: id } });
+      return reply("accepted");
+    },
+    setBackgroundDownload: async (on) => {
+      const rest = { ...snapshot };
+      delete rest.backgroundDownload;
+      snapshot = on ? { ...rest, backgroundDownload: true } : rest;
+      publish({});
       return reply("accepted");
     },
     download: async (id) => {

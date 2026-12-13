@@ -5,14 +5,16 @@ import {
   type Page,
   type PageAssertionsToHaveScreenshotOptions,
 } from "@playwright/test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { basename } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, sep } from "node:path";
+import { PICTURES, SYSTEM_RECORDS } from "../playwright.visual.config.ts";
 
 /**
- * `expect` for the visual specs. Its `toHaveScreenshot` also compares the accessibility
- * snapshot of what was shot, its words, names and states, exactly, with a `.aria.yml` file
- * kept beside the image. The pixel tolerance lets a changed sentence pass, since a few words
- * move fewer pixels than it allows; the text comparison does not (#272).
+ * `expect` for the visual specs. Its `toHaveScreenshot` compares the accessibility snapshot of
+ * what was shot, its words, names and states, exactly, with a `.aria.yml` file under
+ * visual/baselines/, and runs the rule checks below. The picture is `CLAWTRATE_VISUAL_PICTURES`'s:
+ * unset, none is taken; `capture` saves it under test-results/visual/pictures/ by its name and
+ * compares nothing; `compare` also compares it with the PNG beside the text (#272).
  */
 export const expect = baseExpect.extend({
   async toHaveScreenshot(
@@ -22,25 +24,23 @@ export const expect = baseExpect.extend({
   ) {
     const failures: string[] = [];
     let pictureFailed = false;
+    failures.push(...(await bareButtons(target, name)));
     try {
-      await baseExpect(target).toHaveScreenshot(name, options);
+      await takePicture(target, name, options);
     } catch (error) {
       pictureFailed = true;
       failures.push(error instanceof Error ? error.message : String(error));
     }
+    const breaks = await standardBreaks("goto" in target ? target : target.page());
+    if (breaks.length > 0) failures.push(breaks.join("\n"));
     try {
       await matchText("goto" in target ? target.locator("body") : target, name);
     } catch (error) {
       failures.push(error instanceof Error ? error.message : String(error));
       // A picture inside the tolerance writes no actual one, yet a baseline whose text changed
       // is recorded fresh, so the test's output (CI's results artifact) gets the picture too.
-      if (!pictureFailed) {
-        const path = test.info().outputPath(name.replace(/\.png$/, "-actual.png"));
-        const shot = { path, animations: "disabled", caret: "hide", scale: "css" } as const;
-        await ("goto" in target
-          ? target.screenshot({ ...shot, fullPage: options?.fullPage ?? false })
-          : target.screenshot(shot));
-      }
+      if (PICTURES === "compare" && !pictureFailed)
+        await shoot(target, test.info().outputPath(name.replace(/\.png$/, "-actual.png")), options);
     }
     return {
       pass: failures.length === 0,
@@ -50,12 +50,151 @@ export const expect = baseExpect.extend({
   },
 });
 
+/**
+ * Breaks of the UI standard (docs/design/standard.md) that a picture can show and a page can
+ * measure, checked in every picture. Rule 6: inside a card a value that wraps goes under its
+ * name, left-aligned; beside its name it sits at the row's right end on one line.
+ */
+async function standardBreaks(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const found: string[] = [];
+    const values = document.querySelectorAll<HTMLElement>(
+      ".facts > div > dd.b-wrap-value, .b-open-body > .b-open-value",
+    );
+    for (const value of values) {
+      const box = value.getBoundingClientRect();
+      if (box.width === 0 || box.height === 0) continue;
+      const name = value.parentElement?.firstElementChild;
+      if (!name || name === value) continue;
+      // The lines its words take: text alone, not a field or a button beside it (an Edit).
+      const tops = new Set<number>();
+      const walker = document.createTreeWalker(value, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent?.trim() || node.parentElement?.closest(".button, input, textarea"))
+          continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        for (const rect of range.getClientRects())
+          if (rect.width > 0) tops.add(Math.round(rect.top));
+      }
+      const wraps = tops.size > 1;
+      const beside = box.top < name.getBoundingClientRect().bottom - 1;
+      if (wraps && beside)
+        found.push(
+          `rule 6: "${value.textContent?.trim().slice(0, 60)}" wraps beside its name; a value that wraps goes under it, left-aligned`,
+        );
+      if (wraps && getComputedStyle(value).textAlign === "right")
+        found.push(
+          `rule 6: "${value.textContent?.trim().slice(0, 60)}" wraps right-aligned; it goes under its name, left-aligned`,
+        );
+    }
+    return found;
+  });
+}
+
+/**
+ * `expect` for a picture whose words are not compared (a scene whose text moves between runs):
+ * the picture and rule 8's check, as `expect`'s `toHaveScreenshot` without its `.aria.yml`.
+ */
+export const pictureOnly = baseExpect.extend({
+  async toHaveScreenshot(
+    target: Page | Locator,
+    name: string,
+    options?: PageAssertionsToHaveScreenshotOptions,
+  ) {
+    const failures = await bareButtons(target, name);
+    try {
+      await takePicture(target, name, options);
+    } catch (error) {
+      failures.push(error instanceof Error ? error.message : String(error));
+    }
+    return {
+      pass: failures.length === 0,
+      name: "toHaveScreenshot",
+      message: () => failures.join("\n\n"),
+    };
+  },
+});
+
+/** The picture `CLAWTRATE_VISUAL_PICTURES` asks for: none, one saved, or one compared. */
+async function takePicture(
+  target: Page | Locator,
+  name: string,
+  options?: PageAssertionsToHaveScreenshotOptions,
+): Promise<void> {
+  if (PICTURES === "compare") await baseExpect(target).toHaveScreenshot(name, options);
+  if (PICTURES === "capture")
+    await shoot(target, join(test.info().project.outputDir, "pictures", name), options);
+}
+
+async function shoot(
+  target: Page | Locator,
+  path: string,
+  options?: PageAssertionsToHaveScreenshotOptions,
+): Promise<void> {
+  mkdirSync(dirname(path), { recursive: true });
+  const shot = { path, animations: "disabled", caret: "hide", scale: "css" } as const;
+  await ("goto" in target
+    ? target.screenshot({ ...shot, fullPage: options?.fullPage ?? false })
+    : target.screenshot(shot));
+}
+
+/**
+ * Scenes whose pictures hold a button, not the ordinary one, with no fill of its own on its
+ * surface (rule 8 of docs/design/standard.md), each with what is broken. A prefix of the
+ * picture's name.
+ */
+const BARE_BUTTON_SCENES: Record<string, string> = {};
+
+/**
+ * Rule 8: a button looks like a button at rest. Every visible `.button` that is not `quiet` has a
+ * fill that differs from the surface under it. Colours are compared as they land: each fill from
+ * the page down to the element is drawn over the one before, so a transparent or half-transparent
+ * fill that lets its surface through counts as that surface, and `color-mix()` and `rgb()` of one
+ * grey are the same.
+ */
+export async function bareButtons(target: Page | Locator, name: string): Promise<string[]> {
+  if (Object.keys(BARE_BUTTON_SCENES).some((scene) => name.startsWith(scene))) return [];
+  const region = "goto" in target ? target.locator("body") : target;
+  const bare = await region.evaluate((root) => {
+    const context = document
+      .createElement("canvas")
+      .getContext("2d", { willReadFrequently: true })!;
+    /** The colour drawn where `element` is: its fill and every ancestor's, over a white page. */
+    const landed = (element: Element) => {
+      const chain: Element[] = [];
+      for (let each: Element | null = element; each; each = each.parentElement) chain.unshift(each);
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, 1, 1);
+      for (const each of chain) {
+        context.fillStyle = getComputedStyle(each).backgroundColor;
+        context.fillRect(0, 0, 1, 1);
+      }
+      return context.getImageData(0, 0, 1, 1).data.join(",");
+    };
+    const buttons = [root, ...root.querySelectorAll(".button")].filter(
+      (button): button is HTMLElement =>
+        button instanceof HTMLElement &&
+        button.matches(".button:not([data-variant='quiet'])") &&
+        button.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+    );
+    return buttons
+      .filter((button) => button.parentElement && landed(button) === landed(button.parentElement))
+      .map((button) => (button.textContent || button.getAttribute("aria-label") || "").trim());
+  });
+  return bare.map((words) => `${name}: the button "${words}" has no fill on its surface (rule 8).`);
+}
+
 // Playwright's own toMatchAriaSnapshot writes numbers, times and addresses as patterns, so a
 // changed duration or count would still match. This keeps the snapshot verbatim.
 async function matchText(region: Locator, name: string): Promise<void> {
   const info = test.info();
   if (info.project.ignoreSnapshots) return;
-  const path = info.snapshotPath(name, { kind: "screenshot" }).replace(/\.png$/, ".aria.yml");
+  const spec = relative(dirname(info.config.configFile!), info.file).split(sep).join("/");
+  let path = info.snapshotPath(name, { kind: "screenshot" }).replace(/\.png$/, ".aria.yml");
+  if (SYSTEM_RECORDS.includes(spec))
+    path = join(dirname(dirname(path)), process.platform, basename(path));
   const actual = `${await region.ariaSnapshot()}\n`;
   const mode = info.config.updateSnapshots;
   if (!existsSync(path)) {
@@ -65,7 +204,7 @@ async function matchText(region: Locator, name: string): Promise<void> {
     }
     // Only an update writes a baseline: one written here would let CI's retry pass.
     await keepActual(path, actual);
-    throw new Error(`No text snapshot at ${path}. \`pnpm visual:update\` writes it.`);
+    throw new Error(`No text snapshot at ${path}. \`pnpm visual:update ${spec}\` writes it.`);
   }
   const expected = readFileSync(path, "utf8");
   if (actual === expected) return;
@@ -153,6 +292,38 @@ export const release = (page: Page) =>
   page.evaluate(() =>
     (window as unknown as { clawtrateFixture: { release(): void } }).clawtrateFixture.release(),
   );
+
+/**
+ * Hold the fixture's answers from before the app first draws, until `release`: for an answer the
+ * page asks for by itself as it opens, which `hold` after `openFixture` can come too late for
+ * (#1716). Call it before `openFixture`. The fixture is held the moment the page sets it on the
+ * window, which it does before it draws anything.
+ */
+export const holdFromStart = (page: Page) =>
+  page.addInitScript(() => {
+    let fixture: { hold(): void } | undefined;
+    Object.defineProperty(window, "clawtrateFixture", {
+      configurable: true,
+      enumerable: true,
+      get: () => fixture,
+      set(value: { hold(): void }) {
+        fixture = value;
+        value.hold();
+      },
+    });
+  });
+
+/**
+ * A picture of the page or of a part of it, with the pointer rested at (0, 0) first, so no row is
+ * drawn hovered because of where a click left the pointer. Every picture of Settings › Updates
+ * goes through it.
+ */
+export async function picture(target: Page | Locator, name: string): Promise<void> {
+  const page = "mouse" in target ? target : target.page();
+  await page.mouse.move(0, 0);
+  await settle(page);
+  await expect(target).toHaveScreenshot(name);
+}
 
 /**
  * Let layout, ResizeObservers and the follow-to-end logic settle: wait until the browser has
@@ -335,7 +506,6 @@ export const STATE_SCENES: StateScene[] = [
   { name: "setup-connecting", query: "scene=connect-unreachable" },
   { name: "setup-loading-bots", query: "scene=discovering" },
   { name: "pairing-ended", query: "scene=pairing-ended" },
-  { name: "protocol-mismatch", query: `scene=protocol-mismatch&${OTTO_DISK}` },
   { name: "disconnected", query: `scene=disconnected&${OTTO_DISK}` },
   {
     name: "settings",

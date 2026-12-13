@@ -1,0 +1,1147 @@
+// Notifications to a closed phone: the push address a device keeps with its choices, the five kinds
+// sent to a stand-in sender, and the ping that ends a socket that stopped answering.
+import { createECDH, randomBytes } from "node:crypto";
+import { createServer as createTcpServer, type Socket } from "node:net";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { WebSocket } from "ws";
+import { tempDir } from "../../../test/temp-dir.ts";
+import {
+  ENGINE_PROTOCOL,
+  PING_INTERVAL_MS,
+  PUSH_ADDRESS_MAX_CHARS,
+  PUSH_BODY_MAX_BYTES,
+  PUSH_CHOICES_MAX,
+  PUSH_FAILED_LINE,
+  PUSH_MAX_IN_FLIGHT,
+  PUSH_RETRY_MS,
+  PUSH_URL_UNUSABLE_LINE,
+  pushBody,
+  pushUrlFrom,
+  startEngine,
+  type EngineRecord,
+} from "../src/index.ts";
+import {
+  createPushNotifier,
+  pushAllowed,
+  pushKindOf,
+  pushUrlAllowed,
+} from "../src/devices/push.ts";
+import {
+  BRIEF_MAX_CHARS,
+  briefOf,
+  pushKeyFrom,
+  sealBrief,
+  type PushKey,
+} from "../src/devices/brief.ts";
+import type { StateView, StoredEvent } from "../src/types.ts";
+import { BEFORE_PUSH_KEY, recordPath, testRecord } from "./helpers.ts";
+import { openBrief } from "./open-brief.ts";
+import { standInSender, type StandInSender } from "./push-sender.ts";
+import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+
+const ADDRESS = "sealed-push-address-7f3a9c";
+const NO_DEVICE = "Only a paired device can keep a push address.";
+const BAD_ADDRESS = "That push address can't be used.";
+const BAD_CHOICES = "Those notification choices can't be used.";
+const BAD_KEY = "That notification key can't be used.";
+
+/** A phone's key pair for its briefs, made for the test: the key it gives, and what opens a brief. */
+function phoneKey(): { key: PushKey; open(sealed: string): string } {
+  const own = createECDH("prime256v1");
+  own.generateKeys();
+  const auth = randomBytes(16);
+  return {
+    key: { p256dh: own.getPublicKey().toString("base64url"), auth: auth.toString("base64url") },
+    open: (sealed) => openBrief(sealed, own.getPrivateKey(), auth),
+  };
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Long enough for a send that was going to happen to have come. */
+const settle = () => sleep(150);
+
+let ids = 0;
+
+async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
+  for (;;) {
+    const frame = await peer.next();
+    if (match(frame)) return frame;
+  }
+}
+
+async function ask(peer: Peer, t: "call" | "read", kind: string, payload: Frame = {}) {
+  const id = `ask-${++ids}`;
+  peer.send({ t, id, kind, payload });
+  const frame = await until(peer, (each) => each.t === "answer" && each.id === id);
+  return frame.ok === true ? { value: frame.value } : { refused: frame.reason };
+}
+
+async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame> {
+  const id = `c-${++ids}`;
+  peer.send({ t: "command", id, kind, payload });
+  const result = await until(peer, (frame) => frame.t === "result" && frame.id === id);
+  expect(result).toMatchObject({ ok: true });
+  return result;
+}
+
+/** A device paired through the owner's code, its socket open. */
+async function pairDevice(port: number, me: Peer, name = "Phone") {
+  const made = await ask(me, "call", "device.code.create");
+  const { code } = (made as { value: { code: string } }).value;
+  const peer = await connect(port);
+  peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name } });
+  const welcome = await peer.next();
+  expect(welcome).toMatchObject({ t: "welcome" });
+  return { peer, id: (welcome as { device: { id: string } }).device.id };
+}
+
+/** Closes the device's socket and waits until the engine no longer counts it connected. */
+async function closeDevice(me: Peer, device: { peer: Peer; id: string }) {
+  device.peer.socket.close();
+  await device.peer.closed;
+  for (;;) {
+    const listed = await ask(me, "read", "devices.list");
+    const devices = (listed as { value: { id: string; connected: boolean }[] }).value;
+    if (!devices.some((each) => each.id === device.id && each.connected)) return;
+    await sleep(5);
+  }
+}
+
+/** A device that keeps `address`, with `choices`, and has no socket open. */
+async function closedDevice(port: number, me: Peer, address = ADDRESS, choices: Frame = {}) {
+  const device = await pairDevice(port, me);
+  expect(await ask(device.peer, "call", "device.push.set", { address, ...choices })).toEqual({
+    value: null,
+  });
+  await closeDevice(me, device);
+  return device;
+}
+
+describe("a device's push address", () => {
+  async function setUp(record: EngineRecord = testRecord()) {
+    const clock = manualClock();
+    const server = await serve(record, { clock });
+    return { record, clock, port: server.port, me: await owner(server.port) };
+  }
+
+  it("is set and cleared by the device's own socket alone, and refused for the owner's", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const rows = record.deviceRows();
+    const setPush = vi.fn(rows.setPush);
+    vi.spyOn(record, "deviceRows").mockReturnValue({ ...rows, setPush });
+    const { port, me } = await setUp(record);
+    expect(await ask(me, "call", "device.push.set", { address: ADDRESS })).toEqual({
+      refused: NO_DEVICE,
+    });
+    expect(await ask(me, "call", "device.push.clear")).toEqual({ refused: NO_DEVICE });
+    const device = await pairDevice(port, me);
+    const kept = () => {
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        return db.prepare("SELECT push_address FROM devices WHERE id = ?").get(device.id);
+      } finally {
+        db.close();
+      }
+    };
+    expect(kept()).toEqual({ push_address: null });
+    expect(await ask(device.peer, "call", "device.push.set", { address: ADDRESS })).toEqual({
+      value: null,
+    });
+    expect(kept()).toEqual({ push_address: ADDRESS });
+    // The same address again writes nothing.
+    expect(await ask(device.peer, "call", "device.push.set", { address: ADDRESS })).toEqual({
+      value: null,
+    });
+    expect(setPush).toHaveBeenCalledTimes(1);
+    expect(await ask(device.peer, "call", "device.push.clear")).toEqual({ value: null });
+    expect(kept()).toEqual({ push_address: null });
+    expect(await ask(device.peer, "call", "device.push.clear")).toEqual({ value: null });
+    expect(setPush).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses an address that is not 1 to 512 printable ASCII characters", async () => {
+    const { port, me } = await setUp();
+    const device = await pairDevice(port, me);
+    const bad = ["", "x".repeat(PUSH_ADDRESS_MAX_CHARS + 1), "two\nlines", "tab\there", "é", 42];
+    for (const address of [...bad, undefined]) {
+      expect(await ask(device.peer, "call", "device.push.set", { address })).toEqual({
+        refused: BAD_ADDRESS,
+      });
+    }
+    const longest = "~".repeat(PUSH_ADDRESS_MAX_CHARS);
+    for (const address of ["a", " !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", longest]) {
+      expect(await ask(device.peer, "call", "device.push.set", { address })).toEqual({
+        value: null,
+      });
+    }
+  });
+
+  it("refuses choices that can't be used or hold a key it doesn't read, leaving those kept, until a set replaces them", async () => {
+    const path = recordPath();
+    const { port, me } = await setUp(testRecord(path));
+    const device = await pairDevice(port, me);
+    const at = (hour: number, minute = 0) => ({ hour, minute });
+    const quiet = { from: at(22), to: at(8), timeZone: "Europe/Paris" };
+    const bad: Frame[] = [
+      { quiet: { ...quiet, from: at(24) } },
+      { quiet: { ...quiet, to: at(8, 1.5) } },
+      { quiet: { ...quiet, timeZone: "Mars/Base" } },
+      { quiet: { from: at(22), to: at(8) } },
+      { quiet: null },
+      { quiet: { ...quiet, on: "yes" } },
+      { quiet: { ...quiet, days: [1, 2] } },
+      { quiet: { ...quiet, from: { ...at(22), second: 0 } } },
+      { quiet: { ...quiet, to: [8, 0] } },
+      { showWords: true },
+      { off: "bot" },
+      { off: [42] },
+      { off: ["two words"] },
+      { off: Array.from({ length: PUSH_CHOICES_MAX + 1 }, (_, n) => `bot-${n}`) },
+      { tasks: [{ taskId: "task" }] },
+      { tasks: [{ taskId: "", on: true }] },
+      { tasks: { taskId: "task", on: true } },
+      { tasks: [{ taskId: "task", on: true, until: 0 }] },
+    ];
+    const kept = () => {
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        return db
+          .prepare("SELECT push_address, push_choices_json FROM devices WHERE id = ?")
+          .get(device.id);
+      } finally {
+        db.close();
+      }
+    };
+    expect(kept()).toEqual({ push_address: null, push_choices_json: null });
+    const choices = {
+      quiet: { on: true, ...quiet },
+      off: ["bot-1"],
+      tasks: [{ taskId: "task-1", on: true }],
+    };
+    expect(
+      await ask(device.peer, "call", "device.push.set", { address: ADDRESS, ...choices }),
+    ).toEqual({ value: null });
+    const saved = { push_address: ADDRESS, push_choices_json: JSON.stringify(choices) };
+    expect(kept()).toEqual(saved);
+    for (const choices of bad) {
+      expect(
+        await ask(device.peer, "call", "device.push.set", { address: "other", ...choices }),
+      ).toEqual({ refused: BAD_CHOICES });
+    }
+    expect(kept()).toEqual(saved);
+    // An address alone, as a phone from before choices sends it, keeps none.
+    expect(await ask(device.peer, "call", "device.push.set", { address: ADDRESS })).toEqual({
+      value: null,
+    });
+    expect(kept()).toEqual({ push_address: ADDRESS, push_choices_json: null });
+  });
+
+  it("F-709: upgrades schema 40, keeps the key given with the address, refuses one that can't be used, and drops it with an address alone", async () => {
+    const path = recordPath();
+    testRecord(path).close();
+    const before = new DatabaseSync(path);
+    before.exec(`${BEFORE_PUSH_KEY} UPDATE meta SET value = '40' WHERE key = 'schema_version';`);
+    before.close();
+
+    const { port, me } = await setUp(testRecord(path));
+    const device = await pairDevice(port, me);
+    const kept = () => {
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        return db.prepare("SELECT push_key_json FROM devices WHERE id = ?").get(device.id);
+      } finally {
+        db.close();
+      }
+    };
+    const { key } = phoneKey();
+    expect(await ask(device.peer, "call", "device.push.set", { address: ADDRESS, key })).toEqual({
+      value: null,
+    });
+    expect(kept()).toEqual({ push_key_json: JSON.stringify(key) });
+    for (const bad of [{ p256dh: key.p256dh }, { ...key, auth: "short" }, "key", null]) {
+      expect(
+        await ask(device.peer, "call", "device.push.set", { address: ADDRESS, key: bad }),
+      ).toEqual({ refused: BAD_KEY });
+    }
+    expect(kept()).toEqual({ push_key_json: JSON.stringify(key) });
+    expect(await ask(device.peer, "call", "device.push.set", { address: ADDRESS })).toEqual({
+      value: null,
+    });
+    expect(kept()).toEqual({ push_key_json: null });
+  });
+
+  it("is in no stored event, receipt, effect or answer, and goes with a revoked device or sharing off", async () => {
+    const path = recordPath();
+    const { port, me } = await setUp(testRecord(path));
+    const first = await pairDevice(port, me);
+    const second = await pairDevice(port, me);
+    for (const device of [first, second]) {
+      await ask(device.peer, "call", "device.push.set", { address: ADDRESS });
+    }
+    const listed = await ask(me, "read", "devices.list");
+    expect(JSON.stringify(listed)).not.toContain(ADDRESS);
+    const db = new DatabaseSync(path, { readOnly: true });
+    onTestFinished(() => db.close());
+    const holding = (table: string, column: string) =>
+      db.prepare(`SELECT count(*) AS n FROM ${table} WHERE ${column} LIKE ?`).get(`%${ADDRESS}%`)
+        ?.n;
+    expect(holding("devices", "push_address")).toBe(2);
+    expect(holding("events", "payload_json")).toBe(0);
+    expect(holding("effects", "payload_json")).toBe(0);
+    expect(holding("receipts", "made_json || COALESCE(error, '')")).toBe(0);
+    for (const peer of [me, first.peer, second.peer]) {
+      expect(peer.texts.join("\n")).not.toContain(ADDRESS);
+    }
+    expect(await ask(me, "call", "device.revoke", { deviceId: first.id })).toEqual({ value: null });
+    expect(holding("devices", "push_address")).toBe(1);
+    expect(await ask(me, "call", "sharing.off")).toEqual({ value: null });
+    expect(holding("devices", "push_address")).toBe(0);
+  });
+});
+
+describe("the ping", () => {
+  it("ends a socket that does not answer by the next ping, and keeps one that does", async () => {
+    const clock = manualClock();
+    const server = await serve(testRecord(), { clock });
+    const me = await owner(server.port);
+    const silent = new WebSocket(`ws://127.0.0.1:${server.port}/ws`, { autoPong: false });
+    onTestFinished(() => silent.terminate());
+    await new Promise((resolve) => silent.once("open", resolve));
+    silent.send(JSON.stringify({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET }));
+    await new Promise((resolve) => silent.once("message", resolve));
+    const silentClosed = new Promise<void>((resolve) => silent.once("close", () => resolve()));
+    const pinged = (socket: WebSocket) => new Promise((resolve) => socket.once("ping", resolve));
+
+    let pings = [pinged(me.socket), pinged(silent)];
+    clock.advance(PING_INTERVAL_MS - 1);
+    clock.advance(1);
+    await Promise.all(pings);
+    // The owner's client has answered by the time a frame sent after the ping comes back.
+    me.send({ t: "ping" });
+    expect(await me.next()).toEqual({ t: "pong" });
+    pings = [pinged(me.socket)];
+    clock.advance(PING_INTERVAL_MS);
+    await silentClosed;
+    await Promise.all(pings);
+    me.send({ t: "ping" });
+    expect(await me.next()).toEqual({ t: "pong" });
+    clock.advance(PING_INTERVAL_MS);
+    me.send({ t: "ping" });
+    expect(await me.next()).toEqual({ t: "pong" });
+    expect(me.socket.readyState).toBe(WebSocket.OPEN);
+  });
+
+  /** A client that never answers a ping by itself, said hello as the owner. */
+  async function silentClient(port: number) {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, { autoPong: false });
+    onTestFinished(() => socket.terminate());
+    await new Promise((resolve) => socket.once("open", resolve));
+    socket.send(JSON.stringify({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET }));
+    await new Promise((resolve) => socket.once("message", resolve));
+    const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+    return { socket, closed };
+  }
+
+  it("keeps a socket still taking a large frame of ours over two intervals, and ends it once nothing drains", async () => {
+    const clock = manualClock();
+    // What waits to go out to the one socket, as the test sets it.
+    let waiting = 1000;
+    const server = await serve(testRecord(), { clock, bufferedAmount: () => waiting });
+    const slow = await silentClient(server.port);
+    const tick = async () => {
+      const pinged = new Promise((resolve) => slow.socket.once("ping", resolve));
+      clock.advance(PING_INTERVAL_MS);
+      await pinged;
+    };
+    await tick();
+    waiting = 500;
+    await tick();
+    waiting = 200;
+    await tick();
+    expect(slow.socket.readyState).toBe(WebSocket.OPEN);
+    // Nothing came back and nothing more drained.
+    clock.advance(PING_INTERVAL_MS);
+    await slow.closed;
+  });
+
+  it("counts any frame from the socket as an answer", async () => {
+    const clock = manualClock();
+    const server = await serve(testRecord(), { clock });
+    const talking = await silentClient(server.port);
+    const tick = async () => {
+      const pinged = new Promise((resolve) => talking.socket.once("ping", resolve));
+      clock.advance(PING_INTERVAL_MS);
+      await pinged;
+    };
+    await tick();
+    const pong = new Promise((resolve) => talking.socket.once("message", resolve));
+    talking.socket.send(JSON.stringify({ t: "ping" }));
+    await pong;
+    await tick();
+    expect(talking.socket.readyState).toBe(WebSocket.OPEN);
+    clock.advance(PING_INTERVAL_MS);
+    await talking.closed;
+  });
+});
+
+describe("pushKindOf", () => {
+  /** A routine's turn that started at 100 and finished, in a task holding `messages`. */
+  const routineEnd = (messages: Frame[]) => {
+    const turn = { id: "turn", taskId: "task", messageId: "start", startedAt: 100 };
+    const start = { id: "start", role: "person", checkInId: "routine", turnId: null, file: null };
+    const state = {
+      turn: (id: string) => (id === turn.id ? turn : undefined),
+      message: (id: string) => (id === start.id ? start : undefined),
+      messages: () => [start, ...messages],
+    } as unknown as StateView;
+    const event = { kind: "turn.ended", payload: { turnId: "turn", status: "finished" } };
+    return pushKindOf(event as unknown as StoredEvent, state);
+  };
+  const file = { id: "file", name: "report.pdf", type: "application/pdf", size: 3 };
+  const bot = (fields: Frame) => ({ role: "bot", text: "", file: null, createdAt: 150, ...fields });
+
+  it("counts a routine's run as `routine` when it left words or a file, and nothing else", () => {
+    expect(routineEnd([bot({ turnId: "turn", text: "Done." })])).toBe("routine");
+    // A file handed with `send_file` names no turn.
+    expect(routineEnd([bot({ turnId: null, file })])).toBe("routine");
+    expect(routineEnd([bot({ turnId: "turn", file })])).toBe("routine");
+    expect(routineEnd([])).toBeUndefined();
+    expect(routineEnd([bot({ turnId: "turn", text: " \n" })])).toBeUndefined();
+    // A file handed before the run started, or words of another turn, are not its own.
+    expect(routineEnd([bot({ turnId: null, file, createdAt: 50 })])).toBeUndefined();
+    expect(routineEnd([bot({ turnId: "earlier", text: "Done." })])).toBeUndefined();
+  });
+});
+
+describe("sealBrief", () => {
+  it("F-709: seals RFC 8291's example to the RFC's own bytes", () => {
+    // RFC 8291, section 5: the example's keys, salt and words, published for this check.
+    const own = createECDH("prime256v1");
+    own.setPrivateKey(Buffer.from("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw", "base64url"));
+    const sealed = sealBrief(
+      {
+        p256dh:
+          "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+        auth: "BTBZMqHH6r4Tts7J_aSIgg",
+      },
+      "When I grow up, I want to be a watermelon",
+      own,
+      Buffer.from("DGv6ra1nlYgDCS1FRnbzlw", "base64url"),
+    );
+    expect(sealed).toBe(
+      "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN",
+    );
+  });
+
+  it("F-709: seals each brief afresh, and only the phone's own key opens it", () => {
+    const phone = phoneKey();
+    const other = phoneKey();
+    const first = sealBrief(phone.key, "Cleared the cache.");
+    expect(sealBrief(phone.key, "Cleared the cache.")).not.toBe(first);
+    expect(phone.open(first)).toBe("Cleared the cache.");
+    expect(() => other.open(first)).toThrow();
+  });
+});
+
+describe("pushKeyFrom", () => {
+  it("F-709: takes a P-256 point and a 16-byte auth secret, base64url, and nothing else", () => {
+    const { key } = phoneKey();
+    expect(pushKeyFrom(key)).toEqual(key);
+    const notOnCurve = Buffer.alloc(65, 1);
+    notOnCurve[0] = 4;
+    for (const bad of [
+      null,
+      "key",
+      [key.p256dh, key.auth],
+      { p256dh: key.p256dh },
+      { ...key, extra: 1 },
+      { ...key, auth: randomBytes(15).toString("base64url") },
+      { ...key, auth: `${key.auth}=` },
+      { ...key, p256dh: notOnCurve.toString("base64url") },
+      { ...key, p256dh: Buffer.from(key.p256dh, "base64url").toString("base64") },
+    ]) {
+      expect(pushKeyFrom(bad)).toBeUndefined();
+    }
+  });
+});
+
+describe("briefOf", () => {
+  const turn = { id: "turn", taskId: "task", messageId: "start" };
+  /** The brief of a finished turn whose reply is `text`, in a routine's run when `routine` names one. */
+  const finished = (text: string, routine?: string) => {
+    const start = { id: "start", role: "person", checkInId: routine ? "routine" : null };
+    const reply = { role: "bot", turnId: "turn", text, file: null };
+    const state = {
+      turn: () => turn,
+      message: () => start,
+      messages: () => [start, { ...reply, turnId: "earlier", text: "An earlier reply." }, reply],
+      checkIn: () => (routine ? { name: routine } : undefined),
+    } as unknown as StateView;
+    const event = { kind: "turn.ended", payload: { turnId: "turn", status: "finished" } };
+    return briefOf(event as unknown as StoredEvent, state, routine ? "routine" : "finished");
+  };
+  const asked = (prompt: string, kind: "question" | "approval" = "question") =>
+    briefOf(
+      { kind: "request.changed", payload: { prompt } } as unknown as StoredEvent,
+      {} as StateView,
+      kind,
+    );
+
+  it("F-709: is a reply's first sentence, plain, and a question's first line, cut to 120 characters", () => {
+    expect(finished("Cleared 14 GB of old transcodes on the media box. Then I tidied up.")).toBe(
+      "Cleared 14 GB of old transcodes on the media box.",
+    );
+    expect(
+      finished("## Done\n\n**Cleared** `14.5 GB`, see [the log](https://example.invalid)."),
+    ).toBe("Done Cleared 14.5 GB, see the log.");
+    expect(finished("Two notes need an answer.", "Morning digest")).toBe(
+      "Morning digest: Two notes need an answer.",
+    );
+    expect(asked("\n  Which route on Saturday?\nThe coast or the hills.")).toBe(
+      "Which route on Saturday?",
+    );
+    expect(finished("[".repeat(30_000))).toBe("[".repeat(BRIEF_MAX_CHARS - 1) + "…");
+    expect(finished("[unfinished [the log](https://example.invalid).")).toBe(
+      "[unfinished the log.",
+    );
+    const long = finished("word ".repeat(100));
+    expect([...long!]).toHaveLength(BRIEF_MAX_CHARS);
+    expect(long!.endsWith("word…")).toBe(true);
+  });
+
+  it("F-709: is none for an approval, a failure, or a reply with no words", () => {
+    expect(asked("rm -rf ./build", "approval")).toBeUndefined();
+    expect(finished(" \n ")).toBeUndefined();
+    const failed = { kind: "turn.ended", payload: { turnId: "turn", status: "failed" } };
+    expect(briefOf(failed as unknown as StoredEvent, {} as StateView, "failed")).toBeUndefined();
+  });
+});
+
+describe("pushAllowed", () => {
+  const at = (hour: number, minute = 0) => ({ hour, minute });
+  const paris = { from: at(22), to: at(8), timeZone: "Europe/Paris" };
+
+  it("reads quiet hours by the device's time zone on each side of a clock change", () => {
+    // Paris moves from UTC+1 to UTC+2 at 01:00 UTC on 29 March 2026: 06:30 UTC is 07:30 the
+    // day before, inside, and 08:30 the day of, outside.
+    expect(pushAllowed({ quiet: paris }, "bot", "task", Date.UTC(2026, 2, 28, 6, 30))).toBe(false);
+    expect(pushAllowed({ quiet: paris }, "bot", "task", Date.UTC(2026, 2, 29, 6, 30))).toBe(true);
+    // And back at 01:00 UTC on 25 October 2026: 06:30 UTC is 08:30 the day before, outside, and
+    // 07:30 the day of, inside.
+    expect(pushAllowed({ quiet: paris }, "bot", "task", Date.UTC(2026, 9, 24, 6, 30))).toBe(true);
+    expect(pushAllowed({ quiet: paris }, "bot", "task", Date.UTC(2026, 9, 25, 6, 30))).toBe(false);
+  });
+
+  it("takes quiet hours switched off as none, as the desktop's `inQuietHours` does", () => {
+    const night = Date.UTC(2026, 0, 10, 23, 0);
+    expect(pushAllowed({ quiet: paris }, "bot", "task", night)).toBe(false);
+    expect(pushAllowed({ quiet: { on: true, ...paris } }, "bot", "task", night)).toBe(false);
+    expect(pushAllowed({ quiet: { on: false, ...paris } }, "bot", "task", night)).toBe(true);
+  });
+});
+
+describe("pushBody", () => {
+  it("F-709: keeps the empty name older senders require with or without a sealed brief", () => {
+    const moment = {
+      kind: "finished" as const,
+      engineId: "e".repeat(36),
+      botId: "b".repeat(36),
+      taskId: "t".repeat(36),
+    };
+    const fields = ["address", "kind", "engineId", "botId", "taskId", "botName"];
+    const phone = phoneKey();
+    expect(Object.keys(JSON.parse(pushBody("a", moment, phone.key)))).toEqual(fields);
+    // The longest address, all of it characters JSON escapes, and the longest brief in bytes.
+    const address = '"'.repeat(PUSH_ADDRESS_MAX_CHARS);
+    const brief = briefOf(
+      {
+        kind: "request.changed",
+        payload: { prompt: "\u{1f469}‍\u{1f4bb}".repeat(10_000) },
+      } as never,
+      {} as StateView,
+      "question",
+    )!;
+    const body = pushBody(address, { ...moment, brief }, phone.key);
+    expect(Buffer.byteLength(body)).toBeLessThanOrEqual(PUSH_BODY_MAX_BYTES);
+    const parsed = JSON.parse(body) as Record<string, string>;
+    expect(Object.keys(parsed)).toEqual([...fields, "brief"]);
+    expect(parsed.botName).toBe("");
+    expect(phone.open(parsed.brief!)).toBe(brief);
+    for (const key of [null, phone.key]) {
+      const long = { ...moment, botId: "b".repeat(256) };
+      const fixed = pushBody(address, { ...long, brief }, key);
+      expect(Buffer.byteLength(fixed)).toBeLessThanOrEqual(PUSH_BODY_MAX_BYTES);
+      expect(JSON.parse(fixed)).toEqual({ address, ...long, botName: "" });
+    }
+  });
+
+  it("takes the sender's address from the environment, https only, and says when one set can't be used", () => {
+    expect(pushUrlFrom({})).toEqual({});
+    expect(pushUrlFrom({ CLAWTRATE_ENGINE_PUSH_URL: " " })).toEqual({});
+    expect(pushUrlFrom({ CLAWTRATE_ENGINE_PUSH_URL: "https://push.example/notify" })).toEqual({
+      url: "https://push.example/notify",
+    });
+    for (const url of ["http://push.example/notify", "https://push.example/notify#here", "nope"]) {
+      expect(pushUrlFrom({ CLAWTRATE_ENGINE_PUSH_URL: url })).toEqual({ unusable: true });
+    }
+  });
+
+  it("takes http for the sender only to a loopback address literal", async () => {
+    expect(pushUrlAllowed("http://127.0.0.1:9/notify")).toBe(true);
+    expect(pushUrlAllowed("http://[::1]:9/notify")).toBe(true);
+    expect(pushUrlAllowed("https://push.example/notify")).toBe(true);
+    for (const url of ["http://localhost:9/notify", "http://push.example/notify", "ftp://x/"]) {
+      expect(pushUrlAllowed(url)).toBe(false);
+    }
+    const home = join(tempDir("engine-push-"), "home");
+    await expect(
+      startEngine({
+        home,
+        ownerSecret: SECRET,
+        agents: new Map(),
+        env: {},
+        pushUrl: "http://localhost:9/notify",
+      }),
+    ).rejects.toThrow("must be an https address");
+  });
+
+  it("sends at most PUSH_MAX_IN_FLIGHT at once, dropping one more with the fixed line", async () => {
+    const held: Socket[] = [];
+    const silent = createTcpServer((socket) => held.push(socket));
+    await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => {
+      for (const socket of held) socket.destroy();
+      silent.close();
+    });
+    const { port } = silent.address() as { port: number };
+    const lines: string[] = [];
+    const notifier = createPushNotifier({
+      url: `http://127.0.0.1:${port}/notify`,
+      clock: manualClock(),
+      gone: () => {},
+      keeps: () => true,
+      log: (line) => lines.push(line),
+    });
+    onTestFinished(() => notifier.close());
+    const moment = {
+      kind: "finished" as const,
+      engineId: "e",
+      botId: "b",
+      taskId: "t",
+    };
+    const targets = (count: number, from = 0) =>
+      Array.from({ length: count }, (_, at) => ({
+        id: `d${from + at}`,
+        address: `a${from + at}`,
+        key: null,
+      }));
+    notifier.notify(targets(PUSH_MAX_IN_FLIGHT), moment);
+    while (held.length < PUSH_MAX_IN_FLIGHT) await sleep(5);
+    expect(lines).toEqual([]);
+    notifier.notify(targets(1, PUSH_MAX_IN_FLIGHT), moment);
+    await settle();
+    expect(held).toHaveLength(PUSH_MAX_IN_FLIGHT);
+    expect(lines).toEqual([PUSH_FAILED_LINE]);
+  });
+});
+
+const say = (text: string): ScriptStep[] => [{ type: "say", pieces: [text] }];
+const FAIL: ScriptStep[] = [
+  { type: "say", pieces: ["Private words"] },
+  { type: "end", outcome: "failed", failure: { kind: "other", message: "Private failure" } },
+];
+const QUESTION: ScriptStep[] = [
+  { type: "ask", id: "q1", kind: "question", prompt: "Private question?" },
+];
+const APPROVAL: ScriptStep[] = [
+  { type: "ask", id: "a1", kind: "approval", prompt: "Private change?" },
+];
+/** Runs until it is stopped. */
+const HOLD: ScriptStep[] = [{ type: "pause", ms: 60_000 }];
+
+/**
+ * The scripted agent, each session it opens playing the next of `sessions`: a task's session opens
+ * with its first turn. A pause never ends by itself: such a turn runs until it is stopped.
+ */
+function scriptedSessions(sessions: ScriptStep[][][]): AgentAdapter {
+  const clock = { sleep: () => new Promise<void>(() => {}) };
+  const agent = new ScriptedAgent({ turns: [], clock });
+  let opened = 0;
+  return {
+    kind: agent.kind,
+    capabilities: () => agent.capabilities(),
+    openSession: (input) =>
+      new ScriptedAgent({ turns: sessions[opened++] ?? [], clock }).openSession(input),
+  };
+}
+
+/** An engine on the scripted agent with the stand-in as its sender, and the owner's socket. */
+async function engineWith(
+  sessions: ScriptStep[][][],
+  options: { pushUrl?: string; home?: string; pushUnusable?: boolean } = {},
+) {
+  const home = options.home ?? join(tempDir("engine-push-"), "home");
+  const clock = manualClock();
+  const lines: string[] = [];
+  const engine = await startEngine({
+    home,
+    ownerSecret: SECRET,
+    agents: new Map([["codex", scriptedSessions(sessions)]]),
+    env: {},
+    clock,
+    ...(options.pushUrl === undefined ? {} : { pushUrl: options.pushUrl }),
+    ...(options.pushUnusable === undefined ? {} : { pushUnusable: options.pushUnusable }),
+    log: (line) => lines.push(line),
+  });
+  onTestFinished(() => engine.close());
+  const me = await owner(engine.port);
+  return { engine, clock, lines, me, home };
+}
+
+/** A bot made over the socket and ready, and a task of it the owner follows. */
+async function botAndTask(me: Peer) {
+  me.send({ t: "follow", stream: "shell" });
+  const { made } = await command(me, "bot.create", { name: "Ada", job: "Helps.", agent: "codex" });
+  const botId = (made as string[])[0] as string;
+  await until(
+    me,
+    (frame) =>
+      frame.t === "shell" &&
+      (frame.bots as Frame[]).some((bot) => bot.id === botId && bot.status === "ready"),
+  );
+  return { botId, taskId: await newTask(me, botId) };
+}
+
+async function newTask(me: Peer, botId: string) {
+  const task = await command(me, "task.create", { botId, title: "Plan" });
+  const taskId = (task.made as string[])[0] as string;
+  me.send({ t: "follow", stream: "task", taskId });
+  await until(me, (frame) => frame.t === "task.snapshot" && frame.taskId === taskId);
+  return taskId;
+}
+
+/** The first event of `kind` in the task, once it comes. */
+async function eventOf(me: Peer, taskId: string, kind: string) {
+  const frame = await until(
+    me,
+    (each) =>
+      each.t === "task.events" &&
+      each.taskId === taskId &&
+      (each.events as { kind: string }[]).some((event) => event.kind === kind),
+  );
+  return (frame.events as { kind: string; payload: Frame }[]).find((event) => event.kind === kind)!;
+}
+
+/** Sends a message and waits for what `kind` names in the task. */
+async function message(me: Peer, taskId: string, kind = "turn.ended") {
+  await command(me, "message.send", { taskId, text: "Hi" });
+  return eventOf(me, taskId, kind);
+}
+
+const parsed = (sender: StandInSender) =>
+  sender.bodies.map((body) => JSON.parse(body) as Record<string, string>);
+
+describe("notifications to a closed device", () => {
+  it("sends each kind once, with an empty bot name, to a device with an address and no socket", async () => {
+    const sender = await standInSender();
+    const { engine, me, lines } = await engineWith([[say("Done"), FAIL, APPROVAL], [QUESTION]], {
+      pushUrl: sender.url,
+    });
+    const { botId, taskId } = await botAndTask(me);
+    await closedDevice(engine.port, me);
+    const expected = (kind: string, task = taskId) => ({
+      address: ADDRESS,
+      kind,
+      engineId: engine.engineId,
+      botId,
+      taskId: task,
+      botName: "",
+    });
+
+    await message(me, taskId);
+    await sender.received(1);
+    expect(parsed(sender)).toEqual([expected("finished")]);
+    expect((await message(me, taskId)).payload.status).toBe("failed");
+    await sender.received(2);
+    expect(parsed(sender)[1]).toEqual(expected("failed"));
+    await message(me, taskId, "request.changed");
+    await sender.received(3);
+    expect(parsed(sender)[2]).toEqual(expected("approval"));
+    const other = await newTask(me, botId);
+    await message(me, other, "request.changed");
+    await sender.received(4);
+    expect(parsed(sender)[3]).toEqual(expected("question", other));
+    await settle();
+    expect(sender.bodies).toHaveLength(4);
+    for (const words of ["Done", "Private", "Hi", "Ada"]) {
+      expect(sender.bodies.join("\n")).not.toContain(words);
+    }
+    expect(lines.join("\n")).not.toContain(ADDRESS);
+  });
+
+  it("F-709: seals each brief to the device's own key, with no word of it nor the bot's name in the body", async () => {
+    const sender = await standInSender();
+    const reply = "Cleared 14 GB of old transcodes on the media box. Then I slept.";
+    const sessions = [[say(reply), FAIL, APPROVAL], [QUESTION]];
+    const { engine, me } = await engineWith(sessions, { pushUrl: sender.url });
+    const { botId, taskId } = await botAndTask(me);
+    const phone = phoneKey();
+    const device = await pairDevice(engine.port, me);
+    await ask(device.peer, "call", "device.push.set", { address: ADDRESS, key: phone.key });
+    await closeDevice(me, device);
+    // A device that gave no key gets the same moments with no brief.
+    await closedDevice(engine.port, me, "keyless-address");
+
+    await message(me, taskId);
+    await sender.received(2);
+    await message(me, taskId);
+    await message(me, taskId, "request.changed");
+    const other = await newTask(me, botId);
+    await message(me, other, "request.changed");
+    await sender.received(8);
+    await settle();
+    expect(sender.bodies).toHaveLength(8);
+    for (const address of [ADDRESS, "keyless-address"]) {
+      const bodies = parsed(sender).filter((body) => body.address === address);
+      const base = { address, engineId: engine.engineId, botId, taskId, botName: "" };
+      const keyed = address === ADDRESS;
+      expect(bodies).toEqual([
+        { ...base, kind: "finished", ...(keyed && { brief: expect.any(String) }) },
+        { ...base, kind: "failed" },
+        { ...base, kind: "approval" },
+        { ...base, kind: "question", taskId: other, ...(keyed && { brief: expect.any(String) }) },
+      ]);
+      if (keyed) {
+        expect(phone.open(bodies[0]!.brief!)).toBe(
+          "Cleared 14 GB of old transcodes on the media box.",
+        );
+        expect(phone.open(bodies[3]!.brief!)).toBe("Private question?");
+      }
+    }
+  });
+
+  it("sends nothing while the device has a socket open, nor with no sender set", async () => {
+    const sender = await standInSender();
+    const { engine, me } = await engineWith([[say("One"), say("Two")]], { pushUrl: sender.url });
+    const { taskId } = await botAndTask(me);
+    const device = await pairDevice(engine.port, me);
+    await ask(device.peer, "call", "device.push.set", { address: ADDRESS });
+    await message(me, taskId);
+    await settle();
+    expect(sender.bodies).toEqual([]);
+    await closeDevice(me, device);
+    await message(me, taskId);
+    await sender.received(1);
+    await settle();
+    expect(parsed(sender).map((body) => body.kind)).toEqual(["finished"]);
+
+    const unset = await engineWith([[say("Three")]]);
+    const task = await botAndTask(unset.me);
+    await closedDevice(unset.engine.port, unset.me);
+    await message(unset.me, task.taskId);
+    await settle();
+    expect(sender.bodies).toHaveLength(1);
+  });
+
+  it("sends nothing to a device after its address is cleared, it is revoked, or sharing is off", async () => {
+    const sender = await standInSender();
+    const { engine, me } = await engineWith([[say("One"), say("Two")]], { pushUrl: sender.url });
+    const { taskId } = await botAndTask(me);
+    const cleared = await pairDevice(engine.port, me);
+    await ask(cleared.peer, "call", "device.push.set", { address: "cleared-address" });
+    expect(await ask(cleared.peer, "call", "device.push.clear")).toEqual({ value: null });
+    await closeDevice(me, cleared);
+    const revoked = await closedDevice(engine.port, me, "revoked-address");
+    expect(await ask(me, "call", "device.revoke", { deviceId: revoked.id })).toEqual({
+      value: null,
+    });
+    await closedDevice(engine.port, me, "kept-address");
+    await message(me, taskId);
+    await sender.received(1);
+    await settle();
+    expect(parsed(sender).map((body) => body.address)).toEqual(["kept-address"]);
+
+    expect(await ask(me, "call", "sharing.off")).toEqual({ value: null });
+    await closedDevice(engine.port, me, "paired-again");
+    await message(me, taskId);
+    await sender.received(2);
+    await settle();
+    expect(parsed(sender).map((body) => body.address)).toEqual(["kept-address", "paired-again"]);
+  });
+
+  it("sends a routine's reply once, and its question, approval and failure; a routine with no reply and a stopped turn send nothing", async () => {
+    const sender = await standInSender();
+    // Each run is a task of its own, its session the next; the person's task opens last.
+    const sessions = [
+      [[]],
+      [say("Checked")],
+      [FAIL],
+      [QUESTION],
+      [APPROVAL],
+      [HOLD, say("Person's")],
+    ];
+    const { engine, me } = await engineWith(sessions, { pushUrl: sender.url });
+    const { botId, taskId } = await botAndTask(me);
+    await closedDevice(engine.port, me);
+    const routine = async () => {
+      const { made } = await command(me, "checkin.create", {
+        botId,
+        name: "Inbox",
+        text: "Check the inbox.",
+        schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+      });
+      return (made as string[])[0] as string;
+    };
+    const seen = new Set<string>();
+    /** Runs the routine now; the task of the run, new each time. */
+    const runOf = async (checkInId: string) => {
+      await command(me, "checkin.run", { checkInId });
+      const runs = await ask(me, "read", "checkin.runs", { checkInId });
+      const listed = (runs as { value: { runs: { taskId: string }[] } }).value.runs;
+      const task = listed.map((run) => run.taskId).find((id) => !seen.has(id))!;
+      seen.add(task);
+      return task;
+    };
+    /** Waits until a turn of the task has ended. */
+    const ended = async (task: string) => {
+      me.send({ t: "follow", stream: "task", taskId: task });
+      const shown = await until(
+        me,
+        (frame) => frame.t === "task.snapshot" && frame.taskId === task,
+      );
+      const turnsShown = shown.turns as { status: string }[];
+      if (turnsShown.some((turn) => ["finished", "failed", "stopped"].includes(turn.status)))
+        return;
+      await eventOf(me, task, "turn.ended");
+    };
+
+    const first = await routine();
+    await ended(await runOf(first));
+    await settle();
+    expect(sender.bodies).toEqual([]);
+    const replied = await runOf(first);
+    await ended(replied);
+    await sender.received(1);
+    await ended(await runOf(first));
+    await sender.received(2);
+    const asked = await runOf(first);
+    await sender.received(3);
+    const second = await routine();
+    await runOf(second);
+    await sender.received(4);
+    expect(parsed(sender).map((body) => body.kind)).toEqual([
+      "routine",
+      "failed",
+      "question",
+      "approval",
+    ]);
+    expect(parsed(sender)[0]).toMatchObject({ taskId: replied, botId });
+    expect(parsed(sender)[2]?.taskId).toBe(asked);
+    expect(sender.bodies.join("\n")).not.toContain("Checked");
+
+    // A person's turn, stopped while it runs.
+    const began = await message(me, taskId, "turn.began");
+    await command(me, "turn.stop", { turnId: began.payload.turnId });
+    expect((await eventOf(me, taskId, "turn.ended")).payload.status).toBe("stopped");
+    await message(me, taskId);
+    await sender.received(5);
+    await settle();
+    expect(parsed(sender).map((body) => body.kind)).toEqual([
+      "routine",
+      "failed",
+      "question",
+      "approval",
+      "finished",
+    ]);
+  });
+
+  it("skips a device inside its quiet hours, or with the bot or the task switched off, and keeps nothing for later", async () => {
+    const sender = await standInSender();
+    const { engine, me, clock } = await engineWith([[say("One"), say("Two")]], {
+      pushUrl: sender.url,
+    });
+    const { botId, taskId } = await botAndTask(me);
+    const at = (hour: number, minute = 0) => ({ hour, minute });
+    // The engine's clock starts at midnight UTC, 19:00 the evening before in New York.
+    const devices: [string, Frame][] = [
+      ["plain", {}],
+      ["quiet", { quiet: { from: at(0), to: at(1), timeZone: "UTC" } }],
+      ["across-midnight", { quiet: { from: at(23), to: at(0, 30), timeZone: "UTC" } }],
+      ["quiet-elsewhere", { quiet: { from: at(0), to: at(1), timeZone: "America/New_York" } }],
+      ["equal-ends", { quiet: { from: at(0), to: at(0), timeZone: "UTC" } }],
+      ["quiet-on", { quiet: { on: true, from: at(0), to: at(1), timeZone: "UTC" } }],
+      ["quiet-switched-off", { quiet: { on: false, from: at(0), to: at(1), timeZone: "UTC" } }],
+      ["bot-off", { off: [botId] }],
+      ["task-off", { tasks: [{ taskId, on: false }] }],
+      ["task-on", { off: [botId], tasks: [{ taskId, on: true }] }],
+      ["other-task-on", { off: [botId], tasks: [{ taskId: "another", on: true }] }],
+    ];
+    for (const [address, choices] of devices) {
+      await closedDevice(engine.port, me, address, choices);
+    }
+    const sentTo = () => parsed(sender).map((body) => body.address);
+
+    await message(me, taskId);
+    await sender.received(5);
+    await settle();
+    expect(sentTo().sort()).toEqual([
+      "equal-ends",
+      "plain",
+      "quiet-elsewhere",
+      "quiet-switched-off",
+      "task-on",
+    ]);
+
+    // Quiet hours end at their end's minute; what they silenced is not sent now.
+    clock.jump(60 * 60_000);
+    await message(me, taskId);
+    await sender.received(13);
+    await settle();
+    expect(sentTo().slice(5).sort()).toEqual([
+      "across-midnight",
+      "equal-ends",
+      "plain",
+      "quiet",
+      "quiet-elsewhere",
+      "quiet-on",
+      "quiet-switched-off",
+      "task-on",
+    ]);
+  });
+
+  it("tries once more after a 5xx and drops the notification after a second, with a fixed line", async () => {
+    const sender = await standInSender();
+    const { engine, me, clock, lines } = await engineWith([[say("One"), say("Two")]], {
+      pushUrl: sender.url,
+    });
+    const { taskId } = await botAndTask(me);
+    await closedDevice(engine.port, me);
+    /** Moves the clock until the sender has had `count` bodies: the retry waits on it. */
+    const retried = async (count: number) => {
+      while (sender.bodies.length < count) {
+        clock.advance(PUSH_RETRY_MS);
+        await sleep(10);
+      }
+    };
+
+    sender.answerNext(503);
+    await message(me, taskId);
+    await sender.received(1);
+    await retried(2);
+    await settle();
+    expect(sender.bodies).toHaveLength(2);
+    expect(sender.bodies[0]).toBe(sender.bodies[1]);
+    expect(lines).toEqual([]);
+
+    sender.answerNext(503);
+    sender.answerNext(503);
+    await message(me, taskId);
+    await sender.received(3);
+    await retried(4);
+    clock.advance(PUSH_RETRY_MS);
+    await settle();
+    expect(sender.bodies).toHaveLength(4);
+    expect(lines).toEqual([PUSH_FAILED_LINE]);
+  });
+
+  it("sends no retry to a device revoked since the first attempt", async () => {
+    const sender = await standInSender();
+    const { engine, me, clock, lines } = await engineWith([[say("One")]], { pushUrl: sender.url });
+    const { taskId } = await botAndTask(me);
+    const device = await closedDevice(engine.port, me);
+    sender.answerNext(503);
+    await message(me, taskId);
+    await sender.received(1);
+    expect(await ask(me, "call", "device.revoke", { deviceId: device.id })).toEqual({
+      value: null,
+    });
+    for (let tries = 0; tries < 5; tries += 1) {
+      clock.advance(PUSH_RETRY_MS);
+      await sleep(20);
+    }
+    await settle();
+    expect(sender.bodies).toHaveLength(1);
+    expect(lines).toEqual([]);
+  });
+
+  it("says once at the start that notifications are off when the set address can't be used", async () => {
+    const sender = await standInSender();
+    const { engine, me, lines } = await engineWith([[say("One")]], { pushUnusable: true });
+    expect(lines).toEqual([PUSH_URL_UNUSABLE_LINE]);
+    const { taskId } = await botAndTask(me);
+    await closedDevice(engine.port, me);
+    await message(me, taskId);
+    await settle();
+    expect(sender.bodies).toEqual([]);
+    expect(lines).toEqual([PUSH_URL_UNUSABLE_LINE]);
+  });
+
+  it("drops the device's address when the sender answers 410", async () => {
+    const sender = await standInSender();
+    const { engine, me, home } = await engineWith([[say("One"), say("Two")]], {
+      pushUrl: sender.url,
+    });
+    const { taskId } = await botAndTask(me);
+    const device = await closedDevice(engine.port, me);
+    sender.answerNext(410);
+    await message(me, taskId);
+    await sender.received(1);
+    await settle();
+    await message(me, taskId);
+    await settle();
+    expect(sender.bodies).toHaveLength(1);
+    await engine.close();
+    const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+    try {
+      expect(db.prepare("SELECT id, push_address FROM devices").all()).toEqual([
+        { id: device.id, push_address: null },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("ends a turn on time when the sender never answers", async () => {
+    const held: Socket[] = [];
+    const silent = createTcpServer((socket) => held.push(socket));
+    await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => {
+      for (const socket of held) socket.destroy();
+      silent.close();
+    });
+    const { port } = silent.address() as { port: number };
+    const { engine, me } = await engineWith([[say("One"), say("Two")]], {
+      pushUrl: `http://127.0.0.1:${port}/notify`,
+    });
+    const { taskId } = await botAndTask(me);
+    await closedDevice(engine.port, me);
+    expect((await message(me, taskId)).payload.status).toBe("finished");
+    expect((await message(me, taskId)).payload.status).toBe("finished");
+    while (held.length === 0) await sleep(5);
+    await engine.close();
+  });
+
+  it("never sends a moment again after a restart", async () => {
+    const sender = await standInSender();
+    const home = join(tempDir("engine-push-"), "home");
+    const first = await engineWith([[QUESTION]], { pushUrl: sender.url, home });
+    const { taskId } = await botAndTask(first.me);
+    await closedDevice(first.engine.port, first.me);
+    await message(first.me, taskId, "request.changed");
+    await sender.received(1);
+    await first.engine.close();
+
+    // The open question's turn is stopped at the start; the next turn's end is a moment of its own.
+    const second = await engineWith([[say("Again")]], { pushUrl: sender.url, home });
+    second.me.send({ t: "follow", stream: "task", taskId });
+    await until(second.me, (frame) => frame.t === "task.snapshot" && frame.taskId === taskId);
+    await message(second.me, taskId);
+    await sender.received(2);
+    await settle();
+    expect(parsed(sender).map((body) => body.kind)).toEqual(["question", "finished"]);
+  });
+});

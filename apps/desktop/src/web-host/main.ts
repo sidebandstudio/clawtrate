@@ -1,9 +1,21 @@
-// pnpm preview:web [--dev-gateway] [--no-access-token] [--instance <name>]
+// pnpm preview:web [--instance <name>] [--port 5310] [--host 0.0.0.0]
+// pnpm preview:web --gateway [--dev-gateway] [--no-access-token] [--instance <name>]
 //                  [--port 5310] [--host 0.0.0.0] [--data-dir <dir>] [--read-only]
 //                  [--setup-look --setup-sandbox <file>]
+// pnpm preview:web --private [--rotate-access-secret] [--public-origin https://host[:port]]
+//                  [--port 5310] [--host 127.0.0.1] [--data-dir <dir>] [--read-only]
 //
-// Serves the Clawtrate renderer to a browser on another machine. The gateway
-// connection, the device key and pairing all stay in this process.
+// Serves the Clawtrate renderer to a browser on another machine.
+// By default it runs the engine in this process, in the `engine` folder of the
+// instance's run folder, with scripted agents only: no agent program runs.
+// `--engine` (or CLAWTRATE_ENGINE=1) asks for that default and refuses a gateway's flags.
+// With CLAWTRATE_KEPT_CHECK, a test profile's folder, the engine's end-to-end specs
+// check a machine's kept view across a restart (kept-check.ts).
+//
+// The gateway mode is being removed. It runs only when asked: `--gateway`, or any of
+// `--dev-gateway`, `--no-access-token`, `--read-only`, `--setup-look`, `--private` or
+// `--data-dir` (mode.ts). The gateway connection, the device key and pairing then stay
+// in this process.
 // `--instance` (or CLAWTRATE_DEV_INSTANCE) selects the development instance
 // whose gateway the development-only modes accept; the default instance otherwise.
 // `--read-only` pins the connection to the read tier: the interface shows the
@@ -13,16 +25,30 @@
 // default, runs only in the sandbox `--setup-sandbox` names, keeps its data in
 // that sandbox's run folder, never resumes a saved gateway, and never pairs,
 // since this host has no dialog of its own to ask first (docs/decisions.md).
+// `--private` keeps one access secret in the data folder instead of a token per
+// start, so the bare URL stays the bookmark across restarts; browsers sign in
+// with the secret. It listens on loopback only (access.ts).
 
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { homedir, networkInterfaces } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { readDevConnection, selectInstance, startHostRuntime } from "../host/runtime.ts";
+import {
+  devRunDir,
+  devT3CodeAddress,
+  readDevConnection,
+  selectInstance,
+  startHostRuntime,
+  type EngineHostRuntime,
+  type HostRuntime,
+} from "../host/runtime.ts";
 import { createAccessToken, startWebHost } from "./server.ts";
+import { listenChoice, loadAccessSecret, type PrivateAccess } from "./access.ts";
 import { setupLookChoice } from "./setup-look.ts";
+import { hostMode } from "./mode.ts";
+import { scriptedAgents } from "../engine/scripted-agents.ts";
 import { webStartup } from "../setup/startup.ts";
 import { SetupController } from "../setup/controller.ts";
 import { ProgramRunner } from "../setup/programs.ts";
@@ -32,10 +58,14 @@ import { accountHome } from "../setup/world.ts";
 
 const APP_ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const REPO_ROOT = join(APP_ROOT, "../..");
+/** The desktop app's version in this checkout: what the app built from it says it runs. */
+const VERSION = (
+  JSON.parse(readFileSync(join(APP_ROOT, "package.json"), "utf8")) as { version: string }
+).version;
 
 const { values } = parseArgs({
   options: {
-    host: { type: "string", default: "0.0.0.0" },
+    host: { type: "string" },
     port: { type: "string", default: "5310" },
     "data-dir": { type: "string" },
     "static-dir": { type: "string", default: join(APP_ROOT, "out/web") },
@@ -45,6 +75,11 @@ const { values } = parseArgs({
     "read-only": { type: "boolean", default: false },
     "setup-look": { type: "boolean", default: false },
     "setup-sandbox": { type: "string" },
+    private: { type: "boolean", default: false },
+    "rotate-access-secret": { type: "boolean", default: false },
+    "public-origin": { type: "string" },
+    engine: { type: "boolean", default: false },
+    gateway: { type: "boolean", default: false },
   },
   allowPositionals: false,
 });
@@ -69,12 +104,16 @@ async function main(): Promise<void> {
     home: accountHome(),
     uid: process.getuid?.() ?? null,
   };
+  const listen = listenChoice(values);
+  // The engine has no gateway to develop against, no read tier and no setup, and keeps nothing
+  // in a data folder: its home is the instance's run folder.
+  const engine = hostMode(values, process.env) === "engine";
   const setupLook = setupLookChoice(values, context);
   if (setupLook.kind === "refused") throw new Error(setupLook.message);
   const instance = setupLook.kind === "off" ? selectInstance(values.instance, process.env) : null;
   const tokenDisabled = values["no-access-token"];
   const start = webStartup(setupLook, {
-    devConnection: () => readDevConnection(REPO_ROOT, { instance }),
+    devConnection: () => (engine ? null : readDevConnection(REPO_ROOT, { instance })),
     dataDir: () => values["data-dir"] ?? defaultDataDir(),
     autoConnectDev: values["dev-gateway"] || tokenDisabled,
   });
@@ -86,24 +125,55 @@ async function main(): Promise<void> {
     );
   }
   const port = Number(values.port);
-  const runtime = await startHostRuntime({
-    kind: "web",
-    displayName: "Clawtrate Web",
-    dataDir: start.dataDir,
-    devGateway,
-    autoConnectDev: start.autoConnectDev,
-    // Without an access token, anyone who can reach the port can use this host,
-    // so it may only ever talk to the local development gateway: saved, typed,
-    // retried or otherwise.
-    devOnly: tokenDisabled,
-    recheckDevGateway: () => readDevConnection(REPO_ROOT, { instance }),
-    readOnly: values["read-only"],
-    // The setup look never resumes a saved gateway.
-    resume: start.resume,
-  });
+  let privateAccess: PrivateAccess | null = null;
+  let newSecret = false;
+  if (values.private) {
+    const { secret, created } = loadAccessSecret(start.dataDir, values["rotate-access-secret"]);
+    privateAccess = { secret, publicOrigin: listen.publicOrigin };
+    newSecret = created;
+  }
+  const started: HostRuntime | EngineHostRuntime = engine
+    ? await startHostRuntime({
+        kind: "web",
+        displayName: "Clawtrate Web",
+        version: VERSION,
+        engine: {
+          home: join(devRunDir(REPO_ROOT, instance), "engine"),
+          agents: scriptedAgents(),
+          env: {},
+        },
+      })
+    : await startHostRuntime({
+        kind: "web",
+        displayName: "Clawtrate Web",
+        version: VERSION,
+        dataDir: start.dataDir,
+        devGateway,
+        autoConnectDev: start.autoConnectDev,
+        // Without an access token, anyone who can reach the port can use this host,
+        // so it may only ever talk to the local development gateway: saved, typed,
+        // retried or otherwise.
+        devOnly: tokenDisabled,
+        recheckDevGateway: () => readDevConnection(REPO_ROOT, { instance }),
+        readOnly: values["read-only"],
+        // Run from the checkout: T3 Code's own port here is never used, whoever typed it.
+        devBuild: true,
+        // Only the development instance's own T3 Code stand-in, never T3 Code's usual address.
+        ...(devGateway ? { t3CodeAddress: devT3CodeAddress(REPO_ROOT, devGateway.instance) } : {}),
+        // The setup look never resumes a saved gateway.
+        resume: start.resume,
+      });
+  // The kept view's check, on the engine only.
+  const checked = engine ? process.env.CLAWTRATE_KEPT_CHECK : undefined;
+  const runtime: HostRuntime | EngineHostRuntime = checked
+    ? await (
+        await import("./kept-check.ts")
+      ).keptCheck(started as EngineHostRuntime, checked, process.env.CLAWTRATE_KEPT_LINK)
+    : started;
   const programs = new ProgramRunner();
   let closeSetup = async () => {};
-  if (setupLook.kind === "sandbox") {
+  // Never on the engine, which refuses the setup look above.
+  if (setupLook.kind === "sandbox" && !("session" in runtime)) {
     // A development and review host: it looks only in its sandbox, through the stand-in.
     const opener = sandboxOpener({
       file: setupLook.file,
@@ -123,11 +193,11 @@ async function main(): Promise<void> {
     });
     runtime.info.setup = { look: true, pair: false, platform: process.platform };
   }
-  const accessToken = tokenDisabled ? null : createAccessToken();
+  const accessToken = privateAccess ?? (tokenDisabled ? null : createAccessToken());
   const host = startWebHost({
     runtime,
     staticDir: values["static-dir"]!,
-    host: values.host!,
+    host: listen.host,
     port,
     accessToken,
   });
@@ -135,13 +205,32 @@ async function main(): Promise<void> {
   host.server.once("listening", () => {
     // With --port 0 the system chooses; print the port actually bound.
     const bound = (host.server.address() as AddressInfo).port;
+    if (privateAccess) {
+      const local = listen.host.includes(":") ? `[${listen.host}]` : listen.host;
+      console.log("\nClawtrate private web client");
+      console.log(`  Local    http://${local}:${bound}/`);
+      if (privateAccess.publicOrigin) console.log(`  Public   ${privateAccess.publicOrigin}/`);
+      console.log(
+        newSecret
+          ? `\nAccess secret, shown this once (also kept in ${start.dataDir}):\n  ${privateAccess.secret}`
+          : "\nSign in with the access secret printed when it was made. --rotate-access-secret replaces it.",
+      );
+      if (values["read-only"])
+        console.log("Read-only: this host never sends and never asks for more access.");
+      return;
+    }
     const query = accessToken ? `?token=${accessToken}` : "";
     console.log("\nClawtrate web preview");
     console.log(`  Local    http://localhost:${bound}/${query}`);
-    for (const url of networkUrls(bound, query)) console.log(`  Network  ${url}`);
+    const network = networkUrls(bound, query);
+    for (const url of network) console.log(`  Network  ${url}`);
+    if (network.length > 0)
+      console.log(
+        `\nNetwork links are plain HTTP: ${accessToken ? "the token and the page cross" : "the page crosses"} the network unencrypted.`,
+      );
     console.log(
       accessToken
-        ? "\nThe access token is shown once. Anyone with this link can read the connected gateway's sessions."
+        ? `\nThe access token is shown once. Anyone with this link can read ${engine ? "this engine's tasks" : "the connected gateway's sessions"}.`
         : "\nAccess token disabled: this host only connects to the development gateway.",
     );
     if (values["read-only"])
@@ -155,8 +244,9 @@ async function main(): Promise<void> {
   const shutdown = () => {
     programs.stopAll();
     void closeSetup();
-    runtime.client.stop();
-    void host.close().then(() => process.exit(0));
+    // The engine's record is closed before the process ends.
+    const stopped = "stop" in runtime ? runtime.stop() : runtime.client.stop();
+    void Promise.all([host.close(), stopped]).then(() => process.exit(0));
     setTimeout(() => process.exit(0), 3000).unref();
   };
   process.on("SIGINT", shutdown);

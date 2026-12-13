@@ -62,6 +62,10 @@ export async function protectedGateway(gatewayPort: number) {
       NODE_OPTIONS:
         `${process.env.NODE_OPTIONS ?? ""} --import=${pathToFileURL(preload).href}`.trim(),
     },
+    /** Ends every connection through it, as a network drop would; new ones are still taken. */
+    drop: () => {
+      for (const socket of sockets) socket.destroy();
+    },
     close: async () => {
       for (const socket of sockets) socket.destroy();
       // Removed first: a close that never returns still leaves no folder.

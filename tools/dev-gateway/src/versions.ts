@@ -6,7 +6,14 @@
 // before a gateway runs, the version of the program that will start it. Never a guess.
 
 /** The pin first. A version that is not listed is refused, not run. */
-export const OPENCLAW_VERSIONS = ["2026.10.6", "2026.11.10", "2026.11.11"] as const;
+export const OPENCLAW_VERSIONS = [
+  "2026.10.6",
+  "2026.11.10",
+  "2026.11.11",
+  "2026.11.12",
+  "2026.11.13",
+  "2026.12.1",
+] as const;
 export type OpenclawVersion = (typeof OPENCLAW_VERSIONS)[number];
 export const PINNED_OPENCLAW: OpenclawVersion = OPENCLAW_VERSIONS[0];
 
@@ -82,10 +89,22 @@ export type Shape = {
    * tells no client; its answer to the steer's `chat.send` can come before the run has it.
    */
   steerTakenEvent: boolean;
+  /**
+   * A person's turn whose answer is exactly the silent token `NO_REPLY` ends with no message
+   * ("Human WebChat turns honor that explicit silence", docs/web/webchat.md). 2026.10.6 asks the
+   * model again for a visible answer: a silent token cannot complete such a turn.
+   */
+  silentReplyEndsTurn: boolean;
   /** A task's row reports a context figure (`totalTokens`) while its first run is still going. */
   contextWhileRunning: boolean;
   /** A picture image_generate made arrives in a turn of the gateway's own, with its text. */
   pictureTurn: boolean;
+  /**
+   * After that turn the gateway runs one more of its own in the task, under the task's completion
+   * key alone (`image_generate:<task>:ok`): the same report with the picture taken out, and the
+   * gateway's note that it already sent it.
+   */
+  pictureSentTurn: boolean;
   /** A turn ends with a visible send of the message tool, without asking the model again. */
   messageSendEndsTurn: boolean;
   /** The pattern of the ticket in a download path `artifacts.download` issues. */
@@ -106,6 +125,8 @@ export type Shape = {
   hiddenSpawnLabel: boolean;
   /** A routine as the automations tool returns it names its `ownerProfileId`. */
   routineOwnerProfile: boolean;
+  /** A send under the id of an input stopped before it ran is refused (`chat-input-cancelled`). */
+  resendStoppedRefused: boolean;
 };
 
 const SHAPE_2026_11_10: Omit<Shape, "version"> = {
@@ -150,12 +171,15 @@ const SHAPE_2026_11_10: Omit<Shape, "version"> = {
   queuedFinalMessage: false,
   queuedTurnOwnId: false,
   steerTakenEvent: true,
+  silentReplyEndsTurn: true,
   contextWhileRunning: true,
   reportsPersonsRun: true,
   reportsFollowUpRun: false,
   briefFromTask: true,
   hiddenSpawnLabel: true,
   routineOwnerProfile: true,
+  resendStoppedRefused: false,
+  pictureSentTurn: false,
 };
 
 const SHAPES: Record<OpenclawVersion, Shape> = {
@@ -190,15 +214,33 @@ const SHAPES: Record<OpenclawVersion, Shape> = {
     queuedFinalMessage: true,
     queuedTurnOwnId: true,
     steerTakenEvent: false,
+    silentReplyEndsTurn: false,
     contextWhileRunning: false,
     reportsPersonsRun: false,
     reportsFollowUpRun: true,
     briefFromTask: false,
     hiddenSpawnLabel: false,
     routineOwnerProfile: false,
+    resendStoppedRefused: false,
+    pictureSentTurn: false,
   },
   "2026.11.10": { ...SHAPE_2026_11_10, version: "2026.11.10" },
   "2026.11.11": { ...SHAPE_2026_11_10, version: "2026.11.11" },
+  "2026.11.12": { ...SHAPE_2026_11_10, version: "2026.11.12", resendStoppedRefused: true },
+  "2026.11.13": {
+    ...SHAPE_2026_11_10,
+    version: "2026.11.13",
+    resendStoppedRefused: true,
+    pictureSentTurn: true,
+  },
+  "2026.12.1": {
+    ...SHAPE_2026_11_10,
+    version: "2026.12.1",
+    resendStoppedRefused: true,
+    pictureSentTurn: true,
+    // The gateway's own `session_project`, outside the tools the instance allows.
+    addedGatewayTools: [...SHAPE_2026_11_10.addedGatewayTools, "session_project"],
+  },
 };
 
 /** The form of a listed version; throws for any other. */

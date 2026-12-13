@@ -10,6 +10,17 @@ import { deflateSync } from "node:zlib";
 
 /** Where the picture is, relative to Pip's workspace. */
 export const PICTURE_PATH = "pictures/trail-map.png";
+/**
+ * Pictures as OpenClaw's Codex plugin saves them (2026.11.10 and later): one a Codex tool returned
+ * while the bot worked, which it only looked at (`tool-output-images/codex-tool-output-image-…`),
+ * and one Codex made (`tool-image-generation/codex-image-generation-…`). The gateway names a
+ * picture it hands over after its file, so `#looked-at` gives the reply both kinds of label.
+ */
+export const LOOKED_AT_PATHS = [
+  "media/tool-output-images/codex-tool-output-image-1.png",
+  "media/tool-output-images/codex-tool-output-image-2.png",
+] as const;
+export const MADE_PATH = "media/tool-image-generation/codex-image-generation-1.png";
 /** The checkout, relative to Pip's workspace. */
 export const CHECKOUT_PATH = "projects/trail-guide";
 /** The bot whose workspace holds them. */
@@ -71,6 +82,12 @@ const ROUTES = "# Routes\n\n- Lake loop: 6 km, flat.\n- Ridge path: 11 km, steep
 export function seedWorkspaceFiles(workspace: string): void {
   mkdirSync(join(workspace, "pictures"), { recursive: true });
   writeFileSync(join(workspace, PICTURE_PATH), trailMap());
+  mkdirSync(join(workspace, "media/tool-output-images"), { recursive: true });
+  mkdirSync(join(workspace, "media/tool-image-generation"), { recursive: true });
+  LOOKED_AT_PATHS.forEach((path, index) =>
+    writeFileSync(join(workspace, path), trailMap(200 + index * 40, 140 + index * 20)),
+  );
+  writeFileSync(join(workspace, MADE_PATH), trailMap(256, 256));
   const checkout = join(workspace, CHECKOUT_PATH);
   mkdirSync(checkout, { recursive: true });
   writeFileSync(join(checkout, "README.md"), README);

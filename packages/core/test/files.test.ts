@@ -3,8 +3,11 @@
 // bounded way content reaches a viewer, and the run markers from file-tool
 // evidence. Test names carry the parity rows they support.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fromBase64, sha256Hex, toBase64, utf8Bytes } from "../src/bytes.ts";
+import { ClawtrateClient } from "../src/client.ts";
+import { FAST, identifiedGateway, URL_A, URL_B } from "./client-harness.ts";
+import { deferred, memoryStorage, testHost, until } from "./fake-gateway.ts";
 import {
   afterTooLarge,
   afterUnsupported,
@@ -306,6 +309,125 @@ const contentBytes = (read: FileRead) => {
   if (read.status !== "content") throw new Error(`no content: ${JSON.stringify(read)}`);
   return fromBase64(read.transfer.data)!;
 };
+
+const INTERRUPTED = "The connection changed before the gateway answered. Try again.";
+
+async function fileGatewaySwitch(path: string) {
+  const first = identifiedGateway("first");
+  const second = identifiedGateway("second");
+  const client = new ClawtrateClient(
+    {
+      ...testHost(first, memoryStorage()),
+      createWebSocket: (url) => (url === URL_B ? second : first).createWebSocket(url),
+    },
+    FAST,
+  );
+  const list = listing([entry(path, 120)]);
+  first.handlers["sessions.files.list"] = () => list["sessions.files.list"];
+  first.handlers["sessions.describe"] = () => new Promise(() => {});
+  second.handlers["sessions.files.list"] = () => list["sessions.files.list"];
+  second.handlers["sessions.describe"] = () => list["sessions.describe"];
+  second.handlers["sessions.files.get"] = () => ({
+    file: {
+      ...entry(path, 120),
+      mimeType: "text/plain",
+      content: "second ".repeat(20),
+      previewKind: "text",
+    },
+  });
+
+  // Let the list succeed on the first socket. The socket's pending description rejects when
+  // it closes, but the reader only sees that rejection after the second socket is ready.
+  const newConnection = deferred<void>();
+  let listed = false;
+  const requests = client as unknown as {
+    request(method: string, params: unknown): Promise<unknown>;
+  };
+  const request = requests.request.bind(client);
+  const spy = vi.spyOn(requests, "request").mockImplementation(async (method, params) => {
+    try {
+      const result = await request(method, params);
+      if (method === "sessions.files.list") listed = true;
+      return result;
+    } catch (error) {
+      if (method === "sessions.describe") await newConnection.promise;
+      throw error;
+    }
+  });
+
+  await client.connect({ url: URL_A, token: "first-token" });
+  await until(() => client.state.connection.status === "connected");
+  return {
+    client,
+    second,
+    async switchToSecond() {
+      await until(() => listed && first.calls("sessions.describe").length === 1);
+      await client.connect({ url: URL_B, token: "second-token" });
+      await until(() => client.state.connection.status === "connected");
+      newConnection.resolve();
+    },
+    stop() {
+      newConnection.resolve();
+      spy.mockRestore();
+      client.stop();
+    },
+  };
+}
+
+describe("file reads interrupted by a connection change", () => {
+  it("refuses an assembled file list from the old socket and releases only the interrupted read's transfer", async () => {
+    const path = "notes/plan.txt";
+    const gateways = await fileGatewaySwitch(path);
+    const { client } = gateways;
+    try {
+      const listed = expect(client.listTaskFiles(KEY)).rejects.toMatchObject({
+        message: INTERRUPTED,
+      });
+      await gateways.switchToSecond();
+      await listed;
+
+      const transfers = (client as unknown as { fileTransfers: FileTransfers }).fileTransfers;
+      const owner = {};
+      const kept = await client.readTaskFile(KEY, path, { owner, maxChars: 1 });
+      expect(kept).toMatchObject({ status: "content", transfer: { id: expect.any(String) } });
+      const start = transfers.start.bind(transfers);
+      const interrupted = vi.spyOn(transfers, "start").mockImplementationOnce((...args) => {
+        const transfer = start(...args);
+        expect(transfer.id).not.toBeNull();
+        client.stop();
+        return transfer;
+      });
+      try {
+        await expect(client.readTaskFile(KEY, path, { owner, maxChars: 1 })).rejects.toThrow(
+          INTERRUPTED,
+        );
+        expect(interrupted).toHaveBeenCalledOnce();
+        expect(transfers.size).toBe(1);
+        if (kept.status === "content")
+          expect(client.holdsFile(kept.transfer.id!, owner)).toBe(true);
+      } finally {
+        interrupted.mockRestore();
+      }
+    } finally {
+      gateways.stop();
+    }
+  });
+
+  it("never sends a follow-up file request to the new gateway and reports the interrupted read", async () => {
+    const path = "notes/plan.txt";
+    const gateways = await fileGatewaySwitch(path);
+    try {
+      const read = expect(gateways.client.readTaskFile(KEY, path)).rejects.toMatchObject({
+        message: INTERRUPTED,
+      });
+      await gateways.switchToSecond();
+      await read;
+      expect(gateways.second.calls("sessions.files.get")).toEqual([]);
+    } finally {
+      gateways.stop();
+    }
+  });
+});
 
 describe("reading through the gateway", () => {
   it("F-319: text comes from the task reader with the gateway's hash, and its bytes are the file's", async () => {
@@ -894,8 +1016,23 @@ describe("the run markers and the step behind a file", () => {
       ]),
     ];
     expect(commandsSince({ runs }, 400)).toBe(true);
-    expect(commandsSince({ runs }, 500)).toBe(false);
+    expect(commandsSince({ runs }, 501)).toBe(false);
     expect(finishedChanges({ runs })).toBe(1);
+  });
+
+  it("F-448: a command that started before the check and ended after it, or still runs, counts as since", () => {
+    const ended = [run("r1", "completed", [step("a", "exec", [], "done", 500, { endedAt: 700 })])];
+    expect(commandsSince({ runs: ended }, 600)).toBe(true);
+    expect(commandsSince({ runs: ended }, 700)).toBe(false);
+    const running = [run("r1", "running", [step("a", "exec", [], "running", 500)])];
+    expect(commandsSince({ runs: running }, 600)).toBe(true);
+  });
+
+  it("F-448: a command with no time can't be placed against the check (#2504)", () => {
+    const untimed = step("a", "exec", [], "done", 0, { startedAt: null, endedAt: null });
+    expect(commandsSince({ runs: [run("r1", "completed", [untimed])] }, 600)).toBeNull();
+    const later = step("b", "exec", [], "done", 700);
+    expect(commandsSince({ runs: [run("r1", "completed", [untimed, later])] }, 600)).toBe(true);
   });
 
   it("F-447: the source is the last change of exactly this path, else its read; never a name match", () => {

@@ -1,0 +1,4 @@
+/* "Sent in chat" (F-635): why a file can't be opened, whole, under its name. */
+.file-sub[data-why] {
+  white-space: normal;
+}

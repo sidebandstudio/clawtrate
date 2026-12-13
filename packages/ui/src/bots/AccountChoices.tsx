@@ -1,15 +1,35 @@
 // The account choices (bots.md sections 4 and 11): one radio group, in
 // blocks, subscriptions first, and last, set apart, "Let the gateway choose".
 // One tab stop: the chosen row, or the first when none is; arrows move and
-// choose; Home and End go to the ends; Space or Enter chooses.
+// choose; Home and End go to the ends; Space or Enter chooses. On the engine
+// there is no gateway to choose, and an account that can't answer says why
+// and can't be chosen.
 
-import type { AccountsState, Bot, GatewayAccount } from "@clawtrate/core";
-import { useRef, type KeyboardEvent } from "react";
+import { labelKey, type AccountsState, type Bot, type GatewayAccount } from "@clawtrate/core";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { AgentLogo } from "../AgentLogo.tsx";
+import { engineAgentLogo } from "../agent-logos.ts";
+import { useBridge } from "../bridge.tsx";
 import { CheckIcon, ChevronIcon } from "../icons.tsx";
-import { accountGroups, accountLine, accountName, accountParts, providerName } from "./words.ts";
+import { ProviderLogo } from "./logos/ProviderLogo.tsx";
+import { StateDot } from "./parts.tsx";
+import { KNOWN_PROVIDERS } from "./provider-tiles.ts";
+import {
+  accountGroups,
+  accountLine,
+  accountName,
+  accountParts,
+  engineState,
+  GATEWAY_CHOICE,
+  providerName,
+  stateWord,
+  uncheckedAgent,
+} from "./words.ts";
 
-/** The value of the "Let the gateway choose" row. */
-export const GATEWAY_CHOICE = "__gateway";
+export { GATEWAY_CHOICE } from "./words.ts";
+
+/** A line said among others, joined by commas: without its own full stop. */
+const sayAlong = (line: string | undefined) => line?.replace(/\.$/, "");
 
 export function AccountTitle({
   account,
@@ -45,19 +65,23 @@ function AccountText({
   const line = accountLine(account, accounts, bots, now);
   return (
     <span className="b-choice-text">
-      <span className="b-choice-title" title={accountName(account, accounts)}>
-        <AccountTitle account={account} accounts={accounts} />
+      <span className="b-choice-title" title={account.title ?? accountName(account, accounts)}>
+        {account.title ?? <AccountTitle account={account} accounts={accounts} />}
       </span>
       <span className="b-choice-sub">
-        {line.kind}
-        {line.state && (
+        {account.detail ?? (
           <>
+            {line.kind}
+            {line.state && (
+              <>
+                {" · "}
+                <span data-tone={line.state.tone ?? undefined}>{line.state.word}</span>
+              </>
+            )}
             {" · "}
-            <span data-tone={line.state.tone}>{line.state.word}</span>
+            {line.users}
           </>
         )}
-        {" · "}
-        {line.users}
       </span>
     </span>
   );
@@ -74,6 +98,7 @@ export function AccountChoices({
   gatewayLine,
   now,
   keptToo = false,
+  engine = null,
 }: {
   label: string;
   list: readonly GatewayAccount[];
@@ -86,11 +111,23 @@ export function AccountChoices({
   gatewayLine: string;
   now: number;
   keptToo?: boolean;
+  /** On the engine: the computer its bots run on, named in an account's state. Null on a gateway. */
+  engine?: { computer: string } | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const groups = accountGroups(list, keptToo);
-  const values = [...groups.flatMap((group) => group.accounts.map((a) => a.id)), GATEWAY_CHOICE];
-  const stop = chosen && values.includes(chosen) ? chosen : values[0];
+  // Why an account on the engine can't answer; null for one that can, and on a gateway.
+  const unready = (account: GatewayAccount) =>
+    engine ? engineState(account, engine.computer) : null;
+  const values = [
+    ...groups.flatMap((group) =>
+      group.accounts.filter((a) => unready(a) === null).map((a) => a.id),
+    ),
+    ...(engine ? [] : [GATEWAY_CHOICE]),
+  ];
+  // With no row that can be chosen, the first still takes the tab stop, so its state can be read.
+  const stop =
+    chosen && values.includes(chosen) ? chosen : (values[0] ?? groups[0]?.accounts[0]?.id);
 
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const index = values.indexOf(
@@ -110,19 +147,37 @@ export function AccountChoices({
     if (!disabled) onChoose(value);
   };
 
-  const radio = (value: string, content: React.ReactNode, name: string) => (
+  const radio = (
+    value: string,
+    content: React.ReactNode,
+    name: string,
+    state: string | null,
+    logo: React.ReactNode = null,
+  ) => (
     <button
       type="button"
       className="b-choice"
       role="radio"
       aria-checked={chosen === value}
-      aria-disabled={disabled || undefined}
+      aria-disabled={disabled || state !== null || undefined}
       aria-label={name}
       tabIndex={value === stop ? 0 : -1}
       data-value={value}
-      onClick={() => !disabled && onChoose(value)}
+      data-state={state === null ? undefined : "unready"}
+      onClick={() => !disabled && state === null && onChoose(value)}
     >
-      {content}
+      {logo}
+      {state === null ? (
+        content
+      ) : (
+        <span className="settings-account-main">
+          {content}
+          <span className="settings-card-state">
+            <span className="settings-card-dot" aria-hidden="true" />
+            <span title={state}>{state}</span>
+          </span>
+        </span>
+      )}
       <CheckIcon className="b-tick" />
     </button>
   );
@@ -141,15 +196,34 @@ export function AccountChoices({
           <ul className="b-choices">
             {group.accounts.map((account) => {
               const line = accountLine(account, accounts, bots, now);
-              const name = [accountName(account, accounts), line.kind, line.state?.word, line.users]
+              const state = unready(account);
+              const name = (
+                account.title !== undefined
+                  ? [account.title, sayAlong(account.detail), state]
+                  : [accountName(account, accounts), line.kind, line.state?.word, line.users]
+              )
                 .filter(Boolean)
                 .join(", ");
+              // On the engine, its agent's logo beside it; a gateway's rows draw none.
+              const agent = engine ? engineAgentLogo(account.provider) : null;
               return (
                 <li key={account.id}>
                   {radio(
                     account.id,
                     <AccountText account={account} accounts={accounts} bots={bots} now={now} />,
                     name,
+                    state,
+                    agent && <AgentLogo logo={agent} className="b-agent-logo" />,
+                  )}
+                  {engine && account.status === "unchecked" && (
+                    <LookAgain
+                      account={account}
+                      row={() =>
+                        ref.current?.querySelector<HTMLElement>(
+                          `[data-value="${CSS.escape(account.id)}"]`,
+                        ) ?? null
+                      }
+                    />
                   )}
                 </li>
               );
@@ -163,86 +237,161 @@ export function AccountChoices({
           label it.
         </p>
       )}
-      <ul className="b-choices b-gw">
-        <li>
-          {radio(
-            GATEWAY_CHOICE,
-            <span className="b-choice-text">
-              <span className="b-choice-title">Let the gateway choose</span>
-              <span className="b-choice-sub b-wrap">{gatewayLine}</span>
-            </span>,
-            `Let the gateway choose. ${gatewayLine}`,
-          )}
-        </li>
-      </ul>
+      {!engine && (
+        <ul className="b-choices b-gw">
+          <li>
+            {radio(
+              GATEWAY_CHOICE,
+              <span className="b-choice-text">
+                <span className="b-choice-title">Let the gateway choose</span>
+                <span className="b-choice-sub b-wrap">{gatewayLine}</span>
+              </span>,
+              `Let the gateway choose. ${gatewayLine}`,
+              null,
+            )}
+          </li>
+        </ul>
+      )}
     </div>
   );
 }
 
-/** A row that opens something: the account's page in Settings. */
+/**
+ * On the engine, beside an account whose agent's program couldn't be checked: looks at the agents
+ * again, as Refresh does; the row changes with the answer. It keeps focus while it looks, and
+ * when the look finds the agent and it goes, the focus it had goes to the account's row.
+ */
+export function LookAgain({
+  account,
+  row,
+}: {
+  account: GatewayAccount;
+  /** The account's row, where focus goes when this goes. */
+  row: () => HTMLElement | null;
+}) {
+  const bridge = useBridge();
+  const [looking, setLooking] = useState(false);
+  const self = useRef<HTMLButtonElement>(null);
+  const rowNow = useRef(row);
+  useLayoutEffect(() => {
+    rowNow.current = row;
+  });
+  useLayoutEffect(() => {
+    const button = self.current;
+    return () => {
+      // Still in the page here: focus it held would fall to the page once it goes.
+      if (button !== null && button === document.activeElement)
+        queueMicrotask(() => rowNow.current()?.focus());
+    };
+  }, []);
+  return (
+    <button
+      ref={self}
+      type="button"
+      className="button"
+      aria-label={`Check again for ${uncheckedAgent(account)}`}
+      aria-disabled={looking || undefined}
+      aria-busy={looking || undefined}
+      onClick={() => {
+        if (looking) return;
+        setLooking(true);
+        void bridge
+          .invoke({ type: "refreshAccounts" })
+          .catch(() => {})
+          .finally(() => setLooking(false));
+      }}
+    >
+      Check again
+    </button>
+  );
+}
+
+/** A row that opens the account's page in Settings: its name, its state, and a chevron. */
 export function AccountRow({
   account,
   accounts,
   bots,
   now,
   onOpen,
-  onLabel,
+  computer,
 }: {
   account: GatewayAccount;
   accounts: AccountsState;
   bots: readonly Bot[];
   now: number;
   onOpen: () => void;
-  /** On admin, an account without a label offers to label it (section 6). */
-  onLabel?: () => void;
+  /**
+   * On the engine, the computer its bots run on: an agent that couldn't be checked says so, with
+   * Check again, and one whose program isn't there says where.
+   */
+  computer?: string | undefined;
 }) {
-  const offer = onLabel && accounts.labels && !account.label;
+  const state = stateWord(account, now, computer);
+  const self = useRef<HTMLButtonElement>(null);
+  const { label } = accountParts(account, accounts);
+  // Two rows that would read alike are told apart by the plain end of the id ("home" of
+  // "openai:home"), in the name; the whole id stays on the account's page, seen or spoken.
+  const reads = (each: GatewayAccount) => {
+    const own = accountParts(each, accounts).label;
+    return `${each.provider} ${own ? labelKey(own) : ""}`;
+  };
+  const twin = accounts.accounts.some(
+    (other) => other.id !== account.id && reads(other) === reads(account),
+  );
+  const end = twin ? account.id.slice(account.id.indexOf(":") + 1) : null;
+  const part = label && end ? `${label} · ${end}` : (label ?? end);
+  const name = `${providerName(account.provider)}${part ? ` · ${part}` : ""}`;
+  // Said in full to a screen reader: its kind, its state and who uses it; the row shows less.
   const line = accountLine(account, accounts, bots, now);
-  const name = [accountName(account, accounts), line.kind, line.state?.word, line.users]
+  // An account the engine names in its own words, its title and line, is drawn in them, as New
+  // bot draws it.
+  const own = account.title !== undefined;
+  const spoken = (
+    own
+      ? [account.title, sayAlong(account.detail), state.word]
+      : [name, line.kind, line.state?.word, line.users]
+  )
     .filter(Boolean)
     .join(", ");
+  const logo = KNOWN_PROVIDERS.find((each) => each.providers.includes(account.provider))?.logo;
+  // An account through Claude Code or Codex shows that program's logo.
+  const agent = engineAgentLogo(account.provider);
   return (
-    <li className={offer ? "b-choice-with" : undefined}>
+    <li>
       <button
         type="button"
         className="b-choice"
+        ref={self}
         data-account={account.id}
-        aria-label={`${name}. Open.`}
+        aria-label={`${spoken}. Open.`}
         onClick={onOpen}
       >
-        <AccountText account={account} accounts={accounts} bots={bots} now={now} />
-        {!offer && <ChevronIcon />}
+        {agent ? (
+          <AgentLogo logo={agent} className="b-agent-logo" />
+        ) : (
+          <ProviderLogo logo={logo ?? null} name={providerName(account.provider)} />
+        )}
+        {/* Its provider, then its label and who uses it: the id is on its page, not on the list
+            (no machine words). */}
+        {/* Its text and state on one line; where they don't fit, the state goes under the text. */}
+        <span className="settings-account-main">
+          <span className="b-choice-text">
+            <span className="b-choice-title" title={own ? account.title : name}>
+              <span className="b-choice-name">
+                {own ? account.title : providerName(account.provider)}
+              </span>
+            </span>
+            <span className="b-choice-sub">
+              {own ? account.detail : part ? `${part} · ${line.users}` : line.users}
+            </span>
+          </span>
+          <StateDot tone={state.tone ?? "ok"} word={state.word} />
+        </span>
+        <ChevronIcon />
       </button>
-      {offer && (
-        <button
-          type="button"
-          className="button"
-          data-variant="quiet"
-          data-size="sm"
-          data-label-offer={account.id}
-          aria-label={`Add a label to ${accountName(account, accounts)}`}
-          onClick={onLabel}
-        >
-          Add a label
-        </button>
+      {computer !== undefined && account.status === "unchecked" && (
+        <LookAgain account={account} row={() => self.current} />
       )}
     </li>
   );
-}
-
-/** The one line of "Let the gateway choose" (section 4). */
-export function gatewayLine(
-  accounts: AccountsState,
-  provider: string | null,
-  model: string | null,
-  own: { bot: string } | null,
-): string {
-  if (!provider || !model)
-    return "No fixed account. The gateway picks an account for each run, as its account order allows.";
-  const who = providerName(provider);
-  const which = own ? `${own.bot}'s own model, ${model}` : `its default model, ${model}`;
-  const any = accounts.accounts.some((a) => a.provider === provider && a.keptBy === null);
-  return any
-    ? `No fixed account. The gateway picks one of ${who}'s accounts for each run, as its account order allows, with ${which}.`
-    : `No fixed account. The gateway uses what it has for ${who}, with ${which}.`;
 }

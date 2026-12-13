@@ -213,23 +213,6 @@ export const initialOpenClawUpdate: OpenClawUpdateState = {
   lookFailed: false,
 };
 
-/**
- * Whether the state holds Update: a press now would send nothing, so none is offered. Until what
- * this device keeps for the gateway is read, while a press goes out or its answer is sought, and
- * while a run is under way.
- */
-export function holdsUpdate(state: OpenClawUpdateState): boolean {
-  const outcome = state.run?.outcome;
-  return (
-    state.checkingKept === true ||
-    state.starting ||
-    state.looking ||
-    outcome === "running" ||
-    outcome === "late" ||
-    outcome === "away"
-  );
-}
-
 /** Text the gateway wrote, as Clawtrate shows it: one line, no control characters, bounded. */
 export function updateText(value: unknown, max: number): string | null {
   if (typeof value !== "string") return null;

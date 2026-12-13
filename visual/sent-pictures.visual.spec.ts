@@ -5,7 +5,8 @@
 // of yours, pictures read back from the gateway (#469): shown, no longer kept,
 // failed with Try again, and loading. At 1440 and phone width in both themes.
 // The scenes are written in the gateway's own shapes
-// (apps/desktop/src/fixture/pictures.ts); the live check is e2e/ui-pictures.spec.ts.
+// (apps/desktop/src/fixture/pictures.ts); the live check, on the engine, is
+// e2e-engine/files-pictures.spec.ts.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 
@@ -209,8 +210,11 @@ test.describe("sent pictures behaviour", () => {
     await expect(viewer(page).getByRole("img", { name: MINE })).toBeVisible();
     const close = viewer(page).getByRole("button", { name: "Close", exact: true });
     await expect(close).toBeFocused();
+    // Tab goes round the view's controls and never leaves it: from Close, the last, to Fit, once
+    // the zoom group shows.
+    await expect(viewer(page).getByRole("button", { name: "Fit" })).toBeVisible();
     await page.keyboard.press("Tab");
-    await expect(close).toBeFocused();
+    await expect(viewer(page).getByRole("button", { name: "Fit" })).toBeFocused();
     await page.keyboard.press("Shift+Tab");
     await expect(close).toBeFocused();
     // The app's shortcuts don't act behind the open view: no switch of bot, no search, no sheet.

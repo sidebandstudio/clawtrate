@@ -134,7 +134,11 @@ describe("F-590: the rail", () => {
   });
 
   it("F-590: on a read-only connection the viewer's own memory goes past the notice; on one that writes, unread is the gateway's", () => {
-    const transcript = history([reply("The trail is open.", T + 2_000), notice()]);
+    // Read after the list held the task's row.
+    const transcript = {
+      ...history([reply("The trail is open.", T + 2_000), notice()]),
+      listedAs: { updatedAt: listed.updatedAt, preview: listed.preview },
+    };
     const state = {
       bots: [
         {
@@ -165,5 +169,8 @@ describe("F-590: the rail", () => {
     expect(summarize([listed], plain, null, plain).unread).toBe(true);
     // A connection that writes reads none of it.
     expect(unreadSeenOf(seen, true, state)).toEqual({});
+    // A history read before the list held the row may not hold what made it: unread.
+    const before = { ...transcript, listedAs: { ...transcript.listedAs, updatedAt: T + 2_100 } };
+    expect(unreadSeenOf(seen, false, { ...state, transcripts: { [KEY]: before } })).toBe(seen);
   });
 });

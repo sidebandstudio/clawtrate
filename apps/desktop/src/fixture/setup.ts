@@ -162,6 +162,11 @@ export const SETUP_STATES: Record<string, SetupState> = {
     ...looked({ ...localLook, outcome: "not-found", access: null, port: null, profile: null }),
     unasked: true,
   },
+  // A Mac older than setting OpenClaw up needs (#1156): the same look, with no setup offered.
+  "local-macos-old": {
+    ...looked({ ...localLook, outcome: "not-found", access: null, port: null, profile: null }),
+    unasked: true,
+  },
   "local-named-profile": {
     ...looked({
       ...localLook,
@@ -349,6 +354,8 @@ export function setupInfo(info: HostInfo, name: string): HostInfo {
       platform: name === "windows" ? "win32" : "darwin",
       ...(local ? { local: true } : {}),
       ...(install ? { install: true } : {}),
+      ...(name === "local-macos-old" ? { macOSTooOld: true } : {}),
+      code: true,
     },
   };
 }
@@ -372,6 +379,8 @@ export function setupCommand(
   later: (ms: number, run: () => void) => void,
   /** How Connect ends. */
   ending: "connected" | "protocol" | "token-refused" = "connected",
+  /** How a pasted code's Connect ends (`?code=refused` or `?code=unfinished`). */
+  codeEnding: "connected" | "code-refused" | "unfinished" = "connected",
 ): boolean {
   const setup = (next: SetupState) => set({ ...get(), setup: next });
   const current = () => get().setup ?? initialSetupState;
@@ -478,6 +487,21 @@ export function setupCommand(
     }
     case "setupReset":
       setup(initialSetupState);
+      return true;
+    // A pasted setup code (setup.md §13): its connect, then the app or the failure.
+    case "setupConnectCode": {
+      const host = "gateway.example";
+      setup({ ...current(), code: { phase: "connecting", host, failure: null } });
+      after(900, () => {
+        if (current().code?.phase !== "connecting") return;
+        if (codeEnding !== "connected")
+          setup({ ...current(), code: { phase: "failed", host, failure: codeEnding } });
+        else set({ ...connected(), setup: { ...current(), code: null } });
+      });
+      return true;
+    }
+    case "setupCancelCode":
+      setup({ ...current(), code: null });
       return true;
     default:
       return false;

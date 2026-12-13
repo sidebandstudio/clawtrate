@@ -9,18 +9,25 @@
 // says what it would catch.
 
 import type { SetupInstall } from "@clawtrate/core";
+import { INSTALL_OPENCLAW_VERSION, INSTALL_OPENCLAW_VERSIONS } from "@clawtrate/core";
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
+  lutimesSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
+  rmSync,
   rmdirSync,
   statSync,
+  utimesSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -28,7 +35,7 @@ import {
 import { rename } from "node:fs/promises";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   CHECKED_INSTALL_NODE,
@@ -37,10 +44,12 @@ import {
   commands,
   computerPlace,
   download,
+  FIRST_START_MS,
   InstallRefusedError,
   Installer,
   installSupported,
   layout,
+  LEGACY_QUIET_MS,
   onboardingFacts,
   onHostedRunner,
   patchInstaller,
@@ -52,14 +61,26 @@ import {
   rmdirIfSame,
   runsCheckedInstall,
   serviceArgv,
+  SETTING_TRIES,
   STATUS_WAIT_MS,
   stagingDir,
   unlinkIfSame,
   type InstallOptions,
 } from "../src/setup/install.ts";
 import { installTarget, PINS } from "../src/setup/install-pins.ts";
-import { InstallRunner, type InstallRequest } from "../src/setup/install-runner.ts";
+import {
+  KEEPER_GONE_CHECKS,
+  takeLock,
+  testLock,
+  type HeldLock,
+} from "../src/setup/attempt-lock.ts";
+import {
+  InstallRunner,
+  type InstallRequest,
+  type InstallResult,
+} from "../src/setup/install-runner.ts";
 import { standIn, type StandIn } from "./fixtures/install-stand-in.ts";
+import { lingeringKeeper } from "./fixtures/lingering-keeper.ts";
 
 let open: StandIn[] = [];
 afterEach(async () => {
@@ -110,6 +131,17 @@ async function runAll(install: Installer) {
 }
 
 const json = (file: string) => JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+/** Every entry under each path, links not followed, changed at `then`: an attempt left quiet. */
+function ageAll(paths: readonly string[], then: Date) {
+  // One folder at a time, never through a link: a link's own time changes, not its target's.
+  const age = (entry: string) => {
+    const stat = lstatSync(entry);
+    if (stat.isSymbolicLink()) return lutimesSync(entry, then, then);
+    if (stat.isDirectory()) for (const name of readdirSync(entry)) age(join(entry, name));
+    utimesSync(entry, then, then);
+  };
+  for (const path of paths) if (existsSync(path)) age(path);
+}
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 /** Every file under a folder with its bytes: what a refusal must leave exactly as it was. */
@@ -630,7 +662,12 @@ describe("F-502 F-503: each failure, named, with what the attempt left", () => {
       expect(readFileSync(join(location, "Gateway profile", "notes.txt"), "utf8")).toBe("keep me");
       const awake = installer(stand);
       const saved = await awake.recovery();
-      expect(saved).toEqual({ id: original?.id, action: "staged", location: "staging" });
+      expect(saved).toEqual({
+        id: original?.id,
+        action: "staged",
+        location: "staging",
+        version: stand.pins.version,
+      });
       expect(await awake.run(() => {}, "continue", saved?.id)).toMatchObject({
         ok: false,
         failure: { kind: "restore" },
@@ -681,6 +718,8 @@ describe("F-502 F-503: each failure, named, with what the attempt left", () => {
         id: original?.id,
         action: "finish",
         location: "staging",
+        // The version its record names, while the record is there.
+        ...(cleared ? {} : { version: stand.pins.version }),
       });
       expect(await awake.run(() => {}, "continue", original?.id)).toMatchObject({ ok: false });
       expect(await awake.run(() => {}, "replace", original?.id)).toMatchObject({ ok: true });
@@ -976,7 +1015,7 @@ describe("F-502 F-503: each failure, named, with what the attempt left", () => {
     });
     expect((await runAll(slow)).outcome).toMatchObject({ ok: true });
     expect(clock).toBe(90_000);
-    expect(budgets[0]).toBe(30_000);
+    expect(budgets[0]).toBe(FIRST_START_MS);
   });
 
   it("F-502: a gateway that doesn't answer within the wait is named at the last step", async () => {
@@ -998,6 +1037,161 @@ describe("F-502 F-503: each failure, named, with what the attempt left", () => {
     });
     // At 0, 2 and 4 s. The deadline stops any further query.
     expect(stand.calls().filter((line) => line.endsWith("gateway status --json"))).toHaveLength(3);
+  });
+});
+
+describe("#1306: OpenClaw's first starts after a fresh install, and a setting write tried once more", () => {
+  /** What the runner resolves when a command's limit fires and its group has ended. */
+  const LIMIT_FIRED: InstallResult = {
+    exitCode: null,
+    stdout: "",
+    timedOut: true,
+    tooLarge: false,
+    stopped: false,
+    failed: false,
+    lingering: false,
+  };
+  const discovery = (request: InstallRequest) =>
+    request.args.length === QUIET_DISCOVERY_ARGS.length &&
+    request.args.every((arg, at) => arg === QUIET_DISCOVERY_ARGS[at]);
+  const onboarding = (request: InstallRequest) => request.args.includes("onboard");
+  const serviceInstall = (request: InstallRequest) =>
+    request.args.slice(2, 4).join(" ") === "gateway install";
+
+  /**
+   * The install's runner, on which the `n`th command of one kind takes `takes(n)` ms: past the
+   * limit it is asked with, the limit fires as the runner's own does; within it, the stand-in
+   * runs. `asked` collects each of those commands' limits, one per run.
+   */
+  function slowAt(
+    kind: (request: InstallRequest) => boolean,
+    takes: (call: number) => number | InstallResult,
+    asked: number[],
+  ): InstallOptions["run"] {
+    return async (request, check) => {
+      if (!kind(request)) return runner.run(request, check);
+      check(request);
+      asked.push(request.timeoutMs);
+      const time = takes(asked.length);
+      if (typeof time !== "number") return time;
+      return time > request.timeoutMs ? { ...LIMIT_FIRED } : runner.run(request, check);
+    };
+  }
+
+  it("a discovery setting that takes 25 s, past its old 20 s limit, finishes setup in one run", async () => {
+    const stand = await make();
+    const asked: number[] = [];
+    const { outcome } = await runAll(
+      installer(stand, { run: slowAt(discovery, () => 25_000, asked) }),
+    );
+    // Without the longer limit: both tries end at 20 s and the gateway's step fails.
+    expect(outcome).toMatchObject({ ok: true });
+    expect(asked).toEqual([FIRST_START_MS]);
+  });
+
+  it("a discovery setting that never returns fails at the gateway's step after two of its limits, with the files kept, each limit in the log, and Continue offered", async () => {
+    const stand = await make();
+    const asked: number[] = [];
+    const lines: string[] = [];
+    const { outcome } = await runAll(
+      installer(stand, {
+        log: (line) => lines.push(line),
+        run: slowAt(discovery, () => Infinity, asked),
+      }),
+    );
+    expect(outcome).toEqual({
+      ok: false,
+      failure: {
+        kind: "onboard",
+        step: 2,
+        exitCode: null,
+        classification: null,
+        retry: false,
+        cleanup: "kept",
+      },
+    });
+    // The stated bound: two tries, each ended at its limit, and nothing after them.
+    expect(asked).toEqual([FIRST_START_MS, FIRST_START_MS]);
+    expect(asked.reduce((sum, each) => sum + each, 0)).toBe(SETTING_TRIES * FIRST_START_MS);
+    expect(stand.calls().some((line) => line.includes("gateway install"))).toBe(false);
+    // Without the log line: nothing says a limit fired.
+    expect(
+      lines.filter(
+        (line) => line === `[install] command discovery reached its limit of ${FIRST_START_MS} ms`,
+      ),
+    ).toHaveLength(2);
+    // What was installed is kept, and trying again goes on from there.
+    for (const path of [stand.place.programDir, stand.place.stateDir, stand.place.recordFile])
+      expect(existsSync(path), path).toBe(true);
+    const found = await installer(stand).recovery();
+    expect(found).toMatchObject({ action: "replace", id: expect.any(String) });
+    const resumed = await installer(stand).run(() => {}, "continue", (found as { id: string }).id);
+    expect(resumed).toMatchObject({ ok: true });
+  });
+
+  it("a discovery setting whose first try reaches its limit and whose second finishes: setup finishes, and it ran exactly twice", async () => {
+    const stand = await make();
+    const asked: number[] = [];
+    const { outcome } = await runAll(
+      installer(stand, { run: slowAt(discovery, (call) => (call === 1 ? Infinity : 0), asked) }),
+    );
+    // Without the second try: the gateway's step fails after the first.
+    expect(outcome).toMatchObject({ ok: true });
+    expect(asked).toHaveLength(2);
+  });
+
+  it.each([
+    ["onboarding, whose limit fires", onboarding, { ...LIMIT_FIRED }],
+    ["the service's install, whose limit fires", serviceInstall, { ...LIMIT_FIRED }],
+    [
+      "a discovery setting that exits 1",
+      discovery,
+      { ...LIMIT_FIRED, timedOut: false, exitCode: 1 },
+    ],
+    [
+      "a discovery setting whose limit fires and whose group outlives it",
+      discovery,
+      { ...LIMIT_FIRED, lingering: true },
+    ],
+  ])("%s is never run twice", async (_, kind, result) => {
+    const stand = await make();
+    const asked: number[] = [];
+    const { outcome } = await runAll(installer(stand, { run: slowAt(kind, () => result, asked) }));
+    expect(outcome.ok).toBe(false);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("a gateway whose status reads take 60 s each, past their old 30 s limit, and which first answers two minutes in still finishes setup", async () => {
+    const stand = await make();
+    let clock = 0;
+    const budgets: number[] = [];
+    const slow = installer(stand, {
+      statusWaitMs: STATUS_WAIT_MS,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+      run: async (request, check) => {
+        if (request.args.slice(2, 4).join(" ") !== "gateway status")
+          return runner.run(request, check);
+        check(request);
+        budgets.push(request.timeoutMs);
+        const started = clock;
+        if (60_000 > request.timeoutMs) {
+          clock += request.timeoutMs;
+          return { ...LIMIT_FIRED };
+        }
+        clock += 60_000;
+        if (started < 120_000)
+          return { ...LIMIT_FIRED, timedOut: false, exitCode: 0, stdout: "{}" };
+        return runner.run(request, check);
+      },
+    });
+    // Without the longer read limit every read ends at 30 s; without the longer wait the third
+    // read, which answers, ends past 150 s.
+    expect((await runAll(slow)).outcome).toMatchObject({ ok: true });
+    expect(budgets).toEqual([FIRST_START_MS, FIRST_START_MS, FIRST_START_MS]);
+    expect(clock).toBe(184_000);
   });
 });
 
@@ -1075,7 +1269,7 @@ describe("F-501 F-502: nothing there before, and the narrowed retry", () => {
   it("F-502: a write of the program folder's record that fails removes only the empty folder this attempt made, and offers Try again", async () => {
     const stand = await make();
     const at = layout(stand.place, stand.pins);
-    const full = (file: string, when: "open" | "write") => {
+    const full = (file: string, when: string) => {
       if (file === at.record && when === "write")
         throw Object.assign(new Error("full"), { code: "ENOSPC" });
     };
@@ -1091,7 +1285,7 @@ describe("F-501 F-502: nothing there before, and the narrowed retry", () => {
   it("F-502: a write that fails later, before onboarding, is the same early failure, with the attempt removed", async () => {
     const stand = await make();
     const at = layout(stand.place, stand.pins);
-    const full = (file: string, when: "open" | "write") => {
+    const full = (file: string, when: string) => {
       if (file === at.npmUser && when === "write")
         throw Object.assign(new Error("full"), { code: "ENOSPC" });
     };
@@ -1118,6 +1312,7 @@ describe("F-501 F-502: nothing there before, and the narrowed retry", () => {
       service: stand.place.service,
       port: null,
       stage: "installing",
+      lock: 1,
     };
     writeFileSync(stand.place.recordFile, JSON.stringify(record));
     writeFileSync(
@@ -1134,6 +1329,7 @@ describe("F-501 F-502: nothing there before, and the narrowed retry", () => {
     expect(outcome.ok).toBe(true);
     expect(json(stand.place.recordFile).id).not.toBe(record.id);
     expect(existsSync(stagingDir(stand.place, record.id))).toBe(false);
+    // The clean-up's lock file went with the attempt it guarded.
     expect(readdirSync(stand.appData).sort()).toEqual(["openclaw", "openclaw-install.json"]);
   });
 
@@ -1255,6 +1451,17 @@ describe("F-501 F-503: what may run, and where", () => {
     expect(stand.requests).toEqual([]);
   });
 
+  it("F-503: an install on a macOS older than 13.5 is refused before anything runs, and one on 13.5 runs", async () => {
+    const stand = await make();
+    const asked: InstallRequest[] = [];
+    const old = installer(stand, { macOSVersion: "13.4.1" }, asked);
+    await expect(old.run(() => {})).rejects.toThrow(/needs macOS 13\.5 or later/);
+    expect(stand.requests).toEqual([]);
+    expect(asked).toEqual([]);
+    const { outcome } = await runAll(installer(stand, { macOSVersion: "13.5" }));
+    expect(outcome.ok).toBe(true);
+  });
+
   it("F-503: the runner starts only the install's own commands, for this place", async () => {
     const stand = await make();
     const asked: string[][] = [];
@@ -1308,12 +1515,12 @@ describe("F-501 F-503: what may run, and where", () => {
     expect(installTarget("linux", "arm", true)).toBeNull();
   });
 
-  it("F-503: the pins are OpenClaw 2026.11.11's published integrity and Node.js 24.22.1's published SHA-256", () => {
-    expect(PINS.version).toBe("2026.11.11");
-    expect(PINS.openclaw.url).toBe("https://registry.npmjs.org/openclaw/-/openclaw-2026.11.11.tgz");
+  it("F-503: the pins are OpenClaw 2026.11.13's published integrity and Node.js 24.22.1's published SHA-256", () => {
+    expect(PINS.version).toBe("2026.11.13");
+    expect(PINS.openclaw.url).toBe("https://registry.npmjs.org/openclaw/-/openclaw-2026.11.13.tgz");
     // Written out in full here, from the registry's dist.integrity and nodejs.org's SHASUMS256.txt.
     expect(PINS.openclaw.integrity).toBe(
-      "sha512-WtdcNM9j4J65Uv/+0qoy44ydBLno1M2BN5S93kOZ1YYHGBJG9VsHT2TPmx1K1HnzjBbfMfEzL5RjTlRXN3TqTA==",
+      "sha512-OILKeVkIL4DREGf+s2abDV3Mv9oz3HdBrqXyAq+X66//3R3mFsl3KVQGIi29yYyc/RJppwj3mLB4Y1Q2dEuJEA==",
     );
     expect(PINS.nodeVersion).toBe("24.22.1");
     const published: Record<string, string> = {
@@ -1702,7 +1909,7 @@ describe("F-501 F-502 F-503: the review's closing cases", () => {
   it("F-502: a file that appears in the program folder as the attempt makes its record is never touched, nor is the folder", async () => {
     const stand = await make();
     const at = layout(stand.place, stand.pins);
-    const plant = (file: string, when: "open" | "write") => {
+    const plant = (file: string, when: string) => {
       if (file === at.record && when === "open") writeFileSync(at.record, "someone's\n");
     };
     const { outcome } = await runAll(installer(stand, { beforeWrite: plant }));
@@ -1717,7 +1924,7 @@ describe("F-501 F-502 F-503: the review's closing cases", () => {
   it("F-502: a write that fails removes only the file it made, by its identity: one put in its place is left", async () => {
     const stand = await make();
     const at = layout(stand.place, stand.pins);
-    const swap = (file: string, when: "open" | "write") => {
+    const swap = (file: string, when: string) => {
       if (file !== at.record || when !== "write") return;
       // Another file takes the path, then the write fails.
       unlinkSync(at.record);
@@ -1735,7 +1942,7 @@ describe("F-501 F-502 F-503: the review's closing cases", () => {
   it("F-502: a disk that fills as the onboarding stage is written leaves one record at `installing`, and the attempt and its empty state folder are removed", async () => {
     const stand = await make();
     let opened = 0;
-    const full = (file: string, when: "open" | "write") => {
+    const full = (file: string, when: string) => {
       if (!file.startsWith(`${stand.place.recordFile}.`) || when !== "write") return;
       // The first is the reservation; the second the stage `onboarding`.
       opened += 1;
@@ -1750,6 +1957,7 @@ describe("F-501 F-502 F-503: the review's closing cases", () => {
     expect(existsSync(stand.place.programDir)).toBe(false);
     expect(existsSync(stand.place.recordFile)).toBe(false);
     expect(existsSync(stand.place.stateDir)).toBe(false);
+    // The lock file the clean-up made and held went with the attempt.
     expect(readdirSync(stand.appData)).toEqual([]);
   });
 
@@ -1769,6 +1977,7 @@ describe("F-501 F-502 F-503: the review's closing cases", () => {
         service: stand.place.service,
         port: null,
         stage: "installing",
+        lock: 1,
       }),
     );
     writeFileSync(at.record, JSON.stringify({ id, version: "2026.10.6", profile: "clawtrate" }));
@@ -1819,6 +2028,861 @@ describe("F-501 F-502 F-503: the review's closing cases", () => {
     expect(result).toEqual({ ok: false, why: "network" });
     expect(stand.requests).toEqual([]);
     expect(existsSync(file)).toBe(false);
+  });
+});
+
+/** An earlier app process that quit just after onboarding, its commands holding no lock. */
+async function onboardedWithoutLock(stand: StandIn): Promise<string> {
+  const stop = new AbortController();
+  await runAll(
+    installer(stand, {
+      signal: stop.signal,
+      run: async (request, check) => {
+        const result = await runner.run(request, check);
+        if (request.args.includes("onboard")) stop.abort();
+        return result;
+      },
+    }),
+  );
+  return json(stand.place.recordFile).id as string;
+}
+
+// Where the lock can't be tried: outside the block below, which is skipped without `flock`.
+describe("F-502: the attempt's lock, where it can't be tried (#1043)", () => {
+  it.skipIf(existsSync("/usr/bin/flock"))(
+    "F-502: where the lock can't be tried at all (Linux without flock), an earlier attempt holds 16 minutes, then is offered as on main (skipped where flock is installed)",
+    async () => {
+      const stand = await make();
+      // The checkpoint made by commands that held no lock, as there is no flock to take one.
+      const id = await onboardedWithoutLock(stand);
+      // This computer's lock taken the Linux way, with no `flock` here to take it.
+      const blind = { lockPlatform: "linux" as const };
+      expect(await installer(stand, blind).running()).toBe(true);
+      const then = new Date(Date.now() - LEGACY_QUIET_MS - 60_000);
+      ageAll([dirname(stand.place.programDir), stand.place.stateDir], then);
+      // Without the rule: held for ever, and Remove can't take a lock it can't try.
+      expect(await installer(stand, blind).running()).toBe(false);
+      expect(await installer(stand, blind).recovery()).toMatchObject({ id, action: "replace" });
+      // A fresh setup elsewhere is unaffected.
+      expect(await installer(await make(), blind).running()).toBe(false);
+    },
+  );
+});
+
+// macOS, or Linux with util-linux `flock`, which the lock needs there.
+describe.skipIf(
+  process.platform !== "darwin" && !(process.platform === "linux" && existsSync("/usr/bin/flock")),
+)("F-502: the attempt's lock (#1043)", () => {
+  /** Every path under a folder, links named, not followed: what a refusal must leave as it was. */
+  const listing = (dir: string) =>
+    (readdirSync(dir, { recursive: true }) as string[]).sort().join("\n");
+  const lockOf = (stand: StandIn) => join(dirname(stand.place.recordFile), "openclaw-install.lock");
+  /** A program of an earlier attempt, as far as the lock goes: a child of the test's that holds it shared. */
+  async function holder(stand: StandIn) {
+    const file = lockOf(stand);
+    const child =
+      process.platform === "linux"
+        ? // Its own group: the sleep flock starts holds the lock too, and ends with it.
+          nodeSpawn("/usr/bin/flock", ["-s", file, "/bin/sleep", "60"], {
+            stdio: "ignore",
+            detached: true,
+          })
+        : nodeSpawn(
+            process.execPath,
+            [
+              "-e",
+              `const fs = require("node:fs"); fs.openSync(${JSON.stringify(file)}, fs.constants.O_RDWR | fs.constants.O_CREAT | 0x10); setInterval(() => {}, 1000);`,
+            ],
+            { stdio: "ignore" },
+          );
+    const gone = new Promise((done) => {
+      child.once("exit", done);
+      child.once("error", done);
+    });
+    const end = async () => {
+      // On Linux the whole group the test started; on macOS the one process.
+      if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+        if (process.platform === "linux") process.kill(-child.pid, "SIGKILL");
+        else child.kill("SIGKILL");
+      }
+      await gone;
+    };
+    try {
+      for (let waited = 0; (await testLock(file, process.platform)) !== "held"; waited += 25) {
+        if (waited > 10_000 || child.exitCode !== null)
+          throw new Error("the stand-in never held the lock");
+        await pause(25);
+      }
+    } catch (error) {
+      // Nothing of the stand-in is left running when it couldn't start.
+      await end();
+      throw error;
+    }
+    return {
+      stop: async () => {
+        await end();
+        if (process.platform === "linux")
+          for (let waited = 0; (await testLock(file, process.platform)) !== "free"; waited += 25) {
+            if (waited > 5_000) throw new Error("the stand-in's lock was never let go");
+            await pause(25);
+          }
+      },
+    };
+  }
+  /** An install whose commands hold the attempt's lock, as the app's are. */
+  const locking = (stand: StandIn, extra: Partial<InstallOptions> = {}) =>
+    installer(stand, {
+      run: (request, check, lock) => runner.run(request, check, lock),
+      keepersLetGo: () => runner.keepersLetGo(),
+      ...extra,
+    });
+  /** An earlier app process that quit just after onboarding, its commands holding the lock. */
+  async function quitAfterOnboarding(stand: StandIn) {
+    const stop = new AbortController();
+    await runAll(
+      locking(stand, {
+        signal: stop.signal,
+        run: async (request, check, lock) => {
+          const result = await runner.run(request, check, lock);
+          if (request.args.includes("onboard")) stop.abort();
+          return result;
+        },
+      }),
+    );
+    const pending = await installer(stand).recovery();
+    expect(pending).toMatchObject({ action: "replace" });
+    return pending!.id!;
+  }
+
+  it("F-502: (1) a quit at any moment leaves no hold once nothing of the attempt runs, and Continue works", async () => {
+    const stand = await make();
+    const id = await quitAfterOnboarding(stand);
+    // The keepers made the lock file, and every one has let go.
+    expect(existsSync(lockOf(stand))).toBe(true);
+    expect(await installer(stand).running()).toBe(false);
+    expect(await locking(stand).run(() => {}, "continue", id)).toMatchObject({ ok: true });
+  });
+
+  it("F-502: (1) while a program of the attempt holds the lock, a new app process holds too; once it has ended, Continue works", async () => {
+    const stand = await make();
+    const id = await quitAfterOnboarding(stand);
+    const alive = await holder(stand);
+    const before = listing(stand.appData);
+    const record = readFileSync(stand.place.recordFile, "utf8");
+    try {
+      // A new app process knows nothing in memory: only the lock.
+      expect(await installer(stand).running()).toBe(true);
+      expect(await locking(stand).run(() => {}, "continue", id)).toMatchObject({
+        ok: false,
+        failure: { kind: "running", step: -1 },
+      });
+      expect(listing(stand.appData)).toBe(before);
+      expect(readFileSync(stand.place.recordFile, "utf8")).toBe(record);
+    } finally {
+      await alive.stop();
+    }
+    expect(await installer(stand).running()).toBe(false);
+    expect(await locking(stand).run(() => {}, "continue", id)).toMatchObject({ ok: true });
+  });
+
+  it("F-502: (2) looks at once never write or tear the install record", async () => {
+    const stand = await make();
+    await quitAfterOnboarding(stand);
+    const record = readFileSync(stand.place.recordFile, "utf8");
+    const file = statSync(stand.place.recordFile);
+    const before = readdirSync(stand.appData).sort();
+    const looks = [];
+    for (let each = 0; each < 6; each += 1) {
+      const look = installer(stand);
+      looks.push(look.running(), look.recovery(), look.leftoverProgram());
+    }
+    await Promise.all(looks);
+    expect(readFileSync(stand.place.recordFile, "utf8")).toBe(record);
+    // Not written at all: the same file, unchanged, not one replaced with the same bytes.
+    const after = statSync(stand.place.recordFile);
+    expect([after.ino, after.mtimeMs]).toEqual([file.ino, file.mtimeMs]);
+    expect(readdirSync(stand.appData).sort()).toEqual(before);
+    expect(JSON.parse(record)).toMatchObject({ stage: "onboarded", lock: 1 });
+  });
+
+  it("F-505: (3) while a program of the attempt holds the lock, the service is never taken as absent and neither Continue nor Remove is offered", async () => {
+    const stand = await make();
+    const id = await quitAfterOnboarding(stand);
+    const alive = await holder(stand);
+    try {
+      // Without the rule: no service yet, so Remove and start again.
+      expect(await installer(stand).recovery()).toBeNull();
+      expect(await locking(stand).run(() => {}, "replace", id)).toMatchObject({
+        ok: false,
+        failure: { kind: "running", step: -1 },
+      });
+      expect(existsSync(stand.place.programDir)).toBe(true);
+      expect(existsSync(stand.place.stateDir)).toBe(true);
+    } finally {
+      await alive.stop();
+    }
+    expect(await installer(stand).recovery()).toMatchObject({ id, action: "replace" });
+  });
+
+  it("F-505: (3) a program of the attempt that starts holding the lock during Continue keeps Continue from installing the service", async () => {
+    const stand = await make();
+    const id = await quitAfterOnboarding(stand);
+    const late: { alive?: Awaited<ReturnType<typeof holder>> } = {};
+    const installs = () => stand.calls().filter((line) => line.includes("gateway install")).length;
+    const before = installs();
+    try {
+      const outcome = await locking(stand, {
+        // Past Continue's first look at the service manager.
+        run: async (request, check, lock) => {
+          const result = await runner.run(request, check, lock);
+          if (request.program === stand.place.serviceManager && !late.alive)
+            late.alive = await holder(stand);
+          return result;
+        },
+      }).run(() => {}, "continue", id);
+      expect(late.alive).toBeDefined();
+      expect(outcome).toMatchObject({ ok: false });
+      // Without the rule: "no service" is believed, and the service is installed.
+      expect(installs()).toBe(before);
+    } finally {
+      await late.alive?.stop();
+    }
+  });
+
+  it("F-502: (4) an older build's unfinished attempt, whose programs hold no lock, holds until nothing of it has changed for 16 minutes", async () => {
+    const stand = await make();
+    const id = await quitAfterOnboarding(stand);
+    // As an older build left it: no `lock` in the record.
+    const { lock: _lock, ...older } = json(stand.place.recordFile);
+    writeFileSync(stand.place.recordFile, JSON.stringify(older), { mode: 0o600 });
+    expect(await installer(stand).running()).toBe(true);
+    expect(await locking(stand).run(() => {}, "continue", id)).toMatchObject({
+      ok: false,
+      failure: { kind: "running", step: -1 },
+    });
+    // Nothing of it has changed for longer than the longest step and its stop.
+    const then = new Date(Date.now() - LEGACY_QUIET_MS - 60_000);
+    ageAll([dirname(stand.place.programDir), stand.place.stateDir], then);
+    expect(await installer(stand).running()).toBe(false);
+    expect(await locking(stand).run(() => {}, "continue", id)).toMatchObject({ ok: true });
+  });
+
+  it("F-502: off this computer's own disk, where the lock can't be trusted, an unfinished attempt holds until nothing of it has changed for 16 minutes, then is offered as on main", async () => {
+    const stand = await make();
+    const id = await quitAfterOnboarding(stand);
+    const shared = { onLocalDisk: async () => false };
+    // Changed within the bound: no holder can be seen, so it holds.
+    expect(await installer(stand, shared).running()).toBe(true);
+    expect(await installer(stand, shared).recovery()).toBeNull();
+    expect(await locking(stand, shared).run(() => {}, "continue", id)).toMatchObject({
+      ok: false,
+      failure: { kind: "running", step: -1 },
+    });
+    // Nothing of it changed for longer than the bound. Without the rule it holds for ever.
+    const then = new Date(Date.now() - LEGACY_QUIET_MS - 60_000);
+    ageAll([dirname(stand.place.programDir), stand.place.stateDir], then);
+    expect(await installer(stand, shared).running()).toBe(false);
+    expect(await installer(stand, shared).recovery()).toMatchObject({ id, action: "replace" });
+    expect(await locking(stand, shared).run(() => {}, "continue", id)).toMatchObject({
+      ok: true,
+    });
+  });
+
+  it("F-502: off this computer's own disk, a setup with no earlier attempt runs as before, its commands without a keeper", async () => {
+    const stand = await make();
+    const shared = { onLocalDisk: async () => false };
+    expect(await installer(stand, shared).running()).toBe(false);
+    expect((await runAll(locking(stand, shared))).outcome).toMatchObject({ ok: true });
+    // No keeper ever made the lock file.
+    expect(existsSync(lockOf(stand))).toBe(false);
+  });
+
+  it("F-502: the early clean-up moves nothing while a program of the attempt holds the lock", async () => {
+    const stand = await make();
+    // An attempt of this build that stopped before onboarding, its files left.
+    const at = layout(stand.place, stand.pins);
+    mkdirSync(join(stand.place.programDir, "bin"), { recursive: true });
+    writeFileSync(at.openclaw, "#!/bin/sh\n");
+    const id = "0c6b1a52-1111-4222-8333-944455556667";
+    writeFileSync(
+      stand.place.recordFile,
+      JSON.stringify({
+        id,
+        version: stand.pins.version,
+        profile: "clawtrate",
+        programDir: stand.place.programDir,
+        stateDir: stand.place.stateDir,
+        service: stand.place.service,
+        port: null,
+        stage: "installing",
+        lock: 1,
+      }),
+    );
+    writeFileSync(
+      at.record,
+      JSON.stringify({ id, version: stand.pins.version, profile: "clawtrate" }),
+    );
+    expect(await installer(stand).site()).toBe("leftover");
+    const alive = await holder(stand);
+    const before = listing(dirname(stand.place.programDir));
+    try {
+      // Without the rule: the clean-up moves the attempt's folder away under its program.
+      // By the attempt's id, as setup's own clean-up asks: no check of the service first.
+      expect(await installer(stand).discard(id)).toBe(false);
+      expect(listing(dirname(stand.place.programDir))).toBe(before);
+    } finally {
+      await alive.stop();
+    }
+    expect(await installer(stand).discard()).toBe(true);
+  });
+
+  it("F-505: a clean-up that finds no lock file makes and holds it, so no command starts while it moves", async () => {
+    const stand = await make();
+    // An earlier attempt whose commands held no lock: no lock file was ever made.
+    const stop = new AbortController();
+    await runAll(
+      installer(stand, {
+        signal: stop.signal,
+        run: async (request, check) => {
+          const result = await runner.run(request, check);
+          if (request.args.includes("onboard")) stop.abort();
+          return result;
+        },
+      }),
+    );
+    // No look before it either: a look's own clean-up would make the file.
+    const id = json(stand.place.recordFile).id as string;
+    expect(existsSync(lockOf(stand))).toBe(false);
+    const started: InstallResult[] = [];
+    const marker = join(stand.root, "ran-during-the-move");
+    const result = await installer(stand, {
+      // While the folders move: a command of another app process starts on the same lock.
+      trashSetup: async (bundle) => {
+        started.push(
+          await runner.run(
+            {
+              program: "/usr/bin/touch",
+              args: [marker],
+              env: { PATH: "/usr/bin:/bin" },
+              cwd: stand.root,
+              timeoutMs: 5_000,
+              maxBytes: 1024,
+            },
+            () => {},
+            lockOf(stand),
+          ),
+        );
+        const trash = join(stand.root, "Trash");
+        mkdirSync(trash, { recursive: true });
+        await rename(bundle, join(trash, basename(bundle)));
+      },
+    }).run(() => {}, "replace", id);
+    expect(result).toMatchObject({ ok: true });
+    // Without the fix: no lock was held, the command took it shared and ran.
+    expect(started).toMatchObject([{ failed: true }]);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("F-505: once a removal has taken everything of the attempt, its lock file goes too", async () => {
+    const stand = await make({ scenario: "service-fails" });
+    // The commands' keepers made the lock file; the failed service install is rolled back.
+    const { outcome } = await runAll(locking(stand));
+    expect(outcome).toMatchObject({ ok: false, failure: { kind: "service", cleanup: "removed" } });
+    // Without the rule: the empty lock file is left in Clawtrate's app data.
+    expect(readdirSync(stand.appData)).toEqual([]);
+  });
+
+  it("F-502: an install, the look after it and an uninstall outside Clawtrate leave nothing in its app data, as the hosted install check removes it", async () => {
+    for (const commands of [installer, locking] as const) {
+      const stand = await make();
+      expect((await runAll(commands(stand))).outcome).toMatchObject({ ok: true });
+      // The controller's look after the install.
+      const look = installer(stand);
+      await look.running();
+      await look.recovery();
+      // The hosted check's own removal: OpenClaw's uninstall takes the profile and its service,
+      // then the program folder and Clawtrate's record are deleted.
+      rmSync(stand.place.stateDir, { recursive: true, force: true });
+      rmSync(stand.place.programDir, { recursive: true, force: true });
+      rmSync(stand.place.recordFile, { force: true });
+      if (commands === installer) {
+        // As the hosted check runs it (its runner takes no lock): nothing is left at once.
+        // Without the rule, the look's whole lock made a file that stays.
+        expect(readdirSync(stand.appData)).toEqual([]);
+      } else {
+        // With the app's keepers, their lock file is left until the next look takes it away.
+        await installer(stand).recovery();
+        expect(readdirSync(stand.appData)).toEqual([]);
+      }
+    }
+  });
+
+  it("F-502: a look with no attempt makes no lock file, and takes away one left after something else removed the attempt", async () => {
+    const stand = await make();
+    const look = installer(stand);
+    await look.running();
+    await look.recovery();
+    await look.leftoverProgram();
+    expect(existsSync(lockOf(stand))).toBe(false);
+    // An attempt removed by something else (as an uninstall does): only its lock file is left.
+    writeFileSync(lockOf(stand), "", { mode: 0o600 });
+    expect(await installer(stand).recovery()).toBeNull();
+    expect(readdirSync(stand.appData)).toEqual([]);
+  });
+
+  it("F-502: a look at a quiet onboarded checkpoint with no service makes no lock file, though it asks the service manager (r4729176109)", async () => {
+    const stand = await make();
+    const id = await onboardedWithoutLock(stand);
+    expect(existsSync(lockOf(stand))).toBe(false);
+    const asked: string[] = [];
+    // The look, with a runner that takes the lock it is given, as the app's does.
+    const look = installer(stand, {
+      run: (request, check, lock) => {
+        asked.push(request.program);
+        return runner.run(request, check, lock);
+      },
+    });
+    expect(await look.recovery()).toMatchObject({ id, action: "replace" });
+    expect(asked).toContain(stand.place.serviceManager);
+    // Without the fix: the service manager's check made the file.
+    expect(existsSync(lockOf(stand))).toBe(false);
+  });
+
+  it("F-502: the host's log has one fixed line for each command: its id, its time and what the lock added, nothing else", async () => {
+    const stand = await make();
+    const lines: string[] = [];
+    let commands = 0;
+    const { outcome } = await runAll(
+      locking(stand, {
+        log: (line) => lines.push(line),
+        run: (request, check, lock) => {
+          commands += 1;
+          return runner.run(request, check, lock);
+        },
+      }),
+    );
+    expect(outcome).toMatchObject({ ok: true });
+    const timed = lines.filter((line) => line.startsWith("[install] command "));
+    expect(timed).toHaveLength(commands);
+    for (const line of timed)
+      expect(line).toMatch(
+        /^\[install\] command (user-manager|service-check|unit-state|service-start|service-manager|onboard|status|discovery|service-install|unpack-node|unpack-openclaw|installer|node-check) took \d+ ms \(lock: \d+ ms before, \d+ ms after\)$/,
+      );
+    expect(lines.some((line) => line.includes("had not let go"))).toBe(false);
+    // No path, argument or user name reaches it.
+    expect(timed.join("\n")).not.toContain(stand.root);
+  });
+
+  /** The install's own runner, with one kind of command on a runner whose keepers linger. */
+  function lingeringAt(stand: StandIn, which: "installer" | "discovery", slow: InstallRunner) {
+    const lines: string[] = [];
+    const lingers = (request: InstallRequest) =>
+      which === "installer"
+        ? request.program === stand.place.bash && request.args[0] !== "-c"
+        : request.args.length === QUIET_DISCOVERY_ARGS.length &&
+          request.args.every((arg, at) => arg === QUIET_DISCOVERY_ARGS[at]);
+    const install = locking(stand, {
+      log: (line) => lines.push(line),
+      run: (request, check, lock, unwatched) =>
+        (lingers(request) ? slow : runner).run(request, check, lock, unwatched),
+      keepersLetGo: async () => (await runner.keepersLetGo()) && (await slow.keepersLetGo()),
+    });
+    return { install, lines };
+  }
+  const RAN_OUT = `[install] a keeper had not let go after ${KEEPER_GONE_CHECKS} waits`;
+
+  it("F-502: a keeper whose group outlives a second after it was ended doesn't end an install, after the installer or after its settings", async () => {
+    // The two checks of the service that follow a command: before onboarding, and before the
+    // service's install.
+    for (const which of ["installer", "discovery"] as const) {
+      const stand = await make();
+      const { install, lines } = lingeringAt(
+        stand,
+        which,
+        new InstallRunner({ startKeeper: lingeringKeeper(1.5) }),
+      );
+      // Without the fix: the lock read held a second on, and setup ended with "changed".
+      expect((await runAll(install)).outcome, which).toMatchObject({ ok: true });
+      expect(lines.filter((line) => line === RAN_OUT)).toEqual([]);
+    }
+  }, 60_000);
+
+  it("F-502: a keeper still there when the count runs out stops the install as before, nothing moved, and the host's log says so once", async () => {
+    const stand = await make();
+    const { install, lines } = lingeringAt(
+      stand,
+      "installer",
+      new InstallRunner({ startKeeper: lingeringKeeper(3), keeperChecks: 5 }),
+    );
+    expect((await runAll(install)).outcome).toMatchObject({
+      ok: false,
+      failure: { kind: "changed" },
+    });
+    expect(lines.filter((line) => line === RAN_OUT)).toHaveLength(1);
+    expect(existsSync(stand.place.programDir)).toBe(true);
+  }, 60_000);
+
+  it("F-502: a clean-up that finds neither an attempt nor a lock file still keeps out a command that starts while it runs", async () => {
+    const stand = await make();
+    expect(existsSync(lockOf(stand))).toBe(false);
+    const started: InstallResult[] = [];
+    const marker = join(stand.root, "ran-during-the-clean-up");
+    // While the clean-up asks the service manager, another attempt's command starts.
+    const cleaner = installer(stand, {
+      run: async (request, check, lock) => {
+        if (request.program === stand.place.serviceManager && started.length === 0)
+          started.push(
+            await runner.run(
+              {
+                program: "/usr/bin/touch",
+                args: [marker],
+                env: { PATH: "/usr/bin:/bin" },
+                cwd: stand.root,
+                timeoutMs: 5_000,
+                maxBytes: 1024,
+              },
+              () => {},
+              lockOf(stand),
+            ),
+          );
+        return runner.run(request, check, lock);
+      },
+    });
+    expect(await cleaner.discard()).toBe(false);
+    // Without the fix: the clean-up held no lock, the command took it shared and ran.
+    expect(started).toMatchObject([{ failed: true }]);
+    expect(existsSync(marker)).toBe(false);
+    // Nothing of an attempt was left, so the lock file it made is gone again.
+    expect(existsSync(lockOf(stand))).toBe(false);
+  });
+
+  it("F-502: a reading look removes no removal folder another holder made while it looked", async () => {
+    const stand = await make();
+    await onboardedWithoutLock(stand);
+    const root = join(dirname(stand.place.programDir), ".openclaw-removing");
+    let held: HeldLock | null = null;
+    // Past the look's check for one: another holder takes the lock whole and makes it.
+    const look = installer(stand, {
+      run: async (request, check, lock) => {
+        if (request.program === stand.place.serviceManager && !held) {
+          const got = await takeLock(lockOf(stand), process.platform, 0);
+          if (typeof got === "string") throw new Error(`not taken: ${got}`);
+          held = got;
+          mkdirSync(root, { mode: 0o700 });
+        }
+        return runner.run(request, check, lock);
+      },
+    });
+    try {
+      await look.recovery();
+      // Without the fix: the look cleared what it took for empty bookkeeping.
+      expect(existsSync(root)).toBe(true);
+    } finally {
+      await (held as HeldLock | null)?.release();
+    }
+  });
+
+  it("F-502: a reading look clears no removal bookkeeping, a receipt or an empty removal folder, without the whole lock", async () => {
+    const stand = await make();
+    const stop = new AbortController();
+    await runAll(
+      installer(stand, {
+        signal: stop.signal,
+        run: async (request, check) => {
+          const result = await runner.run(request, check);
+          if (request.args.includes("onboard")) stop.abort();
+          return result;
+        },
+      }),
+    );
+    const pending = await installer(stand).recovery();
+    const root = join(dirname(stand.place.programDir), ".openclaw-removing");
+    const bundle = join(root, "Unfinished OpenClaw setup");
+    const identity = (path: string) => {
+      const { dev, ino } = statSync(path);
+      return `${dev}:${ino}`;
+    };
+    // The bookkeeping appears after the look's first check only when another holder makes it
+    // under the whole lock, a moment no test can stop at: the look's steps are called as it
+    // reaches them, with the whole lock not held.
+    const reading = (look: Installer) =>
+      (look as unknown as { recoveryHeld(): Promise<unknown> }).recoveryHeld();
+    // A removal's receipt, before its first move.
+    mkdirSync(bundle, { recursive: true, mode: 0o700 });
+    writeFileSync(
+      join(root, "receipt.json"),
+      JSON.stringify({
+        id: pending?.id,
+        record: identity(stand.place.recordFile),
+        program: identity(stand.place.programDir),
+        marker: identity(join(stand.place.programDir, ".clawtrate-install.json")),
+        bundle: identity(bundle),
+      }),
+      { mode: 0o600 },
+    );
+    await reading(installer(stand));
+    expect(existsSync(join(root, "receipt.json"))).toBe(true);
+    expect(existsSync(bundle)).toBe(true);
+    // With the whole lock, a look clears it.
+    expect(await installer(stand).recovery()).toEqual(pending);
+    expect(existsSync(root)).toBe(false);
+    // An empty removal folder with no attempt: what a removal stopped before its folder went leaves.
+    for (const path of [
+      stand.place.programDir,
+      stand.place.stateDir,
+      stand.place.recordFile,
+      stand.place.serviceFile,
+    ])
+      rmSync(path, { recursive: true, force: true });
+    mkdirSync(root, { mode: 0o700 });
+    await reading(installer(stand));
+    expect(existsSync(root)).toBe(true);
+    expect(await installer(stand).recovery()).toBeNull();
+    expect(existsSync(root)).toBe(false);
+  });
+
+  /** The record's `lock`, read again until it goes or two seconds pass. */
+  async function lockOnceRewritten(file: string): Promise<unknown> {
+    for (let waited = 0; waited < 2_000; waited += 20) {
+      if (json(file).lock === undefined) return undefined;
+      await pause(20);
+    }
+    return json(file).lock;
+  }
+
+  /**
+   * A runner whose keepers never start and whose commands' ends reach it half a second late: a
+   * command held at that barrier while the record is read.
+   */
+  function blindRunner() {
+    const slowExit = ((program: string, args: string[], options: object) => {
+      const child = nodeSpawn(program, args, options);
+      const once = child.once.bind(child);
+      child.once = ((event: string, listener: (...args: unknown[]) => void) =>
+        event === "exit" || event === "close"
+          ? once(event, (...values: unknown[]) => setTimeout(() => listener(...values), 500))
+          : once(event, listener)) as typeof child.once;
+      return child;
+    }) as unknown as typeof nodeSpawn;
+    return new InstallRunner({
+      spawn: slowExit,
+      startKeeper: (() => {
+        const child = new EventEmitter();
+        setTimeout(
+          () => child.emit("error", Object.assign(new Error("spawn"), { code: "EAGAIN" })),
+          5,
+        );
+        return child;
+      }) as unknown as ConstructorParameters<typeof InstallRunner>[0] extends infer O
+        ? O extends { startKeeper?: infer K }
+          ? K
+          : never
+        : never,
+    });
+  }
+
+  /**
+   * Runs one command on the blind runner, reading the record's `lock` once the runner has said
+   * its keeper didn't start, and whether the command was still running then.
+   */
+  async function runBlind(
+    file: string,
+    request: InstallRequest,
+    check: (request: InstallRequest) => void,
+    lock: string | undefined,
+    unwatched: (() => void) | undefined,
+  ) {
+    let running = true;
+    let during: Promise<{ lock: unknown; running: boolean }> | null = null;
+    const told = () => {
+      unwatched?.();
+      during = lockOnceRewritten(file).then((value) => ({ lock: value, running }));
+    };
+    const result = await blindRunner().run(request, check, lock, told);
+    running = false;
+    return { result, during: () => during };
+  }
+
+  it("F-502: a command whose keeper never started drops `lock` from the record, so a later app process holds by the age rule", async () => {
+    const stand = await make();
+    const stop = new AbortController();
+    let during: (() => Promise<unknown> | null) | null = null;
+    await runAll(
+      installer(stand, {
+        signal: stop.signal,
+        // Onboarding's keeper alone never starts: the record already said `lock`.
+        run: async (request, check, lock, unwatched) => {
+          if (!request.args.includes("onboard")) return runner.run(request, check, lock, unwatched);
+          const blind = await runBlind(stand.place.recordFile, request, check, lock, unwatched);
+          during = blind.during;
+          stop.abort();
+          return blind.result;
+        },
+      }),
+    );
+    // Without the fix: the record still says its commands hold the lock, while onboarding runs.
+    expect(await during!()).toEqual({ lock: undefined, running: true });
+    expect(json(stand.place.recordFile).lock).toBeUndefined();
+    // The lock is free; the record says nothing of it: the age rule holds it.
+    expect(await installer(stand).running()).toBe(true);
+  });
+
+  it("F-502: a keeper that fails during an unpack drops `lock` from the record while that command runs", async () => {
+    const stand = await make();
+    let during: (() => Promise<unknown> | null) | null = null;
+    await runAll(
+      installer(stand, {
+        run: async (request, check, lock, unwatched) => {
+          if (during || !lock || request.program !== stand.place.tar)
+            return runner.run(request, check, lock, unwatched);
+          const blind = await runBlind(stand.place.recordFile, request, check, lock, unwatched);
+          during = blind.during;
+          return blind.result;
+        },
+      }),
+    );
+    // Without the fix: the reservation's record keeps `lock`, as nothing set where it stands.
+    expect(await during!()).toEqual({ lock: undefined, running: true });
+  });
+
+  it("F-502: a keeper that fails in a Continue's first command drops `lock` from the record while that command runs", async () => {
+    const stand = await make();
+    const stop = new AbortController();
+    // An earlier app process quit just after onboarding: the checkpoint Continue takes up.
+    await runAll(
+      installer(stand, {
+        signal: stop.signal,
+        run: async (request, check, lock, unwatched) => {
+          const result = await runner.run(request, check, lock, unwatched);
+          if (request.args.includes("onboard")) stop.abort();
+          return result;
+        },
+      }),
+    );
+    expect(json(stand.place.recordFile)).toMatchObject({ stage: "onboarded", lock: 1 });
+    const pending = await installer(stand).recovery();
+    expect(pending).not.toBeNull();
+    let during: (() => Promise<unknown> | null) | null = null;
+    await installer(stand, {
+      run: async (request, check, lock, unwatched) => {
+        if (during || !lock) return runner.run(request, check, lock, unwatched);
+        const blind = await runBlind(stand.place.recordFile, request, check, lock, unwatched);
+        during = blind.during;
+        return blind.result;
+      },
+    }).run(() => {}, "continue", pending!.id);
+    // Without the fix: Continue's first command leaves the checkpoint saying `lock`.
+    expect(await during!()).toEqual({ lock: undefined, running: true });
+  });
+
+  // Root opens a file whatever its mode: the lock can't be made unreadable to it.
+  it.skipIf(process.getuid?.() === 0)(
+    "F-502: a lock that can't be read on this computer's own disk holds while anything of the attempt changed lately, nested or staged",
+    async () => {
+      const stand = await make();
+      await quitAfterOnboarding(stand);
+      const alive = await holder(stand);
+      chmodSync(lockOf(stand), 0o000);
+      try {
+        const then = new Date(Date.now() - LEGACY_QUIET_MS - 60_000);
+        ageAll([dirname(stand.place.programDir), stand.place.stateDir], then);
+        // A change deep inside the program folder, its parents' times unchanged.
+        const nested = (readdirSync(stand.place.programDir, { recursive: true }) as string[]).find(
+          (name) =>
+            name.split(sep).length >= 3 &&
+            lstatSync(join(stand.place.programDir, name)).isFile() &&
+            // No link on the way: it is the program folder's own, and moves with it.
+            realpathSync(join(stand.place.programDir, name)) ===
+              join(realpathSync(stand.place.programDir), name),
+        );
+        if (!nested) throw new Error("no nested file in the program folder");
+        const deep = join(stand.place.programDir, nested);
+        const now = new Date();
+        utimesSync(deep, now, now);
+        // Without the wider check: the top-level times are all old, and it is offered.
+        expect(await installer(stand).running()).toBe(true);
+        utimesSync(deep, then, then);
+        expect(await installer(stand).running()).toBe(false);
+        // The program folder staged for removal, and something in it changed lately.
+        const bundle = join(
+          dirname(stand.place.programDir),
+          ".openclaw-removing",
+          "Unfinished OpenClaw setup",
+        );
+        mkdirSync(bundle, { recursive: true });
+        renameSync(stand.place.programDir, join(bundle, "Program"));
+        // Quiet once the staged tree, the removal folder included, is aged: then the nested
+        // file alone is new.
+        ageAll([dirname(stand.place.programDir), stand.place.stateDir], then);
+        expect(await installer(stand).running()).toBe(false);
+        utimesSync(join(bundle, "Program", nested), now, now);
+        expect(await installer(stand).running()).toBe(true);
+      } finally {
+        chmodSync(lockOf(stand), 0o600);
+        await alive.stop();
+      }
+    },
+  );
+
+  it("F-505: a removal moves nothing while a program of the attempt holds the lock: no folder is staged or sent to the Trash", async () => {
+    const stand = await make();
+    const id = await quitAfterOnboarding(stand);
+    const late: { alive?: Awaited<ReturnType<typeof holder>> } = {};
+    const trashed: string[] = [];
+    const install = locking(stand, {
+      // Past the look's check: a program of the attempt starts holding the lock while the
+      // service manager is asked, before the removal stages anything.
+      run: async (request, check, lock) => {
+        const result = await runner.run(request, check, lock);
+        if (request.program === stand.place.serviceManager && !late.alive)
+          late.alive = await holder(stand);
+        return result;
+      },
+      trashSetup: async (bundle) => {
+        trashed.push(bundle);
+      },
+    });
+    try {
+      expect(await install.run(() => {}, "replace", id)).toMatchObject({
+        ok: false,
+        failure: { kind: "running", step: -1 },
+      });
+      expect(late.alive).toBeDefined();
+      expect(trashed).toEqual([]);
+      expect(existsSync(stand.place.programDir)).toBe(true);
+      expect(existsSync(stand.place.stateDir)).toBe(true);
+      expect(existsSync(join(dirname(stand.place.programDir), ".openclaw-removing"))).toBe(false);
+    } finally {
+      await late.alive?.stop();
+    }
+  });
+
+  it("F-505: a removal stopped part way puts nothing back while a program of the attempt holds the lock", async () => {
+    const stand = await make();
+    const id = await quitAfterOnboarding(stand);
+    // An earlier Remove moved both folders into its bundle and stopped before the Trash: a
+    // folder in the program folder's place kept it from putting them back.
+    const outcome = await locking(stand, {
+      trashSetup: async () => {
+        mkdirSync(stand.place.programDir);
+        throw new Error("the app stopped here");
+      },
+    }).run(() => {}, "replace", id);
+    expect(outcome).toMatchObject({ ok: false });
+    rmdirSync(stand.place.programDir);
+    expect(await installer(stand).recovery()).toMatchObject({ id, action: "staged" });
+    const before = listing(dirname(stand.place.programDir));
+    const alive = await holder(stand);
+    try {
+      expect(await locking(stand).run(() => {}, "continue", id)).toMatchObject({
+        ok: false,
+        failure: { kind: "running", step: -1 },
+      });
+      // Without the rule: both folders are put back while the program still writes.
+      expect(listing(dirname(stand.place.programDir))).toBe(before);
+    } finally {
+      await alive.stop();
+    }
   });
 });
 
@@ -2199,7 +3263,7 @@ describe("F-502 F-503: the CodeRabbit round's cases", () => {
     const stand = await make();
     const id = "7d1f2c3b-0000-4000-8000-000000000003";
     const at = layout(stand.place, stand.pins);
-    const plant = (file: string, when: "open" | "write") => {
+    const plant = (file: string, when: string) => {
       // After the reservation, a file takes the reservation's scratch path (its removal failed).
       if (file === at.npmUser && when === "open")
         writeFileSync(`${stand.place.recordFile}.${id}.installing.next`, "left\n");
@@ -2234,5 +3298,241 @@ describe("F-502 F-503: the CodeRabbit round's cases", () => {
     expect(installSupported(...(at("o'neil") as [string, string]))).toBe(false);
     expect(installSupported(...(at("a$b") as [string, string]))).toBe(false);
     expect(installSupported("relative", "/x")).toBe(false);
+  });
+});
+
+/**
+ * Each earlier pin's records under the next pin, set here, and under this build's own, so the
+ * cases hold whichever is current. The stand-in installs and reports the version its pins name.
+ * The next pin's records under 2026.11.12 are a build rolled back after the pin moved on (#1516).
+ */
+const EARLIER = [
+  { records: "2026.11.11", pin: "2026.11.12" },
+  { records: "2026.11.10", pin: "2026.11.12" },
+  { records: "2026.11.13", pin: "2026.11.12" },
+  { records: "2026.11.10", pin: INSTALL_OPENCLAW_VERSION },
+  { records: "2026.11.11", pin: INSTALL_OPENCLAW_VERSION },
+  { records: "2026.11.12", pin: INSTALL_OPENCLAW_VERSION },
+].filter(
+  ({ records, pin }, at, all) =>
+    records !== pin &&
+    all.findIndex((other) => other.records === records && other.pin === pin) === at,
+);
+
+/** An installer of the build whose pin is `version`: the stand-in's downloads, named for it. */
+const pinnedAs = (stand: StandIn, version: string, extra: Partial<InstallOptions> = {}) =>
+  installer(stand, { pins: { ...stand.pins, version }, ...extra });
+
+/** An attempt under `version`'s pin that the app quit after onboarding, before the service. */
+async function onboardedUnder(stand: StandIn, version: string) {
+  const stop = new AbortController();
+  const interrupted = pinnedAs(stand, version, {
+    signal: stop.signal,
+    run: async (request, check) => {
+      const result = await runner.run(request, check);
+      if (request.args.includes("onboard")) stop.abort();
+      return result;
+    },
+  });
+  expect((await runAll(interrupted)).outcome).toMatchObject({
+    ok: false,
+    failure: { kind: "service", cleanup: "kept" },
+  });
+}
+
+/** An early attempt's two records, as a build pinned to `own` and `there` would have left them. */
+function earlyLeftover(stand: StandIn, own: string, there = own) {
+  const at = layout(stand.place, stand.pins);
+  mkdirSync(join(stand.place.programDir, "bin"), { recursive: true });
+  writeFileSync(at.openclaw, "#!/bin/sh\n");
+  const id = "0c6b1a52-1111-4222-8333-944455556666";
+  writeFileSync(
+    stand.place.recordFile,
+    JSON.stringify({
+      id,
+      version: own,
+      profile: "clawtrate",
+      programDir: stand.place.programDir,
+      stateDir: stand.place.stateDir,
+      service: stand.place.service,
+      port: null,
+      stage: "installing",
+      lock: 1,
+    }),
+  );
+  writeFileSync(at.record, JSON.stringify({ id, version: there, profile: "clawtrate" }));
+  return { id, program: at.openclaw };
+}
+
+describe("#1343: an OpenClaw Clawtrate set up under an earlier pin is still its own", () => {
+  it("the pin is one of the versions setup installs or has installed, and none of those is taken out", () => {
+    expect(INSTALL_OPENCLAW_VERSIONS).toContain(INSTALL_OPENCLAW_VERSION);
+    expect(INSTALL_OPENCLAW_VERSIONS).toContain(PINS.version);
+    for (const shipped of ["2026.11.10", "2026.11.11", "2026.11.12", "2026.11.13"])
+      expect(INSTALL_OPENCLAW_VERSIONS).toContain(shipped);
+  });
+
+  describe.each(EARLIER)("records naming $records, under a pin of $pin", ({ records, pin }) => {
+    it.each(["running", "stopped"] as const)(
+      "(a, b) a completed install whose gateway is %s is proved: no card of an earlier setup, and the look's own card is shown",
+      async (state) => {
+        const stand = await make();
+        expect((await runAll(pinnedAs(stand, records))).outcome).toMatchObject({ ok: true });
+        if (state === "stopped") writeFileSync(join(stand.home, "stand-in-stopped"), "");
+        const later = pinnedAs(stand, pin);
+        // Without the rule: "can't tell what an earlier setup left" at the profile.
+        expect(await later.recovery()).toBeNull();
+        expect(await later.leftoverProgram()).toBeNull();
+        expect(json(stand.place.recordFile)).toMatchObject({
+          stage: "installed",
+          version: records,
+        });
+      },
+    );
+
+    it("(c) an early attempt is Clawtrate's own: proved, removed, and a new attempt installs the pin", async () => {
+      const stand = await make();
+      const left = earlyLeftover(stand, records);
+      const later = pinnedAs(stand, pin);
+      // Without the rule: an existing install, which setup won't replace.
+      expect(await later.site()).toBe("leftover");
+      expect(await later.leftoverProgram()).toBe(left.program);
+      expect(await later.recovery()).toBeNull();
+      expect((await runAll(later)).outcome).toMatchObject({ ok: true });
+      expect(json(stand.place.recordFile)).toMatchObject({ stage: "installed", version: pin });
+      expect(json(layout(stand.place, stand.pins).record).version).toBe(pin);
+      expect(json(stand.place.recordFile).id).not.toBe(left.id);
+    });
+
+    it("(d) an onboarded attempt offers Continue and Remove, and Continue finishes it as its own version from the program already there", async () => {
+      const stand = await make();
+      await onboardedUnder(stand, records);
+      const downloads = stand.requests.length;
+      const later = pinnedAs(stand, pin);
+      const found = await later.recovery();
+      // "replace": both Continue and Remove and start again are offered.
+      expect(found).toEqual({ id: expect.any(String), action: "replace", version: records });
+      const seen: SetupInstall[] = [];
+      expect(await later.run((step) => seen.push(step), "continue", found?.id)).toMatchObject({
+        ok: true,
+      });
+      // Nothing was downloaded: the program the earlier attempt installed is the one used.
+      expect(stand.requests).toHaveLength(downloads);
+      expect(seen).toContainEqual(expect.objectContaining({ step: 2, version: records }));
+      expect(seen.every((step) => step.version === undefined || step.version === records)).toBe(
+        true,
+      );
+      // Its gateway answered with the attempt's own version, and the records still name it.
+      expect(json(stand.place.recordFile)).toMatchObject({
+        id: found?.id,
+        stage: "installed",
+        version: records,
+      });
+      expect(json(layout(stand.place, stand.pins).record).version).toBe(records);
+      expect(await later.recovery()).toBeNull();
+    });
+
+    it("(d) Remove and start again on that attempt moves it to the Trash and installs the pin", async () => {
+      const stand = await make();
+      await onboardedUnder(stand, records);
+      const later = pinnedAs(stand, pin);
+      const found = await later.recovery();
+      const seen: SetupInstall[] = [];
+      expect(await later.run((step) => seen.push(step), "replace", found?.id)).toMatchObject({
+        ok: true,
+      });
+      expect(seen).toContainEqual(expect.objectContaining({ foldersTrashed: true }));
+      expect(existsSync(join(stand.root, "Trash", "Unfinished OpenClaw setup", "Program"))).toBe(
+        true,
+      );
+      expect(json(stand.place.recordFile)).toMatchObject({ stage: "installed", version: pin });
+      expect(json(layout(stand.place, stand.pins).record).version).toBe(pin);
+    });
+
+    it("(e) a removal of that attempt stopped part way still proves by its receipt, and Continue puts it back and finishes it", async () => {
+      const stand = await make();
+      await onboardedUnder(stand, records);
+      writeFileSync(join(stand.place.stateDir, "notes.txt"), "keep me");
+      const failing = pinnedAs(stand, records, {
+        trashSetup: async () => {
+          mkdirSync(stand.place.stateDir);
+          throw new Error("Trash unavailable");
+        },
+      });
+      const original = await failing.recovery();
+      expect(await failing.run(() => {}, "replace", original?.id)).toMatchObject({
+        ok: false,
+        failure: { kind: "trash" },
+      });
+      const later = pinnedAs(stand, pin);
+      // Without the rule: "can't tell what an earlier setup left" in the removal folder.
+      expect(await later.recovery()).toEqual({
+        id: original?.id,
+        action: "staged",
+        location: "staging",
+        version: records,
+      });
+      rmdirSync(stand.place.stateDir);
+      expect(await later.run(() => {}, "continue", original?.id)).toMatchObject({ ok: true });
+      expect(readFileSync(join(stand.place.stateDir, "notes.txt"), "utf8")).toBe("keep me");
+      expect(json(stand.place.recordFile)).toMatchObject({ stage: "installed", version: records });
+      expect(await later.recovery()).toBeNull();
+    });
+
+    it("(i) an install updated since it was set up is still proved, though its gateway reports the newer version", async () => {
+      const stand = await make();
+      expect((await runAll(pinnedAs(stand, records))).outcome).toMatchObject({ ok: true });
+      // OpenClaw updated in place: its gateway reports the newer version and its program changed.
+      writeFileSync(join(stand.home, "stand-in-gateway-version"), pin);
+      const entry = layout(stand.place, stand.pins).installedEntry;
+      writeFileSync(entry, readFileSync(entry, "utf8") + "# updated\n");
+      const later = pinnedAs(stand, pin);
+      expect(await later.recovery()).toBeNull();
+      expect(await later.leftoverProgram()).toBeNull();
+      // The records keep the version it was set up with; nothing rewrites them.
+      expect(json(stand.place.recordFile)).toMatchObject({ stage: "installed", version: records });
+    });
+  });
+
+  it.each(["2026.11.9", "2026.10.6"])(
+    "(f) records naming %s, which setup never installed, are refused as before",
+    async (other) => {
+      const stand = await make();
+      // A completed install and an onboarded attempt under that version: an earlier setup's.
+      expect((await runAll(pinnedAs(stand, other))).outcome).toMatchObject({ ok: true });
+      const later = pinnedAs(stand, "2026.11.12");
+      expect(await later.recovery()).toEqual({ action: "inspect", location: "profile" });
+      const onboarded = await make();
+      await onboardedUnder(onboarded, other);
+      expect(await pinnedAs(onboarded, "2026.11.12").recovery()).toEqual({
+        action: "inspect",
+        location: "profile",
+      });
+      const early = await make();
+      earlyLeftover(early, other);
+      const look = pinnedAs(early, "2026.11.12");
+      expect(await look.site()).toBe("exists");
+      expect(await look.leftoverProgram()).toBeNull();
+      expect(await look.discard()).toBe(false);
+      expect(existsSync(early.place.programDir)).toBe(true);
+    },
+  );
+
+  it("(g) records that each name a version setup has installed, but not the same one, are refused as before", async () => {
+    const stand = await make();
+    expect((await runAll(pinnedAs(stand, "2026.11.11"))).outcome).toMatchObject({ ok: true });
+    const marker = layout(stand.place, stand.pins).record;
+    writeFileSync(marker, JSON.stringify({ ...json(marker), version: "2026.11.10" }));
+    expect(await pinnedAs(stand, "2026.11.12").recovery()).toEqual({
+      action: "inspect",
+      location: "profile",
+    });
+    const early = await make();
+    earlyLeftover(early, "2026.11.10", "2026.11.11");
+    const look = pinnedAs(early, "2026.11.12");
+    expect(await look.site()).toBe("exists");
+    expect(await look.leftoverProgram()).toBeNull();
+    expect(await look.discard()).toBe(false);
+    expect(existsSync(early.place.programDir)).toBe(true);
   });
 });

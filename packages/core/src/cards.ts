@@ -5,7 +5,7 @@
 // events do not tie two things together, the selector does not either.
 
 import type { ApprovalCard } from "./approvals.ts";
-import { asRecord, type RawRecord } from "./mapping.ts";
+import { asRecord, interSessionStart, type RawRecord } from "./mapping.ts";
 import type { TranscriptItem } from "./types.ts";
 import {
   isOpenStep,
@@ -45,6 +45,11 @@ export type InterSessionMessage = {
   senderLabel: string | null;
   senderAgentId: string | null;
   timestamp: number | null;
+  /**
+   * The run the gateway's row is keyed to (`<runId>:user`, with no run id of its own): the turn it
+   * started, shown by this row even when that turn wrote none of its own (#842).
+   */
+  runId?: string;
   /** Paths of fields cut to their bound. */
   cut?: string[];
 };
@@ -427,12 +432,53 @@ function recipientState(run: LinkedRun | undefined): BotMessageState | null {
   }
 }
 
+/**
+ * The Messaged card of an engine's `message_bot` call that started a task (`Step.messaged`): sent,
+ * to that bot, opening that task at the run its message started, when the engine named it. The
+ * engine keeps no structured reply and no status, so the card claims neither (`resultStatus` null);
+ * the call's result is its own words.
+ */
+function engineMessageCard(
+  step: Step,
+  run: Run,
+  messaged: NonNullable<Step["messaged"]>,
+): BotMessageCard {
+  return {
+    id: step.id,
+    stepId: step.id,
+    toolCallId: step.toolCallId,
+    runId: run.id,
+    recipient: {
+      sessionKey: messaged.taskId,
+      agentId: messaged.botId,
+      label: null,
+      source: "result",
+    },
+    text: null,
+    reply: null,
+    recipientRunId: messaged.turnId ?? null,
+    recipientRunState: null,
+    recipientRunHasAnswer: false,
+    resultStatus: null,
+    error: null,
+    deliveryUncertain: false,
+    state: "sent",
+    approvalId: null,
+    requestedAt: step.startedAt,
+    sentAt: null,
+    resultAt: step.endedAt,
+    endedAt: step.endedAt,
+    correction: step.correction,
+  };
+}
+
 function botMessageCard(
   step: Step,
   run: Run,
   raw: StepRaw | null,
   input: CardInput,
 ): BotMessageCard {
+  if (step.messaged) return engineMessageCard(step, run, step.messaged);
   const args = callArgs(raw);
   const body = resultBody(raw);
   const details = sendDetails(body);
@@ -696,6 +742,9 @@ export function interSessionMessages(
     const itemId = `${str(meta.id) ?? `row-${index}`}:${index}`;
     if (briefs.has(itemId)) return;
     const senderSession = asRecord(row.senderSession) ?? asRecord(meta.senderSession);
+    // As `runsFromHistory` reads a turn's start (`interSessionStart`): a row of the gateway's, not
+    // a user row, keyed by the run it started, and naming no other run.
+    const started = interSessionStart(row);
     const content = row.content;
     const text =
       typeof content === "string"
@@ -714,6 +763,7 @@ export function interSessionMessages(
       senderLabel: str(row.senderLabel) ?? str(meta.senderLabel),
       senderAgentId: str(senderSession?.agentId),
       timestamp: typeof row.timestamp === "number" ? row.timestamp : null,
+      ...(started !== null ? { runId: started } : {}),
     });
   });
   return out;

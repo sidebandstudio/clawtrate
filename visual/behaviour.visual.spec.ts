@@ -1,6 +1,7 @@
 // The shell's behaviour on fixed state (visual-language.md, section 14, step 9).
 // These need no gateway; e2e/preview.spec.ts checks the same shell against one.
 import type { ClawtrateState } from "../packages/core/src/index.ts";
+import { STARTER_BOTS } from "../packages/core/src/starter-bots.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { DOCK_FROM } from "../packages/ui/src/layout.ts";
 import { contextFor, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
@@ -12,6 +13,17 @@ const PHONE = SIZES.find((size) => size.phone)!;
 /** A bot's row in the rail, by its name ("Otto, working, 14 tasks, unread"). */
 const bot = (page: Page, name: string) =>
   page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+
+test.describe("the title pill", () => {
+  test.use(contextFor(WIDE, "light"));
+
+  test("grows with its pane: with room, the task's title shows whole", async ({ page }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
+    const task = page.locator(".title-pill-task");
+    await expect(task).toHaveText("Disk almost full on the media box");
+    expect(await task.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(false);
+  });
+});
 
 test.describe("the rail", () => {
   test.use(contextFor(WIDE, "light"));
@@ -35,7 +47,9 @@ test.describe("the rail", () => {
 
   test("folding the open bot keeps the selection and the summary", async ({ page }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
-    await bot(page, "Otto").click();
+    // The fold, not the row: the row opens the bot's main conversation.
+    await bot(page, "Otto").hover();
+    await page.getByRole("button", { name: "Hide Otto's tasks" }).click();
     await expect(bot(page, "Otto")).toHaveAttribute("aria-expanded", "false");
     await expect(bot(page, "Otto")).toHaveAttribute("aria-current", "true");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(
@@ -50,8 +64,8 @@ test.describe("the rail", () => {
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
     await bot(page, "Pip").click();
-    // Nothing remembered for Pip: its newest task shows, and the person chooses that very task.
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Plan the week");
+    // Pip's row opens its main conversation, and the person chooses its newest task.
+    await expect(page.locator(".title-pill-task")).toHaveCount(0);
     await page.getByRole("list", { name: "Pip's tasks" }).getByText("Plan the week").click();
     // Another task of Pip's starts, newer than every other.
     await page.evaluate(() => {
@@ -77,19 +91,152 @@ test.describe("the rail", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Plan the week");
   });
 
-  test("selecting a bot opens its remembered task; a bot with one task is a plain row", async ({
+  test("a bot's row opens its main conversation, not the task it last had open; Main is not a row", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
+    const pill = page.locator(".title-pill");
     await bot(page, "Pip").click();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Plan the week");
+    await expect(pill).toHaveAccessibleName("Pip. Show details.");
     await page.getByRole("list", { name: "Pip's tasks" }).getByText("Birthday dinner").click();
+    await expect(pill).toHaveAccessibleName("Pip, Birthday dinner. Show details.");
+    // Marlow has only its main conversation: a plain row, current, with no task under it.
     await bot(page, "Marlow").click();
     await expect(bot(page, "Marlow")).not.toHaveAttribute("aria-expanded");
     await expect(bot(page, "Marlow")).toHaveAttribute("aria-current", "true");
+    await expect(bot(page, "Marlow")).toHaveAccessibleName(/^Marlow, editing$/);
+    await expect(page.getByTestId("task").filter({ hasText: /^Main$/ })).toHaveCount(0);
+    await expect(pill).toHaveAccessibleName("Marlow. Show details.");
+    await expect(page.getByRole("heading", { level: 1, name: "Marlow" })).toBeAttached();
+    await expect(page.locator(".title-pill-task")).toHaveCount(0);
     await expect(page.getByRole("list", { name: "Pip's tasks" })).toHaveCount(0);
+    // Back to Pip: its main conversation, not Birthday dinner.
     await bot(page, "Pip").click();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Birthday dinner");
+    await expect(pill).toHaveAccessibleName("Pip. Show details.");
+  });
+
+  test("the open bot's row goes back to its main conversation from one of its tasks", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
+    const pill = page.locator(".title-pill");
+    await expect(pill).toHaveAccessibleName(
+      "Otto, Disk almost full on the media box. Show details.",
+    );
+    await expect(bot(page, "Otto")).not.toHaveAttribute("aria-current");
+    await bot(page, "Otto").click();
+    await expect(pill).toHaveAccessibleName("Otto. Show details.");
+    await expect(bot(page, "Otto")).toHaveAttribute("aria-current", "true");
+    // The row never folds the bot: its tasks stay listed under it.
+    await expect(bot(page, "Otto")).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByRole("list", { name: "Otto's tasks" }).getByTestId("task")).toHaveCount(
+      6,
+    );
+    // From the keyboard: Left from a task row goes to the bot, and Enter opens its main conversation.
+    await page.getByRole("list", { name: "Otto's tasks" }).getByTestId("task").nth(1).click();
+    await expect(pill).not.toHaveAccessibleName("Otto. Show details.");
+    await page.getByRole("list", { name: "Otto's tasks" }).getByTestId("task").nth(1).focus();
+    await page.keyboard.press("ArrowLeft");
+    await expect(bot(page, "Otto")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(pill).toHaveAccessibleName("Otto. Show details.");
+  });
+
+  test("a bot with no main conversation yet opens an empty one, and nothing is made", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
+    await bot(page, "Juniper").click();
+    await expect(page.locator(".title-pill")).toHaveAccessibleName("Juniper. Show details.");
+    await expect(page.getByRole("heading", { level: 2, name: "Nothing here yet" })).toBeVisible();
+    await expect(page.getByText("Ask Juniper anything, or to put work in a task.")).toBeVisible();
+    // No session is made for it, and its tasks are as they were.
+    await expect(
+      page.getByRole("list", { name: "Juniper's tasks" }).getByTestId("task"),
+    ).toHaveCount(3);
+    await expect(
+      page.locator('[data-testid="task"][data-key="agent:clawtrate-main-bot:main"]'),
+    ).toHaveCount(0);
+  });
+
+  test("F-676: a starter's empty main conversation says what to ask it for while its job is the starter's", async ({
+    page,
+  }) => {
+    const scout = STARTER_BOTS.find((starter) => starter.id === "scout")!;
+    await openFixture(
+      page,
+      `scene=main&${OTTO_DISK}&job=${encodeURIComponent(scout.job)}`,
+      "light",
+    );
+    await bot(page, "Juniper").click();
+    await expect(page.getByRole("heading", { level: 2, name: "Nothing here yet" })).toBeVisible();
+    await expect(
+      page.getByText("Ask Juniper to research a question and cite its sources.", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("Ask Juniper anything, or to put work in a task.")).toHaveCount(0);
+  });
+
+  test("F-676: a starter's job changed in Settings takes its line away at once", async ({
+    page,
+  }) => {
+    const scout = STARTER_BOTS.find((starter) => starter.id === "scout")!;
+    await openFixture(
+      page,
+      `scene=main&${OTTO_DISK}&access=admin&job=${encodeURIComponent(scout.job)}&panel=open&tab=settings`,
+      "light",
+    );
+    await bot(page, "Juniper").click();
+    const ask = page.getByText("Ask Juniper to research a question and cite its sources.", {
+      exact: true,
+    });
+    await expect(ask).toBeVisible();
+    await page
+      .getByTestId("bot-job")
+      .getByRole("button", { name: /^What it's for/ })
+      .click();
+    const field = page.getByRole("textbox", { name: "What Juniper is for" });
+    await field.fill("Plans my week.");
+    await field.press("Enter");
+    await expect(page.getByTestId("bot-job")).toContainText("Plans my week.");
+    await expect(ask).toHaveCount(0);
+    await expect(page.getByText("Ask Juniper anything, or to put work in a task.")).toBeVisible();
+  });
+
+  test("F-676: a starter's job is read again on the next connection after its reads failed", async ({
+    page,
+  }) => {
+    const scout = STARTER_BOTS.find((starter) => starter.id === "scout")!;
+    // Every read fails until the conversation and its job line have each given up.
+    await openFixture(
+      page,
+      `scene=main&${OTTO_DISK}&job=${encodeURIComponent(scout.job)}&jobfail=10`,
+      "light",
+    );
+    await bot(page, "Juniper").click();
+    const reads = () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
+          ).clawtrateFixture.sent.filter((command) => command.type === "readBotJob").length,
+      );
+    await expect.poll(reads, { timeout: 15_000 }).toBe(10);
+    await expect(page.getByText("Ask Juniper anything, or to put work in a task.")).toBeVisible();
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          clawtrateFixture: {
+            setState(change: (state: { connection: object }) => object): void;
+          };
+        }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, connectedAt: Date.now() + 1 },
+      })),
+    );
+    await expect(
+      page.getByText("Ask Juniper to research a question and cite its sources.", { exact: true }),
+    ).toBeVisible();
   });
 
   test("arrow keys move through the rail, Right unfolds and Left folds", async ({ page }) => {
@@ -524,7 +671,7 @@ test.describe("the status strip", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openFixture(page, `scene=reconnecting-unloaded&${OTTO_DISK}`, "light");
     await expect(page.getByTestId("status-strip")).toContainText(/Reconnecting/);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Waiting for the gateway");
+    await expect(page.getByRole("heading", { level: 2 })).toHaveText("Waiting for the gateway");
     await expect(page.locator(".skeleton")).toHaveCount(0);
   });
 
@@ -983,14 +1130,16 @@ test.describe("a failed history", () => {
 test.describe("the phone", () => {
   test.use(contextFor(PHONE, "light"));
 
-  test("tapping a bot with several tasks unfolds it in place; a task opens; Back returns", async ({
+  test("tapping a bot opens its main conversation; Back shows its tasks; a task opens; Back returns", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
     await page.getByRole("button", { name: "Back to bots" }).click();
     await bot(page, "Pip").tap();
+    await expect(page.locator(".conversation")).toBeVisible();
+    await expect(page.locator(".title-pill")).toHaveAccessibleName("Pip. Show details.");
+    await page.getByRole("button", { name: "Back to bots" }).tap();
     await expect(bot(page, "Pip")).toHaveAttribute("aria-expanded", "true");
-    await expect(page.locator(".conversation")).toBeHidden();
     await page.getByRole("list", { name: "Pip's tasks" }).getByText("Birthday dinner").tap();
     await expect(page.getByRole("heading", { level: 1, name: "Birthday dinner" })).toBeVisible();
     await page.getByRole("button", { name: "Back to bots" }).tap();

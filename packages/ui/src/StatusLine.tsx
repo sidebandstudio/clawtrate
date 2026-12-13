@@ -1,7 +1,7 @@
 import type { Bot, Run } from "@clawtrate/core";
 import { useEffect, useState } from "react";
 import { Presence } from "./Avatar.tsx";
-import { elapsed, type StatusLineView } from "./live.ts";
+import { elapsed, statusLineName, type StatusLineView } from "./live.ts";
 
 /** The wall-clock time, every second while `active`. */
 export function useNow(active: boolean): number {
@@ -22,27 +22,41 @@ export function useNow(active: boolean): number {
  * name. With nothing to bring into view (no action running, or no card while
  * commands are hidden, 7.11) it is a plain line, not a tab stop, named by the
  * state and the phrase. Under it, without commands shown, is what the bot is
- * thinking. A new phrase rises in; under reduced motion it is replaced at once.
+ * thinking. A new phrase rises in; under reduced motion it is replaced at once. After the phrase,
+ * the run's actions so far.
  */
 export function StatusLine({
   bot,
   view,
   onShow,
+  actions = 0,
 }: {
   bot: Bot;
   view: StatusLineView;
   onShow: (() => void) | null;
+  /** The run's actions so far, said after the phrase as its run line will count them. */
+  actions?: number;
 }) {
   const now = useNow(view.startedAt !== null);
   const shown = view.startedAt !== null ? elapsed(now - view.startedAt) : null;
-  const words = view.state === "waiting" ? "waiting for you" : view.state;
-  const said = `${bot.name}, ${words}${view.phrase.toLowerCase() === words ? "" : `: ${view.phrase}`}`;
+  // A run that has sent nothing for a while says how long, after its phrase (F-642).
+  const said = view.nothingNew ? { ...view, phrase: `${view.phrase} · ${view.nothingNew}` } : view;
   const parts = (
     <>
       <Presence bot={bot} state={view.state} badge={view.badge} hidden />
       <span className="status-phrase" key={view.phrase} data-testid="status-phrase">
         {view.phrase}
       </span>
+      {view.nothingNew && (
+        <span className="status-nothing-new" data-testid="status-nothing-new">
+          · {view.nothingNew}
+        </span>
+      )}
+      {actions > 0 && (
+        <span className="status-actions" data-testid="status-actions">
+          · {actions} {actions === 1 ? "action" : "actions"}
+        </span>
+      )}
       {shown && (
         <span className="status-elapsed" aria-hidden="true">
           {shown}
@@ -55,20 +69,15 @@ export function StatusLine({
     "data-state": view.state,
     "data-tone": view.tone,
     "data-testid": "status-line",
-    title: view.phrase,
+    title: said.phrase,
   };
   const line = onShow ? (
-    <button
-      type="button"
-      {...common}
-      aria-label={`${bot.name}, ${words}: ${view.phrase}. Show the action.`}
-      onClick={onShow}
-    >
+    <button type="button" {...common} aria-label={statusLineName(bot, said, true)} onClick={onShow}>
       {parts}
     </button>
   ) : (
     // Nothing to bring into view: a plain line, not a control (7.11).
-    <div {...common} role="group" aria-label={`${said}.`}>
+    <div {...common} role="group" aria-label={view.name ?? statusLineName(bot, said, false)}>
       {parts}
     </div>
   );

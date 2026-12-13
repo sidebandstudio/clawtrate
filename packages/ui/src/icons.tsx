@@ -121,12 +121,6 @@ export const ScreenIcon = (props: IconProps) => (
   </Icon>
 );
 
-export const PauseIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M6 4v8M10 4v8" />
-  </Icon>
-);
-
 /** A setting's explanation, behind it (InfoTip.tsx). */
 export const InfoIcon = (props: IconProps) => (
   <Icon {...props}>
@@ -167,6 +161,13 @@ export const SortIcon = (props: IconProps) => (
 export const StarIcon = (props: IconProps) => (
   <Icon {...props} fill="currentColor" stroke="none">
     <path d="m8 1.9 1.8 3.8 4.1.5-3 2.9.8 4.1L8 11.2l-3.7 2 .8-4.1-3-2.9 4.1-.5L8 1.9Z" />
+  </Icon>
+);
+
+/** Two files side by side, compared: arrows each way. */
+export const CompareIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M3 5.25h9.5M10 2.75l2.5 2.5L10 7.75M13 10.75H3.5M6 8.25l-2.5 2.5L6 13.25" />
   </Icon>
 );
 
@@ -273,6 +274,13 @@ export const SectionIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** A document's outline: headings set in by their level. */
+export const OutlineIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M2.75 3.75h10.5M5.25 8h8M5.25 12.25h8" />
+  </Icon>
+);
+
 export const MoreIcon = (props: IconProps) => (
   <Icon {...props}>
     <circle cx="3.5" cy="8" r="0.6" fill="currentColor" />
@@ -326,12 +334,6 @@ export const KeyboardIcon = (props: IconProps) => (
 export const MinusIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M3.5 8h9" />
-  </Icon>
-);
-
-export const PluginIcon = (props: IconProps) => (
-  <Icon {...props}>
-    <path d="M6 2.75v2.5M10 2.75v2.5M4.25 5.25h7.5v2.5a3.75 3.75 0 0 1-7.5 0v-2.5ZM8 11.5v1.75" />
   </Icon>
 );
 

@@ -220,7 +220,7 @@ The window is two panes, with a third on request.
 
 | Pane         | Width                                                            | Notes                                                                   |
 | ------------ | ---------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| Rail         | 280 px (248 px below 900)                                        | Bots, with tasks under them                                             |
+| Rail         | 280 px (248 px below 900) by default; dragged from 72 to 400 px  | Bots, with tasks under them; at 72 px, the rail of pictures             |
 | Main pane    | the rest                                                         | Holds the conversation and the Work pane                                |
 | Conversation | never less than 440 px; 600 px or more beside a docked Work pane | Transcript column capped at 760 px and centred                          |
 | Work pane    | 360 px                                                           | A drawer by default. Docked only when the main pane is 960 px or wider. |
@@ -238,6 +238,12 @@ Two containers carry the layout, so the same rules serve a narrow window, a spli
 | below 688 | one pane at a time | full-width sheet | full width                | under the sheet         |
 
 688 is where a 248 px rail leaves exactly 440 px for the conversation.
+
+**The rail's width (#792).** Its edge is a separator (`RailEdge.tsx`, `rail-width.ts`): dragged, or moved by keyboard, it takes any width from 208 px, the narrowest that still shows names, to 400 px, or 72 px, the rail of pictures, and nothing between 72 and 208: a drag under halfway between the two (140 px) is the rail. The arrow keys move it 8 px (32 with Shift) and step over the gap; Home goes to the rail, End to the widest; a double-click or Enter goes back to the default and forgets the kept width. This device keeps the width (`clawtrate.railWidth`); it is never sent to the gateway. At every width a bot's label shortens, then drops, before its name loses a letter (standard, rule 7), and a label out of view stays in its row's accessible name. A kept width leaves the conversation its 440 px, so in a smaller window the rail is narrower than kept until the window is wide again. At phone width the rail is the list pane and has no width of its own. While the edge is dragged no text is selected, the conversation takes no pointer, and the width is written to the shell's `--rail` at most once a frame without a render.
+
+**The Work pane's width (#1370).** Its inner edge is a separator built as the rail's (`PanelEdge.tsx`, `panel-width.ts`): dragged, or moved by keyboard, it widens the pane from 360 px, its default and its narrowest, until the conversation keeps 440 px beside it. The arrow keys move it 16 px (64 with Shift): Left wider, Right narrower; Home goes to the default, End to the widest; a double-click or Enter goes back to the default and forgets the kept width. This device keeps the width (`clawtrate.panelWidth`); it is never sent to the gateway.
+
+**The rail of pictures (72 px).** Each bot is its picture, 48 px, with its state on it, the unread dot at its top left, its name in its tooltip and its accessible name. No task is listed under a bot: a picture opens its bot's main conversation (`bot-opens-main.md`), and search finds any task. The header's Tasks button for the open bot is `bot-opens-main.md` section 2's, still to be built. The buttons (Routines, Sort, Search, New) stack at the bottom, above the gateway's dot and Settings; their menus open beside them. Pinned bots are pictures in one column; a section's name is a hairline (its name stays for screen readers); Hidden bots is its chevron and count. Search, ⌘⇧F included, opens the search window. A notice floats beside the rail, over the conversation's edge.
 
 **The reader's place.** Opening or closing the pane, docking or undocking it, and resizing the window never move the reader. If the reader was at the bottom, they stay at the bottom. Otherwise the first message in view stays where it was while the text reflows around it.
 
@@ -391,7 +397,7 @@ The row is a menu button. It opens the **gateway menu**, which replaces the shel
 
 No bar. Three things float over the top of the transcript in a 56 px band:
 
-- **Title pill**, centred: a small identifier, not a toolbar. 36 px tall, at most 240 px wide, `--bg-raised` with `--shadow-raised`. A 22 px avatar, the bot's name (14/500), a middle dot, then the task's title (14, muted), which truncates. In the one-pane layout it is the avatar and the name only. It opens the Work pane. Its accessible name is always complete: "Otto, Disk almost full on the media box. Show details." With no task selected it is the bot alone, and the name says so.
+- **Title pill**, centred: a small identifier, not a toolbar. 36 px tall, as wide as its words up to 480 px, `--bg-raised` with `--shadow-raised`. A 22 px avatar, the bot's name (14/500), a middle dot, then the task's title (14, muted). The bot's name never shrinks. The title is cut with an ellipsis at 480 px, or sooner when the pane is narrow. In the one-pane layout it is the avatar and the name only. It opens the Work pane. Its accessible name is always complete: "Otto, Disk almost full on the media box. Show details." With no task selected it is the bot alone, and the name says so.
 - **Work pane button**, top right: a round icon button, pressed while the pane is open. ⌘\ toggles it.
 - **Back**, top left: shown only in the one-pane layout.
 
@@ -399,7 +405,7 @@ No bar. Three things float over the top of the transcript in a 56 px band:
 
 ### The task's name
 
-The first line of every transcript is the task's title in full (14/500, centred, balanced over up to two lines). It is where the task is named on the phone, where the pill has no room for it. It is the conversation's heading: an `h1`, the only one on the screen, as the shell's title is today.
+The first line of every transcript is the task's title in full (14/500, centred, balanced over up to two lines). It is where the task is named on the phone, where the pill has no room for it; the iPhone app names it in the chat's header instead (section 12). It is the conversation's heading: an `h1`, the only one on the screen, as the shell's title is today.
 
 ### Messages
 
@@ -525,7 +531,7 @@ One centred column, 360 px wide, on the bare stage. No card, no border, no shado
 - "Waiting for approval, checking again in 4s" with a pulsing `--warn` dot, in a live region; the count is the host's own retry time. After "Check now" finds nothing it reads "Not approved yet, checking again in 5s".
 - What the device asks for, in plain words, as a chip: "Read bots, tasks and conversations". One chip per scope requested.
 - A default button "Check now" ("Checking…" and disabled while it checks) and a quiet button "Use another gateway".
-- A footer line (12, faint) with the request id and the device id, for support.
+- A footer line (12, faint) with the app and its version. The request id and the device id, for support, are one level down (standard.md, rule 18): a quiet "Details" under the line, with a small chevron that turns, opens them. A setup code's pairing shows the device id beside the version so the person can find it in the pending devices list. Connect's footer opens Details with the device id alone.
 
 **The bots.** A row of creatures from all three families stands along the foot of both screens, cropped by the bottom edge, at different sizes and tilts. They are decoration: `aria-hidden`, not interactive, and they do not move. They are in the page's flow, after the form with 24 px between, so they can never sit over it; when the form is tall, the page scrolls and they follow it. Below 640 px of height they are not shown at all, so the command, the waiting line and the way out always fit by themselves.
 
@@ -576,7 +582,7 @@ The shell stays mounted with its cached content when the connection drops. One c
 | A bot's task list | The bot's avatar and name, its task rows at touch sizes (title, time, mark), and "New task" | Home                |
 | A task's chat     | The conversation                                                                            | The bot's task list |
 
-Tapping a bot opens its task list, tapping a task opens its chat, Back returns to the task list, and Back again returns to Home. This holds for every bot, whatever its number of tasks. The narrow desktop window keeps the single unfolding list described above, because there the rail and its tasks are one pane.
+Tapping a bot opens its task list, tapping a task opens its chat, Back returns to the task list, and Back again returns to Home. This holds for every bot, whatever its number of tasks. A task's chat opens at its end, so the task's name sits in the header under the bot's pill, where it stays in view, and not at the start of the transcript. The bot's main conversation has no name of its own there. The narrow desktop window keeps the single unfolding list described above, because there the rail and its tasks are one pane.
 
 **iPhone Duo.** Folded, the outer display shows the three screens as above. Unfolded, the inner display shows two panes from the same route: the list (Home, or the bot's task list once a bot is open) and the chat. With the fold upright, each fills its side of the fold; with the fold across the screen, the list is a column of 280 to 360 points and a hairline divides it from the chat. With no task open, the chat pane says "No chat open". The open task's row has the selected background. Back in the chat closes it, and Back in the list returns to Home. Folding shows the open chat alone, with Back to the bot's tasks.
 

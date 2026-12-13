@@ -1,32 +1,40 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
+import { createSampler, installerName, type Installer, type Window } from "./sampler.ts";
 import type { Element, Step } from "./verdict.ts";
 
-type Window = {
-  id: number;
-  pid: number;
-  owner: string | null;
-  title: string | null;
-  layer: number;
-  bounds: { X: number; Y: number; Width: number; Height: number };
-};
-type Installer = { name: string; pid: number };
 type Observation = { windows: Window[]; installerProcesses: Installer[] };
 type Sample = Observation & { step: Step; seconds: number };
 
 const run = promisify(execFile);
-const installerName = /(?:install )?command line developer tools/i;
-const permissionOwner = /^(?:UserNotificationCenter|CoreServicesUIAgent|Local Network Privacy)$/i;
 
-/** Capture process identity and windows independently of the application's AX tree. */
-export function observeMac(out: string) {
+/**
+ * Capture process identity and windows independently of the application's AX tree. `until` is
+ * the walk's own deadline: no retry of a sample pauses past it.
+ */
+export function observeMac(out: string, until: () => number) {
   const began = new Date();
   const samples: Sample[] = [];
-  const installers = new Map<number, Installer>();
+  const sampler = createSampler(
+    {
+      windows: async () =>
+        (
+          await run(
+            "/usr/bin/osascript",
+            ["-l", "JavaScript", join(import.meta.dirname, "window-server.js")],
+            { timeout: 10_000 },
+          )
+        ).stdout,
+      processes: async () =>
+        (await run("/bin/ps", ["-axww", "-o", "pid=,comm="], { timeout: 5000 })).stdout,
+    },
+    { until },
+  );
+  const installers = sampler.installers();
   const alerts = new Map<number, Window>();
   const execs: { seconds: number; executable: string }[] = [];
   let auditReady = false;
@@ -74,59 +82,28 @@ export function observeMac(out: string) {
     auditReadyBeforeLaunch = await probeAudit();
   }
 
+  /**
+   * One whole sample of the system's windows: tried again on a walk's sample, once for the reads
+   * around a picture (`retry: false`). Throws when the sample could not be taken whole.
+   */
   async function sample(
     step: Step,
     appPid: number | undefined,
     atStep = false,
+    { retry = true } = {},
   ): Promise<Element[]> {
-    const [windowList, processList] = await Promise.all([
-      run(
-        "/usr/bin/osascript",
-        ["-l", "JavaScript", join(import.meta.dirname, "window-server.js")],
-        { timeout: 10_000 },
-      ),
-      run("/bin/ps", ["-axww", "-o", "pid=,comm="], { timeout: 5000 }),
-    ]);
-    const processes = new Map<number, string>();
-    for (const line of processList.stdout.split("\n")) {
-      const match = /^\s*(\d+)\s+(.+)$/.exec(line);
-      if (match) processes.set(Number(match[1]), basename(match[2]!));
-    }
-    const installerProcesses = [...processes].flatMap(([pid, name]) =>
-      installerName.test(name) ? [{ pid, name }] : [],
-    );
-    for (const process of installerProcesses) installers.set(process.pid, process);
-    const windows = (JSON.parse(windowList.stdout) as Window[]).map((window) => ({
-      ...window,
-      owner: window.owner ?? processes.get(window.pid) ?? null,
-    }));
+    const seen = await sampler.sample(appPid, { retry });
     samplesTaken += 1;
     if (atStep) {
       samples.push({
         step,
         seconds: (Date.now() - began.getTime()) / 1000,
-        windows,
-        installerProcesses,
+        windows: seen.windows,
+        installerProcesses: seen.installerProcesses,
       });
     }
-    return windows.flatMap((window) => {
-      if (window.pid === appPid || !window.owner) return [];
-      const isInstaller = installers.has(window.pid) || installerName.test(window.owner);
-      const isPermissionWindow =
-        permissionOwner.test(window.owner) &&
-        window.bounds.Width >= 180 &&
-        window.bounds.Height >= 100;
-      if (!isInstaller && !isPermissionWindow) return [];
-      alerts.set(window.id, window);
-      return [
-        {
-          role: "SystemPermissionWindow",
-          text: isInstaller
-            ? `macOS command line developer tools installer (${window.owner})`
-            : `macOS permission window owned by ${window.owner}${window.title ? `: ${window.title}` : ""}`,
-        },
-      ];
-    });
+    for (const window of seen.alerts) alerts.set(window.id, window);
+    return seen.elements;
   }
 
   function notePrompt(text: string) {
@@ -217,5 +194,5 @@ export function observeMac(out: string) {
     };
   }
 
-  return { confirmAudit, sample, notePrompt, finish };
+  return { confirmAudit, sample, notePrompt, finish, lists: sampler.lists };
 }

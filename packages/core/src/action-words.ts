@@ -177,6 +177,7 @@ export const FORMS = {
   itsLimit: (seconds: number | null) => (seconds ? `its ${seconds}s limit` : "its time limit"),
   runLimit: "the run's time limit",
   wouldDo: (effect: string) => `would ${effect}`,
+  noScreenControl: "This gateway can't control its computer's screen yet",
   pagesAsked: (pages: string) => `pages ${pages}`,
   ofDone: (done: number, all: number) => `${done} of ${all} done`,
   exit: (code: number) => `exit ${code}`,
@@ -270,6 +271,11 @@ export const SHORT_WORDS = {
   noChange: "no change",
   partial: "partial",
 } as const;
+
+/** The short outcomes counted in more than one: "2 calls made". The rest read the same. */
+export const SHORT_WORDS_MANY: Partial<Record<keyof typeof SHORT_WORDS, string>> = {
+  callMade: "calls made",
+};
 
 /** What an opened card says about an outcome short of Done (8.1, "Opened"). */
 export const OUTCOME_SENTENCES = {
@@ -420,9 +426,9 @@ export const RUN_LINE = {
   stopped: (after: string | null) => (after ? `Stopped after ${after}` : "Stopped"),
   failed: (after: string | null) => (after ? `Failed after ${after}` : "Failed"),
   failedCount: (n: number) => `${n} failed`,
-  /** The run line's record: the effort the task asks for, or that none is reported. */
-  effort: (level: string | null) => (level ? `requested effort ${level}` : "effort not reported"),
-  modelNotReported: "model not reported",
+  /** The run line's record: the model and the effort the task asks for, each only when reported. */
+  record: (model: string | null, effort: string | null) =>
+    [model, effort && `requested effort ${effort}`].filter(Boolean).join(" · "),
   actions: (n: number) => `${n} ${n === 1 ? "action" : "actions"}`,
   /** Of the run's actions, those kept here when some were not. */
   shown: (n: number) => `${n} shown`,
@@ -533,6 +539,8 @@ export const LABELS = {
   to: "To",
   server: "Server",
   tool: "Tool",
+  /** The result block's label when the gateway marked the result as an MCP App, or its own line. */
+  appFrom: (server: string) => `An app from ${server}`,
   gatewayCallsIt: "The gateway calls it",
   question: "Question",
   plan: "Plan",

@@ -1,0 +1,219 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+        - listitem:
+          - button "Printer offline again"
+        - listitem:
+          - button "Show all 14"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+  - status
+  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
+    - status: The gateway didn't hand this file over, so it can't be saved.
+    - toolbar "Message actions":
+      - button "More"
+    - group: Worked 1 action
+    - paragraph: And the route as a spreadsheet?
+    - toolbar "Message actions":
+      - button "More"
+    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+    - button "Save route.csv": Save
+    - status
+    - paragraph: Attach the survey scans and the field log.
+    - toolbar "Message actions":
+      - button "More"
+    - paragraph: Here are the scans and the log.
+    - button "survey-scans.pdf, PDF, 32 KB. Open in the Work pane.": survey-scans.pdf PDF · 32 KB
+    - button "Save survey-scans.pdf": Save
+    - status
+    - button "field-log.txt, Text, 193 KB. Open in the Work pane.": field-log.txt Text · 193 KB
+    - button "Save field-log.txt": Save
+    - status
+    - toolbar "Message actions":
+      - button "More"
+    - status
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
+  - status
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Close work panel"
+  - heading "Otto" [level=2]
+  - button "About changing Otto's name"
+  - paragraph: home server operations
+  - tablist "Work":
+    - tab "Details"
+    - tab "Files" [selected]
+    - tab "Computer"
+    - tab "Settings"
+  - tabpanel "Files":
+    - button "Back to this task's files"
+    - heading "survey-scans.pdf" [level=3]
+    - button "About survey-scans.pdf"
+    - textbox "Go to page": "1"
+    - text: of 100
+    - button "Find in this file"
+    - button "Download survey-scans.pdf"
+    - group "Zoom":
+      - button "Zoom out"
+      - 'button "Zoom: fit width"': Fit
+      - button "Zoom in"
+    - button "Show in the whole window"
+    - paragraph:
+      - button "Show in chat"
+    - button "Previous file"
+    - text: File 5 of 6
+    - button "Next file"
+    - paragraph: This preview shows the first 100 of 120 pages, the most it shows; Download gives the whole file.
+    - list:
+      - listitem "Page 1 of 120": Survey sheet 1
+      - listitem "Page 2 of 120": Survey sheet 2
+      - listitem "Page 3 of 120": Survey sheet 3
+      - listitem "Page 4 of 120"
+      - listitem "Page 5 of 120"
+      - listitem "Page 6 of 120"
+      - listitem "Page 7 of 120"
+      - listitem "Page 8 of 120"
+      - listitem "Page 9 of 120"
+      - listitem "Page 10 of 120"
+      - listitem "Page 11 of 120"
+      - listitem "Page 12 of 120"
+      - listitem "Page 13 of 120"
+      - listitem "Page 14 of 120"
+      - listitem "Page 15 of 120"
+      - listitem "Page 16 of 120"
+      - listitem "Page 17 of 120"
+      - listitem "Page 18 of 120"
+      - listitem "Page 19 of 120"
+      - listitem "Page 20 of 120"
+      - listitem "Page 21 of 120"
+      - listitem "Page 22 of 120"
+      - listitem "Page 23 of 120"
+      - listitem "Page 24 of 120"
+      - listitem "Page 25 of 120"
+      - listitem "Page 26 of 120"
+      - listitem "Page 27 of 120"
+      - listitem "Page 28 of 120"
+      - listitem "Page 29 of 120"
+      - listitem "Page 30 of 120"
+      - listitem "Page 31 of 120"
+      - listitem "Page 32 of 120"
+      - listitem "Page 33 of 120"
+      - listitem "Page 34 of 120"
+      - listitem "Page 35 of 120"
+      - listitem "Page 36 of 120"
+      - listitem "Page 37 of 120"
+      - listitem "Page 38 of 120"
+      - listitem "Page 39 of 120"
+      - listitem "Page 40 of 120"
+      - listitem "Page 41 of 120"
+      - listitem "Page 42 of 120"
+      - listitem "Page 43 of 120"
+      - listitem "Page 44 of 120"
+      - listitem "Page 45 of 120"
+      - listitem "Page 46 of 120"
+      - listitem "Page 47 of 120"
+      - listitem "Page 48 of 120"
+      - listitem "Page 49 of 120"
+      - listitem "Page 50 of 120"
+      - listitem "Page 51 of 120"
+      - listitem "Page 52 of 120"
+      - listitem "Page 53 of 120"
+      - listitem "Page 54 of 120"
+      - listitem "Page 55 of 120"
+      - listitem "Page 56 of 120"
+      - listitem "Page 57 of 120"
+      - listitem "Page 58 of 120"
+      - listitem "Page 59 of 120"
+      - listitem "Page 60 of 120"
+      - listitem "Page 61 of 120"
+      - listitem "Page 62 of 120"
+      - listitem "Page 63 of 120"
+      - listitem "Page 64 of 120"
+      - listitem "Page 65 of 120"
+      - listitem "Page 66 of 120"
+      - listitem "Page 67 of 120"
+      - listitem "Page 68 of 120"
+      - listitem "Page 69 of 120"
+      - listitem "Page 70 of 120"
+      - listitem "Page 71 of 120"
+      - listitem "Page 72 of 120"
+      - listitem "Page 73 of 120"
+      - listitem "Page 74 of 120"
+      - listitem "Page 75 of 120"
+      - listitem "Page 76 of 120"
+      - listitem "Page 77 of 120"
+      - listitem "Page 78 of 120"
+      - listitem "Page 79 of 120"
+      - listitem "Page 80 of 120"
+      - listitem "Page 81 of 120"
+      - listitem "Page 82 of 120"
+      - listitem "Page 83 of 120"
+      - listitem "Page 84 of 120"
+      - listitem "Page 85 of 120"
+      - listitem "Page 86 of 120"
+      - listitem "Page 87 of 120"
+      - listitem "Page 88 of 120"
+      - listitem "Page 89 of 120"
+      - listitem "Page 90 of 120"
+      - listitem "Page 91 of 120"
+      - listitem "Page 92 of 120"
+      - listitem "Page 93 of 120"
+      - listitem "Page 94 of 120"
+      - listitem "Page 95 of 120"
+      - listitem "Page 96 of 120"
+      - listitem "Page 97 of 120"
+      - listitem "Page 98 of 120"
+      - listitem "Page 99 of 120"
+      - listitem "Page 100 of 120"
+  - status
+- status

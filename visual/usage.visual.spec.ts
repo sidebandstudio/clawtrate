@@ -21,6 +21,18 @@ async function settingsUsage(page: Page) {
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Usage", exact: true }).click();
   await expect(settings.getByTestId("usage-all")).toBeVisible();
+  // No row of the page under the pointer the click left behind.
+  await page.mouse.move(0, 0);
+}
+
+/** The whole scrolled section in the picture: the view grows by what it holds past its height. */
+async function wholeSection(page: Page) {
+  const extra = await page
+    .getByRole("dialog", { name: "Settings" })
+    .locator(".b-section-body")
+    .evaluate((body) => body.scrollHeight - body.clientHeight);
+  const view = page.viewportSize()!;
+  if (extra > 0) await page.setViewportSize({ width: view.width, height: view.height + extra });
 }
 
 const SCENES: Scene[] = [
@@ -28,7 +40,7 @@ const SCENES: Scene[] = [
     name: "usage-row",
     query: PANE,
     ready: (page) =>
-      expect(page.getByTestId("usage-row")).toContainText("This week: 1,640,000 tokens"),
+      expect(page.getByTestId("usage-row")).toContainText("1.64M of 2.5M tokens this week"),
   },
   { name: "usage-page", query: PAGE, ready: usagePage },
   { name: "usage-page-warned", query: `${PAGE}&budget=warn`, ready: usagePage },
@@ -80,6 +92,19 @@ const SCENES: Scene[] = [
       await expect(page.getByTestId("limit-note")).toBeVisible();
     },
   },
+  // Windows the gateway names "168h", "5h", "Week" and "Opus", said in the app's words.
+  {
+    name: "limit-words-note",
+    query: `scene=main&${OTTO_DISK}&access=write&plimit=words`,
+    ready: async (page) => {
+      await expect(page.getByTestId("limit-note").first()).toBeVisible();
+    },
+  },
+  {
+    name: "limit-words-usage",
+    query: `scene=main&${OTTO_DISK}&access=write&plimit=words`,
+    ready: settingsUsage,
+  },
 ];
 
 for (const size of SIZES) {
@@ -94,6 +119,40 @@ for (const size of SIZES) {
           await expect(page).toHaveScreenshot(`${scene.name}-${theme}-${size.name}.png`);
         });
       }
+      // At phone width, Settings › Usage whole, down to Budgets.
+      if (size.phone)
+        test("usage: usage-settings, the whole section", async ({ page }) => {
+          await openFixture(page, `scene=main&${OTTO_DISK}&access=write`, theme);
+          await settingsUsage(page);
+          await wholeSection(page);
+          await settle(page);
+          await expect(page).toHaveScreenshot(`usage-settings-whole-${theme}-${size.name}.png`);
+        });
     });
   }
 }
+
+test.describe("usage cards", () => {
+  test.use(
+    contextFor(
+      SIZES.find((size) => size.name === "1440")!,
+      "dark",
+    ),
+  );
+  test("a bot's budget sits in a card, and no provider limits reported is a card row", async ({
+    page,
+  }) => {
+    await openFixture(page, PAGE, "dark");
+    await usagePage(page);
+    const usage = page.getByTestId("usage-page").first();
+    await expect(usage.locator(".c-budget-card")).toHaveCount(1);
+    await expect(usage.locator(".c-budget-card").getByTestId("budget")).toBeVisible();
+    await openFixture(page, `scene=main&${OTTO_DISK}&access=write&usage=nolimits`, "dark");
+    await settingsUsage(page);
+    const none = page.getByTestId("limits-none");
+    await expect(page.locator(".facts.settings-card.c-limits").filter({ has: none })).toHaveCount(
+      1,
+    );
+    await expect(none.locator(".settings-card-title")).toHaveText("No limits reported");
+  });
+});

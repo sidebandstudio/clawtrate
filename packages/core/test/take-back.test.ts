@@ -156,6 +156,8 @@ describe("taking a message back is all or nothing (F-468)", () => {
 describe("sending a failed turn's message again (F-102)", () => {
   it("sends the same words and files as a new message with its own key", async () => {
     const { client, gateway, transcript } = await openTask();
+    // Files go only once the connection's gateway is known.
+    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway" });
     const store = new AttachmentStore({ newId: randomUUID });
     const viewer = createBridgeSession(client, { attachments: store });
     await viewer.apply({ type: "openSession", key: KEY });

@@ -1,0 +1,534 @@
+// A bot's row on Home on iPhone (#53), rendered: Home, or the list iPhone Duo shows beside a chat,
+// over a real engine in this process (fixtures/engine-chat.ts) whose bots Otto and Pip have a task
+// each. React Native's components are host elements that keep their props, as in
+// held-tasks.test.ts; the system's sheet is a list of what was asked of it, and a hold is the
+// press-in and the long press iOS reports for it. A bot's job beside its name, the sheet's New
+// task, Profile and Copy link, Duo's bar, and folding a bot's tasks beside a chat are here. Home's
+// rows, New bot and the hidden section on the engine are in engine-held-bots.test.ts. The engine
+// keeps no pins and no arrangement of its own, so Pin, Hide, Move and swipes are not here. Every
+// name and text is invented.
+
+import { taskLinkMarkdown, type BridgeCommand } from "@clawtrate/core";
+import { createElement } from "react";
+import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { bot, stamp } from "../../../packages/engine-client/test/engine.ts";
+import type * as StripModule from "../src/components/Strip.tsx";
+import { createArrangements } from "../src/arrangements.ts";
+import { FOLDED_KEY } from "../src/folded.ts";
+import { ConversationList } from "../src/screens/ConversationList.tsx";
+import { Home } from "../src/screens/Home.tsx";
+import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
+import type { WindowShape } from "../src/presentation/panes.ts";
+import { S } from "../src/theme/index.ts";
+import { drawOver, engineChat, type EngineChat } from "./fixtures/engine-chat.ts";
+import { sleep } from "./fixtures/waits.ts";
+
+type Sheet = {
+  options: { title?: string; message?: string; options: string[]; cancelButtonIndex?: number };
+  choose: (index: number) => void;
+};
+const native = vi.hoisted(() => ({
+  window: { width: 390, height: 844, fontScale: 1, scale: 3 },
+  announced: [] as string[],
+  copied: [] as string[],
+  sheets: [] as Sheet[],
+  /** Times the app put an open sheet away. */
+  dismissed: 0,
+  reduceMotion: false,
+  /** What moved a swiped row: set at once, or a spring. */
+  moves: [] as Array<{ how: "set" | "spring"; to: number }>,
+  /** Where Home's list was asked to scroll. */
+  scrolls: [] as Array<{ index: number; viewPosition?: number }>,
+  /** The phone's settings. */
+  settings: new Map<string, unknown>(),
+}));
+
+vi.mock("react-native", async () => {
+  const { createElement, forwardRef } = await import("react");
+  class Value {
+    value: number;
+    constructor(value: number) {
+      this.value = value;
+    }
+    setValue(to: number) {
+      this.value = to;
+      native.moves.push({ how: "set", to });
+    }
+  }
+  return {
+    FlatList: (await import("./flat-list-native.ts")).FlatList,
+    View: "View",
+    Text: "Text",
+    ScrollView: "ScrollView",
+    Pressable: "Pressable",
+    RefreshControl: "RefreshControl",
+    Modal: "Modal",
+    TextInput: forwardRef<unknown, object>((props, ref) =>
+      createElement("TextInput", { ...props, ref }),
+    ),
+    useWindowDimensions: () => native.window,
+    Animated: {
+      View: "Animated.View",
+      Value,
+      spring: (value: Value, config: { toValue: number }) => ({
+        start: () => {
+          value.value = config.toValue;
+          native.moves.push({ how: "spring", to: config.toValue });
+        },
+      }),
+    },
+    ActionSheetIOS: {
+      showActionSheetWithOptions: (options: Sheet["options"], choose: Sheet["choose"]) =>
+        native.sheets.push({ options, choose }),
+      dismissActionSheet: () => void (native.dismissed += 1),
+    },
+    Alert: { alert: () => {} },
+    StyleSheet: { hairlineWidth: 0.5 },
+    AccessibilityInfo: {
+      announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
+      addEventListener: () => ({ remove: () => {} }),
+      isReduceMotionEnabled: async () => native.reduceMotion,
+    },
+    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+    Settings: {
+      get: (key: string) => native.settings.get(key),
+      set: (values: Record<string, unknown>) =>
+        Object.entries(values).forEach(([key, value]) => native.settings.set(key, value)),
+    },
+  };
+});
+vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
+vi.mock("expo-clipboard", () => ({
+  setStringAsync: async (text: string) => !!native.copied.push(text),
+}));
+vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
+vi.mock("../src/components/Strip.tsx", async (load) => ({
+  ...(await load<typeof StripModule>()),
+  StatusStrip: "StatusStrip",
+}));
+vi.mock("../src/host/index.ts", () => ({
+  createIosHost: () => {
+    throw new Error("the unit tests start no iOS host");
+  },
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+beforeEach(() => {
+  native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
+  native.announced = [];
+  native.copied = [];
+  native.sheets = [];
+  native.dismissed = 0;
+  native.reduceMotion = false;
+  native.moves = [];
+  native.scrolls = [];
+  native.settings = new Map();
+});
+
+/** A key and value store, as the phone's settings are. */
+function settings() {
+  const data = new Map<string, string>();
+  return {
+    get: (key: string) => data.get(key) ?? null,
+    set: (k: string, v: string) => void data.set(k, v),
+  };
+}
+
+type Phone = {
+  chat: EngineChat;
+  otto: string;
+  pip: string;
+  /** Otto's Disk space task. */
+  disk: string;
+  /** Pip's Plan task. */
+  plan: string;
+  /** Otto's errands, in the order made, each by its key. */
+  errands: string[];
+  /** Where the screens read on this connection. */
+  gatewayId: string;
+};
+
+/**
+ * Otto with his Disk space task and Pip with her Plan on an engine; `errands` more of Otto's tasks
+ * after Disk space, and `ottoJob` the line beside Otto's name.
+ */
+async function phone(options: { errands?: number; ottoJob?: string } = {}): Promise<Phone> {
+  const chat = await engineChat([], { label: "Disk space" });
+  const pip = await bot(chat.me, "Pip", "Plans the week.");
+  const { key: plan } = await chat.session.apply({ type: "newTask", botId: pip, label: "Plan" });
+  const errands: string[] = [];
+  for (let n = 0; n < (options.errands ?? 0); n += 1) {
+    const made = await chat.session.apply({
+      type: "newTask",
+      botId: chat.botId,
+      label: `Errand ${n + 1}`,
+    });
+    errands.push(made.key);
+  }
+  if (options.ottoJob !== undefined)
+    await chat.session.apply({
+      type: "setBotLabel",
+      botId: chat.botId,
+      label: options.ottoJob,
+      seen: null,
+      stamp: stamp(chat.me.client),
+    });
+  const listed = (botId: string) => chat.me.client.state.tasksByBot[botId] ?? [];
+  await settle(
+    () =>
+      listed(pip).some((task) => task.key === plan) &&
+      errands.every((key) => listed(chat.botId).some((task) => task.key === key)) &&
+      (options.ottoJob === undefined || chat.bot().theme !== null),
+  );
+  return {
+    chat,
+    otto: chat.botId,
+    pip,
+    disk: chat.key,
+    plan,
+    errands,
+    gatewayId: chat.me.client.state.connection.gatewayId!,
+  };
+}
+
+type Drawn = {
+  renderer: ReactTestRenderer;
+  commands: BridgeCommand[];
+  /** The bots whose new task's chat a held bot's New task opened. */
+  newTasks: string[];
+  profiles: string[];
+};
+
+/**
+ * Home, drawn from the engine's state; with `list`, the list iPhone Duo shows beside an open chat
+ * instead, `selectedKey` its open task; `unnamed`, drawn while the connection has yet to say which
+ * it is.
+ */
+async function draw(
+  made: Phone,
+  options: {
+    shape?: WindowShape | null;
+    list?: boolean;
+    selectedKey?: string | null;
+    unnamed?: boolean;
+  } = {},
+): Promise<Drawn> {
+  const runtime = made.chat.runtime({ arrangements: createArrangements(settings()) } as never);
+  const newTasks: string[] = [];
+  const profiles: string[] = [];
+  const renderer = await drawOver(
+    made.chat,
+    (live) => {
+      const state = options.unnamed
+        ? { ...live, connection: { ...live.connection, gatewayId: null } }
+        : live;
+      const screen = options.list
+        ? createElement(ConversationList, {
+            state,
+            seen: {},
+            now: Date.now(),
+            kept: null,
+            selectedKey: options.selectedKey ?? null,
+            onOpen: () => {},
+            onSearch: () => {},
+            onNewTask: (botId: string) => void newTasks.push(botId),
+            onProfile: (botId: string) => void profiles.push(botId),
+          })
+        : createElement(Home, {
+            state,
+            seen: {},
+            now: Date.now(),
+            kept: null,
+            onOpenBot: () => {},
+            onNewBot: () => {},
+            onProfile: (botId: string) => void profiles.push(botId),
+            onNewTask: (botId: string) => void newTasks.push(botId),
+            onSettings: () => {},
+            onSearch: () => {},
+          });
+      return createElement(
+        VerticalBarHost.Provider,
+        { value: { shape: options.shape ?? null, BarView: NativeBar } },
+        screen,
+      );
+    },
+    {
+      runtime,
+      createNodeMock: (element) =>
+        (element.props as { testID?: string }).testID === "conversation-list"
+          ? { scrollToIndex: (to: (typeof native.scrolls)[number]) => native.scrolls.push(to) }
+          : null,
+    },
+  );
+  return { renderer, commands: made.chat.commands, newTasks, profiles };
+}
+
+function textOf(node: ReactTestInstance | string): string {
+  return typeof node === "string" ? node : node.children.map(textOf).join("");
+}
+const all = (drawn: Drawn, id: string) =>
+  drawn.renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+const one = (drawn: Drawn, id: string) => {
+  const found = all(drawn, id);
+  expect(found, id).toHaveLength(1);
+  return found[0]!;
+};
+const has = (drawn: Drawn, id: string) => all(drawn, id).length > 0;
+/** The first of Otto's tasks the list shows, under his own row. */
+const firstShown = (drawn: Drawn, made: Phone) =>
+  [made.disk, ...made.errands].find((key) => has(drawn, `pane-task-${key}`))!;
+/** The bar the native host draws, as the test sees it: an element carrying the items. */
+const NativeBar = (props: BarProps) => createElement("NativeBar", props);
+/** iPhone Duo folded: the outer display, with the vertical bar on the right. */
+const DUO_FOLDED: WindowShape = {
+  width: 459,
+  height: 667,
+  hasHinge: true,
+  sizeClass: "compact",
+  verticalBarEdge: "right",
+  nativeBar: true,
+  safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
+  regions: [],
+};
+/** Waits, a turn of React at a time so each update is drawn, until `check` passes. */
+async function settle(check: () => boolean) {
+  for (let left = 400; !check(); left -= 1) {
+    if (left <= 0) throw new Error("condition not met in time");
+    await act(() => sleep(10));
+  }
+}
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
+
+/** Touch and hold a bot's row or tile: the sheet it opened, if any. */
+async function hold(drawn: Drawn, id: string): Promise<Sheet | undefined> {
+  const before = native.sheets.length;
+  await act(async () => {
+    const target = one(drawn, id);
+    target.props.onPressIn?.({ nativeEvent: {} });
+    target.props.onLongPress?.({ nativeEvent: {} });
+  });
+  return native.sheets.length > before ? native.sheets.at(-1) : undefined;
+}
+const choose = (sheet: Sheet, words: string) =>
+  act(async () => {
+    const index = sheet.options.options.indexOf(words);
+    expect(index, words).toBeGreaterThanOrEqual(0);
+    sheet.choose(index);
+  });
+
+describe("a bot's job beside its name (F-017)", () => {
+  it("F-017: a bot's job shows beside its name on Home only when it fits whole", async () => {
+    const JOB = {
+      long: "Keeps the media box tidy and backed up",
+      short: "Nightly\nbackups",
+    };
+    const layout = (width: number) => ({ nativeEvent: { layout: { width } } });
+    /** Home at 200 points with Otto's name 36 wide, its time 34, and its job as wide as `jobWidth`. */
+    const drawAt = async (job: string, jobWidth: number) => {
+      const made = await phone({ ottoJob: job });
+      const drawn = await draw(made);
+      const line = one(drawn, "bot-otto").find(
+        (node) => String(node.type) === "View" && typeof node.props.onLayout === "function",
+      );
+      await act(async () => line.props.onLayout(layout(200)));
+      const measured = line.findAll(
+        (node) => String(node.type) === "Text" && typeof node.props.onLayout === "function",
+      );
+      // The name, the time, the job, and the job cut to its first letter where a row may shorten it.
+      const widths = [36, 34, jobWidth, 20];
+      await act(async () => measured.forEach((node, i) => node.props.onLayout(layout(widths[i]!))));
+      return drawn;
+    };
+    // 114 points are left for the job's pill, 16 of them its padding.
+    const long = await drawAt(JOB.long, 140);
+    expect(all(long, "bot-label-otto")).toHaveLength(0);
+    expect(one(long, "bot-name-otto").children).toEqual(["Otto"]);
+    expect(one(long, "bot-time-otto").props.style[1]).toContainEqual({ marginLeft: "auto" });
+
+    const short = await drawAt(JOB.short, 40);
+    // A line break in the job is a space, so the width measured is the whole job's.
+    expect(one(short, "bot-label-otto").children).toEqual(["Nightly backups"]);
+    let pill = one(short, "bot-label-otto");
+    while (String(pill.type) !== "View") pill = pill.parent!;
+    expect(pill.props.style[1]).toMatchObject({ width: 56 });
+    expect(one(short, "bot-name-otto").children).toEqual(["Otto"]);
+    expect(one(short, "bot-time-otto").props.style[1]).toContainEqual({ marginLeft: "auto" });
+  });
+
+  it("F-017: at a large text size a bot's job wraps whole in a rounded box under its name", async () => {
+    const job = "Keeps the media box tidy and backed up";
+    native.window = { ...native.window, fontScale: 2 };
+    const drawn = await draw(await phone({ ottoJob: job }));
+    const label = one(drawn, "bot-label-otto");
+    expect(label.children).toEqual([job]);
+    expect(label.props.numberOfLines).toBeUndefined();
+    let box = label;
+    while (String(box.type) !== "View") box = box.parent!;
+    expect(box.props.style).toMatchObject({ borderRadius: S["radius-sm"] });
+  });
+});
+
+it("Home draws a row's creature cropped, not on the centre line", async () => {
+  const drawn = await draw(await phone());
+  const face = one(drawn, "bot-otto").find((node) => (node.type as unknown) === "Avatar").props;
+  expect(face.centred).toBeFalsy();
+});
+
+describe("holding a bot on Home", () => {
+  it("F-670: Home's sheet copies the bot's main task's link and sends nothing", async () => {
+    const made = await phone();
+    const drawn = await draw(made);
+    const main = made.chat.me.client.state.tasksByBot[made.otto]!.find((task) => task.isMain)!;
+    const sheet = (await hold(drawn, "bot-otto"))!;
+    expect(sheet.options.options).toEqual(["New task", "Profile", "Copy link", "Cancel"]);
+    expect(one(drawn, "bot-otto").props.accessibilityActions).toContainEqual({
+      name: "copy",
+      label: "Copy link",
+    });
+    await choose(sheet, "Copy link");
+    await settle(() => native.copied.length === 1);
+    expect(native.copied).toEqual([taskLinkMarkdown(main, made.gatewayId)]);
+    expect(native.announced).toContain("Copied link");
+    expect(drawn.commands).toEqual([]);
+  });
+
+  it("F-034 F-622: on iPhone Duo's vertical bar, New bot is a bar item on the engine, whose phone writes", async () => {
+    const barIds = (drawn: Drawn) =>
+      drawn.renderer.root
+        .findAllByType(NativeBar)
+        .flatMap((bar) => (bar.props as BarProps).items.map((item) => item.id));
+    const onBar = await draw(await phone(), { shape: DUO_FOLDED });
+    expect(barIds(onBar)).toContain("new-bot-open");
+    expect(has(onBar, "new-bot-open")).toBe(false);
+  });
+
+  it("F-014: New task in the sheet opens the bot's new task", async () => {
+    const drawn = await draw(await phone());
+    await choose((await hold(drawn, "bot-pip"))!, "New task");
+    expect(drawn.newTasks).toEqual(["pip"]);
+  });
+
+  it("F-242: Profile in the sheet opens the selected bot without writing", async () => {
+    const drawn = await draw(await phone());
+    await choose((await hold(drawn, "bot-pip"))!, "Profile");
+    expect(drawn.profiles).toEqual(["pip"]);
+    expect(drawn.commands).toEqual([]);
+  });
+
+  it("a hold Home scrolled during opens nothing", async () => {
+    const drawn = await draw(await phone());
+    await act(async () => {
+      const row = one(drawn, "bot-otto");
+      row.props.onPressIn({ nativeEvent: {} });
+      one(drawn, "home").props.onScrollBeginDrag();
+      row.props.onLongPress({ nativeEvent: {} });
+    });
+    expect(native.sheets).toEqual([]);
+  });
+});
+
+describe("a bot's tasks in the list beside a chat", () => {
+  it("F-667: beside a chat, Show fewer folds a bot's tasks and goes back to its row when that row is scrolled away", async () => {
+    const made = await phone({ errands: 4 });
+    const drawn = await draw(made, { list: true });
+    const more = () => one(drawn, "pane-more-otto");
+    const rows = one(drawn, "conversation-list").props.data as Array<{
+      key: string;
+      bot: { id: string };
+    }>;
+    // Otto's own row is its main conversation, with Disk space and the errands under it.
+    const ottoAt = rows.findIndex((row) => row.bot.id === "otto");
+    const otto = rows[ottoAt]!.key;
+    expect(textOf(more())).toContain("Show all 5");
+    expect(more().props.accessibilityState).toEqual({ expanded: false });
+
+    await press(more());
+    expect(textOf(more())).toContain("Show fewer");
+    expect(more().props.accessibilityState).toEqual({ expanded: true });
+    expect(native.scrolls).toEqual([]);
+
+    // Otto's row is in view: the list stays where it is.
+    const seen = (keys: string[]) =>
+      act(() =>
+        one(drawn, "conversation-list").props.onViewableItemsChanged({
+          viewableItems: keys.map((key) => ({ key })),
+          changed: [],
+        }),
+      );
+    seen([otto, made.disk]);
+    await press(more());
+    expect(native.scrolls).toEqual([]);
+
+    // Scrolled down to Show fewer, past Otto's row: it comes back to the top.
+    await press(more());
+    seen([made.errands[3]!, "more:otto"]);
+    await press(more());
+    expect(native.scrolls).toEqual([{ index: ottoAt, viewPosition: 0 }]);
+    expect(textOf(more())).toContain("Show all 5");
+  });
+});
+
+describe("folding a bot's tasks in the list beside a chat (F-695)", () => {
+  it("F-695: a bot's chevron folds and unfolds its tasks, turns, says whether they show, and this phone keeps it for the engine", async () => {
+    const made = await phone({ errands: 4 });
+    const drawn = await draw(made, { list: true });
+    const fold = (on = drawn) => one(on, "pane-fold-otto");
+    const turned = (on = drawn) =>
+      fold(on).findByType("View" as never).props.style.transform[0].rotate as string;
+    expect(fold().props.accessibilityLabel).toBe("Otto's tasks");
+    expect(fold().props.accessibilityState).toEqual({ expanded: true });
+    expect(turned()).toBe("90deg");
+    const shown = firstShown(drawn, made);
+    expect(shown).toBeDefined();
+
+    await press(fold());
+    expect(fold().props.accessibilityState).toEqual({ expanded: false });
+    expect(turned()).toBe("0deg");
+    expect(has(drawn, `pane-task-${shown}`)).toBe(false);
+    expect(has(drawn, "pane-more-otto")).toBe(false);
+    // Pip's tasks stay as they were.
+    expect(has(drawn, `pane-task-${made.plan}`)).toBe(true);
+    expect(JSON.parse(native.settings.get(FOLDED_KEY) as string)).toEqual({
+      [made.gatewayId]: ["otto"],
+    });
+
+    // Drawn again, as after a relaunch: still folded, until unfolded.
+    const again = await draw(made, { list: true });
+    expect(fold(again).props.accessibilityState).toEqual({ expanded: false });
+    expect(has(again, `pane-task-${shown}`)).toBe(false);
+    await press(fold(again));
+    expect(fold(again).props.accessibilityState).toEqual({ expanded: true });
+    expect(has(again, `pane-task-${shown}`)).toBe(true);
+    expect(has(again, "pane-more-otto")).toBe(true);
+    expect(JSON.parse(native.settings.get(FOLDED_KEY) as string)).toEqual({});
+  });
+
+  it("F-695: the open task stays in view while its bot is folded", async () => {
+    const made = await phone({ errands: 4 });
+    const open = made.errands[0]!;
+    const drawn = await draw(made, { list: true, selectedKey: open });
+    await press(one(drawn, "pane-fold-otto"));
+    expect(has(drawn, `pane-task-${open}`)).toBe(true);
+    for (const other of [made.disk, ...made.errands.slice(1)])
+      expect(has(drawn, `pane-task-${other}`), other).toBe(false);
+    expect(has(drawn, "pane-more-otto")).toBe(false);
+  });
+
+  it("F-695: until the connection says which it is, no bot offers a chevron, so no fold is kept under none", async () => {
+    const made = await phone({ errands: 4 });
+    const drawn = await draw(made, { list: true, unnamed: true });
+    expect(has(drawn, "pane-fold-otto")).toBe(false);
+    expect(firstShown(drawn, made)).toBeDefined();
+  });
+
+  it("F-695: Show all on a bot with more tasks than a store holds listeners draws every one", async () => {
+    const made = await phone({ errands: 40 });
+    const drawn = await draw(made, { list: true });
+    await press(one(drawn, "pane-more-otto"));
+    for (const key of made.errands) expect(has(drawn, `pane-task-${key}`), key).toBe(true);
+  });
+});

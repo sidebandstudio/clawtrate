@@ -1,10 +1,13 @@
 // Connect an account's tiles (bots.md section 5): the gateway's sign-in methods grouped by
 // provider. The table is the one place that says which provider a method belongs to, its name and
 // logo, and the order and plain names of its methods, the usual one first. A provider or method
-// the table doesn't have still shows, under the gateway's own name, after the ones it has.
+// the table doesn't have still shows, under the gateway's own name, after the ones it has. The
+// tiles with a sign-in to a plan the person already pays for (`SignInMethod.billing`) come first,
+// in the order of the app's list (`planFirst`); the rest wait behind "Show more".
 
 import {
   providerName,
+  signInRank,
   SETUP_TOKEN_METHOD,
   type GatewayAccount,
   type KeyProvider,
@@ -93,9 +96,6 @@ export const KNOWN_PROVIDERS: readonly Known[] = [
   },
 ];
 
-/** How many tiles show before "Show more": whole rows of one, two or three columns. */
-export const FIRST_TILES = 6;
-
 export type TileMethod = { method: SignInMethod; name: string };
 
 export type ProviderTile = {
@@ -107,8 +107,10 @@ export type ProviderTile = {
   methods: TileMethod[];
   /** The gateway already has an account of this provider. */
   connected: boolean;
-  /** Every method of it saves a key billed per token (OpenRouter's), or it takes a key. */
+  /** It takes only a key, or every sign-in of it is known to save a key billed per token. */
   perToken: boolean;
+  /** One of its methods signs in to a plan the person already pays for. */
+  plan: boolean;
   /** The tile also takes this provider's key, in the API key path: alone, when it has no sign-in. */
   keyProvider: string | null;
 };
@@ -116,31 +118,35 @@ export type ProviderTile = {
 /**
  * One tile per provider, from the methods the gateway can start (those that take a typed key stay
  * in the API key path): the known providers in the table's order, then the others in the
- * gateway's order.
+ * gateway's order. `claudeCode`: the gateway found Claude Code on its computer and can switch the
+ * bot to it (#934), so Claude's tile is a plan's, whatever else it offers.
  */
 export function providerTiles(
   methods: readonly SignInMethod[],
   accounts: readonly GatewayAccount[],
   keyProviders: readonly KeyProvider[] = [],
+  claudeCode = false,
 ): ProviderTile[] {
   const startable = methods.filter((m) => m.flow !== "key");
   const known: ProviderTile[] = [];
   for (const entry of KNOWN_PROVIDERS) {
     const own = startable.filter((m) => entry.providers.includes(m.provider));
     const connected = accounts.some((a) => entry.providers.includes(a.provider));
+    const code = claudeCode && entry.key === "claude";
     if (own.length === 0) {
       const byKey = entry.byKey
         ? keyProviders.find((each) => entry.providers.includes(each.provider))
         : undefined;
-      if (byKey)
+      if (byKey || code)
         known.push({
           key: entry.key,
           name: entry.name,
           logo: entry.logo,
           methods: [],
           connected,
-          perToken: true,
-          keyProvider: byKey.provider,
+          perToken: !code,
+          plan: code,
+          keyProvider: byKey?.provider ?? null,
         });
       continue;
     }
@@ -157,7 +163,8 @@ export function providerTiles(
         .sort((a, b) => rank(a) - rank(b))
         .map((m) => ({ method: m, name: entry.methods[rank(m)]?.name ?? m.label })),
       connected,
-      perToken: own.every((m) => m.group === "token"),
+      perToken: !code && own.every((m) => m.billing === "per-token"),
+      plan: code || own.some((m) => m.billing === "plan"),
       keyProvider: entry.byKey
         ? (keyProviders.find((each) => entry.providers.includes(each.provider))?.provider ?? null)
         : null,
@@ -176,12 +183,41 @@ export function providerTiles(
         methods: [],
         connected: accounts.some((a) => a.provider === m.provider),
         perToken: true,
+        plan: false,
         keyProvider: null,
       };
       others.push(tile);
     }
     tile.methods.push({ method: m, name: m.label });
-    tile.perToken &&= m.group === "token";
+    tile.plan ||= m.billing === "plan";
+    tile.perToken &&= m.billing === "per-token";
   }
   return [...known, ...others];
 }
+
+/**
+ * The tiles with a plan's sign-in, first, in the order of the app's list (`signInRank` of their
+ * first listed plan); then every other tile, in the order it had.
+ */
+export function planFirst(tiles: readonly ProviderTile[]): {
+  first: ProviderTile[];
+  rest: ProviderTile[];
+} {
+  const at = (tile: ProviderTile) =>
+    Math.min(
+      ...tile.methods
+        .filter((m) => m.method.billing === "plan")
+        .map((m) => signInRank(m.method.id)),
+    );
+  return {
+    first: tiles.filter((tile) => tile.plan).sort((a, b) => at(a) - at(b)),
+    rest: tiles.filter((tile) => !tile.plan),
+  };
+}
+
+/**
+ * A tile's one grey line: "Connected" when the gateway has an account of it; else "Billed per
+ * token" where the app's list, or a tile that takes only a key, says so; else none.
+ */
+export const tileLine = (tile: Pick<ProviderTile, "connected" | "perToken">): string | null =>
+  tile.connected ? "Connected" : tile.perToken ? "Billed per token" : null;

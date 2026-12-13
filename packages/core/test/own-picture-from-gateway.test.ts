@@ -15,8 +15,8 @@ import {
   MAX_PICTURE_READS,
   MAX_READ_BACK_PICTURES,
   MAX_RETAINED_ATTACHMENT_BYTES,
-  type OutgoingAttachment,
 } from "../src/client.ts";
+import { type OutgoingAttachment } from "../src/attachments.ts";
 import type { HttpFetch, HttpResponseLike, KeyValueStore } from "../src/host.ts";
 import { reviewOf } from "../src/bot-delete.ts";
 import { inboundRef, MAX_SENT_SOURCES, sentSources } from "../src/mapping.ts";
@@ -285,6 +285,19 @@ describe("F-557: reading a person's picture back from the gateway", () => {
     ] as Array<[() => HttpResponseLike, () => HttpResponseLike]>) {
       const { fetch } = route(meta, bytes);
       expect((await fetchInboundPicture(ctxOf(fetch), KEY, SHOT.url)).status).toBe("failed");
+    }
+    // An answer that failed the read keeps its status, read from the response, on either request.
+    for (const [meta, bytes, answered] of [
+      [() => response(503, {}, []), png, 503],
+      [() => response(429, {}, []), png, 429],
+      [() => ticket(), () => response(401, {}, []), 401],
+    ] as Array<[() => HttpResponseLike, () => HttpResponseLike, number]>) {
+      const { fetch } = route(meta, bytes);
+      expect(await fetchInboundPicture(ctxOf(fetch), KEY, SHOT.url)).toEqual({
+        status: "failed",
+        message: `The gateway answered ${answered} for this picture.`,
+        answered,
+      });
     }
     const offline: HttpFetch = async () => {
       throw new TypeError("fetch failed", { cause: new Error("ECONNREFUSED") });

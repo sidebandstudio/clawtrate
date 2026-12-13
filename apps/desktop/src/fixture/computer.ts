@@ -8,9 +8,34 @@
 //             releasefail|releaseunknown|complexquestion|offline|nodeunknown|desktop|watching|
 //             conflict-window|conflict-ends|tabsunknown|laterquestion|complexlater|resized|
 //             machinefirstfail (the first machine read fails as a whole, later ones answer)
+//             nopluginfailed (no plugin; the task's last four browser calls failed alike)
+//             viewfail (the plugin refuses to open a view of the tab: the view can't be shown)
+//             nopluginempty (no plugin; the task has no browser or command action)
+//             desktopfail (the gateway's desktop isn't available, and preparing it fails)
+//             desktopidle (the gateway's desktop is only idle: not prepared, no reason given)
+//             desktophold (as desktopfail, but the prepare answers only on releasePrepare(); reads
+//               meanwhile find it idle, and after desktopUp() they find it available)
+//             desktoprefused (the gateway's desktop isn't available, and the prepare is refused)
+//             desktopholdok (the prepare answers only on releasePrepare(), and works; reads
+//               meanwhile find the desktop not available, with a reason, and answer only on
+//               releaseReads(); a node Otto's task names besides media-box is read as connected)
+//             (desktopfail and desktoprefused: as the gateway does, a read after a prepare finds the
+//               desktop not available with no reason)
+//             nopluginemptydesktop (no plugin, no action; the gateway's desktop isn't available)
+//             nopluginemptyfail (no plugin, no action; the first machine read fails as a whole)
+//             native (no plugin; the gateway's own browser route, and this device holds admin)
+//             nativeneedsadmin (no plugin; the gateway's own browser route, and no admin here)
 //             (complexlater: complexquestion with laterquestion's later answered card)
 //             (resized: typed text makes the page half as wide, in a frame that can't be decoded)
-//   &firstwatch=1     the one-time note before the first watch
+//   &desktop=off|signin|password|live|working|unreachable|needsadmin|same
+//                     the gateway's own computer (its hello lists `desktop.observe`): Host Desktop
+//                     off, on and asking for the computer's Apple account or its VNC password
+//                     (the fixture takes any but "wrong"), on and watched (a `computer`
+//                     call running, for working), unreachable, this device without admin, or this
+//                     app on the gateway's own computer. The picture is the scripted desktop's.
+//   &thismac=off|settingup|needsscreen|needsaccessibility|failed|needsadmin|awake|working
+//                     this Mac for the bot (`this-mac.ts`): the row on the gateway's own computer,
+//                     in that state; working is Juniper's. The row's press shows its few words.
 //   &takerace=grant   a grant that arrives after the take was cancelled
 //   &access=read      a read-only connection
 //
@@ -19,21 +44,31 @@
 
 import {
   ComputerViews,
+  initialComputerState,
+  noThisMac,
   RawTable,
   browserUse,
   finishRun,
   newRun,
   readCommandPlace,
   settleQuestionsOfEndedRuns,
+  utf8Bytes,
   type ClawtrateState,
   type ComputerState,
+  type DesktopSignIn,
   type QuestionCard,
   type Run,
   type Step,
+  type ThisMacStatus,
   type Transcript,
   type WebSocketLike,
 } from "@clawtrate/core";
+import { vncResponse } from "../../../../packages/core/src/des.ts";
 import { OPEN_TASK } from "./data.ts";
+import {
+  desktopSession,
+  type DesktopSession,
+} from "../../../../tools/dev-gateway/src/scripted-desktop.ts";
 
 export const COMPUTER_STATES = [
   "noplugin",
@@ -44,6 +79,7 @@ export const COMPUTER_STATES = [
   "ended",
   "tabclosed",
   "browsergone",
+  "viewfail",
   "draining",
   "control",
   "busy",
@@ -74,11 +110,47 @@ export const COMPUTER_STATES = [
   "complexlater",
   "resized",
   "machinefirstfail",
+  "nopluginfailed",
+  "nopluginempty",
+  "desktopfail",
+  "desktopidle",
+  "desktophold",
+  "desktoprefused",
+  "desktopholdok",
+  "nopluginemptydesktop",
+  "nopluginemptyfail",
+  "native",
+  "nativeneedsadmin",
 ] as const;
 export type ComputerMode = (typeof COMPUTER_STATES)[number];
 
+export const DESKTOP_STATES = [
+  "off",
+  "signin",
+  "password",
+  "live",
+  "working",
+  "unreachable",
+  "needsadmin",
+  "same",
+] as const;
+export type DesktopMode = (typeof DESKTOP_STATES)[number];
+
+export const THIS_MAC_STATES = {
+  off: "off",
+  settingup: "setting-up",
+  needsscreen: "needs-screen",
+  needsaccessibility: "needs-accessibility",
+  failed: "failed",
+  needsadmin: "needs-admin",
+  awake: "awake",
+  working: "working",
+} as const;
+
 export type ComputerParams = {
   mode: ComputerMode | null;
+  desktop: DesktopMode | null;
+  thisMac: ThisMacStatus | null;
   firstWatch: boolean;
   takeRace: boolean;
   readOnly: boolean;
@@ -90,6 +162,10 @@ export function computerParams(params: URLSearchParams): ComputerParams {
     mode: (COMPUTER_STATES as readonly string[]).includes(mode ?? "")
       ? (mode as ComputerMode)
       : null,
+    desktop: (DESKTOP_STATES as readonly string[]).includes(params.get("desktop") ?? "")
+      ? (params.get("desktop") as DesktopMode)
+      : null,
+    thisMac: THIS_MAC_STATES[params.get("thismac") as keyof typeof THIS_MAC_STATES] ?? null,
     firstWatch: params.get("firstwatch") === "1",
     takeRace: params.get("takerace") === "grant",
     readOnly: params.get("access") === "read",
@@ -189,8 +265,26 @@ export function withComputerRuns(
 ): Record<string, Transcript> {
   if (params.mode === null) return transcripts;
   const out = { ...transcripts };
+  const own = out[COMPUTER_TASK];
+  if (own && params.desktop === "working") {
+    const run = newRun(
+      "fixture-desktop-1",
+      { state: "running", origin: "gateway", bound: true },
+      now - MINUTE,
+    );
+    run.steps = [
+      step("c1", "computer", "Computer", now - 20_000, "running", { action: "screenshot" }, null),
+    ];
+    out[COMPUTER_TASK] = { ...own, runs: [...own.runs, run] };
+  }
   const research = out[COMPUTER_TASK];
-  if (research && params.mode !== "unused") {
+  if (
+    research &&
+    params.mode !== "unused" &&
+    params.mode !== "nopluginempty" &&
+    params.mode !== "nopluginemptydesktop" &&
+    params.mode !== "nopluginemptyfail"
+  ) {
     const active = params.mode === "active";
     const run = newRun(
       "fixture-computer-1",
@@ -216,6 +310,23 @@ export function withComputerRuns(
         { action: "act", kind: "type", ref: "search" },
         { ok: true },
       ),
+      // Four calls in a row that couldn't reach the browser, as a gateway without it set up says.
+      ...(params.mode === "nopluginfailed"
+        ? [70_000, 60_000, 50_000, 40_000].map((ago, i) =>
+            step(
+              `f${i + 1}`,
+              "browser",
+              "Browser",
+              now - ago,
+              "failed",
+              { action: "open", url: TABS[1]!.url },
+              {
+                error:
+                  "Can't reach the browser control service. Run `browser doctor` and check the logs.",
+              },
+            ),
+          )
+        : []),
       ...(active
         ? [
             step(
@@ -303,9 +414,11 @@ export function withComputerRuns(
 const PAGE = { width: 1280, height: 720 };
 
 /** A frame as the plugin sends it: the 4-byte length, the JSON header, the JPEG. */
-async function drawPage(tab: number, typed: string): Promise<Uint8Array> {
-  const canvas = new OffscreenCanvas(PAGE.width, PAGE.height);
+async function drawPage(tab: number, typed: string, scale = 1): Promise<Uint8Array> {
+  const canvas = new OffscreenCanvas(PAGE.width * scale, PAGE.height * scale);
   const c = canvas.getContext("2d")!;
+  // The gateway's own screencast sends the picture asked for (960 × 540): the page drawn smaller.
+  c.scale(scale, scale);
   const font = (size: number, weight = 400) => `${weight} ${size}px "Figtree Variable", sans-serif`;
   if (tab === 1) {
     c.fillStyle = "#ffffff";
@@ -405,6 +518,7 @@ export function computerFixture(
   set: (state: ClawtrateState) => void,
 ) {
   const mode = params.mode;
+  const native = mode === "native" || mode === "nativeneedsadmin";
   let typed = "";
   let takes = 0;
   /** Takes the engine has applied as refused because the bot is still acting (`refusals`). */
@@ -413,15 +527,29 @@ export function computerFixture(
   let tabReads = 0;
   let shownTab = 0;
   let prepared = false;
+  /** A prepare was asked for: the gateway retires a desktop whose prepare failed, reason and all. */
+  let probed = false;
   let machineReads = 0;
+  /** `desktophold`: the prepare still out, its answer waiting; and whether the desktop came up. */
+  let heldPrepare: (() => void) | null = null;
+  /** `desktopholdok`: the reads made while the prepare is out, their answers waiting. */
+  const heldReads: Array<() => void> = [];
+  let preparing = false;
+  let desktopUp = false;
   /** `conflict-ends`: the other request on the tab ends a moment after the take is refused. */
   let conflictEnded = false;
   const sockets = new Set<FakeStream>();
   const generation = { current: "" };
 
+  // The gateway's own computer (`&desktop=`): Host Desktop's setting, and the sign-in it asked for.
+  const desktop = params.desktop;
+  let hostDesktop = desktop !== null && desktop !== "off";
+  let signIn: DesktopSignIn | null = null;
+
   const engine: ComputerViews = new ComputerViews({
     request: (method, p) => answer(method, (p ?? {}) as Record<string, unknown>),
-    openStream: () => {
+    openStream: (url) => {
+      if (url.includes("/desktop/observe?")) return new FakeDesktop();
       const socket = new FakeStream();
       sockets.add(socket);
       void socket.run();
@@ -431,7 +559,33 @@ export function computerFixture(
     canWrite: () => get().connection.canWrite,
     online: () => get().connection.status === "connected",
     now: () => Date.now(),
-    get: () => get().computer ?? { plugin: null, control: [], panes: {} },
+    get: () =>
+      get().computer ?? {
+        plugin: null,
+        native: null,
+        takeable: null,
+        desktop: null,
+        control: [],
+        panes: {},
+        thisMac: noThisMac,
+      },
+    // The native scenes: admin already held, or not, whatever the connection's tier says.
+    canAdmin: () =>
+      native
+        ? mode === "native"
+        : desktop !== null
+          ? desktop !== "needsadmin"
+          : get().connection.canAdmin,
+    sameComputer: () => desktop === "same",
+    signIns: {
+      load: async () => signIn,
+      save: async (next) => {
+        signIn = next;
+      },
+      clear: async () => {
+        signIn = null;
+      },
+    },
     set: (computer: ComputerState) => set({ ...get(), computer }),
     pendingQuestion: (key) =>
       get().transcripts[key]?.questions.find((q) => q.status === "pending") ?? null,
@@ -513,6 +667,15 @@ export function computerFixture(
     },
     log: () => {},
   });
+  // This Mac for the bot (`&thismac=`): the row's state, as this-mac.ts would have written it.
+  if (params.thisMac)
+    set({
+      ...get(),
+      computer: {
+        ...(get().computer ?? initialComputerState),
+        thisMac: { status: params.thisMac, bot: params.thisMac === "working" ? "Juniper" : null },
+      },
+    });
 
   const event = (state: string, gen: string, reason?: string) =>
     engine.controlEvent({
@@ -528,6 +691,55 @@ export function computerFixture(
   async function answer(method: string, p: Record<string, unknown>): Promise<unknown> {
     await wait(120);
     switch (method) {
+      // The gateway's own computer (`&desktop=`).
+      case "config.get":
+        return {
+          hash: hostDesktop ? "on" : "off",
+          valid: true,
+          config: { desktop: { host: { enabled: hostDesktop, port: 19209 } } },
+          configRevisionHash: "r",
+          appliedConfigHash: "r",
+        };
+      case "config.patch":
+        hostDesktop = true;
+        return { ok: true };
+      case "desktop.observe":
+        if (desktop === "unreachable") throw refuse("UNAVAILABLE", "desktop_unavailable");
+        // A Mac asks for its account once: on the first press, or already asking.
+        if ((desktop === "signin" || desktop === "off") && !signIn)
+          throw Object.assign(new Error("macOS account credentials are required"), {
+            gatewayCode: "INVALID_REQUEST",
+            details: { code: "DESKTOP_CREDENTIALS_REQUIRED", auth: "ard-account" },
+          });
+        return {
+          transport: "rfb",
+          // An invented ticket of the gateway's shape (48 hex).
+          wsPath: `/desktop/observe?token=${"0123abcd".repeat(6)}`,
+          expiresAtMs: Date.now() + 60_000,
+          control: p.control === true,
+          ...(desktop === "password"
+            ? { auth: "vnc-password" }
+            : { auth: "ard-account", preauthenticated: true }),
+        };
+      case "desktop.release":
+        return { released: true };
+      // The gateway's own browser route (native scenes): the task's tab, and a ticket for it.
+      case "browser.request": {
+        if (!native) throw new Error("unknown method: browser.request");
+        if (p.method === "GET" && p.path === "/tabs")
+          return { running: true, tabs: [{ ...TABS[0]!, type: "page" }] };
+        if (p.method === "POST" && p.path === "/screencast") {
+          const token = "0".repeat(48);
+          return {
+            token,
+            wsPath: `/browser/screencast?token=${token}`,
+            expiresAtMs: Date.now() + 60_000,
+            targetId: (p.body as Record<string, unknown>).targetId,
+            url: TABS[0]!.url,
+          };
+        }
+        throw new Error("unscripted browser request");
+      }
       case "clawtrate-computer.tabs": {
         if (mode === "unconfigured") throw refuse("UNAVAILABLE", "bot_not_configured");
         const key = String(p.sessionKey ?? "");
@@ -580,6 +792,7 @@ export function computerFixture(
         };
       }
       case "clawtrate-computer.view.open": {
+        if (mode === "viewfail") throw refuse("UNAVAILABLE", "view_unavailable");
         shownTab = TABS.findIndex((tab) => tab.targetId === p.targetId);
         return {
           streamId: "fixture-stream",
@@ -685,6 +898,58 @@ export function computerFixture(
   }
 
   /** The plugin's stream, as the engine's socket sees it. */
+  /** The scripted desktop's picture, as the gateway gives it once it signed in on the computer. */
+  class FakeDesktop implements WebSocketLike {
+    readyState = 0;
+    binaryType = "arraybuffer";
+    onopen: ((event: unknown) => void) | null = null;
+    onmessage: ((event: { data: unknown }) => void) | null = null;
+    onclose: ((event: { code: number; reason: string }) => void) | null = null;
+    onerror: ((event: unknown) => void) | null = null;
+    private session: DesktopSession | null = null;
+    constructor() {
+      setTimeout(() => {
+        if (this.readyState !== 0) return;
+        this.readyState = 1;
+        this.onopen?.({});
+        // Begun once open: what it says first would otherwise be lost.
+        this.session = desktopSession({
+          start: "version",
+          // A still picture: the scenes are compared with their baselines.
+          tick: 3,
+          // The computer's own VNC password sign-in, which the app does; any password is taken.
+          ...(desktop === "password"
+            ? {
+                password: {
+                  challenge: new Uint8Array(16),
+                  // Every password but "wrong".
+                  check: (answer: Uint8Array) =>
+                    !vncResponse(utf8Bytes("wrong"), new Uint8Array(16)).every(
+                      (byte, i) => byte === answer[i],
+                    ),
+                  // After the refusal it sent: bytes go on the next turn too.
+                  close: () => setTimeout(() => this.close(), 0),
+                },
+              }
+            : {}),
+          // On the next turn, as a network delivers it.
+          send: (bytes) => {
+            const data = bytes.slice().buffer;
+            setTimeout(() => {
+              if (this.readyState === 1) this.onmessage?.({ data });
+            }, 0);
+          },
+        });
+      }, 0);
+    }
+    send(data: string): void {
+      this.session?.receive(data as unknown as Uint8Array);
+    }
+    close(): void {
+      this.readyState = 3;
+    }
+  }
+
   class FakeStream implements WebSocketLike {
     readyState = 1;
     binaryType = "arraybuffer";
@@ -729,7 +994,7 @@ export function computerFixture(
       this.onclose?.({ code, reason: "" });
     }
     async frame(): Promise<void> {
-      const bytes = await drawPage(shownTab, typed);
+      const bytes = await drawPage(shownTab, typed, native ? 0.75 : 1);
       if (this.readyState === 1) this.onmessage?.({ data: bytes.buffer });
     }
     /** A frame of a page half as wide whose picture can't be decoded: it is never drawn. */
@@ -753,7 +1018,25 @@ export function computerFixture(
     }
   }
 
-  engine.hello(mode === "noplugin" ? [] : ["clawtrate-computer.tabs"]);
+  const desktopMethods = desktop === null ? [] : ["desktop.observe", "desktop.release"];
+  engine.hello([
+    ...desktopMethods,
+    ...(native
+      ? ["browser.request"]
+      : mode === "noplugin" ||
+          mode === "nopluginfailed" ||
+          mode === "nopluginempty" ||
+          mode === "nopluginemptydesktop" ||
+          mode === "nopluginemptyfail"
+        ? []
+        : // As on a development instance, where the plugin offers taking control too.
+          [
+            "clawtrate-computer.tabs",
+            "clawtrate-computer.control.take",
+            "clawtrate-computer.control.release",
+            "clawtrate-computer.input",
+          ]),
+  ]);
   void now;
 
   return {
@@ -766,61 +1049,147 @@ export function computerFixture(
     /** How many takes the pane has shown refused as busy: a check waits for this, not a timer. */
     refusals: () => refusals,
     /** Machine facts the scripted gateway gives for `readMachine`; `probe` prepares its desktop. */
-    machine: (key: string, probe: boolean) => {
+    machine: (key: string, probe: boolean, nodes: string[] = []) => {
       // `machinefail`: the first read answers, every later one fails as a whole.
       machineReads += 1;
       if (mode === "machinefail" && machineReads > 1) throw new Error("The gateway didn't answer.");
-      if (mode === "machinefirstfail" && machineReads === 1)
+      if ((mode === "machinefirstfail" || mode === "nopluginemptyfail") && machineReads === 1)
         throw new Error("The gateway didn't answer.");
+      if (probe) probed = true;
+      if (probe && mode === "desktoprefused")
+        throw new Error("The gateway refused to prepare its desktop.");
+      if (probe && (mode === "desktophold" || mode === "desktopholdok")) {
+        preparing = true;
+        const answer = facts(key, probe, nodes);
+        return new Promise<typeof answer>((resolve) => {
+          heldPrepare = () => resolve(answer);
+        });
+      }
+      // What the gateway found when asked, given only once the check lets it through.
+      if (mode === "desktopholdok" && heldPrepare) {
+        const answer = facts(key, probe, nodes);
+        return new Promise<typeof answer>((resolve) => {
+          heldReads.push(() => resolve(answer));
+        });
+      }
       if (probe) prepared = true;
-      const otto = key.startsWith("agent:otto:");
-      return {
-        // As the gateway reads it: Otto's own node; Juniper sets nothing, so the gateway chooses.
-        setting: readCommandPlace(
-          otto
-            ? {
-                agents: {
-                  entries: { otto: { tools: { exec: { host: "node", node: "media-box" } } } },
-                },
-              }
-            : {},
-          otto ? "otto" : "clawtrate-main-bot",
-          [],
-        ),
-        nodes: otto
-          ? {
-              "media-box":
-                mode === "nodeunknown"
-                  ? ("unknown" as const)
-                  : {
-                      nodeId: "media-box",
-                      name: "media-box",
-                      connected: mode !== "offline",
-                      lastSeenAtMs:
-                        mode === "offline" ? Date.now() - 30 * MINUTE : Date.now() - 40_000,
-                      lastSeenReason: mode === "offline" ? "while going to sleep" : null,
-                      stats:
-                        mode === "offline"
-                          ? null
-                          : {
-                              cpuCount: 4,
-                              loadAverage: 0.6,
-                              memoryTotalBytes: 8 * 1024 ** 3,
-                              memoryFreeBytes: 3.1 * 1024 ** 3,
-                              diskTotalBytes: 2 * 1024 ** 4,
-                              diskAvailableBytes: 780 * 1024 ** 3,
-                              updatedAtMs: Date.now() - 2 * MINUTE,
-                            },
-                    },
-            }
-          : {},
-        sharedWith: otto ? { "media-box": ["Pip"] } : {},
-        desktop:
-          mode === "desktop"
-            ? { available: prepared, error: prepared ? null : "No display is attached." }
-            : null,
-        readAt: Date.now(),
-      };
+      return facts(key, probe, nodes);
+    },
+    /** `desktophold`: the prepare that is out answers. */
+    releasePrepare: () => {
+      if (mode === "desktopholdok") desktopUp = true;
+      heldPrepare?.();
+      heldPrepare = null;
+    },
+    /** `desktophold`: later reads find the desktop available. */
+    desktopUp: () => {
+      desktopUp = true;
+    },
+    /** `desktopholdok`: the reads held while the prepare was out answer; how many there were. */
+    releaseReads: () => {
+      const held = heldReads.splice(0);
+      for (const each of held) each();
+      return held.length;
     },
   };
+
+  function facts(key: string, probe: boolean, named: string[]) {
+    const otto = key.startsWith("agent:otto:");
+    const others =
+      otto && mode === "desktopholdok"
+        ? Object.fromEntries(
+            named
+              .filter((id) => id !== "media-box")
+              .map((id) => [
+                id,
+                {
+                  nodeId: id,
+                  name: id,
+                  connected: true,
+                  lastSeenAtMs: Date.now() - 20_000,
+                  lastSeenReason: null,
+                  stats: null,
+                },
+              ]),
+          )
+        : {};
+    return {
+      // As the gateway reads it: Otto's own node; Juniper sets nothing, so the gateway chooses.
+      setting: readCommandPlace(
+        otto
+          ? {
+              agents: {
+                entries: { otto: { tools: { exec: { host: "node", node: "media-box" } } } },
+              },
+            }
+          : {},
+        otto ? "otto" : "clawtrate-main-bot",
+        [],
+      ),
+      nodes: otto
+        ? {
+            "media-box":
+              mode === "nodeunknown"
+                ? ("unknown" as const)
+                : {
+                    nodeId: "media-box",
+                    name: "media-box",
+                    connected: mode !== "offline",
+                    lastSeenAtMs:
+                      mode === "offline" ? Date.now() - 30 * MINUTE : Date.now() - 40_000,
+                    lastSeenReason: mode === "offline" ? "while going to sleep" : null,
+                    stats:
+                      mode === "offline"
+                        ? null
+                        : {
+                            cpuCount: 4,
+                            loadAverage: 0.6,
+                            memoryTotalBytes: 8 * 1024 ** 3,
+                            memoryFreeBytes: 3.1 * 1024 ** 3,
+                            diskTotalBytes: 2 * 1024 ** 4,
+                            diskAvailableBytes: 780 * 1024 ** 3,
+                            updatedAtMs: Date.now() - 2 * MINUTE,
+                          },
+                  },
+            ...others,
+          }
+        : {},
+      sharedWith: otto ? { "media-box": ["Pip"] } : {},
+      desktop:
+        mode === "desktop"
+          ? { available: prepared, error: prepared ? null : "No display is attached." }
+          : mode === "desktophold"
+            ? probe
+              ? {
+                  available: false,
+                  error: "DESKTOP_START_FAILED: The display didn't start in time.",
+                }
+              : desktopUp
+                ? { available: true, error: null }
+                : preparing
+                  ? { available: false, error: null }
+                  : { available: false, error: "No display is attached." }
+            : mode === "desktopholdok"
+              ? probe || desktopUp
+                ? { available: true, error: null }
+                : { available: false, error: "No display is attached." }
+              : mode === "desktopfail" ||
+                  mode === "desktoprefused" ||
+                  mode === "nopluginemptydesktop"
+                ? {
+                    available: false,
+                    // What the prepare itself answered: a code, a reason, and a command to run. A
+                    // read after a prepare finds the desktop retired, with no reason.
+                    error: probe
+                      ? "DESKTOP_START_FAILED: The display didn't start in time. Run `desktop restart` to try again."
+                      : probed
+                        ? null
+                        : "No display is attached.",
+                  }
+                : mode === "desktopidle"
+                  ? { available: false, error: null }
+                  : null,
+      readAt: Date.now(),
+    };
+  }
 }

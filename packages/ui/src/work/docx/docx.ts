@@ -1,0 +1,930 @@
+// A Word document a bot handed over, read into a small tree of plain kinds (F-650): headings with
+// their level, paragraphs, runs of text with their marks, lists with their items' numbers and
+// levels, tables, pictures, line and page breaks and notes. Each kind is drawn by the app's own
+// components (DocxView.tsx); no markup, attribute or address from the file is ever drawn as such.
+//
+// What it reads: the main part (`word/document.xml`, or whatever `_rels/.rels` names), its
+// relationships, styles (for headings and list styles), numbering, footnotes and endnotes, and the
+// pictures inside the file, as PNG, JPEG, GIF or WebP only, at most `MAX_PICTURE_BYTES` each. What
+// it never loads or runs: a picture or link kept outside the file, an embedded object, a macro, a
+// field's code (only the result the file stored is shown), an embedded font. Tracked changes are
+// read as accepted. What a document has that this can't show is named once (`left`).
+
+import {
+  MAX_DOCX_BLOCKS,
+  MAX_DOCX_CELLS,
+  MAX_DOCX_CHARS,
+  MAX_DOCX_NESTING,
+  MAX_DOCX_PICTURES,
+  MAX_PICTURE_BYTES,
+  pictureTypeOf,
+} from "@clawtrate/core";
+import { child, elements, parseXml, xmlText, type XmlNode } from "./xml.ts";
+import { openZip, type Zip } from "./zip.ts";
+
+export type Marks = {
+  bold?: true;
+  italic?: true;
+  underline?: true;
+  strike?: true;
+  sup?: true;
+  sub?: true;
+};
+
+export type Inline =
+  | { kind: "text"; text: string; marks: Marks }
+  | { kind: "break" }
+  /** `href` only for an address outside the file that is `http:`, `https:` or `mailto:`. */
+  | { kind: "link"; href: string | null; content: Inline[] }
+  | { kind: "picture"; picture: number; alt: string; width: number | null }
+  | { kind: "note"; number: number };
+
+export type ListItem = { label: string; content: Inline[]; lists: ListBlock[] };
+export type ListBlock = { kind: "list"; ordered: boolean; items: ListItem[] };
+export type Cell = { span: number; blocks: Block[] };
+export type Row = { header: boolean; cells: Cell[] };
+
+export type Block =
+  /** `title` for the document's Title style: drawn larger than its first level of headings. */
+  | { kind: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; content: Inline[]; title?: true }
+  | { kind: "paragraph"; content: Inline[] }
+  | ListBlock
+  | { kind: "table"; rows: Row[] }
+  | { kind: "page" };
+
+/** What a document has that the preview doesn't show, each named once over the text. */
+export type Left =
+  | "changes"
+  | "comments"
+  | "text-boxes"
+  | "shapes"
+  | "charts"
+  | "diagrams"
+  | "equations"
+  | "objects"
+  | "linked-pictures"
+  | "other-pictures"
+  | "macros";
+
+export type DocxPicture = { type: string; bytes: Uint8Array };
+
+export type DocxDocument = {
+  blocks: Block[];
+  notes: Array<{ number: number; blocks: Block[] }>;
+  /** Each picture drawn, by its number in the tree; null for one that isn't drawn. */
+  pictures: Array<DocxPicture | null>;
+  left: Left[];
+  /** Past a bound (`MAX_DOCX_BLOCKS` and the rest): what is drawn is the document's first part. */
+  cut: boolean;
+};
+
+/** A document that can't be read at all. */
+export class DocxUnreadable extends Error {}
+
+type Rel = { type: string; target: string; external: boolean };
+type Style = {
+  name: string;
+  basedOn: string | null;
+  outline: number | null;
+  num: { id: string; level: number } | null;
+  /** Whether a paragraph in it starts a page; null where the style doesn't say. */
+  pageBefore: boolean | null;
+};
+type Level = { format: string; text: string; start: number };
+
+/** The last segment of a relationship's type: `image`, `styles`, `hyperlink`… */
+const relKind = (type: string) => type.slice(type.lastIndexOf("/") + 1);
+
+const directoryOf = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
+
+/** A relationship's target, from the part it is named in, as a key of the zip (never a path). */
+export function resolveTarget(from: string, target: string): string {
+  const parts = (target.startsWith("/") ? target.slice(1) : directoryOf(from) + target).split("/");
+  const out: string[] = [];
+  for (const part of parts) {
+    if (part === "..") out.pop();
+    else if (part !== "." && part !== "") out.push(part);
+  }
+  return out.join("/");
+}
+
+/**
+ * An address a link may open: `http:`, `https:` or `mailto:` only, as Markdown's links are, and
+ * never one that carries a user name or password, which a click would hand to the system.
+ */
+export function safeHref(target: string): string | null {
+  const trimmed = target.trim();
+  // No control character or space anywhere in it.
+  for (let at = 0; at < trimmed.length; at += 1) {
+    const code = trimmed.charCodeAt(at);
+    if (code <= 0x20 || code === 0x7f || /\s/.test(trimmed[at]!)) return null;
+  }
+  try {
+    const url = new URL(trimmed);
+    if (url.username !== "" || url.password !== "") return null;
+    return url.protocol === "http:" || url.protocol === "https:" || url.protocol === "mailto:"
+      ? url.href
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a wrapper's content holds a `name` element or another wrapper as a child of its own. */
+const holds = (content: XmlNode, name: string) =>
+  elements(content).some(
+    (each) => each.name === name || each.name === "w:sdt" || each.name === "w:customXml",
+  );
+
+/**
+ * The `name` children of `node`, those inside its content controls and custom XML too, as Word
+ * shows them: a table's rows, a row's cells, put in `out`. Nested at most `MAX_DOCX_NESTING` deep.
+ * A wrapper deeper than that isn't opened: when its own children hold a `name` element or another
+ * wrapper, the walk stops there and returns false, `out` keeping what came before it; one whose
+ * children hold neither shows nothing, and the walk goes on past it.
+ */
+function within(node: XmlNode, name: string, out: XmlNode[], depth = 0): boolean {
+  for (const each of elements(node)) {
+    let inner: XmlNode | undefined;
+    if (each.name === name) out.push(each);
+    else if (each.name === "w:sdt") inner = child(each, "w:sdtContent");
+    else if (each.name === "w:customXml") inner = each;
+    if (!inner) continue;
+    if (depth < MAX_DOCX_NESTING ? !within(inner, name, out, depth + 1) : holds(inner, name))
+      return false;
+  }
+  return true;
+}
+
+const isOn = (node: XmlNode | undefined) =>
+  node !== undefined && !["0", "false", "off"].includes(node.attrs["w:val"] ?? "true");
+
+function marksOf(rPr: XmlNode | undefined): Marks {
+  const marks: Marks = {};
+  if (!rPr) return marks;
+  if (isOn(child(rPr, "w:b"))) marks.bold = true;
+  if (isOn(child(rPr, "w:i"))) marks.italic = true;
+  const u = child(rPr, "w:u");
+  if (u && u.attrs["w:val"] !== "none") marks.underline = true;
+  if (isOn(child(rPr, "w:strike")) || isOn(child(rPr, "w:dstrike"))) marks.strike = true;
+  const align = child(rPr, "w:vertAlign")?.attrs["w:val"];
+  if (align === "superscript") marks.sup = true;
+  if (align === "subscript") marks.sub = true;
+  return marks;
+}
+
+/** The first element named `name` at any depth under `node`. */
+function find(node: XmlNode, name: string): XmlNode | undefined {
+  for (const each of node.children) {
+    if (typeof each === "string") continue;
+    if (each.name === name) return each;
+    const deeper = find(each, name);
+    if (deeper) return deeper;
+  }
+  return undefined;
+}
+
+const ROMAN: Array<[number, string]> = [
+  [1000, "m"],
+  [900, "cm"],
+  [500, "d"],
+  [400, "cd"],
+  [100, "c"],
+  [90, "xc"],
+  [50, "l"],
+  [40, "xl"],
+  [10, "x"],
+  [9, "ix"],
+  [5, "v"],
+  [4, "iv"],
+  [1, "i"],
+];
+
+/**
+ * A whole number the file gives, written as digits with at most a minus, within `min` and `max`;
+ * null for anything else (`1e400`, `1.5`, `-3` where levels start at 0, `12px`). No number from a
+ * file is used before it passes here.
+ */
+export function intIn(value: string | undefined, min: number, max: number): number | null {
+  if (value === undefined || !/^-?\d{1,10}$/.test(value.trim())) return null;
+  const n = Number(value.trim());
+  return Number.isSafeInteger(n) && n >= min && n <= max ? n : null;
+}
+
+/** The highest number a list level starts at, as Word allows it. */
+const MAX_LIST_START = 32_767;
+/** The widest a picture is drawn from the size its document gives, in CSS pixels. */
+const MAX_PICTURE_WIDTH = 4_096;
+
+/** A list number in its level's format; a number no count gives is written as digits. */
+export function formatNumber(n: number, format: string): string {
+  if (!Number.isSafeInteger(n) || n < 0) return String(n);
+  switch (format) {
+    case "decimalZero":
+      return n < 10 ? `0${n}` : String(n);
+    case "lowerLetter":
+    case "upperLetter": {
+      let letters = "";
+      for (let rest = n; rest > 0; rest = Math.floor((rest - 1) / 26))
+        letters = String.fromCharCode(97 + ((rest - 1) % 26)) + letters;
+      return format === "upperLetter" ? letters.toUpperCase() : letters;
+    }
+    case "lowerRoman":
+    case "upperRoman": {
+      if (n <= 0 || n >= 4000) return String(n);
+      let roman = "";
+      let rest = n;
+      for (const [value, digits] of ROMAN) for (; rest >= value; rest -= value) roman += digits;
+      return format === "upperRoman" ? roman.toUpperCase() : roman;
+    }
+    default:
+      return String(n);
+  }
+}
+
+const BULLETS = ["•", "◦", "▪"];
+
+/** Reads one document's tree, counting against its bounds as it goes. */
+class Builder {
+  blocks = 0;
+  cells = 0;
+  chars = 0;
+  cut = false;
+  left = new Set<Left>();
+  pictureTargets: string[] = [];
+  noteOrder: Array<{ kind: "footnote" | "endnote"; id: string }> = [];
+  private noteNumbers = new Map<string, number>();
+  private fields: Array<"code" | "result"> = [];
+  private inCode = 0;
+  private counters = new Map<string, Array<number | undefined>>();
+
+  private part: string;
+  private rels: Map<string, Rel>;
+  private readonly styles: Map<string, Style>;
+  private readonly levels: (numId: string) => Level[] | null;
+  private readonly starts: (numId: string, level: number) => number | null;
+
+  constructor(
+    part: string,
+    rels: Map<string, Rel>,
+    styles: Map<string, Style>,
+    levels: (numId: string) => Level[] | null,
+    starts: (numId: string, level: number) => number | null,
+  ) {
+    this.part = part;
+    this.rels = rels;
+    this.styles = styles;
+    this.levels = levels;
+    this.starts = starts;
+  }
+
+  /** From now on, pictures and links are looked up in `part`'s own relationships. */
+  readPart(part: string, rels: Map<string, Rel>) {
+    this.part = part;
+    this.rels = rels;
+  }
+
+  /** Room for one more block; the one whose text met a bound still shows its first part. */
+  private block(): boolean {
+    if (this.blocks >= MAX_DOCX_BLOCKS) {
+      this.cut = true;
+      return false;
+    }
+    this.blocks += 1;
+    return true;
+  }
+
+  /** The blocks of a body, a cell, a note or a content control. */
+  blocksOf(container: XmlNode, depth: number): Block[] {
+    const out: Block[] = [];
+    if (depth > MAX_DOCX_NESTING) {
+      this.cut = true;
+      return out;
+    }
+    // The list being filled while paragraphs keep being its items.
+    let list: { block: ListBlock; numId: string } | null = null;
+    const add = (block: Block) => {
+      out.push(block);
+      list = null;
+    };
+    for (const node of elements(container)) {
+      if (this.cut) break;
+      switch (node.name) {
+        case "w:p": {
+          for (const piece of this.paragraph(node)) {
+            if (piece.kind === "item") {
+              if (!this.block()) break;
+              const item: ListItem = { label: piece.label, content: piece.content, lists: [] };
+              if (!list || list.numId !== piece.numId) {
+                const block: ListBlock = { kind: "list", ordered: piece.ordered, items: [] };
+                out.push(block);
+                list = { block, numId: piece.numId };
+              }
+              place(list.block, piece.level, item, piece.ordered);
+            } else if (piece.kind === "empty") {
+              // An empty paragraph is room in Word; it ends no list.
+            } else if (this.block()) add(piece);
+          }
+          break;
+        }
+        case "w:tbl":
+          if (this.block()) add(this.table(node, depth + 1));
+          break;
+        case "w:sdt": {
+          const content = child(node, "w:sdtContent");
+          if (content) for (const each of this.blocksOf(content, depth + 1)) add(each);
+          break;
+        }
+        case "w:customXml":
+        case "w:ins":
+        case "w:moveTo":
+          if (node.name !== "w:customXml") this.left.add("changes");
+          for (const each of this.blocksOf(node, depth + 1)) add(each);
+          break;
+        case "w:del":
+        case "w:moveFrom":
+          this.left.add("changes");
+          break;
+        case "mc:AlternateContent": {
+          const choice = child(node, "mc:Choice");
+          if (choice) for (const each of this.blocksOf(choice, depth + 1)) add(each);
+          break;
+        }
+        case "w:altChunk":
+          this.left.add("objects");
+          break;
+        case "m:oMathPara":
+          this.left.add("equations");
+          break;
+      }
+    }
+    return out;
+  }
+
+  private table(node: XmlNode, depth: number): Block {
+    const rows: Row[] = [];
+    // Rows and cells wrapped past the bound aren't read: those before them are, then it is cut.
+    const trs: XmlNode[] = [];
+    const whole = within(node, "w:tr", trs);
+    for (const tr of trs) {
+      if (this.cut) break;
+      const trPr = child(tr, "w:trPr");
+      // A row deleted by a tracked change is read as accepted: gone.
+      if (child(trPr, "w:del") !== undefined) {
+        this.left.add("changes");
+        continue;
+      }
+      const header = child(trPr, "w:tblHeader") !== undefined;
+      const cells: Cell[] = [];
+      const tcs: XmlNode[] = [];
+      const wholeRow = within(tr, "w:tc", tcs);
+      for (const tc of tcs) {
+        // Cut inside a cell before this one (a table in it, its text): the row ends at that cell.
+        if (this.cut) break;
+        if (this.cells >= MAX_DOCX_CELLS) {
+          this.cut = true;
+          break;
+        }
+        this.cells += 1;
+        const pr = child(tc, "w:tcPr");
+        const span = intIn(child(pr, "w:gridSpan")?.attrs["w:val"], 1, 64) ?? 1;
+        const merge = child(pr, "w:vMerge");
+        // A cell merged into the one above it shows nothing of its own.
+        const continued = merge !== undefined && merge.attrs["w:val"] !== "restart";
+        cells.push({ span, blocks: continued ? [] : this.blocksOf(tc, depth) });
+      }
+      rows.push({ header, cells });
+      if (!wholeRow) this.cut = true;
+    }
+    if (!whole) this.cut = true;
+    return { kind: "table", rows };
+  }
+
+  private style(id: string | undefined): Style[] {
+    const chain: Style[] = [];
+    for (let at = id; at && chain.length < 16;) {
+      const style = this.styles.get(at);
+      if (!style) break;
+      chain.push(style);
+      at = style.basedOn ?? undefined;
+    }
+    return chain;
+  }
+
+  /** A paragraph: a heading, a paragraph or a list item, split where it breaks to a new page. */
+  private paragraph(p: XmlNode): Array<
+    | Block
+    | { kind: "empty" }
+    | {
+        kind: "item";
+        numId: string;
+        level: number;
+        label: string;
+        ordered: boolean;
+        content: Inline[];
+      }
+  > {
+    const pPr = child(p, "w:pPr");
+    const chain = this.style(child(pPr, "w:pStyle")?.attrs["w:val"]);
+    let heading: number | null = null;
+    let title = false;
+    for (const style of chain) {
+      const named = /^heading ([1-9])$/i.exec(style.name);
+      if (named) heading ??= Number(named[1]);
+      else if (style.name.toLowerCase() === "title" && heading === null) {
+        heading = 1;
+        title = true;
+      }
+      if (style.outline !== null) heading ??= style.outline + 1;
+    }
+    const outline = child(pPr, "w:outlineLvl")?.attrs["w:val"];
+    const outlineLevel = intIn(outline, 0, 8);
+    if (outlineLevel !== null) heading = outlineLevel + 1;
+    const numPr = child(pPr, "w:numPr");
+    let num = numPr
+      ? {
+          id: child(numPr, "w:numId")?.attrs["w:val"] ?? "",
+          level: intIn(child(numPr, "w:ilvl")?.attrs["w:val"] ?? "0", 0, 8) ?? 0,
+        }
+      : (chain.find((style) => style.num)?.num ?? null);
+    if (num && (num.id === "0" || num.id === "")) num = null;
+    const label = num ? this.label(num.id, Math.min(8, num.level)) : null;
+    // A list's number is text drawn too: counted against the document's characters.
+    if (label) label.text = this.charge(label.text);
+
+    const pieces: Inline[][] = [[]];
+    this.inlines(p, {}, pieces);
+    const out: ReturnType<Builder["paragraph"]> = [];
+    // A paragraph set to start a page starts one, after what came before it: by its own setting,
+    // else its style's, nearest first. Each page is charged once, where it is added
+    // (`blocksOf`).
+    const direct = child(pPr, "w:pageBreakBefore");
+    const before = direct
+      ? isOn(direct)
+      : (chain.find((style) => style.pageBefore !== null)?.pageBefore ?? false);
+    if (before && this.blocks > 0) out.push({ kind: "page" });
+    pieces.forEach((content, index) => {
+      if (index > 0) out.push({ kind: "page" });
+      const has = content.some((each) => each.kind !== "text" || each.text.trim() !== "");
+      if (!has) {
+        out.push({ kind: "empty" });
+        return;
+      }
+      if (heading !== null) {
+        const level = Math.min(6, heading) as 1 | 2 | 3 | 4 | 5 | 6;
+        const prefix: Inline[] =
+          label?.text && index === 0 ? [{ kind: "text", text: `${label.text} `, marks: {} }] : [];
+        out.push({
+          kind: "heading",
+          level,
+          content: [...prefix, ...content],
+          ...(title ? { title: true as const } : {}),
+        });
+      } else if (num && label && index === 0)
+        out.push({
+          kind: "item",
+          numId: num.id,
+          level: Math.min(8, num.level),
+          label: label.text,
+          ordered: label.ordered,
+          content,
+        });
+      else out.push({ kind: "paragraph", content });
+    });
+    return out;
+  }
+
+  /** The number a list item shows, counted as Word counts it, and whether its list is ordered. */
+  private label(numId: string, level: number): { text: string; ordered: boolean } | null {
+    const levels = this.levels(numId);
+    if (!levels) return null;
+    const counts = this.counters.get(numId) ?? [];
+    this.counters.set(numId, counts);
+    const startOf = (at: number) => this.starts(numId, at) ?? levels[at]?.start ?? 1;
+    counts[level] = (counts[level] ?? startOf(level) - 1) + 1;
+    for (let deeper = level + 1; deeper < 9; deeper += 1) counts[deeper] = undefined;
+    const own = levels[level] ?? { format: "decimal", text: `%${level + 1}.`, start: 1 };
+    if (own.format === "bullet") return { text: BULLETS[level % 3]!, ordered: false };
+    if (own.format === "none") return { text: "", ordered: false };
+    const text = own.text.replace(/%([1-9])/g, (_, which: string) => {
+      const at = Number(which) - 1;
+      return formatNumber(counts[at] ?? startOf(at), levels[at]?.format ?? "decimal");
+    });
+    return { text, ordered: true };
+  }
+
+  /** `text`, counted against the document's characters: its first part when it meets the bound. */
+  private charge(text: string): string {
+    if (this.cut || text === "") return this.cut ? "" : text;
+    if (this.chars + text.length > MAX_DOCX_CHARS) {
+      this.cut = true;
+      text = text.slice(0, MAX_DOCX_CHARS - this.chars);
+    }
+    this.chars += text.length;
+    return text;
+  }
+
+  private text(text: string, marks: Marks, pieces: Inline[][]) {
+    if (this.cut || text === "") return;
+    let shown = text;
+    if (this.chars + text.length > MAX_DOCX_CHARS) {
+      shown = text.slice(0, MAX_DOCX_CHARS - this.chars);
+      this.cut = true;
+    }
+    this.chars += shown.length;
+    const here = pieces[pieces.length - 1]!;
+    const last = here[here.length - 1];
+    // Runs of the same marks are one run of text.
+    if (last?.kind === "text" && sameMarks(last.marks, marks)) last.text += shown;
+    else here.push({ kind: "text", text: shown, marks });
+  }
+
+  /** The inline content of a paragraph or a link, into `pieces` (a new piece at each page break). */
+  private inlines(node: XmlNode, marks: Marks, pieces: Inline[][]) {
+    for (const each of elements(node)) {
+      if (this.cut) return;
+      switch (each.name) {
+        case "w:r":
+          this.run(each, pieces);
+          break;
+        case "w:hyperlink": {
+          const rel = this.rels.get(each.attrs["r:id"] ?? "");
+          const href = rel?.external ? safeHref(rel.target) : null;
+          const inner: Inline[][] = [[]];
+          this.inlines(each, marks, inner);
+          pieces[pieces.length - 1]!.push({ kind: "link", href, content: inner.flat() });
+          break;
+        }
+        case "w:ins":
+        case "w:moveTo":
+          this.left.add("changes");
+          this.inlines(each, marks, pieces);
+          break;
+        case "w:del":
+        case "w:moveFrom":
+          this.left.add("changes");
+          break;
+        case "w:sdt": {
+          const content = child(each, "w:sdtContent");
+          if (content) this.inlines(content, marks, pieces);
+          break;
+        }
+        case "w:fldSimple":
+        case "w:smartTag":
+        case "w:customXml":
+        case "w:dir":
+        case "w:bdo":
+          this.inlines(each, marks, pieces);
+          break;
+        case "w:commentRangeStart":
+          this.left.add("comments");
+          break;
+        case "m:oMath":
+        case "m:oMathPara":
+          this.left.add("equations");
+          break;
+        case "mc:AlternateContent": {
+          const choice = child(each, "mc:Choice");
+          if (choice) this.inlines(choice, marks, pieces);
+          break;
+        }
+      }
+    }
+  }
+
+  private run(r: XmlNode, pieces: Inline[][]) {
+    const rPr = child(r, "w:rPr");
+    // Hidden text is hidden in Word too.
+    if (isOn(child(rPr, "w:vanish"))) return;
+    const marks = marksOf(rPr);
+    this.runContent(r, marks, pieces);
+  }
+
+  private runContent(r: XmlNode, marks: Marks, pieces: Inline[][]) {
+    const here = () => pieces[pieces.length - 1]!;
+    for (const each of elements(r)) {
+      if (this.cut) return;
+      if (each.name === "w:fldChar") {
+        const type = each.attrs["w:fldCharType"];
+        // Open fields kept as a stack, with a count of those still in their code: no search.
+        if (type === "begin") {
+          this.fields.push("code");
+          this.inCode += 1;
+        } else if (type === "separate" && this.fields.at(-1) === "code") {
+          this.fields[this.fields.length - 1] = "result";
+          this.inCode -= 1;
+        } else if (type === "end" && this.fields.length) {
+          if (this.fields.pop() === "code") this.inCode -= 1;
+        }
+        continue;
+      }
+      // A field's code is never read, let alone run: only the result the file stored shows.
+      if (this.inCode > 0) continue;
+      switch (each.name) {
+        case "w:t":
+          this.text(textOf(each), marks, pieces);
+          break;
+        case "w:tab":
+          this.text("\t", marks, pieces);
+          break;
+        case "w:noBreakHyphen":
+          this.text("‑", marks, pieces);
+          break;
+        case "w:br":
+          if (each.attrs["w:type"] === "page") pieces.push([]);
+          else here().push({ kind: "break" });
+          break;
+        case "w:cr":
+          here().push({ kind: "break" });
+          break;
+        case "w:drawing":
+          this.drawing(each, pieces);
+          break;
+        case "w:pict":
+          this.vml(each, pieces);
+          break;
+        case "w:object":
+          this.left.add("objects");
+          break;
+        case "w:footnoteReference":
+        case "w:endnoteReference": {
+          const kind = each.name === "w:footnoteReference" ? "footnote" : "endnote";
+          const id = each.attrs["w:id"] ?? "";
+          const key = `${kind}:${id}`;
+          let number = this.noteNumbers.get(key);
+          if (number === undefined) {
+            number = this.noteNumbers.size + 1;
+            this.noteNumbers.set(key, number);
+            this.noteOrder.push({ kind, id });
+          }
+          here().push({ kind: "note", number });
+          break;
+        }
+        case "w:commentReference":
+          this.left.add("comments");
+          break;
+        case "mc:AlternateContent": {
+          const choice = child(each, "mc:Choice");
+          if (choice) this.runContent(choice, marks, pieces);
+          break;
+        }
+      }
+    }
+  }
+
+  private picture(
+    relId: string | undefined,
+    alt: string,
+    width: number | null,
+    pieces: Inline[][],
+  ) {
+    const rel = this.rels.get(relId ?? "");
+    if (!rel || rel.external || relKind(rel.type) !== "image") {
+      this.left.add("linked-pictures");
+      return;
+    }
+    if (this.pictureTargets.length >= MAX_DOCX_PICTURES) {
+      this.cut = true;
+      return;
+    }
+    this.pictureTargets.push(resolveTarget(this.part, rel.target));
+    pieces[pieces.length - 1]!.push({
+      kind: "picture",
+      picture: this.pictureTargets.length - 1,
+      alt,
+      width,
+    });
+  }
+
+  private drawing(node: XmlNode, pieces: Inline[][]) {
+    const docPr = find(node, "wp:docPr");
+    const alt = (docPr?.attrs.descr || docPr?.attrs.title || "").slice(0, 500);
+    const cx = intIn(find(node, "wp:extent")?.attrs.cx, 1, MAX_PICTURE_WIDTH * 9525);
+    const width = cx === null ? null : Math.max(1, Math.round(cx / 9525));
+    const graphic = find(node, "a:graphicData");
+    if (graphic && find(graphic, "pic:pic")) {
+      const blip = find(graphic, "a:blip");
+      if (blip?.attrs["r:embed"]) this.picture(blip.attrs["r:embed"], alt, width, pieces);
+      else this.left.add("linked-pictures");
+    } else if (graphic && find(graphic, "c:chart")) this.left.add("charts");
+    else if (graphic && find(graphic, "dgm:relIds")) this.left.add("diagrams");
+    else if (graphic && find(graphic, "wps:txbx")) this.left.add("text-boxes");
+    else this.left.add("shapes");
+  }
+
+  private vml(node: XmlNode, pieces: Inline[][]) {
+    if (find(node, "v:textbox")) this.left.add("text-boxes");
+    else {
+      const image = find(node, "v:imagedata");
+      if (image?.attrs["r:id"])
+        this.picture(image.attrs["r:id"], image.attrs["o:title"] ?? "", null, pieces);
+      else this.left.add("shapes");
+    }
+  }
+}
+
+const sameMarks = (a: Marks, b: Marks) =>
+  a.bold === b.bold &&
+  a.italic === b.italic &&
+  a.underline === b.underline &&
+  a.strike === b.strike &&
+  a.sup === b.sup &&
+  a.sub === b.sub;
+
+const textOf = (node: XmlNode): string =>
+  node.children.map((each) => (typeof each === "string" ? each : "")).join("");
+
+/** `item` into `list` at `level`, under the last item of each level above it. */
+function place(list: ListBlock, level: number, item: ListItem, ordered: boolean) {
+  let into = list;
+  for (let at = 0; at < level; at += 1) {
+    const last = into.items[into.items.length - 1];
+    if (!last) break;
+    let sub = last.lists[last.lists.length - 1];
+    if (!sub) {
+      sub = { kind: "list", ordered, items: [] };
+      last.lists.push(sub);
+    }
+    into = sub;
+  }
+  into.items.push(item);
+}
+
+async function partOf(zip: Zip, name: string): Promise<XmlNode | null> {
+  const bytes = await zip.read(name);
+  if (!bytes) return null;
+  const text = xmlText(bytes);
+  if (text === null) throw new DocxUnreadable("not text");
+  return parseXml(text);
+}
+
+async function relsOf(zip: Zip, part: string): Promise<Map<string, Rel>> {
+  const name = `${directoryOf(part)}_rels/${part.slice(part.lastIndexOf("/") + 1)}.rels`;
+  const root = await partOf(zip, name);
+  const rels = new Map<string, Rel>();
+  for (const rel of root ? elements(root, "pr:Relationship") : [])
+    rels.set(rel.attrs.Id ?? "", {
+      type: rel.attrs.Type ?? "",
+      target: rel.attrs.Target ?? "",
+      external: rel.attrs.TargetMode === "External",
+    });
+  return rels;
+}
+
+/** The document in `bytes`, read; throws `DocxUnreadable` when it can't be read at all. */
+export async function readDocx(bytes: Uint8Array): Promise<DocxDocument> {
+  try {
+    return await read(bytes);
+  } catch (error) {
+    throw error instanceof DocxUnreadable ? error : new DocxUnreadable(String(error));
+  }
+}
+
+async function read(bytes: Uint8Array): Promise<DocxDocument> {
+  const zip = openZip(bytes);
+  const top = await relsOf(zip, "");
+  const main = [...top.values()].find((rel) => relKind(rel.type) === "officeDocument");
+  const part = main ? resolveTarget("", main.target) : "word/document.xml";
+  const document = await partOf(zip, part);
+  const body = document && child(document, "w:body");
+  if (!body) throw new DocxUnreadable("no body");
+  const rels = await relsOf(zip, part);
+  const named = (kind: string) => {
+    const rel = [...rels.values()].find((each) => relKind(each.type) === kind && !each.external);
+    return rel ? resolveTarget(part, rel.target) : null;
+  };
+  const load = async (kind: string) => {
+    const name = named(kind);
+    return name ? partOf(zip, name) : null;
+  };
+
+  const styles = new Map<string, Style>();
+  for (const style of elements((await load("styles")) ?? emptyNode, "w:style")) {
+    const pPr = child(style, "w:pPr");
+    const numPr = child(pPr, "w:numPr");
+    const outline = child(pPr, "w:outlineLvl")?.attrs["w:val"];
+    const pageBefore = child(pPr, "w:pageBreakBefore");
+    styles.set(style.attrs["w:styleId"] ?? "", {
+      pageBefore: pageBefore ? isOn(pageBefore) : null,
+      name: child(style, "w:name")?.attrs["w:val"] ?? "",
+      basedOn: child(style, "w:basedOn")?.attrs["w:val"] ?? null,
+      outline: intIn(outline, 0, 8),
+      num: numPr
+        ? {
+            id: child(numPr, "w:numId")?.attrs["w:val"] ?? "",
+            level: intIn(child(numPr, "w:ilvl")?.attrs["w:val"] ?? "0", 0, 8) ?? 0,
+          }
+        : null,
+    });
+  }
+
+  const numbering = (await load("numbering")) ?? emptyNode;
+  const abstracts = new Map<string, Level[]>();
+  for (const abstract of elements(numbering, "w:abstractNum")) {
+    const levels: Level[] = [];
+    for (const lvl of elements(abstract, "w:lvl")) {
+      const at = intIn(lvl.attrs["w:ilvl"], 0, 8);
+      if (at === null) continue;
+      levels[at] = {
+        format: child(lvl, "w:numFmt")?.attrs["w:val"] ?? "decimal",
+        text: (child(lvl, "w:lvlText")?.attrs["w:val"] ?? "").slice(0, 40),
+        start: intIn(child(lvl, "w:start")?.attrs["w:val"] ?? "1", 0, MAX_LIST_START) ?? 1,
+      };
+    }
+    abstracts.set(abstract.attrs["w:abstractNumId"] ?? "", levels);
+  }
+  const nums = new Map<string, { levels: Level[]; starts: Map<number, number> }>();
+  for (const num of elements(numbering, "w:num")) {
+    const levels = abstracts.get(child(num, "w:abstractNumId")?.attrs["w:val"] ?? "");
+    if (!levels) continue;
+    const starts = new Map<number, number>();
+    for (const override of elements(num, "w:lvlOverride")) {
+      const level = intIn(override.attrs["w:ilvl"], 0, 8);
+      const start = intIn(child(override, "w:startOverride")?.attrs["w:val"], 0, MAX_LIST_START);
+      if (level !== null && start !== null) starts.set(level, start);
+    }
+    nums.set(num.attrs["w:numId"] ?? "", { levels, starts });
+  }
+
+  const builder = new Builder(
+    part,
+    rels,
+    styles,
+    (numId) => nums.get(numId)?.levels ?? null,
+    (numId, level) => nums.get(numId)?.starts.get(level) ?? null,
+  );
+  const blocks = builder.blocksOf(body, 0);
+
+  // Notes, numbered in the order the text first refers to them. Each note part has relationships
+  // of its own: a note's pictures and links are looked up there, never in the main part's.
+  const notes: Array<{ number: number; blocks: Block[] }> = [];
+  for (const kind of ["footnote", "endnote"] as const) {
+    const wanted = builder.noteOrder.flatMap((each, index) =>
+      each.kind === kind ? [{ id: each.id, number: index + 1 }] : [],
+    );
+    const name = named(`${kind}s`);
+    if (!wanted.length || !name) continue;
+    const root = await partOf(zip, name);
+    if (!root) continue;
+    // Each note found by its id once, not by a search per reference.
+    const byId = new Map<string, XmlNode>();
+    for (const note of elements(root, `w:${kind}`))
+      if (!byId.has(note.attrs["w:id"] ?? "")) byId.set(note.attrs["w:id"] ?? "", note);
+    builder.readPart(name, await relsOf(zip, name));
+    for (const { id, number } of wanted) {
+      const note = byId.get(id);
+      if (note) notes.push({ number, blocks: builder.blocksOf(note, 1) });
+    }
+  }
+  notes.sort((a, b) => a.number - b.number);
+
+  // The pictures inside the file, each only as a type a picture is drawn as, within its bound.
+  const pictures: DocxDocument["pictures"] = [];
+  // Each entry read once, however often the text shows it: every read is charged to the budget.
+  const read = new Map<string, DocxPicture | null>();
+  for (const target of builder.pictureTargets) {
+    let picture = read.get(target);
+    if (picture === undefined) {
+      picture = null;
+      try {
+        const data = await zip.read(target, MAX_PICTURE_BYTES);
+        const type = data && pictureTypeOf(data);
+        if (data && type) picture = { type, bytes: data };
+      } catch {
+        // Past its bound, or not what it says: not drawn.
+      }
+      read.set(target, picture);
+    }
+    if (!picture) builder.left.add("other-pictures");
+    pictures.push(picture);
+  }
+
+  const macros =
+    zip.has("word/vbaProject.bin") ||
+    [...rels.values()].some((rel) => relKind(rel.type) === "vbaProject");
+  if (macros) builder.left.add("macros");
+
+  return {
+    blocks,
+    notes,
+    pictures,
+    left: LEFT_ORDER.filter((each) => builder.left.has(each)),
+    cut: builder.cut,
+  };
+}
+
+const emptyNode: XmlNode = { name: "", attrs: {}, children: [] };
+
+const LEFT_ORDER: Left[] = [
+  "changes",
+  "comments",
+  "text-boxes",
+  "shapes",
+  "charts",
+  "diagrams",
+  "equations",
+  "objects",
+  "linked-pictures",
+  "other-pictures",
+  "macros",
+];

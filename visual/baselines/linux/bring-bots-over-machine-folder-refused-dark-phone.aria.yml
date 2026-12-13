@@ -1,0 +1,47 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "main, no task selected. Show details.": main
+  - button "Show work panel"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Bots on another machine? Use homelab to work with them.
+  - button "Connect"
+  - status
+- dialog "Where your bots live":
+  - heading "Where your bots live" [level=2]
+  - text: homelab
+  - heading "What your bots run on" [level=3]
+  - text: On homelab
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Your Claude plan
+      - status: Ready
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Not on homelab.
+      - button "Set up"
+  - heading "Bring your bots over" [level=3]
+  - paragraph: Found 4 in OpenClaw on homelab
+  - paragraph: They come over on homelab. Nothing changes where they are now.
+  - button "Bring them over"
+  - button "Make a new bot"
+- dialog "Bring your bots over":
+  - heading "Bring your bots over" [level=2]
+  - button "Close"
+  - paragraph: Bringing bots over copies them here. Nothing changes where they are now.
+  - list:
+    - listitem:
+      - paragraph: OpenClaw
+      - paragraph: 4 bots on homelab
+      - button "Bring over"
+  - paragraph: A folder Clawtrate didn't find
+  - paragraph: Type the full path of an OpenClaw or Hermes folder kept somewhere unusual on homelab.
+  - textbox "Folder path on homelab":
+    - /placeholder: /path/to/.openclaw
+    - text: openclaw
+  - button "Look in folder"
+  - paragraph: That folder isn't an OpenClaw or Hermes folder your user owns.
+  - paragraph: Sign-ins and keys never come over.
+- status

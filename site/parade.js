@@ -1,258 +1,176 @@
-// The parade at the page's end: Claws from the avatar spec, each with its own
-// habit. Their eyes follow the pointer (on touch, the last tap); one coming
-// near is noticed; a press plays the Claw's "done" beat. It runs only while
-// the parade is on screen, the page is visible and motion is allowed; when it
-// stops, every timer and animation ends and each Claw is back at rest. Under
-// reduced motion the Claws hold still poses and only a press changes them.
-
+// Eight notes, one for each of the app's Claws. The band follows the audio
+// clock so it stays in time across buffering, pause and resume.
 (function () {
-  const cast = document.querySelector(".cast");
-  if (!cast) return;
-  const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
-  // A mouse or trackpad is followed as it moves; a touch screen by its taps.
-  const hover = window.matchMedia("(any-hover: hover) and (any-pointer: fine)");
-  const NEAR = 150; // px from a Claw's middle that counts as near
-  const random = (from, to) => from + Math.random() * (to - from);
-  const EASE = "cubic-bezier(0.3, 0, 0.2, 1)";
+  const stage = document.querySelector("[data-cast]");
+  const draw = window.ClawDraw;
+  if (!stage || !draw) return;
+  const audio = stage.querySelector("audio");
+  const play = stage.querySelector(".perform");
+  const pause = stage.querySelector(".still");
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  const keys = [...stage.querySelectorAll(".pc-press")];
+  const notes = [349.23, 392, 440, 523.25, 587.33, 698.46, 783.99, 880];
+  let sound;
+  let visible = !("IntersectionObserver" in window);
+  let frozen = false;
+  let clock;
+  let pointerFrame;
+  let lastBeat = -1;
+  let solo = 0;
 
-  const claws = [...cast.querySelectorAll(".pc")].map((el) => {
-    const art = el.querySelector(".claw-art");
-    const [gx, gy] = art.dataset.gaze.split(" ").map(Number);
-    return {
-      el,
-      art,
-      act: el.dataset.act,
-      rest: "idle",
-      gaze: [gx, gy],
-      near: false,
-      timer: 0,
-      beat: 0,
-      squash: null,
-      notice: null,
-    };
-  });
-
-  function pose(claw, state) {
-    if (claw.art.dataset.state === state) return;
-    // A Shellfolk ducking in or peeking out squashes a little.
-    if (claw.act === "duck" && running) {
-      claw.squash?.cancel();
-      claw.squash = claw.art.animate([{ scale: "1.06 0.9" }, { scale: "1 1" }], {
-        duration: 300,
-        easing: EASE,
-      });
+  function note(index) {
+    if (!window.AudioContext) return;
+    sound ??= new AudioContext();
+    if (sound.state === "suspended") sound.resume();
+    const t = sound.currentTime;
+    // Short attack, a soft fundamental and a faster-decaying overtone.
+    for (const harmonic of [1, 2]) {
+      const voice = sound.createOscillator();
+      const envelope = sound.createGain();
+      voice.frequency.value = notes[index] * harmonic;
+      envelope.gain.setValueAtTime(0, t);
+      envelope.gain.linearRampToValueAtTime(harmonic === 1 ? 0.14 : 0.032, t + 0.012);
+      envelope.gain.exponentialRampToValueAtTime(0.0001, t + 0.98 / harmonic);
+      voice.connect(envelope).connect(sound.destination);
+      voice.start(t);
+      voice.stop(t + 1);
     }
-    claw.art.dataset.state = state;
   }
-  function settle(claw) {
-    if (!claw.beat) pose(claw, claw.rest);
+  function label(key, index) {
+    key.setAttribute(
+      "aria-label",
+      draw.label(key.querySelector("svg")) +
+        " Play note " +
+        (index + 1) +
+        " and change accessories.",
+    );
   }
-
-  // A press or tap: the done beat, then back to what it was doing. While the
-  // parade runs, the press also turns the eyes, so a tap works on any device.
-  claws.forEach((claw) => {
-    claw.el.addEventListener("click", (event) => {
-      if (!visible || document.hidden) return;
-      if (running) onPointer(event);
-      clearTimeout(claw.beat);
-      claw.art.removeAttribute("data-doze");
-      pose(claw, "done");
-      claw.beat = setTimeout(() => {
-        claw.beat = 0;
-        settle(claw);
-      }, 1700);
+  const timers = new Map();
+  function strike(index, pose = "done", delay = 500) {
+    const key = keys[index];
+    const art = key.querySelector("svg");
+    clearTimeout(timers.get(key));
+    art.dataset.state = pose;
+    key.dataset.lit = "";
+    timers.set(
+      key,
+      setTimeout(() => {
+        delete key.dataset.lit;
+        art.dataset.state = "idle";
+        timers.delete(key);
+      }, delay),
+    );
+  }
+  keys.forEach((key, index) => {
+    key.disabled = false;
+    key.setAttribute("aria-keyshortcuts", String(index + 1));
+    label(key, index);
+    const pad = document.createElement("span");
+    pad.className = "pad";
+    pad.setAttribute("aria-hidden", "true");
+    const digit = document.createElement("kbd");
+    digit.textContent = index + 1;
+    pad.append(digit);
+    key.append(pad);
+    key.addEventListener("click", () => {
+      draw.swap(key.querySelector("svg"));
+      label(key, index);
+      strike(index);
+      note(index);
     });
   });
-
-  // Each habit, as a loop of timeouts that stops when the parade is paused.
-  const habits = {
-    think(claw) {
-      claw.timer = setTimeout(
-        () => {
-          claw.rest = "thinking";
-          settle(claw);
-          claw.timer = setTimeout(() => {
-            claw.rest = "idle";
-            settle(claw);
-            habits.think(claw);
-          }, 2800);
-        },
-        random(2500, 5000),
-      );
-    },
-    duck(claw) {
-      claw.timer = setTimeout(
-        () => {
-          if (claw.near) return habits.duck(claw);
-          claw.rest = "blocked";
-          settle(claw);
-          claw.timer = setTimeout(
-            () => {
-              claw.rest = "idle";
-              settle(claw);
-              habits.duck(claw);
-            },
-            random(1600, 2600),
-          );
-        },
-        random(3500, 6500),
-      );
-    },
-    busy(claw) {
-      claw.timer = setTimeout(
-        () => {
-          claw.rest = claw.rest === "working" ? "idle" : "working";
-          settle(claw);
-          habits.busy(claw);
-        },
-        claw.rest === "working" ? random(2400, 3400) : random(2000, 3600),
-      );
-    },
-    look(claw) {
-      claw.timer = setTimeout(
-        () => {
-          // Looks around on its own while the pointer is still or absent.
-          if (performance.now() - lastMove > 2500) {
-            const angle = random(0, Math.PI * 2);
-            lookAt(claw, Math.cos(angle) * 1.1, Math.sin(angle) * 0.8);
-          }
-          habits.look(claw);
-        },
-        random(900, 2200),
-      );
-    },
-    doze(claw) {
-      claw.art.setAttribute("data-doze", "");
-    },
-  };
-
-  function lookAt(claw, x, y) {
-    claw.art.style.setProperty("--look-x", `${(x - claw.gaze[0]).toFixed(2)}px`);
-    claw.art.style.setProperty("--look-y", `${(y - claw.gaze[1]).toFixed(2)}px`);
-  }
-
-  // Coming near: noticed with a hop, woken from a doze, waved at, or brought out of a shell.
-  function nearChanged(claw, near) {
-    claw.near = near;
-    if (claw.act === "wave") {
-      claw.rest = near ? "waiting" : "idle";
-      settle(claw);
+  document.addEventListener("keydown", (event) => {
+    if (
+      !visible ||
+      document.hidden ||
+      event.defaultPrevented ||
+      event.repeat ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      !/^[1-8]$/.test(event.key)
+    )
       return;
-    }
-    if (claw.act === "doze") {
-      clearTimeout(claw.timer);
-      claw.timer = 0;
-      if (near) claw.art.removeAttribute("data-doze");
-      else claw.timer = setTimeout(() => claw.art.setAttribute("data-doze", ""), 4000);
-    }
-    if (claw.act === "duck" && near && claw.rest === "blocked") {
-      claw.rest = "idle";
-      settle(claw);
-    }
-    if (near && claw.art.dataset.state !== "done") {
-      claw.notice?.cancel();
-      claw.notice = claw.el.animate(
-        // Ease each step, as the CSS keyframes did, so the hop peaks on time.
-        [
-          { offset: 0, translate: "0 0", easing: EASE },
-          { offset: 0.35, translate: "0 -10%", easing: EASE },
-          { offset: 0.6, translate: "0 0", easing: EASE },
-          { offset: 0.78, translate: "0 -3%", easing: EASE },
-          { offset: 1, translate: "0 0" },
-        ],
-        { duration: 520 },
-      );
-    }
-  }
-
-  // One pointer listener for the whole parade, read once per frame.
-  let pointer = null;
-  let lastMove = -Infinity;
-  let frame = 0;
-  function onPointer(event) {
-    pointer = { x: event.clientX, y: event.clientY };
-    lastMove = performance.now();
-    if (!frame) frame = requestAnimationFrame(track);
-  }
-  function track() {
-    frame = 0;
-    if (!pointer) return;
-    // Read every position first, then write.
-    const boxes = claws.map((claw) => claw.el.getBoundingClientRect());
-    claws.forEach((claw, i) => {
-      const box = boxes[i];
-      if (!box.width) return;
-      // The eyes sit in the drawing's upper third.
-      const dx = pointer.x - (box.left + box.width / 2);
-      const dy = pointer.y - (box.top + box.width * 0.3);
-      const distance = Math.hypot(dx, dy) || 1;
-      const reach = Math.min(1, distance / 90) * 1.15;
-      if (claw.act !== "doze" || !claw.art.hasAttribute("data-doze"))
-        lookAt(claw, (dx / distance) * reach, (dy / distance) * reach * 0.8);
-      const near = distance < NEAR;
-      if (near !== claw.near) nearChanged(claw, near);
-    });
-  }
-
-  let running = false;
-  let listening = "";
-  function start() {
-    if (running) return;
-    running = true;
-    cast.removeAttribute("data-paused");
-    listening = hover.matches ? "pointermove" : "pointerdown";
-    window.addEventListener(listening, onPointer, { passive: true });
-    claws.forEach((claw, i) => {
-      // Staggered, so they never start together.
-      claw.timer = setTimeout(() => habits[claw.act]?.(claw), i * 350);
-    });
-  }
-  // Every stop puts the parade back as it was: nothing waiting, nothing moving.
-  function stop() {
-    running = false;
-    cast.setAttribute("data-paused", "");
-    if (listening) window.removeEventListener(listening, onPointer);
-    listening = "";
-    cancelAnimationFrame(frame);
-    frame = 0;
-    pointer = null;
-    lastMove = -Infinity;
-    claws.forEach((claw) => {
-      clearTimeout(claw.timer);
-      clearTimeout(claw.beat);
-      claw.timer = 0;
-      claw.beat = 0;
-      claw.squash?.cancel();
-      claw.notice?.cancel();
-      claw.squash = null;
-      claw.notice = null;
-      claw.near = false;
-      claw.rest = "idle";
-      claw.art.dataset.state = "idle";
-      claw.art.removeAttribute("data-doze");
-      claw.art.style.removeProperty("--look-x");
-      claw.art.style.removeProperty("--look-y");
-    });
-  }
-
-  // Without IntersectionObserver the parade counts as off screen and stays still.
-  let visible = false;
-  function update() {
-    if (visible && !document.hidden && !motion.matches) start();
-    else if (running || !visible || document.hidden) stop();
-  }
-  document.addEventListener("visibilitychange", update);
-  motion.addEventListener("change", update);
-  hover.addEventListener("change", () => {
-    if (!running) return;
-    stop();
-    update();
+    if (
+      event.target.isContentEditable ||
+      event.target.closest("input, select, textarea, dialog") ||
+      document.querySelector("dialog[open]")
+    )
+      return;
+    keys[Number(event.key) - 1].click();
   });
-  stop();
-  if ("IntersectionObserver" in window) {
-    new IntersectionObserver((entries) => {
-      visible = entries[entries.length - 1].isIntersecting;
-      update();
-    }).observe(cast);
+
+  function canMove() {
+    return visible && !document.hidden && !reduce.matches && !frozen;
   }
+  function conduct() {
+    if (!canMove()) return;
+    if (audio.paused) {
+      // Trade little improvised solos while waiting for a press.
+      const index = [3, 5, 1, 6, 2, 0, 7, 4][solo % 8];
+      if (!timers.has(keys[index])) strike(index, ["working", "thinking", "done"][solo % 3], 850);
+      solo++;
+      clock = setTimeout(conduct, 1170);
+    } else {
+      const eighth = 60 / 96 / 2;
+      const beat = Math.floor(audio.currentTime / eighth);
+      if (beat !== lastBeat) {
+        lastBeat = beat;
+        const index = [0, 3, 1, 2, 5, 4, 6, 7, 3, 0, 4, 1, 2, 6, 7, 5][beat % 16];
+        strike(index, beat % 2 ? "working" : "done", 450);
+        if (beat % 4 === 0) strike((index + 4) % 8, "done", 450);
+      }
+      clock = setTimeout(conduct, Math.max(40, ((beat + 1) * eighth - audio.currentTime) * 1000));
+    }
+  }
+  function sync() {
+    if (!visible || document.hidden) audio.pause();
+    clearTimeout(clock);
+    cancelAnimationFrame(pointerFrame);
+    play.toggleAttribute("data-playing", !audio.paused);
+    play.lastElementChild.textContent = audio.paused ? "Play the band" : "Pause the band";
+    pause.hidden = reduce.matches;
+    pause.textContent = frozen ? "Resume motion" : "Pause motion";
+    stage.toggleAttribute("data-paused", !canMove());
+    stage.toggleAttribute("data-music", !audio.paused);
+    if (canMove()) conduct();
+  }
+  play.addEventListener("click", async () => {
+    if (!audio.paused) return audio.pause();
+    try {
+      await audio.play();
+    } catch (error) {
+      if (error.name !== "AbortError") play.lastElementChild.textContent = "Retry playback";
+    }
+  });
+  pause.addEventListener("click", () => {
+    frozen = !frozen;
+    sync();
+  });
+  audio.addEventListener("play", sync);
+  audio.addEventListener("pause", sync);
+  document.addEventListener("visibilitychange", sync);
+  reduce.addEventListener("change", sync);
+  if ("IntersectionObserver" in window) {
+    new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      sync();
+    }).observe(stage);
+  }
+  stage.addEventListener("pointermove", ({ clientX, clientY }) => {
+    if (!canMove()) return;
+    cancelAnimationFrame(pointerFrame);
+    pointerFrame = requestAnimationFrame(() => {
+      const positions = keys.map((key) => key.getBoundingClientRect());
+      positions.forEach((rect, index) => {
+        const dx = clientX - rect.left - rect.width / 2;
+        const dy = clientY - rect.top - rect.width * 0.36;
+        const length = Math.max(70, Math.hypot(dx, dy));
+        keys[index].style.setProperty("--look-x", (dx / length) * 1.1 + "px");
+        keys[index].style.setProperty("--look-y", (dy / length) * 0.85 + "px");
+      });
+    });
+  });
+  document.querySelector(".band-hint").hidden = stage.querySelector(".band-mix").hidden = false;
+  sync();
 })();

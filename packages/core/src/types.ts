@@ -1,6 +1,8 @@
 // View models the interface renders. Gateway payloads are mapped into these in
 // mapping.ts and runs.ts; nothing outside core needs to know the wire shapes.
 
+import type { HelpState } from "./diagnostics.ts";
+import type { NewBotLine } from "./bot-requests.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OpenClawUpdateState } from "./openclaw-update.ts";
 import type { DeviceRequestsState } from "./device-approval.ts";
@@ -12,10 +14,18 @@ import type { TaskActivity } from "./runs.ts";
 import type { SkillNote } from "./skill-notes.ts";
 import type { StartTasks } from "./start-tasks.ts";
 import type { SetupState } from "./setup.ts";
+import type { ComputerUseUndo } from "./not-run.ts";
 import type { CheckInsState } from "./check-ins.ts";
 import type { SidebarState } from "./sidebar.ts";
+import type { OpenQuestion } from "./open-questions.ts";
 import type { ComputerState } from "./computer.ts";
+import type { TaskFast } from "./fast-mode.ts";
 import { initialUsage, type UsageState } from "./usage.ts";
+import type { GatewaySettingsState } from "./gateway-settings.ts";
+import type { T3CodeState } from "./t3-sign-in.ts";
+import type { OtherComputer } from "./other-computer.ts";
+import type { MachineState } from "./ssh-machines.ts";
+import type { LanState, PhoneJoined } from "./phone-wifi.ts";
 
 export type ConnectionStatus =
   /** No gateway configured yet. */
@@ -75,7 +85,15 @@ export type ScopeUpgradeState = {
   approveCommand: string | null;
   approveNote: string | null;
   error: string | null;
+  /**
+   * The connection stopped for good while the request waited (#2006): no answer can reach this
+   * device now, whatever the gateway decided. Cleared when the next connection starts.
+   */
+  stopped?: boolean;
 };
+
+/** The lead every screen gives a request its connection's stop ended (`stopped`). */
+export const UPGRADE_STOPPED = "The connection stopped before an answer came.";
 
 export type ConnectionState = {
   status: ConnectionStatus;
@@ -137,6 +155,16 @@ export type ConnectionState = {
   retryAt: number | null;
   /** Epoch ms of the latest hello: what was loaded before it is not yet in sync. */
   connectedAt: number | null;
+  /**
+   * Hellos this client has had, raised at every one and never a clock value: the identity of
+   * the connection, which two connections never share. 0 before the first.
+   */
+  hello: number;
+  /**
+   * The gateway said it is restarting (its `shutdown` event with `restartExpectedMs`):
+   * "restarting" until the next hello, "late" once `RESTART_WAIT_MS` has passed without one.
+   */
+  restart: "restarting" | "late" | null;
   /** True once this device holds a device token for the current gateway. */
   paired: boolean;
   /**
@@ -146,7 +174,53 @@ export type ConnectionState = {
    * before the first hello.
    */
   sendLimits: SendLimits | null;
+  /** The connection is to Clawtrate's own engine rather than a gateway. Present and true only then. */
+  engine?: true;
+  /**
+   * On the engine, the computer its bots run on, as the app says it: "this Mac" or "this PC" to
+   * the engine's owner, the computer's name to a paired app, "this computer" when not told.
+   */
+  computer?: string;
+  /** The desktop app on its engine: the other computer it remembers, when there is one. */
+  otherComputer?: OtherComputer;
+  /** The desktop app on its engine: the machine reached over SSH it keeps, and its latest run. */
+  machine?: MachineState;
+  /**
+   * The desktop app on another machine's engine, while it isn't connected: when this wait for it
+   * began (it was chosen, the app started on it, or its connection dropped) and how many tries
+   * failed since. A new wait starts on each; absent once it is connected.
+   */
+  wait?: MachineWait;
+  /**
+   * The desktop app on another machine's engine, while the window shows the copy it kept of that
+   * machine's last view: when the engine last confirmed it, the tasks whose chat shown is that copy,
+   * and the address its drafts are kept under. Absent once everything shown is live.
+   */
+  saved?: SavedMark;
+  /** On the engine, to its owner: the engine on the local network; absent where it can't listen. */
+  lan?: LanState;
+  /** On the engine, to its owner: the latest phone or app that joined with a code. */
+  joined?: PhoneJoined;
 };
+
+/** A wait for another machine's engine (`ConnectionState.wait`). */
+export type MachineWait = { since: number; failed: number };
+
+/** A kept view of another machine's engine, shown until its live one (`ConnectionState.saved`). */
+export type SavedMark = {
+  at: number;
+  tasks: string[];
+  url: string | null;
+  /** The engine the view was kept of: the owner of what it shows, drafts included. */
+  engineId?: string | null;
+  /** The tasks the kept view listed, by key: the ones whose old drafts it can prove are this engine's. */
+  covers?: string[];
+  /** In the kept chat, where the reader was: the message at the reading line and its offset. */
+  place?: ReadingPlace;
+};
+
+/** A reader's place in a chat: the message at the reading line, its top `offset` px from it. */
+export type ReadingPlace = { item: string; offset: number };
 
 /**
  * Where a screen's values were read: the gateway's identity and the host's target then. A write
@@ -169,6 +243,14 @@ export const sameStamp = (a: GatewayStamp | null | undefined, b: GatewayStamp | 
  * gateway that answers it.
  */
 export type ReadStamp = GatewayStamp & { connectedAt: number | null };
+/** A phone code's connection (F-506): its gateway, target and hello count (`hello`). */
+export type PhoneStamp = GatewayStamp & { hello: number };
+/**
+ * The connection a window asked a read on, as it drew it: its engine, target and hello count. A
+ * read whose stamp is no longer the client's connection is refused, before it goes and after each
+ * wait, so nothing a window asked of one engine, or of one connection, reaches another.
+ */
+export type HelloStamp = GatewayStamp & { hello: number };
 
 /**
  * Why a write that had already sent part of itself stopped: the connection changed before its
@@ -208,6 +290,15 @@ export type Bot = {
    * first bot, which is the person's like any other, not the gateway's own (F-562).
    */
   ownerless?: boolean;
+  /**
+   * When the gateway made the bot (`agents.list` `createdAt`), absent where it keeps no record: a
+   * bot remade under the same id has another.
+   */
+  createdAt?: number;
+  /** On the engine, the id of the bot's last rename while it can be undone (`bot.rename.undo`). */
+  renameId?: string;
+  /** On the engine, whether the bot asks before it changes anything ("ask") or never ("full"). */
+  permissions?: "full" | "ask";
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
 };
@@ -237,6 +328,10 @@ export type Task = {
   title: string;
   preview: string | null;
   updatedAt: number | null;
+  /** When the person last interacted with this session, if the gateway reported it. */
+  lastInteractionAt?: number;
+  /** When the gateway says the run named by the session's status began. */
+  runStartedAt?: number;
   status: TaskStatus;
   unread: boolean;
   /**
@@ -264,6 +359,12 @@ export type Task = {
    * row), as the gateway names it. Absent when the task records none.
    */
   effort?: string;
+  /** The session model override, as distinct from the last run's model. */
+  modelOverride?: string;
+  /** The model the gateway lists for a chat that inherits its model. */
+  inheritedModel?: string;
+  /** Its speed as its session row reports it (`fast-mode.ts`); absent when the row doesn't. */
+  fast?: TaskFast;
   /**
    * Another tool opened this session, not the person (`origins.ts`): an API client, a scheduled
    * run, a plugin. Present and true only then; such a task is listed only with
@@ -280,6 +381,13 @@ export type Task = {
    * it was started from (`spawnedBy`) and that task's bot. Absent for every other task.
    */
   startedBy?: TaskStarter;
+  /**
+   * The run (`lastRunId`) of a message the gateway couldn't run because the task was still being
+   * set up (`stillSettingUp`, #1314), while the row says that run is its latest and failed.
+   */
+  stillSettingUp?: string;
+  /** On the engine, a number that goes up whenever the task's list of changed files does. */
+  filesRev?: number;
   /** Paths of fields cut to their bound. */
   cut?: string[];
 };
@@ -303,7 +411,8 @@ export type ToolResult = {
   text: string;
   /**
    * What the reading reads of the few `details` the gateway's history keeps
-   * (`exitCode`, `ok`, `changed`, `created`, and a diff's line counts), so a
+   * (`exitCode`, `ok`, `changed`, `created`, a diff's line counts, and the MCP
+   * App a result names, `mcpApp`), so a
    * call history alone holds reads as its step does. Absent when none was kept.
    */
   facts?: Record<string, unknown>;
@@ -338,6 +447,13 @@ export type TranscriptBlock =
        * later message. Present and true only then.
        */
       afterCall?: true;
+      /**
+       * The gateway sent only the start of this text (#1257): its row is flagged
+       * `__openclaw.truncated` and the text ends with the gateway's note (`GATEWAY_CUT_NOTE`), or
+       * the gateway left the row out as too large and this is its placeholder. Present and true
+       * only then; a row cut only in its thinking or a tool's text leaves it off.
+       */
+      clipped?: true;
     }
   | { kind: "reasoning"; text: string }
   | {
@@ -366,11 +482,20 @@ export type ChatPicture = {
   width: number | null;
   height: number | null;
   sizeBytes: number | null;
+  /** When the gateway recorded the message that handed it over. */
+  sentAt?: number;
   /**
    * The row that carried it (`__openclaw.id`): a message the bot sent with its
    * message tool is a row of its own, and the picture is drawn with that row's text.
    */
   messageId?: string;
+  /**
+   * A picture the bot only looked at while it worked, which the gateway put on its reply all
+   * the same (F-682): OpenClaw's Codex plugin saves what a Codex tool returns and names its file
+   * `codex-tool-output-image-…`, the name the gateway gives the block as `alt`. Read from that
+   * label alone (`isLookedAtPicture`); absent for every other picture, drawn as before.
+   */
+  lookedAt?: true;
 };
 
 /**
@@ -386,6 +511,8 @@ export type ChatFile = {
   name: string;
   mimeType: string | null;
   sizeBytes: number | null;
+  /** When the gateway recorded the message that handed it over. */
+  sentAt?: number;
   /** The row that carried it (`__openclaw.id`), as for a picture. */
   messageId?: string;
 };
@@ -403,6 +530,16 @@ export type SentAttachment = {
   sizeBytes: number | null;
 };
 
+/**
+ * A thread a person's message linked with a chip, on the engine: its task's key, its name as
+ * sent, and what has become of it as the engine served the message.
+ */
+export type SentThreadLink = {
+  key: string;
+  title: string;
+  state: "open" | "archived" | "gone" | "unlinked";
+};
+
 export type TranscriptItem = {
   /** Stable display key. */
   id: string;
@@ -416,6 +553,11 @@ export type TranscriptItem = {
   files?: ChatFile[];
   /** The files a person's message carried, in the order sent. Absent when none. */
   attachments?: SentAttachment[];
+  /**
+   * The threads a person's message linked with its chips, in the order sent; never read from its
+   * text. Only the engine sets it, and only when there are any.
+   */
+  links?: SentThreadLink[];
   /**
    * The gateway cut a row of this item to its display length
    * (`__openclaw.truncated`): present and true only then. Its text, here or
@@ -449,6 +591,8 @@ export type TranscriptItem = {
    * alone, never by the row's other fields.
    */
   runless?: true;
+  /** The run id the gateway stored on this assistant turn. */
+  runId?: string;
   /**
    * The gateway's note that a background skill review saved or changed a skill (`skillNoteOf`):
    * folded into the line of the run it follows, never drawn as the bot's message. Absent on any
@@ -496,9 +640,203 @@ export type TranscriptItem = {
    * cleaned and bounded (`eventText`). Present and true only then.
    */
   gatewayEvent?: true;
+  /**
+   * A system item for the gateway's notice that a task the bot watches changed
+   * (`session-notices.ts`): its event text is the notice. Never a task's preview, and never what
+   * makes it unread. Present and true only then.
+   */
+  sessionNotice?: true;
+  /**
+   * On an item with `sessionNotice`: the latest time of any row stored before it, every row of a
+   * merged turn included. Absent when an earlier row had none.
+   */
+  sessionNoticeAfter?: number;
   /** Paths of fields cut to their bound; `readHistoryItem` reads the item whole, keeping nothing. */
   cut?: string[];
+  /**
+   * On the engine, a row in the person's place that a bot sent: another bot's message (`bot`) or a
+   * check-in's (`check-in`). Present only then; a machine's kept view never takes it as theirs.
+   */
+  sender?: "bot" | "check-in";
+  /**
+   * On the engine, a system line the screen draws from these fields, in its own words; the item
+   * has no blocks. Only the engine sets it, and only for a kind this build draws.
+   */
+  engineLine?: EngineLine;
+  /**
+   * On the engine, a bot's message that began after some of its turn's calls: the last of them, by
+   * its call id. History draws the calls up to it before the message, where the engine's record
+   * places them. Absent when no call came first, or where the message began is not known.
+   */
+  followsCall?: string;
 };
+
+/** An agent a bot can run on, as the engine names it: one this app offers. */
+export type EngineAgentKind = "claude" | "codex";
+
+/**
+ * Every agent kind the engine knows, offered or not yet. One known and not offered is never
+ * listed, offered or run here; a record that names it shows its bot as unavailable.
+ */
+export type KnownEngineAgentKind = EngineAgentKind | "opencode";
+
+/**
+ * An agent's program on the engine's computer, as the engine last looked at it: `looking` until a
+ * look ends, `unchecked` when none finished, `unknown` when it is there and nothing says whether it
+ * is signed in. What it can do there, and what it is doing.
+ */
+export type EngineAgent = {
+  agent: EngineAgentKind;
+  state: "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked" | "unknown";
+  /** Why the last look didn't finish, while it is the last; it says nothing of the sign-in. */
+  checkFailed?: "timed-out" | "failed" | "could-not-look";
+  canInstall: boolean;
+  canSignIn: boolean;
+  /** The one line an install runs, as text to show. */
+  installCommand: string | null;
+  installing: boolean;
+  /** An install started earlier that never finished: the person runs `installCommand`. */
+  installUnfinished: boolean;
+  /** Signed out where this session can't reach the program's sign-in: it goes by code. */
+  signedOutBecause?: "unreachable";
+  /** The program's version, when the look learned it. */
+  version?: string;
+  signingIn: boolean;
+  /** How the last sign-in the engine started ended. */
+  lastSignIn: "finished" | "not-finished" | "code-refused" | "expired" | "failed" | null;
+  /**
+   * That sign-in's own mark, as its start gave it (`AgentSignInStart`'s `id`): which attempt
+   * `lastSignIn` is of. Null before one has ended; absent from an engine that gives no marks.
+   */
+  lastSignInId?: string | null;
+};
+
+/** Where bots are brought over from. */
+export type ImportProduct = "openclaw" | "hermes";
+
+/** How far the engine's running import has come, as its shell carries it. */
+export type EngineImport = {
+  id: string;
+  product: ImportProduct;
+  bots: { done: number; total: number };
+  chats: { done: number; total: number };
+  messages: { done: number };
+};
+
+/**
+ * A home of another product the engine found on its computer (`import.homes`), `name` its folder's;
+ * one it can't read says `why`: its folder can't be listed, or its settings can't be read.
+ */
+export type ImportHome = {
+  id: string;
+  product: ImportProduct;
+  name: string;
+  readable: boolean;
+  why?: "folder" | "settings";
+};
+
+/** How many of something, by the engine's code: what came over, or what stayed behind and why. */
+export type ImportCounts = Record<string, number>;
+
+/**
+ * One bot of a home, as `import.preview` gives it: what it holds, what would stay behind, and
+ * whether it was brought over before (`before`), with what is `new` since.
+ */
+export type ImportBotPreview = {
+  source: string;
+  name: string;
+  /** The model it ran on there, when the engine names it. */
+  model?: string;
+  skills: number;
+  schedules: number;
+  chats: number;
+  left: ImportCounts;
+  before: boolean;
+  /** The bot here that holds it, for one brought over before; absent from an older engine. */
+  botId?: string;
+  new?: { files: number; skills: number; chats: number; schedules: number };
+};
+
+/** A home's bots, every page of its preview. */
+export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] };
+
+/**
+ * How an import ended (`import.result`), each bot with what came and what stayed, `paused`: how
+ * many of its routines are paused because they came over (`pausedReason: "imported"`), and for a
+ * bot already here, `added`: how many chats the run made for it, which its Undo removes.
+ */
+export type ImportResult = {
+  id: string;
+  status: "running" | "done" | "failed" | "stopped";
+  bots: {
+    source: string;
+    botId: string | null;
+    came: ImportCounts;
+    left: ImportCounts;
+    paused: number;
+    added?: number;
+  }[];
+};
+
+/** How `installAgent` ended: the engine's own answer. */
+export type AgentInstallEnd =
+  | { result: "already" | "installed" }
+  | {
+      result: "failed";
+      reason:
+        | "timed-out"
+        | "installer-failed"
+        | "still-not-found"
+        | "busy"
+        | "unfinished"
+        | "not-supported"
+        | "download-failed"
+        | "cannot-start";
+    };
+
+/**
+ * How `signInAgent` started: the engine's own answer. An away one's address, and the device way's
+ * code, are for the screen that asked alone: never kept in the state, a log or an error.
+ */
+/**
+ * `id`, on a start: that sign-in's own mark, which its end carries as the agent's `lastSignInId`;
+ * absent from an engine that doesn't give one.
+ */
+export type AgentSignInStart =
+  | { result: "started" | "already"; id?: string }
+  | { result: "started"; id?: string; way: "paste"; url: string; expiresAt: number }
+  | { result: "started"; id?: string; way: "device"; url: string; code: string; expiresAt: number }
+  | { result: "failed"; reason: string };
+
+/**
+ * A line the engine wrote in a task: `skill-left`, something in a place of the bot's skills left as
+ * it was (`in-the-way` at a skill's name, or the `place` itself), with the path in the bot's
+ * folder; `skills-left`, how many more a turn left than it named; `bot-made`, the task's bot made
+ * the bot `botId`, given the job `job` (cut, `jobCut`), which `makeId` undoes; `bot-renamed`, the
+ * task's bot renamed itself, which `renameId` undoes. `undone` once the record says so.
+ */
+export type EngineLine =
+  /** `fresh-start`: what is above it was brought over from `product`; `at` is when. */
+  | { kind: "fresh-start"; product: ImportProduct; at: number }
+  | { kind: "skill-left"; reason: "in-the-way" | "place"; name: string | null; path: string }
+  | { kind: "skills-left"; count: number }
+  | {
+      kind: "bot-made";
+      botId: string;
+      name: string;
+      makeId: string;
+      job: string;
+      jobCut: boolean;
+      undone: boolean;
+    }
+  | {
+      kind: "bot-renamed";
+      botId: string;
+      renameId: string;
+      from: string;
+      to: string;
+      undone: boolean;
+    };
 
 /** A reply's reference to the message it answers, as the gateway stores it (F-067). */
 export type ReplyReference = {
@@ -528,6 +866,18 @@ export type Transcript = TaskActivity & {
   items: TranscriptItem[];
   error: string | null;
   hasMore: boolean;
+  /**
+   * The history shown begins inside a run whose start, the message that began it, was not read
+   * (#1670): the earlier pages it took were more than a read reads, one failed, or what they held
+   * would not fit what a transcript keeps. Present and true only then.
+   */
+  startsInRun?: true;
+  /**
+   * The task has history before what is shown that this conversation keeps no more of (#1670):
+   * the page before it, with the start of the run it begins in, would pass what a transcript keeps
+   * or what a read reads. Present and true only then.
+   */
+  earlierLimit?: true;
   /**
    * Text of the task's active run, before it lands in history. Derived from
    * `runs`; kept for views that only draw one streaming bubble.
@@ -563,6 +913,11 @@ export type Transcript = TaskActivity & {
    */
   workspaceRoot?: string | null;
   /**
+   * On the engine, the computer its bots run on (`ConnectionState.computer`): where a command that
+   * names no host ran. Absent on a gateway, where that is the gateway's host.
+   */
+  runsOn?: string;
+  /**
    * The reactions on the messages this transcript shows, by the gateway's message id
    * (`session.reactions.list`, then `session.reaction` events). Absent until read.
    */
@@ -571,7 +926,34 @@ export type Transcript = TaskActivity & {
   cut?: string[];
   /** Epoch ms of the latest successful history load. */
   loadedAt: number | null;
+  /**
+   * On the engine, followed on this connection and its follow not answered yet: what it holds is
+   * from before the connection came back. Absent once answered, and on a gateway.
+   */
+  behind?: true;
+  /**
+   * The task's row as the list held it when this history was asked for: the history holds
+   * whatever made that row (`historyHoldsRow`). Absent until the first read.
+   */
+  listedAs?: ListedRow;
 };
+
+/** A task's list row, as far as a read of its history is checked against it. */
+export type ListedRow = { updatedAt: number | null; preview: string | null };
+
+/**
+ * The quiet lines a task's history ends with (`quietEnd`, F-560, F-590). `readFrom`: the time a
+ * viewer must have read the task at to have read it through, 0 for any read, null for none.
+ * `shown`: the latest text before them, its preview in a list; null when none was read.
+ */
+export type QuietEnd = { readFrom: number | null; shown: string | null };
+
+/**
+ * A read of a task's last rows (`quiet-tails.ts`) on the gateway `gatewayId`, asked for while the
+ * list held this row, and the quiet lines it ended with, or null when it didn't end with any or the
+ * read failed.
+ */
+export type QuietTail = ListedRow & { gatewayId: string; end: QuietEnd | null };
 
 /** Loading bots and tasks after each connect, separate from the socket's own state. */
 export type DiscoveryState = {
@@ -584,10 +966,13 @@ export type DiscoveryState = {
   partial: boolean;
   /** Where the task list shown was read (`ReadStamp`); null before the first list. */
   tasksRead: ReadStamp | null;
+  /** Where the bot list shown was read; null or absent before the first list. */
+  botsRead?: ReadStamp | null;
 };
 
 export type ClawtrateState = {
   connection: ConnectionState;
+  computerUseUndo?: ComputerUseUndo;
   discovery: DiscoveryState;
   bots: Bot[];
   tasksByBot: Record<string, Task[]>;
@@ -626,6 +1011,10 @@ export type ClawtrateState = {
    * aborts it (F-100). Clawtrate's own wall-clock limit, kept by the host; 50 by default.
    */
   turnLimitMinutes?: number;
+  /** On the engine, each agent's program on its computer, as the engine last looked at it. */
+  engineAgents?: EngineAgent[];
+  /** On the engine, the import running there, while one runs. */
+  engineImport?: EngineImport;
   /**
    * "Show external channel chats": whether `tasksByBot` lists chats that came in
    * through Discord, Telegram and other channels. Off by default, kept by the host.
@@ -654,6 +1043,11 @@ export type ClawtrateState = {
    */
   sidebar?: SidebarState;
   /**
+   * Tasks with a `needs_` question still open after the gateway's wait (`open-questions.ts`): a
+   * hint for the list, kept with the gateway (`kept: "gateway"`) or on this device; null until read.
+   */
+  openQuestions?: { kept: "gateway" | "device" | null; open: OpenQuestion[] };
+  /**
    * The Work pane's Computer tab (`computer.ts`): whether the gateway has the
    * computer plugin, the latest control event of each bot's tab, and each
    * viewer's pane. Never a ticket, a frame or a lease's generation of this
@@ -667,6 +1061,11 @@ export type ClawtrateState = {
    */
   setup?: SetupState;
   /**
+   * Get help with no model (`diagnostics.ts`, #1649): the checks of the connection, the gateway
+   * and this computer, and the one repair, while the panel is open; absent or null otherwise.
+   */
+  help?: HelpState | null;
+  /**
    * The bots' check-ins (`check-ins.ts`): their heartbeat jobs, the scheduler,
    * their own settings and the save under way. Absent until a screen reads them
    * (`refreshCheckIns`).
@@ -679,6 +1078,13 @@ export type ClawtrateState = {
    */
   usage?: UsageState;
   /**
+   * OpenClaw's own settings (`gateway-settings.ts`): the edits waiting for one Save and restart,
+   * each with its baseline, and the last write's outcome. Absent until the first edit.
+   */
+  gatewaySettings?: GatewaySettingsState;
+  /** T3 Code on the gateway and this run's sign-in window (`t3-sign-in.ts`). Absent until read. */
+  t3Code?: T3CodeState;
+  /**
    * Names bots wrote for themselves (`bot-names.ts`): one line each in that bot's conversation,
    * what happened and Undo. Absent until the first.
    */
@@ -689,10 +1095,26 @@ export type ClawtrateState = {
    */
   botNameRecord?: { stamp: GatewayStamp; changes: NameRecordChange[] } | null;
   /**
+   * Bots the Main Bot made with the person (`bot-requests.ts`): one line each in its conversation,
+   * "Made <Bot>" with Open and Undo, or why none was made. Absent until the first.
+   */
+  botRequests?: NewBotLine[];
+  /**
+   * The runs whose request for a new bot was judged, by gateway (`bot-requests.ts`): each is acted
+   * on once, ever, whatever became of its line. The latest `MAX_JUDGED_RUNS`.
+   */
+  botRequestRuns?: { gatewayId: string | null; run: string }[];
+  /**
    * Updating OpenClaw from Clawtrate (`openclaw-update.ts`): the run followed, the press being
    * sent, and why the gateway can't update itself. Absent until the first.
    */
   openclawUpdating?: OpenClawUpdateState;
+  /**
+   * On a connection that doesn't write, the reads of the last rows of tasks whose preview may be a
+   * quiet line and whose history isn't held (`quiet-tails.ts`), by task: each for the row it was
+   * read for. Gone with the rest of the state when the host is pointed at another gateway.
+   */
+  quietTails?: Record<string, QuietTail>;
   /**
    * Devices waiting for approval, as an admin connection lists them, or a notice of them on a
    * connection without admin (`device-approval.ts`). Absent until the first hello.
@@ -731,7 +1153,11 @@ export type NameLine = {
   run: string;
   whose: NameWhose;
   source: NameSource;
-  status: "renaming" | "renamed" | "undoing" | "undone" | "not-done" | "failed";
+  /**
+   * `found`: after a run the bot's identity file names it `to`, but nothing shows the run wrote
+   * it; the line offers the rename by hand (`renameBot`).
+   */
+  status: "renaming" | "renamed" | "undoing" | "undone" | "not-done" | "failed" | "found";
   /**
    * Why a rename wasn't made: a name another bot has, a name before that another bot has too (so
    * Undo couldn't put it back), the day's limit, no room, no admin, no record.
@@ -756,6 +1182,12 @@ export type NameRecordChange = {
   file: string;
   /** When the bot list confirmed the rename; a claim without it never landed, as far as known. */
   done?: number;
+  /**
+   * How far a rename that writes its file and its settings apart got (`bot-name-write.ts`):
+   * `file` until its file is known to name it, `settings` from then on. Absent in a change an
+   * earlier build made with one request, whose bot list alone says whether it landed.
+   */
+  step?: "file" | "settings";
   /** When Undo put the name back, from any device. */
   undone?: number;
 };
@@ -806,6 +1238,7 @@ export const initialScopeUpgrade: ScopeUpgradeState = {
   approveCommand: null,
   approveNote: null,
   error: null,
+  stopped: false,
 };
 
 export const initialConnectionState: ConnectionState = {
@@ -831,6 +1264,8 @@ export const initialConnectionState: ConnectionState = {
   error: null,
   retryAt: null,
   connectedAt: null,
+  hello: 0,
+  restart: null,
   paired: false,
   sendLimits: null,
 };
@@ -841,6 +1276,7 @@ export const initialDiscoveryState: DiscoveryState = {
   detail: null,
   partial: false,
   tasksRead: null,
+  botsRead: null,
 };
 
 export const initialState: ClawtrateState = {
@@ -856,6 +1292,15 @@ export const initialState: ClawtrateState = {
   routines: initialRoutinesState,
   retention: { estimated: 0, bound: 0, near: false },
   sidebar: { status: "unknown", prefs: null },
-  computer: { plugin: null, control: [], panes: {} },
+  openQuestions: { kept: null, open: [] },
+  computer: {
+    plugin: null,
+    native: null,
+    takeable: null,
+    desktop: null,
+    control: [],
+    panes: {},
+    thisMac: { status: "unavailable", bot: null },
+  },
   usage: initialUsage,
 };

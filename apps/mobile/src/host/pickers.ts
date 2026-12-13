@@ -1,0 +1,158 @@
+// The system's own pickers for "+" (F-284), from Expo's packages: Photos is the system photo
+// picker (PHPicker), which runs outside the app and needs no access to the library, so nothing
+// is asked; Camera asks for the camera, as iOS does the first time, only once Camera is chosen,
+// on a device that has one (`modules/clawtrate-camera`); Files is the document picker. Each gives
+// the app a copy in its cache, read only when the message is sent and deleted once it no longer
+// needs it (`attached.ts`); a file a held message gives back to be edited becomes such a copy
+// again (`write`). Photos asks the system for its compatible form of each, so a HEIC
+// photo comes as the JPEG the system makes of it, which every bot can read; nothing else makes a
+// picture smaller. A camera photo is a JPEG at quality 0.8, so a 12-megapixel one fits the
+// gateway's picture limit. A file goes by the name, type and size of the copy handed over.
+
+import { fromBase64 } from "@clawtrate/core";
+import * as DocumentPicker from "expo-document-picker";
+import { Directory, File, Paths } from "expo-file-system";
+import * as ImagePicker from "expo-image-picker";
+
+/** A file the person chose: the app's copy, with its name, type and size. */
+export type PickedFile = { uri: string; name: string; mimeType: string; bytes: number };
+
+/** What a picker gave: files, nothing (closed), the camera off for the app, or no camera here. */
+export type Picked =
+  | { status: "picked"; files: PickedFile[] }
+  | { status: "cancelled" }
+  | { status: "camera-off" }
+  | { status: "no-camera" };
+
+/** What modules/clawtrate-camera gives JavaScript: whether the device has a camera to open. */
+export type CameraCheck = { available(): Promise<boolean> };
+
+export type Pickers = {
+  /** Pictures and videos from the library, at most `most` of them, in the order chosen. */
+  photos(most: number): Promise<Picked>;
+  /** One photo taken now. */
+  camera(): Promise<Picked>;
+  /** Any files from Files. */
+  files(): Promise<Picked>;
+  /** A copy's content as base64. */
+  read(uri: string): Promise<string>;
+  /** Keep a file given back to be edited, from its base64, as a new copy; the copy's address. */
+  write(content: string): Promise<string>;
+  /** Let go of a copy: only the app's own, in its cache, is ever deleted. */
+  remove(uri: string, strict?: boolean): void;
+  /** Delete the copies an earlier launch left: no file chosen then is kept for this one. */
+  sweep(): void;
+};
+
+/** The folder for copies of files given back to be edited (`write`). */
+const EDITED = "Edited";
+/** The folders in the app's cache the pickers put their copies in, and nothing else. */
+const COPIES = ["ImagePicker", "DocumentPicker", EDITED];
+
+/** The type a file goes as when its picker names none, as the desktop's. */
+const UNTYPED = "application/octet-stream";
+
+/** A name's extension, without its dot; "" when it has none. */
+const extension = (name: string) => {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(dot + 1) : "";
+};
+
+/**
+ * A copy's name: the one the picker gave, ending as the copy handed over does (a photo the system
+ * handed over as JPEG is `.jpg`), else the last part of the copy's address.
+ */
+function nameOf(uri: string, given: string | null | undefined): string {
+  const own = decodeURIComponent(uri.slice(uri.lastIndexOf("/") + 1));
+  if (!given) return own || "file";
+  const handed = extension(own);
+  const named = extension(given);
+  if (!handed || named.toLowerCase() === handed.toLowerCase()) return given;
+  return `${named ? given.slice(0, -named.length - 1) : given}.${handed}`;
+}
+
+/** A copy as chosen, its size read from the copy itself: the bytes that will go. */
+function picked(uri: string, name: string | null | undefined, mimeType: string | undefined) {
+  return { uri, name: nameOf(uri, name), mimeType: mimeType || UNTYPED, bytes: new File(uri).size };
+}
+
+export function createPickers(device: CameraCheck): Pickers {
+  /** Copies written in this launch; the folder is swept at the next (`sweep`). */
+  let written = 0;
+  return {
+    photos: async (most) => {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images", "videos"],
+        allowsMultipleSelection: true,
+        // 0 would be no limit.
+        selectionLimit: Math.max(1, most),
+        orderedSelection: true,
+        // The system's compatible form: JPEG for a HEIC photo. At quality 1 nothing is made
+        // smaller: a JPEG, a GIF or WebP comes as it is, a PNG drawn again as PNG.
+        quality: 1,
+        preferredAssetRepresentationMode:
+          ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+      });
+      if (result.canceled) return { status: "cancelled" };
+      return {
+        status: "picked",
+        files: result.assets.map((each) => picked(each.uri, each.fileName, each.mimeType)),
+      };
+    },
+    camera: async () => {
+      // With no camera, UIKit would end the app rather than open the picker: nothing is asked.
+      if (!(await device.available())) return { status: "no-camera" };
+      // Asked only now that Camera was chosen; once refused, iOS asks no more and says so here.
+      const access = await ImagePicker.requestCameraPermissionsAsync();
+      if (!access.granted) return { status: "camera-off" };
+      // A JPEG at 0.8: a 12-megapixel photo stays within the gateway's picture limit.
+      const result = await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.8 });
+      if (result.canceled) return { status: "cancelled" };
+      return {
+        status: "picked",
+        files: result.assets.map((each) => picked(each.uri, each.fileName, each.mimeType)),
+      };
+    },
+    files: async () => {
+      const result = await DocumentPicker.getDocumentAsync({
+        multiple: true,
+        copyToCacheDirectory: true,
+      });
+      if (result.canceled) return { status: "cancelled" };
+      return {
+        status: "picked",
+        files: result.assets.map((each) => picked(each.uri, each.name, each.mimeType)),
+      };
+    },
+    read: (uri) => new File(uri).base64(),
+    write: async (content) => {
+      const bytes = fromBase64(content);
+      if (!bytes) throw new Error("The file's content isn't base64.");
+      const folder = new Directory(Paths.cache, EDITED);
+      folder.create({ intermediates: true, idempotent: true });
+      const copy = folder.createFile(`${Date.now()}-${(written += 1)}`, null);
+      await copy.write(bytes);
+      return copy.uri;
+    },
+    remove: (uri, strict) => {
+      if (!uri.startsWith(Paths.cache.uri)) return;
+      try {
+        const copy = new File(uri);
+        if (copy.exists) copy.delete();
+      } catch (error) {
+        if (strict) throw error;
+        // A copy that can't be deleted now is iOS's to clear with the rest of the cache.
+      }
+    },
+    sweep: () => {
+      for (const name of COPIES) {
+        try {
+          const folder = new Directory(Paths.cache, name);
+          if (folder.exists) folder.delete();
+        } catch {
+          // As above: iOS clears the cache in time.
+        }
+      }
+    },
+  };
+}

@@ -18,7 +18,7 @@
 
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, writeSync } from "node:fs";
+import { mkdtempSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { childrenReport, readProcessTable } from "../tools/dev-gateway/src/children.ts";
@@ -42,7 +42,6 @@ const ROOT = join(import.meta.dirname, "..");
 const CLI = join(ROOT, "tools/dev-gateway/src/cli.ts");
 /** Run records of this checkout's end-to-end runs. Git-ignored. */
 const RECORDS = join(ROOT, "tools/dev-gateway/.run/e2e");
-import { STATE_FILE } from "../packages/core/src/node/secure.ts";
 import { FORBIDDEN_PORTS } from "./ports.ts";
 export { FORBIDDEN_PORTS } from "./ports.ts";
 
@@ -100,15 +99,14 @@ export function runningOthers(own: string[], keep: string[] = []): string[] {
 
 /**
  * Reset one of this run's instances, only if it still holds the run this run
- * gave it, under the home it was started in when that isn't this process's. A
- * reset that fails throws with everything it printed, so a failed teardown
- * says what kept the instance.
+ * gave it. A reset that fails throws with everything it printed, so a failed
+ * teardown says what kept the instance.
  */
-export const resetInstance = (name: string, runId: string, home?: string) => {
+export const resetInstance = (name: string, runId: string) => {
   const args = ["reset", "--run-id", runId, "--instance", name];
   const result = spawnSync(process.execPath, [CLI, ...args], {
     cwd: ROOT,
-    env: home === undefined ? cliEnv() : { ...cliEnv(), HOME: home },
+    env: cliEnv(),
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -166,55 +164,45 @@ export async function stopChild(child: ChildProcess, timeoutMs = 10_000): Promis
   }
 }
 
-/** The host's kept "Show the gateway's own bot", turned on unless it already holds a choice. */
-function showGatewayBot(dataDir: string): void {
-  const file = join(dataDir, STATE_FILE);
-  const kept = existsSync(file)
-    ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, string>)
-    : {};
-  if ("show-gateway-bot" in kept) return;
-  writeFileSync(file, `${JSON.stringify({ ...kept, "show-gateway-bot": "true" }, null, 2)}\n`, {
-    mode: 0o600,
-  });
-}
-
 /**
  * The preview host, spawned behind a gate so it cannot run before it is
  * recorded. A test that quits and restarts a client starts its own with this,
  * on its own copy of the host's data, and stops it by its process.
  *
- * A host with no choice of its own starts with "Show the gateway's own bot" at its default, off
- * (F-562), as a person starts: the development gateway's own bot `main` is out of view beside
- * Juniper, the Main Bot, and the other bots. `gatewayBot: "shown"` turns it on.
- * `e2e/gateway-bot.spec.ts` checks the default.
+ * A host starts with "Show the gateway's own bot" at its default, off (F-562), as a person
+ * starts: the development gateway's own bot `main` is out of view beside Juniper, the Main Bot,
+ * and the other bots.
+ *
+ * A host on the engine (`CLAWTRATE_ENGINE` in `env`) takes no data folder: `dataDir` is null.
+ * Any other host asks for the gateway with `--gateway`, since the host's default is the engine.
  */
 export function startHost(
   instance: string,
   staticDir: string,
-  dataDir: string,
+  dataDir: string | null,
   options: {
     readOnly?: boolean;
     env?: Record<string, string>;
-    gatewayBot?: "shown" | "default";
+    /** The port to listen on; else the system picks one. */
+    port?: number;
   } = {},
 ) {
-  if (options.gatewayBot === "shown") showGatewayBot(dataDir);
   const gated: Gated = gatedSpawn(
     spawn,
     process.execPath,
     [
       join(ROOT, "apps/desktop/src/web-host/main.ts"),
+      ...(options.env?.CLAWTRATE_ENGINE === "1" ? [] : ["--gateway"]),
       "--host",
       "127.0.0.1",
       // The system picks a free port; the host prints the one it bound.
       "--port",
-      "0",
+      String(options.port ?? 0),
       "--instance",
       instance,
       "--static-dir",
       staticDir,
-      "--data-dir",
-      dataDir,
+      ...(dataDir === null ? [] : ["--data-dir", dataDir]),
       // A host pinned to the read tier: it never asks for more access.
       ...(options.readOnly ? ["--read-only"] : []),
     ],
@@ -255,9 +243,7 @@ export default async function globalSetup() {
   if (!/^[0-9a-f]{8}$/.test(run)) throw new Error(`CLAWTRATE_E2E_RUN must be 8 hex digits`);
   const name = `e2e-${run}`;
   const sentinel = `e2e-${run}-other`;
-  // An instance only some specs use is started by those specs, only where they run: the accounts
-  // instance by e2e/accounts-instance.ts, and the Computer tab's, bot voice's and others' by their
-  // own spec files.
+  // An instance only some specs use is started by the spec files that use it, only where they run.
   const own = [name, sentinel];
   // The spec's own dev-gateway calls address this run's instance.
   process.env.CLAWTRATE_DEV_INSTANCE = name;
@@ -320,10 +306,7 @@ export default async function globalSetup() {
       if (cleaned) return reject(new Error("the run was interrupted"));
       child = spawn(process.execPath, [CLI, ...args, "--instance", instance], {
         cwd: ROOT,
-        env: {
-          ...cliEnv(),
-          ...(args.includes("clawtrate-memory") ? { FS_SAFE_NATIVE_MODE: "require" } : {}),
-        },
+        env: cliEnv(),
         stdio: ["ignore", "inherit", "inherit"],
       });
       child.once("error", reject);
@@ -377,15 +360,9 @@ export default async function globalSetup() {
     // Another instance's gateway is listening before this run's starts.
     await startInstance(sentinel, "--no-seed");
     process.env.CLAWTRATE_E2E_OTHERS = JSON.stringify(runningOthers([name], [sentinel]));
-    // Every start is a fresh, seeded gateway.
-    // With the stand-in image provider, for the pictures a bot makes (e2e/ui-pictures.spec.ts).
-    await startInstance(
-      name,
-      "--with-plugin",
-      "clawtrate-memory",
-      "--with-images",
-      "--with-message-tool",
-    );
+    // Every start is a fresh, seeded gateway. Nothing listens on its desktop port: no spec
+    // uses a desktop.
+    await startInstance(name, "--desktop", "none");
     const mine = listInstances().find((row) => row.name === name);
     if (!mine?.gatewayRunning) throw new Error(`instance ${name} is not running`);
     for (const port of [mine.gatewayPort, mine.providerPort]) {

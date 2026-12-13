@@ -16,13 +16,28 @@ ARG DEJAVU_SHA256=fa9ca4d13871dd122f61258a80d01751d603b4d3ee14095d65453b4e846e17
 # and the whole update is tried three times, 10 seconds apart (#684). `--error-on=any` makes a
 # transient fetch error fail the update too, so it is retried. Only this stage uses apt. The font
 # download is retried too.
+#
+# apt is here only for bzip2, which unpacks the font archive, so the update reads one mirror: the
+# release's `main` and its updates on the Ubuntu mirror the base image names first. The updates
+# are needed because bzip2 must match the libbz2 the base image has, which is newer than the
+# release's. The security mirror and the Node package source, which the base image lists too, are
+# never asked. When the security mirror stopped answering CI's runners, every build of this image
+# waited 10 to 23 minutes on it and the checks ran out of time. bzip2 stays in this stage, so its
+# version reaches no picture.
 RUN echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries \
+  && . /etc/os-release \
+  && mirror="$(sed -n 's/^URIs: *//p' /etc/apt/sources.list.d/ubuntu.sources | head -n 1)" \
+  && test -n "$mirror" && test -n "$VERSION_CODENAME" \
+  && for suite in "$VERSION_CODENAME" "$VERSION_CODENAME-updates"; do \
+    echo "deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] $mirror $suite main"; \
+  done > /tmp/main-only.list \
+  && only="-o Dir::Etc::sourcelist=/tmp/main-only.list -o Dir::Etc::sourceparts=-" \
   && for attempt in 1 2 3; do \
-    apt-get update --error-on=any && break; \
+    apt-get update --error-on=any $only && break; \
     if [ "$attempt" = 3 ]; then echo "apt-get update failed 3 times" >&2; exit 1; fi; \
     echo "apt-get update failed, trying again in 10 seconds" >&2; sleep 10; \
   done \
-  && apt-get install -y --no-install-recommends bzip2 \
+  && apt-get install -y --no-install-recommends $only bzip2 \
   && curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o /tmp/dejavu.tar.bz2 "$DEJAVU_URL" \
   && echo "$DEJAVU_SHA256  /tmp/dejavu.tar.bz2" | sha256sum -c - \
   && mkdir /dejavu \

@@ -1,0 +1,456 @@
+// A table seen as a chart (#1370, F-640): bars or a line drawn from the rows the table shows, by
+// the person's choice of kind and columns (`chart.ts`). Drawn by the app's own code as an SVG of
+// its own elements, every label a text node; series told apart by colour and by a pattern or a
+// marker; a value inspected under the pointer or with the arrow keys; and a text alternative, the
+// chart's own data as a short table. Nothing is fetched, and nothing is kept once the file closes.
+
+import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  CHART_WORDS,
+  chartData,
+  chartLayout,
+  choiceForKind,
+  dateWords,
+  estimate,
+  hasValues,
+  inspectKey,
+  lineXColumns,
+  ROW_NUMBER,
+  shownText,
+  valueColumns,
+  valueWords,
+  withX,
+  type ChartChoice,
+  type ChartData,
+  type ColumnKind,
+  type Measure,
+} from "./chart.ts";
+import { MAX_CHART_SERIES } from "@clawtrate/core";
+
+/** Markers are drawn on a line with no more points than this; past it the line alone. */
+const MARKED_POINTS = 60;
+
+export function TableChart({
+  head,
+  rows,
+  kinds,
+  choice,
+  onChoice,
+  name,
+  onLeave = () => {},
+}: {
+  head: readonly string[];
+  /** The rows the table shows now, filtered and sorted. */
+  rows: readonly (readonly string[])[];
+  kinds: readonly ColumnKind[];
+  /** What to draw; null when the table has nothing to chart. */
+  choice: ChartChoice | null;
+  onChoice: (choice: ChartChoice) => void;
+  name: string;
+  /** Escape with nothing to clear: back to the table. */
+  onLeave?: () => void;
+}) {
+  const data = useMemo(
+    () => (choice ? chartData(head, rows, kinds, choice) : null),
+    [head, rows, kinds, choice],
+  );
+  // Escape anywhere in the chart, its choices included, is the chart's: back to the table.
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    event.preventDefault();
+    event.stopPropagation();
+    onLeave();
+  };
+  if (!choice || !data)
+    return (
+      <p className="reader-why chart-none" tabIndex={-1} onKeyDown={onKeyDown}>
+        {CHART_WORDS.nothing}
+      </p>
+    );
+  return (
+    <div className="table-chart" data-testid="table-chart" onKeyDown={onKeyDown}>
+      <ChartControls head={head} kinds={kinds} choice={choice} onChoice={onChoice} />
+      {data.left > 0 && (
+        <p className="reader-why">{CHART_WORDS.cut(data.rows.length, data.left)}</p>
+      )}
+      {hasValues(data) ? (
+        <ChartDrawing data={data} name={name} onLeave={onLeave} />
+      ) : (
+        <p className="reader-why chart-none">{CHART_WORDS.noValues}</p>
+      )}
+    </div>
+  );
+}
+
+/** The kind, the column of categories or x values, and the columns of values, each changeable. */
+function ChartControls({
+  head,
+  kinds,
+  choice,
+  onChoice,
+}: {
+  head: readonly string[];
+  kinds: readonly ColumnKind[];
+  choice: ChartChoice;
+  onChoice: (choice: ChartChoice) => void;
+}) {
+  const columnName = (column: number) =>
+    column === ROW_NUMBER
+      ? "Row number"
+      : shownText(head[column]?.trim() || `Column ${column + 1}`);
+  const lineXs = lineXColumns(kinds);
+  const xs =
+    choice.kind === "line"
+      ? lineXs
+      : [...head.map((_, column) => column).filter((c) => kinds[c] !== "empty"), ROW_NUMBER];
+  const values = valueColumns(kinds, choice.x);
+  // A new kind or x keeps the columns of values chosen, or takes the first one left: never none.
+  const setKind = (kind: ChartChoice["kind"]) => {
+    const next = choiceForKind(kinds, choice, kind);
+    if (next) onChoice(next);
+  };
+  const setX = (x: number) => onChoice({ kind: choice.kind, ...withX(kinds, choice, x) });
+  const toggle = (column: number) => {
+    const on = choice.values.includes(column);
+    if (on && choice.values.length === 1) return;
+    onChoice({
+      ...choice,
+      values: on
+        ? choice.values.filter((each) => each !== column)
+        : [...choice.values, column].sort((a, b) => a - b),
+    });
+  };
+  return (
+    <div className="chart-controls">
+      <div className="seg" role="radiogroup" aria-label="Kind of chart">
+        {(["bars", "line"] as const).map((kind) => (
+          <button
+            key={kind}
+            type="button"
+            role="radio"
+            aria-checked={choice.kind === kind}
+            disabled={kind === "line" && lineXs.length === 0}
+            onClick={() => setKind(kind)}
+          >
+            {kind === "bars" ? "Bars" : "Line"}
+          </button>
+        ))}
+      </div>
+      <label className="chart-pick">
+        <span>{choice.kind === "line" ? "Along" : "By"}</span>
+        {/* Its full name says which axis, and starts with the word shown. */}
+        <select
+          aria-label={choice.kind === "line" ? "Along the horizontal axis" : "By category"}
+          value={choice.x}
+          onChange={(event) => setX(Number(event.target.value))}
+        >
+          {xs.map((column) => (
+            <option key={column} value={column}>
+              {columnName(column)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="chart-values" role="group" aria-label="Values drawn">
+        {values.map((column) => {
+          const on = choice.values.includes(column);
+          return (
+            <button
+              key={column}
+              type="button"
+              className="chart-value"
+              aria-pressed={on}
+              disabled={!on && choice.values.length >= MAX_CHART_SERIES}
+              aria-label={`${columnName(column)} values`}
+              onClick={() => toggle(column)}
+            >
+              {columnName(column)}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** The marker of each series on a line, so they differ by more than colour. */
+function Marker({ series, x, y, size }: { series: number; x: number; y: number; size: number }) {
+  const r = size / 2;
+  if (series === 1) return <rect x={x - r} y={y - r} width={size} height={size} />;
+  if (series === 2)
+    return <polygon points={`${x},${y - r - 1} ${x + r + 1},${y + r} ${x - r - 1},${y + r}`} />;
+  if (series === 3)
+    return (
+      <polygon points={`${x},${y - r - 1} ${x + r + 1},${y} ${x},${y + r + 1} ${x - r - 1},${y}`} />
+    );
+  return <circle cx={x} cy={y} r={r} />;
+}
+
+/** A measure of axis text in the chart's own font, made once; the estimate where the page can't. */
+function textMeasure(): Measure {
+  if (typeof document === "undefined") return estimate;
+  const context = document.createElement("canvas").getContext("2d");
+  if (!context) return estimate;
+  const family = getComputedStyle(document.body).fontFamily || "sans-serif";
+  context.font = `11px ${family}`;
+  return (text) => context.measureText(text).width;
+}
+
+export function ChartDrawing({
+  data,
+  name,
+  onLeave = () => {},
+}: {
+  data: ChartData;
+  name: string;
+  /** Escape with nothing inspected: back to the table. */
+  onLeave?: () => void;
+}) {
+  const id = useId().replace(/:/g, "");
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const [measure, setMeasure] = useState<Measure>(() => estimate);
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    setMeasure(() => textMeasure());
+    const fit = () => setWidth(Math.floor(box.clientWidth));
+    fit();
+    if (typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(fit);
+    watch.observe(box);
+    return () => watch.disconnect();
+  }, []);
+  // The row inspected, for the data it was inspected in: a new choice or new rows clear it.
+  const [inspect, setInspect] = useState<{ data: ChartData; at: number | null }>({
+    data,
+    at: null,
+  });
+  const at = inspect.data === data ? inspect.at : null;
+  const setAt = (next: number | null) => setInspect({ data, at: next });
+  const geometry = useMemo(
+    () => (width > 0 ? chartLayout(data, width, measure) : null),
+    [data, width, measure],
+  );
+  const count = data.rows.length;
+
+  const nearest = (clientX: number) => {
+    const box = boxRef.current?.getBoundingClientRect();
+    if (!box || !geometry || count === 0) return null;
+    const x = clientX - box.left;
+    let best = 0;
+    for (let row = 1; row < count; row += 1)
+      if (Math.abs(geometry.xs[row]! - x) < Math.abs(geometry.xs[best]! - x)) best = row;
+    return best;
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const next = inspectKey(event.key, at, count);
+    // Escape is the chart's own: it clears what is shown, else goes back to the table; it never
+    // goes on to close the file.
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (next === "clear") setAt(null);
+      else onLeave();
+      return;
+    }
+    if (next === null || next === "clear") return;
+    event.preventDefault();
+    setAt(next);
+  };
+
+  const series = data.series.length;
+  const shown = at === null ? null : data.rows[at];
+  const inspected = shown && {
+    label: shownText(
+      data.kind === "line" && data.xIsDate && shown.x !== null ? dateWords(shown.x) : shown.whole,
+    ),
+    values: data.series.map(
+      (each, index) =>
+        `${shownText(each)}: ${shown.values[index] === null ? valueWords(null) : shownText(shown.cells[index]!)}`,
+    ),
+  };
+  const title = `${data.series.map(shownText).join(", ")} by ${shownText(data.xName)}`;
+
+  return (
+    <div className="chart-area">
+      {series > 1 ? (
+        <ul className="chart-legend" aria-hidden="true">
+          {data.series.map((each, index) => (
+            <li key={index}>
+              <svg width="14" height="14" viewBox="0 0 14 14" className={`chart-s${index + 1}`}>
+                {data.kind === "bars" ? (
+                  <rect x="1" y="1" width="12" height="12" rx="2" fill={`url(#${id}-p${index})`} />
+                ) : (
+                  <Marker series={index} x={7} y={7} size={8} />
+                )}
+              </svg>
+              <span>{shownText(each)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="chart-unit" aria-hidden="true">
+          {shownText(data.series[0] ?? "")}
+        </p>
+      )}
+      <div
+        className="chart-box"
+        ref={boxRef}
+        tabIndex={0}
+        role="group"
+        aria-label={`Chart of ${title}. Arrow keys go through the values.`}
+        aria-describedby={`${id}-table`}
+        onKeyDown={onKeyDown}
+        onPointerMove={(event) => setAt(nearest(event.clientX))}
+        onPointerLeave={() => setAt(null)}
+        onBlur={() => setAt(null)}
+        data-testid="chart-box"
+      >
+        {width > 0 && !geometry && (
+          <p className="reader-why chart-none" data-testid="chart-cannot">
+            {CHART_WORDS.cannotDraw}
+          </p>
+        )}
+        {geometry && (
+          <svg
+            width={geometry.width}
+            height={geometry.height}
+            viewBox={`0 0 ${geometry.width} ${geometry.height}`}
+            aria-hidden="true"
+            className="chart-svg"
+          >
+            <defs>
+              {data.series.map((_, index) => (
+                <pattern
+                  key={index}
+                  id={`${id}-p${index}`}
+                  width="6"
+                  height="6"
+                  patternUnits="userSpaceOnUse"
+                  patternTransform="rotate(45)"
+                >
+                  <rect width="6" height="6" className={`chart-fill-${index + 1}`} />
+                  {index === 1 && <line x1="0" y1="0" x2="0" y2="6" className="chart-hatch" />}
+                  {index === 2 && <circle cx="3" cy="3" r="1.2" className="chart-dot" />}
+                  {index === 3 && <path d="M0 3H6M3 0V6" className="chart-hatch" />}
+                </pattern>
+              ))}
+            </defs>
+            {geometry.yTicks.map((tick, index) => (
+              <g key={index}>
+                <line
+                  x1={geometry.left}
+                  x2={geometry.left + geometry.plotWidth}
+                  y1={tick.y}
+                  y2={tick.y}
+                  className={tick.zero ? "chart-zero" : "chart-grid"}
+                />
+                <text
+                  x={geometry.left - 6}
+                  y={tick.y}
+                  dy="0.32em"
+                  textAnchor="end"
+                  className="chart-tick"
+                >
+                  {tick.words}
+                </text>
+              </g>
+            ))}
+            {geometry.xTicks.map((tick, index) => (
+              <text
+                key={index}
+                x={tick.x}
+                y={geometry.top + geometry.plotHeight + 18}
+                textAnchor="middle"
+                className="chart-tick"
+              >
+                {tick.words}
+              </text>
+            ))}
+            {geometry.bars.map((bar) => (
+              <rect
+                key={`${bar.row}-${bar.series}`}
+                x={bar.x}
+                y={bar.y}
+                width={bar.width}
+                height={bar.height}
+                rx={Math.min(2, bar.width / 2)}
+                fill={`url(#${id}-p${bar.series})`}
+                className={at === bar.row ? "chart-mark chart-on" : "chart-mark"}
+              />
+            ))}
+            {geometry.lines.map((line) => (
+              <g key={line.series} className={`chart-s${line.series + 1}`}>
+                {line.paths.map((d, index) => (
+                  <path key={index} d={d} className="chart-line" />
+                ))}
+                {line.points.map((point) =>
+                  count <= MARKED_POINTS || point.alone || at === point.row ? (
+                    <Marker
+                      key={point.row}
+                      series={line.series}
+                      x={point.x}
+                      y={point.y}
+                      size={at === point.row ? 11 : 8}
+                    />
+                  ) : null,
+                )}
+              </g>
+            ))}
+            {at !== null && data.kind === "line" && (
+              <line
+                x1={geometry.xs[at]}
+                x2={geometry.xs[at]}
+                y1={geometry.top}
+                y2={geometry.top + geometry.plotHeight}
+                className="chart-rule"
+              />
+            )}
+          </svg>
+        )}
+        {inspected && at !== null && geometry && (
+          <div
+            className="chart-tip"
+            style={{
+              left: Math.min(Math.max(8, geometry.xs[at]! + 10), Math.max(8, width - 230)),
+              top: geometry.top + 4,
+            }}
+            data-testid="chart-tip"
+          >
+            <strong>{inspected.label}</strong>
+            {inspected.values.map((each, index) => (
+              <span key={index}>{each}</span>
+            ))}
+          </div>
+        )}
+      </div>
+      <span className="visually-hidden" role="status" aria-live="polite">
+        {inspected ? `${inspected.label}: ${inspected.values.join(", ")}` : ""}
+      </span>
+      <table className="visually-hidden" id={`${id}-table`}>
+        <caption>{`${shownText(name)}: ${title}`}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{shownText(data.xName)}</th>
+            {data.series.map((each, index) => (
+              <th key={index} scope="col">
+                {shownText(each)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {data.rows.map((row, index) => (
+            <tr key={index}>
+              <th scope="row">{shownText(row.whole)}</th>
+              {row.values.map((value, s) => (
+                <td key={s}>{value === null ? valueWords(null) : shownText(row.cells[s]!)}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

@@ -1,22 +1,36 @@
 // Pieces the account screens share (docs/design/bots.md, section 2): notes,
 // results, the waiting line, commands and codes with their copy buttons, the
-// model and effort selects, the access bar for admin, and the announcer.
+// model and effort selects, the bar that says admin was granted, and the announcer.
 
-import type { ConnectionState, HostInfo } from "@clawtrate/core";
+import { MAX_BOT_JOB_CHARS, NEEDS_A_JOB, type ConnectionState } from "@clawtrate/core";
+import { JOB_EXAMPLE, JOB_PROMPT, jobGiven } from "./setup-ask.ts";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { useCommand } from "../bridge.tsx";
-import { copyText } from "../clipboard.ts";
+import { CopyFace, useCopied } from "../copied.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
-import {
-  CheckIcon,
-  ChevronIcon,
-  ClockIcon,
-  CloseIcon,
-  CopyIcon,
-  EyeIcon,
-  WarnIcon,
-} from "../icons.tsx";
+import { CheckIcon, ChevronIcon, ClockIcon, CloseIcon, CopyIcon, WarnIcon } from "../icons.tsx";
 import { CopyValue } from "../AccessBar.tsx";
+import { CommandText } from "../CommandText.tsx";
+
+/**
+ * A state that can be well or unwell (rule 12): a dot and words, at a row's right end. The dot
+ * takes the state's tone; amber only where something needs the person (rule 13).
+ */
+export function StateDot({
+  tone,
+  word,
+  testId,
+}: {
+  tone: "ok" | "warn" | "danger" | null;
+  word: string;
+  testId?: string;
+}) {
+  return (
+    <span className="settings-card-state" data-testid={testId}>
+      <span className="settings-card-dot" data-tone={tone ?? undefined} aria-hidden="true" />
+      {word}
+    </span>
+  );
+}
 
 /** A sentence on a soft fill: neutral, something to act on, or a failure. */
 export function Note({
@@ -86,7 +100,7 @@ export function Wait({ children }: { children: ReactNode }) {
   );
 }
 
-/** A command to run on the gateway's machine. It breaks between words, never inside one. */
+/** A command to run on the gateway's machine. It breaks between words (`CommandText`). */
 export function CommandBlock({
   command,
   label,
@@ -96,15 +110,11 @@ export function CommandBlock({
   label: string;
   onCopied?: () => void;
 }) {
-  const [state, setState] = useState<"idle" | "copied" | "manual">("idle");
+  const [manual, setManual] = useState(false);
+  const { copied, press, copy: copyNow } = useCopied();
   const codeRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (state === "idle") return;
-    const timer = setTimeout(() => setState("idle"), 1400);
-    return () => clearTimeout(timer);
-  }, [state]);
   const copy = async () => {
-    const result = await copyText(command);
+    const result = await copyNow(command);
     if (result === "manual" && codeRef.current) {
       const range = document.createRange();
       range.selectNodeContents(codeRef.current);
@@ -112,36 +122,35 @@ export function CommandBlock({
       selection?.removeAllRanges();
       selection?.addRange(range);
     }
-    setState(result);
+    setManual(result === "manual");
     onCopied?.();
   };
   return (
     <>
       <div className="command command-line" data-testid="command">
         <code ref={codeRef}>
-          {command.split(" ").map((token, index) => (
-            <span key={index}>
-              {index > 0 ? " " : ""}
-              <span className="b-tok">{token}</span>
-            </span>
-          ))}
+          <CommandText command={command} />
         </code>
         <button
           type="button"
           className="icon-button copy"
           data-variant="quiet"
           aria-label={label}
-          title={state === "copied" ? "Copied" : label}
-          data-copied={state === "copied" || undefined}
+          title={copied ? "Copied" : label}
+          data-copied={copied || undefined}
           onClick={() => void copy()}
         >
-          {state === "copied" ? <CheckIcon /> : <CopyIcon />}
+          <CopyFace copied={copied}>
+            <CopyIcon />
+          </CopyFace>
         </button>
       </div>
       <p className="visually-hidden" role="status">
-        {state === "copied"
-          ? "Copied command"
-          : state === "manual"
+        {/* Said again on every copy: words that didn't change wouldn't be, so each other copy's
+            end in a no-break space, which nothing reads. */}
+        {copied
+          ? `Copied command${press % 2 === 0 ? "\u00a0" : ""}`
+          : manual
             ? "The command is selected. Copy it with your keyboard."
             : ""}
       </p>
@@ -195,6 +204,8 @@ export function Select({
   onChoose,
   disabled,
   testId,
+  labelShown = true,
+  none,
 }: {
   label: string;
   value: string;
@@ -206,6 +217,10 @@ export function Select({
   onChoose: (value: string) => void;
   disabled?: boolean;
   testId?: string;
+  /** False where a heading above already says it: the label is then only the select's name. */
+  labelShown?: boolean;
+  /** What the select shows when its value is none of its choices; else the value itself. */
+  none?: string;
 }) {
   // Where the menu opens: the select's own box, taken when it opens.
   const [anchor, setAnchor] = useState<{ rect: DOMRect; element: HTMLButtonElement } | null>(null);
@@ -311,6 +326,7 @@ export function Select({
     );
   const shown =
     [...choices, ...(section?.choices ?? [])].find((choice) => choice.value === value)?.label ??
+    none ??
     value;
   const rect = anchor?.rect ?? null;
   // The menu stays inside the dialog it opens in (or the window): under the select when it fits,
@@ -337,6 +353,7 @@ export function Select({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`${label}: ${shown}`}
+        data-label={labelShown ? undefined : "hidden"}
         disabled={unavailable}
         data-testid={testId}
         onClick={(event) => (open ? setAnchor(null) : openFrom(event.currentTarget))}
@@ -347,7 +364,7 @@ export function Select({
           }
         }}
       >
-        <small>{label}</small>
+        {labelShown && <small>{label}</small>}
         <span>{shown}</span>
         <ChevronIcon />
       </button>
@@ -375,11 +392,14 @@ export function Select({
 }
 
 /** One polite live region and a way to speak into it. */
-export function useAnnouncer(): [ReactNode, (text: string) => void] {
+export function useAnnouncer(): [ReactNode, (text: string, still?: () => boolean) => void] {
   const [text, setText] = useState("");
-  const announce = useCallback((next: string) => {
+  // `still` says whether the words still apply when the frame comes.
+  const announce = useCallback((next: string, still?: () => boolean) => {
     setText("");
-    requestAnimationFrame(() => setText(next));
+    requestAnimationFrame(() => {
+      if (still?.() ?? true) setText(next);
+    });
   }, []);
   const node = (
     <p className="visually-hidden" role="status" aria-live="polite" data-testid="b-announcer">
@@ -392,143 +412,6 @@ export function useAnnouncer(): [ReactNode, (text: string) => void] {
 /** Whether the request under way asks for admin. */
 export function askingAdmin(connection: ConnectionState): boolean {
   return connection.upgrade.scopes.includes("operator.admin");
-}
-
-/**
- * The access bar of conversation.md section 3, asking for admin, with this
- * screen's words (bots.md section 2). The command and the request id are the
- * host's. The engine waits on the gateway's answer continuously, as the
- * conversation's bar says, so there is no "Check now" and no countdown.
- */
-export function AdminBar({
-  connection,
-  info,
-  need,
-}: {
-  connection: ConnectionState;
-  info: HostInfo;
-  need: string;
-}) {
-  const send = useCommand();
-  const ask = () => void send({ type: "requestAccess", tier: "admin" }).catch(() => {});
-  const upgrade = connection.upgrade;
-  const mine = askingAdmin(connection);
-  const status = mine ? upgrade.status : "idle";
-  const readOnly = info.readOnly || !connection.canWrite;
-  let body: ReactNode;
-  let action: ReactNode = null;
-  let tone: "danger" | undefined;
-  if (connection.status === "connected" && connection.fullPairing && !info.readOnly) {
-    // A full pairing the gateway granted less: its limit stands, and nothing asks again (§2).
-    // Said only while connected: a drop clears the scopes until the next hello.
-    body = (
-      <>
-        <b>OpenClaw granted less than full control.</b> {need}
-      </>
-    );
-  } else if (info.readOnly) {
-    body = (
-      <>
-        <b>Read-only.</b> {need} This connection only reads.
-      </>
-    );
-  } else if (status === "requesting") body = "Asking the gateway…";
-  else if (status === "approved")
-    body = (
-      <>
-        <b>Approved.</b> Connecting again with the new access…
-      </>
-    );
-  else if (status === "pending")
-    body = (
-      <>
-        <b>Waiting for the gateway's owner.</b>
-        {upgrade.approveCommand
-          ? " Approve this request on the gateway's machine:"
-          : " The owner approves this request on the gateway's machine."}
-      </>
-    );
-  else if (status === "rejected") {
-    body = (
-      <>
-        <b>The request was denied.</b> Nothing changed. This device keeps the access it had.
-      </>
-    );
-    action = (
-      <button type="button" className="button" data-size="sm" onClick={ask}>
-        Request again
-      </button>
-    );
-  } else if (status === "expired") {
-    body = (
-      <>
-        <b>The request expired</b> before it was approved.
-      </>
-    );
-    action = (
-      <button type="button" className="button" data-size="sm" onClick={ask}>
-        Request again
-      </button>
-    );
-  } else if (status === "error") {
-    tone = "danger";
-    body = (
-      <>
-        <b>Couldn't send the request.</b> {upgrade.error}
-      </>
-    );
-    action = (
-      <button type="button" className="button" data-size="sm" onClick={ask}>
-        Try again
-      </button>
-    );
-  } else {
-    body = (
-      <>
-        <b>{readOnly ? "Read-only." : "Admin access needed."}</b> {need}
-      </>
-    );
-    action = (
-      <button type="button" className="button" data-variant="primary" data-size="sm" onClick={ask}>
-        Request admin access
-      </button>
-    );
-  }
-  if (connection.status !== "connected" || info.readOnly || connection.fullPairing) action = null;
-  const pending = status === "pending";
-  return (
-    <section
-      className="access-bar"
-      role="region"
-      aria-label="Access"
-      data-tone={tone}
-      data-status={info.readOnly ? "pinned" : status}
-      data-testid="admin-bar"
-    >
-      <div className="access-row">
-        <EyeIcon />
-        <span className="shelf-text" aria-live="polite">
-          {body}
-        </span>
-        {action}
-      </div>
-      {pending && upgrade.approveCommand && (
-        <CommandBlock command={upgrade.approveCommand} label="Copy approve command" />
-      )}
-      {pending && (
-        <p className="access-wait">
-          This changes by itself as soon as the owner approves or denies the request, or it expires.
-        </p>
-      )}
-      {pending && upgrade.requestId && (
-        <div className="access-id">
-          <span className="mono">Request {upgrade.requestId.slice(0, 8)}</span>
-          <CopyValue value={upgrade.requestId} label="Copy request id" />
-          {upgrade.approveNote && <span>{upgrade.approveNote}</span>}
-        </div>
-      )}
-    </section>
-  );
 }
 
 /**
@@ -573,5 +456,48 @@ export function GrantedBar() {
         </span>
       </div>
     </section>
+  );
+}
+
+/**
+ * "What is it for?" (#1444), as New bot asks it: a bot's job, required. Duplicate and Import a bot
+ * show it filled with the job read, or empty, and say that it's needed while it's empty.
+ */
+export function JobField({
+  value,
+  onChange,
+  disabled,
+  testId,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  disabled: boolean;
+  testId: string;
+}) {
+  const id = useId();
+  const empty = !jobGiven(value);
+  return (
+    <>
+      <label className="b-field">
+        <span>{JOB_PROMPT}</span>
+        <textarea
+          className="input b-job"
+          rows={2}
+          maxLength={MAX_BOT_JOB_CHARS}
+          placeholder={JOB_EXAMPLE}
+          value={value}
+          disabled={disabled}
+          data-testid={testId}
+          aria-invalid={empty || undefined}
+          aria-describedby={empty ? `${id}-error` : undefined}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </label>
+      {empty && (
+        <p className="b-field-error" id={`${id}-error`}>
+          {NEEDS_A_JOB}
+        </p>
+      )}
+    </>
   );
 }

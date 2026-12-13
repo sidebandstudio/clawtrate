@@ -318,6 +318,26 @@ export function fittedReach(outline: Outline, fit: number, shift: [number, numbe
   return reach;
 }
 
+/** The box an outline, drawn with this fit and shift, covers on the grid. */
+export function fittedBox(
+  outline: Outline,
+  fit: number,
+  shift: [number, number],
+): { left: number; right: number; top: number; bottom: number } {
+  const box = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
+  for (const [pad, points] of outline) {
+    const width = pad < 0 ? -pad : pad * fit;
+    for (const [x, y] of points) {
+      const [u, v] = [20 + shift[0] + fit * (x - 20), 20 + shift[1] + fit * (y - 20)];
+      box.left = Math.min(box.left, u - width);
+      box.right = Math.max(box.right, u + width);
+      box.top = Math.min(box.top, v - width);
+      box.bottom = Math.max(box.bottom, v + width);
+    }
+  }
+  return box;
+}
+
 /**
  * How far any visible point of the scene, fitted, reaches from the grid's
  * centre: the same outline as `sceneReach`, a little tighter on strokes, and

@@ -22,7 +22,9 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
+import { atStart, engineMachine } from "../format.ts";
 import { CloseIcon } from "../icons.tsx";
+import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
   changedLine,
   confirmLabel,
@@ -30,28 +32,35 @@ import {
   deletedOnClose,
   deleteOffer,
   finalLine,
+  STOPS_WORK,
   FOLDER_OPTION,
   folderOption,
-  KEEPS_HEADING,
+  keepsHeading,
   mainBotLine,
   newestOnly,
+  removesHeading,
   resultView,
 } from "./delete-words.ts";
 import { Dialog } from "./Dialog.tsx";
-import { AdminBar, Note, Wait } from "./parts.tsx";
+import { Note, Wait } from "./parts.tsx";
 
 type Phase =
   | { at: "reading" }
   | { at: "read-failed"; message: string }
   | { at: "confirm"; read: BotDeleteRead; note: string | null; tone: "warn" | "danger" }
   | { at: "deleting"; read: BotDeleteRead }
-  /** `checking`: the bot list is being read again, the outcome kept; `checkError`: that read failed. */
+  /**
+   * `checking`: the bot list is being read again, the outcome kept; `checkError`: that read failed.
+   * `finishing`: Finish removing is under way; `finishError`: it sent nothing, and why.
+   */
   | {
       at: "result";
       read: BotDeleteRead;
       outcome: BotDeleteOutcome;
       checking?: boolean;
       checkError?: string;
+      finishing?: boolean;
+      finishError?: string;
     };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -89,6 +98,8 @@ export function DeleteBot({
   // hadn't said which it is yet, the stamp its first read came with. Another gateway, or the host
   // pointed at a gateway anew, ends the dialog.
   const origin = useRef<GatewayStamp>(gatewayStamp(connection));
+  // On the engine, the machine the bot lives on, named where the gateway was.
+  const on = engineMachine(connection);
   const [elsewhere, setElsewhere] = useState<"gateway" | "connection" | null>(null);
   const fromElsewhere = useCallback((facts: BotDeleteRead) => {
     const opened = origin.current;
@@ -126,18 +137,20 @@ export function DeleteBot({
       (facts) => {
         if (!live.current || !newest() || fromElsewhere(facts)) return;
         const name = nameOf(facts);
-        if (!folderOption(name, facts).enabled) setRemoveFolder(false);
+        if (!folderOption(name, facts, on).enabled) setRemoveFolder(false);
         const why = facts.main
           ? mainBotLine(name)
           : !facts.listed
-            ? `${name} is no longer listed on the gateway.`
+            ? on === undefined
+              ? `${name} is no longer listed on the gateway.`
+              : `${name} is no longer on ${on}.`
             : null;
         ask(facts, why, "warn");
       },
       (error: unknown) =>
         live.current && newest() && setPhase({ at: "read-failed", message: message(error) }),
     );
-  }, [bridge, bot.id, nameOf, fromElsewhere, ask, beginRead]);
+  }, [bridge, bot.id, nameOf, fromElsewhere, ask, beginRead, on]);
   useEffect(load, [load]);
   const read = () => {
     setPhase({ at: "reading" });
@@ -147,7 +160,12 @@ export function DeleteBot({
   // Check again after a result only reads the bot list. An answer that never came is followed
   // by a fresh confirmation while the bot is listed; otherwise the outcome stays, with the list.
   const recheck = (facts: BotDeleteRead, outcome: BotDeleteOutcome) => {
-    if (outcome.kind === "changed" || outcome.kind === "not-sent" || outcome.kind === "unread")
+    if (
+      outcome.kind === "changed" ||
+      outcome.kind === "not-sent" ||
+      outcome.kind === "unread" ||
+      outcome.kind === "finished"
+    )
       return;
     setPhase({ at: "result", read: facts, outcome, checking: true });
     const newest = beginRead();
@@ -156,9 +174,10 @@ export function DeleteBot({
         if (!live.current || !newest() || fromElsewhere(fresh)) return;
         if (outcome.kind === "unconfirmed" && fresh.listed) {
           // A bot that is now the Main Bot isn't offered again: the line says why, not "again".
+          const who = on === undefined ? "The gateway" : atStart(on);
           const line = fresh.main
-            ? `The gateway didn't confirm the last delete, and it still lists ${nameOf(fresh)}. ${mainBotLine(nameOf(fresh))}`
-            : `The gateway didn't confirm the last delete, and it still lists ${nameOf(fresh)}. Check what goes, then delete again.`;
+            ? `${who} didn't confirm the last delete, and it still lists ${nameOf(fresh)}. ${mainBotLine(nameOf(fresh))}`
+            : `${who} didn't confirm the last delete, and it still lists ${nameOf(fresh)}. Check what goes, then delete again.`;
           setRemoveFolder(false);
           ask(fresh, line, "warn");
           setSaid(line);
@@ -171,13 +190,37 @@ export function DeleteBot({
           ...(fresh.listed && fresh.name !== null ? { listedAs: fresh.name } : {}),
         };
         setPhase({ at: "result", read: facts, outcome: next });
-        const view = resultView(nameOf(facts), next);
+        const view = resultView(nameOf(facts), next, on);
         if (view) setSaid(view.title);
       },
       (error: unknown) => {
         if (!live.current || !newest()) return;
         setPhase({ at: "result", read: facts, outcome, checkError: message(error) });
         setSaid(`Couldn't read the gateway's bot list: ${message(error)}`);
+      },
+    );
+  };
+
+  // Finish removing (#1648): the gateway left the cleanup unfinished, and is asked once more. A
+  // refusal before anything was sent keeps the outcome there was, with why.
+  const finish = (facts: BotDeleteRead, outcome: BotDeleteOutcome) => {
+    setPhase({ at: "result", read: facts, outcome, finishing: true });
+    const name = nameOf(facts);
+    const kept = (why: string) => {
+      setPhase({ at: "result", read: facts, outcome, finishError: why });
+      setSaid(`Couldn't finish removing ${name}: ${why}`);
+    };
+    bridge.invoke({ type: "finishBotDelete", botId: bot.id, stamp: facts.stamp }).then(
+      (next) => {
+        if (!live.current) return;
+        if (next.kind === "not-sent" || next.kind === "unread" || next.kind === "changed")
+          return kept("message" in next ? next.message : "Nothing was sent.");
+        setPhase({ at: "result", read: facts, outcome: next });
+        const view = resultView(name, next, on);
+        if (view) setSaid([view.title, ...view.lines.map((line) => line.text)].join(" "));
+      },
+      (error: unknown) => {
+        if (live.current) kept(message(error));
       },
     );
   };
@@ -219,13 +262,13 @@ export function DeleteBot({
           if (outcome.kind === "changed") {
             // Anything changed: the person reviews again, and the folder is asked for again.
             setRemoveFolder(false);
-            const line = changedLine(nameOf(outcome.read), outcome);
+            const line = changedLine(nameOf(outcome.read), outcome, on);
             ask(outcome.read, line, "warn");
             if (line) setSaid(line);
             return;
           }
           setPhase({ at: "result", read: facts, outcome });
-          const view = resultView(name, outcome);
+          const view = resultView(name, outcome, on);
           if (view) setSaid(view.title);
         },
         (error: unknown) => {
@@ -239,7 +282,7 @@ export function DeleteBot({
             listed: null,
           };
           setPhase({ at: "result", read: facts, outcome: lost });
-          const view = resultView(name, lost);
+          const view = resultView(name, lost, on);
           if (view) setSaid(view.title);
         },
       );
@@ -273,6 +316,8 @@ export function DeleteBot({
   let title: string;
   let body: ReactNode;
   let foot: ReactNode;
+  // On the engine, the sentence of what happens to the bot's work, once it is on screen (F-050).
+  let stopsShown = false;
   if (elsewhere && !busy) {
     // A delete under way is the host's to finish; its answer isn't shown over another gateway.
     title = `Delete ${name}?`;
@@ -280,8 +325,8 @@ export function DeleteBot({
       <Note tone="warn" testId="delete-elsewhere">
         <p>
           {elsewhere === "gateway"
-            ? "Clawtrate is now connected to another gateway, so this dialog no longer applies. Nothing more was sent."
-            : "The connection to the gateway changed since this dialog opened, so it no longer applies. Nothing more was sent."}
+            ? `Clawtrate is now connected to another ${on === undefined ? "gateway" : "machine"}, so this dialog no longer applies. Nothing more was sent.`
+            : `The connection to ${on ?? "the gateway"} changed since this dialog opened, so it no longer applies. Nothing more was sent.`}
         </p>
       </Note>
     );
@@ -294,7 +339,11 @@ export function DeleteBot({
     );
   } else if (phase.at === "reading") {
     title = `Delete ${name}?`;
-    body = <Wait>Reading what {name} has on the gateway…</Wait>;
+    body = (
+      <Wait>
+        Reading what {name} has on {on ?? "the gateway"}…
+      </Wait>
+    );
     foot = (
       <div className="b-actions b-delete-actions">
         <button type="button" className="button" data-variant="quiet" onClick={close}>
@@ -323,7 +372,7 @@ export function DeleteBot({
       </div>
     );
   } else if (phase.at === "result") {
-    const view = resultView(name, phase.outcome)!;
+    const view = resultView(name, phase.outcome, on)!;
     title = view.title;
     body = (
       <ul className="b-delete-result" data-testid="delete-result">
@@ -332,10 +381,29 @@ export function DeleteBot({
             {line.text}
           </li>
         ))}
-        {phase.checking && <li>Reading the gateway&apos;s bot list again…</li>}
+        {phase.checking && (
+          <li>
+            {on === undefined
+              ? "Reading the gateway's bot list again…"
+              : `Reading the bot list on ${on} again…`}
+          </li>
+        )}
+        {phase.finishing && <li>Asking the gateway to finish removing {name}…</li>}
         {phase.checkError && (
           <li data-tone="warn">
             Couldn&apos;t read the gateway&apos;s bot list: {phase.checkError}
+          </li>
+        )}
+        {phase.finishError && (
+          <li data-tone="warn">
+            Couldn&apos;t finish removing {name}: {phase.finishError}
+          </li>
+        )}
+        {view.detail !== undefined && (
+          <li className="b-delete-detail">
+            The gateway&apos;s message{" "}
+            <InfoTip id="b-delete-detail" about="the gateway's message" />
+            <InfoCard id="b-delete-detail">{view.detail}</InfoCard>
           </li>
         )}
       </ul>
@@ -345,11 +413,23 @@ export function DeleteBot({
         <button
           type="button"
           className="button"
-          data-variant={view.check ? "quiet" : undefined}
+          data-variant={view.check || view.finish ? "quiet" : undefined}
+          disabled={phase.finishing}
           onClick={close}
         >
           Close
         </button>
+        {view.finish && (
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            disabled={phase.finishing || phase.checking}
+            onClick={() => finish(phase.read, phase.outcome)}
+          >
+            Finish removing
+          </button>
+        )}
         {view.check && (
           <button
             type="button"
@@ -364,7 +444,7 @@ export function DeleteBot({
     );
   } else {
     const facts = phase.read;
-    const option = folderOption(name, facts);
+    const option = folderOption(name, facts, on);
     const ticked = removeFolder && option.enabled;
     const lines = deleteLines(name, facts, ticked);
     const blocked = facts.main || !facts.listed;
@@ -372,6 +452,7 @@ export function DeleteBot({
     const target = facts.confirm;
     // A delete under way stays shown as under way, whatever the connection offers meanwhile.
     const offered = !blocked && (busy || offer === "ready");
+    stopsShown = offered && on !== undefined;
     const canDelete =
       offered &&
       !busy &&
@@ -390,7 +471,7 @@ export function DeleteBot({
         )}
         {!blocked && (
           <>
-            <h3 className="b-group">The gateway removes</h3>
+            <h3 className="b-group">{removesHeading(on)}</h3>
             <ul className="b-list" data-testid="delete-goes">
               {lines.goes.map((line) => (
                 <li key={line}>{line}</li>
@@ -402,20 +483,22 @@ export function DeleteBot({
                   type="checkbox"
                   checked={ticked}
                   disabled={!option.enabled || busy}
-                  aria-describedby="b-delete-folder"
+                  aria-describedby={option.line === null ? undefined : "b-delete-folder"}
                   onChange={(event) => setRemoveFolder(event.target.checked)}
                 />
                 <span>{FOLDER_OPTION}</span>
               </label>
             )}
-            <p
-              className="b-hint b-delete-folder"
-              id="b-delete-folder"
-              data-alone={option.shown ? undefined : true}
-            >
-              {option.line}
-            </p>
-            <h3 className="b-group">{KEEPS_HEADING}</h3>
+            {option.line !== null && (
+              <p
+                className="b-hint b-delete-folder"
+                id="b-delete-folder"
+                data-alone={option.shown ? undefined : true}
+              >
+                {option.line}
+              </p>
+            )}
+            <h3 className="b-group">{keepsHeading(on)}</h3>
             <ul className="b-list" data-testid="delete-stays">
               {lines.stays.map((line) => (
                 <li key={line}>{line}</li>
@@ -427,24 +510,23 @@ export function DeleteBot({
     );
     foot = (
       <>
-        {/* Not while a delete is under way: the offer then reads another connection. */}
-        {!blocked && !busy && offer === "needs-admin" && (
-          <AdminBar
-            connection={connection}
-            info={info}
-            need={`Deleting ${name} needs admin access.`}
-          />
-        )}
         {!blocked && offer === "offline" && (
           <Note tone="warn">
-            <p>Not connected to the gateway. Deleting {name} needs the connection.</p>
+            <p>
+              Not connected to {on ?? "the gateway"}. Deleting {name} needs the connection.
+            </p>
           </Note>
         )}
         {offered && (
           <div className="b-delete-confirm">
             <p className="b-delete-final" data-testid="delete-final">
-              {finalLine(name, ticked)}
+              {finalLine(name, ticked, on)}
             </p>
+            {stopsShown && (
+              <p className="b-delete-final" id="b-delete-stops" data-testid="delete-stops">
+                {STOPS_WORK}
+              </p>
+            )}
             <label className="b-field">
               {/* Spaces as they are in the name, so what is shown is what matches. */}
               <span className="b-delete-label">{confirmLabel(target)}</span>
@@ -506,7 +588,13 @@ export function DeleteBot({
     <Dialog
       kind="delete"
       labelledBy="b-delete-title"
-      describedBy={phase.at === "confirm" ? "b-delete-lead" : undefined}
+      describedBy={
+        phase.at !== "confirm"
+          ? undefined
+          : stopsShown
+            ? "b-delete-lead b-delete-stops"
+            : "b-delete-lead"
+      }
       role={phase.at === "confirm" || phase.at === "deleting" ? "alertdialog" : undefined}
       onClose={close}
       testId="delete-bot"
@@ -537,33 +625,78 @@ export function DeleteBot({
   );
 }
 
-/** The bot settings' Manage group: Delete bot…, or why the Main Bot has none. */
+/**
+ * The bot settings' Manage group: Duplicate… (shown, and not offered with the reason behind its
+ * "i", on a connection that can't make the copy) and Delete bot…, or why the Main Bot has none.
+ */
 export function ManageGroup({
   bot,
   onDelete,
+  onDuplicate = null,
+  duplicateReason = null,
+  onExport = null,
 }: {
   bot: { name: string; isDefault: boolean };
   onDelete: (() => void) | null;
+  onDuplicate?: (() => void) | null;
+  /** Why Duplicate… isn't offered here; null when it is. */
+  duplicateReason?: string | null;
+  /** Export…, which only reads, at every tier. */
+  onExport?: (() => void) | null;
 }) {
-  if (!onDelete && !bot.isDefault) return null;
+  if (!onDelete && !onDuplicate && !onExport && !bot.isDefault) return null;
   return (
     <>
       <h3 className="b-tabgroup">Manage</h3>
+      {onDuplicate && (
+        <div className="b-manage-row">
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            data-bs="duplicate-bot"
+            disabled={duplicateReason !== null}
+            aria-describedby={duplicateReason ? "b-duplicate-why" : undefined}
+            onClick={onDuplicate}
+          >
+            Duplicate…
+          </button>
+          {duplicateReason && (
+            <>
+              <InfoTip id="b-duplicate-why" about="Duplicate" />
+              <InfoCard id="b-duplicate-why">{duplicateReason}</InfoCard>
+            </>
+          )}
+          {onExport && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              data-bs="export-bot"
+              onClick={onExport}
+            >
+              Export…
+            </button>
+          )}
+        </div>
+      )}
       {bot.isDefault ? (
         <p className="b-hint b-manage-note" data-testid="delete-main-note">
           {mainBotLine(bot.name)}
         </p>
       ) : (
-        <button
-          type="button"
-          className="button b-delete-open"
-          data-tone="danger"
-          data-size="sm"
-          data-bs="delete-bot"
-          onClick={onDelete!}
-        >
-          Delete bot…
-        </button>
+        onDelete && (
+          <button
+            type="button"
+            className="button b-delete-open"
+            data-tone="danger"
+            data-size="sm"
+            data-bs="delete-bot"
+            onClick={onDelete}
+          >
+            Delete bot…
+          </button>
+        )
       )}
     </>
   );

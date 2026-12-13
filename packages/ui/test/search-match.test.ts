@@ -6,6 +6,7 @@ import { findIn, indexLinks } from "../src/search/match.ts";
 const transcript = (text: string) =>
   ({
     status: "ready",
+    runs: [],
     items: [{ role: "user", messageId: "m-1", blocks: [{ kind: "text", text }] }],
   }) as unknown as Transcript;
 

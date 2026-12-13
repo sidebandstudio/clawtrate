@@ -1,35 +1,39 @@
 // The Routines view (automation.md sections 3 to 7): every routine on the
-// gateway by bot, or one bot's; the calendar; a routine's page with its runs;
+// engine by bot, or one bot's; the calendar; a routine's page with its runs;
 // and a run's conversation. It takes the conversation's place in the main
 // pane. With admin access a routine is created and changed in the editor, and
 // paused, run and deleted from its row and its page (sections 9 and 10);
-// without it nothing that writes is offered, and the access bar at the foot
-// says how to ask for admin.
+// without it nothing that writes is offered.
 
+import { BRING_WORDS } from "../import/words.ts";
+import { GetHelpButton } from "../GetHelp.tsx";
 import {
-  botIdFromSessionKey,
-  mainTaskKey,
   type Bot,
-  type CheckInsState,
   type ClawtrateState,
   type HostInfo,
   type Routine,
   type RoutineRun,
+  type RoutineRuns,
+  type Task,
+  MAX_SHOWN_RUNS,
+  withOlderRuns,
 } from "@clawtrate/core";
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
+  type Ref,
 } from "react";
+import { flushSync } from "react-dom";
 import { Menu, type MenuEntry } from "../Menu.tsx";
-import { AdminBar, GrantedBar, useAnnouncer, useGranted } from "../bots/parts.tsx";
+import { GrantedBar, useAnnouncer, useGranted } from "../bots/parts.tsx";
 import {
   canAdmin,
   DeleteRoutine,
-  GatewayHooks,
   routineEntries,
   RoutineSwitch,
   RunNoteLine,
@@ -37,30 +41,37 @@ import {
   useRoutineActions,
   type RoutineActions,
 } from "./Actions.tsx";
-import { ADMIN_NEED, Editor, type EditorTarget } from "./Editor.tsx";
+import { Editor, type EditorTarget } from "./Editor.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
-import { useCheckInsSection } from "../check-ins/CheckIns.tsx";
-import { summary } from "../check-ins/words.ts";
 import { BackIcon, ChevronIcon, ClockIcon, MoreIcon, PlusIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { Note } from "../bots/parts.tsx";
 import { Calendar } from "./Calendar.tsx";
-import { useKeyedRead } from "./read.ts";
+import { useRunRefresh } from "./runHistory.ts";
+import { useKeyedRead, type Read } from "./read.ts";
 import { shownStamp } from "../stamp.ts";
 import {
-  fullWhen,
   ownerOf,
   routineZone,
   runKey,
   runOutcome,
+  ENGINE_RUN,
   scheduleWords,
-  triggerWords,
   viewerZone,
   when,
   zoneCity,
-  zoneWords,
 } from "./schedule.ts";
+import {
+  nextRunWords,
+  nextRunZoneWords,
+  omittedWords,
+  ordered,
+  ROUTINES_EMPTY,
+  scheduleLine,
+  zoneOf,
+} from "./words.ts";
+import { atStart, machineName } from "../format.ts";
 import "./routines.css";
 
 export type RoutinesMode = "list" | "day" | "3day" | "week";
@@ -99,29 +110,6 @@ function useNow(): number {
   return now;
 }
 
-/** Enabled routines by next run, then paused ones by name (automation.md section 3). */
-export function ordered(routines: Routine[]): Routine[] {
-  return [...routines].sort((a, b) =>
-    a.enabled !== b.enabled
-      ? a.enabled
-        ? -1
-        : 1
-      : a.enabled
-        ? (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity) || a.name.localeCompare(b.name)
-        : a.name.localeCompare(b.name),
-  );
-}
-
-/** The schedule as a row and the page say it, with its zone: "Weekdays at 8:00 AM, New York". */
-export function scheduleLine(routine: Routine): { text: string; written: boolean } {
-  const words = scheduleWords(routine.schedule);
-  const zone = zoneWords(routine.schedule);
-  return { text: zone ? `${words.text}, ${zone}` : words.text, written: words.written };
-}
-
-/** The zone a routine's times are said in: its own, else the viewer's. */
-const zoneOf = (routine: Routine) => routineZone(routine.schedule) ?? viewerZone();
-
 function lastWords(routine: Routine, now: number): { text: string; failed: boolean } {
   if (routine.lastRunAt === null) return { text: "No runs yet", failed: false };
   const day = when(routine.lastRunAt, now, zoneOf(routine)).replace(/ \d+:\d+\s[AP]M$/u, "");
@@ -130,29 +118,40 @@ function lastWords(routine: Routine, now: number): { text: string; failed: boole
       ? "failed"
       : routine.lastStatus === "skipped"
         ? "skipped"
-        : "succeeded";
+        : ENGINE_RUN[routine.lastTurn ?? "started"].toLowerCase();
   return { text: `Last ${day}, ${outcome}`, failed: routine.lastStatus === "error" };
 }
 
-/** Line two of a row: running, paused, or schedule, next and last (section 5). */
-function RowLine({ routine, now }: { routine: Routine; now: number }) {
-  const words = scheduleWords(routine.schedule);
-  const zone = zoneWords(routine.schedule);
-  const sched = words.written ? (
-    <>
-      <code className="r-mono">{words.text}</code>
-      {zone && `, ${zone}`}
-    </>
-  ) : (
-    scheduleLine(routine).text
-  );
+/**
+ * A row's schedule in plain words; one with no plain form is a custom schedule, and the routine's
+ * page shows its expression (rule 18).
+ */
+function rowSchedule(routine: Routine): string {
+  return scheduleWords(routine.schedule).written ? CUSTOM_SCHEDULE : scheduleLine(routine).text;
+}
+const CUSTOM_SCHEDULE = "Custom schedule";
+
+/** On the engine, a routine its own bot made says so; a person's or an import's says nothing. */
+const madeWords = (routine: Routine, bot: string) =>
+  routine.madeBy === "bot" ? `Made by ${bot}` : null;
+
+/** Line two of a row: running, paused, or schedule, next and last (section 5), and who made it. */
+function RowLine({ routine, now, bot }: { routine: Routine; now: number; bot: string }) {
+  const sched = rowSchedule(routine);
+  const made = madeWords(routine, bot);
   if (routine.runningAt !== null)
     return (
       <span className="r-row-line">
         Running since {when(routine.runningAt, now, zoneOf(routine)).replace(/^today /u, "")}
       </span>
     );
-  if (!routine.enabled) return <span className="r-row-line">Paused · {sched}</span>;
+  if (!routine.enabled)
+    return (
+      <span className="r-row-line">
+        Paused · {sched}
+        {made && ` · ${made}`}
+      </span>
+    );
   const last = lastWords(routine, now);
   return (
     <span className="r-row-line">
@@ -167,17 +166,20 @@ function RowLine({ routine, now }: { routine: Routine; now: number }) {
       ) : (
         last.text
       )}
+      {made && ` · ${made}`}
     </span>
   );
 }
 
 function rowLabel(routine: Routine, bot: string, now: number): string {
-  const schedule = scheduleLine(routine).text;
+  const schedule = rowSchedule(routine);
   if (routine.runningAt !== null) return `${routine.name}, ${bot}, running`;
-  if (!routine.enabled) return `${routine.name}, ${bot}, paused, ${schedule}`;
+  const made = madeWords(routine, bot);
+  const by = made === null ? "" : `, made by ${bot}`;
+  if (!routine.enabled) return `${routine.name}, ${bot}, paused, ${schedule}${by}`;
   const next =
     routine.nextRunAt === null ? "" : `, next run ${when(routine.nextRunAt, now, zoneOf(routine))}`;
-  return `${routine.name}, ${bot}, ${schedule}${next}, ${lastWords(routine, now).text.toLowerCase()}`;
+  return `${routine.name}, ${bot}, ${schedule}${next}, ${lastWords(routine, now).text.toLowerCase()}${by}`;
 }
 
 function Mark({ routine }: { routine: Routine }) {
@@ -193,7 +195,6 @@ function List({
   bots,
   bot,
   now,
-  checkIns,
   onOpen,
   admin,
   actions,
@@ -205,7 +206,6 @@ function List({
   bots: Bot[];
   bot: string | null;
   now: number;
-  checkIns: CheckInsState | undefined;
   onOpen: (id: string) => void;
   admin: boolean;
   actions: RoutineActions;
@@ -229,10 +229,8 @@ function List({
           <p className="work-empty-title">{named.name} has no routines.</p>
         ) : (
           <>
-            <p className="work-empty-title">No routines yet</p>
-            <p className="work-empty-text">
-              A routine runs one of your bots on a schedule: a morning summary, a weekly check.
-            </p>
+            <p className="work-empty-title">{ROUTINES_EMPTY.title}</p>
+            <p className="work-empty-text">{ROUTINES_EMPTY.body}</p>
           </>
         )}
         {create && (
@@ -255,19 +253,6 @@ function List({
           <div className="r-group">
             <Avatar bot={each} />
             <h2 id={`r-group-${each.id}`}>{each.name}</h2>
-            {/* In the list across bots each group head says the bot's check-ins; with one
-                bot chosen the block above already does. A bot the client does not hold is
-                named by id, and its check-ins are not known here; nor are any bot's until
-                they have been read. */}
-            {bot === null &&
-              checkIns?.status === "ready" &&
-              checkIns.model === "heartbeat" &&
-              checkIns.readBotIds?.includes(each.id) &&
-              bots.some((held) => held.id === each.id) && (
-                <span className="ci-summary" data-testid="check-in-summary">
-                  {summary(checkIns?.jobs.find((job) => job.botId === each.id))}
-                </span>
-              )}
           </div>
           <ul className="r-rows" aria-label={each.name}>
             {rows.map((routine) => (
@@ -301,8 +286,10 @@ function List({
                     </span>
                     <span className="r-row-text">
                       <span className="r-row-name">{routine.name}</span>
-                      <RowLine routine={routine} now={now} />
+                      <RowLine routine={routine} now={now} bot={each.name} />
                     </span>
+                    {/* The row opens the routine's page (rule 10). */}
+                    <ChevronIcon className="icon r-chevron r-row-chevron" />
                   </button>
                   {admin && <RoutineSwitch routine={routine} actions={actions} />}
                 </div>
@@ -334,99 +321,197 @@ function List({
   );
 }
 
-/** Every bot with a routine, in the gateway's order, then any the client does not hold, named by id. */
+/** Every bot with a routine, in the engine's order, then any the client does not hold, named by id. */
 function owners(bots: Bot[], routines: Routine[]): Bot[] {
   const known = new Set(bots.map((each) => each.id));
   const absent = [...new Set(routines.map((each) => each.botId))].filter((id) => !known.has(id));
   return [...bots, ...absent.map((id) => ownerOf(bots, id))];
 }
 
+/** Older pages of a routine's runs, read on request under the first. */
+type OlderRuns = { reading: boolean; error: string | null; load: () => void };
+
 /**
- * A routine's runs, for one gateway, read again whenever its last run or
- * running state changes (the `cron` event's `started` and `finished` move
- * those). An answer for another routine or revision is never shown.
+ * A routine's runs, for one gateway: the first page read again whenever its
+ * last run or running state changes (the `cron` event's `started` and
+ * `finished` move those), and older pages under it on request. An answer for
+ * another routine or revision is never shown, and a new first page starts the
+ * list over from it.
  */
-function useRuns(gateway: string, routine: Routine | undefined) {
+function useRuns(
+  state: ClawtrateState,
+  routine: Routine | undefined,
+  listed: boolean,
+  announce: (text: string, still: () => boolean) => void,
+): [Read<RoutineRuns>, () => void, OlderRuns] {
   const bridge = useBridge();
   const id = routine?.id ?? null;
-  return useKeyedRead(
-    id === null ? null : `${gateway}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}`,
-    () => bridge.invoke({ type: "readRoutineRuns", id: id! }),
+  const { gatewayUrl, target, engine } = state.connection;
+  // A new host target (a restarted host) reads the first page again, which drops older pages.
+  const readKey =
+    id === null
+      ? null
+      : `${gatewayUrl ?? ""}:${target}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}:${routine?.lastTurn ?? ""}`;
+  const [first, retry] = useKeyedRead(readKey, () =>
+    bridge.invoke({ type: "readRoutineRuns", id: id!, offset: 0 }),
   );
+  // Older pages hold only under the first page they were read after.
+  const [older, setOlder] = useState<{
+    after: RoutineRuns;
+    shown: RoutineRuns;
+    reading: boolean;
+    error: string | null;
+  } | null>(null);
+  const after = first.status === "ready" ? first.value : null;
+  // The history whose run list is on screen now, for an answer that comes after the person moved on.
+  const shownAfter = useRef(listed ? after : null);
+  useEffect(() => {
+    shownAfter.current = listed ? after : null;
+  }, [after, listed]);
+  const current = older !== null && older.after === after ? older : null;
+  const shown = current?.shown ?? after;
+  // When lastTurn tracks the running turn, its own change already refreshes the page.
+  const previous = useRunRefresh(
+    engine && routine?.lastTurn !== "running" ? state : undefined,
+    readKey,
+    shown,
+    retry,
+  );
+  const history = shown ?? (first.status === "loading" ? previous : null);
+  const load = () => {
+    if (after === null || shown === null || shown.nextOffset === null || current?.reading) return;
+    setOlder({ after, shown, reading: true, error: null });
+    const settle = (next: Partial<NonNullable<typeof older>>) =>
+      setOlder((now) => (now?.after === after ? { ...now, reading: false, ...next } : now));
+    bridge.invoke({ type: "readRoutineRuns", id: id!, offset: shown.nextOffset }).then(
+      (page) => settle({ shown: withOlderRuns(shown, page), error: null }),
+      (error: unknown) => {
+        settle({ error: error instanceof Error ? error.message : String(error) });
+        // Checked again in the announcer's frame, which a run opened meanwhile comes before.
+        const here = () => shownAfter.current === after;
+        if (here()) announce("Couldn't load older runs.", here);
+      },
+    );
+  };
+  return [
+    history ? { status: "ready", value: history } : first,
+    retry,
+    { reading: current?.reading ?? false, error: current?.error ?? null, load },
+  ];
 }
 
-function Retry({ text, error, onRetry }: { text: string; error: string; onRetry: () => void }) {
+function Retry({
+  text,
+  error,
+  onRetry,
+  buttonRef,
+}: {
+  text: string;
+  error: string;
+  onRetry: () => void;
+  buttonRef?: Ref<HTMLButtonElement>;
+}) {
   return (
     <p className="r-hint" data-testid="read-error">
       {text} {error}{" "}
-      <button type="button" className="button" data-size="sm" onClick={onRetry}>
+      <button type="button" className="button" data-size="sm" onClick={onRetry} ref={buttonRef}>
         Try again
       </button>
     </p>
   );
 }
 
-function runsIn(routine: Routine, bot: string): string {
-  if (routine.target === "isolated") return "A new conversation each time";
-  if (routine.target === "main") return `${bot}'s main conversation`;
-  return "The conversation it was made in";
-}
-
-function resultsWords(routine: Routine): string {
-  if (routine.delivery === "none") return "Kept with the run";
-  if (routine.deliveryChannel) return `Sent to ${routine.deliveryChannel}`;
-  if (routine.delivery === "webhook") return "Posted to a webhook the gateway names";
-  return "Announced to the gateway's channels";
-}
-
-function Instruction({ routine, bot }: { routine: Routine; bot: string }) {
-  if (routine.payload === "agentTurn") return <p className="r-instruction">{routine.text}</p>;
-  // On both OpenClaw versions the bot gets the reminder in a turn of its own and may answer it
-  // (docs/decisions.md, "What a reminder does").
-  if (routine.payload === "systemEvent")
+/**
+ * On the engine, where a routine that runs in one task runs: that task, which opens, while it is
+ * listed; before its first run, or once it is archived or gone, a line.
+ */
+function OneTask({
+  routine,
+  tasks,
+  onOpenTask,
+}: {
+  routine: Routine;
+  tasks: Task[];
+  onOpenTask: (botId: string, key: string) => void;
+}) {
+  const key = routine.sharedSessionKey;
+  const task = key === undefined ? undefined : tasks.find((each) => each.key === key);
+  if (task === undefined)
     return (
-      <>
-        <p className="r-hint">
-          {bot} gets this reminder in its main conversation, uses its model, and may answer there:
-        </p>
-        <p className="r-instruction">{routine.text}</p>
-      </>
+      <p className="r-hint" data-testid="routine-task">
+        {key === undefined ? "Runs in one task, made at its first run." : "Runs in one task."}
+      </p>
     );
   return (
-    <>
-      <p className="r-hint">Runs a command on the gateway, not a bot:</p>
-      <p className="r-instruction r-mono">{routine.text}</p>
-    </>
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      data-testid="routine-task"
+      onClick={() => onOpenTask(routine.botId, task.key)}
+    >
+      Runs in &ldquo;{task.title}&rdquo;
+    </button>
   );
 }
 
 function Page({
-  gateway,
   routine,
-  bot,
+  runs,
+  onRetry,
+  older,
   now,
   onRun,
-  hooks,
+  on,
+  oneTask,
 }: {
-  gateway: string;
   routine: Routine;
-  bot: Bot;
+  runs: Read<RoutineRuns>;
+  onRetry: () => void;
+  older: OlderRuns;
   now: number;
   onRun: (run: RoutineRun) => void;
-  /** With admin: the gateway's hook address, under Triggers (F-349). */
-  hooks: ReactNode;
+  /** The machine the routine runs on. */
+  on: string;
+  /** Where a routine that runs in one task runs (`OneTask`). */
+  oneTask: ReactNode;
 }) {
-  const [runs, retry] = useRuns(gateway, routine);
+  const listRef = useRef<HTMLUListElement>(null);
+  const olderRef = useRef<HTMLButtonElement>(null);
+  // Whether "Load older runs" had focus as it went away, read before it goes: after, focus is on
+  // the page, as it is when the person clicks somewhere empty.
+  const olderHadFocus = useRef(false);
+  const holdOlder = useCallback((node: HTMLButtonElement) => {
+    olderRef.current = node;
+    return () => {
+      olderHadFocus.current = document.activeElement === node;
+      olderRef.current = null;
+    };
+  }, []);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  // The run count when the person asked for an older page.
+  const focusFrom = useRef<number | null>(null);
+  const count = runs.status === "ready" ? runs.value.runs.length : 0;
+  // A finished load moves focus only if the person left it on the load's button: to Try again, to
+  // the first run it added, or to the last run when a last page with nothing new removes the button.
+  useEffect(() => {
+    const from = focusFrom.current;
+    if (older.reading || from === null) return;
+    focusFrom.current = null;
+    const held =
+      olderRef.current !== null
+        ? document.activeElement === olderRef.current
+        : olderHadFocus.current;
+    if (!held) return;
+    const rows = listRef.current?.querySelectorAll<HTMLElement>("[data-run-at]");
+    if (older.error !== null) retryRef.current?.focus();
+    else if (count > from) rows?.[from]?.focus();
+    else if (olderRef.current === null) rows?.[count - 1]?.focus();
+  }, [older.reading, older.error, count]);
   const tz = routineZone(routine.schedule);
+  const schedule = scheduleLine(routine, on);
   const viewer = viewerZone();
-  const schedule = scheduleLine(routine);
-  const nextYours =
-    routine.nextRunAt !== null &&
-    tz !== null &&
-    when(routine.nextRunAt, now, tz) !== when(routine.nextRunAt, now, viewer)
-      ? `${when(routine.nextRunAt, now, viewer).replace(/^\S+ /u, "")} your time`
-      : null;
-  const ranOnce = routine.schedule.kind === "at" && routine.lastRunAt !== null;
+  const nextZone = nextRunZoneWords(routine, now, on);
   return (
     <>
       <p className="r-state" role="status" data-testid="routine-state">
@@ -436,7 +521,11 @@ function Page({
             Running since {when(routine.runningAt, now, zoneOf(routine))}
           </>
         ) : !routine.enabled ? (
-          "Paused. It won't run until resumed."
+          routine.pausedReason === "imported" ? (
+            BRING_WORDS.routinePaused(routine.importedFrom)
+          ) : (
+            "Paused. It won't run until resumed."
+          )
         ) : routine.lastStatus === "error" ? (
           <>
             <span className="glyph" data-state="failed" aria-hidden="true" />
@@ -448,7 +537,7 @@ function Page({
       </p>
       <section className="r-section">
         <h3>Instruction</h3>
-        <Instruction routine={routine} bot={bot.name} />
+        <p className="r-instruction">{routine.text}</p>
       </section>
       <section className="r-section">
         <h3>When to run</h3>
@@ -459,93 +548,47 @@ function Page({
               {schedule.written ? (
                 <>
                   <code className="r-mono">{scheduleWords(routine.schedule).text}</code>
-                  {routine.schedule.kind === "cron" && (
-                    <small>in the gateway&apos;s cron format</small>
-                  )}
+                  {routine.schedule.kind === "cron" && <small>in cron format</small>}
                 </>
               ) : (
                 scheduleWords(routine.schedule).text
               )}
             </dd>
           </div>
-          {routine.schedule.kind !== "every" && routine.schedule.kind !== "other" && (
+          {/* An engine's cron runs in a zone, and its one-time run at an instant (UTC). */}
+          {routine.schedule.kind !== "every" && routine.schedule.kind !== "other" && tz && (
             <div>
               <dt>Time zone</dt>
               <dd>
-                {tz ? (
-                  <>
-                    {zoneCity(tz)}
-                    <small>{tz}</small>
-                  </>
-                ) : (
-                  "The gateway's own time zone"
-                )}
+                {zoneCity(tz)}
+                <small>{tz}</small>
               </dd>
             </div>
           )}
           <div>
             <dt>Next run</dt>
             <dd data-testid="routine-next">
-              {routine.nextRunAt !== null && routine.enabled ? (
-                <>
-                  {fullWhen(routine.nextRunAt, now, zoneOf(routine))}
-                  {tz && !nextYours && <small>{zoneCity(tz)} time</small>}
-                  {nextYours && <small>{nextYours}</small>}
-                  {!tz && (
-                    <small>
-                      {routine.schedule.kind === "cron"
-                        ? "Your time. The schedule itself runs in the gateway's time zone."
-                        : "Your time"}
-                    </small>
-                  )}
-                </>
-              ) : !routine.enabled ? (
-                "None while paused"
-              ) : ranOnce ? (
-                "None: it ran once and is done"
-              ) : (
-                "None scheduled"
-              )}
-            </dd>
-          </div>
-          {routine.gated && (
-            <div>
-              <dt>Starts</dt>
-              <dd>As the gateway decides, from a check or spacing set on it</dd>
-            </div>
-          )}
-          <div>
-            <dt>Runs in</dt>
-            <dd>{runsIn(routine, bot.name)}</dd>
-          </div>
-          <div>
-            <dt>Results</dt>
-            <dd>{resultsWords(routine)}</dd>
-          </div>
-          <div>
-            <dt>Triggers</dt>
-            <dd>
-              {triggerWords(routine)}
-              <small>This gateway&apos;s webhooks start a bot directly, not a routine.</small>
-              {hooks}
+              {nextRunWords(routine, now)}
+              {nextZone && <small>{nextZone}</small>}
             </dd>
           </div>
         </dl>
+        {oneTask}
       </section>
       <section className="r-section" aria-labelledby="r-runs">
         <h3 id="r-runs">Runs</h3>
         {runs.status === "loading" ? (
           <p className="r-hint">Loading runs…</p>
         ) : runs.status === "error" ? (
-          <Retry text="Couldn't load runs." error={runs.error} onRetry={retry} />
-        ) : runs.value.length === 0 && routine.runningAt === null ? (
+          <Retry text="Couldn't load runs." error={runs.error} onRetry={onRetry} />
+        ) : runs.value.runs.length === 0 && routine.runningAt === null ? (
           <p className="r-hint" data-testid="no-runs">
             {routine.enabled && routine.nextRunAt !== null
               ? `No runs yet. The first is due ${when(routine.nextRunAt, now, zoneOf(routine))}.`
               : "No runs yet."}
           </p>
         ) : (
-          <ul className="r-rows" aria-label="Runs" data-testid="run-list">
+          <ul ref={listRef} className="r-rows" aria-label="Runs" data-testid="run-list">
             {routine.runningAt !== null && (
               <li>
                 <div className="r-run" data-testid="run-row" data-running="true">
@@ -559,8 +602,8 @@ function Page({
                 </div>
               </li>
             )}
-            {runs.value.map((run) => {
-              const outcome = runOutcome(run);
+            {runs.value.runs.map((run) => {
+              const outcome = runOutcome(run, true);
               const at = when(run.runAt, now, viewer);
               return (
                 <li key={runKey(run.jobId, run.runId, run.runAt)}>
@@ -596,11 +639,44 @@ function Page({
             })}
           </ul>
         )}
-        <p className="r-foot-note">
-          Clawtrate shows the 20 runs that finished most recently. By default the gateway keeps 7
-          days of runs, and each run&apos;s conversation for 24 hours; it can be set to keep them
-          longer.
-        </p>
+        {runs.status === "ready" &&
+          (older.error !== null ? (
+            <Retry
+              text="Couldn't load older runs."
+              error={older.error}
+              buttonRef={retryRef}
+              onRetry={() => {
+                focusFrom.current = count;
+                // Try again goes away as the read starts; focus moves to the button that replaces it.
+                flushSync(older.load);
+                olderRef.current?.focus();
+              }}
+            />
+          ) : (
+            runs.value.nextOffset !== null && (
+              <button
+                type="button"
+                className="button r-older"
+                data-size="sm"
+                aria-busy={older.reading}
+                // Not disabled, which would drop focus while it reads; load ignores a second click.
+                aria-disabled={older.reading || undefined}
+                ref={holdOlder}
+                onClick={() => {
+                  focusFrom.current = count;
+                  older.load();
+                }}
+              >
+                {older.reading ? "Loading older runs…" : "Load older runs"}
+              </button>
+            )
+          ))}
+        {runs.status === "ready" && runs.value.runs.length >= MAX_SHOWN_RUNS && (
+          <p className="r-hint">
+            Clawtrate shows at most {MAX_SHOWN_RUNS.toLocaleString("en-US")} of a routine&apos;s
+            runs.
+          </p>
+        )}
       </section>
     </>
   );
@@ -610,38 +686,20 @@ function RunView({
   gateway,
   routine,
   run,
-  bot,
-  mainKey,
-  onOpenTask,
+  on,
 }: {
   gateway: string;
   routine: Routine;
   run: RoutineRun;
-  bot: Bot;
-  mainKey: string;
-  onOpenTask: (botId: string, key: string) => void;
+  /** The machine the routine runs on. */
+  on: string;
 }) {
   const bridge = useBridge();
-  // The run's own session says it was an agent turn, whatever the routine was edited to since.
-  const isolated = run.sessionKey?.includes(`:cron:${run.jobId}:run:`) === true;
-  // A recorded session outranks what the routine runs now: an edit to a command
-  // later does not take an earlier run's conversation away.
-  const command = routine.payload === "other" && run.sessionKey === null;
-  // The run's recorded session is the only evidence of the conversation it used: the
-  // gateway writes a job's updatedAtMs as its last run's end, so no timestamp can
-  // bound an edit, and the routine's current target may not be the one it ran with.
-  const session = command || isolated || run.sessionKey === null ? null : run.sessionKey;
-  const shared = session !== null;
-  const main = session === mainKey;
-  const conversation = main
-    ? `${bot.name}'s main conversation`
-    : session
-      ? `the shared conversation (${session})`
-      : "a shared conversation";
+  // A run that sent its message is read in its task, whichever task that is; one that did not
+  // shows the engine's reason.
+  const unsent = run.status !== "ok";
   const [read, retry] = useKeyedRead(
-    command || shared || run.sessionKey === null
-      ? null
-      : `${gateway}:${routine.id}:${run.runId ?? run.runAt}`,
+    unsent || run.sessionKey === null ? null : `${gateway}:${routine.id}:${run.runId ?? run.runAt}`,
     () =>
       bridge.invoke({
         type: "readRunConversation",
@@ -651,61 +709,39 @@ function RunView({
         sessionKey: run.sessionKey,
       }),
   );
-  const outcome = runOutcome(run);
+  const outcome = runOutcome(run, true);
   const facts = [
     run.provider && run.model ? `${run.provider}/${run.model}` : run.model,
     run.inputTokens !== null && run.outputTokens !== null
       ? `${run.inputTokens} in, ${run.outputTokens} out tokens`
       : null,
   ].filter(Boolean);
-  // A run with no summary returned nothing the gateway kept: its status is in the foot, not
-  // offered as its result (#847).
+  // A run with no summary returned nothing that was kept: its status is in the foot, not offered
+  // as its result (#847).
   const summaryLine = (label: string) => (
     <p data-testid="run-summary">
       {run.summary === null
-        ? "The gateway recorded nothing this run returned."
+        ? `${atStart(on)} recorded nothing this run returned.`
         : `${label} ${run.summary}`}
     </p>
   );
   const returned = summaryLine("What the run returned:");
   return (
     <div className="r-convo" data-testid="run-view">
-      {command || shared ? (
+      {unsent ? (
         <Note testId="run-not-kept">
           <p>
-            {command ? (
-              <>
-                <strong>A command runs on the gateway, not a bot,</strong> so this run has no
-                conversation.
-              </>
-            ) : (
-              <>
-                <strong>This run happened in {conversation}.</strong> Its turn is there among the
-                others; the gateway doesn&apos;t keep it apart.
-              </>
-            )}
+            <strong>{run.status === "error" ? "Failed" : "Skipped"}</strong>
           </p>
-          {returned}
-          {session && (
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              onClick={() => onOpenTask(botIdFromSessionKey(session) ?? bot.id, session)}
-            >
-              {main ? `Open ${conversation}` : "Open conversation"}
-            </button>
-          )}
+          {run.error !== null && <p data-testid="run-summary">{run.error}</p>}
         </Note>
       ) : run.sessionKey === null ? (
         <Note testId="run-not-kept">
           <p>
-            <strong>Clawtrate can&apos;t confirm which conversation this run used.</strong> The
-            gateway recorded no session for it, and the routine may have been edited since it ran.
+            <strong>{atStart(on)} recorded no task for this run,</strong> so its conversation
+            can&apos;t be shown.
           </p>
-          {/* A reminder's run on OpenClaw 2026.10.6 records the reminder's own text here, not the
-              bot's answer (docs/decisions.md, "What a reminder does"). */}
-          {summaryLine("What the gateway recorded:")}
+          {returned}
         </Note>
       ) : read.status === "loading" ? (
         <p className="r-hint">Loading this run…</p>
@@ -715,7 +751,7 @@ function RunView({
         <>
           <div className="r-sched" data-testid="scheduled-message">
             <div className="r-sched-head">
-              <ClockIcon /> Scheduled message, as the gateway recorded it
+              <ClockIcon /> The routine&apos;s message, as it was sent
             </div>
             <p>{read.value.message}</p>
             {read.value.messageCut && (
@@ -751,21 +787,24 @@ function RunView({
                 start, the scheduled message, is further back than the pages read here.
               </>
             ) : (
-              <>
-                <strong>Clawtrate can&apos;t show this run&apos;s conversation.</strong> The gateway
-                returned none for it. By default it keeps a run&apos;s conversation for 24 hours, so
-                an older one may have been removed.
-              </>
+              <strong>This run has no conversation to show.</strong>
             )}
           </p>
           {returned}
         </Note>
       )}
       <div className="r-run-foot">
-        This run has finished. A run can&apos;t be answered; to change what it does, edit the
-        routine.{" "}
-        <span data-tone={outcome.mark === "failed" ? "danger" : undefined}>{outcome.text}</span>
+        A run can&apos;t be answered; to change what it does, edit the routine.{" "}
+        {!unsent && (
+          <span data-tone={outcome.mark === "failed" ? "danger" : undefined}>{outcome.text}</span>
+        )}
         {facts.length > 0 && <span className="r-run-facts">{facts.join(" · ")}</span>}
+        {/* A failed run's Get help (#1649, F-654): the routine's bot, and its recorded outcome. */}
+        {outcome.mark === "failed" && (
+          <span className="r-run-help">
+            <GetHelpButton subject={{ botId: routine.botId, routine: routine.id }} />
+          </span>
+        )}
       </div>
     </div>
   );
@@ -822,6 +861,7 @@ function ModeSwitch({
 export function RoutinesView({
   state,
   info,
+  owner,
   nav,
   onNav,
   onClose,
@@ -831,6 +871,8 @@ export function RoutinesView({
 }: {
   state: ClawtrateState;
   info: HostInfo;
+  /** The verified id of the engine or gateway these routines are on; null until it is known. */
+  owner: string | null;
   nav: RoutinesNav;
   onNav: (nav: RoutinesNav) => void;
   onClose: () => void;
@@ -843,6 +885,8 @@ export function RoutinesView({
   const now = useNow();
   const bridge = useBridge();
   const { routines: store, bots } = state;
+  // The machine the routines run on.
+  const on = machineName(state.connection);
   const gateway = state.connection.gatewayUrl ?? "";
   const [announcer, announce] = useAnnouncer();
   // Kept fewer routines than the gateway has: one bot's are read from the gateway when chosen.
@@ -873,24 +917,44 @@ export function RoutinesView({
         ? kept
         : null;
   const running = named !== null && named === routine?.runningAt;
-  const [found, retryFound] = useRuns(
-    gateway,
-    named === null || running ? undefined : (routine ?? shown?.routine),
+  // A rail row's run still in progress is not among the runs yet: they are read once it finishes.
+  const [runs, retryRuns, older] = useRuns(
+    state,
+    running ? undefined : shown?.routine,
+    !nav.run,
+    announce,
   );
   const match =
-    found.status === "ready" ? found.value.find((each) => each.runAt === named) : undefined;
+    named !== null && runs.status === "ready"
+      ? runs.value.runs.find((each) => each.runAt === named)
+      : undefined;
   useEffect(() => {
     if (match) onNav({ ...nav, run: match });
   }, [match, nav, onNav]);
   const run = isRun(nav.run) ? nav.run : undefined;
-  const deleted =
+  // Said only from the routines' own engine, connected to it: its removal of the routine, or a
+  // complete read of its list. A reconnect or another machine's list never says it.
+  const fromOwner =
+    owner !== null &&
+    state.connection.status === "connected" &&
+    state.connection.gatewayId === owner;
+  const deletedNow =
     shown !== null &&
     !routine &&
+    fromOwner &&
     (store.removed?.id === nav.routine ||
       (store.status === "loaded" &&
         (store.omitted === 0 || (botRead.status === "ready" && botRead.value.omitted === 0))));
-  const ranOnce =
-    deleted && store.removed?.id === nav.routine && store.removed.ranOnce ? store.removed : null;
+  // A deletion its own engine already said, held for this routine on this page while a
+  // gateway's identity is being read again after a reconnect: the note stays and nothing that
+  // writes comes back. Nothing learnt while the identity is unknown says or ends one; it ends on
+  // leaving this routine, on a remount (another machine), or when its own engine lists it again.
+  const [established, setEstablished] = useState<string | null>(null);
+  if (deletedNow && established !== nav.routine) setEstablished(nav.routine);
+  else if (established !== null && (established !== nav.routine || (fromOwner && routine)))
+    setEstablished(null);
+  const deleted =
+    deletedNow || (shown !== null && established !== null && established === nav.routine);
   const modes = phone ? MODES.slice(0, 2) : MODES;
   const mode = phone && nav.mode !== "list" ? "day" : nav.mode;
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -916,13 +980,6 @@ export function RoutinesView({
       : store.routines.filter((each) => nav.bot === null || each.botId === nav.bot);
   const count = listed.length;
   const refresh = () => void bridge.invoke({ type: "refreshRoutines" });
-  // The chosen bot's check-ins (automation.md section 13) above its routines,
-  // in list mode only: the hook reads on entering and mounts the dialog, and
-  // its draft lives here for as long as the block does.
-  const chosen =
-    nav.bot !== null && !shown && mode === "list"
-      ? (bots.find((each) => each.id === nav.bot) ?? null)
-      : null;
   const botOptions = owners(bots, [...store.routines, ...fromBot]);
   // A filtered bot that leaves the gateway's list and has no remaining routines clears the filter.
   // Over a capped list, only the bot's own read can say it has none.
@@ -937,17 +994,6 @@ export function RoutinesView({
   useEffect(() => {
     if (filteredBotMissing) onNav({ ...nav, bot: null });
   }, [filteredBotMissing, nav, onNav]);
-  // Read in the list across bots too: its group heads say each bot's check-ins.
-  const checkInsSection = useCheckInsSection({
-    active: !shown && mode === "list",
-    checkIns: state.checkIns,
-    bots: chosen ? [chosen] : bots,
-    connection: state.connection,
-    info,
-    announce,
-    toNav: null,
-  });
-
   // Every way into a write passes here: below admin nothing opens.
   const admin = canAdmin(state.connection, info);
   const granted = useGranted(state.connection);
@@ -958,6 +1004,13 @@ export function RoutinesView({
     shownStamp(state.connection),
   );
   const [editor, setEditor] = useState<EditorTarget | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [deleting, setDeleting] = useState<Routine | null>(null);
   const [menu, setMenu] = useState<{ routine: Routine; x: number; y: number } | null>(null);
   const edit = (target: EditorTarget) => admin && setEditor(target);
@@ -1017,7 +1070,7 @@ export function RoutinesView({
               <Avatar bot={shown.bot} />
               {nav.run
                 ? `${shown.bot.name} · ${capital(when(nav.run.runAt, now, viewerZone()))}`
-                : shown.bot.name}
+                : (madeWords(shown.routine, shown.bot.name) ?? shown.bot.name)}
             </p>
           </div>
         ) : (
@@ -1062,19 +1115,7 @@ export function RoutinesView({
         {deleted && (
           <Note tone="warn" testId="routine-deleted">
             <p role="status">
-              {ranOnce ? (
-                <>
-                  <strong>This routine ran once, and the gateway removed it.</strong>
-                  {ranOnce.runAt !== null &&
-                    ` Its run succeeded ${when(ranOnce.runAt, now, viewerZone())}.`}{" "}
-                  The gateway keeps nothing more of it, so once you leave this page it isn&apos;t
-                  shown again.
-                </>
-              ) : (
-                <>
-                  <strong>This routine was deleted.</strong> It won&apos;t run again.
-                </>
-              )}
+              <strong>This routine was deleted.</strong> It won&apos;t run again.
             </p>
             <button
               type="button"
@@ -1097,22 +1138,17 @@ export function RoutinesView({
                 gateway={gateway}
                 routine={shown.routine}
                 run={run}
-                bot={shown.bot}
-                mainKey={
-                  state.tasksByBot[shown.bot.id]?.find((task) => task.isMain)?.key ??
-                  mainTaskKey(shown.bot.id)
-                }
-                onOpenTask={onOpenTask}
+                on={on}
               />
             ) : running ? (
               <p className="r-hint" role="status" data-testid="run-starting">
                 Running…
               </p>
-            ) : found.status === "error" ? (
-              <Retry text="Couldn't load this run." error={found.error} onRetry={retryFound} />
-            ) : found.status === "ready" && !match ? (
+            ) : runs.status === "error" ? (
+              <Retry text="Couldn't load this run." error={runs.error} onRetry={retryRuns} />
+            ) : runs.status === "ready" && !match ? (
               <p className="r-hint" data-testid="run-gone">
-                This run isn&apos;t among the 20 the gateway lists for this routine now.
+                This run isn&apos;t among the latest 20 runs for this routine now.
               </p>
             ) : (
               <p className="r-hint">Loading this run…</p>
@@ -1121,13 +1157,21 @@ export function RoutinesView({
             <>
               {live && <RunNoteLine note={actions.runs[live.id]} paused={!live.enabled} />}
               <Page
-                gateway={gateway}
                 routine={shown.routine}
-                bot={shown.bot}
+                runs={runs}
+                onRetry={retryRuns}
+                older={older}
                 now={now}
                 onRun={(each) => onNav({ ...nav, run: each })}
-                hooks={
-                  live && admin ? <GatewayHooks gatewayUrl={state.connection.gatewayUrl} /> : null
+                on={on}
+                oneTask={
+                  shown.routine.target === "other" && (
+                    <OneTask
+                      routine={shown.routine}
+                      tasks={state.tasksByBot[shown.routine.botId] ?? []}
+                      onOpenTask={onOpenTask}
+                    />
+                  )
                 }
               />
             </>
@@ -1154,21 +1198,10 @@ export function RoutinesView({
                 </span>
               )}
             </div>
-            {store.schedulerOn === false && (
-              <Note tone="warn" testId="scheduler-off">
-                <p>
-                  <strong>The gateway&apos;s scheduler is off.</strong> Routines don&apos;t run on
-                  their schedule until it is turned on.
-                </p>
-              </Note>
-            )}
             {store.omitted > 0 && (
               <Note testId="routines-omitted">
                 <p>
-                  <strong>
-                    The gateway has {store.omitted} more{" "}
-                    {store.omitted === 1 ? "routine" : "routines"} than Clawtrate keeps.
-                  </strong>{" "}
+                  <strong>{omittedWords(store.omitted, on)}</strong>{" "}
                   {nav.bot === null
                     ? "Choose a bot to see all of its routines."
                     : botRead.status === "ready" && botRead.value.omitted === 0
@@ -1211,31 +1244,18 @@ export function RoutinesView({
                 onRetry={retryBot}
               />
             ) : mode === "list" ? (
-              <>
-                {chosen && (
-                  <section
-                    className="r-checkins"
-                    data-testid="routines-check-ins"
-                    aria-labelledby="r-check-ins-title"
-                  >
-                    <h2 id="r-check-ins-title">Check-ins</h2>
-                    {checkInsSection.body}
-                  </section>
-                )}
-                <List
-                  routines={listed}
-                  bots={bots}
-                  bot={nav.bot}
-                  now={now}
-                  checkIns={state.checkIns}
-                  onOpen={(id) => onNav({ ...nav, routine: id, run: null })}
-                  admin={admin}
-                  actions={actions}
-                  onMenu={(routine, at) => setMenu({ routine, ...at })}
-                  announce={announce}
-                  create={admin ? (botId) => edit({ mode: "new", botId }) : null}
-                />
-              </>
+              <List
+                routines={listed}
+                bots={bots}
+                bot={nav.bot}
+                now={now}
+                onOpen={(id) => onNav({ ...nav, routine: id, run: null })}
+                admin={admin}
+                actions={actions}
+                onMenu={(routine, at) => setMenu({ routine, ...at })}
+                announce={announce}
+                create={admin ? (botId) => edit({ mode: "new", botId }) : null}
+              />
             ) : (
               <Calendar
                 gateway={gateway}
@@ -1246,19 +1266,20 @@ export function RoutinesView({
                 onOpen={(id) => onNav({ ...nav, routine: id, run: null })}
               />
             )}
+            {/* An engine inside this app runs routines only while the app is open. */}
+            {state.connection.scopes.includes("owner") && store.status === "loaded" && (
+              <p className="r-foot-note" data-testid="routines-local">
+                Routines on {state.connection.computer ?? "this computer"} run only while Clawtrate
+                is open.
+              </p>
+            )}
           </>
         )}
       </div>
-      {granted ? (
+      {granted && (
         <div className="r-foot">
           <GrantedBar />
         </div>
-      ) : (
-        !admin && (
-          <div className="r-foot">
-            <AdminBar connection={state.connection} info={info} need={ADMIN_NEED} />
-          </div>
-        )
       )}
       {announcer}
       {menu && (
@@ -1297,6 +1318,9 @@ export function RoutinesView({
           shown={shownStamp(state.connection)}
           onCancel={() => setDeleting(null)}
           onDeleted={() => {
+            // A reply that comes back once this view is gone (closed, covered, another machine)
+            // is said, focused and followed nowhere.
+            if (!mounted.current) return;
             announce(`Deleted ${deleting.name}`);
             setDeleting(null);
             onNav({ ...nav, routine: null, run: null });

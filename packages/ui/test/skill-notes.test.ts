@@ -58,11 +58,14 @@ const history = (rows: unknown[]): Transcript => ({
   mcpTools: {},
   sessionKey: KEY,
   status: "ready",
-  items: mapHistory(rows),
+  // As the client maps them once the gateway's list of skill changes confirms each note.
+  items: mapHistory(rows, { skillNoteConfirmed: () => true }),
   error: null,
   hasMore: false,
   live: null,
   loadedAt: 3_200,
+  // Read after the list held the task's row (`historyHoldsRow`).
+  listedAs: { updatedAt: listed.updatedAt, preview: listed.preview },
 });
 const listed: Task = {
   key: KEY,
@@ -120,7 +123,9 @@ describe("F-560: the skill note in the rail", () => {
           },
         ],
         tasksByBot: { pip: [{ ...main, preview, updatedAt: T + 70_000 }] },
-        transcripts: { [KEY]: history(rows) },
+        transcripts: {
+          [KEY]: { ...history(rows), listedAs: { updatedAt: T + 70_000, preview } },
+        },
         connection: { gatewayId: "gw-a" },
         openclawUpdating: { updated: UPDATED.updated },
       }) as unknown as Parameters<typeof unreadSeenOf>[2];
@@ -156,5 +161,28 @@ describe("F-560: the skill note in the rail", () => {
     expect(unreadSeenOf(early, false, stateWith(transcript))).toBe(early);
     // A connection that writes reads none of it.
     expect(unreadSeenOf(seen, true, stateWith(transcript))).toEqual({});
+  });
+
+  it("on a read-only connection, a row that moved after the history was read isn't passed", () => {
+    const transcript = history([replyRow("The trail is open.", T + 2_000), markedNote()]);
+    const seen = { [KEY]: T + 2_050 };
+    const moved = (task: Task) =>
+      ({
+        bots: [],
+        tasksByBot: { pip: [task] },
+        transcripts: { [KEY]: transcript },
+        connection: { gatewayId: "gw-a" },
+        openclawUpdating: null,
+      }) as unknown as Parameters<typeof unreadSeenOf>[2];
+    // A newer reply whose preview reads as the note, before history holds it.
+    expect(unreadSeenOf(seen, false, moved({ ...listed, updatedAt: T + 60_000 }))).toBe(seen);
+    // A change of the row that sent no preview, which keeps the note's.
+    expect(unreadSeenOf(seen, false, moved({ ...listed, updatedAt: T + 40_200 }))).toBe(seen);
+    // A history read before the list held the row at all.
+    const unheld = { ...transcript };
+    delete unheld.listedAs;
+    expect(unreadSeenOf(seen, false, stateWith(unheld))).toBe(seen);
+    // The same row the history was read after: passed.
+    expect(unreadSeenOf(seen, false, moved(listed))).toEqual({ [KEY]: T + 40_100 });
   });
 });

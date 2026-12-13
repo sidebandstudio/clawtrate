@@ -3,5 +3,7 @@
 import "./src/polyfills.ts";
 import { registerRootComponent } from "expo";
 import { App } from "./src/App.tsx";
+import { followKeyboard } from "./src/keyboard-now.ts";
 
+followKeyboard();
 registerRootComponent(App);

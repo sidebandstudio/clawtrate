@@ -1,0 +1,388 @@
+// Bots on another computer, as drawn: the sheet says where a link leads before Connect; Settings ›
+// Machines lists it, and the window says its bots are loading, or it was let go, in the design's
+// words; a gateway is drawn as before.
+import {
+  initialAccountsState,
+  initialState,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type ConnectionState,
+  type HostInfo,
+  type OtherComputerRead,
+} from "@clawtrate/core";
+import type * as React from "react";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { BridgeProvider } from "../src/bridge.tsx";
+import {
+  connectProblem,
+  ConnectOtherBody,
+  isTailscaleHost,
+  loadingWord,
+  machineView,
+  OTHER_WORDS,
+  OtherComputerCover,
+  WayInRow,
+} from "../src/OtherComputer.tsx";
+import { Settings } from "../src/Settings.tsx";
+
+vi.mock("react", async (importOriginal) => {
+  const react = await importOriginal<typeof React>();
+  return {
+    ...react,
+    useSyncExternalStore: <T>(
+      subscribe: (listener: () => void) => () => void,
+      get: () => T,
+      server?: () => T,
+    ) => react.useSyncExternalStore(subscribe, get, server ?? get),
+  };
+});
+
+beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
+
+const unescape = (html: string) => html.replaceAll("&#x27;", "'");
+
+const bridgeOf = (state: ClawtrateState, kind: HostInfo["kind"] = "desktop") =>
+  ({
+    info: { kind, version: "1.0.0" } as HostInfo,
+    getState: () => state,
+    subscribe: () => () => {},
+    send: () => new Promise(() => {}),
+    invoke: () => new Promise(() => {}),
+  }) as unknown as ClawtrateBridge;
+
+const base: ConnectionState = {
+  ...initialState.connection,
+  status: "connected",
+  gatewayUrl: "ws://127.0.0.1:1/ws",
+  gatewayId: "gw",
+  target: 1,
+  connectedAt: 9,
+  serverVersion: "1.0.0",
+  canWrite: true,
+  canAdmin: true,
+};
+const thisMac: ConnectionState = { ...base, engine: true, computer: "this Mac" };
+const studio = (change: Partial<ConnectionState>): ConnectionState => ({
+  ...base,
+  engine: true,
+  computer: "studio",
+  gatewayUrl: "wss://studio.example.net/ws",
+  otherComputer: { name: "studio", host: "studio.example.net", current: true, here: "this Mac" },
+  ...change,
+});
+
+function computerSection(connection: ConnectionState, kind: HostInfo["kind"] = "desktop") {
+  const state: ClawtrateState = { ...initialState, connection };
+  return unescape(
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: bridgeOf(state, kind),
+        children: createElement(Settings, {
+          connection,
+          info: { kind, version: "1.0.0" } as HostInfo,
+          accounts: { ...initialAccountsState, status: "ready" },
+          bots: [],
+          waitingMessages: "",
+          initialSection: "gateway",
+          updateReading: {
+            snapshot: null,
+            localChoice: null,
+            working: false,
+            message: null,
+            pending: null,
+          } as never,
+          onClose: () => {},
+        }),
+      }),
+    ),
+  );
+}
+
+function sheet(read: OtherComputerRead | null, where = false, text = "") {
+  return unescape(
+    renderToStaticMarkup(
+      createElement(ConnectOtherBody, {
+        here: "this Mac",
+        text,
+        read,
+        problem: null,
+        busy: false,
+        where,
+        fieldId: "field",
+        onText: () => {},
+        onPaste: () => {},
+        onConnect: () => {},
+        onWhere: () => {},
+        onClose: () => {},
+      }),
+    ),
+  );
+}
+
+const connectButton = (html: string) =>
+  /<button[^>]*data-variant="primary"[^>]*>Connect<\/button>/.exec(html)?.[0] ?? "";
+
+describe("Connect to another machine", () => {
+  it("says where a link leads before anything connects, and Connect waits for a link it can read", () => {
+    const empty = sheet(null);
+    expect(empty).toContain(OTHER_WORDS.lede);
+    expect(empty).toContain(">Paste<");
+    expect(empty).not.toContain("It leads to");
+    expect(connectButton(empty)).toContain('aria-disabled="true"');
+
+    const link = "clawtrate://pair?host=studio.example.net&code=ABCDEFGHIJKLMNOPQRST";
+    const read = sheet({ kind: "read", host: "studio.example.net", here: false }, false, link);
+    expect(read).toContain("It leads to studio.example.net, over an encrypted connection.");
+    expect(connectButton(read)).not.toContain("aria-disabled");
+    expect(read).not.toContain(">Paste<");
+
+    const invalid = sheet({ kind: "invalid" }, false, "ws://studio.example.net/ws");
+    expect(invalid).toContain("That isn't a setup code Clawtrate can use.");
+    expect(connectButton(invalid)).toContain('aria-disabled="true"');
+  });
+
+  it("calls where the bots live a machine", () => {
+    const empty = sheet(null);
+    expect(empty).toContain(">Connect to another machine</h2>");
+    expect(empty).toContain("<p>Paste the setup code from the machine your bots run on.</p>");
+    expect(empty).not.toMatch(/computer/i);
+    const wayIn = unescape(
+      renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge: bridgeOf({ ...initialState, connection: thisMac }),
+          children: createElement(WayInRow, { connection: thisMac }),
+        }),
+      ),
+    );
+    expect(wayIn).toContain("Bots on another machine?");
+    expect(wayIn).toContain("Use this Mac to work with them.");
+    expect(wayIn).not.toMatch(/computer/i);
+  });
+
+  it("unfolds Where do I get one? to the two places, in the design's words", () => {
+    expect(sheet(null)).toContain("Where do I get one?");
+    const open = sheet(null, true);
+    expect(open).not.toContain("Where do I get one?");
+    expect(open).toContain("Clawtrate is open on that machine");
+    expect(open).toContain("There: Settings, Machines, Connect a phone, then Copy code.");
+    expect(open).toContain("It runs there with no window");
+    expect(open).toContain(
+      "In a terminal there, run <code>clawtrate-engine pair</code> and copy the link it prints.",
+    );
+  });
+
+  it("says an expired code, a used code and an address that doesn't answer in the design's words", () => {
+    expect(connectProblem({ kind: "expired" }, "this Mac").line).toBe(
+      "This code has expired. Make a new one on that machine.",
+    );
+    expect(connectProblem({ kind: "used" }, "this Mac").line).toBe(
+      "This code couldn't be used. It may have been used already. Make a new one on that machine.",
+    );
+    expect(connectProblem({ kind: "unreachable", name: "studio" }, "this PC").line).toBe(
+      "Could not reach studio from this PC.",
+    );
+    // Any other failure names the computer, with the reason under it when there is one.
+    expect(connectProblem({ kind: "failed", name: "studio", reason: "Why." }, "this Mac")).toEqual({
+      line: "Couldn't connect to studio.",
+      reason: "Why.",
+    });
+    expect(connectProblem({ kind: "failed", name: "studio" }, "this Mac")).toEqual({
+      line: "Couldn't connect to studio.",
+    });
+  });
+});
+
+describe("Settings › Machines", () => {
+  it("lists a computer added with a setup code with Switch, and where the bots live with its state", () => {
+    const remembered = computerSection({
+      ...thisMac,
+      otherComputer: {
+        name: "studio",
+        host: "studio.example.net",
+        current: false,
+        here: "this Mac",
+      },
+    });
+    expect(remembered).toContain("With a setup code");
+    expect(remembered).toContain(">Switch<");
+    const there = computerSection(studio({}));
+    expect(there).toContain('studio<span class="mh-tag">Your bots</span>');
+    expect(there).toContain(">Connected<");
+    expect(there).toContain("Bots here work while this Mac is on.");
+    // Its row says the wait's stage, as the rail's foot does.
+    expect(computerSection(studio({ status: "connecting" }))).toContain(">Connecting…<");
+    const long = { since: Date.now() - 3 * 60_000, failed: 2 };
+    expect(computerSection(studio({ status: "reconnecting", wait: long }))).toContain(
+      ">Reconnecting…<",
+    );
+  });
+
+  it("covers the window while its bots load, and with no way back to an empty Mac", () => {
+    const cover = (connection: ConnectionState) =>
+      unescape(
+        renderToStaticMarkup(
+          createElement(BridgeProvider, {
+            bridge: bridgeOf({ ...initialState, connection }),
+            children: createElement(OtherComputerCover, {
+              state: { connection, discovery: initialState.discovery },
+            }),
+          }),
+        ),
+      );
+    const opening = cover(studio({ status: "connecting", wait: { since: Date.now(), failed: 0 } }));
+    expect(opening).toContain(">Loading your bots<");
+    expect(opening).toContain("Connecting to studio…");
+    expect(opening).toContain('role="status"');
+    expect(opening).not.toContain("<button");
+    const long = { since: Date.now() - 3 * 60_000, failed: 2 };
+    const trying = cover(studio({ status: "reconnecting", wait: long }));
+    expect(trying).toContain(">Still connecting to studio…<");
+    expect(trying).toContain("Check that the machine is online.");
+    expect(trying).toContain(">Try now<");
+    expect(trying).not.toContain("Use this Mac instead");
+    const tailnet = cover(
+      studio({
+        status: "reconnecting",
+        wait: long,
+        otherComputer: {
+          name: "studio",
+          host: "studio.example-tailnet.ts.net",
+          current: true,
+          here: "this Mac",
+        },
+      }),
+    );
+    expect(tailnet).toContain("Check that studio is connected to Tailscale.");
+    const ended = cover(
+      studio({
+        status: "error",
+        error: { code: "DEVICE_SESSION_ENDED", message: "", hint: null },
+      }),
+    );
+    expect(ended).toContain(">Paste a setup code<");
+    expect(ended).not.toContain("Use this Mac instead");
+    expect(ended.match(/<button/g)).toHaveLength(1);
+  });
+
+  describe("loading its bots", () => {
+    const at = 1_000_000;
+    const read = (change: Partial<ClawtrateState["discovery"]["botsRead"] & object> = {}) => ({
+      gatewayId: "gw",
+      target: 1,
+      connectedAt: 9,
+      ...change,
+    });
+    const view = (
+      change: Partial<ConnectionState>,
+      waited: number,
+      failed = 0,
+      botsRead: ClawtrateState["discovery"]["botsRead"] = null,
+      trying = false,
+    ) =>
+      machineView(
+        {
+          connection: studio({ status: "reconnecting", wait: { since: at, failed }, ...change }),
+          discovery: { status: "loading", botsRead },
+        },
+        at + waited,
+        trying,
+      );
+
+    it("F-003 F-150: opens, is slow at 15 seconds, and says what to check only after 2 minutes and 2 failed tries", () => {
+      expect(view({ status: "connecting" }, 0)).toBe("opening");
+      expect(view({}, 14_999, 1)).toBe("opening");
+      expect(view({}, 15_000)).toBe("slow");
+      // A first try still pending, past 2 minutes: still slow.
+      expect(view({ status: "connecting" }, 10 * 60_000, 0)).toBe("slow");
+      expect(view({}, 119_999, 2)).toBe("slow");
+      expect(view({}, 120_000, 2)).toBe("waiting");
+      expect(view({}, 3 * 60_000, 1)).toBe("slow");
+      // Try now, pressed: trying again until that try ends.
+      expect(view({}, 3 * 60_000, 2, null, true)).toBe("trying");
+    });
+
+    it("F-003: is connected until this target's read of this engine's bots, and opens them, none included", () => {
+      expect(view({ status: "connected" }, 0)).toBe("connected");
+      // A connected machine preparing its list never says what to check.
+      expect(view({ status: "connected" }, 10 * 60_000, 5)).toBe("connected");
+      expect(view({ status: "connected" }, 0, 0, read())).toBe("bots");
+      expect(view({ status: "connected" }, 0, 0, read({ target: 2 }))).toBe("connected");
+      expect(view({ status: "connected" }, 0, 0, read({ gatewayId: "other" }))).toBe("connected");
+      expect(view({ status: "connected" }, 0, 0, read({ gatewayId: null }))).toBe("connected");
+    });
+
+    it("F-150 F-263: shows an ended session and another version at once, during a wait", () => {
+      const ended = { code: "DEVICE_SESSION_ENDED", message: "", hint: null };
+      expect(view({ status: "error", error: ended }, 0)).toBe("ended");
+      const mismatch = { code: "PROTOCOL_MISMATCH", message: "", hint: null };
+      expect(view({ status: "error", error: mismatch }, 0)).toBe("mismatch");
+    });
+
+    it("F-150: keeps an open list and chat through a later drop on the same machine", () => {
+      expect(view({ status: "reconnecting" }, 10 * 60_000, 4, read())).toBe("bots");
+      expect(view({ status: "connecting", connectedAt: 12 }, 0, 0, read())).toBe("bots");
+    });
+
+    it("F-150: says what to check and Try now at once when the connection stopped on an error, and never trying", () => {
+      const malformed = { code: "MALFORMED", message: "", hint: null };
+      expect(view({ status: "error", error: malformed, retryAt: null }, 0, 0)).toBe("waiting");
+      expect(view({ status: "error", error: malformed, retryAt: null }, 0, 0, null, true)).toBe(
+        "waiting",
+      );
+    });
+
+    it("gives the rail's foot the wait's word: connecting, then reconnecting, then connected", () => {
+      expect(loadingWord("opening")).toBe("Connecting…");
+      expect(loadingWord("slow")).toBe("Connecting…");
+      expect(loadingWord("waiting")).toBe("Reconnecting…");
+      expect(loadingWord("trying")).toBe("Reconnecting…");
+      expect(loadingWord("connected")).toBe("Connected");
+      for (const view of ["bots", "ended", "mismatch"] as const)
+        expect(loadingWord(view)).toBeNull();
+    });
+
+    it("says to check Tailscale for a Tailscale address, and that the machine is online otherwise", () => {
+      expect(OTHER_WORDS.check("studio", true)).toBe(
+        "Check that studio is connected to Tailscale.",
+      );
+      expect(OTHER_WORDS.check("studio", false)).toBe("Check that the machine is online.");
+    });
+  });
+
+  it("knows a Tailscale address by its name or its range, and nothing else", () => {
+    // Private-range addresses are built from their parts: no tracked file carries one.
+    const v4 = (...parts: number[]) => parts.join(".");
+    const v6 = (...groups: string[]) => groups.join(":");
+    for (const host of [
+      "studio.example-tailnet.ts.net",
+      "Studio.Example-Tailnet.TS.NET:443",
+      v4(100, 64, 0, 1),
+      `${v4(100, 127, 255, 254)}:4410`,
+      `[${v6("fd7a", "115c", "a1e0", "", "1")}]:443`,
+      `[${v6("FD7A", "115C", "A1E0", "", "1")}]`,
+    ])
+      expect(isTailscaleHost(host), host).toBe(true);
+    for (const host of [
+      "studio.example.net",
+      "ts.net.example.com",
+      v4(100, 63, 255, 255),
+      v4(100, 128, 0, 1),
+      `${v4(10, 0, 0, 5)}:4410`,
+      `[${v6("fd7a", "115c", "a1e1", "", "1")}]:443`,
+    ])
+      expect(isTailscaleHost(host), host).toBe(false);
+  });
+
+  it("leaves a gateway's Computer as it was", () => {
+    const html = computerSection(base);
+    for (const words of [
+      "Bots on another machine?",
+      "Bots on another computer?",
+      "Your bots",
+      "Loading your bots",
+    ])
+      expect(html).not.toContain(words);
+  });
+});

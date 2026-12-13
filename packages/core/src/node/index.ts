@@ -9,6 +9,7 @@ import {
   generateKeyPairSync,
   sign,
 } from "node:crypto";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createSecureCredentials, DEVICE_KEY_FILE, STATE_FILE, type SecretBox } from "./secure.ts";
@@ -27,7 +28,6 @@ export {
   CredentialRecordInvalidError,
   type CredentialStatus,
   DEVICE_KEY_FILE,
-  isCredentialKey,
   SavedSettingsInvalidError,
   SecureStorageUnavailableError,
   STATE_FILE,
@@ -162,6 +162,39 @@ export type NodeHostOptions = {
   approvalInstructions?: ClawtrateHost["approvalInstructions"];
 };
 
+const CONNECT_ERROR = "undici:client:connectError";
+
+/**
+ * The built-in WebSocket, with its `failure`. Its own error event says nothing of why it couldn't
+ * open; undici reports the system's code on a diagnostics channel, with the host and port it
+ * dialled, and one heard for this socket's while it opens is that socket's.
+ */
+export function nodeSocket(url: string): WebSocketLike {
+  const socket = new WebSocket(url);
+  const { hostname, port } = new URL(url);
+  const host = hostname.replace(/^\[|\]$/g, "");
+  let failure: string | null = null;
+  const heard = (message: unknown) => {
+    const { connectParams, error } = message as {
+      connectParams?: { hostname?: unknown; port?: unknown };
+      error?: { code?: unknown };
+    };
+    if (
+      connectParams?.hostname === host &&
+      String(connectParams.port ?? "") === port &&
+      typeof error?.code === "string"
+    )
+      failure = error.code;
+  };
+  subscribe(CONNECT_ERROR, heard);
+  const stop = () => unsubscribe(CONNECT_ERROR, heard);
+  socket.addEventListener("open", stop);
+  socket.addEventListener("close", stop);
+  return Object.defineProperty(socket, "failure", {
+    get: () => failure,
+  }) as unknown as WebSocketLike;
+}
+
 export function createNodeHost(options: NodeHostOptions): ClawtrateHost {
   const credentials = options.secretBox
     ? createSecureCredentials({
@@ -176,7 +209,7 @@ export function createNodeHost(options: NodeHostOptions): ClawtrateHost {
         status: undefined,
       };
   return {
-    createWebSocket: (url) => new WebSocket(url) as unknown as WebSocketLike,
+    createWebSocket: nodeSocket,
     storage: credentials.storage,
     signer: credentials.signer,
     secureCredentials: credentials.secure,
@@ -196,5 +229,42 @@ export function createNodeHost(options: NodeHostOptions): ClawtrateHost {
         signal: init.signal,
         ...(init.headers ? { headers: { authorization: init.headers.authorization } } : {}),
       }) as unknown as Promise<HttpResponseLike>,
+  };
+}
+export { helperHands, type HelperHands } from "./computer-hands.ts";
+
+/**
+ * A device key kept as a credential in `storage`, made on first use; `reset` makes a new one. The
+ * computer node's own key (this-mac.ts), apart from the operator's: under a `deviceToken:` key, so
+ * the host's secure store seals it with the device tokens. That store holds only a record with a
+ * string `token` under such a key (secure.ts), so the key is kept as one: `{"token": <PEM>}`.
+ */
+export function storedKeySigner(
+  storage: KeyValueStore,
+  key: string,
+): DeviceSigner & { reset(): Promise<void> } {
+  const load = async () => {
+    const saved = await storage.get(key);
+    if (saved) {
+      try {
+        const { token } = JSON.parse(saved) as { token?: unknown };
+        if (typeof token === "string") return token;
+      } catch {
+        // A key saved bare, as before it was kept as a record.
+        return saved;
+      }
+    }
+    const made = newDeviceKeyPem();
+    await storage.set(key, JSON.stringify({ token: made }));
+    return made;
+  };
+  let signer = createPemSigner(load);
+  return {
+    loadIdentity: () => signer.loadIdentity(),
+    sign: (payload) => signer.sign(payload),
+    reset: async () => {
+      await storage.delete(key);
+      signer = createPemSigner(load);
+    },
   };
 }

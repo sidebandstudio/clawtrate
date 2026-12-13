@@ -2,7 +2,7 @@
 // downloads served from this computer's loopback out of a temporary folder;
 // an npm tarball whose `install-cli.sh` is a script of ours with the checked
 // installer's `install_node` and `prepare_tmpdir` word for word (from
-// OpenClaw 2026.11.11's `scripts/install-cli.sh`, MIT licensed, in
+// OpenClaw 2026.11.13's `scripts/install-cli.sh`, MIT licensed, in
 // `install-cli-6ea542f/`), and whose `dist/entry.js` is a
 // stand-in `openclaw`; a Node.js tarball whose `node` runs that stand-in and
 // whose `npm` only prints a version; and a stand-in service manager that
@@ -183,7 +183,11 @@ main() {
     mkdir -p "\${SERVICE_FILE%/*}"
     printf "someone's\\n" > "$SERVICE_FILE"
   fi
-  printf '%s\\n' '{"event":"done","ok":true,"version":"OpenClaw 2026.10.6 (fe06181)"}'
+  # The version the pins name, as the tarball's name carries it: an earlier build's pin, say.
+  local version="\${tgz##*/openclaw-}"
+  version="\${version%.tgz}"
+  printf '%s' "$version" > "$HOME/stand-in-installed-version"
+  printf '{"event":"done","ok":true,"version":"OpenClaw %s (fe06181)"}\\n' "$version"
 }
 SERVICE_FILE="@SERVICE_FILE@"
 if [[ "\${OPENCLAW_INSTALL_CLI_SH_NO_RUN:-0}" != "1" ]]; then
@@ -275,7 +279,47 @@ case "$1" in
     fi
     ok=true
     [[ "$SCENARIO" == "not-answering" || -e "$HOME/stand-in-stopped" ]] && ok=false
-    printf '{"service":{"label":"LaunchAgent","loaded":true},"gateway":{"version":"2026.10.6","bindMode":"loopback","port":%s},"rpc":{"ok":%s}}\\n' "$port" "$ok"
+    # The version installed, or the one OpenClaw was updated to since (\`stand-in-gateway-version\`).
+    version="$(cat "$HOME/stand-in-gateway-version" 2>/dev/null || cat "$HOME/stand-in-installed-version")"
+    printf '{"service":{"label":"LaunchAgent","loaded":true},"gateway":{"version":"%s","bindMode":"loopback","port":%s},"rpc":{"ok":%s}}\\n' "$version" "$port" "$ok"
+    ;;
+  uninstall)
+    # OpenClaw's uninstall of the profile's service, as it printed on hosted runs, and with
+    # \`--state\` its folder, deleted by its path as OpenClaw's own cleanup does; any other scope is
+    # refused. A test's stand-in-uninstall says how it goes: "fails"; "replaced", where someone
+    # else's folder takes the profile's place as it ends; or "waits", where it says it runs in
+    # stand-in-uninstall-running and waits up to 20 seconds for stand-in-uninstall-go.
+    shift
+    state=false
+    case "$*" in
+      "--service --yes --non-interactive") ;;
+      "--service --state --yes --non-interactive") state=true ;;
+      *) exit 64 ;;
+    esac
+    how="$(cat "$HOME/stand-in-uninstall" 2>/dev/null)"
+    if [[ "$how" == "fails" ]]; then echo "Gateway uninstall failed: redacted" >&2; exit 1; fi
+    if [[ "$how" == "waits" ]]; then
+      : > "$HOME/stand-in-uninstall-running"
+      n=0
+      while [[ ! -e "$HOME/stand-in-uninstall-go" && $n -lt 200 ]]; do sleep 0.1; n=$((n + 1)); done
+    fi
+    if [[ -e "$SERVICE_FILE" ]]; then
+      if [[ "$PLATFORM" == "darwin" ]]; then
+        echo "Stopped LaunchAgent: gui/501/ai.openclaw.clawtrate"
+        mkdir -p "$HOME/.Trash"
+        mv "$SERVICE_FILE" "$HOME/.Trash/ai.openclaw.clawtrate-1795870323857.plist"
+        echo "Moved LaunchAgent to Trash: $HOME/.Trash/ai.openclaw.clawtrate-1795870323857.plist"
+      else
+        rm -f "$SERVICE_FILE"
+      fi
+      rm -f "$HOME/stand-in-loaded"
+    fi
+    if $state; then rm -rf "$HOME/.openclaw-clawtrate"; fi
+    if [[ "$how" == "replaced" ]]; then
+      [[ -d "$HOME/.openclaw-clawtrate" ]] && mv "$HOME/.openclaw-clawtrate" "$HOME/stand-in-moved-profile"
+      mkdir -p "$HOME/.openclaw-clawtrate"
+      printf "someone's\\n" > "$HOME/.openclaw-clawtrate/keep-me"
+    fi
     ;;
   *) exit 64 ;;
 esac

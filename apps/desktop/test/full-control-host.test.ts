@@ -34,6 +34,7 @@ const start = (options: { secretBox?: SecretBox; readOnly?: boolean }) =>
   startHostRuntime({
     kind: "desktop",
     displayName: "Clawtrate Test",
+    version: "0.2.0",
     dataDir: folder(),
     devGateway: null,
     resume: false,
@@ -50,7 +51,7 @@ describe("which hosts pair with full control", () => {
   const closed: Array<[string, Parameters<typeof start>[0]]> = [
     ["without a Keychain box", {}],
     ["read-only", { secretBox: box, readOnly: true }],
-    // The Keychain can't be used, so it runs session-only and asks for read (`SESSION_ONLY`).
+    // The Keychain can't be used, so it runs session-only and asks for read.
     ["whose Keychain can't be used", { secretBox: { ...box, available: async () => false } }],
   ];
   for (const [name, options] of closed) {

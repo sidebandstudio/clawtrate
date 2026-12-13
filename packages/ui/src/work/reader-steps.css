@@ -1,0 +1,62 @@
+/* Previous and Next in a handed-over file's head, the place between them (F-633). They sit in
+   the row under the head, so the head keeps its one row. */
+
+/* At the right of the row under the head, beside "Show in chat"; the row is no taller than
+   "Show in chat" alone. */
+.reader-source-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* The row takes the line's own margins, so they meet the head's as before. */
+  margin: 4px 4px 12px;
+}
+
+.reader-source-row .reader-source {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.reader-steps {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  /* Pulled into the line: the row is as tall as "Show in chat", and nothing under it moves. */
+  margin: -6px 0;
+}
+
+.reader-steps .icon-button[data-variant="quiet"] {
+  width: 24px;
+  height: 24px;
+}
+
+.reader-steps .icon-button .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.reader-steps .icon-button[data-step="previous"] .icon {
+  transform: rotate(-90deg);
+}
+
+.reader-steps .icon-button[data-step="next"] .icon {
+  transform: rotate(90deg);
+}
+
+/* Off at the first or the last file: still in the page, so focus stays on it. */
+.reader-steps .icon-button[aria-disabled="true"] {
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0.4;
+  cursor: default;
+}
+
+.reader-place {
+  min-width: 3.5em;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  text-align: center;
+  white-space: nowrap;
+}

@@ -16,6 +16,17 @@ export const reachLine = (bot: string) =>
 
 export const captionLine = (bot: string) => `${bot}'s browser, used by all of its tasks`;
 
+/**
+ * On the gateway's own route (no computer plugin): the tab is in the gateway's default browser,
+ * which every bot without a browser of its own shares, so it is never called this bot's own.
+ */
+export const nativeCaptionLine = "The gateway's browser, shared by its bots: watching only";
+export const nativeFirstWatchLine = (bot: string) =>
+  `This tab is one ${bot} opened in this task, in the gateway's own browser. Other bots on the gateway may use the same browser, and it may be signed in to sites. What you see here is live: anyone who can see your screen sees it too. Clawtrate only watches it here.`;
+/** No plugin, and the gateway's own route needs admin, which this device doesn't hold: no request. */
+export const needsAdminLine = (bot: string) =>
+  `Watching ${bot}'s browser needs full control on this gateway, which this device doesn't have.`;
+
 export const firstWatchLine = (bot: string) =>
   `This is ${bot}'s browser, used by all of ${bot}'s tasks. It may be signed in to sites, and what you see here is live: anyone who can see your screen sees it too.`;
 
@@ -32,18 +43,119 @@ export function viewEndLine(bot: string, end: ViewEnd, error: string | null): st
       return "The view ended when the connection dropped.";
     case "failed":
       return error ? `Couldn't open the view. ${error}` : "Couldn't open the view.";
+    case "blocked":
+      return "The view ended: the gateway's browser rules don't allow the page this tab went to.";
+    case "unsupported":
+      return `The gateway can't show ${bot}'s browser live.`;
     case "gateway-ended":
     case "stopped":
       return "The view ended.";
   }
 }
 
-export const noPluginTitle = "Watching isn't set up on this gateway";
-export const noPluginBody = (_bot: string) =>
-  "Watching is available on a Clawtrate development gateway configured for this bot.";
-/** General behavior, not a reading of this gateway's own profiles. */
-export const noPluginShared = (_bot: string) =>
-  "On a gateway without it, bots that use the browser may share one default profile, with its sign-ins.";
+/** Without the computer plugin, the task's newest finished browser call failed. */
+export const browserFailedLine = (bot: string) => `${bot} couldn't use the browser.`;
+/** Without the computer plugin, the task has no browser or command action yet. */
+export const nothingTitle = "Nothing to show yet";
+export const nothingBody = (bot: string) =>
+  `When ${bot} uses the browser or runs a command in this task, it shows here.`;
+/** Failures that read the same, in a row, shown as one line. */
+export const timesLine = (count: number) => `${count} times`;
+/** "Prepare it again" asked the gateway to prepare its desktop, and it couldn't. */
+export const prepareFailedLine = "Couldn't prepare the gateway's desktop.";
+/**
+ * A bot's `computer` call was refused because the screen driver can't run (#1780), and how
+ * OpenClaw 2026.10.6 says to turn screen control on, as steps on that Mac
+ * (docs/nodes/computer-use.md, Requirements and Authorization). Windows and Linux are experimental
+ * there and need commands, so they aren't told.
+ */
+export const noScreenControlLine = "This gateway can't control its computer's screen yet.";
+export const screenControlLead = "To turn it on, do this on the Mac the bot should use:";
+export const SCREEN_CONTROL_STEPS = [
+  "Install the OpenClaw app, open it and pair it with your gateway.",
+  "In the app, open Settings › This Mac › Capabilities and turn on Allow Computer Control.",
+  "Under This Mac › Permissions, allow Accessibility, Screen Recording and Event Posting.",
+  "Approve the app's pairing update on your gateway, and keep the Mac unlocked.",
+] as const;
+
+/**
+ * A clause that tells the reader to do something: it addresses them ("You must…", "Please…")
+ * or opens with a verb that asks for an action. The "i" says what went wrong; it never passes on
+ * the gateway's advice. Such a verb used as a name is not one: before a verb of its own ("Update
+ * failed"), or joined to a word ("Sign-in expired").
+ */
+const INSTRUCTION =
+  /^((please|kindly)\b|you(\s+will|'ll)?\s+(must|should|need|have to|may need|might need|may want|might want|can|could|ought)\b(?!['\u2019]t)|(run|rerun|re-run|execute|install|reinstall|restart|reboot|reload|refresh|reconnect|reset|start|stop|use|try|retry|type|enter|open|close|quit|check|verify|build|rebuild|set|configure|enable|disable|update|upgrade|make sure|ensure|see|add|remove|delete|allow|grant|sign|log|connect|attach|plug|wait|contact|ask|select|choose|click|go|follow|consider|fix|repair)\b(?!-|\s+(was|were|is|are|has|had|did|didn't|doesn't|isn't|wasn't|couldn't|can't|won't)\b|\s+(failed|timed out|stopped|expired)(\s+(to|with|because|while|after|when)\b|\s*([.!?,;:]|$))))/i;
+/** Advice anywhere in a sentence, however it opens: "If it fails, you should…". */
+const ADVICE =
+  /\b(please|kindly)\b|\byou(\s+will|'ll)?\s+(must|should|need|have to|may need|might need|may want|might want|ought)\b/i;
+/**
+ * Where a clause starts after an introductory phrase or another clause ("To fix this, restart…",
+ * "…; then retry"), or at a joining word with no mark before it ("…closed so reconnect it"), and
+ * the joining word it may open with, a compound one ("and then", "or else") whole.
+ */
+const CLAUSE = /[,;:\u2013\u2014]|\s-\s|\s(?=(?:and|or|but|so|then|otherwise)\s)/i;
+const JOINER = /^(and then|or else|and|or|but|so|then|otherwise)\s+/i;
+/** The sentence tells the reader to do something, wherever in it the instruction stands. */
+const instructs = (sentence: string) =>
+  ADVICE.test(sentence) ||
+  sentence.split(CLAUSE).some((clause) => INSTRUCTION.test(clause.trim().replace(JOINER, "")));
+/**
+ * A command anywhere in a sentence: quoted as code, a verb that asks for one ("You must run …"),
+ * a program people type, or an option such as `--fix`.
+ */
+const COMMAND = /`|\b(run|rerun|re-run|execute|reinstall|install)\b|(^|\s)--?[a-z][\w-]*/i;
+/** A shell command written out: a variable set (`FOO=bar`, `export FOO`). A path with flags is an option above. */
+const SHELL = /(^|[\s(])[A-Za-z_][A-Za-z0-9_]*=[^\s=]|\b[Ee]xport\s+[A-Z_][A-Z0-9_]*\b/;
+/** A program as it is typed, in lower case: "OpenClaw", the product's name, is not one. */
+const PROGRAM =
+  /\b(openclaw|clawtrate|npm|npx|pnpm|yarn|brew|sudo|apt|apt-get|pip|pip3|docker|systemctl|launchctl|playwright|chmod|chown|curl)\b/;
+/** A credential named with its value: `password=…`, `token: …`, `Bearer …`. */
+const CREDENTIAL =
+  /\b(password|passwd|passphrase|token|secret|api[-_ ]?key|bearer|authorization|credential)s?\b\s*[:=]|\bbearer\s+\S/i;
+/** Short forms whose full stop does not end a sentence. */
+const ABBREVIATION = /\b(e\.g|i\.e|etc|vs|approx|incl|no|mr|mrs|ms|dr|st)\.$/i;
+/** The longest reason an "i" holds; a longer sentence is cut with an ellipsis. */
+const REASON_MAX = 240;
+
+/**
+ * The text's first sentence: it ends at a full stop, question or exclamation mark (any script).
+ * A full-width mark ends it with or without a space after it, as those scripts write it.
+ */
+function firstSentence(text: string): string {
+  const end = /[\u3002\uff01\uff1f\uff0e]|[.!?\u061f\u0964](?=\s|$)/g;
+  for (let match = end.exec(text); match; match = end.exec(text)) {
+    const upTo = text.slice(0, match.index + 1);
+    if (match[0] === "." && ABBREVIATION.test(upTo)) continue;
+    return upTo;
+  }
+  return text;
+}
+
+/**
+ * The gateway's reason, as it can sit behind an "i": its whole first sentence, without a leading
+ * code such as `COMPUTER_HOST_BUSY:`. Null when there is none, when that sentence tells the reader
+ * to do something or has a command anywhere in it, or when it names a credential with its value
+ * (a reason's later sentences, often a terminal command, are never shown). The connection's own
+ * credentials are taken out before a reason reaches here (`ClawtrateClient.readMachine`).
+ */
+export function reasonDetail(reason: string | null | undefined): string | null {
+  const line = (reason ?? "").split("\n")[0]!.trim();
+  // Before its label is taken off: "TOKEN: …" names a credential with its value.
+  if (CREDENTIAL.test(line.slice(0, firstSentence(line).length))) return null;
+  const plain = line.replace(/^(?:Error:\s*)?[A-Z][A-Z0-9_]{2,}:\s*/, "").replace(/^Error:\s*/, "");
+  const first = firstSentence(plain).trim();
+  if (
+    !first ||
+    instructs(first) ||
+    COMMAND.test(first) ||
+    SHELL.test(first) ||
+    PROGRAM.test(first) ||
+    CREDENTIAL.test(first)
+  )
+    return null;
+  return first.length > REASON_MAX ? `${first.slice(0, REASON_MAX - 1).trimEnd()}…` : first;
+}
 export const unconfiguredTitle = (bot: string) =>
   `Watching isn't set up for ${bot} on this gateway.`;
 export const unconfiguredBody = (bot: string) =>

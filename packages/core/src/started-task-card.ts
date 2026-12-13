@@ -90,7 +90,8 @@ export type StartedTaskCard = {
   /**
    * The gateway made the task but its first run didn't start (OpenClaw 2026.11.10's
    * `sessions_create` answering `runStarted: false` with its `runError`): the card keeps the task
-   * and says the brief didn't run, with `reason`.
+   * and says the brief didn't run, with `reason`. Also when the task's row says its first message
+   * failed because the task was still being set up (`Task.stillSettingUp`, #1314), with no reason.
    */
   firstRunFailed: boolean;
   /**
@@ -234,6 +235,7 @@ const HIDDEN_KEY = /^agent:[^:]+:subagent:/;
  */
 export function isTaskStart(step: Step, raw: StepRaw | null): boolean {
   if (step.kind !== "tool") return false;
+  if (step.startedTask !== undefined) return true;
   // `sessions_create` makes only tasks the person sees.
   if (step.toolName === CREATE_TASK_TOOL) return true;
   if (step.toolName !== START_TASK_TOOL) return false;
@@ -352,6 +354,41 @@ function reportCandidates(runs: Run[], rawOf: (step: Step) => StepRaw | null): s
   return out;
 }
 
+/**
+ * The card of an engine's `start_task` call (`Step.startedTask`): started, a task of the bot's own.
+ * The engine keeps no status and no input of the call, so the card claims no result status and
+ * shows no brief line; Open and the state come from the task list, as on a gateway.
+ */
+function engineStartedCard(
+  step: Step,
+  run: Run,
+  taskKey: string,
+  input: StartedTaskInput,
+): StartedTaskCard {
+  const task = startedTaskOf(input.tasks, taskKey, input.taskKey);
+  return {
+    id: step.id,
+    stepId: step.id,
+    toolCallId: step.toolCallId,
+    runId: run.id,
+    agentId: null,
+    label: null,
+    brief: null,
+    taskKey,
+    task,
+    title: task ? cleanLine(task.title, MAX_TITLE_CHARS) || null : null,
+    state: task ? FROM_STATUS[task.status] : "started",
+    reason: null,
+    firstRunFailed: false,
+    refusedModel: null,
+    resultStatus: null,
+    reportedBack: null,
+    requestedAt: step.startedAt,
+    endedAt: step.endedAt,
+    correction: step.correction,
+  };
+}
+
 function startedTaskCard(
   step: Step,
   run: Run,
@@ -359,6 +396,7 @@ function startedTaskCard(
   input: StartedTaskInput,
   candidates: readonly string[],
 ): StartedTaskCard {
+  if (step.startedTask !== undefined) return engineStartedCard(step, run, step.startedTask, input);
   const args = argsOf(step, raw);
   const details = resultOf(step, raw);
   const status = str(details?.status);
@@ -369,8 +407,11 @@ function startedTaskCard(
   // A task made whose first run didn't start (only `sessions_create` says so): `runStarted: false`
   // with the gateway's `runError`. Without one it is a task made with no message, idle by design
   // (`createSessionsCreateTool` adds `runError` only when a message was given).
+  // A task made whose first message the gateway couldn't run because the task was still being set
+  // up (#1314): its row names that run (`Task.stillSettingUp`). The gateway's words aren't shown.
   const firstRunFailed =
-    accepted && details?.runStarted === false && str(details?.runError) !== null;
+    (accepted && details?.runStarted === false && str(details?.runError) !== null) ||
+    (childRun !== null && task?.stillSettingUp === childRun);
   const labelText = str(args?.label);
   const label = labelText ? cleanLine(labelText, MAX_TITLE_CHARS) || null : null;
   const hasResult = (raw?.result !== null && raw?.result !== undefined) || step.result !== null;

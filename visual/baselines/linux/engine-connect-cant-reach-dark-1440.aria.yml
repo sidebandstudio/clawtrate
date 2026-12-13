@@ -1,0 +1,17 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list
+  - status
+  - button "studio, reconnecting."
+  - button "Settings"
+- separator "Sidebar width"
+- status:
+  - heading "Still connecting to studio…" [level=2]
+  - paragraph: Check that the machine is online.
+- button "Try now"
+- status

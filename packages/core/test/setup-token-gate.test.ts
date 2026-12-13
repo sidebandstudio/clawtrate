@@ -484,9 +484,8 @@ describe("a setup connection's other reads", () => {
     await client.start();
     await client.connectWithSetupCode({ url: URL, bootstrapToken: CODE, expiresAtMs: LATER() });
     await until(() => client.state.discovery.status === "ready");
-    await until(() => gateway.calls("users.prefs.get").length > 0);
-    await sleep(100);
-    expect(everything()).toContain("users.prefs.get failed on the setup connection");
+    // Logged once the read's own retries give up, however long they take under load.
+    await until(() => everything().includes("users.prefs.get failed on the setup connection"));
     expect(everything()).not.toContain(secret);
     client.stop();
   });

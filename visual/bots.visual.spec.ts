@@ -467,7 +467,7 @@ test("F-027: Hide from sidebar moves a bot into a collapsible Hidden bots sectio
   await expect(page.getByRole("button", { name: /^Hidden bots/ })).toHaveCount(0);
 });
 
-test("F-031: a sort control offers Recent activity, the default, Name and Manual, and the choice persists", async ({
+test("F-031: a sort control offers Recent activity, the default, Name and Your order, and the choice persists", async ({
   page,
 }) => {
   await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
@@ -481,7 +481,7 @@ test("F-031: a sort control offers Recent activity, the default, Name and Manual
   await expect(menu.getByRole("menuitemradio")).toHaveText([
     /^Recent activity/,
     /^Name/,
-    /^Manual/,
+    /^Your order/,
   ]);
   await expect(menu.getByRole("menuitemradio", { name: "Recent activity" })).toHaveAttribute(
     "aria-checked",
@@ -501,19 +501,19 @@ test("F-031: a sort control offers Recent activity, the default, Name and Manual
   await expect(listOrder(page)).resolves.toEqual(["Juniper", "Marlow", "Otto", "Pip"]);
 });
 
-test("F-266: in Manual, a dragged bot keeps its place after a restart, and the control says This device only", async ({
+test("F-266: in Your order, a dragged bot keeps its place after a restart, and the control says This device only", async ({
   page,
 }) => {
   await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
   const sort = page.getByRole("button", { name: /^Sort bots/ });
   await sort.click();
-  const manual = page.getByRole("menuitemradio", { name: "Manual" });
+  const manual = page.getByRole("menuitemradio", { name: "Your order" });
   // A read-only connection cannot store the order on the gateway, so it is this device's.
   await expect(manual).toHaveAccessibleDescription("This device only");
   await expect(manual).toContainText("This device only");
   await manual.click();
-  await expect(sort).toHaveAccessibleName("Sort bots: Manual, this device only");
-  // Switching to Manual starts from the gateway's order.
+  await expect(sort).toHaveAccessibleName("Sort bots: Your order, this device only");
+  // Switching to Your order starts from the gateway's order.
   await expect(listOrder(page)).resolves.toEqual([
     "Juniper",
     "Marlow",
@@ -544,7 +544,7 @@ test("F-266: in Manual, a dragged bot keeps its place after a restart, and the c
   await menuItem(page, "Otto", "Move up");
   await page.reload();
   await expect(page.getByRole("button", { name: /^Sort bots/ })).toHaveAccessibleName(
-    "Sort bots: Manual, this device only",
+    "Sort bots: Your order, this device only",
   );
   await expect(listOrder(page)).resolves.toEqual([
     "Pip",

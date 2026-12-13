@@ -1,7 +1,9 @@
-// The packaged app launches, shows its window and connect screen, and pairs
-// with a development gateway instance of this run's own. On Windows, where no
-// development gateway runs, the tests that need one are skipped.
+// The packaged app launches, shows its window connected to its own engine, which runs in a process
+// of its own, and makes a bot and a task there. The tests that pair with a development gateway
+// instance of this run's own need a gateway, which the app no longer starts on; on Windows, where
+// no development gateway runs, they are skipped.
 import type { DesktopUpdates } from "../packages/core/src/desktop-updates.ts";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { chromium, expect, test, type Browser, type Page } from "@playwright/test";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
@@ -30,17 +32,18 @@ import { openInstance } from "../tools/dev-gateway/src/cli.ts";
 import { provenEndpoint } from "../tools/dev-gateway/src/endpoint.ts";
 import { gatedSpawn, parseJsonOutput } from "../tools/dev-gateway/src/env.ts";
 import { runDirFor } from "../tools/dev-gateway/src/instance.ts";
-import { packagedCarried } from "../apps/desktop/packaging/carried-plugins.ts";
 import { fuseMismatches } from "../apps/desktop/packaging/fuse-check.ts";
 import { newerCopy, packagedManifest } from "../apps/desktop/packaging/newer-copy.ts";
 import { parseVersion } from "../apps/desktop/src/main/update/version.ts";
 import { macSigningRequested, windowsSigningRequested } from "../apps/desktop/packaging/signing.ts";
 import { APP_ID } from "../apps/desktop/src/main/identity.ts";
+import { ON_ENGINE } from "../apps/desktop/src/engine/mode.ts";
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
+import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
 import { debuggingPort } from "./desktop-driver.ts";
-import { quitWithin } from "./quit.ts";
+import { quitWithin, withCleanup } from "./quit.ts";
 import { dictionaryRequests, requestsSoFar } from "./net-log.ts";
 import {
   CHECKOUT,
@@ -87,10 +90,34 @@ function holds(path: string, value: string): string[] {
 }
 const WINDOWS = process.platform === "win32";
 const NO_GATEWAY = "no development gateway runs on Windows";
+/** Why a check of pairing with a gateway is skipped while the app runs on its engine. */
+const ON_ENGINE_SKIP = "the app runs on its engine and pairs with no gateway";
+
+type Hello = { state: ClawtrateState };
+/** The window's own state, as its page has it from the main process. */
+const hello = () =>
+  page.evaluate(() =>
+    (window as unknown as { clawtrateHost: { hello(): Promise<Hello> } }).clawtrateHost.hello(),
+  );
+
+/**
+ * Every Windows process, asked for again when the list timed out. The first list of a run starts
+ * PowerShell and the provider it asks, which on a slow runner takes longer than the list's own
+ * 5 seconds; the next is quicker (#1209). Any other error, and a third timeout, is thrown.
+ */
+function windowsProcessesAgain(): ReturnType<typeof windowsProcesses> {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return windowsProcesses();
+    } catch (error) {
+      if (tries === 3 || (error as NodeJS.ErrnoException).code !== "ETIMEDOUT") throw error;
+    }
+  }
+}
 
 /** The app's direct children, as the system reports them: PID and full command line. */
 function helpers(): { pid: number; command: string }[] {
-  if (WINDOWS) return windowsProcesses().filter(({ ppid }) => ppid === APP_PID);
+  if (WINDOWS) return windowsProcessesAgain().filter(({ ppid }) => ppid === APP_PID);
   const out = execFileSync("ps", ["-axww", "-o", "pid=,ppid=,command="], { encoding: "utf8" });
   return out.split("\n").flatMap((line) => {
     const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
@@ -145,7 +172,7 @@ test.afterAll(async () => {
 const overlay = overlayEvidence(APP_EXIT);
 test.afterEach(() => overlay.after(test.info()));
 
-test("opens its window from the packaged app on the connect screen", async () => {
+test("opens its window from the packaged app, connected to its own engine", async () => {
   expect(USER_DATA).toBe(realpathSync.native(USER_DATA));
   // The renderer is the one inside the app's archive, not the source tree.
   const bundled = WINDOWS
@@ -155,12 +182,27 @@ test("opens its window from the packaged app on the connect screen", async () =>
     : `file://${realpathSync(APP)}/Contents/Resources/app.asar/out/renderer/index.html`;
   expect(decodeURI(page.url())).toBe(bundled);
   await expect(page).toHaveTitle("Clawtrate");
-  await expect(page.getByRole("heading", { name: "Clawtrate" })).toBeVisible();
-  // The first screen asks where OpenClaw runs; the address-and-token form is under Advanced.
-  await expect(page.getByRole("heading", { name: "Where does OpenClaw run?" })).toBeVisible();
-  await page.getByRole("button", { name: "Advanced" }).click();
-  await expect(page.getByPlaceholder("Gateway address")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Connect" })).toBeVisible();
+  // The engine listens on this computer only, and the window is on it from the start: no connect
+  // screen. Its process is the app's own, apart from the window's.
+  await expect(page.getByTestId("bot-list")).toBeVisible({ timeout: 30_000 });
+  const { connection } = (await hello()).state;
+  expect(connection.status).toBe("connected");
+  expect(connection.gatewayUrl).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/ws$/);
+  const listens = await new Promise<boolean>((resolve) => {
+    const socket = new WebSocket(connection.gatewayUrl!);
+    socket.onopen = () => {
+      socket.close();
+      resolve(true);
+    };
+    socket.onerror = () => resolve(false);
+  });
+  expect(listens, "the engine listens").toBe(true);
+  expect(
+    helpers().filter(({ command }) =>
+      /\s--utility-sub-type=node\.mojom\.NodeService(\s|$)/.test(command),
+    ),
+    "the engine's process, a utility process of the app's",
+  ).toHaveLength(1);
   // This checks the packaged build capability before a verified offer exists.
   const updates = await page.evaluate(() =>
     (
@@ -202,19 +244,30 @@ test("opens its window from the packaged app on the connect screen", async () =>
   }));
   expect(page_.require).toBe("undefined");
   expect(page_.process).toBe("undefined");
-  // The whole bridge: seven functions and the platform name. `attach` hands a file's
-  // bytes to the main process for a later message, `save` hands it the bytes of a file
-  // the Work pane holds to save where the person chooses, `setBadge` gives it the
-  // number of unread tasks for the dock badge, and `onChatLink` hears each Clawtrate
-  // link the main process validated, never the raw link; anything else here is a regression.
+  // The whole bridge: ten functions, the platform name and `notifications`. `attach` hands a
+  // file's bytes to the main process for a later message, `save` hands it the bytes of a file
+  // the Work pane holds to save where the person chooses, `openPicture` hands it a PNG the
+  // page drew of a picture to open in the default app, `pasteSetupLink` reads a setup link and
+  // nothing else from the clipboard, `chooseFolder` has it show a folder picker and hands back
+  // only the chosen path, `gatewayWelcomeSeen` records that the first launch after a gateway was
+  // shown, `setBadge` gives it the number of
+  // unread tasks for the dock badge, `onChatLink` hears each Clawtrate link the main process
+  // validated, never the raw link, and `notifications` keeps each bot's switch and hears the
+  // notification the person chose; anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
+    "chooseFolder",
     "desktopUpdates",
+    "gatewayWelcomeSeen",
     "hello",
+    "notifications",
     "onChatLink",
     "onState",
+    "openPicture",
+    "pasteSetupLink",
     "platform",
     "save",
+    "saveHanded",
     "send",
     "setBadge",
   ]);
@@ -234,6 +287,10 @@ test("opens dark, with no theme chosen yet", async () => {
 });
 
 test("looks on this computer only in the sandbox the launch check gave it", async () => {
+  test.skip(
+    ON_ENGINE,
+    "the setup look is a gateway's: the app on its engine shows no connect screen",
+  );
   await page.getByRole("button", { name: "Back" }).click();
   await page
     .getByRole("list", { name: "Where does OpenClaw run?" })
@@ -255,18 +312,110 @@ test("looks on this computer only in the sandbox the launch check gave it", asyn
   await expect(page.getByPlaceholder("Gateway address")).toBeVisible();
 });
 
+test("makes a bot, gets its reply and makes a task on its engine, from its window", async () => {
+  // A launch check isn't a person's own launch: its engine has the scripted agent, never a real
+  // one. The bot is made as New bot sends it, over the window's own bridge.
+  const send = (command: object) =>
+    page.evaluate(
+      (sent) =>
+        (
+          window as unknown as { clawtrateHost: { send(command: object): Promise<unknown> } }
+        ).clawtrateHost.send(sent),
+      command,
+    );
+  const { gatewayId, target } = (await hello()).state.connection;
+  const { botId } = (await send({
+    type: "createBot",
+    name: "Juniper",
+    avatar: null,
+    account: null,
+    provider: "codex",
+    model: "gpt-5",
+    effort: null,
+    job: "Keeps the launch check company.",
+    stamp: { gatewayId, target },
+  })) as { botId: string };
+  const bot = page.getByTestId("bot-list").getByRole("button", { name: /^Juniper\b/ });
+  await expect(bot).toBeVisible({ timeout: 20_000 });
+  // A whole turn: a message typed into its main task, and the scripted agent's reply.
+  await bot.click();
+  const transcript = page.getByTestId("transcript");
+  await expect(
+    transcript.getByRole("heading", {
+      level: 2,
+      name: /^(Send a message to start|Nothing here yet)$/,
+    }),
+  ).toBeVisible({ timeout: 20_000 });
+  const composer = page.getByTestId("composer-input");
+  await composer.fill("Say hello");
+  await composer.press("Enter");
+  await expect(transcript.getByText("Hello from the scripted bot.", { exact: true })).toHaveCount(
+    1,
+    { timeout: 30_000 },
+  );
+  // And a task, as the New menu makes one.
+  const { key } = (await send({ type: "newTask", botId, label: "Launch check" })) as {
+    key: string;
+  };
+  await expect
+    .poll(async () => (await hello()).state.tasksByBot[botId]?.map((task) => task.key) ?? [])
+    .toContain(key);
+});
+
+test("F-307: a PDF the bot hands over is drawn in the Work pane of the built window", async () => {
+  // Made in Juniper's own folder under the engine's home, as its agent writes a file; the scripted
+  // agent hands it over with the engine's send_file, over the engine's tool server.
+  const bot = (await hello()).state.bots.find((each) => each.name === "Juniper");
+  expect(bot, "the bot the test before made").toBeDefined();
+  const pdf = twoPagePdf();
+  const folder = join(USER_DATA, "engine", "bots", bot!.id, "out");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "reviews-draft.pdf"), pdf);
+  // Its row opens its chat; a row already open would close on a second press.
+  const juniper = page.getByTestId("bot-list").getByRole("button", { name: /^Juniper\b/ });
+  if ((await juniper.getAttribute("aria-expanded")) !== "true") await juniper.click();
+  const transcript = page.getByTestId("transcript");
+  const composer = page.getByTestId("composer-input");
+  await composer.fill("Please hand over out/reviews-draft.pdf");
+  await composer.press("Enter");
+  await expect(transcript.getByText(HANDED_OVER, { exact: true })).toHaveCount(1, {
+    timeout: 30_000,
+  });
+  await transcript
+    .getByRole("button", { name: /^reviews-draft\.pdf, .*Open in the Work pane\.$/ })
+    .click();
+  const reader = page.getByTestId("work-panel").getByTestId("artifact-reader");
+  await expect(reader).toHaveAttribute("data-body", "pdf", { timeout: 30_000 });
+  await expect(reader.locator(".pdf-page")).toHaveCount(2);
+  await expect(reader.locator(".pdf-page").first()).toHaveAttribute("aria-label", "Page 1 of 2");
+  // Drawn by the reader's worker from the built window's own file:// page, not only sized: the
+  // pages say they are drawn, the first carries its text in dark ink, and nothing says it can't
+  // be shown.
+  await expect(reader.locator(".pdf-page[data-drawn]")).toHaveCount(2, { timeout: 30_000 });
+  const ink = await reader
+    .locator(".pdf-canvas")
+    .first()
+    .evaluate((element) => {
+      const canvas = element as HTMLCanvasElement;
+      const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+      let dark = 0;
+      for (let at = 0; at < data.length; at += 4)
+        if (data[at]! < 128 && data[at + 3]! > 0) dark += 1;
+      return dark;
+    });
+  expect(ink).toBeGreaterThan(50);
+  await expect(reader.getByTestId("artifact-cannot")).toHaveCount(0);
+});
+
 test("starts with the update tracks compiled into the packaged app", async () => {
   const updates = await page.evaluate(() =>
     (
       window as unknown as { clawtrateHost: { desktopUpdates: DesktopUpdates } }
     ).clawtrateHost.desktopUpdates.get(),
   );
-  expect(updates).toMatchObject({
-    revision: 0,
-    preferenceIssue: null,
-    lastCheck: null,
-    pendingTrack: null,
-  });
+  expect(updates).toMatchObject({ preferenceIssue: null, pendingTrack: null });
+  // A build with a feed checks by itself at launch, and that read may end before this one.
+  if (!updates.tracks.length) expect(updates).toMatchObject({ revision: 0, lastCheck: null });
   const tracks = updates.tracks.map(({ track }) => track);
   const supported = ["stable", "nightly"] as const;
   expect(tracks).toEqual(supported.filter((track) => tracks.includes(track)));
@@ -276,7 +425,7 @@ test("starts with the update tracks compiled into the packaged app", async () =>
     expect(updates.selectedTrack).toBe(
       tracks.find((track) => track === updates.runningTrack) ?? tracks[0],
     );
-    expect(updates.state).toEqual({ kind: "not-checked" });
+    expect(["not-checked", "offered", "nothing-newer"]).toContain(updates.state.kind);
     return;
   }
   expect(updates).toMatchObject({
@@ -418,18 +567,6 @@ test("keeps the fuses it was packaged with", async () => {
   expect(await fuseMismatches(packagedExecutable(APP), process.platform)).toEqual([]);
 });
 
-test("carries the voice plugin outside its archive, as the list inside it names it", () => {
-  const { list, tarballs } = packagedCarried(
-    WINDOWS ? join(APP, "resources") : join(APP, "Contents/Resources"),
-  );
-  expect(list.plugins.map((plugin) => plugin.pluginId)).toEqual(["clawtrate-voice"]);
-  expect(readdirSync(tarballs)).toEqual(list.plugins.map((plugin) => plugin.file));
-  for (const plugin of list.plugins) {
-    const bytes = readFileSync(join(tarballs, plugin.file));
-    expect(`sha512-${createHash("sha512").update(bytes).digest("base64")}`).toBe(plugin.integrity);
-  }
-});
-
 function runEndpoint() {
   expect(INSTANCE).toMatch(/^e2e-[0-9a-f]{8}$/);
   const endpoint = provenEndpoint({
@@ -473,6 +610,7 @@ async function pair(): Promise<void> {
 
 test("pairs with its own development gateway instance and shows the seeded bots", async () => {
   test.skip(WINDOWS, NO_GATEWAY);
+  test.skip(ON_ENGINE, ON_ENGINE_SKIP);
   await pair();
   await page.getByRole("button", { name: /^Otto, \d+ tasks?/ }).click();
   await page
@@ -485,6 +623,7 @@ test("pairs with its own development gateway instance and shows the seeded bots"
 
 test("sends a key typed into it to the gateway, and keeps it in none of its logs or data", async () => {
   test.skip(WINDOWS, NO_GATEWAY);
+  test.skip(ON_ENGINE, ON_ENGINE_SKIP);
   // Admin access first: only admin connections start a sign-in.
   await page.keyboard.press("Meta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
@@ -535,8 +674,9 @@ test("F-561: carries the build's date and commit, and shows them under Settings 
     releaseDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
     commit,
   });
-  // Settings opens once the app is paired, which needs the development gateway.
-  if (WINDOWS) return;
+  // The rest is walked once the app has paired with the development gateway: not on Windows,
+  // and not while the app runs on its engine.
+  if (WINDOWS || ON_ENGINE) return;
   await page.keyboard.press("Meta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Updates", exact: true }).click();
@@ -602,6 +742,7 @@ test("F-023: the dock badge counts the unread tasks, and follows what the gatewa
 
 test("keeps the device key and tokens in its own data folder, readable by the user only", () => {
   test.skip(WINDOWS, `${NO_GATEWAY}, so the app has paired with none and written no key`);
+  test.skip(ON_ENGINE, ON_ENGINE_SKIP);
   const dir = join(USER_DATA, "gateway");
   expect(statSync(dir).mode & 0o777).toBe(0o700);
   const files = readdirSync(dir);
@@ -617,17 +758,20 @@ test("stays on its own content", async () => {
   // Playwright waiting for one to finish.
   const result = await page.evaluate(async () => {
     const before = location.href;
+    const bots = () => document.querySelectorAll('[data-testid="bot"]').length;
+    const shown = bots();
     const win = window.open("file:///etc/hosts");
     location.href = "https://example.invalid/";
     await new Promise((resolve) => setTimeout(resolve, 1000));
     return {
       windowRefused: win === null,
       stayed: location.href === before,
-      bots: document.querySelectorAll('[data-testid="bot"]').length,
+      shown,
+      botsStill: bots() === shown,
     };
   });
-  // Paired on macOS, so the seeded bots are still shown; on Windows the connect screen is.
-  expect(result).toEqual({ windowRefused: true, stayed: true, bots: WINDOWS ? 0 : 4 });
+  // The bot made above is still shown.
+  expect(result).toEqual({ windowRefused: true, stayed: true, shown: 1, botsStill: true });
   expect(browser.contexts().flatMap((context) => context.pages())).toHaveLength(1);
 });
 
@@ -723,7 +867,8 @@ test("F-393: checking spelling asks for no dictionary", async () => {
       .poll(() => view!.contexts().flatMap((context) => context.pages()).length)
       .toBeGreaterThan(0);
     const shown = view.contexts().flatMap((context) => context.pages())[0]!;
-    await expect(shown.getByRole("heading", { name: "Where does OpenClaw run?" })).toBeVisible();
+    // The copy is on an engine of its own, in its own data folder.
+    await expect(shown.getByTestId("bot-list")).toBeVisible({ timeout: 30_000 });
     // Chromium writes events only once 15 are waiting, and an idle app logs
     // none, so a request can sit unwritten until the app quits. Each picture
     // the page asks for adds events, and events are written in the order they
@@ -783,6 +928,7 @@ test("opens with the same pairing and tasks after a newer build takes its place"
   // one with only its version raised and an ad hoc signature, so this shows
   // the paths a signed update keeps, not Squirrel's handoff itself.
   test.skip(WINDOWS, NO_GATEWAY);
+  test.skip(ON_ENGINE, ON_ENGINE_SKIP);
   test.setTimeout(300_000);
   const gateway = join(USER_DATA, "gateway");
   const state = () =>
@@ -874,7 +1020,7 @@ test("opens with the same pairing and tasks after a newer build takes its place"
   }
   gated.release();
   let second: Browser | undefined;
-  try {
+  const steps = async () => {
     const port = await debuggingPort(USER_DATA, next);
     second = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
     await expect
@@ -917,7 +1063,8 @@ test("opens with the same pairing and tasks after a newer build takes its place"
     expect(after.connection).toBe(before.connection);
     for (const name of Object.keys(before).filter((each) => each.startsWith("deviceToken:")))
       expect(after[name], name).toBeTruthy();
-  } finally {
+  };
+  const end = async () => {
     // Asked to quit while the debugging client is still attached, as the first
     // app was: a SIGTERM right after that client leaves was seen to go unanswered.
     // The 15 seconds start at SIGTERM; closing the client runs alongside.
@@ -932,7 +1079,7 @@ test("opens with the same pairing and tasks after a newer build takes its place"
           );
     const outcome = quit ? "exited" : "running";
     if (outcome === "running") {
-      // Ended by its PID, and its helpers by theirs: nothing outlives the test.
+      // Only the newer build, through the handle Node holds for it alone, never a PID from a list.
       next.kill("SIGKILL");
       await exited;
     }
@@ -940,19 +1087,11 @@ test("opens with the same pairing and tasks after a newer build takes its place"
     // first app; a crash on the way out (SIGSEGV, another code) does not.
     const status = { code: next.exitCode, signal: next.signalCode };
     let left: number[];
-    const unsignalled: string[] = [];
     try {
+      // Its helpers end by themselves once it has. Any left fail the test, listed but not
+      // ended: a command line says only how a process was started, and a PID can be reused.
       for (let i = 0; i < 50 && processesUsing(USER_DATA).length > 0; i += 1) await sleep(200);
       left = processesUsing(USER_DATA);
-      for (const pid of left) {
-        try {
-          process.kill(pid, "SIGKILL");
-        } catch (error) {
-          // Gone since the listing: nothing to end.
-          const code = (error as NodeJS.ErrnoException).code;
-          if (code !== "ESRCH") unsignalled.push(`${pid}: ${code ?? String(error)}`);
-        }
-      }
     } finally {
       closeSync(logFd);
     }
@@ -961,10 +1100,10 @@ test("opens with the same pairing and tasks after a newer build takes its place"
       status.code === 0,
       `the newer build quits cleanly, not with ${JSON.stringify(status)}`,
     ).toBe(true);
-    // First, so a helper that could not be ended names why it is still listed.
-    expect(unsignalled, "every helper left could be ended").toEqual([]);
     expect(left, "the newer build's helpers end within 10 seconds of it").toEqual([]);
-  }
+  };
+  // A failed step stays the test's error, and what the end then finds is printed beside it.
+  await withCleanup(steps, end);
 });
 
 /** The Keychain check runs where the release check asks for it, in a desktop session with the login keychain. */
@@ -1105,6 +1244,7 @@ async function deviceIdUnderKeychainCheck(
 
 test("keeps this device's credentials in the Keychain: a fresh build moves them out of its files once, and a relaunch reads them back and reconnects", async () => {
   test.skip(WINDOWS, "Windows keeps credentials in its files until DPAPI is turned on");
+  test.skip(ON_ENGINE, ON_ENGINE_SKIP);
   test.skip(
     !KEYCHAIN_CHECK || !KEYCHAIN_PATH,
     "run by hand with CLAWTRATE_CHECK_KEYCHAIN=1 and CLAWTRATE_CHECK_KEYCHAIN_PATH, as a test account whose default login keychain is that disposable one",

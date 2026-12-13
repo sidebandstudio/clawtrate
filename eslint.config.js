@@ -16,6 +16,8 @@ export default tseslint.config(
       "docs/research/**",
       // The design prototype: static browser pages, kept exactly as they render.
       "docs/design/prototype/**",
+      // The website's copy of the avatar spec, generated like the prototype's (pnpm brand:creatures).
+      "site/creatures.js",
       // Git-ignored local working folder; never part of the repository.
       ".orchestrator/**",
       // The iOS app's native project and build output: `expo prebuild` and `pnpm mobile:build` write them.
@@ -60,6 +62,51 @@ export default tseslint.config(
       ],
       "no-restricted-globals": ["error", "window", "document", "process", "Buffer", "require"],
     },
+  },
+  {
+    // The machines package reads no file, starts no program, opens no socket and reads no
+    // environment variable: everything comes through the transport it is handed.
+    files: ["packages/machines/src/**/*.ts"],
+    rules: {
+      // A name reaches the transport only through `box.ts`, which checks it first.
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            "MemberExpression[property.name=/^(run|resolve|known|forward)$/]:not([object.name='box'])",
+          message: "call the transport through boxNamed, which checks the name first",
+        },
+      ],
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            // Its own files only, and the engine's version order: no Node module and no other package.
+            {
+              regex: "^(?!\\./|@clawtrate/engine/version$)",
+              message: "machines reaches nothing but its transport",
+            },
+          ],
+        },
+      ],
+      "no-restricted-globals": [
+        "error",
+        "window",
+        "document",
+        "process",
+        "Buffer",
+        "require",
+        "fetch",
+        "WebSocket",
+        "XMLHttpRequest",
+        "EventSource",
+      ],
+    },
+  },
+  {
+    // The one file that hands a checked name to the transport.
+    files: ["packages/machines/src/box.ts"],
+    rules: { "no-restricted-syntax": "off" },
   },
   {
     // Metro reads its config as CommonJS.

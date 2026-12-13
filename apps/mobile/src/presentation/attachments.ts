@@ -1,0 +1,137 @@
+// What "+" and the chosen files say on iPhone (conversation.md, section 15; F-284, F-285): the
+// desktop's chips, a name and a size, or the gateway's limit a file is over in the desktop's
+// words (`packages/ui/src/file-limits.ts`, over the engine's own `fileRefusal` and
+// `sendRefusal`), and the line under them when the whole message is too much. While any refusal
+// shows, Send is disabled and says why. Pure, so the unit tests cover it.
+
+import { isImageType, MAX_ATTACHMENTS_PER_MESSAGE, type SendLimits } from "@clawtrate/core";
+import { TOUCH } from "../theme/tokens.ts";
+import {
+  DEFAULT_LIMITS,
+  messageRefusal,
+  refusalFor,
+  size,
+} from "../../../../packages/ui/src/file-limits.ts";
+
+export const ATTACH_WORDS = {
+  /** The "+" button's name, the desktop's. */
+  attach: "Attach files",
+  photos: "Photos",
+  camera: "Camera",
+  files: "Files",
+  cancel: "Cancel",
+  /** Camera chosen, and iOS has the camera off for the app. */
+  cameraOff: "Camera access is off for Clawtrate. Turn it on in Settings.",
+  /** Camera chosen on a device with no camera, such as the Simulator. */
+  noCamera: "This device has no camera. Choose Photos or Files instead.",
+  /** A copy that couldn't be read as its message was sent. */
+  unread: "Couldn't be read. Remove it and add it again.",
+  /** A name or type the gateway can't be given (`validateAttachmentMeta`). */
+  cannotName: "Its name or type can't be sent.",
+  /** Send's reason while a file is over its limit: the desktop's words. */
+  tooLarge: "Remove the files that are too large to send.",
+  /** Send's reason while a file can't go for another reason. */
+  cannotSend: "Remove the files that can't be sent.",
+  /** Under the field, after iOS ended the app while a message with files was on its way. */
+  filesNotKept:
+    "Files sent just before the app closed weren't kept. Look in the task before you add them again.",
+} as const;
+
+/** The name of the button that takes a file away, the desktop's. */
+export const removeName = (name: string) => `Remove ${name}`;
+/** A picker that didn't open. */
+export const couldNotOpen = (what: string) => `Couldn't open ${what}.`;
+/** Files a pick gave past the message's limit, which weren't added. */
+export const notAdded = (count: number, most: number) =>
+  `${count === 1 ? "1 file wasn't" : `${count} files weren't`} added. A message can carry up to ${most} files.`;
+
+/** The most of the window's height the chosen files take before they scroll. */
+export const CHIPS_SHARE = 0.2;
+/** The chosen files' tallest: a fifth of the window, never less than one row. */
+export const chipsMaxHeight = (windowHeight: number) =>
+  Math.max(TOUCH.taskRow, Math.round(windowHeight * CHIPS_SHARE));
+
+/** A chosen file as drawn. */
+export type ChipRow = {
+  key: string;
+  name: string;
+  /** Its size, or why it can't go. */
+  line: string;
+  refused: boolean;
+  /** Shown by a small preview of the app's copy. */
+  picture: boolean;
+  uri: string;
+};
+
+export type AttachedView = {
+  rows: ChipRow[];
+  /** Why the message as a whole can't go: too many files, or too much to send. */
+  note: string | null;
+  /** Send is disabled, and this is why; null when it isn't. */
+  sendReason: string | null;
+  /** Files one message may carry, by the gateway's count and core's own. */
+  most: number;
+  /** Files still allowed in this message. */
+  room: number;
+};
+
+/**
+ * The chosen files against the gateway's current limits (Clawtrate's own until it has said its
+ * own), and the message they go in as core would send it: the words as typed, trimmed, the mode
+ * it goes in, and the message it replies to.
+ */
+export function attachedView(
+  chips: ReadonlyArray<{
+    key: string;
+    name: string;
+    mimeType: string;
+    bytes: number;
+    uri: string;
+    error: string | null;
+  }>,
+  message: { taskKey: string; text: string; steer: boolean; replyToId?: string | null },
+  given: SendLimits | null,
+): AttachedView {
+  const limits = given ?? DEFAULT_LIMITS;
+  let overLimit = false;
+  const rows = chips.map((chip): ChipRow => {
+    const over = refusalFor({ size: chip.bytes, type: chip.mimeType, name: chip.name }, limits);
+    if (over) overLimit = true;
+    const refusal = chip.error ?? over;
+    return {
+      key: chip.key,
+      name: chip.name,
+      line: refusal ?? size(chip.bytes),
+      refused: refusal !== null,
+      picture: isImageType(chip.mimeType),
+      uri: chip.uri,
+    };
+  });
+  const note =
+    chips.length === 0
+      ? null
+      : messageRefusal(
+          {
+            sessionKey: message.taskKey,
+            text: message.text.trim(),
+            idempotencyKey: "x".repeat(36),
+            queueMode: message.steer ? "steer" : "followup",
+            replyToId: message.replyToId ?? null,
+            files: chips.map((chip) => ({
+              fileName: chip.name,
+              mimeType: chip.mimeType,
+              bytes: chip.bytes,
+            })),
+          },
+          limits,
+        );
+  const refused = rows.some((row) => row.refused);
+  return {
+    rows,
+    note,
+    sendReason:
+      note ?? (overLimit ? ATTACH_WORDS.tooLarge : refused ? ATTACH_WORDS.cannotSend : null),
+    most: Math.min(limits.files, MAX_ATTACHMENTS_PER_MESSAGE),
+    room: Math.min(limits.files, MAX_ATTACHMENTS_PER_MESSAGE) - chips.length,
+  };
+}

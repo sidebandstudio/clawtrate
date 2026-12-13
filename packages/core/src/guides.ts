@@ -24,13 +24,13 @@ export const GUIDES_FILE = "AGENTS.md";
  * another of the person's devices, and is left as it is, edited or not: so two builds never take
  * turns rewriting it.
  */
-export const GUIDES_VERSION = 4;
+export const GUIDES_VERSION = 10;
 /**
  * The first 16 hex digits of the SHA-256 of this version's text between the markers. A test
  * holds the text to it, so the text can't change without the version changing with it. Every
  * earlier version's section is in the tests (`guides-published.ts`), as released builds wrote it.
  */
-export const GUIDES_PINNED_SHA256 = "2c6d51abbf28d500";
+export const GUIDES_PINNED_SHA256 = "cea90ec3266d567a";
 /**
  * Where OpenClaw (2026.10.6 and 2026.11.10) starts cutting a long `AGENTS.md` out of a prompt
  * when its config sets no limit (`bootstrapMaxChars`): what Clawtrate uses when the config can't
@@ -405,17 +405,32 @@ export async function changeGuideFile(
   }
 }
 
-/** Each bot's workspace folder, as `agents.list` names it; a bot without one stands alone. */
-export function guideFolders(agents: unknown): string[][] {
-  const groups = new Map<string, string[]>();
+/**
+ * Each bot's workspace folder, as `agents.list` names it; a bot without one stands alone. Paths
+ * that differ only by case stay separate groups for reads and writes (on a case-sensitive disk they
+ * are two files; on a case-folding disk the second group finds the first's section, or its write is
+ * refused on the hash), while `limitBots` names every bot whose path matches when case is ignored,
+ * so each group is held to the lowest limit across them.
+ */
+function folderGroups(agents: unknown): { bots: string[]; limitBots: string[] }[] {
+  const groups = new Map<string, { bots: string[]; folded: string | null }>();
+  const byFolded = new Map<string, string[]>();
   for (const agent of Array.isArray(rec(agents).agents) ? (rec(agents).agents as unknown[]) : []) {
     const id = rec(agent).id;
     if (typeof id !== "string" || id === "") continue;
     const workspace = rec(agent).workspace;
-    const key = typeof workspace === "string" && workspace !== "" ? `w:${workspace}` : `b:${id}`;
-    groups.set(key, [...(groups.get(key) ?? []), id]);
+    const path = typeof workspace === "string" && workspace !== "" ? workspace : null;
+    const key = path !== null ? `w:${path}` : `b:${id}`;
+    const folded = path !== null ? path.toLowerCase() : null;
+    const group = groups.get(key) ?? { bots: [], folded };
+    group.bots.push(id);
+    groups.set(key, group);
+    if (folded !== null) byFolded.set(folded, [...(byFolded.get(folded) ?? []), id]);
   }
-  return [...groups.values()];
+  const result: { bots: string[]; limitBots: string[] }[] = [];
+  for (const { bots, folded } of groups.values())
+    result.push({ bots, limitBots: folded !== null ? byFolded.get(folded)! : bots });
+  return result;
 }
 
 /**
@@ -432,20 +447,23 @@ const stateOf = (found: FoundSection): GuideState => {
 
 /**
  * The state of each folder's file, read now. Whether a file is long goes by the gateway's own
- * limit for its bots.
+ * limit for every bot whose workspace matches when case is ignored.
  */
 export async function readGuideFolders(request: Request): Promise<GuideFolder[]> {
-  const folders = guideFolders(await request("agents.list", {}));
-  const limits = await readGuidesLimits(request, folders.flat());
+  const folders = folderGroups(await request("agents.list", {}));
+  const limits = await readGuidesLimits(
+    request,
+    folders.flatMap((group) => group.bots),
+  );
   return Promise.all(
-    folders.map(async (bots): Promise<GuideFolder> => {
+    folders.map(async ({ bots, limitBots }): Promise<GuideFolder> => {
       try {
         const { content, utf8, missing } = await readFile(request, bots[0]!);
         return {
           bots,
           state: stateOf(findSection(content)),
           // Shown against the gateway's limit, or its default when the config couldn't be read.
-          long: guidesWouldBeCut(withSection(content), limits(bots) ?? GUIDES_LONG_CHARS),
+          long: guidesWouldBeCut(withSection(content), limits(limitBots) ?? GUIDES_LONG_CHARS),
           utf8,
           missing,
           error: null,
@@ -478,28 +496,44 @@ export async function keepGuidesCurrent(
   request: Request,
   bot?: string,
 ): Promise<{ errors: string[]; wrote: boolean; missing: string[] }> {
-  const folders = guideFolders(await request("agents.list", {}));
-  const limits = await readGuidesLimits(request, folders.flat());
+  const folders = folderGroups(await request("agents.list", {}));
+  const visible = () => folders.flatMap((group) => group.bots);
+  const limits = await readGuidesLimits(request, visible());
   const errors: string[] = [];
   const missing: string[] = [];
   let wrote = false;
-  for (const bots of folders.filter((group) => bot === undefined || group.includes(bot))) {
+  for (const { bots, limitBots } of folders.filter(
+    (group) => bot === undefined || group.bots.includes(bot),
+  )) {
     try {
       const fits = (limit: number | null, file: string) =>
         limit !== null && !guidesWouldBeCut(file, limit);
+      // Left because the file would be too long with the section: said as a refused write is.
+      let tooLong = false;
       const result = await changeGuideFile(
         request,
         bots[0]!,
         (file) => {
           const next = withSection(file);
-          return next === file || !fits(limits(bots), next) ? null : next;
+          const limit = limits(limitBots);
+          tooLong = next !== file && limit !== null && !fits(limit, next);
+          return next === file || !fits(limit, next) ? null : next;
         },
         // The limit in force when the file is written, read again just before it: a config
         // change that lowered it while this pass read the files is seen, and the file is left.
-        async (wanted) => fits((await readGuidesLimits(request, folders.flat()))(bots), wanted),
+        // A refusal found then is said as the first is; a limit not known stays unsaid.
+        async (wanted) => {
+          const limit = (await readGuidesLimits(request, visible()))(limitBots);
+          if (limit !== null && !fits(limit, wanted)) tooLong = true;
+          return fits(limit, wanted);
+        },
       );
       if (result.missing) missing.push(...bots);
       if (result.written) wrote = true;
+      else if (tooLong)
+        errors.push(
+          `${bots.join(", ")}: ${GUIDES_FILE} is too long to take Clawtrate's section, so it was left as it is.`,
+        );
     } catch (error) {
       errors.push(`${bots.join(", ")}: ${error instanceof Error ? error.message : String(error)}`);
     }

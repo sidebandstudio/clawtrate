@@ -1,0 +1,425 @@
+// More kinds of file a bot hands over, open in the Work pane (work-pane.md, section 13; #1370,
+// F-307, F-117): a table file as a table, JSON laid out and coloured, an SVG as a picture through
+// an `<img>`, and a recording and a video in a player with its speed. Made-up content only.
+
+import {
+  MAX_JSON_NESTING,
+  MAX_PREVIEW_CHARS,
+  MAX_PREVIEW_LINES,
+  MAX_TABLE_COLUMNS,
+  MAX_TABLE_ROWS,
+  type ChatFile,
+  type ChatFileRead,
+  type ClawtrateBridge,
+} from "@clawtrate/core";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import {
+  ArtifactView,
+  contentPhase,
+  firstPhase,
+  readArtifact,
+  type ArtifactPhase,
+} from "../src/work/ArtifactReader.tsx";
+import {
+  ARTIFACT_WORDS,
+  bodyOf,
+  bytesAddress,
+  looksLikeSvg,
+  typeWords,
+} from "../src/work/artifact.ts";
+import { formatJson } from "../src/work/json.ts";
+import { SPEEDS, speedEntries, speedWords } from "../src/work/MediaPlayer.tsx";
+import { tableOf } from "../src/work/table.ts";
+
+const bytes = (text: string) => new TextEncoder().encode(text);
+const file = (name: string, mimeType: string | null, sizeBytes: number | null = 861): ChatFile => ({
+  artifactId: `artifact_managed_media_${name}`,
+  name,
+  mimeType,
+  sizeBytes,
+});
+
+function render(phase: ArtifactPhase, f: ChatFile, view: "preview" | "source" = "preview") {
+  return renderToStaticMarkup(
+    createElement(ArtifactView, {
+      file: f,
+      bot: "Pip",
+      sentAt: null,
+      phase,
+      view,
+      onView: () => {},
+      wide: false,
+      backLabel: "Back to files",
+      actionNote: null,
+      onBack: () => {},
+      onWide: () => {},
+      onDownload: () => {},
+      onCopy: () => {},
+      onRetry: () => {},
+      onShowInChat: () => {},
+      onCannotDraw: () => {},
+    }),
+  );
+}
+
+/** The text a person reads in `html`, tags gone and entities read. */
+const words = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const content = (phase: ArtifactPhase) => {
+  if (phase.status !== "content") throw new Error(`not content: ${phase.status}`);
+  return phase;
+};
+
+describe("#1370: a table file is read as RFC 4180 reads it", () => {
+  it("#1370: quoted fields, a quote written twice, a line break inside quotes and an empty field", () => {
+    const text =
+      'trail,miles,note\r\n"Ridge, north",4.5,"said ""steep"""\r\nCreek,,"two\r\nlines"\r\n';
+    expect(tableOf(text, ",")).toEqual({
+      rows: [
+        ["trail", "miles", "note"],
+        ["Ridge, north", "4.5", 'said "steep"'],
+        ["Creek", "", "two\r\nlines"],
+      ],
+      columns: 3,
+      totalRows: 3,
+      widest: 3,
+    });
+  });
+
+  it("#1370: a line end that ends the text starts no row; an empty line is a row of one empty field; a delimiter at the end ends one more empty field", () => {
+    expect(tableOf("a,b\n", ",").rows).toEqual([["a", "b"]]);
+    expect(tableOf("a\n\nb", ",").rows).toEqual([["a"], [""], ["b"]]);
+    expect(tableOf("a,", ",").rows).toEqual([["a", ""]]);
+    expect(tableOf("a\rb\nc", ",").rows).toEqual([["a"], ["b"], ["c"]]);
+    expect(tableOf("", ",").rows).toEqual([]);
+  });
+
+  it("#1370: what breaks the form is read as written: a stray quote, text after a closing quote, a quote never closed", () => {
+    expect(tableOf('5" pipe,x', ",").rows).toEqual([['5" pipe', "x"]]);
+    expect(tableOf('"a"b,c', ",").rows).toEqual([["ab", "c"]]);
+    expect(tableOf('a,"open\nstill', ",").rows).toEqual([["a", "open\nstill"]]);
+  });
+
+  it("#1370: a TSV is split at tabs, with the same quoting; a short row is padded to the widest", () => {
+    expect(tableOf('name\tnote\n"Pip\tB"\n', "\t").rows).toEqual([
+      ["name", "note"],
+      ["Pip\tB", ""],
+    ]);
+  });
+
+  it("#1370: rows and columns past the bounds are counted, never kept, and one sentence says so", () => {
+    const wide = Array.from({ length: MAX_TABLE_COLUMNS + 30 }, (_, at) => `c${at}`).join(",");
+    const text = Array.from({ length: MAX_TABLE_ROWS + 100 }, () => wide).join("\n");
+    const table = tableOf(text, ",");
+    expect(table.rows).toHaveLength(MAX_TABLE_ROWS);
+    expect(table.rows.every((row) => row.length === MAX_TABLE_COLUMNS)).toBe(true);
+    expect(table.totalRows).toBe(MAX_TABLE_ROWS + 100);
+    expect(table.widest).toBe(MAX_TABLE_COLUMNS + 30);
+    expect(ARTIFACT_WORDS.tableCut(table, null)).toBe(
+      "This preview shows the first 499 of 599 rows and 50 of 80 columns, the most it shows; Download and Copy give the whole file.",
+    );
+    expect(ARTIFACT_WORDS.tableCut(tableOf("a,b\n1,2", ","), null)).toBeNull();
+  });
+});
+
+describe("#1370: a table file in the pane", () => {
+  const csv = file("trail-log.csv", "text/csv");
+
+  it("#1370: a CSV or TSV whose bytes are text is a table; one that isn't text is not", () => {
+    expect(bodyOf("trail-log.csv", "text/csv", bytes("a,b\n"))).toBe("table");
+    expect(bodyOf("trail-log.tsv", null, bytes("a\tb\n"))).toBe("table");
+    expect(bodyOf("trail-log.csv", "text/csv", new Uint8Array([0xff, 0x00]))).toBe("none");
+    expect(typeWords("trail-log.tsv", null)).toBe("TSV");
+    // An empty table has nothing to draw: its text shows.
+    expect(content(contentPhase(csv, "text/csv", bytes(""))).body).toBe("code");
+  });
+
+  it("#1370: it opens on the table, its first row heading the columns, with Source beside it giving the text as it came", () => {
+    const text = 'trail,miles\n"Ridge, north",4.5\n';
+    const phase = contentPhase(csv, "text/csv", bytes(text));
+    const html = render(phase, csv);
+    expect(html).toContain('data-testid="artifact-table"');
+    expect(html).toContain(
+      '<thead><tr><th scope="col"><button type="button" class="table-sort" data-head="0" tabindex="0"><span>trail</span></button></th><th scope="col"><button type="button" class="table-sort" data-head="1" tabindex="-1"><span>miles</span></button></th></tr></thead>',
+    );
+    expect(html).toContain('aria-label="trail-log.csv"');
+    expect(html).toMatch(/>Ridge, north<\/td><td [^>]*>4\.5<\/td>/);
+    expect(html).toMatch(/role="tab" aria-selected="true"[^>]*data-view="preview"/);
+    expect(html).toContain('aria-label="Copy the text of trail-log.csv"');
+    expect(html).toContain('aria-label="Download trail-log.csv"');
+    // Copy gives the whole text and Download the bytes, whatever is drawn.
+    expect(content(phase).text).toBe(text);
+    const source = render(phase, csv, "source");
+    expect(source).toContain('class="code-view"');
+    expect(words(source)).toContain('2 "Ridge, north",4.5');
+    expect(source).not.toContain("<table");
+  });
+
+  it("#1370: a table past its bounds draws only them, under the sentence", () => {
+    const text = Array.from({ length: MAX_TABLE_ROWS + 1 }, (_, at) => `row ${at},x`).join("\n");
+    const html = render(contentPhase(csv, "text/csv", bytes(text)), csv);
+    expect(words(html)).toContain(
+      "This preview shows the first 499 of 500 rows, the most it shows; Download and Copy give the whole file.",
+    );
+    expect(html.match(/<tr>/g)).toHaveLength(MAX_TABLE_ROWS);
+  });
+
+  it("#1370: a table whose text was cut before it was read says how many rows it read, never a total it doesn't know", () => {
+    const text = Array.from({ length: MAX_PREVIEW_LINES + 10 }, () => "a,b").join("\n");
+    const phase = content(contentPhase(csv, "text/csv", bytes(text)));
+    expect(phase.preview?.cut).not.toBeNull();
+    expect(words(render(phase, csv))).toContain(
+      "This preview shows the first 499 rows, the most it shows; Download and Copy give the whole file.",
+    );
+    // Copy still gives the whole text.
+    expect(phase.text).toBe(text);
+  });
+});
+
+describe("#1370: a JSON file in the pane", () => {
+  const json = file("plan.json", "application/json");
+
+  it("#1370: JSON that parses is laid out two spaces a level, every value as the file wrote it", () => {
+    const text = '{"a":1.0,"b":[1e5,12345678901234567890],"a":"x\\"y","e":{},"f":[ ]}';
+    const layout = formatJson({ text, cut: null });
+    expect(layout).toEqual({
+      status: "formatted",
+      preview: {
+        text: '{\n  "a": 1.0,\n  "b": [\n    1e5,\n    12345678901234567890\n  ],\n  "a": "x\\"y",\n  "e": {},\n  "f": []\n}',
+        cut: null,
+      },
+    });
+  });
+
+  it("#1370: it opens on the layout, coloured, with Source giving the text as it came, and Copy the whole text", () => {
+    const text = '{"trail":"Ridge","miles":4.5}';
+    const phase = content(contentPhase(json, "application/json", bytes(text)));
+    expect(phase.body).toBe("json");
+    const html = render(phase, json);
+    expect(html).toMatch(/role="tab" aria-selected="true"[^>]*data-view="preview"/);
+    expect(words(html)).toContain('1 { 2 "trail": "Ridge", 3 "miles": 4.5 4 }');
+    expect(words(render(phase, json, "source"))).toContain(`1 ${text}`);
+    expect(phase.text).toBe(text);
+  });
+
+  it("#1370: JSON that doesn't parse shows as text, and nothing says it is broken", () => {
+    const phase = content(contentPhase(json, "application/json", bytes('{"trail": ')));
+    expect(phase.body).toBe("code");
+    const html = render(phase, json);
+    expect(html).not.toContain('role="tablist"');
+    expect(html).not.toContain("artifact-cut");
+    expect(html).not.toContain("artifact-source-only");
+    expect(words(html)).toContain('1 {"trail":');
+  });
+
+  it("#1370: JSON cut by the text preview's bounds is never parsed: it shows as text under the cut sentence", () => {
+    const text = `[${"1,".repeat(MAX_PREVIEW_CHARS)}1]`;
+    const phase = content(contentPhase(json, "application/json", bytes(text)));
+    expect(phase.preview?.cut?.by).toBe("chars");
+    expect(phase.body).toBe("code");
+    expect(phase.layout).toBeNull();
+    expect(words(render(phase, json))).toContain(
+      `This preview shows the first 262,144 of ${text.length.toLocaleString("en-US")} characters`,
+    );
+  });
+
+  it("#1370: a text cut where its first part happens to be JSON is still not laid out: the rest is unknown", () => {
+    const text = `{"route":"Ridge loop"}${"\n".repeat(MAX_PREVIEW_LINES + 5)}, "more": true}`;
+    const phase = content(contentPhase(json, "application/json", bytes(text)));
+    expect(phase.preview?.cut?.by).toBe("lines");
+    expect(() => JSON.parse(phase.preview!.text)).not.toThrow();
+    expect(phase.layout).toBeNull();
+    expect(phase.body).toBe("code");
+  });
+
+  it("#1370: a layout past the line bound is cut there and says how many of how many lines", () => {
+    const text = `[${Array.from({ length: MAX_PREVIEW_LINES + 100 }, () => "1").join(",")}]`;
+    const layout = formatJson({ text, cut: null });
+    expect(layout?.status).toBe("formatted");
+    if (layout?.status !== "formatted") return;
+    expect(layout.preview.text.split("\n")).toHaveLength(MAX_PREVIEW_LINES);
+    expect(layout.preview.cut).toEqual({
+      by: "lines",
+      shown: MAX_PREVIEW_LINES,
+      total: MAX_PREVIEW_LINES + 102,
+    });
+  });
+
+  it("#1370: JSON nested past the bound shows its source at once, with its sentence", () => {
+    const deep = `${"[".repeat(MAX_JSON_NESTING + 1)}1${"]".repeat(MAX_JSON_NESTING + 1)}`;
+    const phase = content(contentPhase(json, "application/json", bytes(deep)));
+    expect(phase.sourceOnly).toBe(true);
+    expect(phase.layout).toBeNull();
+    const html = render(phase, json);
+    expect(html).not.toContain('role="tablist"');
+    expect(words(html)).toContain(ARTIFACT_WORDS.jsonNesting);
+    const fits = `${"[".repeat(MAX_JSON_NESTING)}1${"]".repeat(MAX_JSON_NESTING)}`;
+    expect(content(contentPhase(json, "application/json", bytes(fits))).sourceOnly).toBe(false);
+  });
+});
+
+describe("#1370: an SVG is a picture drawn only through an <img>", () => {
+  const svg = file("route-map.svg", "image/svg+xml");
+  const hostile = [
+    '<?xml version="1.0"?>',
+    '<?xml-stylesheet href="https://styles.example/outside.css"?>',
+    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="40" height="40">',
+    '<style>@import url("https://styles.example/import.css");</style>',
+    '<script>document.title = "ran"</script>',
+    '<image href="https://pictures.example/outside.png" width="40" height="40"/>',
+    '<circle cx="20" cy="20" r="10" onload="document.title = \'ran\'"/>',
+    "</svg>",
+  ].join("\n");
+
+  it("#1370: an SVG by type or name whose bytes are an SVG document; anything else is no picture", () => {
+    expect(
+      looksLikeSvg(
+        '﻿<?xml version="1.0"?>\n<!-- made -->\n<!DOCTYPE svg>\n<svg viewBox="0 0 1 1"/>',
+      ),
+    ).toBe(true);
+    expect(looksLikeSvg("<html><svg/></html>")).toBe(false);
+    expect(bodyOf("route-map.svg", "image/svg+xml", bytes(hostile))).toBe("svg");
+    expect(bodyOf("route-map.svg", null, bytes(hostile))).toBe("svg");
+    expect(bodyOf("route-map.svg", "image/svg+xml", bytes("<html></html>"))).toBe("none");
+    expect(bodyOf("route-map.svg", "image/svg+xml", new Uint8Array([0x89, 0x50]))).toBe("none");
+    expect(typeWords("route-map.svg", null)).toBe("Picture");
+  });
+
+  it("#1370: the picture's address is a data: address made from the bytes held here, and its markup never joins the app's document", () => {
+    const phase = content(contentPhase(svg, "image/svg+xml", bytes(hostile)));
+    // The body alone: the head's own icons are the app's.
+    const page = render(phase, svg);
+    const html = page.slice(page.indexOf('class="reader-body"'));
+    const src = /<img [^>]*src="([^"]+)"/.exec(html)?.[1];
+    expect(src).toBe(bytesAddress("image/svg+xml", bytes(hostile)));
+    expect(src?.startsWith("data:image/svg+xml;base64,")).toBe(true);
+    // None of its elements is in the document: only the <img> that draws it.
+    expect(html).not.toMatch(/<svg[\s>]/);
+    expect(html).not.toContain("<script");
+    expect(html).not.toContain("<image");
+    expect(html).not.toContain("styles.example");
+    // Source beside it, as code.
+    expect(page).toMatch(/role="tab"[^>]*data-view="source"/);
+    const shown = render(phase, svg, "source");
+    const source = shown.slice(shown.indexOf('class="reader-body"'));
+    expect(source).not.toContain("<img");
+    expect(words(source)).toContain('<script>document.title = "ran"</script>');
+    expect(page).toContain('aria-label="Copy the text of route-map.svg"');
+  });
+});
+
+describe("#1370 F-117: a recording and a video play in the pane", () => {
+  const voice = file("voice-note.mp3", "audio/mpeg");
+  const clip = file("walkthrough.mp4", "video/mp4");
+  const data = new Uint8Array([0x49, 0x44, 0x33, 0x04, 0x00]);
+
+  it("F-117: the player's source is a data: address made from the bytes the gateway sent, and nothing plays until the person presses play", () => {
+    for (const [f, type, tag] of [
+      [voice, "audio/mpeg", "audio"],
+      [clip, "video/mp4", "video"],
+    ] as const) {
+      const html = render(contentPhase(f, type, data), f);
+      const player = new RegExp(`<${tag} [^>]*>`).exec(html)?.[0] ?? "";
+      expect(player).toContain(`src="${bytesAddress(type, data)}"`);
+      expect(player).toMatch(/src="data:/);
+      expect(player).toContain('controls=""');
+      expect(player).toContain('preload="auto"');
+      expect(player).not.toMatch(/autoplay/i);
+      // Its own Download and speed are the pane's.
+      expect(player).toMatch(/controlslist="nodownload noplaybackrate noremoteplayback"/i);
+      if (tag === "video") expect(player).toMatch(/disablepictureinpicture=""/i);
+      expect(html).toContain('aria-label="Playback speed, 1×"');
+      expect(html).toContain(`aria-label="Download ${f.name}"`);
+    }
+  });
+
+  it("F-117: the speeds are 0.5× to 2×, one radio each, the one playing checked", () => {
+    expect(SPEEDS.map(speedWords)).toEqual(["0.5×", "1×", "1.5×", "2×"]);
+    const chosen: number[] = [];
+    const entries = speedEntries(1.5, (speed) => chosen.push(speed));
+    expect(entries.map((entry) => entry.kind === "radio" && [entry.label, entry.checked])).toEqual([
+      ["0.5×", false],
+      ["1×", false],
+      ["1.5×", true],
+      ["2×", false],
+    ]);
+    const half = entries[0];
+    if (half?.kind === "radio") half.onSelect();
+    expect(chosen).toEqual([0.5]);
+  });
+
+  it("F-117: an address is only ever made from bytes: a type that isn't a plain media type is never written into it", () => {
+    expect(bytesAddress("audio/mpeg", data)).toBe("data:audio/mpeg;base64,SUQzBAA=");
+    expect(bytesAddress("audio/mpeg,https://elsewhere.example/x", data)).toBe(
+      "data:application/octet-stream;base64,SUQzBAA=",
+    );
+    expect(bytesAddress(null, data)).toBe("data:application/octet-stream;base64,SUQzBAA=");
+  });
+
+  it("F-117: a recording over what Clawtrate reads is never read: its facts and the sentence naming the limit", () => {
+    const large = file("walkthrough.mp4", "video/mp4", 9 * 1024 * 1024);
+    const phase = firstPhase(large);
+    expect(phase).toEqual({ status: "too-large", size: 9 * 1024 * 1024 });
+    const html = render(phase, large);
+    expect(html).not.toContain("<video");
+    expect(words(html)).toContain(ARTIFACT_WORDS.tooLarge("walkthrough.mp4", 9 * 1024 * 1024));
+  });
+});
+
+describe("#1370: the new kinds are read as every handed-over file is", () => {
+  it("#1370: a CSV, a JSON file and an SVG come through the host's stamped read and get their bodies from the bytes", async () => {
+    const SHOWN = { gatewayId: "gateway-a", target: 1, connectedAt: 1 };
+    for (const [name, type, text, body] of [
+      ["trail-log.csv", "text/csv", "a,b\n1,2\n", "table"],
+      ["plan.json", "application/json", '{"a":1}', "json"],
+      ["route-map.svg", "image/svg+xml", '<svg xmlns="http://www.w3.org/2000/svg"/>', "svg"],
+    ] as const) {
+      const data = bytes(text);
+      const invoked: unknown[] = [];
+      const read: ChatFileRead = {
+        status: "content",
+        mimeType: type,
+        bytes: data.length,
+        transfer: { id: null, chunks: 1, data: Buffer.from(data).toString("base64") },
+      };
+      const bridge = {
+        getState: () => ({ connection: SHOWN }),
+        subscribe: () => () => {},
+        invoke: async (command: unknown) => {
+          invoked.push(command);
+          return read;
+        },
+      } as unknown as ClawtrateBridge;
+      const f = file(name, type);
+      const phase = await readArtifact(bridge, {
+        taskKey: "agent:pip:reports",
+        file: f,
+        sentAt: null,
+        shown: SHOWN,
+        rowId: "row",
+        openedOn: SHOWN,
+        nonce: 1,
+      });
+      expect(invoked).toEqual([
+        {
+          type: "readChatFile",
+          key: "agent:pip:reports",
+          artifactId: f.artifactId,
+          stamp: { gatewayId: "gateway-a", target: 1 },
+        },
+      ]);
+      expect(phase).toMatchObject({ status: "content", body, text });
+    }
+  });
+});

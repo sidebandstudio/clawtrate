@@ -1,0 +1,579 @@
+// Renaming a task from a bot's task list on iPhone on the engine (F-056), rendered: the real list
+// over a real engine in this process (fixtures/engine-chat.ts), its answers held where a check needs
+// the time before the engine answers. Save shows the new name at once and the engine gets it; a
+// refusal brings the old name back with why, scrubbed of a credential; a rename sent while an
+// earlier one is on its way keeps its name when the earlier one is refused; an empty name, the same
+// name and Cancel send nothing; and a rename made on another device shows live. Archive and Restore
+// (F-277), and a Delete or Stop and archive answered as the engine changes the task, which acts on
+// the task as the engine lists it then. The rest of the list's touch and hold is in
+// held-tasks.test.ts. Every name and text is invented.
+
+import type { Task } from "@clawtrate/core";
+import type * as TaskMenu from "../../../packages/ui/src/task-menu.ts";
+import { isActive } from "../../../packages/ui/src/task-menu.ts";
+import { createElement } from "react";
+import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { connected, peer, stamp, type Peer } from "../../../packages/engine-client/test/engine.ts";
+import type * as StripModule from "../src/components/Strip.tsx";
+import { REDACTED } from "../src/host/secrets.ts";
+import { TASK_ACTION_WORDS as W } from "../src/presentation/task-actions.ts";
+import type { Runtime } from "../src/runtime.ts";
+import { BotTasks } from "../src/screens/BotTasks.tsx";
+import {
+  drawOver,
+  engineChat,
+  paced,
+  PAUSE,
+  type EngineChat,
+  type ScriptStep,
+} from "./fixtures/engine-chat.ts";
+
+type Sheet = {
+  options: {
+    title?: string;
+    message?: string;
+    options: string[];
+    cancelButtonIndex?: number;
+    destructiveButtonIndex?: number;
+    disabledButtonIndices?: number[];
+    userInterfaceStyle?: string;
+  };
+  choose: (index: number) => void;
+};
+type Asked = {
+  title: string;
+  message: string;
+  buttons: Array<{ text: string; style?: string; onPress?: () => void }>;
+  options?: { userInterfaceStyle?: string } | undefined;
+};
+const native = vi.hoisted(() => ({
+  window: { width: 390, height: 844, fontScale: 1, scale: 3 },
+  announced: [] as string[],
+  copied: [] as string[],
+  sheets: [] as Sheet[],
+  /** Times the app put an open sheet away. */
+  dismissed: 0,
+  alerts: [] as Asked[],
+  reduceMotion: false,
+  animationStarts: 0,
+  animationStops: 0,
+  /** The app in front, or not, as iOS reports it. */
+  appState: "active",
+}));
+
+vi.mock("react-native", async () => {
+  const { createElement, forwardRef } = await import("react");
+  return {
+    View: "View",
+    Text: "Text",
+    ScrollView: "ScrollView",
+    Pressable: "Pressable",
+    Modal: "Modal",
+    Animated: {
+      View: "Animated.View",
+      Value: class {
+        setValue() {}
+      },
+      timing: () => ({}),
+      spring: () => ({ start: () => {} }),
+      sequence: () => ({}),
+      loop: () => ({
+        start: () => void (native.animationStarts += 1),
+        stop: () => void (native.animationStops += 1),
+      }),
+    },
+    TextInput: forwardRef<unknown, object>((props, ref) =>
+      createElement("TextInput", { ...props, ref }),
+    ),
+    useWindowDimensions: () => native.window,
+    ActionSheetIOS: {
+      showActionSheetWithOptions: (options: Sheet["options"], choose: Sheet["choose"]) =>
+        native.sheets.push({ options, choose }),
+      dismissActionSheet: () => void (native.dismissed += 1),
+    },
+    Alert: {
+      alert: (
+        title: string,
+        message: string,
+        buttons: Asked["buttons"],
+        options: Asked["options"],
+      ) => native.alerts.push({ title, message, buttons, options }),
+    },
+    AccessibilityInfo: {
+      announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
+      addEventListener: () => ({ remove: () => {} }),
+      isReduceMotionEnabled: async () => native.reduceMotion,
+    },
+    // In the foreground: the open chat reads its task.
+    AppState: {
+      get currentState() {
+        return native.appState;
+      },
+      addEventListener: () => ({ remove: () => {} }),
+    },
+  };
+});
+vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("expo-clipboard", () => ({
+  setStringAsync: async (text: string) => {
+    native.copied.push(text);
+    return true;
+  },
+}));
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
+vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
+vi.mock("../src/components/Strip.tsx", async (load) => ({
+  ...(await load<typeof StripModule>()),
+  StatusStrip: "StatusStrip",
+}));
+// The line after an action goes after the desktop's time, shorter here so a check can see it go.
+vi.mock("../../../packages/ui/src/task-menu.ts", async (load) => ({
+  ...(await load<typeof TaskMenu>()),
+  NOTICE_MS: 1500,
+}));
+vi.mock("../src/host/index.ts", () => ({
+  createIosHost: () => {
+    throw new Error("the unit tests start no iOS host");
+  },
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** A credential the runtime's answer echoes back: it is never shown. */
+const CREDENTIAL = "device-token-7f3a9c2e";
+
+beforeEach(() => {
+  native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
+  native.announced = [];
+  native.copied = [];
+  native.sheets = [];
+  native.appState = "active";
+  native.dismissed = 0;
+  native.alerts = [];
+  native.reduceMotion = false;
+});
+
+/**
+ * Otto's task "Disk space" on an engine, and its list drawn. `send` stands in for the runtime's;
+ * the agent plays `turns`, paced by `pace` when given (fixtures/engine-chat.ts).
+ */
+async function listed(
+  options: {
+    send?: (chat: EngineChat) => Runtime["send"];
+    turns?: ScriptStep[][];
+    pace?: ReturnType<typeof paced>;
+  } = {},
+) {
+  const { send } = options;
+  const chat = await engineChat(
+    options.turns ?? [],
+    options.pace ? { agent: { clock: options.pace.clock } } : {},
+  );
+  const runtime = chat.runtime({
+    redact: (text: string) => text.replaceAll(CREDENTIAL, REDACTED),
+    ...(send ? { send: send(chat) } : {}),
+  });
+  const renderer = await drawOver(
+    chat,
+    (state) =>
+      createElement(BotTasks, {
+        state,
+        bot: state.bots.find((each) => each.id === chat.botId)!,
+        seen: {},
+        now: Date.now(),
+        openKey: null,
+        onBack: () => {},
+        onProfile: () => {},
+        onOpenTask: () => {},
+        onTaskGone: () => {},
+      }),
+    { runtime },
+  );
+  const title = () => chat.task().title;
+  return { chat, renderer, title };
+}
+
+function textOf(node: ReactTestInstance | string): string {
+  return typeof node === "string" ? node : node.children.map(textOf).join("");
+}
+const all = (renderer: ReactTestRenderer, id: string) =>
+  renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+const one = (renderer: ReactTestRenderer, id: string) => {
+  const found = all(renderer, id);
+  expect(found, id).toHaveLength(1);
+  return found[0]!;
+};
+/** Waits, a turn of React at a time so each update is drawn, until `check` passes. */
+async function settle(check: () => boolean) {
+  for (let left = 400; !check(); left -= 1) {
+    if (left <= 0) throw new Error("condition not met in time");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+  }
+}
+/** A press, with the event React Native hands it. */
+const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
+const titleOf = (renderer: ReactTestRenderer, key: string) =>
+  textOf(one(renderer, `task-title-${key}`));
+const timeOf = (renderer: ReactTestRenderer, key: string) =>
+  textOf(one(renderer, `task-time-${key}`));
+const notice = (renderer: ReactTestRenderer) => textOf(one(renderer, "task-notice-text"));
+
+/** Touch and hold a row, then choose Rename in its sheet. */
+async function rename(renderer: ReactTestRenderer, key: string, label?: string) {
+  const before = native.sheets.length;
+  await act(async () => {
+    const target = one(renderer, `task-${key}`);
+    target.props.onPressIn?.({ nativeEvent: {} });
+    target.props.onLongPress?.({ nativeEvent: {} });
+  });
+  expect(native.sheets.length).toBe(before + 1);
+  const sheet = native.sheets.at(-1)!;
+  await act(async () => sheet.choose(sheet.options.options.indexOf("Rename")));
+  if (label === undefined) return;
+  await act(async () => one(renderer, "rename-field").props.onChangeText(label));
+  await press(one(renderer, "rename-save"));
+}
+/** The engine refuses the next rename this phone sends: it names no task it has. */
+function refuseNextRename(chat: EngineChat) {
+  chat.held.rewrite = (frame) => {
+    if (frame.kind !== "task.rename") return;
+    chat.held.rewrite = null;
+    (frame.payload as Record<string, unknown>).taskId = "no-such-task";
+  };
+}
+
+describe("Rename on the engine (F-056)", () => {
+  it("F-056: opens a sheet with the title in the field, focused and selected; Save shows the new name at once and the engine gets it", async () => {
+    const { chat, renderer, title } = await listed();
+    const key = chat.key;
+    await rename(renderer, key);
+    expect(one(renderer, "rename-field").props).toMatchObject({
+      value: "Disk space",
+      autoFocus: true,
+      selectTextOnFocus: true,
+      maxLength: 512,
+    });
+    for (const id of ["rename-save", "rename-cancel"])
+      expect(
+        Object.assign({}, ...one(renderer, id).props.style({ pressed: false })).minHeight,
+      ).toBe(44);
+    // Nothing the engine says reaches the phone until the check lets it.
+    chat.held.hold();
+    await act(async () => one(renderer, "rename-field").props.onChangeText("  Disk\n check "));
+    await press(one(renderer, "rename-save"));
+    await settle(() => chat.sent("task.rename").length === 1);
+    // At once, before the engine answers, and the sheet is gone.
+    expect(title()).toBe("Disk space");
+    expect(all(renderer, "rename-sheet")).toHaveLength(0);
+    expect(titleOf(renderer, key)).toBe("Disk check");
+    expect(one(renderer, `task-${key}`).props.accessibilityLabel).toBe(
+      `Disk check, ${timeOf(renderer, key)}`,
+    );
+    expect(chat.sent("task.rename")).toEqual([{ taskId: key, title: "Disk check" }]);
+    await act(() => chat.held.release());
+    await settle(() => title() === "Disk check");
+    expect(titleOf(renderer, key)).toBe("Disk check");
+    expect(native.announced).toContain("Renamed to Disk check.");
+  });
+
+  it("F-056: refused, the old name comes back with why, scrubbed of a credential", async () => {
+    const { chat, renderer } = await listed();
+    refuseNextRename(chat);
+    await rename(renderer, chat.key, "Backups");
+    await settle(() => all(renderer, "task-notice-text").length === 1);
+    expect(titleOf(renderer, chat.key)).toBe("Disk space");
+    // The engine's own words for what it refused.
+    expect(notice(renderer)).toBe("Couldn't rename Disk space. That task does not exist.");
+
+    // The answer's words carry this device's token: it is not shown.
+    const leaky = await listed({
+      send: (chat) => (command) =>
+        command.type === "renameTask"
+          ? Promise.reject(new Error(`rejected for ${CREDENTIAL}`))
+          : chat.session.apply(command),
+    });
+    await rename(leaky.renderer, leaky.chat.key, "Disk check");
+    await settle(() => all(leaky.renderer, "task-notice-text").length === 1);
+    expect(titleOf(leaky.renderer, leaky.chat.key)).toBe("Disk space");
+    expect(notice(leaky.renderer)).toBe(`Couldn't rename Disk space. rejected for ${REDACTED}`);
+  });
+
+  it("F-056: a rename sent while an earlier one is on its way keeps its name when the earlier one is refused", async () => {
+    const { chat, renderer, title } = await listed();
+    const key = chat.key;
+    refuseNextRename(chat);
+    chat.held.hold();
+    await rename(renderer, key, "Disk check");
+    await settle(() => chat.sent("task.rename").length === 1);
+    await rename(renderer, key, "Disk report");
+    await settle(() => chat.sent("task.rename").length === 2);
+    expect(titleOf(renderer, key)).toBe("Disk report");
+    // The first is refused, the second still on its way: it keeps its name.
+    await act(() =>
+      chat.held.releaseUntil(() => native.announced.some((words) => words.startsWith("Couldn't"))),
+    );
+    await settle(() => all(renderer, "task-notice-text").length === 1);
+    expect(notice(renderer)).toBe("Couldn't rename Disk space. That task does not exist.");
+    expect(title()).toBe("Disk space");
+    expect(titleOf(renderer, key)).toBe("Disk report");
+    await act(() => chat.held.release());
+    await settle(() => title() === "Disk report");
+    expect(titleOf(renderer, key)).toBe("Disk report");
+  });
+
+  it("an empty name says so and sends nothing; the same name, or Cancel, closes it and sends nothing", async () => {
+    const { chat, renderer } = await listed();
+    await rename(renderer, chat.key, "   ");
+    expect(textOf(one(renderer, "rename-error"))).toBe("Name is empty.");
+    await act(async () => one(renderer, "rename-field").props.onChangeText("Disk space "));
+    await press(one(renderer, "rename-save"));
+    expect(all(renderer, "rename-sheet")).toHaveLength(0);
+    await rename(renderer, chat.key);
+    await press(one(renderer, "rename-cancel"));
+    expect(all(renderer, "rename-sheet")).toHaveLength(0);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(chat.sent("task.rename")).toEqual([]);
+  });
+
+  it("F-056: a rename made on another device shows live", async () => {
+    const { chat, renderer } = await listed();
+    const other = await peer(chat.address);
+    await connected(other.client);
+    await other.apply({
+      type: "renameTask",
+      key: chat.key,
+      label: "Renamed on the desktop",
+      stamp: stamp(other.client),
+    });
+    await settle(() => titleOf(renderer, chat.key) === "Renamed on the desktop");
+    expect(chat.sent("task.rename")).toEqual([]);
+  });
+});
+
+/** The agent's turn of a message: it works, holding at its pause, until the test lets it go. */
+const WORKING: ScriptStep[] = [PAUSE];
+/** Answer the last alert with the button of these words. */
+const answer = (words: string) =>
+  act(async () => {
+    const asked = native.alerts.at(-1)!;
+    const button = asked.buttons.find((each) => each.text === words);
+    expect(button, words).toBeDefined();
+    button!.onPress?.();
+  });
+/** Touch and hold a row, and the sheet it opened. */
+async function hold(renderer: ReactTestRenderer, key: string): Promise<Sheet> {
+  const before = native.sheets.length;
+  await act(async () => {
+    const target = one(renderer, `task-${key}`);
+    target.props.onPressIn?.({ nativeEvent: {} });
+    target.props.onLongPress?.({ nativeEvent: {} });
+  });
+  expect(native.sheets.length).toBe(before + 1);
+  return native.sheets.at(-1)!;
+}
+/** Choose a sheet's option by its words. */
+const choose = (sheet: Sheet, words: string) =>
+  act(async () => {
+    const index = sheet.options.options.indexOf(words);
+    expect(index, words).toBeGreaterThanOrEqual(0);
+    sheet.choose(index);
+  });
+/** A message sent to the task: from this phone's session, or another device's, which opens it. */
+async function working(chat: EngineChat, other?: Peer) {
+  const message = {
+    type: "sendMessage" as const,
+    key: chat.key,
+    text: "Check the disk",
+    mode: "auto" as const,
+    attachmentIds: [] as string[],
+  };
+  if (other === undefined) return chat.session.apply(message);
+  await other.apply({ type: "openSession", key: chat.key });
+  return other.apply(message);
+}
+
+describe("Archive and Restore on the engine (F-277)", () => {
+  it("F-277: archives an idle task at once into the bot's Archived group, which opens on the phone, and Restore brings it back", async () => {
+    const { chat, renderer } = await listed();
+    const key = chat.key;
+    await choose(await hold(renderer, key), "Archive");
+    await settle(() => all(renderer, `task-${key}`).length === 0);
+    expect(native.alerts).toEqual([]);
+    expect(chat.sent("task.archive")).toEqual([{ taskId: key, stop: false }]);
+    expect(native.announced).toContain("Archived Disk space.");
+    // The group, folded, then open: the task with its time.
+    const toggle = one(renderer, "archived-toggle");
+    expect(toggle.props).toMatchObject({
+      accessibilityLabel: "Archived",
+      accessibilityState: { expanded: false },
+    });
+    expect(toggle.props.style({ pressed: false }).minHeight).toBe(44);
+    await press(toggle);
+    await settle(() => all(renderer, `archived-task-${key}`).length === 1);
+    const archived = one(renderer, `archived-task-${key}`);
+    expect(archived.props.accessibilityLabel).toBe("Disk space, archived");
+    expect(archived.props.accessibilityActions).toEqual([
+      { name: "restore", label: "Restore" },
+      { name: "delete", label: "Delete…" },
+    ]);
+    // Tapped, its sheet: Restore and Delete.
+    await press(archived);
+    const sheet = native.sheets.at(-1)!;
+    expect(sheet.options.options).toEqual(["Restore", "Delete…", "Cancel"]);
+    await choose(sheet, "Restore");
+    await settle(() => all(renderer, `task-${key}`).length === 1);
+    // Named for the engine the group was read on, as Archive and Delete are.
+    expect(chat.commands.filter((command) => command.type === "restoreTask")).toEqual([
+      { type: "restoreTask", key, stamp: stamp(chat.me.client) },
+    ]);
+    expect(chat.sent("task.restore")).toEqual([{ taskId: key }]);
+    expect(all(renderer, `archived-task-${key}`)).toHaveLength(0);
+    expect(native.announced).toContain("Restored Disk space.");
+  });
+
+  it("F-277: a task with a run going asks Stop and archive or Cancel in the desktop's words; Cancel sends nothing, Stop and archive stops it as it archives", async () => {
+    const pace = paced();
+    const { chat, renderer } = await listed({ turns: [WORKING], pace });
+    await working(chat);
+    await settle(() => chat.task().status === "running");
+    const sheet = await hold(renderer, chat.key);
+    expect(sheet.options.options).toContain("Stop and archive…");
+    expect(sheet.options.message).toBeUndefined();
+    await choose(sheet, "Stop and archive…");
+    // Asked at once, as the desktop asks, before anything is asked of the engine.
+    expect(chat.sent("task.archive")).toEqual([]);
+    expect(native.alerts).toEqual([
+      {
+        title: "Stop and archive “Disk space”?",
+        message: "Otto is still working on this task. Archiving it stops its run first.",
+        buttons: [
+          { text: "Cancel", style: "cancel", onPress: expect.any(Function) },
+          { text: "Stop and archive", style: "default", onPress: expect.any(Function) },
+        ],
+        options: { userInterfaceStyle: "light" },
+      },
+    ]);
+    await answer("Cancel");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(chat.sent("task.archive")).toEqual([]);
+    expect(chat.sent("turn.stop")).toEqual([]);
+
+    await choose(await hold(renderer, chat.key), "Stop and archive…");
+    await answer("Stop and archive");
+    await settle(() => all(renderer, `task-${chat.key}`).length === 0);
+    expect(chat.sent("task.archive")).toEqual([{ taskId: chat.key, stop: true }]);
+    // The archive stops the run itself: no stop of its own goes first.
+    expect(chat.sent("turn.stop")).toEqual([]);
+  });
+
+  it("a task that started working since its row was drawn gets the same question, and nothing is archived until it is answered", async () => {
+    const pace = paced();
+    const { chat, renderer } = await listed({ turns: [WORKING], pace });
+    const other = await peer(chat.address);
+    await connected(other.client);
+    // The engine starts a run the list doesn't show yet: what it says waits.
+    chat.held.hold();
+    await working(chat, other);
+    await choose(await hold(renderer, chat.key), "Archive");
+    await settle(() => chat.sent("task.archive").length === 1);
+    expect(chat.task().status).not.toBe("running");
+    // The engine refuses: the task works. The phone asks, as for a run it shows.
+    await act(() => chat.held.releaseUntil(() => native.alerts.length === 1));
+    expect(native.alerts[0]!.title).toBe("Stop and archive “Disk space”?");
+    expect(all(renderer, `task-${chat.key}`)).toHaveLength(1);
+    await act(() => chat.held.release());
+    await settle(() => chat.task().status === "running");
+    await answer("Stop and archive");
+    await settle(() => all(renderer, `task-${chat.key}`).length === 0);
+    expect(chat.sent("task.archive")).toEqual([
+      { taskId: chat.key, stop: false },
+      { taskId: chat.key, stop: true },
+    ]);
+    expect(chat.sent("turn.stop")).toEqual([]);
+  });
+});
+
+/**
+ * Presses the last alert's button of these words from inside the store's notice of the change
+ * `now` sees in the task: the store has it, and the list hasn't drawn it or run its effects yet.
+ */
+function answerAsItChanges(
+  chat: EngineChat,
+  words: string,
+  now: (task: Pick<Task, "status">) => boolean,
+): Promise<void> {
+  const button = native.alerts.at(-1)!.buttons.find((each) => each.text === words);
+  expect(button, words).toBeDefined();
+  const store = chat.me.client.store;
+  return new Promise((pressed) => {
+    const stop = store.subscribe(() => {
+      const task = store.get().tasksByBot[chat.botId]?.find((each) => each.key === chat.key);
+      if (!task || !now(task)) return;
+      stop();
+      button!.onPress?.();
+      pressed();
+    });
+  });
+}
+
+describe("Delete and Stop and archive act on the task as the engine lists it now", () => {
+  it("a Delete whose question said nothing of a run, answered as the engine starts one, sends nothing and says the task changed", async () => {
+    const pace = paced();
+    const { chat, renderer } = await listed({ turns: [WORKING], pace });
+    const other = await peer(chat.address);
+    await connected(other.client);
+    await choose(await hold(renderer, chat.key), "Delete…");
+    expect(native.alerts.at(-1)!.message).not.toContain("Its run is stopped first.");
+    await act(async () => {
+      const pressed = answerAsItChanges(chat, "Delete", isActive);
+      await working(chat, other);
+      await pressed;
+    });
+    await settle(
+      () => all(renderer, "task-notice-text").length === 1 || chat.sent("task.delete").length > 0,
+    );
+    expect(chat.sent("task.delete")).toEqual([]);
+    expect(notice(renderer)).toBe(W.taskChanged);
+    expect(chat.task().status).toBe("running");
+  });
+
+  it("a Stop and archive answered as the run ends sends nothing and says the task changed", async () => {
+    const pace = paced();
+    const { chat, renderer } = await listed({ turns: [WORKING], pace });
+    await working(chat);
+    await settle(() => chat.task().status === "running");
+    await choose(await hold(renderer, chat.key), "Stop and archive…");
+    await act(async () => {
+      const pressed = answerAsItChanges(chat, "Stop and archive", (task) => !isActive(task));
+      await pace.next();
+      await pressed;
+    });
+    await settle(
+      () => all(renderer, "task-notice-text").length === 1 || chat.sent("task.archive").length > 0,
+    );
+    expect(chat.sent("task.archive")).toEqual([]);
+    expect(notice(renderer)).toBe(W.taskChanged);
+    expect(all(renderer, `task-${chat.key}`)).toHaveLength(1);
+  });
+
+  it("an unchanged idle task's Delete sends one delete", async () => {
+    const { chat, renderer } = await listed();
+    await choose(await hold(renderer, chat.key), "Delete…");
+    await answer("Delete");
+    await settle(() => all(renderer, `task-${chat.key}`).length === 0);
+    expect(chat.sent("task.delete")).toHaveLength(1);
+    expect(chat.sent("task.delete")[0]).toMatchObject({ taskId: chat.key });
+  });
+
+  it("an unchanged working task's Stop and archive sends one archive that stops it", async () => {
+    const pace = paced();
+    const { chat, renderer } = await listed({ turns: [WORKING], pace });
+    await working(chat);
+    await settle(() => chat.task().status === "running");
+    await choose(await hold(renderer, chat.key), "Stop and archive…");
+    await answer("Stop and archive");
+    await settle(() => all(renderer, `task-${chat.key}`).length === 0);
+    expect(chat.sent("task.archive")).toEqual([{ taskId: chat.key, stop: true }]);
+  });
+});

@@ -1,0 +1,273 @@
+// Bots on another computer, each panel of its design, dark, at 1440 and at phone width: the sheet
+// from Settings › Machines' Add a machine, with a link pasted and with "Where do I get one?"
+// unfolded, the other computer's page with a phone's code, the window while its bots load (opening,
+// slow, connected, a long wait with Try now, trying again) or once none were read, and once it let
+// this Mac go. The host is the desktop app on its engine (`?other=`, the fixture's
+// `other-computer.ts`); every address and code is made up.
+import { test, type Page } from "@playwright/test";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
+import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+
+const LINK = "clawtrate://pair?host=studio.example.net&code=PICTURESONLYABCDEFGH";
+
+/** The fixture on this Mac's engine; `other` puts the app on the other computer's bots. */
+async function open(page: Page, other?: Partial<ClawtrateState["connection"]>, bots = true) {
+  await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected`);
+  await page.evaluate(
+    ({ other, bots }) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        ...(bots ? {} : { bots: [], tasksByBot: {} }),
+        discovery: bots ? state.discovery : { ...state.discovery, tasksRead: null, botsRead: null },
+        connection: {
+          ...state.connection,
+          engine: true,
+          computer: other ? "studio" : "this Mac",
+          ...(other
+            ? {
+                otherComputer: {
+                  name: "studio",
+                  host: "studio.example.net",
+                  current: true,
+                  here: "this Mac",
+                },
+                ...other,
+              }
+            : {}),
+        },
+      }));
+    },
+    { other: other ?? null, bots },
+  );
+}
+
+/** A wait for studio that began `waited` ms before the fixture's time, with `failed` tries failed. */
+const wait = (waited: number, failed: number) => ({ since: NOW.getTime() - waited, failed });
+
+/** The loader where a chat would be: its title and line, the rail foot's word, and no warning. */
+async function loading(page: Page, title: string, line: string, foot: string) {
+  const screen = page.getByTestId("other-screen");
+  await expect(page.getByRole("button", { name: "studio" })).toContainText(foot);
+  await expect(screen.getByRole("status")).toHaveText(title + line);
+  await expect(screen.getByRole("heading")).toHaveText(title);
+  await expect(page.getByText(/Can't reach|No bots/).filter({ visible: true })).toHaveCount(0);
+  // The app's frame stays, and the keyboard stays where it was.
+  await expect(page.getByRole("button", { name: /^Settings/ })).toBeVisible();
+  await expect(screen.locator(":focus")).toHaveCount(0);
+  return screen;
+}
+
+async function computer(page: Page) {
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect(settings).toBeVisible();
+  await settings
+    .getByRole("button", { name: /^Machines/ })
+    .first()
+    .click();
+  return settings;
+}
+
+/** Add a machine ›, then Have a setup code?: the sheet that pastes one. */
+async function pasteSheet(page: Page) {
+  const settings = await computer(page);
+  await settings.getByRole("button", { name: /^Add a machine/ }).click();
+  await page
+    .getByTestId("add-machine")
+    .getByRole("button", { name: /^Have a setup code/ })
+    .click();
+  return settings;
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`Bots on another computer at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("2: a pasted link says where it leads before anything connects", async ({ page }) => {
+      await open(page);
+      await pasteSheet(page);
+      const sheet = page.getByTestId("other-computer");
+      await expect(
+        sheet.getByRole("heading", { name: "Connect to another machine" }),
+      ).toBeVisible();
+      await sheet.getByRole("textbox", { name: "Setup code" }).fill(LINK);
+      await expect(
+        sheet.getByText("It leads to studio.example.net, over an encrypted connection."),
+      ).toBeVisible();
+      await picture(page, `other-computer-sheet-dark-${size.name}.png`);
+    });
+
+    test("3: Where do I get one? unfolds to the two places", async ({ page }) => {
+      await open(page);
+      await pasteSheet(page);
+      const sheet = page.getByTestId("other-computer");
+      await sheet.getByRole("button", { name: "Where do I get one?" }).click();
+      await expect(sheet.getByText("Clawtrate is open on that machine")).toBeVisible();
+      await expect(sheet.getByText("It runs there with no window")).toBeVisible();
+      await picture(page, `other-computer-where-dark-${size.name}.png`);
+    });
+
+    test("Connect pressed: the app works with that computer's bots, and Settings says which", async ({
+      page,
+    }) => {
+      await open(page);
+      const settings = await pasteSheet(page);
+      const sheet = page.getByTestId("other-computer");
+      await sheet.getByRole("textbox", { name: "Setup code" }).fill(LINK);
+      await sheet.getByRole("button", { name: "Connect" }).click();
+      await expect(sheet).toHaveCount(0);
+      // Add a machine closes with it, as a finished setup over SSH does (#2627), and the keyboard
+      // goes back to Add a machine, where it came from.
+      await expect(page.getByTestId("add-machine")).toHaveCount(0);
+      await expect(settings.locator('[data-machine="code"]')).toContainText("studioYour bots");
+      await expect(settings.getByRole("button", { name: /^Add a machine/ })).toBeFocused();
+    });
+
+    test("4: its page, connected, with a phone's code there", async ({ page }) => {
+      await open(page, { status: "connected" });
+      const settings = await computer(page);
+      await settings.locator('[data-machine="code"] .mh-open').click();
+      await expect(settings.getByText("Connected · with a setup code")).toBeVisible();
+      await picture(page, `other-computer-connected-dark-${size.name}.png`);
+      await settings.getByRole("button", { name: "Make a code" }).click();
+      await expect(settings.getByRole("button", { name: "Copy code" })).toBeVisible();
+      await picture(page, `other-computer-phone-code-dark-${size.name}.png`);
+    });
+
+    test("F-003: opening it: its bots loading, with no warning and no button", async ({ page }) => {
+      await open(page, { status: "connecting", wait: wait(0, 0) }, false);
+      const screen = await loading(
+        page,
+        "Loading your bots",
+        "Connecting to studio…",
+        "Connecting…",
+      );
+      await expect(screen.getByRole("button")).toHaveCount(0);
+      await picture(page, `other-computer-loading-opening-dark-${size.name}.png`);
+    });
+
+    test("F-003: slow: after 15 seconds only the line changes", async ({ page }) => {
+      await open(page, { status: "reconnecting", wait: wait(20_000, 1) }, false);
+      const screen = await loading(
+        page,
+        "Loading your bots",
+        "Still connecting to studio…",
+        "Connecting…",
+      );
+      await expect(screen.getByRole("button")).toHaveCount(0);
+      await picture(page, `other-computer-loading-slow-dark-${size.name}.png`);
+    });
+
+    test("F-003: connected: the dot turns mint until the first list comes", async ({ page }) => {
+      await open(page, { status: "connected" }, false);
+      const screen = await loading(page, "Loading your bots", "Connected to studio", "Connected");
+      await expect(screen.locator('.settings-card-dot[data-tone="ok"]')).toBeVisible();
+      await picture(page, `other-computer-loading-connected-dark-${size.name}.png`);
+    });
+
+    test("F-150: a long wait with failed tries says what to check, and Try now says it tries again", async ({
+      page,
+    }) => {
+      await open(page, { status: "reconnecting", wait: wait(3 * 60_000, 2) }, false);
+      const screen = await loading(
+        page,
+        "Still connecting to studio…",
+        "Check that the machine is online.",
+        "Reconnecting…",
+      );
+      // One thing to do, which takes no focus; no way back to an empty Mac here.
+      await expect(screen.getByRole("button")).toHaveText(["Try now"]);
+      // The bots are there, out of sight: the rail says nothing of them.
+      await expect(page.getByTestId("bot-list")).not.toContainText("No bots");
+      const foot = page.getByRole("button", { name: "studio" });
+      await expect(foot).toContainText("Reconnecting…");
+      await expect(foot.locator(".status-dot")).toHaveAttribute("data-status", "busy");
+      await picture(page, `other-computer-cant-reach-dark-${size.name}.png`);
+      // The try under way is held, to look at it.
+      await page.evaluate(() =>
+        (window as unknown as { clawtrateFixture: { hold(): void } }).clawtrateFixture.hold(),
+      );
+      await screen.getByRole("button", { name: "Try now" }).click();
+      await expect(screen.getByRole("status")).toHaveText("Loading your botsTrying studio again…");
+      await expect(screen.getByRole("heading")).toHaveText("Loading your bots");
+      await expect(screen.getByRole("button")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "studio" })).toContainText("Reconnecting…");
+      await picture(page, `other-computer-loading-trying-dark-${size.name}.png`);
+    });
+
+    test("F-150: an open chat stays through a later reconnect: no cover over it", async ({
+      page,
+    }) => {
+      await open(page, { status: "reconnecting", wait: wait(3 * 60_000, 2) });
+      await expect(page.getByTestId("other-screen")).toHaveCount(0);
+      await expect(page.getByRole("region", { name: "Transcript" })).toBeVisible();
+    });
+
+    test("F-003: none read there: the first run's view, with no setup steps", async ({ page }) => {
+      await open(page, { status: "connected" }, false);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          discovery: {
+            ...state.discovery,
+            status: "ready",
+            botsRead: {
+              gatewayId: state.connection.gatewayId,
+              target: state.connection.target,
+              connectedAt: state.connection.connectedAt,
+            },
+          },
+        }));
+      });
+      await expect(page.getByTestId("other-screen")).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "Set up your first bot" })).toBeVisible();
+      await picture(page, `other-computer-no-bots-dark-${size.name}.png`);
+    });
+
+    test("6: no longer connected, with one button: a new code", async ({ page }) => {
+      await open(page, {
+        status: "error",
+        error: { code: "DEVICE_SESSION_ENDED", message: "", hint: null },
+      });
+      const screen = page.getByTestId("other-screen");
+      await expect(screen.getByText("This Mac is no longer connected to studio")).toBeVisible();
+      await expect(screen.getByRole("button", { name: "Paste a setup code" })).toBeFocused();
+      await expect(screen.getByRole("button")).toHaveCount(1);
+      const foot = page.getByRole("button", { name: "studio" });
+      await expect(foot).toContainText("Not connected");
+      await expect(foot.locator(".status-dot")).toHaveAttribute("data-status", "error");
+      await expect(page.getByTestId("bot-list")).not.toContainText("No bots");
+      await expect(page.getByRole("button", { name: /^Settings/ })).toBeVisible();
+      await picture(page, `other-computer-ended-dark-${size.name}.png`);
+    });
+
+    test("a used code reads the design's words", async ({ page }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=used`);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, engine: true, computer: "this Mac" },
+        }));
+      });
+      await pasteSheet(page);
+      const sheet = page.getByTestId("other-computer");
+      await sheet.getByRole("textbox", { name: "Setup code" }).fill(LINK);
+      await sheet.getByRole("button", { name: "Connect" }).click();
+      await expect(
+        sheet.getByText(
+          "This code couldn't be used. It may have been used already. Make a new one on that machine.",
+        ),
+      ).toBeVisible();
+      await picture(page, `other-computer-used-dark-${size.name}.png`);
+    });
+  });
+}

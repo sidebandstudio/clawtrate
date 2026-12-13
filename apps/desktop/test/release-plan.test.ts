@@ -15,11 +15,12 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { assemble, plan, runPlan, type Candidate } from "../packaging/release-plan.ts";
-import { feedAddresses, compiledAddresses } from "../packaging/candidate-addresses.ts";
+import { buildTrack, feedAddresses, compiledAddresses } from "../packaging/candidate-addresses.ts";
 import { artifactName, sha512Base64 } from "../packaging/feed.ts";
 import { macReadback } from "../packaging/candidate-build.ts";
 import { FILE_KEYS } from "../src/main/update/feed.ts";
 import { MAX_DOWNLOAD_BYTES } from "../src/main/update/engine.ts";
+import { parseVersion } from "../src/main/update/version.ts";
 
 let c: Candidate;
 const path = (name: string) => join(c.dir, name);
@@ -353,6 +354,23 @@ it("compares both compiled feed addresses including absence and rejects ambiguou
       }),
     ).toThrow();
   }
+});
+
+it("#438: builds three numbers with only the Beta feed as a Beta build, and the rest by shape", () => {
+  const beta = { CLAWTRATE_NIGHTLY_UPDATE_FEED_URL: "https://example.org/beta/feed.json" };
+  const both = { ...beta, CLAWTRATE_UPDATE_FEED_URL: c.feedUrl };
+  const v = (text: string) => parseVersion(text)!;
+  // A beta release's build, as release-beta.ts gives it the Beta feed alone.
+  expect(buildTrack(v("0.2.0"), beta)).toBe("nightly");
+  expect(compiledAddresses(buildTrack(v("0.2.0"), beta), beta)).toEqual({
+    nightly: expect.any(String),
+    stable: null,
+  });
+  expect(buildTrack(v("0.2.0"), { CLAWTRATE_UPDATE_FEED_URL: c.feedUrl })).toBe("stable");
+  expect(buildTrack(v("0.2.0"), both)).toBe("stable");
+  // A candidate keeps the dated form, a Beta build by its shape (release-candidate.yml).
+  expect(buildTrack(v("0.2.1-beta.20261211.1"), both)).toBe("nightly");
+  expect(buildTrack(v("0.2.1-beta.20261211.1"), beta)).toBe("nightly");
 });
 
 it("compares the supplied track feeds offline, including stale, reused and superseding versions", () => {

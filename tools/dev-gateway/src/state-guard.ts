@@ -259,9 +259,12 @@ const SYSTEM_ROOT = "\\\\?\\GLOBALROOT\\SystemRoot";
 
 /**
  * Reads one process's creation time from the kernel. It opens that PID alone, never a list of
- * processes, with the least access that reads the time (PROCESS_QUERY_LIMITED_INFORMATION). Only
- * .NET is called, so no command, module or profile is looked up. It prints the time as Windows
- * keeps it, 100 ns intervals since 1601 in UTC, and exits nonzero when it cannot.
+ * processes, with the least access that reads the time and waits on the process
+ * (PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE). Only .NET is called, so no command, module
+ * or profile is looked up. It prints the time as Windows keeps it, 100 ns intervals since 1601 in
+ * UTC, and exits nonzero when it cannot. A process that has exited keeps its creation time while
+ * any handle to it is open, so the time is printed only when a zero-time wait on that same handle,
+ * after the read, finds the process still running.
  */
 function creationTimeScript(pid: number): string {
   const kernel32 = (name: string, returns: string, takes: string) =>
@@ -271,14 +274,19 @@ function creationTimeScript(pid: number): string {
     "$kernel = [AppDomain]::CurrentDomain.DefineDynamicAssembly([Reflection.AssemblyName]::new('ProcessTimes'), 'Run').DefineDynamicModule('ProcessTimes').DefineType('Kernel32', 'Public, Class')",
     kernel32("OpenProcess", "[IntPtr]", "[UInt32], [Boolean], [UInt32]"),
     kernel32("GetProcessTimes", "[Boolean]", `[IntPtr]${", [Int64].MakeByRefType()".repeat(4)}`),
+    kernel32("WaitForSingleObject", "[UInt32]", "[IntPtr], [UInt32]"),
     kernel32("CloseHandle", "[Boolean]", "[IntPtr]"),
     "$kernel = $kernel.CreateType()",
-    `$handle = $kernel::OpenProcess(0x1000, $false, ${pid})`,
+    `$handle = $kernel::OpenProcess(0x101000, $false, ${pid})`,
     "if ($handle -eq [IntPtr]::Zero) { exit 2 }",
     "$created = [Int64]0; $unused = [Int64]0",
     "$read = $kernel::GetProcessTimes($handle, [ref]$created, [ref]$unused, [ref]$unused, [ref]$unused)",
+    "$wait = $kernel::WaitForSingleObject($handle, 0)",
     "$null = $kernel::CloseHandle($handle)",
     "if (-not $read) { exit 3 }",
+    // WAIT_OBJECT_0: it has exited. Only WAIT_TIMEOUT shows it running; any other answer is none.
+    "if ($wait -eq 0) { exit 4 }",
+    "if ($wait -ne 0x102) { exit 5 }",
     "[Console]::Out.Write($created.ToString([Globalization.CultureInfo]::InvariantCulture))",
   ].join("\n");
 }
@@ -351,14 +359,17 @@ export function windowsIdentity(timeoutMs = PS_TIMEOUT_MS): Identify {
         env: { SystemRoot: root },
       },
     );
-    // A process that exited between the two looks can't be opened; that much is still positive.
+    // A process that exited between the two looks can't be opened, or has exited on the handle
+    // PowerShell opened. Neither shows its PID gone: only the kernel's second look can.
     const failed = (reason: string): Lookup =>
       kernelSaysAbsent(pid) === true ? { state: "exited", how: "absent" } : unknown(reason);
     if (result.error) {
       return failed(`could not run PowerShell for pid ${pid}: ${result.error.message}`);
     }
     if (result.status !== 0) {
-      return failed(`PowerShell for pid ${pid} exited with ${result.status ?? result.signal}`);
+      const reason = `PowerShell for pid ${pid} exited with ${result.status ?? result.signal}`;
+      // A failed wait on its handle is no answer, whatever the kernel says of the PID afterwards.
+      return result.status === 5 ? unknown(reason) : failed(reason);
     }
     // Only one whole creation time counts; anything else must never become an identity.
     const identity = fileTimeIdentity(result.stdout.trim());

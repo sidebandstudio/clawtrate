@@ -1,0 +1,108 @@
+name: Pictures
+
+# Pictures of screens, to be looked at, made only when asked. The `pictures` label on a pull
+# request makes one set for the commit it was labelled on: the spec files the pull request
+# changed and those that take a shot whose text record it added or changed
+# (visual/linux/picture-specs.mjs), in the Linux image with CLAWTRATE_VISUAL_PICTURES=capture.
+# The label is taken off when the run ends, so a later push makes none until it is asked for
+# again. A run by hand names its spec files. Nothing is compared or committed, and this is never
+# a required check.
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      specs:
+        description: Spec files, separated by spaces (visual/<name>.visual.spec.ts)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  pictures:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'pictures'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Choose the spec files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SPECS: ${{ inputs.specs }}
+        run: |
+          if [ -n "$PR" ]; then
+            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
+              --jq '.[] | select(.status != "removed") | .filename' > "$RUNNER_TEMP/changed"
+            node visual/linux/picture-specs.mjs < "$RUNNER_TEMP/changed" > "$RUNNER_TEMP/specs"
+          else
+            if ! printf '%s' "$SPECS" | grep -Eq '^[A-Za-z0-9 _./-]+$'; then
+              echo "::error::specs may hold only letters, digits, spaces and _ . / -"
+              exit 1
+            fi
+            : > "$RUNNER_TEMP/changed"
+            for spec in $SPECS; do
+              case "$spec" in
+                visual/*.visual.spec.ts) ;;
+                *) echo "::error::$spec is not a spec file under visual/"; exit 1 ;;
+              esac
+              git ls-files --error-unmatch -- "$spec" > /dev/null
+              echo "$spec"
+            done > "$RUNNER_TEMP/specs"
+          fi
+          if [ ! -s "$RUNNER_TEMP/specs" ]; then
+            echo "No spec file to picture." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          cat "$RUNNER_TEMP/specs"
+      - uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/pnpm-store
+          key: visual-linux-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: visual-linux-pnpm-
+      - name: Take the pictures
+        env:
+          CLAWTRATE_VISUAL_IMAGE: clawtrate-visual
+          CLAWTRATE_VISUAL_STORE: ${{ runner.temp }}/pnpm-store
+          CLAWTRATE_VISUAL_PICTURES: capture
+        run: |
+          [ -s "$RUNNER_TEMP/specs" ] || exit 0
+          docker build -t clawtrate-visual visual/linux
+          mapfile -t specs < "$RUNNER_TEMP/specs"
+          status=0
+          bash visual/linux/run.sh --retries=0 --reporter=list,github "${specs[@]}" || status=$?
+          # A record the pull request changed whose shot no spec above took.
+          while IFS= read -r path; do
+            name=${path#visual/baselines/*/}
+            [ "$name" != "$path" ] && [ "${name%.aria.yml}" != "$name" ] || continue
+            [ -e "test-results/visual/pictures/${name%.aria.yml}.png" ] ||
+              echo "- no picture of \`${name%.aria.yml}\`" >> "$GITHUB_STEP_SUMMARY"
+          done < "$RUNNER_TEMP/changed"
+          exit "$status"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pictures
+          path: test-results/visual/pictures/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # Takes the label off, so the next set waits for the next ask. It runs none of the pull
+  # request's code. A pull request from a fork gets a read-only token, so its label stays.
+  unlabel:
+    needs: pictures
+    if: always() && github.event_name == 'pull_request' && github.event.label.name == 'pictures'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/pictures" || true

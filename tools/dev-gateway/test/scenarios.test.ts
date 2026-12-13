@@ -1,25 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { createCodingAgent, SEND_MESSAGE_TEXT, THREAD_URL_BASE } from "../src/coding-agent-mcp.ts";
 import {
-  createHarness,
-  resultSays,
-  RunView,
-  runCheck,
-  SCENARIO_CHECKS,
-  scriptedFinalText,
-  uncoveredDirectives,
-} from "../src/scenario-check.ts";
-import type { OperatorSession } from "../src/operator.ts";
-import {
   lastStartedTask,
   resolveRound,
+  SAME_CALL_REPLY_SECONDS,
   scenarioRounds,
   SCENARIOS,
   selectScenarios,
   SHELL_COMMANDS,
-  SHELL_SCENARIOS,
+  T3_SEND_MESSAGE,
   type PlanContext,
 } from "../src/scenarios.ts";
+import { T3_THREADS } from "../src/t3-code-mcp.ts";
 import {
   DELIVERY_FAILED_SECONDS,
   isSessionStateNotice,
@@ -62,6 +54,20 @@ describe("scenario selection", () => {
     expect(selectScenarios("#slow 0")[0]!.arg).toBe(1);
   });
 
+  it.each([
+    ["#ask-text", 600],
+    ["#ask-text 2700", 2700],
+  ])("keeps the typed-answer question from %s pending for %d seconds", (directive, seconds) => {
+    const [round] = scenarioRounds(selectScenarios(directive));
+    expect(resolveRound(round!, ctx(), "seed")).toContainEqual(
+      expect.objectContaining({
+        kind: "tool",
+        name: "ask_user",
+        arguments: expect.objectContaining({ timeoutSeconds: seconds }),
+      }),
+    );
+  });
+
   it("selects the seeded examples by their phrases", () => {
     for (const example of SCENARIO_EXAMPLES) {
       expect(selectScenarios(example.prompt)).toHaveLength(1);
@@ -91,6 +97,152 @@ describe("scenario selection", () => {
     expect(rounds.slice(1, 6).every((round) => round.length === 1)).toBe(true);
   });
 
+  it("reads and edits the same full path, and asks for a path if one is missing", () => {
+    const path = "notes and plans/AGENTS.md";
+    const prompt = `#edit-path ${path}`;
+    const [read, edit] = scenarioRounds(selectScenarios(prompt));
+    expect(resolveRound(read!, { ...ctx(), prompt }, "x")).toMatchObject([
+      { kind: "tool", name: "read", arguments: { path } },
+    ]);
+    expect(
+      resolveRound(edit!, { ...ctx(), prompt, results: [{ name: "read", text: "# Notes" }] }, "x"),
+    ).toMatchObject([{ kind: "tool", name: "edit", arguments: { path } }]);
+    const [none] = scenarioRounds(selectScenarios("#edit-path"));
+    expect(resolveRound(none!, { ...ctx(), prompt: "#edit-path" }, "x")).toMatchObject([
+      { kind: "text", text: "I need a file path." },
+    ]);
+  });
+
+  it("a directive name with digits is read whole, and a word that isn't one still selects the name it starts with (#1684)", () => {
+    const names = (prompt: string) => selectScenarios(prompt).map((s) => s.scenario.name);
+    expect(names("#t3-send")).toEqual(["t3-send"]);
+    // As before digits could be part of a name: `#steps2` is `#steps`, with no number after it.
+    expect(names("#steps2")).toEqual(["steps"]);
+    expect(selectScenarios("#mcp-slow2 7")[0]).toMatchObject({ scenario: { name: "mcp-slow" } });
+    expect(selectScenarios("#mcp-slow2 7")[0]!.arg).toBe(20);
+    // And a path's text still ends at it.
+    const prompt = "#edit-path notes #steps2";
+    const [read] = scenarioRounds(selectScenarios(prompt));
+    expect(resolveRound(read!, { ...ctx(), prompt }, "x")).toMatchObject([
+      { kind: "tool", name: "read", arguments: { path: "notes" } },
+    ]);
+  });
+
+  it("#t3-send goes to the stand-in's first thread, or to the thread and word after it", () => {
+    const send = (prompt: string) =>
+      resolveRound(scenarioRounds(selectScenarios(prompt))[0]!, { ...ctx(), prompt }, "x").find(
+        (step) => step.kind === "tool",
+      );
+    expect(send("#t3-send")).toMatchObject({
+      arguments: { threadId: T3_THREADS[0], message: T3_SEND_MESSAGE },
+    });
+    expect(send("#t3-send thread-1 marker-2")).toMatchObject({
+      arguments: { threadId: "thread-1", message: "marker-2", mode: "queue" },
+    });
+  });
+
+  it("#read-thread reads the key in a thread link's last part, its escapes read as the guide says", () => {
+    const read = (prompt: string) =>
+      resolveRound(scenarioRounds(selectScenarios(prompt))[0]!, { ...ctx(), prompt }, "x").find(
+        (step) => step.kind === "tool",
+      );
+    const link = (key: string) => `[Trip](clawtrate://thread/${"0".repeat(64)}/${key})`;
+    expect(read(`#read-thread ${link("agent:pip:trip%20notes")}`)).toMatchObject({
+      arguments: { sessionKey: "agent:pip:trip notes", limit: 3 },
+    });
+    expect(read(`#read-thread ${link("agent:pip:caf%C3%A9")}`)).toMatchObject({
+      arguments: { sessionKey: "agent:pip:café" },
+    });
+    // The link after its own occurrence; by its phrase, the message's.
+    expect(
+      read(`${link("agent:pip:before")} #read-thread ${link("agent:pip:after")}`),
+    ).toMatchObject({
+      arguments: { sessionKey: "agent:pip:after" },
+    });
+    expect(read(`What happened in this thread? ${link("agent:pip:asked")}`)).toMatchObject({
+      arguments: { sessionKey: "agent:pip:asked" },
+    });
+    // No link, or escapes that aren't UTF-8: an empty key, which the gateway refuses.
+    for (const prompt of ["#read-thread", `#read-thread ${link("agent:pip:%FF")}`])
+      expect(read(prompt)).toMatchObject({ arguments: { sessionKey: "" } });
+  });
+
+  it("reads and edits each path when #edit-path names two", () => {
+    const prompt = "#edit-path notes/one.md #edit-path notes/two.md";
+    const rounds = scenarioRounds(selectScenarios(prompt));
+    const read = [{ name: "read", text: "# Notes" }];
+    expect(
+      rounds
+        .slice(0, 4)
+        .map((round) => resolveRound(round, { ...ctx(), prompt, results: read }, "x")[0]),
+    ).toMatchObject([
+      { kind: "tool", name: "read", arguments: { path: "notes/one.md" } },
+      { kind: "tool", name: "edit", arguments: { path: "notes/one.md" } },
+      { kind: "tool", name: "read", arguments: { path: "notes/two.md" } },
+      { kind: "tool", name: "edit", arguments: { path: "notes/two.md" } },
+    ]);
+  });
+
+  it.each([
+    ["#run-routine-id first #run-routine-id second", { jobId: "first" }, { jobId: "second" }],
+    ["#end-routine j1 #end-routine j2", { jobId: "j1" }, { jobId: "j2" }],
+    ["#end-routine-mixed j1 #end-routine-mixed j2", { job_id: "j1" }, { job_id: "j2" }],
+    [
+      "#notes-set first notes #notes-set second notes",
+      { action: "scratch_set", content: "first notes" },
+      { action: "scratch_set", content: "second notes" },
+    ],
+  ])("reads each occurrence's own argument: %s", (prompt, first, second) => {
+    // A notes write follows a read of the notes, here empty at revision 0.
+    const read = [{ name: "automations", text: '{"ok":true,"currentRevision":0}' }];
+    const routineCtx = {
+      ...ctx(),
+      prompt,
+      sessionKey: "agent:pip:cron:j0:run:r1",
+      results: prompt.startsWith("#notes-set") ? read : [],
+    };
+    const calls = scenarioRounds(selectScenarios(prompt))
+      .flatMap((round) => resolveRound(round, routineCtx, "x"))
+      .filter((step) => step.kind === "tool" && step.name === "automations")
+      .map((step) => (step as { arguments: Record<string, unknown> }).arguments)
+      .filter((args) => args.action !== "scratch_get");
+    expect(calls).toMatchObject([first, second]);
+  });
+
+  it("writes notes only over a read that gave a revision", () => {
+    const prompt = "#notes-set my list";
+    const [, write] = scenarioRounds(selectScenarios(prompt));
+    const at = (text: string) =>
+      resolveRound(write!, { ...ctx(), prompt, results: [{ name: "automations", text }] }, "x");
+    expect(at('{"ok":true,"currentRevision":0}')).toMatchObject([
+      {
+        kind: "tool",
+        name: "automations",
+        arguments: { action: "scratch_set", expectedRevision: 0 },
+      },
+    ]);
+    expect(at('{"status":"error","error":"scratch unavailable"}')).toMatchObject([
+      { kind: "text", text: "I couldn't read my notes, so I left them." },
+    ]);
+  });
+
+  it("ends the path #edit-path names before the next directive on its line", () => {
+    const readOf = (prompt: string) =>
+      resolveRound(scenarioRounds(selectScenarios(prompt))[0]!, { ...ctx(), prompt }, "x");
+    const prompt = "#edit-path notes and plans/AGENTS.md #search";
+    expect(selectScenarios(prompt).map((s) => s.scenario.name)).toEqual(["edit-path", "search"]);
+    expect(readOf(prompt)).toMatchObject([
+      { kind: "tool", name: "read", arguments: { path: "notes and plans/AGENTS.md" } },
+    ]);
+    // A "#" that isn't a directive stays part of the path.
+    expect(readOf("#edit-path plans #draft/AGENTS.md")).toMatchObject([
+      { kind: "tool", name: "read", arguments: { path: "plans #draft/AGENTS.md" } },
+    ]);
+    expect(readOf("#edit-path #search")).toMatchObject([
+      { kind: "text", text: "I need a file path." },
+    ]);
+  });
+
   it("gives tool calls ids that differ between rounds and sessions", () => {
     const [round] = scenarioRounds(selectScenarios("#steps"));
     const id = (seed: string) =>
@@ -102,6 +254,17 @@ describe("scenario selection", () => {
 });
 
 describe("shell commands", () => {
+  /** The scenarios that emit a shell command. They are meant for the shell bot only. */
+  const SHELL_SCENARIOS = SCENARIOS.filter((scenario) =>
+    scenario.steps(scenario.defaultArg ?? 1).some(
+      (step) =>
+        typeof step !== "function" &&
+        step.kind === "tool" &&
+        step.name === "exec" &&
+        // A Code Mode cell is `exec` with JavaScript, not a command.
+        "command" in step.arguments,
+    ),
+  ).map((scenario) => scenario.name);
   const shellSteps = (name: string): ReplyStep[] =>
     scenarioRounds(selectScenarios(`#${name}`)).flatMap((round) =>
       resolveRound(round, ctx("otto"), "x"),
@@ -227,6 +390,26 @@ describe("the planner", () => {
     expect(target("pip")).toBe("marlow");
     expect(target("marlow")).toBe("pip");
     expect(target("main")).toBe("marlow");
+  });
+
+  it("messages the other bot's task the directive names, and its main conversation without one", () => {
+    const args = (text: string) =>
+      (
+        planReply([user(text, "pip")], ALL_TOOLS).find((s) => s.kind === "tool") as {
+          arguments: Record<string, unknown>;
+        }
+      ).arguments;
+    expect(args("#message agent:marlow:ios-messaged-here-1a2b")).toEqual({
+      agentId: "marlow",
+      sessionKey: "agent:marlow:ios-messaged-here-1a2b",
+      message: "#reply Could you look over the plan?",
+      timeoutSeconds: SAME_CALL_REPLY_SECONDS,
+    });
+    expect(args("#message")).toEqual({
+      agentId: "marlow",
+      message: "#reply Could you look over the plan?",
+      timeoutSeconds: SAME_CALL_REPLY_SECONDS,
+    });
   });
 
   it("echoes the answers to a question", () => {
@@ -472,7 +655,14 @@ describe("the stand-in coding agent", () => {
     const tools = await agent.handle({ id: 1, method: "tools/list" });
     expect(
       ((tools!.result as { tools: { name: string }[] }).tools ?? []).map((t) => t.name),
-    ).toEqual(["send_message", "run_checks", "slow_task", "long_output", "received_notifications"]);
+    ).toEqual([
+      "send_message",
+      "run_checks",
+      "slow_task",
+      "long_output",
+      "received_notifications",
+      "show_board",
+    ]);
     const sent = await agent.handle({
       id: 2,
       method: "tools/call",
@@ -502,414 +692,6 @@ describe("the stand-in coding agent", () => {
     });
     expect(JSON.stringify(seen)).toContain("notifications/cancelled");
     agent.close();
-  });
-});
-
-describe("the scenario check's coverage", () => {
-  it("has a check that sends every directive", () => {
-    expect(uncoveredDirectives()).toEqual([]);
-    expect(SCENARIO_CHECKS.some((check) => check.name === "every directive has a check")).toBe(
-      true,
-    );
-  });
-});
-
-describe("a check cannot skip a run", () => {
-  /** Clients that hold given events and answer nothing. */
-  const fakeHarness = (events: { event: string; payload: unknown }[]) => {
-    const op = {
-      events: events.map((e, i) => ({ ...e, seq: i + 1, at: 0 })),
-      lastSeq: 0,
-      // Nothing in flight: a failed check's drain finds every task idle.
-      request: async () => ({}),
-    } as unknown as OperatorSession;
-    return createHarness({ plain: op, approvals: op, questions: op });
-  };
-  const ended = {
-    event: "chat",
-    payload: { runId: "r1", sessionKey: "agent:main:x", seq: 1, state: "final" },
-  };
-
-  it("fails a check that never asserts a run it saw", async () => {
-    const h = fakeHarness([ended]);
-    await expect(runCheck(h, { name: "lazy", covers: [], run: async () => {} })).rejects.toThrow(
-      /tool calls of run r1 .* were not asserted; the end of run r1/,
-    );
-  });
-
-  it("passes a check that asserts the run's calls and end", async () => {
-    const h = fakeHarness([ended]);
-    await runCheck(h, {
-      name: "thorough",
-      covers: [],
-      run: async () => {
-        const view = new RunView(h.op("plain"), "r1", "agent:main:x", 0);
-        view.expectCalls([]);
-        view.expectEnd("final", "");
-      },
-    });
-  });
-});
-
-describe("a tool call that fails unexpectedly", () => {
-  const refused = {
-    content: [{ type: "text", text: '{"status":"error","error":"no room"}' }],
-    details: { status: "error", error: "no room" },
-  };
-
-  it("says the result's status and error, or its text when it has no details", () => {
-    expect(resultSays(refused)).toBe('its status is "error", its error "no room"');
-    expect(resultSays({ content: [{ type: "text", text: "boom" }] })).toBe('its text is "boom"');
-    expect(resultSays({})).toBe("it has no details or text");
-  });
-
-  it("names the error in the check's failure", () => {
-    const tool = (phase: string, extra: Record<string, unknown>) => ({
-      event: "agent",
-      payload: {
-        runId: "r1",
-        stream: "tool",
-        data: { phase, name: "sessions_spawn", toolCallId: "c1", ...extra },
-      },
-    });
-    const op = {
-      events: [
-        tool("start", { args: {} }),
-        tool("result", { isError: true, result: refused }),
-        {
-          event: "agent",
-          payload: {
-            runId: "r1",
-            stream: "item",
-            data: { kind: "tool", phase: "start", toolCallId: "c1" },
-          },
-        },
-      ].map((e, i) => ({ ...e, seq: i + 1, at: 0 })),
-    } as unknown as OperatorSession;
-    const view = new RunView(op, "r1", "agent:pip:x", 0);
-    expect(() =>
-      view.expectCalls([
-        { name: "sessions_spawn", args: {}, isError: false, details: {}, content: [], title: "" },
-      ]),
-    ).toThrow(
-      'call 1 (sessions_spawn) isError: expected false, got true; its status is "error", its error "no room"',
-    );
-  });
-});
-
-describe("a failed check is drained before the next one starts", () => {
-  it("stops a send the gateway admits after the first idle sample, and starts the next check only once all is quiet", async () => {
-    const key = "agent:otto:admitted-late";
-    let active = false;
-    let sampled = false;
-    const aborts: number[] = [];
-    const op = {
-      events: [],
-      lastSeq: 0,
-      request: async (method: string, params: { sessionKey: string }) => {
-        if (params.sessionKey !== key) return {};
-        if (method === "chat.abort") {
-          if (active) aborts.push(Date.now());
-          active = false;
-          return { aborted: true, runIds: [] };
-        }
-        if (method === "chat.history" && !sampled) {
-          sampled = true;
-          // The send's request failed here; the gateway takes it a moment after this answer.
-          setTimeout(() => {
-            active = true;
-          }, 100);
-        }
-        return active ? { inFlightRun: { runId: "late" } } : {};
-      },
-      send: async () => {
-        throw new Error("send connection lost");
-      },
-    } as unknown as OperatorSession;
-    const h = createHarness({ plain: op, approvals: op, questions: op });
-    await expect(
-      runCheck(
-        h,
-        {
-          name: "send then lose the answer",
-          covers: [],
-          run: async () => {
-            await h.start("plain", key, "start once");
-          },
-        },
-        { drainTimeoutMs: 5_000, drainSettleMs: 400 },
-      ),
-    ).rejects.toThrow(/send connection lost/);
-    // The late run was seen and stopped while the check was drained.
-    expect(aborts).toHaveLength(1);
-    await runCheck(
-      h,
-      {
-        name: "next",
-        covers: [],
-        run: async () => {
-          expect(active).toBe(false);
-        },
-      },
-      { drainTimeoutMs: 5_000, drainSettleMs: 400 },
-    );
-  });
-
-  /** A client whose events and answers the test controls; `busy` says which tasks have work. */
-  const controlled = (busy: Set<string>) => {
-    const calls: Array<[string, unknown]> = [];
-    const op = {
-      events: [] as unknown[],
-      lastSeq: 0,
-      request: async (method: string, params: { sessionKey?: string }) => {
-        calls.push([method, params]);
-        if (method === "chat.abort") return { ok: true, aborted: false, runIds: [] };
-        if (method === "chat.history")
-          return busy.has(params.sessionKey ?? "") ? { inFlightRun: { runId: "late" } } : {};
-        return {};
-      },
-      send: async () => {
-        throw new Error("no answer");
-      },
-    } as unknown as OperatorSession;
-    return { h: createHarness({ plain: op, approvals: op, questions: op }), calls };
-  };
-
-  it("drains a task the check submitted to even when no event of its run arrived", async () => {
-    const busy = new Set<string>();
-    const { h, calls } = controlled(busy);
-    let key = "";
-    await expect(
-      runCheck(
-        h,
-        {
-          name: "send then fail",
-          covers: [],
-          run: async () => {
-            key = await h.session("main", "late-first-event");
-            await h.start("plain", key, "#text");
-          },
-        },
-        { drainTimeoutMs: 200, drainSettleMs: 50 },
-      ),
-    ).rejects.toThrow(/no answer/);
-    expect(calls).toContainEqual(["chat.abort", { sessionKey: key }]);
-    expect(calls).toContainEqual(["chat.history", { sessionKey: key, limit: 1 }]);
-  });
-
-  it("does not start the next check while the failed one's work goes on, and says why", async () => {
-    const busy = new Set<string>();
-    const { h } = controlled(busy);
-    let key = "";
-    await expect(
-      runCheck(
-        h,
-        {
-          name: "leaves work",
-          covers: [],
-          run: async () => {
-            key = await h.session("main", "still-busy");
-            busy.add(key);
-            throw new Error("failed while its run goes on");
-          },
-        },
-        { drainTimeoutMs: 200, drainSettleMs: 50 },
-      ),
-    ).rejects.toThrow(/failed while its run goes on/);
-    let ran = false;
-    await expect(
-      runCheck(
-        h,
-        {
-          name: "next",
-          covers: [],
-          run: async () => {
-            ran = true;
-          },
-        },
-        { drainTimeoutMs: 200, drainSettleMs: 50 },
-      ),
-    ).rejects.toThrow(/not started: the check before it \("leaves work"\) failed/);
-    expect(ran).toBe(false);
-    // Once that work has ended, checks run again.
-    busy.clear();
-    await runCheck(
-      h,
-      { name: "after", covers: [], run: async () => {} },
-      { drainTimeoutMs: 200, drainSettleMs: 50 },
-    );
-  });
-
-  it("drains when the only failure is a run left unasserted", async () => {
-    const busy = new Set<string>();
-    const { h, calls } = controlled(busy);
-    const op = h.op("plain") as unknown as { events: unknown[] };
-    await expect(
-      runCheck(
-        h,
-        {
-          name: "lazy",
-          covers: [],
-          run: async () => {
-            op.events.push({
-              event: "chat",
-              seq: 1,
-              at: 0,
-              payload: { runId: "r9", sessionKey: "agent:marlow:main", seq: 1, state: "delta" },
-            });
-          },
-        },
-        { drainTimeoutMs: 200, drainSettleMs: 50 },
-      ),
-    ).rejects.toThrow(/were not asserted/);
-    expect(calls).toContainEqual(["chat.abort", { sessionKey: "agent:marlow:main" }]);
-  });
-});
-
-describe("the stopped stream's partial text and the queue-only schema exception", () => {
-  const key = "agent:main:check-stream-abort";
-  /** A client that replays a stopped `#stream 20` run, its aborted event carrying `partial`. */
-  const replay = (partial: string, extra: Array<{ event: string; payload: unknown }> = []) => {
-    const run = "r";
-    const at = (event: string, payload: Record<string, unknown>) => ({ event, payload });
-    const list = [
-      at("agent", {
-        runId: run,
-        sessionKey: key,
-        seq: 1,
-        ts: 1,
-        stream: "lifecycle",
-        data: { phase: "start" },
-      }),
-      at("agent", {
-        runId: run,
-        sessionKey: key,
-        seq: 2,
-        ts: 2,
-        stream: "assistant",
-        data: { text: "Here is a long", delta: "Here is a long" },
-      }),
-      at("chat", {
-        runId: run,
-        sessionKey: key,
-        seq: 3,
-        state: "aborted",
-        stopReason: "rpc",
-        ...(partial
-          ? {
-              message: {
-                role: "assistant",
-                content: [{ type: "text", text: partial }],
-                timestamp: 3,
-              },
-            }
-          : {}),
-      }),
-      at("agent", {
-        runId: run,
-        sessionKey: key,
-        seq: 4,
-        ts: 4,
-        stream: "lifecycle",
-        data: { phase: "end", status: "cancelled", aborted: true, stopReason: "rpc" },
-      }),
-      ...extra,
-    ].map((e, i) => ({ ...e, seq: i + 1, at: 0 }));
-    const op = {
-      events: [] as typeof list,
-      get lastSeq() {
-        return op.events.length;
-      },
-      send: async () => {
-        op.events.push(...list);
-        return { runId: run, status: "started" };
-      },
-      request: async (method: string) =>
-        method === "chat.abort" ? { ok: true, aborted: true, runIds: [run] } : {},
-      waitFor: async (_label: string, match: (e: unknown) => boolean) => op.events.find(match),
-      terminal: async () => ({}),
-    } as unknown as OperatorSession;
-    return createHarness({ plain: op, approvals: op, questions: op });
-  };
-  const check = SCENARIO_CHECKS.find((each) => each.name === "a streamed reply, stopped mid-run")!;
-
-  it("fails when the aborted event carries no partial text", async () => {
-    await expect(
-      runCheck(replay(""), check, { drainTimeoutMs: 100, drainSettleMs: 20 }),
-    ).rejects.toThrow(/carries the text seen before the stop/);
-  });
-
-  it("passes when it carries what was seen, and more of the reply", async () => {
-    const partial = scriptedFinalText("#stream 20").slice(0, 40);
-    await runCheck(replay(partial), check, { drainTimeoutMs: 100, drainSettleMs: 20 });
-  });
-
-  it("admits the missing-seq error event only for a run the gateway paired with an id of its own", () => {
-    const gap = {
-      event: "agent",
-      payload: {
-        runId: "q",
-        sessionKey: key,
-        stream: "error",
-        ts: 1,
-        data: { reason: "seq gap", expected: 3, received: 4 },
-      },
-    };
-    const viewOf = (events: Array<{ event: string; payload: unknown }>) =>
-      new RunView(
-        {
-          events: events.map((e, i) => ({ ...e, seq: i + 1, at: 0 })),
-        } as unknown as OperatorSession,
-        "q",
-        key,
-        0,
-      );
-    expect(() => viewOf([gap]).validate()).toThrow(
-      /agent error does not match the protocol schema/,
-    );
-    const paired = {
-      event: "sessions.changed",
-      payload: { sessionKey: key, runId: "own", clientRunId: "q", phase: "model" },
-    };
-    expect(() => viewOf([paired, gap]).validate()).not.toThrow();
-  });
-
-  it("does not admit it on a pairing of another session's, nor one made before the view began", () => {
-    const gap = {
-      event: "agent",
-      payload: {
-        runId: "q",
-        sessionKey: key,
-        stream: "error",
-        ts: 1,
-        data: { reason: "seq gap", expected: 3, received: 4 },
-      },
-    };
-    const elsewhere = {
-      event: "sessions.changed",
-      payload: { sessionKey: "agent:main:another", runId: "own", clientRunId: "q", phase: "model" },
-    };
-    const here = {
-      event: "sessions.changed",
-      payload: { sessionKey: key, runId: "own", clientRunId: "q", phase: "model" },
-    };
-    const viewOf = (events: Array<{ event: string; payload: unknown }>, from: number) =>
-      new RunView(
-        {
-          events: events.map((e, i) => ({ ...e, seq: i + 1, at: 0 })),
-        } as unknown as OperatorSession,
-        "q",
-        key,
-        from,
-      );
-    expect(() => viewOf([elsewhere, gap], 0).validate()).toThrow(
-      /agent error does not match the protocol schema/,
-    );
-    // An earlier check's pairing of the same ids, seen before this view's first frame.
-    expect(() => viewOf([here, gap], 1).validate()).toThrow(
-      /agent error does not match the protocol schema/,
-    );
-    expect(() => viewOf([gap, here], 0).validate()).not.toThrow();
   });
 });
 

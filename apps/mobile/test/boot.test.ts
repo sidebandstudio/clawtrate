@@ -1,6 +1,7 @@
 // Booting the iPhone checks' device (#1077). On a hosted runner the wait for the boot once said the
-// device was booted while the next command found it shut down. That happens only by chance, so the
-// rule's cases are proven here with a stand-in for `xcrun simctl`.
+// device was booted while the next command found it shut down, and another time shutting down
+// (#1226). That happens only by chance, so the rule's cases are proven here with a stand-in for
+// `xcrun simctl`.
 
 import { describe, expect, it, vi } from "vitest";
 import { bootDevice, type SimctlResult, type SimctlRun } from "../scripts/boot.ts";
@@ -17,6 +18,35 @@ const SHUT_DOWN = failure(
   "An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=405):\n" +
     "Unable to lookup in current state: Shutdown\n",
 );
+// The same for a device on its way down, as the appearance command got on CI (#1226).
+const SHUTTING_DOWN = failure(
+  "An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=405):\n" +
+    "Unable to lookup in current state: Shutting Down\n",
+);
+// Launchd's refusal on `simctl spawn` after `simctl ui` finished (#2043).
+const LAUNCHD_NOT_BOOTED = failure(
+  "An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=405):\n" +
+    "Process spawn via launchd failed because device is not booted.\n" +
+    "Underlying error (domain=com.apple.SimLaunchHostService.RequestError, code=3):\n" +
+    `\tBad or unknown session: com.apple.CoreSimulator.SimDevice.${UDID}\n`,
+);
+/** `simctl list devices <udid> -j` output reporting `state` for `UDID`. */
+const listed = (state: string) =>
+  ok(
+    JSON.stringify({
+      devices: {
+        "com.apple.CoreSimulator.SimRuntime.iOS-27-0": [
+          { udid: UDID, name: `Clawtrate checks ${"11".repeat(24)}`, state },
+        ],
+      },
+    }),
+  );
+/** CoreSimulator's refusal of a shutdown in `state`. */
+const refused = (state: string) =>
+  failure(
+    "An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=405):\n" +
+      `Unable to shutdown device in current state: ${state}\n`,
+  );
 // What a wait that is still waiting prints, as bootstatus did on CI, and its last lines.
 const WAITING =
   `Monitoring boot status for Clawtrate checks ${"11".repeat(24)} (${UDID}).\n` +
@@ -61,9 +91,21 @@ type Run = [string[], number];
 const BOOT: Run = [["boot", UDID], 10 * 60_000];
 const WAIT: Run = [["bootstatus", UDID, "-b"], 6 * 60_000];
 const SHUTDOWN: Run = [["shutdown", UDID], 6 * 60_000];
+const LIST: Run = [["list", "devices", UDID, "-j"], 6 * 60_000];
 const UI: Run = [["ui", UDID, "appearance", "light"], 6 * 60_000];
+const LOCALE: Run = [
+  ["spawn", UDID, "defaults", "write", "-globalDomain", "AppleLocale", "-string", "en_US"],
+  6 * 60_000,
+];
+const LANGUAGES: Run = [
+  ["spawn", UDID, "defaults", "write", "-globalDomain", "AppleLanguages", "-array", "en-US"],
+  6 * 60_000,
+];
+const SETUP = [UI[0], LOCALE[0], LANGUAGES[0]];
 const LIGHT = `simctl ${UI[0].join(" ")}`;
+const WRITE_LANGUAGES = `simctl ${LANGUAGES[0].join(" ")}`;
 const NO_ANSWER = `CoreSimulator did not answer for the Simulator device ${UDID}`;
+const NOT_SHUT_DOWN = `The Simulator device ${UDID} did not reach Shutdown`;
 const OUT_OF_TIME = `The 30-minute budget for booting the Simulator device ${UDID} ran out`;
 /**
  * How a step stopped at its limit, or at `seconds`, is noted: for the wait, with the status lines
@@ -79,12 +121,13 @@ const stop = ([args, limitMs]: Run, seconds = limitMs / 1000, printed = "") =>
 
 /**
  * `bootDevice` against a stand-in that gives these results in turn, with each run and its time
- * limit. Its clock moves on by each run's whole limit when the run was stopped, and otherwise by
- * the time the run took.
+ * limit, and each pause. Its clock moves on by each run's whole limit when the run was stopped,
+ * otherwise by the time the run took, and by each pause and how long it overran (`pauseLate`).
  */
 function simulator(...results: Answer[]) {
   const runs: Run[] = [];
   const logged: string[] = [];
+  const paused: number[] = [];
   let clock = 0;
   const run = (args: string[], limitMs: number) => {
     runs.push([args, limitMs]);
@@ -93,15 +136,20 @@ function simulator(...results: Answer[]) {
     clock += result.error === TIMED_OUT ? limitMs : (result.took ?? 0);
     return result;
   };
-  const boot = () =>
+  const boot = (commands: readonly string[][] = [UI[0]]) =>
     bootDevice(
       UDID,
-      UI[0],
+      commands,
       run,
       (line) => logged.push(line),
       () => clock,
+      (ms) => {
+        paused.push(ms);
+        clock += ms + made.pauseLate;
+      },
     );
-  return { runs, logged, boot };
+  const made = { runs, logged, paused, boot, pauseLate: 0 };
+  return made;
 }
 
 describe("bootDevice", () => {
@@ -181,6 +229,221 @@ describe("bootDevice when the first command finds the device shut down", () => {
     const simctl = simulator(ok(), ok(ALREADY), failure("Invalid device or device pair.\n"), ok());
     expect(simctl.boot).toThrow(new Error(`${LIGHT}: Invalid device or device pair.`));
     expect(simctl.runs).toHaveLength(3);
+  });
+});
+
+describe("bootDevice when the first command finds the device shutting down", () => {
+  it.each([
+    ["finds it shut down", refused("Shutdown")],
+    ["shuts it down", ok()],
+  ])(
+    "on CI's error, boots it once more after a shutdown that %s, and runs that command once more",
+    (_, shutdown) => {
+      const simctl = simulator(ok(), ok(ALREADY), SHUTTING_DOWN, shutdown, ok(), ok(ALREADY), ok());
+      simctl.boot();
+      expect(simctl.runs).toEqual([BOOT, WAIT, UI, SHUTDOWN, BOOT, WAIT, UI]);
+      expect(simctl.paused).toEqual([]);
+      expect(simctl.logged).toContain(
+        `The device ${UDID} is not booted (${LIGHT} found it shutting down after its boot); ` +
+          "waiting for it to shut down and booting it once more…",
+      );
+    },
+  );
+
+  it("asks again every 5 s while the shutdown finds it still shutting down, within what is left of a shutdown's limit", () => {
+    const simctl = simulator(
+      ok(),
+      ok(ALREADY),
+      SHUTTING_DOWN,
+      refused("Shutting Down"),
+      after(0.5, refused("Shutting Down")),
+      refused("Shutdown"),
+      ok(),
+      ok(ALREADY),
+      ok(),
+    );
+    simctl.boot();
+    expect(simctl.runs).toEqual([
+      BOOT,
+      WAIT,
+      UI,
+      SHUTDOWN,
+      [SHUTDOWN[0], 355_000],
+      [SHUTDOWN[0], 320_000],
+      BOOT,
+      WAIT,
+      UI,
+    ]);
+    expect(simctl.paused).toEqual([5_000, 5_000]);
+  });
+
+  it("fails saying it did not reach Shutdown when it is still shutting down as a shutdown's limit runs out, with no boot more", () => {
+    const simctl = simulator(
+      ok(),
+      ok(ALREADY),
+      SHUTTING_DOWN,
+      ...Array<SimctlResult>(72).fill(refused("Shutting Down")),
+      ok(),
+    );
+    expect(simctl.boot).toThrow(
+      new Error(
+        `${NOT_SHUT_DOWN}: ${LIGHT} found it shutting down after its boot, ` +
+          `then simctl shutdown ${UDID} found it still shutting down after 355 s.`,
+      ),
+    );
+    expect(simctl.runs).toHaveLength(75);
+    expect(simctl.runs.at(-1)).toEqual([SHUTDOWN[0], 5_000]);
+  });
+
+  it.each([
+    ["at status 0", stopped(ok())],
+    ["saying it is shut down", stopped(refused("Shutdown"))],
+  ])(
+    "fails saying it did not reach Shutdown when the shutdown is stopped at its limit, even %s",
+    (_, shutdown) => {
+      const simctl = simulator(ok(), ok(ALREADY), SHUTTING_DOWN, shutdown, ok(), ok(), ok());
+      expect(simctl.boot).toThrow(
+        new Error(
+          `${NOT_SHUT_DOWN}: ${LIGHT} found it shutting down after its boot, then ${stop(SHUTDOWN)}.`,
+        ),
+      );
+      expect(simctl.runs).toHaveLength(4);
+    },
+  );
+
+  it("fails for a shutdown a signal ended, even one saying it is shut down", () => {
+    const simctl = simulator(ok(), ok(ALREADY), SHUTTING_DOWN, {
+      ...refused("Shutdown"),
+      status: null,
+      signal: "SIGKILL",
+    });
+    expect(simctl.boot).toThrow(
+      new Error(
+        `simctl shutdown ${UDID}: ended by SIGKILL, ` +
+          `after ${LIGHT} found it shutting down after its boot.`,
+      ),
+    );
+  });
+
+  it.each([
+    ["shutting down twice", [SHUTTING_DOWN, refused("Shutdown")], "shutting down", SHUTTING_DOWN],
+    ["shut down, then shutting down", [SHUT_DOWN], "shut down", SHUTTING_DOWN],
+    [
+      "shutting down, then shut down",
+      [SHUTTING_DOWN, refused("Shutdown")],
+      "shutting down",
+      SHUT_DOWN,
+    ],
+  ])(
+    "fails naming both states when the command finds it %s, with one boot more in all",
+    (_, first, was, second) => {
+      const simctl = simulator(ok(), ok(ALREADY), ...first, ok(), ok(ALREADY), second, ok(), ok());
+      const again = second === SHUT_DOWN ? "shut down" : "shutting down";
+      expect(simctl.boot).toThrow(
+        new Error(
+          `The Simulator device ${UDID} is not booted: ${LIGHT} found it ${was} after its boot, ` +
+            `then ${LIGHT} found it ${again} after booting once more.`,
+        ),
+      );
+      expect(simctl.runs).toHaveLength(first.length + 5);
+    },
+  );
+
+  it("fails with no boot more when it is found shutting down after a stopped wait spent it", () => {
+    const simctl = simulator(
+      ok(),
+      stopped(ok(WAITING)),
+      ok(),
+      ok(),
+      ok(ALREADY),
+      SHUTTING_DOWN,
+      ok(),
+      ok(),
+      ok(),
+    );
+    expect(simctl.boot).toThrow(
+      new Error(
+        `The Simulator device ${UDID} is not booted: ${stop(WAIT, 360, WAITING_LAST)}, ` +
+          `then ${LIGHT} found it shutting down after booting once more.`,
+      ),
+    );
+    expect(simctl.runs).toEqual([BOOT, WAIT, SHUTDOWN, BOOT, WAIT, UI]);
+  });
+
+  it("fails at once when the wait after the boot more is stopped, the boot more spent on it", () => {
+    const simctl = simulator(
+      ok(),
+      ok(ALREADY),
+      SHUTTING_DOWN,
+      refused("Shutdown"),
+      ok(),
+      stopped(ok(WAITING)),
+      ok(),
+      ok(),
+      ok(),
+    );
+    expect(simctl.boot).toThrow(
+      new Error(
+        `${NO_ANSWER}: ${LIGHT} found it shutting down after its boot, ` +
+          `then ${stop(WAIT, 360, WAITING_LAST)}.`,
+      ),
+    );
+    expect(simctl.runs).toEqual([BOOT, WAIT, UI, SHUTDOWN, BOOT, WAIT]);
+  });
+
+  it.each([
+    [
+      "the command finds it in another state",
+      [
+        failure(
+          "An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=405):\n" +
+            "Unable to lookup in current state: Booting\n",
+        ),
+      ],
+      `${LIGHT}: An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=405):\n` +
+        "Unable to lookup in current state: Booting",
+    ],
+    [
+      "the shutdown fails for another reason",
+      [SHUTTING_DOWN, refused("Booting")],
+      `simctl shutdown ${UDID}: An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=405):\n` +
+        `Unable to shutdown device in current state: Booting, after ${LIGHT} found it shutting down after its boot.`,
+    ],
+    [
+      "the boot more finds it shutting down",
+      [
+        SHUTTING_DOWN,
+        refused("Shutdown"),
+        failure(
+          "An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=405):\n" +
+            "Unable to boot device in current state: Shutting Down\n",
+        ),
+      ],
+      `simctl boot ${UDID}: An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=405):\n` +
+        `Unable to boot device in current state: Shutting Down, after ${LIGHT} found it shutting down after its boot.`,
+    ],
+  ])("fails at once when %s", (_, results, said) => {
+    const simctl = simulator(ok(), ok(ALREADY), ...results, ok(), ok(), ok());
+    expect(simctl.boot).toThrow(new Error(said));
+    expect(simctl.runs).toHaveLength(2 + results.length);
+  });
+
+  it("takes the words only from a run that failed", () => {
+    const command = simulator(ok(), ok(ALREADY), { ...SHUTTING_DOWN, status: 0 }, ok());
+    command.boot();
+    expect(command.runs).toEqual([BOOT, WAIT, UI]);
+    const shutdown = simulator(
+      ok(),
+      ok(ALREADY),
+      SHUTTING_DOWN,
+      { ...refused("Shutting Down"), status: 0 },
+      ok(),
+      ok(ALREADY),
+      ok(),
+    );
+    shutdown.boot();
+    expect(shutdown.runs).toEqual([BOOT, WAIT, UI, SHUTDOWN, BOOT, WAIT, UI]);
+    expect(shutdown.paused).toEqual([]);
   });
 });
 
@@ -507,7 +770,7 @@ describe("bootDevice within its 30-minute budget", () => {
       return ok();
     };
     try {
-      expect(() => bootDevice(UDID, UI[0], run, () => {})).toThrow(OUT_OF_TIME);
+      expect(() => bootDevice(UDID, [UI[0]], run, () => {})).toThrow(OUT_OF_TIME);
     } finally {
       monotonic.mockRestore();
       system.mockRestore();
@@ -530,5 +793,295 @@ describe("bootDevice within its 30-minute budget", () => {
       ),
     );
     expect(simctl.runs).toHaveLength(5);
+  });
+
+  it("fits the longest recovery on CI's figures from a device found shutting down", () => {
+    const simctl = simulator(
+      after(7.5, ok()),
+      after(0.125, ok(ALREADY)),
+      after(3.8, SHUTTING_DOWN),
+      after(3.625, refused("Shutdown")),
+      after(7.5, ok()),
+      after(0.125, ok(ALREADY)),
+      after(3.8, ok()),
+    );
+    simctl.boot();
+    expect(simctl.runs).toEqual([BOOT, WAIT, UI, SHUTDOWN, BOOT, WAIT, UI]);
+  });
+
+  it("fails naming the budget when it runs out while the shutdown still finds the device shutting down", () => {
+    const simctl = simulator(
+      after(9.5, ok()),
+      after(5.5, ok(ALREADY)),
+      stopped(ok()),
+      after(5, SHUTTING_DOWN),
+      ...Array<SimctlResult>(48).fill(refused("Shutting Down")),
+      ok(),
+    );
+    // 26 minutes in, the wait has the 4 left of the budget, not a shutdown's 6.
+    expect(simctl.boot).toThrow(
+      new Error(
+        `${OUT_OF_TIME}: ${stop(UI)}, then ${LIGHT} found it shutting down after its boot, ` +
+          `then simctl shutdown ${UDID} found it still shutting down after 235 s.`,
+      ),
+    );
+    expect(simctl.runs).toHaveLength(52);
+    expect(simctl.runs[4]).toEqual([SHUTDOWN[0], 240_000]);
+    expect(simctl.runs.at(-1)).toEqual([SHUTDOWN[0], 5_000]);
+  });
+
+  it("says the device did not reach Shutdown, not that the budget ran out, when a shutdown's limit ends first", () => {
+    const simctl = simulator(
+      after(10, ok()),
+      after(5.5, ok(ALREADY)),
+      after(5.5, SHUTTING_DOWN),
+      after(5.5, refused("Shutting Down")),
+      stopped(ok()),
+      ok(),
+    );
+    // 21 minutes in, the wait has a shutdown's 6 of the 9 left, and its second ask the last 25 s.
+    expect(simctl.boot).toThrow(
+      new Error(
+        `${NOT_SHUT_DOWN}: ${LIGHT} found it shutting down after its boot, ` +
+          `then simctl shutdown ${UDID} found it still shutting down after 330 s, ` +
+          `then ${stop(SHUTDOWN, 25)}.`,
+      ),
+    );
+    expect(simctl.runs.slice(3)).toEqual([SHUTDOWN, [SHUTDOWN[0], 25_000]]);
+  });
+
+  it.each([
+    ["a shutdown's limit", [0, 0], NOT_SHUT_DOWN, ""],
+    ["the budget", [9.5, 5.5], OUT_OF_TIME, `, then no time was left for simctl shutdown ${UDID}`],
+  ])(
+    "asks no shutdown once a pause that overran has passed %s",
+    (_, [boot, wait], failed, noted) => {
+      const simctl = simulator(
+        after(boot!, ok()),
+        after(wait!, ok(ALREADY)),
+        ...(boot ? [stopped(ok()), after(5, SHUTTING_DOWN)] : [SHUTTING_DOWN]),
+        refused("Shutting Down"),
+        ok(),
+      );
+      simctl.pauseLate = 10 * 60_000;
+      expect(simctl.boot).toThrow(
+        new Error(
+          `${failed}: ${boot ? `${stop(UI)}, then ` : ""}${LIGHT} found it shutting down after its boot, ` +
+            `then simctl shutdown ${UDID} found it still shutting down after 0 s${noted}.`,
+        ),
+      );
+      expect(simctl.paused).toEqual([5_000]);
+      expect(simctl.runs.at(-1)![1]).toBeGreaterThan(0);
+      expect(simctl.runs).toHaveLength(boot ? 5 : 4);
+    },
+  );
+
+  it("fails naming the budget when it runs out while a shutdown waits for the device", () => {
+    const simctl = simulator(
+      after(9.5, ok()),
+      after(5.5, ok(ALREADY)),
+      stopped(ok()),
+      after(5, SHUTTING_DOWN),
+      stopped(ok()),
+      ok(),
+    );
+    expect(simctl.boot).toThrow(
+      new Error(
+        `${OUT_OF_TIME}: ${stop(UI)}, then ${LIGHT} found it shutting down after its boot, ` +
+          `then ${stop(SHUTDOWN, 240)}.`,
+      ),
+    );
+    expect(simctl.runs).toHaveLength(5);
+  });
+});
+
+describe("bootDevice when a post-boot spawn is refused by launchd (#2043)", () => {
+  it("reads the device state, boots once more, and redoes all post-boot commands when the device is shut down", () => {
+    const simctl = simulator(
+      ok(),
+      ok(ALREADY),
+      ok(),
+      ok(),
+      LAUNCHD_NOT_BOOTED,
+      listed("Shutdown"),
+      ok(),
+      ok(ALREADY),
+      ok(),
+      ok(),
+      ok(),
+    );
+    simctl.boot(SETUP);
+    expect(simctl.runs).toEqual([
+      BOOT,
+      WAIT,
+      UI,
+      LOCALE,
+      LANGUAGES,
+      LIST,
+      BOOT,
+      WAIT,
+      UI,
+      LOCALE,
+      LANGUAGES,
+    ]);
+    expect(simctl.logged).toContain(
+      `The device ${UDID} is not booted (${WRITE_LANGUAGES} found it not booted (state: Shutdown) after its boot); booting it once more…`,
+    );
+  });
+
+  it.each([
+    ["Shutting Down", refused("Shutdown"), "waiting for it to shut down and "],
+    ["Booted", ok(), "shutting it down and "],
+  ])(
+    "shuts down before booting once more when simctl list reports %s",
+    (state, shutdown, action) => {
+      const simctl = simulator(
+        ok(),
+        ok(ALREADY),
+        ok(),
+        ok(),
+        LAUNCHD_NOT_BOOTED,
+        listed(state),
+        shutdown,
+        ok(),
+        ok(ALREADY),
+        ok(),
+        ok(),
+        ok(),
+      );
+      simctl.boot(SETUP);
+      expect(simctl.runs).toEqual([
+        BOOT,
+        WAIT,
+        UI,
+        LOCALE,
+        LANGUAGES,
+        LIST,
+        SHUTDOWN,
+        BOOT,
+        WAIT,
+        UI,
+        LOCALE,
+        LANGUAGES,
+      ]);
+      expect(simctl.logged).toContain(
+        `The device ${UDID} is not booted (${WRITE_LANGUAGES} found it not booted (state: ${state}) after its boot); ${action}booting it once more…`,
+      );
+    },
+  );
+
+  it("fails naming the device state on a second refusal, with no third boot", () => {
+    const simctl = simulator(
+      ok(),
+      ok(ALREADY),
+      ok(),
+      ok(),
+      LAUNCHD_NOT_BOOTED,
+      listed("Shutdown"),
+      ok(),
+      ok(ALREADY),
+      ok(),
+      ok(),
+      LAUNCHD_NOT_BOOTED,
+      listed("Booted"),
+      ok(),
+      ok(),
+    );
+    expect(() => simctl.boot(SETUP)).toThrow(
+      new Error(
+        `The Simulator device ${UDID} is not booted: ${WRITE_LANGUAGES} found it not booted (state: Shutdown) after its boot, ` +
+          `then ${WRITE_LANGUAGES} found it not booted (state: Booted) after booting once more.`,
+      ),
+    );
+    expect(simctl.runs).toEqual([
+      BOOT,
+      WAIT,
+      UI,
+      LOCALE,
+      LANGUAGES,
+      LIST,
+      BOOT,
+      WAIT,
+      UI,
+      LOCALE,
+      LANGUAGES,
+      LIST,
+    ]);
+  });
+
+  it("fails naming the state with no boot more when a stopped wait already spent it", () => {
+    const simctl = simulator(
+      ok(),
+      stopped(ok(WAITING)),
+      ok(),
+      ok(),
+      ok(ALREADY),
+      ok(),
+      ok(),
+      LAUNCHD_NOT_BOOTED,
+      listed("Shutting Down"),
+      ok(),
+    );
+    expect(() => simctl.boot(SETUP)).toThrow(
+      new Error(
+        `The Simulator device ${UDID} is not booted: ${stop(WAIT, 360, WAITING_LAST)}, ` +
+          `then ${WRITE_LANGUAGES} found it not booted (state: Shutting Down) after booting once more.`,
+      ),
+    );
+    expect(simctl.runs).toEqual([BOOT, WAIT, SHUTDOWN, BOOT, WAIT, UI, LOCALE, LANGUAGES, LIST]);
+  });
+
+  it.each([
+    ["simctl list fails", failure("CoreSimulator unavailable\n"), "state unknown"],
+    ["simctl list omits the device", ok(JSON.stringify({ devices: {} })), "not listed"],
+    ["simctl list returns non-state text", listed(`${HOME} ${TOKEN}`), "state unknown"],
+  ])("falls back safely when %s", (_, listResult, detail) => {
+    const simctl = simulator(
+      ok(),
+      stopped(ok(WAITING)),
+      ok(),
+      ok(),
+      ok(ALREADY),
+      ok(),
+      ok(),
+      LAUNCHD_NOT_BOOTED,
+      listResult,
+    );
+    let failed = "";
+    try {
+      simctl.boot(SETUP);
+    } catch (error) {
+      failed = (error as Error).message;
+    }
+    expect(failed).toBe(
+      `The Simulator device ${UDID} is not booted: ${stop(WAIT, 360, WAITING_LAST)}, ` +
+        `then ${WRITE_LANGUAGES} found it not booted (${detail}) after booting once more.`,
+    );
+    for (const secret of [HOME, HOME_DIR, TOKEN]) expect(failed).not.toContain(secret);
+  });
+
+  it("keeps the state read within the boot budget and preserves the refusal if it times out", () => {
+    const simctl = simulator(
+      after(10, ok()),
+      after(5, ok(ALREADY)),
+      after(5, ok()),
+      after(5, ok()),
+      after(4, LAUNCHD_NOT_BOOTED),
+      stopped(ok()),
+      ok(),
+    );
+    expect(() => simctl.boot(SETUP)).toThrow(
+      new Error(
+        `${OUT_OF_TIME}: ${WRITE_LANGUAGES} found it not booted after its boot, ` +
+          `then ${stop(LIST, 60)}.`,
+      ),
+    );
+    expect(simctl.runs.at(-1)).toEqual([LIST[0], 60_000]);
+  });
+
+  it("takes launchd's wording only from a run that failed", () => {
+    const simctl = simulator(ok(), ok(ALREADY), ok(), ok(), { ...LAUNCHD_NOT_BOOTED, status: 0 });
+    simctl.boot(SETUP);
+    expect(simctl.runs).toEqual([BOOT, WAIT, UI, LOCALE, LANGUAGES]);
   });
 });

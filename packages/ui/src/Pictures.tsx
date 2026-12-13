@@ -6,7 +6,10 @@
 import { toBase64, type ChatPicture } from "@clawtrate/core";
 import { useEffect, useState } from "react";
 import { useBridge } from "./bridge.tsx";
+import { ChevronIcon } from "./icons.tsx";
+import { lookedAtWords } from "./picture-words.ts";
 import { OpenablePicture } from "./PictureViewer.tsx";
+import { screenStamp, shownStamp } from "./stamp.ts";
 import { collectBytes } from "./work/content.ts";
 
 type Shown =
@@ -19,42 +22,68 @@ export function pictureAlt(picture: ChatPicture): string {
     : "A picture the bot handed over";
 }
 
-function Picture({ taskKey, picture }: { taskKey: string; picture: ChatPicture }) {
+function Picture({
+  taskKey,
+  picture,
+  thumbnail = false,
+}: {
+  taskKey: string;
+  picture: ChatPicture;
+  /** Drawn small, in the row under "Looked at …" (F-682). */
+  thumbnail?: boolean;
+}) {
   const bridge = useBridge();
+  // The gateway this picture was drawn from: it is read only while the host still has that one.
+  const [drawnOn] = useState(() => shownStamp(bridge.getState().connection));
   const [shown, setShown] = useState<Shown>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let current = true;
     const fail = (message: string) => current && setShown({ status: "failed", message });
-    bridge.invoke({ type: "readChatPicture", key: taskKey, artifactId: picture.artifactId }).then(
-      async (read) => {
-        if (read.status !== "content") return fail(read.message);
-        const data = await collectBytes(bridge, read.transfer, read.bytes);
-        if (!(data instanceof Uint8Array)) return fail(data.message);
-        if (current)
-          setShown({ status: "shown", url: `data:${read.mimeType};base64,${toBase64(data)}` });
-      },
-      (error: unknown) => fail(error instanceof Error ? error.message : String(error)),
-    );
+    screenStamp(bridge, drawnOn)
+      .then((stamp) =>
+        bridge.invoke({
+          type: "readChatPicture",
+          key: taskKey,
+          artifactId: picture.artifactId,
+          stamp,
+        }),
+      )
+      .then(
+        async (read) => {
+          if (read.status !== "content") return fail(read.message);
+          const data = await collectBytes(bridge, read.transfer, read.bytes);
+          if (!(data instanceof Uint8Array)) return fail(data.message);
+          if (current)
+            setShown({ status: "shown", url: `data:${read.mimeType};base64,${toBase64(data)}` });
+        },
+        (error: unknown) => fail(error instanceof Error ? error.message : String(error)),
+      );
     return () => {
       current = false;
     };
-  }, [bridge, taskKey, picture.artifactId, attempt]);
+  }, [bridge, drawnOn, taskKey, picture.artifactId, attempt]);
 
   // The gateway's own size keeps the place while the picture loads, so the transcript doesn't jump.
   const ratio =
     picture.width && picture.height ? `${picture.width} / ${picture.height}` : undefined;
   return (
     <figure
-      className="picture"
+      className={thumbnail ? "picture picture-thumb" : "picture"}
       data-testid="picture"
       data-state={shown.status}
-      style={{ aspectRatio: ratio, maxWidth: picture.width ? `${picture.width}px` : undefined }}
+      // A thumbnail is a box of one size with the picture fitted inside it.
+      style={
+        thumbnail
+          ? undefined
+          : { aspectRatio: ratio, maxWidth: picture.width ? `${picture.width}px` : undefined }
+      }
     >
       {shown.status === "shown" ? (
         <OpenablePicture
           url={shown.url}
           alt={pictureAlt(picture)}
+          withMore={!thumbnail}
           onError={() =>
             setShown({ status: "failed", message: "This device couldn't draw the picture." })
           }
@@ -82,14 +111,59 @@ function Picture({ taskKey, picture }: { taskKey: string; picture: ChatPicture }
   );
 }
 
-/** Pictures of a bot's turn, in the order its messages gave them. */
+/**
+ * The pictures a bot only looked at while it worked (F-682, `lookedAt`, read from the gateway's
+ * label): one quiet line under the reply that opens to them, small, in a row that wraps. Closed
+ * whenever the chat is drawn again: nothing about it is kept. They are read only once opened.
+ */
+function LookedAt({ taskKey, pictures }: { taskKey: string; pictures: ChatPicture[] }) {
+  const [open, setOpen] = useState(false);
+  const words = lookedAtWords(pictures.length);
+  return (
+    <details
+      className="run-line looked-at"
+      data-testid="looked-at"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary className="event-line" aria-label={words}>
+        <span className="run-count">{words}</span>
+        <ChevronIcon className="chevron" />
+      </summary>
+      {open && (
+        <div className="pictures looked-at-pictures">
+          {pictures.map((picture, index) => (
+            <Picture
+              key={`${picture.artifactId}:${index}`}
+              taskKey={taskKey}
+              picture={picture}
+              thumbnail
+            />
+          ))}
+        </div>
+      )}
+    </details>
+  );
+}
+
+/**
+ * Pictures of a bot's turn, in the order its messages gave them: those it made or sent full size,
+ * then, under them, the line of those it only looked at.
+ */
 export function Pictures({ taskKey, pictures }: { taskKey: string; pictures: ChatPicture[] }) {
   if (pictures.length === 0) return null;
+  const shown = pictures.filter((picture) => !picture.lookedAt);
+  const looked = pictures.filter((picture) => picture.lookedAt);
   return (
-    <div className="pictures">
-      {pictures.map((picture, index) => (
-        <Picture key={`${picture.artifactId}:${index}`} taskKey={taskKey} picture={picture} />
-      ))}
-    </div>
+    <>
+      {shown.length > 0 && (
+        <div className="pictures">
+          {shown.map((picture, index) => (
+            <Picture key={`${picture.artifactId}:${index}`} taskKey={taskKey} picture={picture} />
+          ))}
+        </div>
+      )}
+      {looked.length > 0 && <LookedAt taskKey={taskKey} pictures={looked} />}
+    </>
   );
 }

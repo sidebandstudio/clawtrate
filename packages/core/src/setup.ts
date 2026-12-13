@@ -3,6 +3,10 @@
 // interface. The host fills it (apps/desktop/src/setup); nothing in it is a
 // credential, a raw program output or a path the host runs.
 
+import type { PhoneCodeAnswer } from "./phone-code.ts";
+import type { SetupCodeProblem } from "./setup-code.ts";
+import type { PhoneStamp } from "./types.ts";
+
 /** The OpenClaw version this build is tested against (`docs/decisions.md`). */
 export const TESTED_OPENCLAW_VERSION = "2026.10.6";
 
@@ -197,10 +201,39 @@ export type SetupPhase =
   | "install-failed";
 
 /** The pinned OpenClaw release used by the desktop installer. */
-export const INSTALL_OPENCLAW_VERSION = "2026.11.11";
+export const INSTALL_OPENCLAW_VERSION = "2026.11.13";
+
+/**
+ * Every OpenClaw version Clawtrate's setup installs or has installed, the pin among them: an
+ * install whose records name one of these is Clawtrate's own after the pin moves on. A version
+ * is never taken out. The next pin is added before the pin moves to it, so a Mac set up on it
+ * is still recognised if that move is undone.
+ */
+export const INSTALL_OPENCLAW_VERSIONS: readonly string[] = [
+  "2026.11.10",
+  "2026.11.11",
+  "2026.11.12",
+  "2026.11.13",
+];
 
 /** The pinned Node.js that setup installs beside OpenClaw. */
 export const INSTALL_NODE_VERSION = "24.22.1";
+
+/**
+ * The oldest macOS that setting OpenClaw up runs on: the oldest the pinned Node.js's official
+ * macOS builds support (Node.js `BUILDING.md` at v24.22.1). Clawtrate itself runs on macOS 13.
+ */
+export const INSTALL_MACOS_MINIMUM = "13.5";
+
+/** Whether a macOS version such as `13.4.1` may set OpenClaw up; one it can't read may not. */
+export function macOSSetsUp(version: string): boolean {
+  const read = (text: string) => {
+    const match = /^(\d+)(?:\.(\d+))?(?:\.\d+)?$/.exec(text.trim());
+    return match ? Number(match[1]) * 1000 + Number(match[2] ?? 0) : null;
+  };
+  const found = read(version);
+  return found !== null && found >= read(INSTALL_MACOS_MINIMUM)!;
+}
 
 /**
  * Why setting OpenClaw up failed (§10), each in fixed copy.
@@ -294,11 +327,79 @@ export type SetupInstall = {
   foldersTrashed?: boolean;
   /** A location containing files from an earlier setup. */
   recoveryLocation?: InstallLocation;
+  /**
+   * The OpenClaw version an earlier attempt's records name, while these steps are that attempt's;
+   * absent for a new attempt, which installs `INSTALL_OPENCLAW_VERSION`.
+   */
+  version?: string;
   /** The step under way, from 0; 4 once every step is done. */
   step: number;
   /** The installer reported that it used the checked Node.js. */
   nodeChecked: boolean;
   failure: InstallFailure | null;
+};
+
+/**
+ * The OpenClaw Clawtrate set up on this computer, by its records (F-514): what Settings offers
+ * to remove. `unfinished`: an earlier removal of it stopped part way. `profileLeft`: after that
+ * removal, the profile's folder is still there, the one the record names by its identity.
+ */
+export type InstalledOpenClaw = { version: string; unfinished: boolean; profileLeft: boolean };
+
+/** One thing a removal deals with, in the order the report lists them. */
+export type RemovalItem =
+  /** The profile's service, which starts the gateway at login. */
+  | "service"
+  /** macOS: the service's file, which OpenClaw moves to the Trash rather than deleting. */
+  | "service-file"
+  /** The profile's folder: the gateway's settings, bots and conversations. */
+  | "profile"
+  | "program"
+  | "record"
+  /** macOS: the service's log file, which nothing of the removal owns. */
+  | "log"
+  /** Clawtrate's connection to the gateway removed, when it couldn't be forgotten. */
+  | "gateway";
+
+/** Every item a removal's report can list, once each. */
+export const MAX_REMOVAL_ITEMS = 7;
+
+/** Where an item stands after a removal: gone, kept by choice, still there, or in the Trash. */
+/** `unknown`: no look found it, and a look failed, so neither there nor gone is known. */
+export type RemovalItemState = "removed" | "kept" | "left" | "trash" | "unknown";
+
+/**
+ * Why a removal refused before it changed anything: Clawtrate's record, the program folder, the
+ * profile's folder or its service doesn't prove the same install; something couldn't be read;
+ * setting OpenClaw up or another removal is under way; the install's lock couldn't be taken
+ * (`lock`); or the install is another one than the person confirmed (`replaced`).
+ */
+export type RemovalRefusal =
+  "record" | "program" | "profile" | "service" | "unreadable" | "busy" | "lock" | "replaced";
+
+/**
+ * Why a removal stopped part way: OpenClaw's uninstall of the service failed; the service was
+ * still there after it; the program folder or Clawtrate's record couldn't be removed; a folder
+ * that isn't the program is where the program is set aside (`aside`), and is left alone; the
+ * profile's folder couldn't be deleted (`profile`); or, kept, it couldn't be put back from where
+ * an earlier removal set it aside (`restore`), or isn't confirmed back in its place
+ * (`unconfirmed`).
+ */
+export type RemovalFailure =
+  "uninstall" | "service" | "program" | "record" | "aside" | "profile" | "restore" | "unconfirmed";
+
+/** Removing the OpenClaw Clawtrate set up (F-514), while it runs and after it. */
+export type SetupRemoval = {
+  phase: "removing" | "refused" | "failed" | "done";
+  /** The step under way, from 0: checking, the service and profile, the program, the record. */
+  step: number;
+  keepData: boolean;
+  refusal: RemovalRefusal | null;
+  failure: RemovalFailure | null;
+  /** What is left, item by item, once it has stopped or finished. */
+  report: Array<{ item: RemovalItem; state: RemovalItemState }>;
+  /** The gateway it removed, while that couldn't be forgotten: the report's Forget tries again. */
+  forget?: string;
 };
 
 export type SetupState = {
@@ -316,6 +417,64 @@ export type SetupState = {
   failure: SetupFailure | null;
   /** Setting OpenClaw up, while it runs or after it failed; absent otherwise. */
   install?: SetupInstall | null;
+  /** A pasted setup code being used (§13, F-508); absent otherwise. Never the code itself. */
+  code?: SetupCodeUse | null;
+  /** Removing the OpenClaw Clawtrate set up (F-514), until its report is closed; absent otherwise. */
+  removal?: SetupRemoval | null;
+};
+
+/**
+ * Why the host didn't do a pasted code's command, without a word of anyone's: `elsewhere`, it
+ * didn't come from the app's own page; `gone`, that page went before the answer; `failed`,
+ * anything else, this host taking no codes included.
+ */
+export type SetupCodeRefusal = "elsewhere" | "gone" | "failed";
+
+/**
+ * What the host found in a pasted setup code (§13), before anything is sent: the one address it
+ * leads to (its host, with the port when it isn't 443) and when it expires, as the code itself says
+ * them, or why it can't be used. Never the code or its token. `readId`: the host's own random name
+ * for this read, which Connect must name to use this code.
+ */
+export type SetupCodeRead =
+  | { kind: "ready"; host: string; expiresAtMs: number; readId: string }
+  | { kind: SetupCodeProblem }
+  | { kind: SetupCodeRefusal };
+
+/**
+ * What a pasted code's Connect or Cancel came to; the screen follows `SetupState.code`.
+ * `connected`, `cancelled`, `ended` (it ended without a pairing, as `SetupState.code` says);
+ * `no-code`, no code is held for the read Connect named; `busy`, a code is already connecting.
+ */
+export type SetupCodeAnswer =
+  { kind: "connected" | "cancelled" | "ended" | "no-code" | "busy" } | { kind: SetupCodeRefusal };
+
+/** Why a pasted code's connect ended without a pairing, each said in fixed copy. */
+export type SetupCodeFailure =
+  /** Refused by the gateway: invalid, expired, revoked and used all answer alike. */
+  | "code-refused"
+  /** This code was already used for an attempt in this run of the app. */
+  | "used-here"
+  | "expired"
+  | "unreachable"
+  /** The gateway was reached and closed before it answered. */
+  | "unfinished"
+  | "pairing-ended"
+  | "too-old"
+  | "failed";
+
+/** The most a pasted setup code may be, as text: the parser's own limit (`setup-code.ts`). */
+export const MAX_SETUP_CODE_TEXT_CHARS = 8192;
+
+/** The longest host name a pasted code's screen keeps (DNS's own limit). */
+export const MAX_SETUP_CODE_HOST_CHARS = 253;
+
+/** A pasted code's connect, as the screen shows it (§13). */
+export type SetupCodeUse = {
+  phase: "connecting" | "waiting" | "failed";
+  /** The address's host name, as read from the code. */
+  host: string;
+  failure: SetupCodeFailure | null;
 };
 
 export const initialSetupState: SetupState = {
@@ -354,8 +513,42 @@ export type SetupHost = {
    * once the gateway answers, the host connects to it by itself.
    */
   install(action?: InstallAction): Promise<void>;
+  /**
+   * The OpenClaw Clawtrate set up on this computer, by its records, or null (F-514). Reads files
+   * only. Absent where the host doesn't set OpenClaw up.
+   */
+  installed?(): Promise<InstalledOpenClaw | null>;
+  /**
+   * Remove the OpenClaw Clawtrate set up, after the page's confirmation (F-514): ownership is
+   * proved first, and `SetupState.removal` follows it. With `keepData`, the profile's folder stays.
+   */
+  remove?(keepData: boolean): Promise<void>;
+  /** Close a removal's report or refusal. */
+  closeRemoval?(): void;
   /** Back to the first screen. */
   reset(): void;
+  /**
+   * Connect a phone (F-506): the host's own dialog says what holding a code means; only on yes,
+   * and only while `caller` (the page that asked) is still there, does it ask for a limited code
+   * on the connection `stamp` names. It answers a value, never throws. Absent where the host has
+   * no dialog.
+   */
+  phoneCode?(stamp: PhoneStamp, caller?: () => boolean): Promise<PhoneCodeAnswer>;
+  /**
+   * A pasted setup code (§13): read and checked in the host, and held there, in memory only,
+   * for one Connect, until it is used, cancelled, replaced or expires; the answer says where it
+   * leads and when it expires, never its token. Every one of the three answers a value and never
+   * throws; `caller` is whether the page that asked is still the app's own.
+   */
+  readCode?(text: string, caller?: () => boolean): Promise<SetupCodeRead>;
+  /**
+   * Connect with the code the read `readId` found, only if it is still the one held, checking
+   * `caller` with no wait before each socket, the frame that carries the code and the pairing's
+   * point of no return, just before its first write: its request waits for the gateway's owner.
+   */
+  connectCode?(readId: string, caller?: () => boolean): Promise<SetupCodeAnswer>;
+  /** Stop that connect and drop the code held: nothing it began is kept. */
+  cancelCode?(): Promise<SetupCodeAnswer>;
 };
 
 /**
@@ -371,4 +564,10 @@ export type SetupOffer = {
   local?: boolean;
   /** A person's packaged app that may set OpenClaw up on this computer (§10). */
   install?: boolean;
+  /** This Mac's macOS is older than setting OpenClaw up needs (`INSTALL_MACOS_MINIMUM`). */
+  macOSTooOld?: boolean;
+  /** The host makes codes for phones after its own dialog (`SetupHost.phoneCode`, F-506). */
+  phone?: boolean;
+  /** The host takes a pasted setup code (`SetupHost.readCode`, §13, F-508). */
+  code?: boolean;
 };

@@ -30,7 +30,11 @@ export const stampOn = (
   gatewayId,
   target: typeof from === "number" ? from : from.state.connection.target,
 });
-export const FAST: ClientOptions = { reconnect: { initialMs: 20, maxMs: 40 }, readAgainMs: 5 };
+export const FAST: ClientOptions = {
+  reconnect: { initialMs: 20, maxMs: 40 },
+  readAgainMs: 5,
+  supersededMs: 5,
+};
 /** Tries once and then not again for longer than any test runs. */
 export const ONCE: ClientOptions = { reconnect: { initialMs: 600_000, maxMs: 600_000 } };
 
@@ -49,6 +53,13 @@ export function grantingGateway(): FakeGateway {
   for (const method of ["exec.approval.list", "plugin.approval.list", "openclaw.approval.list"]) {
     gateway.handlers[method] = () => [];
   }
+  return gateway;
+}
+
+/** A granting gateway that says who it is, as every real one does: a file send waits for that. */
+export function identifiedGateway(deviceId = "gateway"): FakeGateway {
+  const gateway = grantingGateway();
+  gateway.handlers["gateway.identity.get"] = () => ({ deviceId });
   return gateway;
 }
 

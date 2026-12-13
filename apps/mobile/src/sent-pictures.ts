@@ -66,13 +66,17 @@ const CORE_REASONS = new Map<string, PictureReason>([
 ]);
 
 /**
- * Why a read failed, from core's words when they are exactly its fixed ones, `unknown` otherwise.
- * The words themselves are never kept: only the reason, and a gateway's status of three digits.
+ * Why a read failed. `answered` is the status core read from the gateway's answer
+ * (`ChatPictureRead`), the only source of `gateway-answered` and its status: words that read
+ * like one are no answer. Otherwise the reason is core's words when they are exactly its fixed
+ * ones, `unknown` if not. The words themselves are never kept: only the reason, and a status of
+ * three digits.
  */
-function failedWith(message: string, unknown: PictureReason): Failed {
-  const answered = /^The gateway answered ([1-5]\d\d) for this picture\.$/.exec(message)?.[1];
-  if (answered) return { status: "failed", reason: "gateway-answered", answered: Number(answered) };
-  return { status: "failed", reason: CORE_REASONS.get(message) ?? unknown };
+function failedWith(message: string, unknown: PictureReason, answered?: number): Failed {
+  if (answered === undefined)
+    return { status: "failed", reason: CORE_REASONS.get(message) ?? unknown };
+  const threeDigits = Number.isInteger(answered) && answered >= 100 && answered <= 599;
+  return { status: "failed", reason: "gateway-answered", ...(threeDigits ? { answered } : {}) };
 }
 
 /** Your picture `index` of the message `messageKey` in task `key`, as the chat shows it. */
@@ -85,7 +89,7 @@ export async function loadSentPicture(
   try {
     const stamp = await screenStamp(source, drawnOn);
     const read = await send({ type: "readSentPicture", ...picture, stamp });
-    if (read.status === "failed") return failedWith(read.message, "other");
+    if (read.status === "failed") return failedWith(read.message, "other", read.answered);
     if (read.status !== "content") return { status: read.status };
     const bytes = await collectPicture(send, read.transfer, read.bytes);
     if (!bytes) return { status: "failed", reason: "parts-missing" };

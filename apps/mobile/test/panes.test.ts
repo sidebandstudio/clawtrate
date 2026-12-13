@@ -3,6 +3,7 @@ import { HOME, panesFor, type Route } from "../src/navigation.ts";
 import {
   CHAT_MIN,
   LIST_MIN,
+  chatPane,
   panes,
   uprightFold,
   type Region,
@@ -132,6 +133,16 @@ describe("the iPhone app's panes", () => {
     const farEdge = { ...UNFOLDED_LANDSCAPE, regions: [{ ...UPRIGHT_FOLD, x: 640 }] };
     expect(panes(farEdge)).toEqual({ kind: "stack" });
   });
+
+  it("F-666: gives a chat the full inner display when the list is hidden and restores the split", () => {
+    for (const window of [UNFOLDED_PORTRAIT, UNFOLDED_LANDSCAPE]) {
+      const layout = panes(window);
+      if (layout.kind !== "split") throw new Error("expected a split");
+      expect(chatPane(layout, false)).toEqual(layout.chat);
+      expect(chatPane(layout, true)).toEqual({ x: 0, width: window.width });
+      expect(chatPane(layout, false)).toEqual(layout.chat);
+    }
+  });
 });
 
 describe("an upright fold", () => {
@@ -165,7 +176,7 @@ describe("what a route shows", () => {
     expect(panesFor(task, false)).toEqual({ list: null, chat: "task" });
   });
 
-  it("side by side: the list beside the chat, which says when no task is open", () => {
+  it("F-553: Home and a bot's tasks have a chat pane beside them, even without an open task", () => {
     expect(panesFor(HOME, true)).toEqual({ list: "home", chat: "none" });
     expect(panesFor(bot, true)).toEqual({ list: "bot", chat: "none" });
     expect(panesFor(task, true)).toEqual({ list: "bot", chat: "task" });

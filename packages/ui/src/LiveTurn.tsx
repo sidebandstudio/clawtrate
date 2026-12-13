@@ -4,9 +4,16 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
+import { requestProvidersPage } from "./bots/providers-page.ts";
+import { ranOn, RUNS_ON_WORDS, usedUpOf } from "./bots/runs-on-words.ts";
+import { untilWords, UsedUp, useNowUntil } from "./bots/UsedUp.tsx";
+import { requestAgentsPage } from "./setup/agents-page.ts";
+import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
+import { GetHelpButton, useOpenHelp } from "./GetHelp.tsx";
 import {
-  attachmentsCut,
-  wordsCut,
+  echoesRunError,
+  gatewayStamp,
+  type ComputerUseChange,
   isTerminal,
   type Bot,
   type OutgoingMessage,
@@ -15,15 +22,30 @@ import {
   type RunRawRead,
   type Transcript,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { LiveCutNotice, PersonText } from "./whole-text.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { useAnnounce } from "./cards/parts.tsx";
-import { copyText, selectContents } from "./clipboard.ts";
+import { selectContents } from "./clipboard.ts";
+import { CopyFace, useCopied } from "./copied.tsx";
 import { CloseIcon, WarnIcon } from "./icons.tsx";
-import { endingOf, failedTurnTitle, forEarlierMessage, notRunWords } from "./live.ts";
+import {
+  botOfSession,
+  endingOf,
+  replyCutOff,
+  steersMayRun,
+  handoffLines,
+  stoppedWithLines,
+  type HandoffLine,
+  turnErrorOf,
+  type Resend,
+} from "./live.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
+import { WithDrafts } from "./cards/DraftCard.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { SentFiles } from "./SentFiles.tsx";
+import { arrivesWhole, seenWriting } from "./whole-reply.ts";
+import { transcriptInSync } from "./live-flags.ts";
 
 /** Your message while the engine holds it, with what is known about its delivery. */
 export function OutgoingBubble({
@@ -51,7 +73,8 @@ export function OutgoingBubble({
       break;
     case "awaiting-access":
     case "sending":
-      if (!connected) caption = <span>Sends when reconnected</span>;
+      // Only one that waits for the connection: one the engine never answered is not sent again.
+      if (!connected && !message.unanswered) caption = <span>Sends when reconnected</span>;
       break;
     case "checking":
       caption = <span>No answer from the gateway yet. Checking whether it was sent…</span>;
@@ -105,13 +128,18 @@ export function OutgoingBubble({
       data-status={message.status}
       data-mode={message.mode}
     >
-      <div className="msg" data-role="user" data-pending={accepted ? undefined : "held"}>
-        {message.text && (
-          <div className="bubble">
-            <Markdown text={message.text} />
+      {/* Passages quoted with "Ask about this" stand above the words. */}
+      <PersonText
+        text={message.text}
+        bubble={(words) => (
+          <div className="msg" data-role="user" data-pending={accepted ? undefined : "held"}>
+            <div className="bubble">{words}</div>
           </div>
         )}
-      </div>
+      />
+      {!message.text.trim() && (
+        <div className="msg" data-role="user" data-pending={accepted ? undefined : "held"} />
+      )}
       <SentFiles taskKey={taskKey} messageKey={message.id} files={message.attachments} />
       {caption && (
         <div className="msg-caption" data-tone={message.status === "failed" ? "danger" : undefined}>
@@ -123,31 +151,69 @@ export function OutgoingBubble({
 }
 
 /**
- * A run's reply while the engine holds it: streamed in as it arrives, with a
- * caret until the gateway reports it complete. A reply cut off by a stop or a
- * failure keeps its text and is captioned "Incomplete".
+ * A run's reply while the engine holds it: while it is written, three dots in its place, its words
+ * kept until the gateway reports it complete; then the whole reply takes the dots' place. A reply
+ * cut off keeps its text. A failure's is captioned "Incomplete"; a stop's note says it for a stop.
  */
 export function RunReply({ run }: { run: Run }) {
-  if (!run.text) return null;
-  // Streaming until the gateway reports the reply complete or the run is over:
-  // pressing Stop does not end the reply; the confirmation does.
+  if (!run.text || echoesRunError(run.text, run)) return null;
+  // Written until the gateway reports the reply complete or the run is over: pressing Stop does
+  // not end the reply; the confirmation does.
   const streaming = !run.textComplete && !isTerminal(run.state);
+  const id = run.textItemId ?? `run:${run.id}`;
+  if (streaming) return <ReplyWriting id={id} />;
   // Cut off only if the reply was not complete when the run stopped or failed.
-  const cut = !run.textComplete && (run.state === "stopped" || run.state === "failed");
+  const cut = replyCutOff(run);
+  const gatewayCut = run.cut?.includes("text") ?? false;
+  const bubble = (text: string) => (
+    <div className="msg" data-role="assistant">
+      <div className="bubble" data-live="true">
+        <Markdown text={text} />
+      </div>
+    </div>
+  );
   return (
-    <div className="turn" data-role="assistant" data-testid="live-turn">
+    <WholeReply id={id}>
+      {/* A finished draft is a card already; Discard waits for the saved reply. A reply the
+          gateway cut short is drawn as text, as its saved row is. */}
+      {gatewayCut ? (
+        bubble(run.text)
+      ) : (
+        <WithDrafts text={run.text} messageId={null} bubble={bubble} />
+      )}
+      {gatewayCut && <LiveCutNotice />}
+      {cut && <IncompleteCaption />}
+    </WholeReply>
+  );
+}
+
+/** The dots a reply waits behind while it is written; the status line says the bot is writing. */
+function ReplyWriting({ id }: { id: string }) {
+  useEffect(() => seenWriting(id), [id]);
+  return (
+    <div className="turn" data-role="assistant" data-testid="live-turn" data-writing="">
       <div className="msg" data-role="assistant">
-        <div
-          className="bubble"
-          data-live="true"
-          data-streaming={streaming || undefined}
-          aria-busy={streaming}
-        >
-          <Markdown text={run.text} />
-          {streaming && <span className="stream-caret" aria-hidden="true" />}
+        <div className="bubble reply-writing" data-testid="reply-writing" aria-hidden="true">
+          <i />
+          <i />
+          <i />
         </div>
       </div>
-      {cut && <IncompleteCaption />}
+    </div>
+  );
+}
+
+/** A finished reply, arriving in one short fade when it was seen being written. */
+function WholeReply({ id, children }: { id: string; children: ReactNode }) {
+  const [arrived] = useState(() => arrivesWhole(id));
+  return (
+    <div
+      className="turn"
+      data-role="assistant"
+      data-testid="live-turn"
+      data-arrived={arrived || undefined}
+    >
+      {children}
     </div>
   );
 }
@@ -160,128 +226,78 @@ export function IncompleteCaption() {
   );
 }
 
-/** A bot's name from one of its session keys (`agent:<bot>:…`), or the key's bot id. */
-function botOfSession(bots: readonly Bot[], key: string): string {
-  const id = /^agent:([^:]+):/.exec(key)?.[1] ?? key;
-  return bots.find((each) => each.id === id)?.name ?? id;
-}
+export { stoppedWithLines };
 
-/** "a, b and c". */
-function listed(words: string[]): string {
-  return words.length <= 1
-    ? (words[0] ?? "")
-    : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
-}
+export { messageReplyOf, messageTextOf, retryPlan } from "@clawtrate/core";
 
 /**
- * The lines under a stop's note: every helper run and bot run the gateway reported stopped with
- * the run, each recipient whose stop it refused or did not answer, and each message whose delivery
- * is not known (F-298). No process is named: the gateway does not say which run started one.
+ * On the engine, the runs a run's messages to other bots started, each as the engine's record says
+ * what a person's Stop did to it, each keyed by the task it started.
  */
-export function stoppedWithLines(run: Run, nameOf: (sessionKey: string) => string): string[] {
-  const also = run.stoppedWith;
-  if (!also) return [];
-  const lines: string[] = [];
-  const stopped: string[] = [];
-  if (also.helpers > 0)
-    stopped.push(also.helpers === 1 ? "1 helper run" : `${also.helpers} helper runs`);
-  for (const key of also.bots) stopped.push(`${nameOf(key)}'s run for this message`);
-  if (stopped.length > 0) lines.push(`Stopped with it: ${listed(stopped)}.`);
-  for (const key of also.refused)
-    lines.push(`The gateway refused to stop ${nameOf(key)}'s run for this message.`);
-  for (const key of also.unanswered)
-    lines.push(`${nameOf(key)}'s run for this message may still be going: its stop got no answer.`);
-  for (const key of also.uncertain)
-    lines.push(`The message to ${nameOf(key)} may or may not have been delivered.`);
-  for (const key of also.followUps)
-    lines.push(
-      `Then stopped: the turn the gateway started here on its own once ${nameOf(key)}'s run was stopped.`,
-    );
-  if (also.omitted > 0)
-    lines.push(
-      `${also.omitted} more ${also.omitted === 1 ? "run was" : "runs were"} asked to stop, not listed here.`,
-    );
-  return lines;
+function HandoffList({ lines }: { lines: readonly HandoffLine[] }) {
+  return (
+    <ul className="turn-note-list" data-testid="stopped-with">
+      {lines.map((line) =>
+        "stopped" in line ? (
+          <li key="stopped">
+            Stopped with it:{" "}
+            {line.stopped.map((each, index) => (
+              <Fragment key={each.taskId}>
+                {index === 0 ? "" : index === line.stopped.length - 1 ? " and " : ", "}
+                <span data-testid="stop-handoff" data-bot-id={each.botId} data-outcome="stopped">
+                  {each.text}
+                </span>
+              </Fragment>
+            ))}
+            .
+          </li>
+        ) : (
+          <li
+            key={line.taskId}
+            data-testid="stop-handoff"
+            data-bot-id={line.botId}
+            data-outcome={line.stop}
+          >
+            {line.text}
+          </li>
+        ),
+      )}
+    </ul>
+  );
 }
 
-/**
- * The person's message a run is known to have started from: its keyed anchor only (#686), and
- * only a message of theirs: another session's message that started it (#645) is not sent again
- * as theirs. A position decides where a run is drawn, never what Try again sends.
- */
-function keyedAnchor(run: Run, transcript: Transcript) {
-  return run.anchorKeyed
-    ? transcript.items.find((item) => item.id === run.anchorItemId && item.role === "user")
-    : undefined;
-}
+/** A bot's name on the engine, from its exact id: none when no bot with that id has one. */
+const nameOfBot =
+  (bots: readonly Pick<Bot, "id" | "name">[]) =>
+  (id: string): string | undefined =>
+    bots.find((each) => each.id === id)?.name;
 
 /**
- * What "Try again" sends for a failed run, if anything (#686). Nothing goes out without its files:
- * - `again`: this device still holds the message, and its words and files go again together;
- * - `text`: only history has it, and it was words alone;
- * - `files-gone`: only history has it, and it had files this device no longer holds: no Try
- *   again, and the line says to send it again with them;
- * - `files-unknown`: only history has it, and history's list of its files was cut to its bound, so
- *   whether it had any isn't known: no Try again, and the line says to send it again with any;
- * - `words-cut`: only history has it, and its words may be only their start (`wordsCut`): no Try
- *   again, and the line says to send it again in full. A files plan says so too (`wordsCut`);
- * - null: no message is known to have started the run.
+ * How a run ended, and, on the engine, for one that completed or failed with the runs its messages
+ * started recorded, those runs once beside it: its reply or its card stay as they are.
  */
-export type RetryPlan =
-  | { kind: "again"; messageId: string }
-  | { kind: "text"; text: string; replyToId: string | null }
-  | { kind: "files-gone"; wordsCut?: true }
-  | { kind: "files-unknown"; wordsCut?: true }
-  | { kind: "words-cut" }
-  | null;
-
-export function retryPlan(run: Run, transcript: Transcript): RetryPlan {
-  if (run.messageId && transcript.outbox.some((message) => message.id === run.messageId))
-    return { kind: "again", messageId: run.messageId };
-  const anchor = keyedAnchor(run, transcript);
-  if (!anchor) return null;
-  // Nor do words that may be only their start, which a files plan says as well.
-  const cut = wordsCut(anchor) ? ({ wordsCut: true } as const) : {};
-  if ((anchor.attachments?.length ?? 0) > 0) return { kind: "files-gone", ...cut };
-  // Words alone go again only when the message is known to have had no files.
-  if (attachmentsCut(anchor)) return { kind: "files-unknown", ...cut };
-  if ("wordsCut" in cut) return { kind: "words-cut" };
-  const text = messageTextOf(run, transcript);
-  return text ? { kind: "text", text, replyToId: messageReplyOf(run, transcript) } : null;
-}
-
-/**
- * The message a run's own message replied to, from the outbox or from history's reference on the
- * run's message. Try again sends it only through `retryPlan`, which first requires that message
- * known by its key: a parent is never taken from a message the run is only drawn under (#686).
- */
-export function messageReplyOf(run: Run, transcript: Transcript): string | null {
-  const outgoing = transcript.outbox.find((message) => message.id === run.messageId);
-  if (outgoing) return outgoing.replyToId ?? null;
-  return transcript.items.find((item) => item.id === run.anchorItemId)?.replyTo?.id ?? null;
-}
-
-/**
- * The text of the message that started a run, for "Try again": null (no Try again) when no
- * message is known to have started it, as for a failure history keyed to none (#686).
- */
-export function messageTextOf(run: Run, transcript: Transcript): string | null {
-  const outgoing = transcript.outbox.find((message) => message.id === run.messageId);
-  if (outgoing) return outgoing.text;
-  const anchor = keyedAnchor(run, transcript);
-  if (!anchor) return null;
-  const text = anchor.blocks
-    .map((block) => (block.kind === "text" ? block.text : ""))
-    .join("\n")
-    .trim();
-  return text || null;
+export function RunEnding(props: { run: Run; bot: Bot; transcript: Transcript; taskKey: string }) {
+  const { bots } = useClawtrateState();
+  const { run } = props;
+  const ended =
+    (run.state === "completed" || run.state === "failed") && (run.handoffs?.length ?? 0) > 0;
+  if (!ended) return <RunEndingCard {...props} />;
+  return (
+    <>
+      <RunEndingCard {...props} />
+      <div className="turn-note" data-testid="handoff-note" data-run={run.id}>
+        <span aria-hidden="true" />
+        <HandoffList lines={handoffLines(run.handoffs!, nameOfBot(bots), "ended")} />
+      </div>
+    </>
+  );
 }
 
 /**
  * How a run ended, where the transcript says more than its text: the stop
  * note, a finish that beat Stop, a time limit, or a failed turn's card.
  */
-export function RunEnding({
+function RunEndingCard({
   run,
   bot,
   transcript,
@@ -294,12 +310,49 @@ export function RunEnding({
 }) {
   const bridge = useBridge();
   const announce = useAnnounce();
-  const { bots, connection } = useClawtrateState();
+  const openHelp = useOpenHelp();
+  const { bots, connection, computerUseUndo, accounts } = useClawtrateState();
   const [dismissed, setDismissed] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  // A used-up card stands only until its reset: then the not-run card shows, with Try again. Its
+  // clock wakes at that reset, the turn's or its subscription's own mark's, whichever comes first.
+  const usageLimited = run.error?.kind === "usage-limit";
+  const now = useNowUntil(
+    usageLimited ? [run.error?.resetsAt, ranOn(run, accounts.accounts)?.out?.until] : [],
+  );
+  const [computerUseResult, setComputerUseResult] = useState<ComputerUseChange | null>(null);
+  const [changingComputerUse, setChangingComputerUse] = useState(false);
+  // The latest Computer Use press: a failed Put back or Turn it back on says so while still off.
+  const [pressed, setPressed] = useState<"off" | "put-back" | "on" | null>(null);
+  // What this card's own presses last established; a press that failed leaves it as it was.
+  const [known, setKnown] = useState<"off" | "on" | null>(null);
+  const [undoClock, setUndoClock] = useState(Date.now);
+  const undoExpiresAt =
+    computerUseUndo?.taskKey === taskKey && computerUseUndo.runId === run.id
+      ? computerUseUndo.expiresAt
+      : null;
+  useEffect(() => {
+    if (undoExpiresAt === null) return;
+    const timer = setTimeout(() => setUndoClock(Date.now()), undoExpiresAt - Date.now());
+    return () => clearTimeout(timer);
+  }, [undoExpiresAt]);
   const [rawOpen, setRawOpen] = useState(false);
   const [rawRead, setRawRead] = useState<RunRawRead | null>(null);
+  const { copied: requestCopied, copy: copyRequestId } = useCopied();
   const requestRef = useRef<HTMLPreElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const recoveryRef = useRef<HTMLButtonElement>(null);
+  const undoRef = useRef<HTMLButtonElement>(null);
+  const turnOnRef = useRef<HTMLButtonElement>(null);
+  const repairHadFocus = useRef(false);
+  useEffect(() => {
+    if (!repairHadFocus.current || !computerUseResult || changingComputerUse) return;
+    repairHadFocus.current = false;
+    if (computerUseResult === "off" || computerUseResult === "already-off")
+      (retryRef.current ?? undoRef.current)?.focus();
+    else (recoveryRef.current ?? turnOnRef.current ?? undoRef.current ?? retryRef.current)?.focus();
+  }, [computerUseResult, changingComputerUse]);
   // Dismiss and the line swap places; focus follows to what replaced it.
   const moved = useRef(false);
   const lineRef = useRef<HTMLButtonElement>(null);
@@ -316,7 +369,9 @@ export function RunEnding({
   const ending = endingOf(run, transcript);
   if (!ending) return null;
   if (ending.kind === "stopped") {
-    const also = stoppedWithLines(run, (key) => botOfSession(bots, key));
+    // On the engine, from the record: each run by its task, a bot with no name "another bot".
+    const handoffs = run.handoffs ? handoffLines(run.handoffs, nameOfBot(bots)) : null;
+    const also = handoffs ? [] : stoppedWithLines(run, (key) => botOfSession(bots, key));
     return (
       <div className="turn-note" data-testid="stop-note" data-run={run.id}>
         <span className="glyph" data-state="stopped" aria-hidden="true" />
@@ -342,25 +397,21 @@ export function RunEnding({
               Completed actions are not undone.
             </p>
           )}
-          {ending.timeouts === null &&
-            transcript.outbox.some(
-              (message) =>
-                // Its parent as Stop found it: a send that got no answer names it only by alias.
-                (message.runId === run.id || transcript.steerAliases[message.id] === run.id) &&
-                message.mode === "steer" &&
-                message.leftAt !== null &&
-                message.steer === undefined,
-            ) && <p>The gateway may still run messages it already accepted.</p>}
+          {ending.timeouts === null && steersMayRun(run, transcript) && (
+            <p>The gateway may still run messages it already accepted.</p>
+          )}
           {(run.omittedTools ?? 0) > 0 && (
             <p>Some actions are no longer shown. Other bots' work may continue.</p>
           )}
-          {also.length > 0 && (
-            <ul className="turn-note-list" data-testid="stopped-with">
-              {also.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-          )}
+          {handoffs
+            ? handoffs.length > 0 && <HandoffList lines={handoffs} />
+            : also.length > 0 && (
+                <ul className="turn-note-list" data-testid="stopped-with">
+                  {also.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              )}
         </div>
       </div>
     );
@@ -387,35 +438,196 @@ export function RunEnding({
   }
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
+  // On the engine, a turn its agent couldn't run, not there or signed out: why, and the one way on,
+  // the first-run page at that agent's row.
+  const agent =
+    connection?.engine === true
+      ? accounts.bindings.find((each) => each.botId === bot.id)?.provider
+      : undefined;
+  const missing = run.error?.kind === "not-found";
+  if (
+    connection?.engine === true &&
+    (agent === "claude" || agent === "codex") &&
+    (missing || run.error?.kind === "not-signed-in")
+  ) {
+    const where = connection.computer ?? "this computer";
+    const name = AGENT_FACTS[agent].name;
+    return (
+      <div className="card fr-notice" data-testid="agent-missing" data-run={run.id}>
+        <p className="fr-name">{FR.cantAnswer(bot.name)}</p>
+        <p className="fr-line">{missing ? FR.notOn(name, where) : FR.notSignedInOn(name, where)}</p>
+        {connection.canAdmin && (
+          <div className="fr-acts">
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              data-variant="primary"
+              onClick={() => requestAgentsPage(agent)}
+            >
+              {missing ? FR.setUp : FR.signIn}
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+  // On the engine, a turn its subscription's moved or changed folder stopped, as the record says:
+  // the engine's own line, which opens the subscription the turn was to run on under Providers.
+  const homeChanged =
+    connection?.engine === true && run.error?.kind === "home-changed"
+      ? ranOn(run, accounts.accounts)
+      : undefined;
   // A message the gateway couldn't run: why, and the ways forward (#663).
-  // No message is known to have started it: said to be for an earlier one, with no Try again.
-  const earlier = forEarlierMessage(run, transcript);
-  const notRun =
-    ending.kind === "not-run" || ending.kind === "not-started"
-      ? notRunWords(ending, bot.name, earlier)
+  const error = turnErrorOf(run, ending, transcript, taskKey, bot.name, connection ?? undefined);
+  // A turn the engine's agent wouldn't run on its model, effort or speed: the engine's words, once.
+  const refused = connection?.engine === true && run.error?.kind === "model-refused";
+  const { notRun, repeated, cause, title, reason, details, resentAway, ...planned } = refused
+    ? { ...error, reason: run.error?.message ?? error.reason, details: null }
+    : error;
+  // On the engine, a usage-limited turn the used-up card doesn't take (its reset reached or passed,
+  // or its subscription gone or moved): the reason the record types, never a reading of the
+  // provider's words, whose own detail stays under Details. Nothing is named, moved or run from it.
+  const limited = connection?.engine === true && run.error?.kind === "usage-limit";
+  // One recorded before turns named their subscription also says the reset time it reported, while
+  // that is still ahead.
+  const limitResets =
+    limited &&
+    run.error?.subscription === undefined &&
+    run.error?.resetsAt !== undefined &&
+    run.error.resetsAt > now
+      ? run.error.resetsAt
       : null;
+  // On the engine, Try again sends the run's own message again, with its links and files, from
+  // what the engine holds: what this device still holds of it doesn't matter there.
+  const again = connection?.engine === true && run.anchorItemId ? run.anchorItemId : null;
+  const resend: Resend | null =
+    again === null ? planned.resend : { kind: "again", messageId: again };
+  const retry = again === null ? planned.retry : null;
+  if (resentAway) return null;
+  // Try again: the run's message sent again, as this card's button and the used-up card's send it.
+  // On the engine nothing is sent again while the connection is away or this chat hasn't caught up
+  // on it: a press then would be kept and go later, without a press.
+  const behind =
+    connection?.engine === true &&
+    (connection.status !== "connected" || !transcriptInSync(connection, transcript));
+  const tryAgain = () => {
+    if (!resend || behind) return;
+    setRetryError(null);
+    setRetrying(true);
+    const again = notRun
+      ? bridge.invoke({
+          type: "retryNotRun",
+          key: taskKey,
+          runId: run.id,
+          stamp: gatewayStamp(connection),
+        })
+      : resend.kind === "again"
+        ? bridge.invoke({
+            type: "sendAgain",
+            key: taskKey,
+            messageId: resend.messageId,
+          })
+        : resend.kind === "retained"
+          ? bridge.invoke({ type: "retryNotRun", key: taskKey, runId: resend.runId })
+          : bridge.invoke({
+              type: "sendMessage",
+              key: taskKey,
+              text: resend.text,
+              mode: "auto",
+              attachmentIds: [],
+              ...(resend.replyToId ? { replyToId: resend.replyToId } : {}),
+            });
+    void again
+      .catch((error: unknown) =>
+        setRetryError(error instanceof Error ? error.message : String(error)),
+      )
+      .finally(() => setRetrying(false));
+  };
+  // On the engine, a turn its subscription's usage limit stopped, as the record says: which one is
+  // used up and until when, then a move to another of the agent's, then Try again.
+  const binding =
+    connection?.engine === true
+      ? accounts.bindings.find((each) => each.botId === bot.id)
+      : undefined;
+  const used = binding ? usedUpOf(run, accounts.accounts, now) : null;
+  if (connection && binding && used) {
+    return (
+      <UsedUp
+        runId={run.id}
+        botName={bot.name}
+        used={used}
+        binding={binding}
+        accounts={accounts}
+        connection={connection}
+        retry={resend ? { send: tryAgain, busy: retrying, error: retryError, held: behind } : null}
+      />
+    );
+  }
+  const computerUse = cause?.kind === "computer-use-timeout";
+  const canAdmin =
+    connection?.status === "connected" && connection.canAdmin && !bridge.info?.readOnly;
+  const canAsk =
+    connection?.status === "connected" && !connection.fullPairing && !bridge.info?.readOnly;
+  const undo = undoExpiresAt !== null && undoExpiresAt > undoClock;
+  const readback =
+    !computerUseResult || computerUseResult === "unconfirmed"
+      ? (run.computerUseReadback ?? computerUseResult)
+      : computerUseResult;
+  const computerUseOff =
+    !run.retryGatewayChanged &&
+    (undoExpiresAt !== null ||
+      (known ?? (run.computerUseReadback === "already-off" ? "off" : null)) === "off");
+  // Turning Computer Use off is the gateway's setting: the engine has none to change.
+  const repair =
+    computerUse && repeated && !computerUseOff && !run.retryGatewayChanged && !connection?.engine;
+  // Off with no Put back left (its receipt was lost, another writer turned it off, or its week
+  // ended): a new change can turn it on again.
+  const turnBackOn = computerUse && computerUseOff && !undo;
+  const changeComputerUse = (press: "off" | "put-back" | "on") => {
+    repairHadFocus.current =
+      document.activeElement ===
+      (press === "put-back"
+        ? undoRef.current
+        : press === "on"
+          ? turnOnRef.current
+          : recoveryRef.current);
+    setChangingComputerUse(true);
+    setComputerUseResult(null);
+    setPressed(press);
+    const settle = (result: ComputerUseChange) => {
+      setComputerUseResult(result);
+      setKnown((was) =>
+        result === "off" || result === "already-off"
+          ? "off"
+          : result === "restored" || result === "on"
+            ? "on"
+            : result === "changed"
+              ? null
+              : was,
+      );
+    };
+    void bridge
+      .invoke({
+        type: "changeNotRunComputerUse",
+        key: taskKey,
+        runId: run.id,
+        restore: press === "put-back",
+        stamp: gatewayStamp(connection),
+        ...(press === "on" ? { turnOn: true } : {}),
+      })
+      .then(settle, () => settle("not-sent"))
+      .finally(() => setChangingComputerUse(false));
+  };
+  // What the last press came to; a turn-off's own read-back stands in for its unconfirmed answer.
+  const said = pressed === "off" || pressed === null ? readback : computerUseResult;
+  // Like the card's other ways, never on a card whose gateway has since been replaced.
   const connectAccount =
-    connection.canAdmin &&
+    !run.retryGatewayChanged &&
+    connection?.canAdmin &&
     connection.status === "connected" &&
     ending.kind === "not-run" &&
     (ending.cause?.kind === "no-account" || ending.cause?.kind === "account-missing");
-  // The app's own limit and the gateway's are worded apart: each says who ended the turn.
-  const title = notRun
-    ? notRun.title
-    : ending.kind === "turn-limit"
-      ? `${bot.name}'s turn reached its ${ending.minutes} minute limit`
-      : ending.kind === "gateway-timeout"
-        ? `${bot.name}'s turn reached the gateway's time limit`
-        : failedTurnTitle(bot.name, earlier);
-  const reason = notRun
-    ? notRun.reason
-    : ending.kind === "turn-limit"
-      ? "Clawtrate stopped it at the Turn time limit in Settings, and the gateway confirmed. Send a message to pick up where it left off."
-      : ending.kind === "gateway-timeout"
-        ? "The gateway ended the turn so it would not hang. Send a message to pick up where it left off."
-        : ending.kind === "failed"
-          ? ending.reason
-          : null;
   if (dismissed) {
     return (
       <button
@@ -432,11 +644,35 @@ export function RunEnding({
   // A stop at the turn limit stops the other bots' runs it started too, as Stop does (F-296).
   const also =
     ending.kind === "turn-limit" ? stoppedWithLines(run, (key) => botOfSession(bots, key)) : [];
-  const retry = retryPlan(run, transcript);
-  // What Try again sends, when there is one.
-  const resend = retry?.kind === "again" || retry?.kind === "text" ? retry : null;
+  const ways = run.retryGatewayChanged ? [] : (notRun?.ways ?? []);
+  // Get help on the failure itself (#1649, F-654): what the bot's account, sign-in and model look
+  // like, and how the gateway ended this run, with the same repairs.
+  const helpable =
+    Boolean(openHelp) &&
+    !run.retryGatewayChanged &&
+    (ending.kind === "not-run" || ending.kind === "failed" || ending.kind === "gateway-timeout");
+  const helpButton = helpable && (
+    <GetHelpButton
+      subject={{ botId: bot.id, run: { key: taskKey, runId: run.id } }}
+      quiet={false}
+    />
+  );
+  const tryFirst = !repeated && (cause?.kind === "other" || cause?.kind === "computer-use-timeout");
+  const wayButton = (way: (typeof ways)[number]) => (
+    <button
+      key={way}
+      type="button"
+      className="button"
+      data-size="sm"
+      onClick={() => requestBotSettings(bot.id, way)}
+    >
+      {way === "model" ? "Change model" : "Change account"}
+    </button>
+  );
   const requestId = run.requestId ?? null;
-  const raw = run.error?.raw;
+  // The engine keeps a failed turn's sentence, never its program's raw output: no Raw there.
+  const raw = connection?.engine === true ? undefined : run.error?.raw;
+  const showDetails = Boolean(requestId || raw || details);
   const showRaw = (open: boolean) => {
     setRawOpen(open);
     // Read when it is opened, as a step's raw is; it is not in the state.
@@ -448,7 +684,7 @@ export function RunEnding({
   };
   const copyRequest = async () => {
     if (!requestId) return;
-    if ((await copyText(requestId)) === "copied") announce("Copied request ID");
+    if ((await copyRequestId(requestId)) === "copied") announce("Copied request ID");
     else {
       // The clipboard refused: the id is shown in Raw and selected for a manual copy.
       showRaw(true);
@@ -479,11 +715,74 @@ export function RunEnding({
         data-variant="quiet"
         aria-label="Dismiss this error"
         title="Dismiss this error"
-        onClick={() => toggle(true)}
+        onClick={() => {
+          toggle(true);
+          // On the engine, a message that never ran is removed with its card.
+          if (notRun && (again !== null || retry?.kind === "retained" || retry?.kind === "again"))
+            void bridge.send({
+              type: "dismissNotRun",
+              key: taskKey,
+              runId: run.id,
+              // Held to the engine the card was drawn from, as its other writes are.
+              ...(again !== null ? { stamp: gatewayStamp(connection) } : {}),
+            });
+        }}
       >
         <CloseIcon />
       </button>
-      <p className="turn-error-reason">{reason}</p>
+      {homeChanged && run.error?.message ? (
+        <p className="turn-error-reason">
+          <button
+            type="button"
+            className="link-button"
+            data-testid="home-changed-line"
+            onClick={() => requestProvidersPage(homeChanged.id)}
+          >
+            {run.error.message}
+          </button>
+        </p>
+      ) : (
+        <p className="turn-error-reason">{limited ? RUNS_ON_WORDS.turnUsageLimit : reason}</p>
+      )}
+      {limitResets !== null && (
+        <p className="turn-error-reason">
+          {RUNS_ON_WORDS.reportedReset(untilWords(limitResets, now))}
+        </p>
+      )}
+      {repeated && !computerUseOff && (
+        <p className="turn-error-reason">
+          This happened on the previous attempt too. Sending again is unlikely to help.
+        </p>
+      )}
+      {computerUse && !repeated && (
+        <p className="turn-error-reason">This sometimes clears by itself.</p>
+      )}
+      {repair && (
+        <p className="turn-error-reason">
+          {canAdmin
+            ? "This skips the Computer Use check at startup and automatic installation. Native tools set up separately can still work."
+            : "Turning off Computer Use needs full control of the gateway."}
+        </p>
+      )}
+      {computerUse && computerUseOff && (
+        <p className="turn-error-reason" role="status">
+          The Computer Use startup check is off on this gateway.
+        </p>
+      )}
+      {turnBackOn && !canAdmin && (
+        <p className="turn-error-reason">
+          A device with full control of the gateway can turn it back on.
+        </p>
+      )}
+      {computerUse &&
+        !run.retryGatewayChanged &&
+        (!computerUseOff || (pressed === "put-back" && undo) || pressed === "on") &&
+        said &&
+        COMPUTER_USE_RESULT[said] && (
+          <p className="turn-error-reason" role="status">
+            {COMPUTER_USE_RESULT[said]}
+          </p>
+        )}
       {ending.kind === "turn-limit" && (run.omittedTools ?? 0) > 0 && (
         <p className="turn-error-reason">
           Some actions are no longer shown. Other bots' work may continue.
@@ -501,10 +800,21 @@ export function RunEnding({
           Couldn't send it again: {retryError}
         </p>
       )}
+      {run.retryGatewayChanged && (
+        <p className="turn-error-reason">
+          {run.retryFiles === "gone"
+            ? "This message went to a different gateway. Its files are no longer available to retry."
+            : "This message went to a different gateway, so it can't be retried here."}
+        </p>
+      )}
+      {run.computerUseGatewayChanged && (
+        <p className="turn-error-reason">
+          The Computer Use setting belongs to the previous gateway.
+        </p>
+      )}
       {retry?.kind === "files-gone" && (
         <p className="turn-error-reason" data-testid="retry-files-gone">
-          This message had files, and this device no longer holds them. To try again, send it again
-          with its files.
+          This device can no longer resend the files. To try again, attach them to a new message.
         </p>
       )}
       {retry?.kind === "files-unknown" && (
@@ -519,7 +829,14 @@ export function RunEnding({
           The full text of this message isn't available here. To try again, send it again in full.
         </p>
       )}
-      {(resend || requestId || raw || connectAccount || (notRun?.ways.length ?? 0) > 0) && (
+      {(resend ||
+        showDetails ||
+        helpable ||
+        connectAccount ||
+        ways.length > 0 ||
+        repair ||
+        undo ||
+        (turnBackOn && canAdmin)) && (
         <div className="turn-error-actions">
           {connectAccount && (
             <button
@@ -531,72 +848,101 @@ export function RunEnding({
               Connect an account
             </button>
           )}
-          {notRun?.ways.map((way) => (
+          {repair && canAdmin && (
             <button
-              key={way}
+              ref={recoveryRef}
+              type="button"
+              className="button turn-error-recovery"
+              data-size="sm"
+              disabled={changingComputerUse}
+              onClick={() => changeComputerUse("off")}
+            >
+              Turn off Computer Use on this gateway
+            </button>
+          )}
+          {repair && !canAdmin && canAsk && (
+            <button
               type="button"
               className="button"
               data-size="sm"
-              onClick={() => requestBotSettings(bot.id, way)}
+              onClick={() =>
+                void bridge.send({ type: "requestAccess", tier: "admin" }).catch(() => {})
+              }
             >
-              {way === "model" ? "Change model" : "Change account"}
+              Request admin access
             </button>
-          ))}
+          )}
+          {!tryFirst && (repeated ? ways.slice(0, 1) : ways).map(wayButton)}
           {resend && (
             <button
+              ref={retryRef}
               type="button"
               className="button"
               data-size="sm"
-              onClick={() => {
-                setRetryError(null);
-                // The engine still holds the message: its words and files go again together.
-                // Otherwise only history has it, and it was words alone (`retryPlan`). A reply
-                // goes again as a reply to the same message.
-                const again =
-                  resend.kind === "again"
-                    ? bridge.invoke({
-                        type: "sendAgain",
-                        key: taskKey,
-                        messageId: resend.messageId,
-                      })
-                    : bridge.invoke({
-                        type: "sendMessage",
-                        key: taskKey,
-                        text: resend.text,
-                        mode: "auto",
-                        attachmentIds: [],
-                        ...(resend.replyToId ? { replyToId: resend.replyToId } : {}),
-                      });
-                void again.catch((error: unknown) =>
-                  setRetryError(error instanceof Error ? error.message : String(error)),
-                );
-              }}
+              disabled={
+                changingComputerUse ||
+                retrying ||
+                behind ||
+                (Boolean(notRun) && (connection?.status !== "connected" || !connection.gatewayId))
+              }
+              onClick={tryAgain}
             >
               Try again
             </button>
           )}
-          {requestId && (
+          {(tryFirst ? ways : repeated ? ways.slice(1) : []).map(wayButton)}
+          {undo && canAdmin && (
             <button
+              ref={undoRef}
               type="button"
               className="button"
               data-size="sm"
-              data-variant="quiet"
-              onClick={() => void copyRequest()}
+              disabled={changingComputerUse}
+              onClick={() => changeComputerUse("put-back")}
             >
-              Copy request ID
+              Put back
             </button>
           )}
-          {(requestId || raw) && (
+          {turnBackOn && canAdmin && (
             <button
+              ref={turnOnRef}
               type="button"
               className="button"
               data-size="sm"
-              data-variant="quiet"
-              aria-expanded={rawOpen}
-              onClick={() => showRaw(!rawOpen)}
+              disabled={changingComputerUse}
+              onClick={() => changeComputerUse("on")}
             >
-              Raw
+              Turn it back on
             </button>
+          )}
+          {requestId && helpButton}
+          {(helpable || showDetails) && (
+            <span className="turn-error-actions-group">
+              {requestId ? (
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  data-variant="quiet"
+                  onClick={() => void copyRequest()}
+                >
+                  <CopyFace copied={requestCopied}>Copy request ID</CopyFace>
+                </button>
+              ) : (
+                helpButton
+              )}
+              {showDetails && (
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  aria-expanded={rawOpen}
+                  onClick={() => showRaw(!rawOpen)}
+                >
+                  {details ? "Details" : "Raw"}
+                </button>
+              )}
+            </span>
           )}
         </div>
       )}
@@ -610,18 +956,30 @@ export function RunEnding({
               </pre>
             </>
           )}
-          <RunRawView read={raw ? rawRead : { status: "not-kept", holds: null }} />
+          {details && <p className="code-block">{details}</p>}
+          {(raw || !details) && (
+            <RunRawView read={raw ? rawRead : { status: "not-kept", holds: null }} />
+          )}
         </div>
       )}
     </div>
   );
 }
 
-/** What a failed run's Raw holds, in words: exactly that, and as received. */
+const COMPUTER_USE_RESULT: Partial<Record<ComputerUseChange, string>> = {
+  restored: "The previous Computer Use setting is back.",
+  on: "The Computer Use startup check is back on.",
+  changed: "The gateway settings changed since this card last read them.",
+  refused: "The gateway refused the Computer Use change.",
+  unconfirmed: "Clawtrate couldn't confirm whether the Computer Use setting changed.",
+  "not-sent": "Clawtrate couldn't send the Computer Use change.",
+};
+
+/** What a failed run's Raw holds, after credential scrubbing. */
 const RAW_HOLDS: Record<RunErrorRaw["holds"], string> = {
-  "chat-event": "The chat event that ended the turn, as received",
-  "lifecycle-data": "The data of the agent lifecycle event that ended the turn, as received",
-  "send-answer": "The gateway's answer to the send that started the turn, as received",
+  "chat-event": "The chat event that ended the turn",
+  "lifecycle-data": "The data of the agent lifecycle event that ended the turn",
+  "send-answer": "The gateway's answer to the send that started the turn",
 };
 
 /** A failed run's Raw, once read (F-301): what it holds, or why it is not here. */

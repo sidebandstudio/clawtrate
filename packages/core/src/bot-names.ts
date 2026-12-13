@@ -6,7 +6,7 @@
 // which takes precedence over the file, so the edit changes nothing a person
 // sees. After each finished run of a bot whose task is open, Clawtrate reads
 // that one file. When its name line differs from the bot's name, one device
-// renames the bot with `agents.update`, keeps the name before in the record of
+// renames the bot (`bot-name-write.ts`), keeps the name before in the record of
 // changes on the gateway (`users.prefs`, `NAME_RECORD_KEY`), and the
 // conversation says what happened, with Undo. Whose ask it was is judged
 // silently: the line says the person's only when the run shows it, and Undo
@@ -20,6 +20,15 @@
 // keeps Clawtrate's own writers to one at a time; a writer outside Clawtrate
 // isn't held by it.
 
+import {
+  fileName,
+  fileRead,
+  IDENTITY_FILE,
+  settingsEntry,
+  writeName,
+  type NameWriteRefusal,
+  type NameWriteResult,
+} from "./bot-name-write.ts";
 import { sha256Hex, utf8Bytes } from "./bytes.ts";
 import { utf8Length } from "./encoding.ts";
 import type { KeyValueStore } from "./host.ts";
@@ -92,7 +101,7 @@ export const MAX_LEGACY_KEY_CHARS = 2 * 1_024 + 1;
 export const MAX_LEGACY_DECLINES = 64;
 
 const PLACEHOLDERS = new Set(["not set yet", "pick something you like"]);
-/** A picture `agents.update` copied into IDENTITY.md from the config (R38). */
+/** A picture an earlier rename's `agents.update` copied into IDENTITY.md from the config (R38). */
 const PICTURE_LINE = /^- Avatar: data:[^\n]*(\n|$)/gm;
 /**
  * The tools whose result is no outside content: asking the person, a progress card, and handing
@@ -202,7 +211,162 @@ export function namesInText(text: string, name: string, cut = false): boolean {
 }
 
 /** One step of a run, as the engine has it: the tool, the text of its arguments, and whether it succeeded. */
-export type RunStepFacts = { toolName: string | null; args: string | null; ok: boolean };
+export type RunStepFacts = {
+  toolName: string | null;
+  args: string | null;
+  ok: boolean;
+  /** The gateway's call id, when known: a Code Mode cell's calls are found by it. */
+  id?: string | null;
+};
+
+/**
+ * The `customType` of the row the gateway keeps in history for a call Code Mode's `exec` cell made
+ * from its code (OpenClaw 2026.12.2): `chat.history` gives its content as that call's `toolCall`
+ * part and its `toolResult` part, each naming the cell (`parentToolCallId`).
+ */
+export const NESTED_TOOL_ROW = "openclaw.nested-tool.v1";
+
+/**
+ * A call a Code Mode cell made, as the rename reads it: its run, its cell, its own id, the step,
+ * and whether history shows its cell whole (`nestedCalls`): only a whole cell is replaced by its
+ * calls.
+ */
+export type NestedCall = {
+  run: string;
+  cell: string;
+  id: string;
+  step: RunStepFacts;
+  whole: boolean;
+};
+
+/** The most cells' calls kept for one task: the newest, cut by whole cells. */
+export const MAX_NESTED_CALLS = 32;
+/** The longest arguments of a cell's write kept: an edit of the Name line, or a short file. */
+export const MAX_NESTED_ARGS_CHARS = 4_096;
+/** The longest id or tool name of a cell's call read: an id's bound (`MAX_ID_CHARS`). */
+const MAX_NESTED_ID_CHARS = 1_024;
+
+/**
+ * The calls Code Mode cells made, from a page of history's rows, for the rename alone: each with
+ * its tool, whether its own result succeeded (a call with no result didn't), and the text of its
+ * arguments for a write of a file (another tool's aren't needed, only that it ran). Arguments
+ * longer than `MAX_NESTED_ARGS_CHARS` are not kept, so that call names nothing.
+ *
+ * A cell is whole, and so replaced by its calls, only when history provably holds all it did in
+ * one stretch: every row naming it was read (a row that can't be read marks its cell, or when its
+ * cell can't be told its run, or when neither can every cell, as not whole); its own call is on
+ * the page; no top-level call comes between its call and its last row, or beside it in its own
+ * message; and no `wait` follows it
+ * in its run (a cell that yielded did its work around others). At most `MAX_NESTED_CALLS` calls
+ * are kept, the newest cells whole: a cell the cap cuts keeps its newest calls and isn't whole.
+ */
+export function nestedCalls(messages: unknown): NestedCall[] {
+  type Group = { run: string; cell: string; at: number; last: number; calls: NestedCall[] };
+  const groups = new Map<string, Group>();
+  /** Top-level calls in the page's order: their run, id, tool and row. */
+  const calls: Array<{ run: string | null; id: string; name: string | null; at: number }> = [];
+  const brokenCells = new Set<string>();
+  const brokenRuns = new Set<string>();
+  let brokenAll = false;
+  const rows = Array.isArray(messages) ? messages : [];
+  const short = (value: unknown): value is string =>
+    typeof value === "string" && value.length <= MAX_NESTED_ID_CHARS;
+  rows.forEach((entry, at) => {
+    const row = asRecord(entry);
+    const run = asRecord(row?.__openclaw)?.runId ?? row?.runId;
+    if (row?.role === "assistant" && Array.isArray(row.content))
+      for (const part of row.content.map(asRecord))
+        if (part?.type === "toolCall" && typeof part.id === "string")
+          calls.push({
+            run: typeof run === "string" ? run : null,
+            id: part.id,
+            name: typeof part.name === "string" ? part.name : null,
+            at,
+          });
+    if (row?.role !== "custom" || row.customType !== NESTED_TOOL_ROW) return;
+    const [call, result] = Array.isArray(row.content) ? row.content.map(asRecord) : [];
+    const cell = call?.parentToolCallId;
+    if (
+      call?.type !== "toolCall" ||
+      !short(run) ||
+      !short(cell) ||
+      !short(call.id) ||
+      !short(call.name)
+    ) {
+      // Unread, it may have read anything: its cell, its run, or failing both every cell, isn't whole.
+      if (short(cell)) brokenCells.add(cell);
+      else if (short(run)) brokenRuns.add(run);
+      else brokenAll = true;
+      return;
+    }
+    const key = `${run}\n${cell}`;
+    const group = groups.get(key) ?? { run, cell, at, last: at, calls: [] };
+    group.last = at;
+    const text = NAME_WRITES.has(call.name) ? JSON.stringify(call.arguments ?? null) : null;
+    group.calls.push({
+      run,
+      cell,
+      id: call.id,
+      step: {
+        toolName: call.name,
+        args: text !== null && text.length <= MAX_NESTED_ARGS_CHARS ? text : null,
+        ok:
+          result?.type === "toolResult" &&
+          result.toolCallId === call.id &&
+          result.isError === false,
+        id: call.id,
+      },
+      whole: true,
+    });
+    groups.set(key, group);
+  });
+  const kept: NestedCall[][] = [];
+  let room = MAX_NESTED_CALLS;
+  for (const group of [...groups.values()].reverse()) {
+    if (room === 0) break;
+    const start = calls.find((each) => each.id === group.cell && each.at < group.at);
+    const whole =
+      !brokenAll &&
+      !brokenRuns.has(group.run) &&
+      !brokenCells.has(group.cell) &&
+      start !== undefined &&
+      group.calls.length <= room &&
+      // Nothing else at the top level between the cell's call and its last row; a call beside it
+      // in its own message ran in an order history doesn't give.
+      !calls.some(
+        (each) => each.at >= start.at && each.at < group.last && each.id !== group.cell,
+      ) &&
+      // No wait after it in its run: a cell that yielded went on around other steps.
+      !calls.some((each) => each.at > start.at && each.name === "wait" && each.run === group.run);
+    const taken = group.calls.slice(-room);
+    room -= taken.length;
+    kept.unshift(taken.map((each) => ({ ...each, whole })));
+  }
+  return kept.flat();
+}
+
+/**
+ * A run's steps as the rename reads them. A Code Mode cell that history shows whole is replaced by
+ * its calls, in its place, each read as the same call at the top level would be (a read of outside
+ * content counts, before a nested or a top-level write alike). Any other cell stays where it is, a
+ * tool read, followed by the calls kept of it; so does a cell a `wait` among the steps comes after.
+ * A live step of one of those calls is dropped, so none counts twice.
+ */
+export function withNestedCalls(
+  steps: RunStepFacts[] | null,
+  nested: readonly NestedCall[],
+): RunStepFacts[] | null {
+  if (steps === null || nested.length === 0) return steps;
+  const made = new Set(nested.map((each) => each.id));
+  return steps.flatMap((step, index) => {
+    if (step.id && made.has(step.id)) return [];
+    const calls = step.id ? nested.filter((each) => each.cell === step.id) : [];
+    if (calls.length === 0) return [step];
+    const waited = steps.slice(index + 1).some((each) => each.toolName === "wait");
+    const whole = !waited && calls.every((each) => each.whole);
+    return [...(whole ? [] : [step]), ...calls.map((each) => each.step)];
+  });
+}
 
 /** What this device knows of the run that wrote a name, to judge whose ask it was. */
 export type RunFacts = {
@@ -218,6 +382,13 @@ export type RunFacts = {
   steered: boolean;
   /** The run's steps, or null when they aren't all held here. */
   steps: RunStepFacts[] | null;
+  /** The calls the run's Code Mode cells made, as history kept them (`nestedCalls`). */
+  nested?: NestedCall[];
+  /**
+   * The bot's folder as the gateway gives it (`Transcript.workspaceRoot`), or null when not known:
+   * a step's absolute path names the bot's own file only under it.
+   */
+  workspaceRoot?: string | null;
 };
 
 /**
@@ -241,13 +412,30 @@ export function judgeRename(
       step.ok &&
       step.toolName !== null &&
       NAME_WRITES.has(step.toolName) &&
-      ownIdentityFile(step.toolName, step.args),
+      ownIdentityFile(step.toolName, step.args, facts.workspaceRoot ?? null),
   );
   if (write === -1) return { whose: "file", source: null };
+  const { asked, source } = judgeAsk(facts, write);
+  const person = asked && facts.text !== null && namesInText(facts.text, name, facts.cut ?? false);
+  return { whose: person ? "person" : "bot", source };
+}
+
+/**
+ * Whether the person asked for what a run's step `write` did: this device sent the run's message
+ * in this conversation, with no files; no steer joined the run; and no step before it read outside
+ * content (a read of any file, the web, another conversation, or a tool this doesn't know). With
+ * the source of the first outside content when there is one. Renames (`judgeRename`) and the Main
+ * Bot's request for a new bot (`bot-requests.ts`) both judge by it.
+ */
+export function judgeAsk(facts: RunFacts, write: number): { asked: boolean; source: NameSource } {
+  // Fails closed: a run whose steps aren't all here can't be the person's ask.
+  if (facts.steps === null) return { asked: false, source: null };
   let source: NameSource = null;
-  for (const step of steps.slice(0, write)) {
+  for (const step of facts.steps.slice(0, write)) {
     const tool = step.toolName;
-    if (!tool || QUIET_TOOLS.has(tool) || tool.startsWith("clawtrate_")) continue;
+    // A reasoning step has no tool. A read of Clawtrate's own (`clawtrate_*`) and any tool this
+    // doesn't know read something a bot or someone else may have written.
+    if (!tool || QUIET_TOOLS.has(tool)) continue;
     source = WEB_TOOLS.test(tool)
       ? "web"
       : FILE_TOOLS.has(tool)
@@ -259,13 +447,7 @@ export function judgeRename(
   }
   // Files sent with the message are outside content too: the person's words aren't all of it.
   if (source === null && facts.sentHere && facts.attachments) source = "attachment";
-  const person =
-    facts.sentHere &&
-    !facts.steered &&
-    source === null &&
-    facts.text !== null &&
-    namesInText(facts.text, name, facts.cut ?? false);
-  return { whose: person ? "person" : "bot", source };
+  return { asked: facts.sentHere && !facts.steered && source === null, source };
 }
 
 /**
@@ -273,7 +455,29 @@ export function judgeRename(
  * exactly that file at the top of its folder, or, for a patch, every file it names is that one.
  * Text that merely mentions the file, or `notes/IDENTITY.md`, isn't it.
  */
-function ownIdentityFile(tool: string, args: string | null): boolean {
+function ownIdentityFile(tool: string, args: string | null, root: string | null): boolean {
+  return ownFile(tool, args, "IDENTITY.md", root);
+}
+
+/** A patch's changes as some runtimes send them: `{ changes: [{ path, kind, diff }] }`, or null. */
+function patchChanges(
+  parsed: Record<string, unknown> | null,
+): Array<Record<string, unknown> | null> | null {
+  return Array.isArray(parsed?.changes) ? parsed.changes.map(asRecord) : null;
+}
+
+/**
+ * Whether a step acts on the file `name` at the top of the bot's folder and nothing else. A path
+ * names it when it is `name` itself, or, with the bot's folder `root` known, exactly `root/name`:
+ * compared as written, never resolved, so `root/x/../name` or another folder's `name` isn't it.
+ * A patch acts on it when every file it names, in its text or its list of changes, is that one.
+ */
+export function ownFile(
+  tool: string,
+  args: string | null,
+  name: string,
+  root: string | null = null,
+): boolean {
   let parsed: Record<string, unknown> | null;
   try {
     parsed = asRecord(JSON.parse(args ?? "null"));
@@ -281,34 +485,51 @@ function ownIdentityFile(tool: string, args: string | null): boolean {
     return false;
   }
   const isOwn = (path: unknown) =>
-    typeof path === "string" && path.trim().replace(/^\.\//, "") === "IDENTITY.md";
+    typeof path === "string" &&
+    (path.trim().replace(/^\.\//, "") === name || (root !== null && path === `${root}/${name}`));
   if (tool === "apply_patch") {
-    const files = [
+    // A move names the file it moves to as well: a move of the file elsewhere isn't its own.
+    const files: unknown[] = [
       ...String(parsed?.input ?? parsed?.patch ?? "").matchAll(
-        /^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm,
+        /^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+)$/gm,
       ),
     ].map((match) => match[1]);
+    for (const change of patchChanges(parsed) ?? []) {
+      files.push(change?.path);
+      // An ordinary update says `move_path: null`.
+      const kind = asRecord(change?.kind);
+      const moved = kind?.move_path ?? kind?.movePath;
+      if (moved !== undefined && moved !== null) files.push(moved);
+    }
     return files.length > 0 && files.every(isOwn);
   }
   return isOwn(parsed?.path ?? parsed?.file_path);
 }
 
 /**
- * Whether a run's own steps wrote `name` into the bot's `IDENTITY.md`: a successful write of that
- * file whose own text has a `Name:` line naming it (an edit's new text, a write's content, a
- * patch's added lines) where its text before didn't already name it. A write that changed only
- * other lines, or whose arguments aren't all here, wrote no name: a name someone else put in the
- * file meanwhile isn't the run's.
+ * Whether a run's own steps wrote `name` into the bot's `IDENTITY.md`: the run's last successful
+ * write of that file that changed its `Name:` line (an edit's new text, a write's content, a
+ * patch's added lines naming another name than its text before) set that name. A write that
+ * changed only other lines, before or after it, doesn't count; one whose arguments aren't all
+ * here wrote no name. A later write that took the line away (a whole file without it, or the
+ * line's text replaced by text without one) leaves the run no name. A name someone else put in
+ * the file meanwhile, or an earlier name of the same run another writer put back, isn't the run's.
  */
-export function nameWritten(steps: readonly RunStepFacts[] | null, name: string): boolean {
-  return (steps ?? []).some((step) => {
-    if (!step.ok || step.toolName === null || !NAME_WRITES.has(step.toolName)) return false;
-    if (!ownIdentityFile(step.toolName, step.args)) return false;
+export function nameWritten(
+  steps: readonly RunStepFacts[] | null,
+  name: string,
+  root: string | null = null,
+): boolean {
+  // Each write's name on the line, made plain: undefined when it left the line as it was, null
+  // when an edit's text before is missing and what it changed can't be told.
+  const set = (steps ?? []).map((step): string | null | undefined => {
+    if (!step.ok || step.toolName === null || !NAME_WRITES.has(step.toolName)) return undefined;
+    if (!ownIdentityFile(step.toolName, step.args, root)) return undefined;
     let parsed: Record<string, unknown> | null;
     try {
       parsed = asRecord(JSON.parse(step.args ?? "null"));
     } catch {
-      return false;
+      return undefined;
     }
     // Each write as its text before and after: a pair whose text before already named it changed
     // nothing about the name (an edit of another line that spans the Name line, say).
@@ -327,23 +548,38 @@ export function nameWritten(steps: readonly RunStepFacts[] | null, name: string)
       step.toolName === "write"
         ? [{ before: undefined, after: parsed?.content }]
         : step.toolName === "apply_patch"
-          ? [{ before: lines(patch, "-"), after: lines(patch, "+") }]
+          ? [
+              ...(patch ? [{ before: lines(patch, "-"), after: lines(patch, "+") }] : []),
+              // Each listed change's diff, as a patch's text: its `-` lines before, `+` after.
+              ...(patchChanges(parsed) ?? []).map((change) => {
+                const diff = typeof change?.diff === "string" ? change.diff : "";
+                return { before: lines(diff, "-"), after: lines(diff, "+") };
+              }),
+            ]
           : [
               pair(parsed),
               ...(Array.isArray(parsed?.edits)
                 ? parsed.edits.map((edit) => pair(asRecord(edit)))
                 : []),
             ];
-    const names = (text: unknown) => {
-      if (typeof text !== "string") return false;
-      const written = identityName(text);
-      return written !== null && plainName(written) === name;
+    const named = (text: unknown) => {
+      const written = typeof text === "string" ? identityName(text) : null;
+      return written === null ? null : plainName(written);
     };
-    return pairs.some(
-      ({ before, after }) =>
-        (step.toolName !== "edit" || typeof before === "string") && names(after) && !names(before),
-    );
+    return pairs.reduce<string | null | undefined>((was, { before, after }) => {
+      const to = named(after);
+      if (to === null) {
+        // No name after it: a whole file written without the line, or a part that had the line
+        // replaced by text without one, took the line away. That leaves no name of the run's.
+        if (step.toolName === "write") return typeof after === "string" ? null : was;
+        return typeof after === "string" && named(before) !== null ? null : was;
+      }
+      if (step.toolName === "edit" && typeof before !== "string") return null;
+      return to === named(before) ? was : to;
+    }, undefined);
   });
+  const last = set.findLast((each) => each !== undefined);
+  return last !== undefined && last === name;
 }
 
 /** An Undo's decline: that edit (the bot, the name and the file as it was), until it expires. */
@@ -351,9 +587,17 @@ export type NameDecline = { bot: string; name: string; file: string; at: number 
 
 /**
  * One writer's hold on a bot's name: a rename or an Undo (`undo`) of the change `run` names, by
- * the operation `op`, taken at `at`. Fresh for `CLAIM_EXPIRY_MS`.
+ * the operation `op`, taken at `at`. Fresh for `CLAIM_EXPIRY_MS`. `step` as a change's: how far a
+ * write of the file and then the settings got; absent in a claim of an earlier build's.
  */
-export type NameClaim = { bot: string; op: string; run: string; at: number; undo?: true };
+export type NameClaim = {
+  bot: string;
+  op: string;
+  run: string;
+  at: number;
+  undo?: true;
+  step?: "file" | "settings";
+};
 
 /** A record as the gateway holds it, checked entry by entry: anything malformed is dropped. */
 export type NameRecord = {
@@ -382,6 +626,8 @@ const isTime = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 8.64e15;
 const SOURCES = new Set(["web", "file", "conversation", "tool", "attachment"]);
 const WHOSE = new Set(["person", "bot", "file"]);
+const isStep = (value: unknown): value is "file" | "settings" =>
+  value === "file" || value === "settings";
 
 /**
  * The record read from `users.prefs`, believed only as far as each entry passes the checks a new
@@ -402,7 +648,7 @@ export function parseNameRecord(raw: unknown, now: number): NameRecord {
     if (!isPlainName(entry.from) || !isPlainName(entry.to) || entry.from === entry.to) continue;
     if (!recent(entry.at) || !isTag(entry.run) || !isTag(entry.file)) continue;
     if (typeof entry.whose !== "string" || !WHOSE.has(entry.whose)) continue;
-    const { done, undone, source } = entry;
+    const { done, undone, source, step } = entry;
     if (done !== undefined && !isTime(done)) continue;
     if (undone !== undefined && !isTime(undone)) continue;
     changes.push({
@@ -417,6 +663,7 @@ export function parseNameRecord(raw: unknown, now: number): NameRecord {
       file: entry.file,
       ...(done === undefined ? {} : { done }),
       ...(undone === undefined ? {} : { undone }),
+      ...(isStep(step) ? { step } : {}),
     });
   }
   const declined: NameDecline[] = [];
@@ -450,6 +697,7 @@ export function parseNameRecord(raw: unknown, now: number): NameRecord {
         run: entry.run,
         at: entry.at,
         ...(entry.undo === true ? { undo: true as const } : {}),
+        ...(isStep(entry.step) ? { step: entry.step } : {}),
       });
   return { rev, changes, declined, counts, claims };
 }
@@ -531,16 +779,29 @@ export function canUndoName(
 
 /**
  * Whether a change landed, as far as Clawtrate can tell: marked done, or its bot's latest change
- * while the bot has its name (a rename whose mark couldn't be written).
+ * while the bot has its name (a rename whose mark couldn't be written). The bot list shows only
+ * the settings: a rename whose file wasn't known to name it yet (`step: "file"`) landed only once
+ * marked done. A change an earlier build made in one request (no `step`) is read as it was.
  */
 const landed = (
   change: NameRecordChange,
   changes: readonly NameRecordChange[],
-  bots: readonly Bot[],
+  bots: readonly Pick<Bot, "id" | "name">[],
 ) =>
   change.done !== undefined ||
-  (changes.filter((other) => other.bot === change.bot).at(-1)?.run === change.run &&
+  (change.step !== "file" &&
+    changes.filter((other) => other.bot === change.bot).at(-1)?.run === change.run &&
     bots.find((bot) => bot.id === change.bot)?.name === change.to);
+
+/**
+ * A rename half made: its file names the new name, its settings didn't take it, and no claim
+ * holds it any more. Kept in the record, so it is said after a reconnect or a restart too.
+ */
+const halfMade = (change: NameRecordChange, bots: readonly Pick<Bot, "id" | "name">[]) =>
+  change.step === "settings" &&
+  change.done === undefined &&
+  change.undone === undefined &&
+  bots.find((bot) => bot.id === change.bot)?.name === change.from;
 
 /**
  * The changes a bot's settings list: those that landed, or were undone. A claim whose rename was
@@ -579,13 +840,23 @@ export type BotNamesContext = {
   runFacts: (
     sessionKey: string,
     runId: string,
-  ) => { steps: RunStepFacts[] | null; steered: boolean; owner: boolean };
+  ) => {
+    steps: RunStepFacts[] | null;
+    steered: boolean;
+    owner: boolean;
+    /** The bot's folder as the task has it from the gateway, when known. */
+    workspaceRoot?: string | null;
+    /** The calls the run's Code Mode cells made, from the task's last read of history. */
+    nested?: NestedCall[];
+  };
   /** Read a task's history now, so what it holds covers a run that just ended. Whether it did. */
   readHistory: (sessionKey: string) => Promise<boolean>;
   /** Whether an error is the gateway refusing for a missing scope (and note it). */
   missingScope: (error: unknown) => boolean;
   /** Whether an error is the gateway's own refusal, so nothing was written (`isCertainRefusal`). */
   certainRefusal: (error: unknown) => boolean;
+  /** The gateway takes `expectedWorkspace` on a file save (OpenClaw 2026.11.10 and later). */
+  expectedWorkspace: () => boolean;
   now: () => number;
   /** The wait of a device that didn't send the run before it applies a name (`CLAIM_DELAY_MS`). */
   waitToClaim: () => Promise<void>;
@@ -621,11 +892,139 @@ type Applied = {
 };
 
 const NOTHING_SENT = "The connection changed, so nothing was sent.";
+const OTHER_GATEWAY = "This bot was read on another gateway, so nothing was sent.";
+const BOT_GONE = "This bot is no longer on the gateway, so nothing was sent.";
+const BUSY = "Another change to this bot's name is under way, so nothing was sent.";
+const NOT_LISTED = "Clawtrate couldn't read the bot list again, so nothing was sent.";
+
+/** What a name field says when the bot was renamed elsewhere while the person typed. */
+export const renamedElsewhere = (from: string, now: string) =>
+  `${from} was renamed to ${now} elsewhere. Press Enter to use yours.`;
+
+/** What stops a rename typed by hand, said to its field: nothing was renamed. */
+export function handRefusal(reason: NonNullable<NameLine["reason"]>, name: string): string {
+  switch (reason) {
+    case "taken":
+      return `Another bot is called ${name}.`;
+    case "claimed":
+      return `Another bot is taking the name ${name}.`;
+    case "no-admin":
+      return "Renaming a bot needs admin access.";
+    case "full":
+      return "Too many bots were renamed on this gateway today for Clawtrate to keep count, so nothing was sent.";
+    default:
+      return "Clawtrate couldn't keep the way back to this name on the gateway, so nothing was sent.";
+  }
+}
 const NO_LONGER = "That change can no longer be undone.";
 const UNCONFIRMED = "Clawtrate couldn't read the bot list again, so Undo isn't confirmed.";
 const STILL = "Undo was sent, but the gateway still lists this name.";
+const RENAME_UNCONFIRMED =
+  "Rename was sent, but Clawtrate couldn't read the bot list again, so it isn't confirmed.";
 const UNRECORDED =
   "Clawtrate couldn't save this rename to the gateway's record yet, so its Undo and count may be missing.";
+
+/** What stopped a name's write before anything was written (`writeName`). */
+export function unwrittenWords(reason: Exclude<NameWriteRefusal, "not-file-name">): string {
+  switch (reason) {
+    case "no-entry":
+      return "This bot isn't in the gateway's settings, so it can't be renamed here.";
+    case "no-revision":
+      return "The gateway didn't give its settings' revision, so nothing was sent.";
+    case "busy":
+      return "Clawtrate is reading too many files right now, so nothing was sent.";
+    case "unreadable":
+      return "Clawtrate couldn't read this bot's identity file exactly as it is, so nothing was changed.";
+    case "duplicate":
+      return "This bot's identity file gives its name on more than one line, so Clawtrate didn't change it.";
+    case "unrepresentable":
+      return "The gateway wouldn't read that name back from the bot's identity file, so nothing was changed.";
+    case "file-changed":
+      return "The bot's identity file changed meanwhile, so nothing was changed.";
+    case "settings-changed":
+      return "The gateway's settings changed meanwhile, so nothing was changed.";
+    case "refused":
+      return "The gateway refused, so nothing was changed.";
+  }
+}
+
+/** What a person can do to finish a half-made rename or Undo, by where it was pressed. */
+export type FinishHint = "enter" | "rename" | "undo";
+const FINISH: Record<FinishHint, string> = {
+  enter: "Press Enter to finish.",
+  rename: "Rename it again to finish.",
+  undo: "Press Undo again to finish.",
+};
+
+/**
+ * A half-made rename or Undo: the bot's identity file names `to`, its settings don't. `why` is
+ * what stopped the rest; absent when said from the record after the fact.
+ */
+export function halfWords(
+  to: string,
+  listed: string,
+  hint: FinishHint,
+  why?: "settings-changed" | "refused" | "stopped",
+): string {
+  const cause =
+    why === "settings-changed"
+      ? "the gateway's settings changed meanwhile, so "
+      : why === "refused"
+        ? "the gateway refused the rest, so "
+        : why === "stopped"
+          ? "the connection changed before the rest was sent, so "
+          : "";
+  return `Its identity file names ${to}, but ${cause}the gateway still lists it as ${listed}. ${FINISH[hint]}`;
+}
+
+/** A bot's name in each place, read again after a write: undefined where it couldn't be read. */
+export type NameReadBack = {
+  /** The name the gateway reads in IDENTITY.md; null with none. */
+  file: string | null | undefined;
+  /** The settings' `identity.name` when both name fields agree, else what each holds. */
+  saved: { name: string | null; identity: string | null } | undefined;
+  /** As the bot list shows it; undefined when it couldn't be read or doesn't list the bot. */
+  listed: string | undefined;
+  /** The whole reply's list, for checks against other bots; null when set aside. */
+  bots: readonly Pick<Bot, "id" | "name">[] | null;
+};
+
+/**
+ * Whether every place names `name`; the file too unless `file` is false (a bot's own rename,
+ * which leaves the file to the bot).
+ */
+export const allName = (seen: NameReadBack, name: string, file = true) =>
+  (!file || seen.file === name) &&
+  seen.saved?.name === name &&
+  seen.saved.identity === name &&
+  seen.listed === name;
+
+/** What each place shows, in plain words: no method names. */
+export function whatEachShows(seen: NameReadBack): string {
+  const file =
+    seen.file === undefined
+      ? "its identity file couldn't be read"
+      : seen.file === null
+        ? "its identity file gives no name"
+        : `its identity file names ${seen.file}`;
+  const savedName =
+    seen.saved === undefined
+      ? null
+      : seen.saved.name === seen.saved.identity
+        ? seen.saved.name
+        : (seen.saved.identity ?? seen.saved.name);
+  const saved =
+    seen.saved === undefined
+      ? "its settings couldn't be read"
+      : savedName === null
+        ? "its settings give no name"
+        : `its settings name ${savedName}`;
+  const listed =
+    seen.listed === undefined
+      ? "the bot list couldn't be read"
+      : `the gateway lists it as ${seen.listed}`;
+  return `Now ${file}, ${saved}, and ${listed}.`;
+}
 
 export class BotNames {
   /** Each bot's line, and when it was set here: a later change on the gateway replaces an earlier line. */
@@ -657,6 +1056,13 @@ export class BotNames {
   >();
   /** The record as last published: the same object the state holds. */
   private published: { stamp: GatewayStamp; changes: NameRecordChange[] } | null = null;
+  /** The record's declined edits as last read, with `published`. */
+  private declines: NameDecline[] = [];
+  /**
+   * Names a bot's identity file was found to give it that a line offered (`found`), by gateway,
+   * bot and name (`MAX_NAME_CARDS`): each is offered once on this device.
+   */
+  private readonly offered = new Set<string>();
   /**
    * The name in a run's IDENTITY.md as the run found it (`MAX_CHECKED_RUNS`), by run id: read when
    * the run started, kept only when the answer came before any write of the file in that run.
@@ -696,6 +1102,31 @@ export class BotNames {
     });
     if (this.sentRuns.size > MAX_SENT_RUNS)
       this.sentRuns.delete(this.sentRuns.keys().next().value!);
+  }
+
+  /**
+   * What this device knows of a run that ended in `sessionKey`, to judge whose ask it was
+   * (`judgeAsk`): null unless its history was read through its end and the gateway stored its
+   * message as the owner's (`__openclaw.senderIsOwner`). Unread or not said, nothing is judged.
+   */
+  async factsOf(sessionKey: string, runId: string): Promise<RunFacts | null> {
+    const sent = this.sentRuns.get(runId);
+    const mine = sent?.sessionKey === sessionKey;
+    // History read through the run's end: a steer another device sent is in it by then. Unread,
+    // nothing shows there was none.
+    const read = await this.ctx.readHistory(sessionKey);
+    const run = this.ctx.runFacts(sessionKey, runId);
+    if (!read || !run.owner) return null;
+    return {
+      sentHere: mine,
+      text: mine ? sent!.text : null,
+      cut: mine && sent!.cut,
+      attachments: mine && sent!.attachments,
+      steered: (mine && sent!.steered) || run.steered,
+      steps: run.steps,
+      nested: run.nested ?? [],
+      workspaceRoot: run.workspaceRoot ?? null,
+    };
   }
 
   /** This device steered a message into a run: the run is no longer one message's. */
@@ -801,33 +1232,27 @@ export class BotNames {
       if (!now || name === null) return;
       // A name the bot already has, longer than a line's, is not a new one cut short. Another
       // device may have applied it: the line follows the record.
-      if (name === now.name || name === plainName(now.name)) return this.reconcile();
+      if (name === now.name || name === plainName(now.name)) {
+        // The file's name went back: the line that offered another closes.
+        if (this.lines.get(botId)?.line.status === "found") this.drop(botId);
+        return this.reconcile();
+      }
+      // The file names the bot otherwise, and this run's own write of it isn't seen: one line
+      // offers the rename by hand, never silence.
+      const offer = () => this.offer(botId, now.name, name, stamp, epoch);
       // Only a name change this run made: the file as the run found it named the bot otherwise.
       // An edit by another run or writer, or a run whose start wasn't read here, changes nothing.
       const start = runId === undefined ? undefined : this.starts.get(runId);
-      if (!start || start.botId !== botId || start.name === name) return this.reconcile();
-      const sent = runId === undefined ? undefined : this.sentRuns.get(runId);
-      const mine = sent?.sessionKey === sessionKey;
-      // History read through the run's end: a steer another device sent is in it by then. Unread,
-      // nothing shows there was none.
-      const read = runId !== undefined && (await this.ctx.readHistory(sessionKey));
+      if (!start || start.botId !== botId || start.name === name) return await offer();
+      const facts = runId === undefined ? null : await this.factsOf(sessionKey, runId);
       if (stale()) return;
-      const run = runId === undefined ? null : this.ctx.runFacts(sessionKey, runId);
-      // Only the owner's own turn: the run's message as the gateway stored it says its sender is
-      // the owner (`__openclaw.senderIsOwner`). Unread or not said, nothing is done.
-      if (!read || !run?.owner) return this.reconcile();
-      const facts: RunFacts = {
-        sentHere: mine,
-        text: mine ? sent!.text : null,
-        cut: mine && sent!.cut,
-        attachments: mine && sent!.attachments,
-        steered: (mine && sent!.steered) || !read || (run?.steered ?? false),
-        steps: run?.steps ?? null,
-      };
-      const judged = judgeRename(facts, name);
+      if (!facts) return await offer();
+      // Read as the rename reads a run: a Code Mode cell's calls in the cell's place.
+      const read = { ...facts, steps: withNestedCalls(facts.steps, facts.nested ?? []) };
+      const judged = judgeRename(read, name);
       // The run's own write must have put this name on the `Name:` line: a write of another line
       // while someone else changed the name isn't this run's rename.
-      if (!nameWritten(facts.steps, name)) return this.reconcile();
+      if (!nameWritten(read.steps, name, facts.workspaceRoot ?? null)) return await offer();
       // A name the person answered "Not now" to with an earlier build stays declined, unless the
       // person asks for it now in their own words.
       if (judged.whose !== "person" && (await this.legacyDeclined(stamp, botId, name))) {
@@ -859,7 +1284,14 @@ export class BotNames {
    * for takes, whether the name came from its file or, later, from a tool of its own. Only one
    * writer changes a bot's name at a time: the one whose claim on that bot the record holds,
    * compared and set against the record it read. Any other device shows the change from the
-   * record once the bot has the name.
+   * record once the bot has the name. Holding the claim, it reads the bot's IDENTITY.md once more
+   * and sends only while its Name line still names `name`; with no file read free for that,
+   * nothing is sent.
+   *
+   * A rename the person typed (`byHand`, from `rename`) takes the same path, with three
+   * differences: what stops it is thrown, for the field to say, where a bot's rename sets a line
+   * or gives way; it isn't held to IDENTITY.md, which the person didn't write; and the day's limit,
+   * which is for a bot renaming itself, doesn't stop it (it is counted like any rename).
    */
   async apply(
     botId: string,
@@ -868,11 +1300,25 @@ export class BotNames {
     stamp: GatewayStamp,
     epoch = this.epoch,
     seen?: string,
+    byHand = false,
+    pressed?: string,
   ): Promise<void> {
     const bot = this.ctx.bots().find((each) => each.id === botId);
-    if (!bot) return;
+    if (!bot) {
+      if (byHand) throw new Error(BOT_GONE);
+      return;
+    }
     // Renamed by someone else since the file was read (during the wait, say): not this rename's.
-    if (seen !== undefined && bot.name !== seen) return this.giveUp(botId);
+    if (seen !== undefined && bot.name !== seen) {
+      if (byHand) throw new Error(renamedElsewhere(seen, bot.name));
+      return this.giveUp(botId);
+    }
+    // A bot's rename gives way or says why on its line; one typed by hand says why to its field.
+    const stop = (reason: NonNullable<NameLine["reason"]>) => {
+      if (byHand) throw new Error(handRefusal(reason, name));
+      line({ status: "not-done", reason });
+    };
+    const before = this.lines.get(botId)?.line ?? null;
     const line = (patch: Partial<NameLine>) => {
       if (epoch !== this.epoch) return;
       this.setLine({
@@ -890,10 +1336,20 @@ export class BotNames {
         ...patch,
       });
     };
-    let op: RecordOp = { stamp, generation: this.ctx.generation() };
+    // A rename typed by hand belongs to the connection it was pressed on (`pressed`): every step
+    // is held to it, and once it has changed nothing more is sent, by this press or on its own.
+    const generation = () => (byHand && pressed !== undefined ? pressed : this.ctx.generation());
+    let op: RecordOp = { stamp, generation: generation() };
+    const stillPressed = () => {
+      if (byHand && !this.current(op)) throw new Error(NOTHING_SENT);
+    };
+    stillPressed();
     await this.flushDeclines(op);
     const read = await this.readRecord(op);
-    if (epoch !== this.epoch) return;
+    if (epoch !== this.epoch) {
+      if (byHand) throw new Error(NOTHING_SENT);
+      return;
+    }
     const record = read.record && settled(read.record, this.ctx.bots(), this.ctx.now());
     const existing = record?.changes.find((each) => each.run === origin.run && each.bot === botId);
     // Another device's, landed or undone: its line is the record's.
@@ -904,15 +1360,17 @@ export class BotNames {
     )
       return this.reconcile();
     // Another writer's claim on this bot still stands: its line comes with the record.
-    if (record && otherClaim(record, botId, "", this.ctx.now())) return;
-    if (!this.ctx.canRename()) return line({ status: "not-done", reason: "no-admin" });
-    if (nameTaken(this.ctx.bots(), botId, name))
-      return line({ status: "not-done", reason: "taken" });
+    if (record && otherClaim(record, botId, "", this.ctx.now())) {
+      if (byHand) throw new Error(BUSY);
+      return;
+    }
+    if (!this.ctx.canRename()) return stop("no-admin");
+    if (nameTaken(this.ctx.bots(), botId, name)) return stop("taken");
     // A name before that a rename couldn't set again would leave no real Undo.
-    if (!record || !isPlainName(bot.name)) return line({ status: "not-done", reason: "no-record" });
-    // Nor would a name before that another bot has too: Undo can't put a shared name back.
-    if (nameTaken(this.ctx.bots(), botId, bot.name))
-      return line({ status: "not-done", reason: "shared" });
+    if (!record || !isPlainName(bot.name)) return stop("no-record");
+    // Nor would a name before that another bot has too: Undo can't put a shared name back. The
+    // person's own rename goes ahead, with no Undo offered (`canUndoName`).
+    if (!byHand && nameTaken(this.ctx.bots(), botId, bot.name)) return stop("shared");
     const opId = runTag(`${origin.run}\n${this.ctx.now()}\n${Math.random()}`);
     const change: NameRecordChange = {
       bot: botId,
@@ -924,16 +1382,29 @@ export class BotNames {
       whose: origin.whose,
       source: origin.source,
       file: origin.file,
+      // A name typed by hand goes into the file, then the settings: until the file is known to
+      // name it, the bot list alone doesn't say it landed. A bot's own rename never writes its
+      // file (it is held to the file naming it), so its settings are its only write.
+      ...(byHand ? { step: "file" as const } : {}),
     };
-    const claim: NameClaim = { bot: botId, op: opId, run: origin.run, at: change.at };
+    const claim: NameClaim = {
+      bot: botId,
+      op: opId,
+      run: origin.run,
+      at: change.at,
+      ...(byHand ? { step: "file" as const } : {}),
+    };
     line({ status: "renaming" });
     try {
       let sent = false;
       // When this rename's claim was taken: the day it is counted on, wherever its confirmation
       // falls, and the time its entry carries.
       let claimAt = change.at;
+      // The claim held now and when it was taken, for the attempts running out unsent.
+      let heldAt: number | null = null;
       for (let attempt = 0; attempt < CLAIM_ATTEMPTS && !sent; attempt += 1) {
-        op = { stamp, generation: this.ctx.generation() };
+        op = { stamp, generation: generation() };
+        stillPressed();
         let claimedAt = this.ctx.now();
         const claimed = await this.writeRecord(op, (record) => {
           const now = this.ctx.now();
@@ -947,7 +1418,7 @@ export class BotNames {
           const confirmed = record.changes.filter(
             (each) => each.bot === botId && each.done !== undefined && dayOf(each.at) === day,
           ).length;
-          if (Math.max(confirmed, renamesOn(record, botId, day)) >= MAX_RENAMES_PER_DAY)
+          if (!byHand && Math.max(confirmed, renamesOn(record, botId, day)) >= MAX_RENAMES_PER_DAY)
             return "limit";
           const next = {
             ...record,
@@ -973,22 +1444,39 @@ export class BotNames {
           if (!keepsWhatItAdds(record, counted, day)) return "full";
           return next;
         });
-        if (epoch !== this.epoch) return;
-        if (claimed === "busy") return this.giveUp(botId);
-        if (claimed === "taken") return this.giveUp(botId);
-        if (claimed === "claimed-name") return line({ status: "not-done", reason: "claimed" });
-        if (claimed === "limit") return line({ status: "not-done", reason: "limit" });
-        if (claimed === "full") return line({ status: "not-done", reason: "full" });
-        if (claimed === "unavailable") return line({ status: "not-done", reason: "no-record" });
+        if (epoch !== this.epoch) {
+          if (byHand) throw new Error(NOTHING_SENT);
+          return;
+        }
+        if (claimed === "busy" || claimed === "taken") {
+          if (byHand) throw new Error(BUSY);
+          return this.giveUp(botId);
+        }
+        if (claimed === "claimed-name") return stop("claimed");
+        if (claimed === "limit") return stop("limit");
+        if (claimed === "full") return stop("full");
+        if (claimed === "unavailable") return stop("no-record");
         claimAt = claimedAt;
+        heldAt = claimedAt;
         // Holding the claim: the bot as the gateway lists it now, on the gateway the read was for.
-        const listed = await this.ctx.refreshBots();
-        await this.ctx.sameGateway(stamp);
+        // A read refused sent nothing: the claim goes before the error is said.
+        stillPressed();
+        const listed = await this.ctx.refreshBots().catch(async (error: unknown) => {
+          await this.release(op, opId, botId, origin.run, claimedAt);
+          throw error;
+        });
+        // Nor does a gateway whose identity couldn't be checked again: the claim goes there too.
+        await this.ctx.sameGateway(stamp).catch(async (error: unknown) => {
+          await this.release(op, opId, botId, origin.run, claimedAt);
+          throw error;
+        });
         if (epoch !== this.epoch) throw new Error(NOTHING_SENT);
         const still = this.ctx.bots().find((each) => each.id === botId);
         // Renamed by someone else since the run ended, or already this name: not this rename's.
+        // Typed by hand, the person is told: their name stays in the field to send again.
         if (!still || still.name !== bot.name) {
           await this.release(op, opId, botId, origin.run, claimedAt);
+          if (byHand) throw new Error(still ? renamedElsewhere(bot.name, still.name) : BOT_GONE);
           return this.giveUp(botId);
         }
         // Another bot took the name meanwhile, or the one before: nothing is sent into a clash,
@@ -996,32 +1484,59 @@ export class BotNames {
         // aside shows nothing to check against: nothing is sent either.
         if (!listed) {
           await this.release(op, opId, botId, origin.run, claimedAt);
+          if (byHand) throw new Error(NOT_LISTED);
           return this.giveUp(botId);
         }
         const clash = nameTaken(listed, botId, name)
           ? ("taken" as const)
-          : nameTaken(listed, botId, still.name)
+          : !byHand && nameTaken(listed, botId, still.name)
             ? ("shared" as const)
             : null;
         if (clash) {
           await this.release(op, opId, botId, origin.run, claimedAt);
-          return line({ status: "not-done", reason: clash });
+          return stop(clash);
+        }
+        // Nor is a name sent that another bot has taken since.
+        if (nameTaken(this.ctx.bots(), botId, name)) {
+          await this.release(op, opId, botId, origin.run, claimedAt);
+          return stop("taken");
         }
         // Sent only on the connection that holds the claim, while the claim is young enough to
         // outlast the request; otherwise the claim is taken again.
+        // Typed by hand: held to the connection it was pressed on, checked as the request leaves.
+        stillPressed();
         if (!this.current(op) || this.ctx.now() - claimedAt >= CLAIM_SEND_MS) continue;
-        try {
-          await this.ctx.request("agents.update", { agentId: botId, name });
-        } catch (error) {
-          // The gateway refused, so nothing was renamed: the entry and the claim go again.
-          // Otherwise its answer was lost and the rename may have landed: both stay until the
-          // claim expires, and then the bot's name as the gateway lists it says which.
-          if (this.ctx.certainRefusal(error)) {
-            await this.release(op, opId, botId, origin.run, claimedAt);
-            throw error;
+        // A bot's rename is held to its file once more: the name must still be the file's, which
+        // is then left as it is. A name typed by hand goes into the file's Name line.
+        const result = await this.writeHeld(botId, name, bot.name, op, opId, claimedAt, epoch, {
+          heldToFile: !byHand,
+          stepped: byHand,
+          entry: origin.run,
+        }).catch(async (error: unknown) => {
+          // Thrown only before anything was written: the claim and its entry go.
+          await this.release(op, opId, botId, origin.run, claimedAt);
+          throw error;
+        });
+        if (result.kind === "unsent") continue;
+        if (result.kind === "refused") {
+          await this.release(op, opId, botId, origin.run, claimedAt);
+          // Another writer put another name in the file meanwhile: not this rename's. With no
+          // file read free, a bot's own rename gives way too, as every check of its file does.
+          if (result.reason === "not-file-name" || (result.reason === "busy" && !byHand)) {
+            if (epoch === this.epoch) this.giveUp(botId);
+            return;
           }
-          this.ctx.log(`no answer to ${botId}'s rename: ${errorText(error)}`);
+          if (result.reason === "refused" && result.error !== undefined) throw result.error;
+          throw new Error(unwrittenWords(result.reason));
         }
+        if (result.kind === "partial") {
+          // The file has the name, the settings don't: the claim goes, its entry stays, so the
+          // half-made rename is said here and after a restart; nothing is sent again by itself.
+          await this.release(op, opId, botId, origin.run, null);
+          throw new Error(halfWords(name, bot.name, byHand ? "enter" : "rename", result.reason));
+        }
+        if (result.kind === "unknown")
+          this.ctx.log(`no answer to ${botId}'s rename: ${errorText(result.error)}`);
         sent = true;
         // Sent: this device keeps its own copy of what it changed, for its own Undo.
         this.keepApplied({
@@ -1033,14 +1548,33 @@ export class BotNames {
           file: origin.file,
         });
       }
-      if (!sent) throw new Error(NOTHING_SENT);
-      await this.keepPictureOutOfFile(botId, op);
-      // Read back and confirmed only on the connection the rename was sent on (`op`): after a
-      // reconnect its claim stays, for the record to settle by the name the gateway lists.
-      if (this.current(op)) await this.ctx.refreshBots().catch(() => {});
+      if (!sent) {
+        // Each attempt's claim too old to send on: the last one goes, from the connection that
+        // took it, rather than holding the bot until it expires.
+        if (heldAt !== null && this.current(op))
+          await this.release(op, opId, botId, origin.run, heldAt);
+        throw new Error(NOTHING_SENT);
+      }
+      // Read back on the connection the rename was sent on (`op`): the file, the saved settings
+      // and the bot list. After a lost answer this is the check: what each shows is said, and
+      // nothing is sent again. After a reconnect, or with no list, its claim stays, for the
+      // record to settle.
+      const seen = this.current(op) ? await this.readBack(botId) : null;
       if (epoch !== this.epoch || !this.current(op)) throw new Error(CONNECTION_CHANGED_AFTER_SEND);
-      if (this.ctx.bots().find((each) => each.id === botId)?.name !== name)
-        throw new Error(`Rename was sent, but the gateway's bot list doesn't show ${name} yet.`);
+      if (!seen || seen.bots === null) throw new Error(RENAME_UNCONFIRMED);
+      // A bot's own rename left its file to the bot: what it holds now isn't this rename's.
+      if (!allName(seen, name, byHand)) {
+        // Saved in the file and the settings, not yet applied: the list follows.
+        if (
+          (!byHand || seen.file === name) &&
+          seen.saved?.name === name &&
+          seen.saved.identity === name
+        )
+          throw new Error(`Rename was sent, but the gateway's bot list doesn't show ${name} yet.`);
+        throw new Error(
+          `Rename was sent, but it doesn't all show yet. ${whatEachShows(seen)} Wait a moment, then look again.`,
+        );
+      }
       // Confirmed by the bot list: marked done and counted, and the claim let go.
       // Settling the record does this for a claim whose rename the bot list shows; counted once.
       const done = this.ctx.now();
@@ -1051,8 +1585,8 @@ export class BotNames {
         // An entry another device settled away while the rename was on its way is written again:
         // the rename landed, so it has its record, its Undo and its count.
         const changes = entry
-          ? record.changes.map((each) => (each === entry ? { ...each, done } : each))
-          : [...record.changes, { ...change, at: claimAt, done }];
+          ? record.changes.map((each) => (each === entry ? doneAt(each, done) : each))
+          : [...record.changes, doneAt({ ...change, at: claimAt }, done)];
         return withCount({ ...record, changes, claims }, botId, dayOf(claimAt));
       }).catch((error: unknown) => {
         this.ctx.log(`could not mark ${botId}'s rename done: ${errorText(error)}`);
@@ -1061,13 +1595,130 @@ export class BotNames {
       // Renamed, but not saved to the record: said, since its Undo and count may then be missing.
       line({ status: "renamed", error: recorded === "written" ? null : UNRECORDED });
     } catch (error) {
-      line({
-        status: "failed",
-        error: this.ctx.missingScope(error)
-          ? "The gateway refused: renaming a bot needs admin access."
-          : errorText(error).slice(0, MAX_NAME_ERROR_CHARS),
-      });
+      const said = this.ctx.missingScope(error)
+        ? "The gateway refused: renaming a bot needs admin access."
+        : errorText(error).slice(0, MAX_NAME_ERROR_CHARS);
+      // Typed by hand: the field says it, and the conversation keeps the line it had.
+      if (byHand) {
+        if (epoch === this.epoch) {
+          if (before) this.setLine(before);
+          else this.drop(botId);
+        }
+        throw new Error(said, { cause: error });
+      }
+      line({ status: "failed", error: said });
     }
+  }
+
+  /**
+   * A name the person typed for a bot, from where its name is shown (F-026, F-038): the one rename
+   * path, `apply`, with its claim, its record and its Undo. `seen` is the name the field started
+   * from; nothing is sent once the bot is called otherwise. Settles once the bot list shows the
+   * name, and throws what stopped it, nothing renamed, or what isn't confirmed.
+   */
+  async rename(botId: string, typed: string, seen: string, stamp: GatewayStamp): Promise<void> {
+    if (!sameStamp(this.ctx.stamp(), stamp)) throw new Error(OTHER_GATEWAY);
+    const name = plainName(typed);
+    if (name === null) throw new Error("A bot needs a name.");
+    if (name === seen) return;
+    const run = runTag(`hand\n${botId}\n${this.ctx.now()}\n${Math.random()}`);
+    const origin: RenameOrigin = { whose: "person", source: null, run, file: runTag(seen) };
+    await this.apply(botId, name, origin, stamp, this.epoch, seen, true, this.ctx.generation());
+  }
+
+  /**
+   * Holding a claim (`opId`, taken at `claimedAt` on `op`'s connection): write `name` for the bot
+   * (`writeName`), each write only while that connection, admin, the claim's age, the bot's name
+   * as listed (`was`) and no other bot having `name` still hold. Once the file names it, the record says so for the claim
+   * and, for a rename, its change (`entry`), before the settings are written: `step: "settings"`
+   * when this write put the name in the file, and no step when the file already had it, which
+   * leaves the settings the only write, settled by the bot list as before.
+   */
+  private writeHeld(
+    botId: string,
+    name: string,
+    was: string,
+    op: RecordOp,
+    opId: string,
+    claimedAt: number,
+    epoch: number,
+    options: { heldToFile: boolean; stepped: boolean; entry?: string },
+  ): Promise<NameWriteResult> {
+    return writeName(
+      {
+        request: (method, params) => this.ctx.request(method, params),
+        mayWrite: () =>
+          epoch === this.epoch &&
+          this.current(op) &&
+          this.ctx.canRename() &&
+          this.ctx.now() - claimedAt < CLAIM_SEND_MS &&
+          this.ctx.bots().find((each) => each.id === botId)?.name === was &&
+          !nameTaken(this.ctx.bots(), botId, name),
+        certainRefusal: (error) => this.ctx.certainRefusal(error),
+        expectedWorkspace: () => this.ctx.expectedWorkspace(),
+        takeRead: () => this.ctx.takeRead(),
+        filed: async (written) => {
+          // A claim with no step (a bot's own rename) has nothing to note.
+          if (!options.stepped) return;
+          const stepped = <T extends { step?: "file" | "settings" }>(each: T): T => {
+            const { step: _step, ...rest } = each;
+            return (written ? { ...rest, step: "settings" } : rest) as T;
+          };
+          const result = await this.writeRecord(op, (record) => ({
+            ...record,
+            changes:
+              options.entry === undefined
+                ? record.changes
+                : record.changes.map((each) =>
+                    each.run === options.entry && each.bot === botId && each.done === undefined
+                      ? stepped(each)
+                      : each,
+                  ),
+            claims: record.claims.map((each) => (each.op === opId ? stepped(each) : each)),
+          })).catch(() => "unavailable" as const);
+          // Not kept: the record stays at `file`, which only ever claims less than happened.
+          if (result !== "written") this.ctx.log(`could not note ${botId}'s file as named`);
+        },
+      },
+      botId,
+      name,
+      (raw) => raw !== null && (raw === name || plainName(raw) === name),
+      options.heldToFile,
+    );
+  }
+
+  /**
+   * A bot's name in each place, read again: its IDENTITY.md, its saved settings and a fresh bot
+   * list. Each read on its own: one that fails leaves only its own place unread.
+   */
+  private async readBack(botId: string): Promise<NameReadBack> {
+    const bots = await this.ctx.refreshBots().catch(() => null);
+    const saved = await this.ctx
+      .request("config.get", {})
+      .then((answer) => {
+        const entry = settingsEntry(answer, botId);
+        return entry.key === null ? undefined : { name: entry.name, identity: entry.identityName };
+      })
+      .catch(() => undefined);
+    let file: string | null | undefined;
+    const release = this.ctx.takeRead();
+    if (release)
+      try {
+        const read = fileRead(
+          await this.ctx.request("agents.files.get", { agentId: botId, name: IDENTITY_FILE }),
+        );
+        file =
+          read.kind === "missing"
+            ? null
+            : read.kind === "file"
+              ? plainName(fileName(read.content) ?? "")
+              : undefined;
+      } catch {
+        file = undefined;
+      } finally {
+        release();
+      }
+    return { file, saved, listed: bots?.find((each) => each.id === botId)?.name, bots };
   }
 
   /**
@@ -1145,7 +1796,7 @@ export class BotNames {
             ...current,
             claims: [
               ...current.claims.filter((each) => each.op !== opId),
-              { bot: botId, op: opId, run, at: now, undo: true as const },
+              { bot: botId, op: opId, run, at: now, undo: true as const, step: "file" as const },
             ],
           };
         });
@@ -1156,8 +1807,14 @@ export class BotNames {
           throw new Error(`Another bot is taking the name ${change.from}, so nothing was sent.`);
         if (claimed !== "written")
           throw new Error("Clawtrate couldn't hold this Undo on the gateway, so nothing was sent.");
-        const listed = await this.ctx.refreshBots();
-        await this.ctx.sameGateway(stamp);
+        const listed = await this.ctx.refreshBots().catch(async (error: unknown) => {
+          await this.release(op, opId, botId, run, null);
+          throw error;
+        });
+        await this.ctx.sameGateway(stamp).catch(async (error: unknown) => {
+          await this.release(op, opId, botId, run, null);
+          throw error;
+        });
         if (epoch !== this.epoch) throw new Error(NOTHING_SENT);
         // Exactly the name the change gave: a rename since, from anywhere, ends it here.
         if (this.ctx.bots().find((each) => each.id === botId)?.name !== change.to) {
@@ -1175,18 +1832,38 @@ export class BotNames {
           throw new Error(`Another bot is called ${change.from} now, so nothing was sent.`);
         }
         if (!this.current(op) || this.ctx.now() - claimedAt >= CLAIM_SEND_MS) continue;
-        try {
-          await this.ctx.request("agents.update", { agentId: botId, name: change.from });
-        } catch (error) {
-          // A refusal: nothing was written. Any other error: the answer was lost and the name
-          // may be back, which the read below settles.
-          // A refusal: nothing was written, and the claim goes, so Undo can be pressed again.
-          if (this.ctx.certainRefusal(error)) {
-            await this.release(op, opId, botId, run, null);
-            throw error;
-          }
-          this.ctx.log(`no answer to ${botId}'s Undo: ${errorText(error)}`);
+        // The name before goes back into the file's Name line, then the settings: the same write
+        // as a rename's, each step held to what was just read.
+        const result = await this.writeHeld(
+          botId,
+          change.from,
+          change.to,
+          op,
+          opId,
+          claimedAt,
+          epoch,
+          { heldToFile: false, stepped: true },
+        ).catch(async (error: unknown) => {
+          // Thrown only before anything was written: the claim goes, so Undo can be pressed again.
+          await this.release(op, opId, botId, run, null);
+          throw error;
+        });
+        if (result.kind === "unsent") continue;
+        if (result.kind === "refused") {
+          await this.release(op, opId, botId, run, null);
+          if (result.reason === "refused" && result.error !== undefined) throw result.error;
+          if (result.reason === "not-file-name") throw new Error(NO_LONGER);
+          throw new Error(unwrittenWords(result.reason));
         }
+        if (result.kind === "partial") {
+          // The file has the name before again, the settings don't: Undo stays offered, and
+          // pressed again it finds the file done and writes only the settings.
+          await this.release(op, opId, botId, run, null);
+          throw new Error(halfWords(change.from, change.to, "undo", result.reason));
+        }
+        // An answer lost: the name may be back, which the read below settles.
+        if (result.kind === "unknown")
+          this.ctx.log(`no answer to ${botId}'s Undo: ${errorText(result.error)}`);
         sent = true;
       }
       if (!sent) throw new Error(NOTHING_SENT);
@@ -1194,13 +1871,12 @@ export class BotNames {
       restore({ status: "renamed", error: errorText(error).slice(0, MAX_NAME_ERROR_CHARS) });
       throw error;
     }
-    await this.keepPictureOutOfFile(botId, op);
-    // What the gateway lists now, read again on the very connection Undo was sent on (`op`). A
-    // list that couldn't be read there says nothing of Undo: its claim stays, for the record to
-    // settle by the name listed.
-    const reread = this.current(op) ? await this.ctx.refreshBots().catch(() => null) : null;
+    // Each place read again on the very connection Undo was sent on (`op`). A list that couldn't
+    // be read there says nothing of Undo: its claim stays, for the record to settle.
+    const seen = this.current(op) ? await this.readBack(botId) : null;
+    const reread = seen?.bots ?? null;
     // A reply set aside, or none: nothing said of Undo, and its claim stays.
-    if (!reread || !this.current(op)) {
+    if (!seen || !reread || !this.current(op)) {
       // Undo stays offered: pressed again, it takes this claim again.
       restore({ status: "renamed", error: UNCONFIRMED });
       return;
@@ -1225,12 +1901,15 @@ export class BotNames {
     if (this.unrecorded.size > MAX_NAME_CARDS)
       this.unrecorded.delete(this.unrecorded.keys().next().value!);
     const kept = await this.flushDeclines({ stamp, generation: this.ctx.generation() });
+    // The list shows the name back; the file and the saved settings are said when they don't.
+    const elsewhere = allName(seen, change.from) ? null : whatEachShows(seen);
+    const unkept = kept
+      ? null
+      : "Clawtrate couldn't save this Undo to the gateway's record yet, so another device may still show the rename.";
     restore({
       status: "undone",
       after,
-      error: kept
-        ? null
-        : "Clawtrate couldn't save this Undo to the gateway's record yet, so another device may still show the rename.",
+      error: [elsewhere, unkept].filter((each) => each !== null).join(" ") || null,
     });
   }
 
@@ -1332,6 +2011,55 @@ export class BotNames {
   }
 
   /**
+   * After a run, the bot's identity file names it `name` but nothing shows the run wrote it: one
+   * line, "‹from› now calls itself ‹name›.", with Rename to ‹name› (a rename by hand).
+   * Once per name on this device; never for a name the person undid or declined (an Undo's
+   * decline in the record, or an earlier build's Not now), nor over a change under way. It closes
+   * when pressed, when the bot is renamed otherwise, or when the file's name goes back.
+   */
+  private async offer(
+    botId: string,
+    from: string,
+    name: string,
+    stamp: GatewayStamp,
+    epoch: number,
+  ): Promise<void> {
+    const key = `${stamp.gatewayId}\n${botId}\n${name}`;
+    // What the person undid or declined is in the record: read it first if it isn't here.
+    if (!this.published || !sameStamp(this.published.stamp, stamp)) await this.loadRecord();
+    const undone = (this.published?.changes ?? []).some(
+      (each) => each.bot === botId && each.to === name && each.undone !== undefined,
+    );
+    const declined = this.declines.some((each) => each.bot === botId && each.name === name);
+    if (this.offered.has(key) || undone || declined) return this.reconcile();
+    if (await this.legacyDeclined(stamp, botId, name)) return this.reconcile();
+    const shown = this.lines.get(botId)?.line;
+    if (
+      epoch !== this.epoch ||
+      !sameStamp(this.ctx.stamp(), stamp) ||
+      ["renaming", "undoing"].includes(shown?.status ?? "") ||
+      this.ctx.bots().find((each) => each.id === botId)?.name !== from
+    )
+      return;
+    this.offered.add(key);
+    if (this.offered.size > MAX_NAME_CARDS)
+      this.offered.delete(this.offered.values().next().value!);
+    this.setLine({
+      botId,
+      from,
+      to: name,
+      stamp,
+      run: runTag(`found\n${botId}\n${name}`),
+      whose: "file",
+      source: null,
+      status: "found",
+      reason: null,
+      after: null,
+      error: null,
+    });
+  }
+
+  /**
    * Put a line away on this device, only while it is the line of the change `run` names, read on
    * the gateway and target `stamp` names: a newer line that replaced it meanwhile, or the same
    * change's line restored after the target changed, stays. Nothing is sent.
@@ -1388,14 +2116,54 @@ export class BotNames {
    * for a change still under way here, or set here after it, stays; one closed here stays closed.
    */
   private reconcile(): void {
+    // A line offering a name closes once the bot is renamed some other way, record read or not.
+    for (const { line } of [...this.lines.values()])
+      if (
+        line.status === "found" &&
+        this.ctx.bots().find((bot) => bot.id === line.botId)?.name !== line.from
+      )
+        this.drop(line.botId);
     const record = this.published;
     if (!record || !sameStamp(record.stamp, this.ctx.stamp())) return;
     const bots = this.ctx.bots();
+    // Whether `run` is a change of the bot the record lists before `latest`: its line is replaced
+    // by the later one's, whenever this device set it.
+    const earlier = (botId: string, run: string, latest: NameRecordChange) => {
+      const at = record.changes.findIndex((each) => each.bot === botId && each.run === run);
+      return at !== -1 && at < record.changes.indexOf(latest);
+    };
     for (const bot of bots) {
-      const latest = record.changes.filter((each) => each.bot === bot.id).at(-1);
+      // A rename half made, its bot's latest change: said as it is, here and after a restart.
+      const last = record.changes.findLast((each) => each.bot === bot.id);
+      if (last && halfMade(last, bots) && !this.dismissed.has(last.run)) {
+        const shown = this.lines.get(bot.id);
+        if (
+          shown &&
+          (["renaming", "undoing"].includes(shown.line.status) || shown.line.run === last.run)
+        )
+          continue;
+        this.setLine({
+          botId: bot.id,
+          from: last.from,
+          to: last.to,
+          stamp: record.stamp,
+          run: last.run,
+          whose: last.whose,
+          source: last.source,
+          status: "failed",
+          reason: null,
+          after: null,
+          error: halfWords(last.to, bot.name, "rename"),
+        });
+        continue;
+      }
+      // A later claim still under way doesn't hide the line of the change before it that landed.
+      const latest = record.changes.findLast(
+        (each) =>
+          each.bot === bot.id && (each.undone !== undefined || landed(each, record.changes, bots)),
+      );
       if (!latest || this.dismissed.has(latest.run)) continue;
       const undone = latest.undone !== undefined;
-      if (!undone && !landed(latest, record.changes, bots)) continue;
       const shown = this.lines.get(bot.id);
       if (shown && ["renaming", "undoing"].includes(shown.line.status)) continue;
       if (shown && shown.line.run === latest.run) {
@@ -1403,7 +2171,12 @@ export class BotNames {
         const status = shown.line.status;
         if (!undone && (status === "renamed" || status === "undone")) continue;
         if (undone && status === "undone") continue;
-      } else if (shown && shown.at > (latest.undone ?? latest.done ?? latest.at)) continue;
+      } else if (
+        shown &&
+        shown.at > (latest.undone ?? latest.done ?? latest.at) &&
+        !earlier(bot.id, shown.line.run, latest)
+      )
+        continue;
       this.setLine({
         botId: bot.id,
         from: latest.from,
@@ -1455,7 +2228,9 @@ export class BotNames {
     const entries = asRecord(result.entries) ?? {};
     const raw = Object.hasOwn(entries, NAME_RECORD_KEY) ? entries[NAME_RECORD_KEY] : null;
     const record = this.own(stamp, parseNameRecord(raw, this.ctx.now()));
-    if (current) this.show(stamp, settled(record, this.ctx.bots(), this.ctx.now()));
+    // Shown with nothing settled by the bot list kept here, which can be older than a claim: a
+    // rename a claim still holds isn't one until a write settles it from a list read after it.
+    if (current) this.show(stamp, unclaimed(record));
     return { record, raw };
   }
 
@@ -1475,6 +2250,7 @@ export class BotNames {
   /** Publish the record's changes for the bots' settings, and let the lines follow it. */
   private show(stamp: GatewayStamp, record: NameRecord): void {
     this.published = { stamp, changes: record.changes };
+    this.declines = record.declined;
     this.ctx.publishRecord(this.published);
     this.reconcile();
   }
@@ -1513,71 +2289,14 @@ export class BotNames {
       });
       if (result?.status === "ok") {
         written?.(value);
-        if (this.current(op)) this.show(op.stamp, this.own(op.stamp, value));
+        // Shown as a read shows it: a claim the write couldn't settle (no list fetched after it)
+        // isn't shown as a rename from the bot list kept here. What was written stays as it is.
+        if (this.current(op)) this.show(op.stamp, unclaimed(this.own(op.stamp, value)));
         return "written";
       }
       if (result?.status !== "conflict") return "unavailable";
     }
     throw new Error("The record of changes kept changing on another device.");
-  }
-
-  /**
-   * `agents.update` writes every identity field the config holds into IDENTITY.md, the picture
-   * as an `Avatar` line of up to 32 KB that every run would carry (R38). Take that line out
-   * again, held to the file just read, as New bot's first step does (`endFirstRun`); the picture
-   * stays in the config, which takes precedence over the file. Only a line with the config's own
-   * picture goes: a bot whose picture lives only in its file keeps it. The rename has landed
-   * whatever happens here, so a failure is only logged.
-   */
-  private async keepPictureOutOfFile(botId: string, op: RecordOp): Promise<void> {
-    // Each request only on the connection the rename or Undo was sent on, and the write only
-    // while it may still change bots.
-    const live = () => this.current(op);
-    // Within the client's file reads like every other read: with none free it is left for the
-    // next rename, which a copied picture doesn't keep from coming.
-    const release = this.ctx.takeRead();
-    if (!release) {
-      this.ctx.log(`left the picture in ${botId}'s IDENTITY.md: no file read was free`);
-      return;
-    }
-    try {
-      const configPicture = async () => {
-        const config = asRecord(await this.ctx.request("config.get", {}));
-        const entry = asRecord(asRecord(asRecord(config?.config)?.agents)?.entries)?.[botId];
-        return asRecord(asRecord(entry)?.identity)?.avatar;
-      };
-      if (!live()) return;
-      const picture = await configPicture();
-      if (!live() || typeof picture !== "string" || !picture.startsWith("data:")) return;
-      const file = asRecord(
-        asRecord(
-          await this.ctx.request("agents.files.get", { agentId: botId, name: "IDENTITY.md" }),
-        )?.file,
-      );
-      if (!live()) return;
-      const content = typeof file?.content === "string" ? file.content : null;
-      const hash =
-        typeof file?.hash === "string" && /^[a-f0-9]{64}$/i.test(file.hash) ? file.hash : null;
-      if (content === null || hash === null) return;
-      const kept = content
-        .split(/(?<=\n)/)
-        .filter((line) => line.replace(/\r?\n$/, "") !== `- Avatar: ${picture}`)
-        .join("");
-      if (kept === content) return;
-      // Read again just before the write: a picture taken out of the config meanwhile lives only
-      // in the file now, and its line stays. The gateway offers no precondition on the config.
-      if ((await configPicture()) !== picture || !live() || !this.ctx.canRename()) return;
-      await this.ctx.request("agents.files.set", {
-        agentId: botId,
-        name: "IDENTITY.md",
-        content: kept,
-        expectedHash: hash,
-      });
-    } catch (error) {
-      this.ctx.log(`could not take the picture out of ${botId}'s IDENTITY.md: ${errorText(error)}`);
-    } finally {
-      release();
-    }
   }
 
   /**
@@ -1630,6 +2349,13 @@ export class BotNames {
  * none settles no rename by name.
  * A claim abandoned past `CLAIM_EXPIRY_MS` is let go too, and a rename it held that the list shows
  * never landed is taken back; with no list it is left as it is. Any other claim stays as it is.
+ *
+ * The list shows only the settings. A claim whose write of the file and then the settings hadn't
+ * got past the file (`step: "file"`) is never settled as landed by the list: the file may not
+ * name it. Let go when abandoned, its rename is kept unconfirmed while the list shows its name,
+ * and taken back otherwise. One past the file (`settings`) that the list shows never landed is
+ * kept as half made, its file naming the new name. A claim of an earlier build (no `step`) is
+ * settled by the list, as it was.
  */
 export function settled(
   record: NameRecord,
@@ -1643,7 +2369,11 @@ export function settled(
     const entry = next.changes.find((each) => each.run === claim.run && each.bot === claim.bot);
     const stale = now - claim.at >= CLAIM_EXPIRY_MS;
     const live = !!entry && entry.undone === undefined;
-    const landedHere = live && name !== undefined && name === (claim.undo ? entry.from : entry.to);
+    const landedHere =
+      live &&
+      claim.step !== "file" &&
+      name !== undefined &&
+      name === (claim.undo ? entry.from : entry.to);
     if (!landedHere && !stale) continue;
     next = { ...next, claims: next.claims.filter((each) => each !== claim) };
     if (!live) continue;
@@ -1658,19 +2388,37 @@ export function settled(
         ? withCount(
             {
               ...next,
-              changes: next.changes.map((each) => (each === entry ? { ...each, done: now } : each)),
+              changes: next.changes.map((each) => (each === entry ? doneAt(each, now) : each)),
             },
             entry.bot,
             // Counted on its claim's day, as the device that took it counts it.
             dayOf(claim.at),
           )
-        : bots
+        : bots && entry.step !== "settings" && name !== entry.to
           ? { ...next, changes: next.changes.filter((each) => each !== entry) }
           : next;
     }
   }
   return next;
 }
+
+/** A change marked done: how far its write got no longer matters. */
+function doneAt(change: NameRecordChange, done: number): NameRecordChange {
+  const { step: _step, ...rest } = change;
+  return { ...rest, done };
+}
+
+/** The record without the renames a claim still holds: none is confirmed yet. */
+const unclaimed = (record: NameRecord): NameRecord => ({
+  ...record,
+  changes: record.changes.filter(
+    (each) =>
+      each.done !== undefined ||
+      !record.claims.some(
+        (claim) => !claim.undo && claim.run === each.run && claim.bot === each.bot,
+      ),
+  ),
+});
 
 /**
  * One more confirmed rename of `bot` on `day`. Counts from before the day before go; the others

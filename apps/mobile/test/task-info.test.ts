@@ -1,0 +1,333 @@
+// Task details drawn on its own, on the engine and on a gateway: the Files part when the engine
+// refuses the task's files, the same read failing on a gateway, and the line under the title.
+// React Native's components are host elements that keep their props, as in settings.test.ts.
+
+import { initialState, type Bot, type BridgeCommand, type ClawtrateState } from "@clawtrate/core";
+import { NotAvailable } from "@clawtrate/engine-client";
+import { createElement } from "react";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { initialComputerState, type ComputerPane } from "../../../packages/core/src/computer.ts";
+import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
+import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { TaskInfo } from "../src/screens/TaskInfo.tsx";
+import { themeFor, ThemeContext } from "../src/theme/index.ts";
+
+const sheets = vi.hoisted(
+  () => [] as Array<{ options: string[]; choose: (index: number) => void }>,
+);
+
+vi.mock("react-native", async () => ({
+  ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  View: "View",
+  Text: "Text",
+  Image: "Image",
+  ScrollView: "ScrollView",
+  Pressable: "Pressable",
+  TextInput: "TextInput",
+  ActivityIndicator: "ActivityIndicator",
+  ActionSheetIOS: {
+    showActionSheetWithOptions: (
+      { options }: { options: string[] },
+      choose: (index: number) => void,
+    ) => sheets.push({ options, choose }),
+    dismissActionSheet: () => {},
+  },
+  Keyboard: {
+    dismiss: () => {},
+    addListener: () => ({ remove: () => {} }),
+    metrics: () => undefined,
+  },
+  useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
+  AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+  AccessibilityInfo: {
+    addEventListener: () => ({ remove: () => {} }),
+    isReduceMotionEnabled: async () => true,
+    sendAccessibilityEvent: () => {},
+    announceForAccessibilityWithOptions: () => {},
+  },
+}));
+vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaView: "SafeAreaView",
+  SafeAreaListener: "SafeAreaListener",
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
+vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
+vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
+vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
+vi.mock("../src/host/index.ts", () => ({}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const stamp = { gatewayId: "computer", target: 1 };
+const BOT = { id: "ada", name: "Ada" } as Bot;
+const TASK = { key: "task-1", botId: "ada", sessionId: "task-1", title: "Water the beds" };
+const MAIN = { key: "main-1", botId: "ada", sessionId: "main-1", title: "Ada", isMain: true };
+const state: ClawtrateState = {
+  ...initialState,
+  connection: { ...initialState.connection, status: "connected", ...stamp, connectedAt: 5 },
+  discovery: {
+    ...initialState.discovery,
+    status: "ready",
+    tasksRead: { ...stamp, connectedAt: 5 },
+  },
+};
+const VIEWER = "viewer-1";
+const drawn: ReactTestRenderer[] = [];
+
+afterEach(() => {
+  for (const renderer of drawn.splice(0)) act(() => renderer.unmount());
+  sheets.length = 0;
+});
+
+async function draw(
+  task: typeof TASK | typeof MAIN,
+  listTaskFiles: () => Promise<unknown>,
+  engine: boolean,
+  shown = state,
+  transcript?: unknown,
+) {
+  const send = vi.fn(async (command: BridgeCommand) => {
+    if (command.type === "listTaskFiles") return listTaskFiles();
+    throw new Error(`unexpected ${command.type}`);
+  });
+  const runtime = {
+    send,
+    client: { store: { get: () => shown, subscribe: () => () => {} } },
+    session: { computerViewer: () => VIEWER },
+    redact: (text: string) => text,
+    readOn: () => null,
+    ...(engine && { engine: true }),
+  } as unknown as Runtime;
+  const tree = () =>
+    createElement(
+      RuntimeContext.Provider,
+      { value: runtime },
+      createElement(
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(TaskInfo, {
+          state: shown,
+          opened: stamp,
+          task: { ...task, status: "idle", updatedAt: 1, preview: null, unread: false },
+          bot: BOT,
+          transcript,
+          onClose: () => {},
+          left: 0,
+          onPreviewChat: undefined,
+        } as Parameters<typeof TaskInfo>[0]),
+      ),
+    );
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(tree());
+  });
+  // The read starts after a turn of the event loop, as the screen's does.
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+  drawn.push(renderer);
+  /** Draws the screen again over a new state, as the app does when the connection changes. */
+  const redraw = (now: ClawtrateState) => {
+    shown = now;
+    return act(async () => renderer.update(tree()));
+  };
+  return Object.assign(renderer, { redraw });
+}
+
+const textOf = (node: ReactTestInstance | string): string =>
+  typeof node === "string" ? node : node.children.map(textOf).join("");
+const texts = (renderer: ReactTestRenderer) =>
+  renderer.root.findAll((node) => (node.type as unknown) === "Text").map(textOf);
+const byId = (renderer: ReactTestRenderer, id: string) =>
+  renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+const buttons = (renderer: ReactTestRenderer) =>
+  renderer.root
+    .findAll((node) => (node.type as unknown) === "Pressable")
+    .map((node) => node.props.accessibilityLabel as string | undefined);
+
+describe("Task details", () => {
+  it("keeps the computer's login fields above the keyboard as the chat's composer is kept (#2060)", async () => {
+    const signIn: ClawtrateState = {
+      ...state,
+      computer: {
+        ...initialComputerState,
+        desktop: true,
+        panes: {
+          [VIEWER]: {
+            key: TASK.key,
+            desktop: {
+              status: "sign-in",
+              n: 0,
+              asks: "account",
+              refused: false,
+              control: false,
+            },
+          } as ComputerPane,
+        },
+      },
+    };
+    const renderer = await draw(TASK, () => Promise.resolve({ files: [] }), false, signIn);
+    const padding = renderer.root.findByType(KeyboardPadding);
+    const inside = (id: string) =>
+      padding.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+    expect(inside("phone-computer-name")).toHaveLength(1);
+    expect(inside("phone-computer-password")).toHaveLength(1);
+  });
+
+  it("says in one grey line that the task's files the engine refuses aren't available yet, with no Try again, Modified, Refresh or Checking…", async () => {
+    const renderer = await draw(TASK, () => Promise.reject(new NotAvailable()), true);
+    const line = byId(renderer, "task-files-not-yet");
+    expect(line.map(textOf)).toEqual(["This task's files aren't available yet."]);
+    const muted = themeFor("dark").c["text-muted"];
+    expect([line[0]!.props.style].flat(2)).toContainEqual(
+      expect.objectContaining({ color: muted }),
+    );
+    expect(byId(renderer, "task-files-error")).toEqual([]);
+    expect(buttons(renderer)).not.toContain("Try again");
+    expect(buttons(renderer).some((label) => label?.startsWith("Sorted by"))).toBe(false);
+    expect(buttons(renderer)).not.toContain("Refresh");
+    expect(texts(renderer)).not.toContain("Checking…");
+    // The bot's own folder is still there: the engine answers it.
+    expect(texts(renderer)).toContain("Ada's workspace");
+  });
+
+  const listed = (files: Array<{ name: string; updatedAt: number }>) => () =>
+    Promise.resolve({
+      key: TASK.key,
+      files: files.map((file) => ({
+        ...file,
+        path: file.name,
+        workspacePath: file.name,
+        kind: "modified",
+        missing: false,
+        size: 45,
+      })),
+      omitted: 0,
+      checkedAt: 2,
+    });
+  const fileRows = (renderer: ReactTestRenderer) =>
+    byId(renderer, "task-file-row").map((row) => row.props.accessibilityLabel as string);
+
+  it("F-446: with no files, shows only No files yet and the workspace, with no sort, Refresh or Checked line (#2432)", async () => {
+    const renderer = await draw(TASK, listed([]), false);
+    expect(texts(renderer)).toContain("No files yet");
+    expect(texts(renderer)).toContain("Ada's workspace");
+    expect(buttons(renderer).some((label) => label?.startsWith("Sort"))).toBe(false);
+    expect(buttons(renderer)).not.toContain("Refresh");
+    expect(texts(renderer).some((text) => /Checked|Checking/.test(text))).toBe(false);
+  });
+
+  it("F-448: with no files and the connection gone, still says when the list was last checked, with no sort or Refresh (#2432)", async () => {
+    const renderer = await draw(TASK, listed([]), false);
+    await renderer.redraw({
+      ...state,
+      connection: { ...state.connection, status: "disconnected", connectedAt: null },
+    });
+    expect(texts(renderer)).toContain("No files yet");
+    expect(texts(renderer).some((text) => text.startsWith("Last checked "))).toBe(true);
+    expect(buttons(renderer).some((label) => label?.startsWith("Sort"))).toBe(false);
+    expect(buttons(renderer)).not.toContain("Refresh");
+    // No empty row of controls leaves a gap above the line.
+    expect(byId(renderer, "task-files-controls")).toEqual([]);
+  });
+
+  it("F-448: with no files, still offers Refresh once commands ran since the check (#2432)", async () => {
+    const commanded = {
+      items: [],
+      runs: [
+        {
+          steps: [
+            { kind: "tool", toolName: "exec", commandBearing: true, startedAt: 3, endedAt: 4 },
+          ],
+        },
+      ],
+    };
+    const renderer = await draw(TASK, listed([]), false, state, commanded);
+    expect(texts(renderer)).toContain("Commands ran since then. Refresh to see what they changed.");
+    expect(buttons(renderer)).toContain("Refresh");
+    expect(buttons(renderer).some((label) => label?.startsWith("Sort"))).toBe(false);
+  });
+
+  /** A task whose one command step ran over these times; the listing says it was checked at 2. */
+  const commandAt = (startedAt: number | null, endedAt: number | null) => ({
+    items: [],
+    runs: [{ steps: [{ kind: "tool", toolName: "exec", status: "done", startedAt, endedAt }] }],
+  });
+
+  it("F-448: with no files, a command that started before the check and ended after it still offers Refresh (#2432)", async () => {
+    const renderer = await draw(TASK, listed([]), false, state, commandAt(1, 3));
+    expect(texts(renderer)).toContain("Commands ran since then. Refresh to see what they changed.");
+    expect(buttons(renderer)).toContain("Refresh");
+    // Checked after it ended: nothing since.
+    const settled = await draw(TASK, listed([]), false, state, commandAt(1, 1.5));
+    expect(buttons(settled)).not.toContain("Refresh");
+  });
+
+  it("F-448: on the engine, a command with no time keeps Refresh on an empty list, with no line it can't back (#2504)", async () => {
+    const renderer = await draw(TASK, listed([]), true, state, commandAt(null, null));
+    expect(buttons(renderer)).toContain("Refresh");
+    expect(texts(renderer).some((text) => text.startsWith("Commands ran since then"))).toBe(false);
+    expect(buttons(renderer).some((label) => label?.startsWith("Sort"))).toBe(false);
+  });
+
+  it("F-446: with files, Sort says its order and its menu sorts by name and back by modified time (#2432)", async () => {
+    const renderer = await draw(
+      TASK,
+      listed([
+        { name: "a.txt", updatedAt: 1 },
+        { name: "z.txt", updatedAt: 5 },
+      ]),
+      false,
+    );
+    expect(buttons(renderer)).toContain("Refresh");
+    expect(fileRows(renderer).join()).toMatch(/^z\.txt.*,a\.txt/);
+    const choose = async (option: string) => {
+      const sort = renderer.root.find(
+        (node) =>
+          (node.type as unknown) === "Pressable" &&
+          String(node.props.accessibilityLabel).startsWith("Sort: "),
+      );
+      await act(async () => sort.props.onPress({ nativeEvent: {} }));
+      const sheet = sheets.at(-1)!;
+      expect(sheet.options).toEqual(["Name", "Modified, newest first", "Cancel"]);
+      await act(async () => sheet.choose(sheet.options.indexOf(option)));
+    };
+    expect(buttons(renderer)).toContain("Sort: Modified, newest first");
+    await choose("Name");
+    expect(buttons(renderer)).toContain("Sort: Name");
+    expect(fileRows(renderer).join()).toMatch(/^a\.txt.*,z\.txt/);
+    await choose("Cancel");
+    expect(fileRows(renderer).join()).toMatch(/^a\.txt.*,z\.txt/);
+    await choose("Modified, newest first");
+    expect(buttons(renderer)).toContain("Sort: Modified, newest first");
+    expect(fileRows(renderer).join()).toMatch(/^z\.txt.*,a\.txt/);
+  });
+
+  it.each([true, false])(
+    "keeps a failed read's words and Try again (on the engine: %s)",
+    async (engine) => {
+      const renderer = await draw(
+        TASK,
+        () => Promise.reject(new Error("Not connected to the engine.")),
+        engine,
+      );
+      expect(byId(renderer, "task-files-error").map(textOf)).toEqual([
+        "Couldn't load this task's files. Not connected to the engine.Try again",
+      ]);
+      expect(buttons(renderer)).toContain("Try again");
+      expect(buttons(renderer)).toContain("Refresh");
+      expect(byId(renderer, "task-files-not-yet")).toEqual([]);
+    },
+  );
+
+  it.each([true, false])(
+    "never says a main conversation's name again under its title (on the engine: %s)",
+    async (engine) => {
+      const files = () => Promise.reject(new Error("no files"));
+      const main = await draw(MAIN, files, engine);
+      expect(texts(main).filter((text) => text === "Ada")).toHaveLength(1);
+      const other = await draw(TASK, files, engine);
+      expect(texts(other)).toEqual(expect.arrayContaining(["Water the beds", "Ada"]));
+    },
+  );
+});

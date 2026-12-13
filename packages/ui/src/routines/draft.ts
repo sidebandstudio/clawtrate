@@ -3,7 +3,12 @@
 // and the preview. A draft opened on a routine keeps the routine's own fields
 // (`original`), so a save writes only what the person changed.
 
-import type { Routine, RoutineFields, RoutineSchedule } from "@clawtrate/core";
+import {
+  MAX_ENGINE_ROUTINE_TEXT_BYTES,
+  type Routine,
+  type RoutineFields,
+  type RoutineSchedule,
+} from "@clawtrate/core";
 import { Cron } from "croner";
 import {
   occurrences,
@@ -12,6 +17,7 @@ import {
   zonedTime,
   type Cron as ParsedCron,
 } from "./schedule.ts";
+import { atStart } from "../format.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -37,6 +43,11 @@ export type Draft = {
   date: string;
   /** The zone the times are in; "auto" writes this device's zone as a fixed name. */
   tz: string;
+  /**
+   * The person chose `tz` (F-196), or it is the routine's own: a new routine's untouched zone
+   * follows its bot, and a chosen one is kept.
+   */
+  tzChosen: boolean;
   /** A cron expression from More: while filled, it replaces the choice list. */
   cron: string;
   target: Routine["target"];
@@ -101,16 +112,43 @@ function plain(cron: ParsedCron | null): cron is ParsedCron {
 const sorted = (days: Iterable<number>) =>
   [...new Set([...days].map((day) => day % 7))].sort((a, b) => a - b);
 
-/** The zone most of a bot's routines use, for a new one (section 9). */
-export function usualZone(routines: Routine[], botId: string): string | null {
-  const counts = new Map<string, number>();
-  for (const each of routines)
-    if (each.botId === botId && each.schedule.tz)
-      counts.set(each.schedule.tz, (counts.get(each.schedule.tz) ?? 0) + 1);
-  return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+/** Whether `tz` names a time zone this device knows (an IANA name such as "Europe/London"). */
+function knownZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-export function newDraft(botId: string, routines: Routine[], now: number): Draft {
+/**
+ * The zone a bot's new routine starts in (F-196, section 9): the one valid zone its routines use
+ * more than any other. Null, so Auto-detect, when none has one, two or more share the most, or
+ * `complete` is false: a list that leaves some of the bot's routines out can't say which is most.
+ */
+export function usualZone(routines: Routine[], botId: string, complete = true): string | null {
+  if (!complete) return null;
+  const counts = new Map<string, number>();
+  for (const each of routines) {
+    const tz = each.schedule.tz;
+    if (each.botId === botId && tz && knownZone(tz)) counts.set(tz, (counts.get(tz) ?? 0) + 1);
+  }
+  const most = Math.max(0, ...counts.values());
+  const leaders = [...counts].filter(([, count]) => count === most);
+  return leaders.length === 1 ? leaders[0]![0] : null;
+}
+
+/** The draft moved to another bot: an untouched zone follows the bot (F-196); a chosen one stays. */
+export function forBot(draft: Draft, botId: string, routines: Routine[], complete = true): Draft {
+  return {
+    ...draft,
+    botId,
+    ...(draft.tzChosen ? {} : { tz: usualZone(routines, botId, complete) ?? "auto" }),
+  };
+}
+
+export function newDraft(botId: string, routines: Routine[], now: number, complete = true): Draft {
   return {
     botId,
     name: "",
@@ -121,7 +159,8 @@ export function newDraft(botId: string, routines: Routine[], now: number): Draft
     count: "30",
     unit: "minutes",
     date: wall(now + DAY, viewerZone()).date,
-    tz: usualZone(routines, botId) ?? "auto",
+    tz: usualZone(routines, botId, complete) ?? "auto",
+    tzChosen: false,
     cron: "",
     target: "isolated",
     delivery: "none",
@@ -144,6 +183,7 @@ function readDraft(routine: Routine, now: number): Draft {
     target: routine.target,
     delivery: routine.delivery,
     tz: routine.schedule.tz ?? "auto",
+    tzChosen: true,
   };
   const { schedule } = routine;
   if (routine.gated) return { ...base, locked: schedule };
@@ -182,7 +222,31 @@ function readDraft(routine: Routine, now: number): Draft {
   return { ...base, locked: schedule };
 }
 
-export const zoneOf = (draft: Draft) => (draft.tz === "auto" ? viewerZone() : draft.tz);
+/**
+ * The draft the editor opens with: an existing routine's own, its time and zone kept, so a save
+ * sends its schedule only once the person changes it (F-189); a new routine's in its bot's usual
+ * zone, else this device's (F-196). `complete`: `routines` holds every routine of the bot.
+ */
+export function openingDraft(
+  routine: Routine | undefined,
+  botId: string,
+  routines: Routine[],
+  now: number,
+  complete = true,
+): Draft {
+  return routine ? draftOf(routine, now) : newDraft(botId, routines, now, complete);
+}
+
+/**
+ * The zone the draft's times are read in. Once is always this device's: its date and time are
+ * the viewer's own wall clock, written as an instant.
+ */
+export const zoneOf = (draft: Draft) =>
+  draft.when === "once" && !draft.cron.trim()
+    ? viewerZone()
+    : draft.tz === "auto"
+      ? viewerZone()
+      : draft.tz;
 
 const schedule = (over: Partial<RoutineSchedule>): RoutineSchedule => ({
   kind: "cron",
@@ -304,12 +368,19 @@ const FLOOR = "Routines run at least 5 minutes apart.";
 const NEVER = "This never runs in the next eight years.";
 
 /** What stops a save, before any request is made (section 9). */
-export function problems(draft: Draft, now: number, textLocked = false): Problems {
+export function problems(
+  draft: Draft,
+  now: number,
+  /** The machine the routine runs on, as words name it. */
+  on: string,
+): Problems {
   const out: Problems = {};
   if (!draft.name.trim()) out.name = "Give it a name.";
   else if (draft.name.trim().length > MAX_NAME_CHARS)
     out.name = `Keep the name to ${MAX_NAME_CHARS} characters.`;
-  if (!textLocked && !draft.text.trim()) out.text = "Say what it should do.";
+  if (!draft.text.trim()) out.text = "Say what it should do.";
+  else if (new TextEncoder().encode(draft.text).length > MAX_ENGINE_ROUTINE_TEXT_BYTES)
+    out.text = "This instruction is longer than a routine can hold. Shorten it to save a change.";
   if (draft.locked) return out;
   if (draft.cron.trim()) {
     try {
@@ -317,7 +388,7 @@ export function problems(draft: Draft, now: number, textLocked = false): Problem
         out.cron = FLOOR;
       else if (nextRuns(draft, now).length === 0) out.cron = NEVER;
     } catch (error) {
-      out.cron = `The gateway can't read this: ${(error as Error).message}`;
+      out.cron = `${atStart(on)} can't read this: ${(error as Error).message}`;
     }
     return out;
   }

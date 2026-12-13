@@ -1,0 +1,209 @@
+// On the engine, where a reply would be when the bot's subscription's usage limit stopped it: which
+// subscription is used up and until when, from the record. Two presses, each one write: Move to
+// another of the agent's that isn't used up, then, once moved, the not-run card's own Try again.
+// Past the reset the not-run card shows as it is, with its Try again. Nothing moves or runs by
+// itself. While it says the subscription is used up, View in Providers opens that subscription's
+// own page, the one the turn's record names: a way there, never a write.
+
+import type { AccountsState, BotBinding, ConnectionState } from "@clawtrate/core";
+import { useEffect, useState } from "react";
+import { useBridge } from "../bridge.tsx";
+import { clockTime, fullDate } from "../format.ts";
+import { screenStamp, shownStamp } from "../stamp.ts";
+import { useNow } from "../usage/parts.tsx";
+import { requestProvidersPage } from "./providers-page.ts";
+import {
+  carryOnWith,
+  RUNS_ON_WORDS as W,
+  subscriptionName,
+  type usedUpOf,
+} from "./runs-on-words.ts";
+
+/** "4:20 PM" today; another day's with its date. */
+export const untilWords = (until: number, now: number): string =>
+  new Date(until).toDateString() === new Date(now).toDateString()
+    ? clockTime(until)
+    : fullDate(until);
+
+/** The longest a timer can wait: past it, it fires at once. */
+export const MAX_WAIT_MS = 2 ** 31 - 1;
+
+/** The earliest of `resets` still after `now`; null with none, a limit given no time "for now". */
+export function nextReset(
+  resets: readonly (number | null | undefined)[],
+  now: number,
+): number | null {
+  const ahead = resets.filter((at): at is number => typeof at === "number" && at > now);
+  return ahead.length === 0 ? null : Math.min(...ahead);
+}
+
+/** A clock as `wakeAt` reads it: the time, and a wait that can be stopped. */
+export type WakeClock = { now(): number; after(ms: number, fn: () => void): () => void };
+
+const timers: WakeClock = {
+  now: () => Date.now(),
+  after: (ms, fn) => {
+    const timer = setTimeout(fn, ms);
+    return () => clearTimeout(timer);
+  },
+};
+
+/**
+ * Calls `wake` once `at` has come, never before: each wait no longer than a timer can hold, and
+ * the time read again whenever one ends, so a far reset or a timer that fires early waits on.
+ * Returns the way to stop it.
+ */
+export function wakeAt(at: number, wake: () => void, clock: WakeClock = timers): () => void {
+  let stop = () => {};
+  let stopped = false;
+  const arm = () => {
+    if (stopped) return;
+    const wait = at - clock.now();
+    if (wait <= 0) return wake();
+    stop = clock.after(Math.min(wait, MAX_WAIT_MS), arm);
+  };
+  arm();
+  return () => {
+    stopped = true;
+    stop();
+  };
+}
+
+/**
+ * Now, as `useNow` ticks it, and again the moment the earliest of `resets` still ahead comes, so a
+ * used-up card ends at its reset rather than at the next tick. A changed reset waits for the new
+ * one; with none, nothing waits. Nothing is written when it wakes.
+ */
+export function useNowUntil(resets: readonly (number | null | undefined)[]): number {
+  const ticked = useNow();
+  const [woke, setWoke] = useState(0);
+  const now = Math.max(ticked, woke);
+  const next = nextReset(resets, now);
+  useEffect(() => (next === null ? undefined : wakeAt(next, () => setWoke(Date.now()))), [next]);
+  return now;
+}
+
+/** The not-run card's Try again, as the card holds it: null where it has none. */
+export type Retry = {
+  send: () => void;
+  busy: boolean;
+  error: string | null;
+  /** Nothing is written now: the connection is away, or this chat hasn't caught up on it. */
+  held?: boolean;
+};
+
+export function UsedUp({
+  runId,
+  botName,
+  used,
+  binding,
+  accounts,
+  connection,
+  retry,
+}: {
+  runId: string;
+  botName: string;
+  used: NonNullable<ReturnType<typeof usedUpOf>>;
+  binding: BotBinding;
+  accounts: AccountsState;
+  connection: ConnectionState;
+  retry: Retry | null;
+}) {
+  const bridge = useBridge();
+  const now = useNow();
+  const [moving, setMoving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const name = subscriptionName(used.account, accounts.accounts);
+  // Moved off it since: the bot's subscription is another now.
+  const movedTo =
+    binding.account === used.account.id
+      ? undefined
+      : accounts.accounts.find((each) => each.id === binding.account);
+  // Its writes only on a connection that is connected and may manage, as the engine's other writes.
+  const live = connection.status === "connected" && connection.canAdmin;
+  // Try again only where it wouldn't just stop again: moved. Past the reset, the not-run card shows.
+  const canRetry = live && retry !== null && movedTo !== undefined;
+  const other =
+    live && movedTo === undefined ? carryOnWith(used.account, accounts.accounts, now) : undefined;
+  // One write: the Runs on sheet's move, the bot's model and effort kept.
+  const move = async () => {
+    if (other === undefined || moving) return;
+    setMoving(true);
+    setError(null);
+    try {
+      await bridge.invoke({
+        type: "changeBotAccount",
+        botId: binding.botId,
+        account: other.id,
+        provider: other.provider,
+        model: binding.model ?? "",
+        effort: binding.effort,
+        stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
+      });
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setMoving(false);
+    }
+  };
+  const line =
+    movedTo !== undefined
+      ? W.nowRunsOn(botName, subscriptionName(movedTo, accounts.accounts))
+      : used.until === null
+        ? W.usedUpForNow(name)
+        : W.usedUp(name, untilWords(used.until, now));
+  const refused = error ?? (canRetry ? retry.error : null);
+  return (
+    <div className="card fr-notice" data-testid="used-up" data-run={runId}>
+      <p className="fr-name">{line}</p>
+      {refused && (
+        <p className="fr-line" role="alert">
+          {refused}
+        </p>
+      )}
+      {(canRetry || other || movedTo === undefined) && (
+        <div className="fr-acts">
+          {canRetry ? (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              data-variant="primary"
+              data-testid="used-up-retry"
+              disabled={retry.busy || retry.held === true}
+              onClick={retry.send}
+            >
+              Try again
+            </button>
+          ) : (
+            other && (
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                data-variant="primary"
+                data-testid="move-to"
+                disabled={moving}
+                onClick={() => void move()}
+              >
+                {W.moveTo(subscriptionName(other, accounts.accounts))}
+              </button>
+            )
+          )}
+          {movedTo === undefined && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              data-testid="view-in-providers"
+              data-account={used.account.id}
+              onClick={() => requestProvidersPage(used.account.id)}
+            >
+              {W.viewInProviders}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

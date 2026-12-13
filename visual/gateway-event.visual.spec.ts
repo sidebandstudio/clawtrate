@@ -2,7 +2,9 @@
 // fixture as the host's next snapshot would bring it. On a gateway that writes the event as its
 // own row (OpenClaw 2026.11.10) the row is the gateway's quiet line, its text one step away, at
 // 1440 and phone width in both themes; the bot's answer after it is the bot's. The row has the
-// fields a development instance of 2026.11.10 returned; every name and text is invented.
+// fields a development instance of 2026.11.10 returned; every name and text is invented. The
+// gateway's notice that a task changed (#1061) has the fields a development instance of 2026.10.6
+// returned.
 import { test, type Page } from "@playwright/test";
 import { mapHistory, type ClawtrateState } from "../packages/core/src/index.ts";
 import {
@@ -70,8 +72,29 @@ type Fixture = {
   clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
 };
 
+/** The gateway's notice that a task changed, as OpenClaw 2026.10.6 stores it (#1061). */
+const NOTICE =
+  'Session "agent:otto:backup-check" changed (other actor). Reconcile before acting: session_status sessionKey "agent:otto:backup-check" changesSince 4.';
+const noticeRows = [
+  ...rows.slice(0, 2),
+  {
+    role: "user",
+    timestamp: EPOCH + 60_000,
+    content: NOTICE,
+    idempotencyKey: "run-2:user",
+    provenance: { kind: "internal_system", sourceTool: "session" },
+    __openclaw: {
+      senderIsOwner: false,
+      transport: { channel: "webchat", messageId: "occurrence-1" },
+      id: "notice-1",
+      idempotencyKey: "run-2:user",
+      seq: 3,
+    },
+  },
+];
+
 /** Otto's task's history as the host's next snapshot would have it. */
-async function woken(page: Page) {
+async function woken(page: Page, items = mapHistory(rows, { gatewayEvents: true })) {
   await page.evaluate(
     ({ items, key }) => {
       (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
@@ -82,7 +105,7 @@ async function woken(page: Page) {
         },
       }));
     },
-    { items: mapHistory(rows, { gatewayEvents: true }), key: KEY },
+    { items, key: KEY },
   );
   await settle(page);
 }
@@ -109,6 +132,32 @@ for (const size of [WIDE, PHONE]) {
         await expect(line(page).getByText(/^Exec completed \(5e1f9a3b/)).toBeVisible();
         await settle(page);
         await expect(page).toHaveScreenshot(`gateway-event-open-${theme}-${size.name}.png`);
+      });
+    });
+  }
+}
+
+for (const size of [WIDE, PHONE]) {
+  for (const theme of THEMES) {
+    test.describe(`session notice ${size.name} ${theme}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("#1061: the gateway's notice that a task changed is its quiet line on 2026.10.6, its words one step away as the gateway's own, never a bubble, and matches its baselines", async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`, theme);
+        await woken(page, mapHistory(noticeRows));
+        await expect(line(page)).toBeVisible();
+        await expect(
+          page.getByTestId("transcript").locator(".msg").filter({ hasText: "other actor" }),
+        ).toHaveCount(0);
+        await line(page).getByText("Text that came with it").click();
+        await expect(
+          line(page).getByText("OpenClaw's own notice to the bot that another task changed."),
+        ).toBeVisible();
+        await expect(line(page).getByText(NOTICE)).toBeVisible();
+        await settle(page);
+        await expect(page).toHaveScreenshot(`session-notice-open-${theme}-${size.name}.png`);
       });
     });
   }

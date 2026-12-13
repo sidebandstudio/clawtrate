@@ -9,15 +9,21 @@ import type {
   ApprovalDecision,
   Bot,
   BotMessageCard,
+  InterSessionMessage,
   McpCallCard,
   QuestionCard,
   QuestionItem,
   Run,
   RunState,
   StartedTaskState,
+  StepRaw,
   Task,
+  TranscriptItem,
 } from "@clawtrate/core";
 import { cleanLine, MAX_TITLE_CHARS, startedTaskOf } from "@clawtrate/core";
+import type { RawContent } from "./raw.ts";
+import { timeOf, tookOf } from "./raw-format.ts";
+import type { StepRawState } from "./raw-reads.ts";
 
 // Names ---------------------------------------------------------------------------
 
@@ -133,6 +139,8 @@ export function approvalView(
   card: ApprovalCard,
   bots: Bot[],
   taskBot: Bot | undefined,
+  /** On the engine, the machine the request is for. */
+  on?: string,
 ): ApprovalView {
   const own = taskBot?.name ?? "The bot";
   const asker = nameOf(bots, card.agentId, own);
@@ -188,7 +196,12 @@ export function approvalView(
   } else {
     const change = card.systemAgent;
     summary = {
-      lead: change?.description ?? change?.title ?? "A change to the gateway asks for approval.",
+      lead:
+        change?.description ??
+        change?.title ??
+        (on === undefined
+          ? "A change to the gateway asks for approval."
+          : `A change to ${on} needs your OK.`),
       code: null,
       codeFull: null,
       middle: "",
@@ -217,7 +230,7 @@ export function approvalView(
     ? `${grant.routine ? `The routine ${grant.routine}` : "The routine"} may run this command without asking.`
     : card.kind === "exec"
       ? `The gateway will add this to ${machine ? `${possessive(machine)} allowlist` : "the host's allowlist"}, so ${asker} is not asked again for commands it matches. The gateway decides what that covers; it can be wider than this exact command.`
-      : "The gateway will remember this decision for requests it treats as the same.";
+      : remembers(on);
 
   return {
     title,
@@ -245,6 +258,12 @@ function what(card: ApprovalCard): string {
 }
 
 /** "media-box's"; the gateway's own machine keeps "the gateway's" list. */
+/** What a saved decision on a request that isn't a command is said to do. */
+const remembers = (on?: string) =>
+  on === undefined
+    ? "The gateway will remember this decision for requests it treats as the same."
+    : "Clawtrate remembers this for the same kind of request.";
+
 function possessive(name: string): string {
   return name === "the gateway's machine" ? "the gateway's" : `${name}'s`;
 }
@@ -299,6 +318,8 @@ export function resolvedView(
   bots: Bot[],
   taskBot: Bot | undefined,
   run: Pick<Run, "state" | "stopRequestedAt"> | undefined,
+  /** On the engine, the machine the request was for. */
+  on?: string,
 ): ResolvedView {
   const name = nameOf(bots, card.agentId, taskBot?.name ?? "The bot");
   const noun = card.kind === "exec" ? "command" : "action";
@@ -321,7 +342,7 @@ export function resolvedView(
             ? `${grant.routine ? `The routine ${grant.routine}` : "The routine"} may run this command without asking.`
             : card.kind === "exec"
               ? `Added to ${machine ? possessive(machine) : "the host's"} allowlist. The gateway decides what it covers. Seeing that list needs admin access.`
-              : "The gateway will remember this decision for requests it treats as the same.",
+              : remembers(on),
           winner,
         };
       }
@@ -386,8 +407,10 @@ export function resolvedView(
         tag: ended ? (failed ? "Closed: the run failed" : "Closed: the run ended") : "Closed",
         tone: null,
         sentence: ended
-          ? `${name}'s run has ended and this request is closed. The gateway did not say how it was settled.`
-          : "This request was settled while this app was not watching. The gateway did not say how.",
+          ? `${name}'s run has ended and this request is closed. ${on === undefined ? "The gateway did not say how it was settled." : "How it was settled wasn't recorded."}`
+          : on === undefined
+            ? "This request was settled while this app was not watching. The gateway did not say how."
+            : "This request was settled while this app was not watching. How it was settled wasn't recorded.",
         saved: null,
         winner,
       };
@@ -649,7 +672,9 @@ export function botMessageNote(
     case "call-started":
       return `${s} began this call. Nothing yet shows that it was made.`;
     case "sent":
-      return `${r} received it. No reply yet.`;
+      // A gateway's send that went always carries its status; the engine's carries none, and no
+      // reply tied to it, so it claims none.
+      return card.resultStatus === null ? conversationLine(r) : `${r} received it. No reply yet.`;
     case "recipient-waiting":
       return `${r} is waiting on its user in its own task: it asked a question, or it needs an approval.`;
     case "no-reply":
@@ -797,9 +822,274 @@ export function sentToTask(
   return task && title ? { ...task, title } : null;
 }
 
+/**
+ * What an opened Messaged card says when the engine gave it neither the message nor a reply: the
+ * conversation is in the recipient's task, which "Open in <bot>" opens.
+ */
+export const conversationLine = (recipient: string) =>
+  `The conversation is in ${recipient}'s task.`;
+
 /** The first line of a message, for the folded card. */
 export function firstLineOf(text: string | null): string {
   return text ? (text.split("\n").find((line) => line.trim()) ?? "").trim() : "";
+}
+
+/** A bot for an avatar: the listed one, or one drawn from its id. */
+export function botFor(bots: Bot[], id: string | null, name: string): Bot {
+  return (
+    bots.find((bot) => bot.id === id) ?? {
+      id: id ?? name,
+      name,
+      emoji: null,
+      avatarUrl: null,
+      theme: null,
+      model: null,
+      isDefault: false,
+    }
+  );
+}
+
+/** A Messaged card's time of day, "3:04 PM"; nothing for a time the gateway did not report. */
+export function clockOf(at: number | null): string {
+  return at === null
+    ? ""
+    : new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+}
+
+function rawArgs(raw: StepRaw | null): unknown {
+  const call = raw?.call as Record<string, unknown> | null | undefined;
+  const value = call?.args ?? call?.arguments ?? call?.input;
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value) as unknown;
+    } catch {
+      return value;
+    }
+  }
+  return value;
+}
+
+function rawResult(raw: StepRaw | null): unknown {
+  const result = raw?.result as Record<string, unknown> | null | undefined;
+  if (!result) return undefined;
+  return result.result ?? result;
+}
+
+/** Raw for a call card: the call's tool, arguments and result as the gateway sent them or the engine recorded them. */
+export function callRaw(
+  read: StepRawState,
+  step: { toolName: string | null; startedAt: number | null; endedAt: number | null },
+  ids: Array<{ label: string; value: string | null }>,
+  error: string | null,
+  running: boolean,
+  truncated: boolean,
+): RawContent {
+  if (read.state !== "available") return read.content;
+  const raw = read.raw;
+  // The engine's record names its own tool (`call.tool`) and keeps no input; a gateway's names none.
+  const own = (raw?.call as Record<string, unknown> | null | undefined)?.tool;
+  const engine = typeof own === "string" ? own : null;
+  return {
+    state: "loaded",
+    ...(read.cut ? { notes: [read.cut] } : {}),
+    tool: engine ?? step.toolName,
+    ...(engine === null
+      ? { args: rawArgs(raw) ?? null }
+      : { missing: [{ label: "Arguments", text: "Arguments weren't kept." }] }),
+    result: rawResult(raw),
+    error,
+    running,
+    truncated: truncated || read.cut !== undefined,
+    timing: [
+      { label: "Started", value: timeOf(step.startedAt) },
+      { label: "Ended", value: timeOf(running ? null : step.endedAt) },
+      { label: "Took", value: running ? "not reported" : tookOf(step.startedAt, step.endedAt) },
+    ],
+    ids: ids.flatMap((id) => (id.value ? [{ label: id.label, value: id.value }] : [])),
+  };
+}
+
+/**
+ * The identifiers a "Messaged <bot>" card's Raw names. On the engine (`engine`: its step carries
+ * `messaged`) the recipient is the task the call started; on the gateway it is a session.
+ */
+export function botMessageIds(
+  card: BotMessageCard,
+  engine = false,
+): Array<{ label: string; value: string | null }> {
+  return [
+    { label: "Tool call", value: card.toolCallId },
+    { label: "Run", value: card.runId },
+    { label: engine ? "Recipient task" : "Recipient session", value: card.recipient.sessionKey },
+    { label: "Recipient run", value: card.recipientRunId },
+    { label: "Approval", value: card.approvalId },
+  ];
+}
+
+/** The recipient's live phrase, where this viewer holds its task: its running step's title. */
+export function recipientPhrase(
+  transcripts: Record<string, { runs: Run[] }>,
+  sessionKey: string | null,
+  runId: string | null,
+): string | null {
+  if (!sessionKey || !runId) return null;
+  const run = transcripts[sessionKey]?.runs.find((each) => each.id === runId);
+  if (!run) return null;
+  const step = [...run.steps].reverse().find((each) => each.status === "running");
+  return step?.title ?? "Thinking";
+}
+
+/**
+ * The recipient's task "Open in <bot>" goes to: only the one the send's result named, of a bot
+ * known by its id. A session key is never built from a label.
+ */
+export function recipientTask(card: BotMessageCard): { botId: string; key: string } | null {
+  const id = card.recipient.agentId;
+  return card.recipient.source === "result" && card.recipient.sessionKey !== null && id !== null
+    ? { botId: id, key: card.recipient.sessionKey }
+    : null;
+}
+
+/** What a card says of a task the list here doesn't hold, which it can't open. */
+export const NOT_LISTED_LINE =
+  "This task is not in the task list here, so it can't be opened from this card.";
+
+// "Message from <bot>" ------------------------------------------------------------------
+
+/** What the received row says in the place of "Message from <bot>" for a routine's message. */
+export const ROUTINE = "Routine";
+
+/**
+ * A routine's message on the engine (`sender` `check-in`), as the received row reads a message:
+ * its own words, from no other session or bot.
+ */
+export function routineMessage(item: TranscriptItem): InterSessionMessage {
+  return {
+    itemId: item.id,
+    text: item.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("\n"),
+    sourceSessionKey: null,
+    sourceTool: null,
+    senderLabel: null,
+    senderAgentId: null,
+    timestamp: item.timestamp,
+  };
+}
+
+/** The receiving card's states: the recipient's own run. */
+export type ReceivedState =
+  "queued" | "working" | "waiting" | "completed" | "failed" | "stopped" | "unknown";
+
+/** [mark, word, tone] for each receiving state. */
+export const RECEIVED_STATES: Record<
+  ReceivedState,
+  [string, string, "accent" | "warn" | "danger" | null]
+> = {
+  queued: ["queued", "Queued", null],
+  working: ["working", "Working", "accent"],
+  waiting: ["waiting", "Waiting for you", "warn"],
+  completed: ["check", "Completed", null],
+  failed: ["failed", "Failed", "danger"],
+  stopped: ["stopped", "Stopped", null],
+  unknown: ["queued", "Unknown", null],
+};
+
+export function receivedState(run: Run | undefined): ReceivedState {
+  if (!run) return "unknown";
+  if (
+    !run.outcomeKnown &&
+    (run.state === "completed" ||
+      run.state === "failed" ||
+      run.state === "stopped" ||
+      run.state === "cancelled")
+  ) {
+    return "unknown";
+  }
+  switch (run.state) {
+    // Behind a turn still running: its own has not started.
+    case "queued":
+      return "queued";
+    case "running":
+    case "stopping":
+      return "working";
+    case "waiting":
+      return "waiting";
+    case "completed":
+      return "completed";
+    case "failed":
+      return "failed";
+    case "stopped":
+    case "cancelled":
+      return "stopped";
+  }
+}
+
+/** Who sent a message from another session: the bot its sender names, or its session's. */
+export function senderOf(
+  message: InterSessionMessage,
+  bots: Bot[],
+): { id: string | null; name: string } {
+  const id = message.senderAgentId ?? agentOfKey(message.sourceSessionKey);
+  return { id, name: nameOf(bots, id, message.senderLabel ?? "another bot") };
+}
+
+/** The request a waiting receiving card's run waits on, approval or question, if it is listed. */
+export function receivedPending(
+  state: ReceivedState,
+  run: Run | undefined,
+  approvals: ApprovalCard[],
+  questions: QuestionCard[],
+): { id: string; kind: "approval" | "question" } | null {
+  if (state !== "waiting") return null;
+  const pending = [...approvals, ...questions].find(
+    (card) => card.runId === run?.id && card.status === "pending",
+  );
+  return pending ? { id: pending.id, kind: "kind" in pending ? "approval" : "question" } : null;
+}
+
+/** What the open receiving card says of its run, in every state but Queued and Working. */
+export function receivedNote(
+  state: ReceivedState,
+  /** The recipient's own name. */
+  me: string,
+  pending: "approval" | "question" | null,
+  run: Pick<Run, "error"> | undefined,
+): string {
+  switch (state) {
+    case "waiting":
+      return pending === "approval"
+        ? `${me} needs your approval below.`
+        : `${me} asked you a question below.`;
+    case "completed":
+      return "This run has finished.";
+    case "failed":
+      return `This run failed${run?.error?.message ? `: ${run.error.message}` : "."}`;
+    case "stopped":
+      return "This run was stopped before it replied.";
+    default:
+      return "How this run ended is not known.";
+  }
+}
+
+/**
+ * Raw for a message from another session. The engine keeps the message's text
+ * and where it came from, not the history row itself, so Raw says so and shows
+ * the identifiers it does keep; it invents no record.
+ */
+export function incomingRaw(message: InterSessionMessage, run: Run | undefined): RawContent {
+  return {
+    state: "loaded",
+    notes: [
+      "This app does not keep the history row this message came from: only its text, shown above, and the identifiers below.",
+    ],
+    ids: [
+      { label: "Message", value: message.itemId },
+      ...(message.sourceSessionKey
+        ? [{ label: "Sender session", value: message.sourceSessionKey }]
+        : []),
+      ...(message.sourceTool ? [{ label: "Sent with", value: message.sourceTool }] : []),
+      ...(run ? [{ label: "Run", value: run.id }] : []),
+    ],
+  };
 }
 
 /**
