@@ -131,6 +131,12 @@ describe("before anything is typed", () => {
 });
 
 describe("the groups", () => {
+  it("F-705: shows a task draft in Search without treating it as a message", () => {
+    const shown = view({ drafts: new Map([[DISK.key, { text: "Save the plan", at: NOW }]]) });
+    const row = rows(shown.groups[0]!)[0]!;
+    expect(row.second).toBe("Otto · Draft Save the plan");
+    expect(row.spoken).toContain("Draft Save the plan");
+  });
   it("come in section 5's order, and only those that found something", () => {
     const shown = view({ messages: done({ hits: [hit(1)] }) });
     expect(shown.groups.map((group) => group.id)).toEqual(["tasks", "messages"]);

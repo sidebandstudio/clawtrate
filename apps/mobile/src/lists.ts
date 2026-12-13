@@ -281,6 +281,7 @@ export type WorkRow = {
   badge: "Working" | "Draft" | "Question" | "Approval" | null;
   unread: boolean;
   at: number;
+  draft?: string;
   card?: string;
   question?: string | null;
 };
@@ -302,7 +303,8 @@ export function homeWork(
         bot,
         key,
         task: null,
-        title: `${bot.name} · New task`,
+        title: "New task",
+        draft: fresh.text,
         preview: fresh.text,
         badge: "Draft",
         unread: false,
@@ -314,7 +316,8 @@ export function homeWork(
         bot,
         key: task.key,
         task,
-        title: task.isMain ? bot.name : `${bot.name} · ${task.title}`,
+        title: task.isMain ? bot.name : task.title,
+        ...(draft && { draft: draft.text }),
         preview: draft?.text ?? task.preview ?? "",
         badge: draft ? "Draft" : current && task.status === "running" ? "Working" : null,
         unread: isUnread(task, marks),
@@ -322,7 +325,10 @@ export function homeWork(
       };
       all.push(row);
       const transcript = state.transcripts[task.key];
-      if (!current || !transcript) continue;
+      if (current && task.status === "waiting" && task.waitingFor)
+        row.badge = task.waitingFor === "approval" ? "Approval" : "Question";
+      if (!current || !transcript || !["waiting", "running", "queued"].includes(task.status))
+        continue;
       const cards = [
         ...transcript.questions
           .filter((card) => card.status === "pending")
@@ -345,7 +351,7 @@ export function homeWork(
       if (first) {
         row.badge ??= first.badge;
         for (const card of cards)
-          needs.push({ ...row, ...card, question: first.badge === "Question" ? first.card : null });
+          needs.push({ ...row, ...card, question: card.badge === "Question" ? card.card : null });
       }
     }
   }
@@ -355,7 +361,10 @@ export function homeWork(
   const recent = all
     .filter(
       (row) =>
-        !waiting.has(row.key) && !(row.task?.isMain && !row.preview && !row.badge && !row.unread),
+        !waiting.has(row.key) &&
+        row.badge !== "Approval" &&
+        row.badge !== "Question" &&
+        !(row.task?.isMain && !row.preview && !row.badge && !row.unread),
     )
     .slice(0, 3);
   return { needs, recent, all };

@@ -253,7 +253,6 @@ function createRuntime(
     ended = true;
     if (engine && dials && joined)
       return forgetEngine(engine, joined.id, drop, dials)
-        .then(() => drafts.forget().catch(() => {}))
         .catch(async (error: unknown) => {
           // One that failed let go of nothing: the session's own end still clears it then.
           if (client.state.connection.error?.code !== DEVICE_SESSION_ENDED) {
@@ -266,6 +265,9 @@ function createRuntime(
           dials(0);
           await drop();
           engine.stop();
+        })
+        .then(() => {
+          void drafts.forget().catch(() => {});
         });
     await drop();
     client.stop();

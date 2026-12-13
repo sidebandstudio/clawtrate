@@ -80,7 +80,7 @@ const transcript = (task: Task): Transcript => ({
 });
 
 describe("F-704: work across bots", () => {
-  it("counts approvals and opens the oldest pending card in each task", () => {
+  it("counts approvals and targets each pending question by its own id", () => {
     expect(homeModel(state, {}, 100).rows.find((row) => row.bot.id === otto.id)?.state).toBe(
       "waiting",
     );
@@ -108,7 +108,7 @@ describe("F-704: work across bots", () => {
     expect(work.needs.map((row) => [row.preview, row.badge, row.question])).toEqual([
       ["first", "Question", "turn:first"],
       ["approval", "Approval", null],
-      ["second", "Question", "turn:first"],
+      ["second", "Question", "turn:second"],
     ]);
     expect(work.recent).toEqual([]);
     expect(
