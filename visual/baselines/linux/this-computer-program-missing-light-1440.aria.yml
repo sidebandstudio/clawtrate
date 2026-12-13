@@ -1,9 +1,0 @@
-- status
-- main:
-  - button "Back"
-  - heading "On this computer" [level=2]
-  - heading "OpenClaw seems to be set up here, but Clawtrate can't find its program" [level=3]
-  - paragraph: Clawtrate can't check this gateway without finding its OpenClaw program.
-  - paragraph:
-    - button "Advanced"
-  - paragraph: On this computer

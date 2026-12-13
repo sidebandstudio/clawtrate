@@ -9,6 +9,7 @@
 // gateway answered on another is never in it, and another gateway's view is empty until Search
 // has started again for it.
 
+import type { DraftPreview } from "../drafts.ts";
 import {
   botMainConversationKey,
   listedBots,
@@ -168,6 +169,7 @@ export type SearchView = {
 };
 
 export type SearchInput = {
+  drafts?: ReadonlyMap<string, DraftPreview>;
   query: string;
   scope: Scope;
   state: ClawtrateState;
@@ -281,6 +283,8 @@ export function searchView(input: SearchInput): SearchView {
         if (!mark) return [];
         const when = rowTime(task.updatedAt, now);
         const bot = botName(task.botId);
+        const draft = input.drafts?.get(task.key);
+        const second = draft ? `${bot} · Draft ${redactExcerpt(draft.text)}` : bot;
         return [
           {
             key: `task:${task.key}`,
@@ -289,9 +293,9 @@ export function searchView(input: SearchInput): SearchView {
             first: title,
             mark,
             address: null,
-            second: bot,
+            second,
             time: when,
-            spoken: taskRowName(title, bot, when),
+            spoken: taskRowName(title, second, when),
             note: null,
             open: { kind: "task", botId: task.botId, key: task.key },
           },

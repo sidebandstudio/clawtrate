@@ -5,7 +5,7 @@
 // declares all five bots, and the gateway removes a bot only with `agents.delete`, so the check of
 // a gateway whose only bot is its own starts an unseeded instance of its own and deletes the other
 // four there. That instance is recorded in a run
-// record of this file's own before it starts, as e2e/setup.spec.ts does, so a run killed outright
+// record of this file's own before it starts, so a run killed outright
 // is cleaned up by the next `pnpm e2e`. On the run's shared instances only what the app shows
 // changes: the checks put back the arrangement, the config and every task they made.
 import { expect, test, type Browser, type Page } from "@playwright/test";

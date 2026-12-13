@@ -167,9 +167,7 @@ export const SCENARIOS_PATHS = [
   "e2e/ports.ts",
   "e2e/run-record.ts",
   "plugins/clawtrate-bots/**",
-  "plugins/clawtrate-computer/**",
   "plugins/clawtrate-dev-signin/**",
-  "plugins/clawtrate-tool-rules/**",
   "packages/core/package.json",
 ];
 

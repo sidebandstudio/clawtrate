@@ -521,7 +521,7 @@ describe("F-206: what iOS says, read each time the app comes to the foreground",
 });
 
 describe("in the background", () => {
-  it("F-697 F-698: the engine socket closes, so the engine notifies the sender with a brief only this install opens, and it opens again on coming back", async () => {
+  it("F-709 F-710: the engine socket closes, so the engine notifies the sender with a brief only this install opens, and it opens again on coming back", async () => {
     host.push = { sender: sender.url, system, share: share() };
     host.permission = "granted";
     const runtime = await pair();
@@ -689,7 +689,7 @@ describe("a message sent just before the app goes to the background", () => {
   }, 20_000);
 });
 
-describe("F-698: what the phone leaves its notification service extension", () => {
+describe("F-710: what the phone leaves its notification service extension", () => {
   it("keeps one key per install in the shared group, readable after the first unlock", async () => {
     const first = await share().key();
     expect(await share().key()).toEqual(first);
@@ -759,7 +759,7 @@ describe("F-698: what the phone leaves its notification service extension", () =
   });
 });
 
-describe("F-698: the APNs environment the phone registers for", () => {
+describe("F-710: the APNs environment the phone registers for", () => {
   it("is its profile's, and the sandbox's in the Simulator, which has no profile", () => {
     expect(apnsEnvironment("production", false)).toBe("production");
     expect(apnsEnvironment("development", true)).toBe("development");

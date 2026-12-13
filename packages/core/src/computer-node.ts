@@ -2,8 +2,8 @@
 // (a key of its own, apart from its operator's) that declares the `computer` and `screen`
 // capabilities, and answers OpenClaw's `screen.snapshot` and `computer.act` (Computer Use contract
 // version 2) with a screenshot of this computer and input into it. The native part, `Hands`, only
-// captures, lists windows and posts events (apps/desktop/packaging/mac/computer.swift); everything
-// a bot may or may not do is decided here:
+// captures, lists windows and posts events (its source, `computer.swift`, left the app in #2509);
+// everything a bot may or may not do is decided here:
 //
 // - nothing is accepted while the screen is locked or its state is unknown;
 // - input whose point lands on one of Clawtrate's own windows is refused, and so is typing while

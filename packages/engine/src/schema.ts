@@ -675,6 +675,90 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 35,
+    // A turn can fail because the model choice it tried needs signing in, which it names, or
+    // because its bot's agent needs a chosen model and had none; the turns' table is made again
+    // with both kinds allowed, as in 34. A bot keeps the subscription its model was chosen under:
+    // null for one chosen before.
+    sql: `
+      PRAGMA defer_foreign_keys = ON;
+      CREATE TABLE turns_old AS SELECT * FROM turns;
+      DROP TABLE turns;
+      CREATE TABLE turns (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('queued', 'running', 'finished', 'stopped', 'failed')),
+        can_steer INTEGER NOT NULL DEFAULT 0,
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        ended_at INTEGER,
+        failure_kind TEXT CHECK (failure_kind IN ('usage-limit', 'not-found', 'not-signed-in',
+          'process-ended', 'engine-restarted', 'model-refused', 'home-changed', 'auth-required',
+          'choice-needed', 'other')),
+        failure_message TEXT,
+        resets_at INTEGER,
+        stop_reason TEXT CHECK (stop_reason IN ('limit')),
+        failure_detail TEXT,
+        subscription_id TEXT,
+        failure_choice TEXT
+      );
+      INSERT INTO turns (id, task_id, message_id, status, can_steer, stop_requested, created_at,
+          started_at, ended_at, failure_kind, failure_message, resets_at, stop_reason,
+          failure_detail, subscription_id)
+        SELECT id, task_id, message_id, status, can_steer, stop_requested, created_at,
+          started_at, ended_at, failure_kind, failure_message, resets_at, stop_reason,
+          failure_detail, subscription_id
+        FROM turns_old;
+      DROP TABLE turns_old;
+      CREATE INDEX turns_by_task ON turns (task_id, status);
+      ALTER TABLE bots ADD COLUMN model_subscription TEXT;
+    `,
+  },
+  {
+    version: 36,
+    // A subscription whose folder the engine made for it, with that folder's identity as made,
+    // which a confirm never changes; and, for each one removed, what became of its folder, why, and
+    // where it is, kept after the subscription is gone.
+    sql: `
+      ALTER TABLE subscriptions ADD COLUMN home_made INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE subscriptions ADD COLUMN made_identity TEXT;
+      CREATE TABLE subscription_removals (
+        subscription_id TEXT PRIMARY KEY,
+        agent TEXT NOT NULL,
+        name TEXT NOT NULL,
+        home TEXT NOT NULL,
+        outcome TEXT NOT NULL CHECK (outcome IN ('given', 'pending', 'deleted', 'gone', 'kept',
+          'unchecked')),
+        reason TEXT CHECK (reason IN ('holds-files', 'not-the-folder', 'unreachable')),
+        removed_at INTEGER NOT NULL
+      );
+    `,
+  },
+  {
+    version: 37,
+    // A task a bot's tool started, bound when it was made to the exact turn whose call made it,
+    // the tool, the bot it went to and that bot's first turn for it; and what a person's Stop of
+    // that turn did to that first turn, null until a Stop reached it. Tasks started before have
+    // no row: which turn started them was never kept.
+    sql: `
+      CREATE TABLE handoffs (
+        task_id TEXT PRIMARY KEY,
+        source_task_id TEXT NOT NULL,
+        source_turn_id TEXT NOT NULL,
+        tool TEXT NOT NULL CHECK (tool IN ('message_bot', 'start_task')),
+        bot_id TEXT NOT NULL,
+        turn_id TEXT,
+        stop TEXT CHECK (stop IN ('pending', 'cancelled', 'finished', 'refused', 'uncertain',
+          'stopped'))
+      );
+      CREATE INDEX handoffs_by_source_turn ON handoffs (source_turn_id);
+      CREATE INDEX handoffs_by_turn ON handoffs (turn_id);
+    `,
+  },
+  {
+    version: 38,
     // The device's key for its notifications' briefs, given with its push address: its P-256
     // public key and auth secret, base64url, as JSON; null when it gave none.
     sql: `

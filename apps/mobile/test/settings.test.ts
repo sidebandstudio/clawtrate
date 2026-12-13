@@ -1818,7 +1818,7 @@ describe("F-206: Notifications in iPhone Settings", () => {
     act(() => renderer.unmount());
   });
 
-  it("F-698: Show what bots say is a switch under Notifications, On, off until turned on", () => {
+  it("F-710: Show what bots say is a switch under Notifications, On, off until turned on", () => {
     const showWordsSwitch = (renderer: ReactTestRenderer) =>
       renderer.root.findAll(
         (node) => typeof node.type === "string" && node.props.testID === "notifications-show-words",

@@ -1,5 +1,4 @@
 // The two guides Clawtrate adds to a bot's instructions (guides.ts), as the app ships them.
-// The voice guide is the same text as plugins/clawtrate-voice/voice.md; a test holds them equal.
 // Both are public. Each sentence is about Clawtrate or about what the bot does, and must be true
 // wherever the bot is reached from, since the section is in its file for every session.
 

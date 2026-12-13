@@ -9,8 +9,8 @@ import {
   MAX_RETAINED_ATTACHMENT_BYTES,
   MAX_SENT_PICTURE_MESSAGES,
   type ClawtrateClient,
-  type OutgoingAttachment,
 } from "../src/client.ts";
+import { type OutgoingAttachment } from "../src/attachments.ts";
 import { mapHistory } from "../src/mapping.ts";
 import { MAX_PICTURE_BYTES, type SentPictureRead } from "../src/pictures.ts";
 import { identifiedGateway, KEY, openTask } from "./client-harness.ts";

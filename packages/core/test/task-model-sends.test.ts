@@ -3,7 +3,7 @@
 // screen was read on: read fresh once, refused on any other connection, written only once a read
 // shows no turn running.
 import { gatewayStamp, TASK_TURN_UNREAD } from "../src/index.ts";
-import { CONNECTION_CHANGED } from "../src/client.ts";
+import { CONNECTION_CHANGED } from "../src/failure-words.ts";
 import { describe, expect, it } from "vitest";
 import { grantingGateway, KEY, openTask } from "./client-harness.ts";
 import { until } from "./fake-gateway.ts";

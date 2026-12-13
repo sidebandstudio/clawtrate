@@ -11,7 +11,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import type { SecureStoreLike } from "../src/host/keychain.ts";
 import { BRIEF_KEY_ITEM, createPushShare } from "../src/host/push.ts";
 
-describe("F-698: the notification service extension", () => {
+describe("F-710: the notification service extension", () => {
   it.skipIf(process.platform !== "darwin")(
     "shows the fixed words while the switch is off, the opened brief while it is on, and the fixed words for a brief that doesn't open",
     async () => {

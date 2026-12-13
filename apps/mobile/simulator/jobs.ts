@@ -125,6 +125,7 @@ export const OWN_START: readonly string[] = [
   "F-014:", // pairs with write to pin and unpin
   "F-648:", // pairs with write at a protected address of its own
   "on the engine: on iPhone, Home lists", // runs on an engine, with no gateway
+  "on the engine: F-707 F-708 F-706 F-238 F-622:",
   "on the engine: hidden controls:", // runs on an engine, with no gateway
   "on the engine: joins by a setup code:", // runs on an engine, with no gateway
   "on the engine: connecting, can't reach and Machines:", // runs on an engine, with no gateway
@@ -134,7 +135,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: a bot's picture:", // runs on an engine, with no gateway
   "on the engine: New bot's set-up ask:", // runs on an engine, with no gateway
   "on the engine: F-035:", // runs on an engine, with no gateway
-  "on the engine: F-698:", // runs on an engine, with no gateway
+  "on the engine: F-710:", // runs on an engine, with no gateway
   "on the engine: F-034 F-035 F-472 F-520 F-627:", // runs on an engine, with no gateway
   "on the engine: the bot profile:", // runs on an engine, with no gateway
   "on the engine: F-043: on iPhone", // runs on an engine, with no gateway

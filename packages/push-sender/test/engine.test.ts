@@ -92,7 +92,7 @@ async function command(peer: Peer, kind: string, payload: Frame): Promise<string
 }
 
 describe("the engine through the push sender", () => {
-  it("F-697: notifies a closed phone at the stand-in APNs with the sentence, the ids and the brief only the phone opens", async () => {
+  it("F-709: notifies a closed phone at the stand-in APNs with the sentence, the ids and the brief only the phone opens", async () => {
     const dir = tempDir("push-sender-engine-");
     const apnsStandIn = await standInApns();
     onTestFinished(() => apnsStandIn.close());

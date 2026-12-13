@@ -27,7 +27,9 @@
 // `threadTitleContext.ts`; MIT, Copyright (c) 2025 T3 Tools Inc.).
 
 import { readBotView, readCatalog, usableDefaultsAccount, type CatalogModel } from "./accounts.ts";
-import { asRecord, namedInAutoLabel, plainPreview, type RawRecord } from "./mapping.ts";
+import { namedInAutoLabel } from "./auto-label.ts";
+import { asRecord, type RawRecord } from "./mapping.ts";
+import { plainPreview } from "./plain-preview.ts";
 import { contentText } from "./runs.ts";
 
 /**

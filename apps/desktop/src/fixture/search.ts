@@ -213,6 +213,8 @@ export function searchCommands(
         return answer(() => findMessages(get(), command.query, command.botId, params));
       }
       case "searchRoutines": {
+        // As the engine client refuses it (`NotAvailable`): the engine can't search routines yet.
+        if (get().connection.engine) return Promise.reject(new Error("This isn't available yet."));
         if (src.has("slow")) return never();
         if (command.offset === 0 && src.has("routinesfail") && !routinesFailed) {
           routinesFailed = true;

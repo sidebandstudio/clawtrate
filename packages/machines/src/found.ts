@@ -213,9 +213,9 @@ function words(value: string): string[] {
   return found;
 }
 
-// `splitLine`, `hostLineMatches` and `globMatch` are ported from the desktop app's
-// `apps/desktop/src/main/ssh/person-config.ts`, which this package can't import. Here an
-// unreadable line is passed over rather than refused.
+// `splitLine`, `hostLineMatches` and `globMatch` were ported from the desktop app's SSH settings
+// reader (`apps/desktop/src/main/ssh/person-config.ts`, since removed). Here an unreadable line is
+// passed over rather than refused.
 
 /** One line as keyword and value, or null for a blank line, a comment or an unreadable line. */
 function splitLine(raw: string): { keyword: string; value: string } | null {

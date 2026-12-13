@@ -6,11 +6,8 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
-import {
-  ClawtrateClient,
-  CONNECTION_CHANGED,
-  CONNECTION_CHANGED_AFTER_SEND,
-} from "../src/client.ts";
+import { ClawtrateClient, CONNECTION_CHANGED_AFTER_SEND } from "../src/client.ts";
+import { CONNECTION_CHANGED } from "../src/failure-words.ts";
 import type { AccountsEngine } from "../src/accounts-engine.ts";
 import { pictureWithChoice } from "../src/avatar.ts";
 import { ADMIN_SCOPES, FULL_SCOPES, READ_SCOPES } from "../src/scopes.ts";

@@ -117,7 +117,7 @@ describe("the push sender", () => {
     }
   });
 
-  it("F-697: writes each kind's sentence for the extension to change, with the ids and the sealed brief as custom keys", async () => {
+  it("F-709: writes each kind's sentence for the extension to change, with the ids and the sealed brief as custom keys", async () => {
     const { apnsStandIn, register, push } = await setUp();
     const address = await register({ apnsToken: TOKEN, environment: "production" });
     expect(Object.keys(PUSH_WORDS)).toEqual([

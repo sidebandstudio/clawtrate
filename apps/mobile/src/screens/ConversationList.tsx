@@ -42,7 +42,7 @@ import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
 type OpenConversation = (target: { botId: string; key: string }) => void;
-type TaskActions = ReturnType<typeof useTaskActions>;
+export type TaskActions = ReturnType<typeof useTaskActions>;
 type Swipe = { actions: SwipeAction[]; open: boolean; onOpenChange: (open: boolean) => void };
 
 /** The line a bot's tasks hang off, under the middle of its avatar. */
@@ -267,7 +267,7 @@ function TaskCell({
  * A bot's task actions, as its own task list has them: what its rows are given, published for
  * them, and its line after an action and its rename sheet, drawn here.
  */
-function BotTaskHost({
+export function BotTaskHost({
   hosts,
   ...options
 }: Parameters<typeof useTaskActions>[0] & { hosts: Store<ReadonlyMap<string, TaskActions>> }) {
@@ -295,15 +295,15 @@ function BotTaskHost({
  * The list, drawn again when a bot's task actions change. It holds the one subscription for every
  * row, whatever the number of rows, and its drawing never draws the hosts that change them.
  */
-function HostedList({
+export function HostedList<T>({
   hosts,
   renderRow,
   ...props
-}: Omit<FlatListProps<ListRow>, "renderItem"> & {
-  ref?: Ref<FlatList<ListRow>>;
+}: Omit<FlatListProps<T>, "renderItem"> & {
+  ref?: Ref<FlatList<T>>;
   hosts: Store<ReadonlyMap<string, TaskActions>>;
   renderRow: (
-    info: ListRenderItemInfo<ListRow>,
+    info: ListRenderItemInfo<T>,
     actions: ReadonlyMap<string, TaskActions>,
   ) => ReactElement;
 }) {

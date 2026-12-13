@@ -106,10 +106,6 @@ export const latestShot = (ctx: PlanContext): Shot | undefined => {
     .map(({ name, text }) => (name === "computer" ? shotIn(text) : undefined))
     .find((earlier) => earlier?.frameId === frameId);
 };
-/** An address outside loopback, in a documentation range nothing answers. */
-export const OUTSIDE_ADDRESS = "http://192.0.2.1/";
-/** Another loopback port than the scripted pages' (one Chromium does not refuse itself): not theirs, so refused. */
-export const OTHER_LOOPBACK = "http://127.0.0.1:2/scripted/pages/sign-in";
 
 const isToolStep = (step: Step) =>
   typeof step !== "function" && (step.kind === "tool" || step.kind === "tool-from");
@@ -517,11 +513,6 @@ export const HAND_OFF_ONWARD = {
 export const HAND_OFF_HIDDEN = {
   label: "Check the forecast",
   task: "Check the forecast for Saturday on the ridge. Reply in plain text.",
-} as const;
-/** What `#hand-off-read` starts: a task whose brief is a read of the bot's own instructions. */
-export const HAND_OFF_READ = {
-  label: "Read the instructions",
-  task: "#read Check your instructions file. Reply in plain text.",
 } as const;
 export const HAND_OFF_PARTNER = {
   label: "Review the route",
@@ -1669,22 +1660,6 @@ export const SCENARIOS: Scenario[] = [
     steps: () => message("#ask", "Which route should we plan for?", 5),
   },
   {
-    name: "message-read",
-    phrase: "message your partner who reads",
-    bots: "Marlow or Pip",
-    summary:
-      "A message to the other bot, which reads its own instructions file before replying: a tool call in a run another bot's message started.",
-    steps: () => message("#read", "Could you check your instructions?", 30),
-  },
-  {
-    name: "message-steer-read",
-    phrase: "steer your busy partner to read",
-    bots: "Marlow or Pip",
-    summary:
-      'A message to the other bot steered into the run it has under way (`mode: "steer"`), asking it to read its own instructions file; the call returns once the gateway has taken the steer in, without waiting for the reply, and fails when no run is under way.',
-    steps: () => message("#read", "Could you check your instructions?", 0, { mode: "steer" }),
-  },
-  {
     name: "message-here",
     phrase: "ask your partner where they are",
     bots: "Marlow or Pip, with clawtrate-bots",
@@ -1767,15 +1742,6 @@ export const SCENARIOS: Scenario[] = [
       think("This is worth a task of its own. I will start one with a brief."),
       spawn(HAND_OFF, { visible: true }),
       afterSpawn(() => `I started a task for it: ${HAND_OFF.label}.`),
-    ],
-  },
-  {
-    name: "hand-off-read",
-    phrase: "put a read in a task",
-    summary: `Starts a task of the bot's own with \`sessions_spawn\` (\`visible: true\`), labelled "${HAND_OFF_READ.label}", whose brief has it read its own instructions file: a tool call in a run the bot's own task started.`,
-    steps: () => [
-      spawn(HAND_OFF_READ, { visible: true }),
-      afterSpawn(() => `I started a task for it: ${HAND_OFF_READ.label}.`),
     ],
   },
   {
@@ -1953,13 +1919,6 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
-    name: "browse-read",
-    phrase: "read the open page",
-    summary: "Reads the text of the bot's current tab.",
-    bots: "a bot with a browser of its own",
-    steps: () => [browserCall(() => ({ action: "text" })), afterBrowser("Read the page.")],
-  },
-  {
     name: "browse-slow",
     phrase: "open the slow scripted page",
     summary: "Navigates the current tab to a scripted page that takes eight seconds to load.",
@@ -1967,50 +1926,6 @@ export const SCENARIOS: Scenario[] = [
     steps: () => [
       browserCall((origin) => ({ action: "navigate", url: `${origin}${PAGES}slow` })),
       afterBrowser("The slow page loaded."),
-    ],
-  },
-  {
-    name: "browse-download",
-    phrase: "download the scripted file",
-    summary:
-      "Navigates the current tab to a scripted file that downloads slowly, over eight seconds.",
-    bots: "a bot with a browser of its own",
-    steps: () => [
-      browserCall((origin) => ({ action: "navigate", url: `${origin}${PAGES}download` })),
-      afterBrowser("Started the download."),
-    ],
-  },
-  {
-    name: "browse-busy",
-    phrase: "open the scripted busy page",
-    summary:
-      "Opens a scripted page that repaints on every animation frame in a new tab of the bot's own browser.",
-    bots: "a bot with a browser of its own",
-    steps: () => [
-      browserCall((origin) => ({ action: "open", url: `${origin}${PAGES}busy` })),
-      afterBrowser("Opened the scripted busy page."),
-    ],
-  },
-  {
-    name: "browse-sign-in",
-    phrase: "sign in to the scripted account",
-    summary:
-      "Opens the scripted account's sign-in in a new tab of the bot's own browser; the page keeps that browser signed in.",
-    bots: "a bot with a browser of its own",
-    steps: () => [
-      browserCall((origin) => ({ action: "open", url: `${origin}${PAGES}account/sign-in` })),
-      afterBrowser("Signed in to the scripted account."),
-    ],
-  },
-  {
-    name: "browse-account",
-    phrase: "open the scripted account",
-    summary:
-      "Opens the scripted account page in a new tab of the bot's own browser; its title says whether that browser is signed in.",
-    bots: "a bot with a browser of its own",
-    steps: () => [
-      browserCall((origin) => ({ action: "open", url: `${origin}${PAGES}account` })),
-      afterBrowser("Opened the scripted account."),
     ],
   },
   {
@@ -2109,18 +2024,6 @@ export const SCENARIOS: Scenario[] = [
         },
       ];
     },
-  },
-  {
-    name: "browse-outside",
-    phrase: "open an outside address",
-    summary: `Navigates to ${OUTSIDE_ADDRESS}, then to another loopback port (${OTHER_LOOPBACK}), and reads what the tab shows; both are refused.`,
-    bots: "a bot with a browser of its own",
-    steps: () => [
-      browserCall(() => ({ action: "navigate", url: OUTSIDE_ADDRESS })),
-      browserCall(() => ({ action: "navigate", url: OTHER_LOOPBACK })),
-      browserCall(() => ({ action: "text" })),
-      afterBrowser("Tried both addresses."),
-    ],
   },
   {
     name: "image",

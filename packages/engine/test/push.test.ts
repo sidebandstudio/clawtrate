@@ -37,7 +37,7 @@ import {
   type PushKey,
 } from "../src/devices/brief.ts";
 import type { StateView, StoredEvent } from "../src/types.ts";
-import { recordPath, testRecord } from "./helpers.ts";
+import { BEFORE_PUSH_KEY, recordPath, testRecord } from "./helpers.ts";
 import { openBrief } from "./open-brief.ts";
 import { standInSender, type StandInSender } from "./push-sender.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
@@ -240,8 +240,13 @@ describe("a device's push address", () => {
     expect(kept()).toEqual({ push_address: ADDRESS, push_choices_json: null });
   });
 
-  it("F-697: keeps the key given with the address, refuses one that can't be used, and drops it with an address alone", async () => {
+  it("F-709: upgrades schema 37, keeps the key given with the address, refuses one that can't be used, and drops it with an address alone", async () => {
     const path = recordPath();
+    testRecord(path).close();
+    const before = new DatabaseSync(path);
+    before.exec(`${BEFORE_PUSH_KEY} UPDATE meta SET value = '37' WHERE key = 'schema_version';`);
+    before.close();
+
     const { port, me } = await setUp(testRecord(path));
     const device = await pairDevice(port, me);
     const kept = () => {
@@ -413,7 +418,7 @@ describe("pushKindOf", () => {
 });
 
 describe("sealBrief", () => {
-  it("F-697: seals RFC 8291's example to the RFC's own bytes", () => {
+  it("F-709: seals RFC 8291's example to the RFC's own bytes", () => {
     // RFC 8291, section 5: the example's keys, salt and words, published for this check.
     const own = createECDH("prime256v1");
     own.setPrivateKey(Buffer.from("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw", "base64url"));
@@ -432,7 +437,7 @@ describe("sealBrief", () => {
     );
   });
 
-  it("F-697: seals each brief afresh, and only the phone's own key opens it", () => {
+  it("F-709: seals each brief afresh, and only the phone's own key opens it", () => {
     const phone = phoneKey();
     const other = phoneKey();
     const first = sealBrief(phone.key, "Cleared the cache.");
@@ -443,7 +448,7 @@ describe("sealBrief", () => {
 });
 
 describe("pushKeyFrom", () => {
-  it("F-697: takes a P-256 point and a 16-byte auth secret, base64url, and nothing else", () => {
+  it("F-709: takes a P-256 point and a 16-byte auth secret, base64url, and nothing else", () => {
     const { key } = phoneKey();
     expect(pushKeyFrom(key)).toEqual(key);
     const notOnCurve = Buffer.alloc(65, 1);
@@ -486,7 +491,7 @@ describe("briefOf", () => {
       kind,
     );
 
-  it("F-697: is a reply's first sentence, plain, and a question's first line, cut to 120 characters", () => {
+  it("F-709: is a reply's first sentence, plain, and a question's first line, cut to 120 characters", () => {
     expect(finished("Cleared 14 GB of old transcodes on the media box. Then I tidied up.")).toBe(
       "Cleared 14 GB of old transcodes on the media box.",
     );
@@ -504,7 +509,7 @@ describe("briefOf", () => {
     expect(long!.endsWith("word…")).toBe(true);
   });
 
-  it("F-697: is none for an approval, a failure, or a reply with no words", () => {
+  it("F-709: is none for an approval, a failure, or a reply with no words", () => {
     expect(asked("rm -rf ./build", "approval")).toBeUndefined();
     expect(finished(" \n ")).toBeUndefined();
     const failed = { kind: "turn.ended", payload: { turnId: "turn", status: "failed" } };
@@ -536,7 +541,7 @@ describe("pushAllowed", () => {
 });
 
 describe("pushBody", () => {
-  it("F-697: holds the five fields and, with a key, the brief sealed to it, within the bound", () => {
+  it("F-709: holds the five fields and, with a key, the brief sealed to it, within the bound", () => {
     const moment = {
       kind: "finished" as const,
       engineId: "e".repeat(36),
@@ -768,7 +773,7 @@ describe("notifications to a closed device", () => {
     expect(lines.join("\n")).not.toContain(ADDRESS);
   });
 
-  it("F-697: seals each brief to the device's own key, with no word of it nor the bot's name in the body", async () => {
+  it("F-709: seals each brief to the device's own key, with no word of it nor the bot's name in the body", async () => {
     const sender = await standInSender();
     const reply = "Cleared 14 GB of old transcodes on the media box. Then I slept.";
     const sessions = [[say(reply), FAIL, APPROVAL], [QUESTION]];

@@ -8,7 +8,7 @@
 import { sha256Hex, utf8Bytes } from "./bytes.ts";
 import { cleanLine } from "./gateway-names.ts";
 import { asRecord, isPersonsOwn, rowSaysFailed, settingUpRun, stillSettingUp } from "./mapping.ts";
-import type { OutgoingAttachment } from "./client.ts";
+import type { OutgoingAttachment } from "./attachments.ts";
 import type { OutgoingMessage, Run } from "./runs.ts";
 import { attachmentsCut, MAX_ID_CHARS, wordsCut } from "./state-bounds.ts";
 import type { Transcript, TranscriptItem } from "./types.ts";
