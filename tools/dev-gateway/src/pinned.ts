@@ -4,7 +4,7 @@
 // own, at whatever version they last installed. OPENCLAW_BIN may name another copy of a version
 // the tool runs (versions.ts), as CI's throwaway runners do; any other version is refused, not run.
 //
-//   pnpm dev-gateway setup   installs it; `pnpm dev-gateway start` does so too when it is missing
+// `pnpm dev-gateway start` installs it when it is missing.
 
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -112,14 +112,14 @@ export function openclawProgram(
     const found = programVersion(bin);
     if (!isOpenclawVersion(found))
       throw new Error(
-        `OPENCLAW_BIN is OpenClaw ${found ?? "of a version this tool cannot read"}; the development gateway runs only ${OPENCLAW_VERSIONS.join(" or ")}. Unset it to use the copy \`pnpm dev-gateway setup\` installs.`,
+        `OPENCLAW_BIN is OpenClaw ${found ?? "of a version this tool cannot read"}; the development gateway runs only ${OPENCLAW_VERSIONS.join(" or ")}. Unset it to use the copy \`pnpm dev-gateway start\` installs.`,
       );
     return { command: bin, args: [], version: found };
   }
   const node = nodeFor(env, dir, version, execPath, platform);
   if (!existsSync(entryIn(dir)) || !existsSync(node))
     throw new Error(
-      `OpenClaw ${OPENCLAW_VERSION} is not set up for the development gateway. Run \`pnpm dev-gateway setup\`.`,
+      `OpenClaw ${OPENCLAW_VERSION} is not set up for the development gateway. \`pnpm dev-gateway start\` installs it.`,
     );
   return { command: node, args: [entryIn(dir)], version: OPENCLAW_VERSION };
 }

@@ -1,13 +1,14 @@
 // Delete bot… on the engine (docs/parity.md F-050, F-276): a bot deleted from its settings with its
-// folder kept, which the engine moves under `bots/.removed`, and one deleted with its folder, which
-// goes for good (the web host's engine has no Trash). Each is read back from the engine's bots
-// root, and from a fresh page.
+// folder kept, which the engine moves under `bots/.removed`, one deleted with its folder, which
+// goes for good (the web host's engine has no Trash), and one deleted while its task is running,
+// whose turn is stopped first. Each is read back from the engine's bots root, and from a fresh page.
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { botsRoot, removedFolders } from "./bot-folder.ts";
 import { seedBot } from "./seed.ts";
+import { openViewer } from "./viewer.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 
@@ -80,4 +81,35 @@ test("F-276: deleting with the folder ticked removes the bot's folder too", asyn
   expect(existsSync(join(botsRoot(), botId))).toBe(false);
   expect(removedFolders(botId)).toEqual([]);
   await goneFromRail(page, "Gorse");
+});
+
+test("F-050: deleting a bot whose task is running stops its turn, then deletes the bot", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Hazel");
+  await openBot(page, "Hazel");
+  const field = page.getByTestId("composer-input");
+  await field.fill("Please wait");
+  await field.press("Enter");
+  await expect(
+    page.getByTestId("transcript").getByText("Working on it.", { exact: true }),
+  ).toBeVisible();
+  const viewer = await openViewer(URL);
+  try {
+    const key = viewer.state().tasksByBot[botId]!.find((task) => task.status === "running")!.key;
+    const dialog = await openDelete(page, "Hazel");
+    await dialog.getByTestId("delete-type").fill("Hazel");
+    await dialog.getByRole("button", { name: "Delete Hazel" }).click();
+    await expect(dialog.getByRole("heading", { name: "Hazel was deleted" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Close" }).last().click();
+    expect(removedFolders(botId)).toHaveLength(1);
+    await goneFromRail(page, "Hazel");
+    // The task stays with the kept folder: the engine recorded its turn stopped.
+    await viewer.call({ type: "openSession", key });
+    await expect
+      .poll(() => viewer.state().transcripts[key]?.runs.map((run) => run.state))
+      .toEqual(["stopped"]);
+  } finally {
+    viewer.close();
+  }
 });

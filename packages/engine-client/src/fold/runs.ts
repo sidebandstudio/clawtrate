@@ -193,11 +193,18 @@ export function runOf(
     // A Stop is a person's, through the engine, which keeps that one was asked but not when. No
     // screen shows the time, only whether it stands.
     stopRequestedAt: turn.stopRequested ? (turn.endedAt ?? turn.startedAt ?? turn.createdAt) : null,
+    // What that Stop did to the runs the turn's messages to other bots started, as the record says.
+    ...(turn.handoffs?.length
+      ? { handoffs: turn.handoffs.map(({ taskId, botId, stop }) => ({ taskId, botId, stop })) }
+      : {}),
     finishedBeforeStop: false,
     stopError: null,
     lastSeq: null,
     ending: null,
     outcomeKnown: true,
+    // The engine records a turn's messages and items only while it runs, so the record of an
+    // ended turn holds every row of it.
+    ...(ENDED[turn.status] === undefined ? {} : { endReadWhole: true as const }),
     attemptErrors: [],
     omittedSteps: 0,
     reasoningAnchor: null,

@@ -615,6 +615,7 @@ export const RUN: Bound = flagged<Run>()({
   quietError: runError,
   unansweredInHistory: FLAG,
   answeredInHistory: FLAG,
+  gaveBack: FLAG,
   anchorKeyed: FLAG,
   retryFiles: ENUM,
   retryGatewayChanged: FLAG,
@@ -637,6 +638,11 @@ export const RUN: Bound = flagged<Run>()({
     omitted: NUMBER,
     recipientsAsked: FLAG,
   }),
+  // An engine turn starts at most five tasks, so its Stop reaches fewer than this.
+  handoffs: list(
+    MAX_STOPPED_NAMED,
+    object<NonNullable<Run["handoffs"]>[number]>()({ taskId: ID, botId: ID, stop: ENUM }),
+  ),
   stoppedForTimeouts: NUMBER,
   stoppedAsFollowUp: FLAG,
   turnLimit: NUMBER,

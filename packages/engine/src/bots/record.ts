@@ -59,7 +59,8 @@ import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { nameInLine } from "./make.ts";
 import type { FolderGone } from "./trash.ts";
-import { goneHandoffs } from "../turns/commands.ts";
+import { goneHandoffs, stopTurn } from "../turns/commands.ts";
+import { cancelRetriesForMove } from "../turns/retry.ts";
 
 export type { BotFailure, BotStatus, ShellBot };
 
@@ -362,6 +363,31 @@ export function removal(row: BotRow | undefined, at: number, extra: Payload = {}
     kind: "bot.remove",
     payload: { botId: bot.id, at, failed: bot.status === "failed", ...extra },
   }));
+}
+
+/**
+ * `removal`, with the bot's own queued and running turns stopped first, each as `stopTurn` stops
+ * one: never a run its `message_bot` calls started, which is another bot's. Their sessions close
+ * before the folder moves, as for any removal.
+ */
+export function stoppingRemoval(
+  state: StateView,
+  row: BotRow | undefined,
+  at: number,
+  extra: Payload = {},
+): Decision {
+  const removed = removal(row, at, extra);
+  if ("refused" in removed) return removed;
+  const events: NewEvent[] = [];
+  const effects: NewEffect[] = [];
+  for (const turnId of state.botActiveTurns(row!.id)) {
+    const turn = state.turn(turnId);
+    if (turn === undefined) continue;
+    const stopped = stopTurn(turn);
+    events.push(...stopped.events);
+    effects.push(...stopped.effects);
+  }
+  return { events: [...events, ...removed.events], effects: [...effects, ...removed.effects] };
 }
 
 /**
@@ -774,7 +800,11 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         if (subscription === undefined) return { refused: "Nothing to change." };
         if (row.status !== "ready") return { refused: `That bot is ${row.status}.` };
         const subscribed = { kind: "bot.subscribed", payload: { botId: row.id, subscription } };
-        return { events: [subscribed], effects: [] };
+        // A retry not run on the subscription it left is not run on this one.
+        return {
+          events: [...cancelRetriesForMove(state, row.id, subscription), subscribed],
+          effects: [],
+        };
       }
       // The settings are the record's from this commit, whatever the file says or whether it can
       // be written; the write that follows catches the file up. With a new agent, the
@@ -787,6 +817,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const events = [...decided.events];
       if (Object.keys(change).length > 0 || subscription !== undefined) {
         const set = { ...change, ...(subscription === undefined ? {} : { subscription }) };
+        if (subscription !== undefined)
+          events.push(...cancelRetriesForMove(state, row.id, subscription));
         events.push({ kind: "bot.set", payload: { botId: row.id, set } });
       }
       if (closing) events.push({ kind: "bot.closed", payload: { botId: row.id, closedTo } });
@@ -802,9 +834,16 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       }));
     }),
 
+  /**
+   * A bot at work is refused, as Import Undo counts on, unless `stopWork` asks for its own turns
+   * to be stopped first. An engine before `stopWork` ignores it and refuses.
+   */
   "bot.remove": (state, command) =>
     decide(() => {
       const botId = botIdOf(command);
+      if (command.payload.stopWork === true) {
+        return stoppingRemoval(state, state.bot(botId), command.at);
+      }
       if (state.botTurnRunning(botId)) return { refused: WORKING };
       return removal(state.bot(botId), command.at);
     }),
@@ -1076,11 +1115,15 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     const id = String(event.payload.botId);
     botChanged(db, id, "purged", event.occurredAt);
     cancelTaskEffects(db, TASKS, id, event.occurredAt, "The bot was deleted.");
+    db.prepare(
+      `DELETE FROM turn_homes WHERE turn_id IN (SELECT id FROM turns WHERE task_id IN (${TASKS}))`,
+    ).run(id);
     for (const table of ["files", "task_changes", "requests", "items", "turns", "messages"]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id IN (${TASKS})`).run(id);
     }
     // What its tasks' tools started goes with them, as a deleted task's does.
     db.prepare(`DELETE FROM handoffs WHERE source_task_id IN (${TASKS})`).run(id);
+    db.prepare(`DELETE FROM retries WHERE task_id IN (${TASKS})`).run(id);
     db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(id);
     // Kept, so a bot made later under its id counts on from it.
     db.prepare(

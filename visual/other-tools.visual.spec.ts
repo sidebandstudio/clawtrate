@@ -3,8 +3,7 @@
 // is a row under its bot only with "Show sessions from other tools" on; the
 // routine's page opens it either way. Sessions the gateway lists, an API
 // client's or a scheduled custom session, are checked through the client
-// (packages/core/test/origins.test.ts) and against a development gateway
-// (e2e/other-tools.spec.ts).
+// (packages/core/test/origins.test.ts).
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { contextFor, openFixture, SIZES } from "./fixture.ts";

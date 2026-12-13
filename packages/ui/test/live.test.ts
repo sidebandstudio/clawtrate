@@ -22,6 +22,8 @@ import { describe, expect, it } from "vitest";
 import { canWrite } from "../src/access.ts";
 import { messageRefusal, refusalFor, size } from "../src/Composer.tsx";
 import { stoppedWithLines } from "../src/LiveTurn.tsx";
+import { handoffLines, handoffWords } from "../src/live.ts";
+import type { HandoffStop } from "@clawtrate/core";
 import { liveFlags, type SyncPhase } from "../src/StatusStrip.tsx";
 import {
   composerFor,
@@ -605,6 +607,155 @@ describe("what a stop also ended (F-298)", () => {
   it("F-298: nothing the gateway did not report is claimed", () => {
     expect(stoppedWithLines(run({ state: "stopped" }), names)).toEqual([]);
     expect(stoppedWithLines(run({ state: "stopped", stoppedWith: record({}) }), names)).toEqual([]);
+  });
+});
+
+describe("what a Stop on the engine did to the runs its messages started (F-296, F-298)", () => {
+  const names = (id: string) => ({ marlow: "Marlow", pip: "Pip", wren: "Wren" })[id];
+  const sent = (n: number, botId: string, stop: HandoffStop) => ({
+    taskId: `task-${n}`,
+    botId,
+    stop,
+  });
+
+  it("F-296 F-298: each run as the engine's record says: the confirmed stops first, together", () => {
+    const stopped = run({
+      state: "stopped",
+      handoffs: [
+        sent(1, "marlow", "stopped"),
+        sent(2, "pip", "pending"),
+        sent(3, "wren", "cancelled"),
+        sent(4, "pip", "finished"),
+        sent(5, "wren", "refused"),
+        sent(6, "marlow", "uncertain"),
+        sent(7, "wren", "stopped"),
+      ],
+    });
+    expect(stoppedWithLines(stopped, (id) => names(id) ?? id)).toEqual([
+      "Stopped with it: Marlow's run for this message and Wren's run for this message.",
+      "Asked Pip to stop.",
+      "Cancelled Wren's run for this message before it started.",
+      "Pip's run for this message had already ended.",
+      "Couldn't stop Wren's run for this message.",
+      "Couldn't confirm whether Marlow's run for this message stopped.",
+    ]);
+  });
+
+  it("F-296: each run on a line carries the task it started, its outcome and its bot's id", () => {
+    const lines = handoffLines(
+      [
+        sent(1, "marlow", "stopped"),
+        sent(2, "pip", "pending"),
+        sent(3, "wren", "stopped"),
+        sent(4, "pip", "finished"),
+      ],
+      names,
+    );
+    expect(lines).toEqual([
+      {
+        stopped: [
+          { taskId: "task-1", botId: "marlow", text: "Marlow's run for this message" },
+          { taskId: "task-3", botId: "wren", text: "Wren's run for this message" },
+        ],
+      },
+      { stop: "pending", taskId: "task-2", botId: "pip", text: "Asked Pip to stop." },
+      {
+        stop: "finished",
+        taskId: "task-4",
+        botId: "pip",
+        text: "Pip's run for this message had already ended.",
+      },
+    ]);
+  });
+
+  it("F-296: two runs of one bot are two lines, each settling on its own", () => {
+    const words = (...stops: HandoffStop[]) =>
+      handoffWords(
+        handoffLines(
+          stops.map((stop, n) => sent(n + 1, "pip", stop)),
+          names,
+        ),
+      );
+    expect(words("pending", "pending")).toEqual(["Asked Pip to stop.", "Asked Pip to stop."]);
+    expect(words("stopped", "pending")).toEqual([
+      "Stopped with it: Pip's run for this message.",
+      "Asked Pip to stop.",
+    ]);
+    expect(words("stopped", "finished")).toEqual([
+      "Stopped with it: Pip's run for this message.",
+      "Pip's run for this message had already ended.",
+    ]);
+    expect(words("stopped", "cancelled")).toEqual([
+      "Stopped with it: Pip's run for this message.",
+      "Cancelled Pip's run for this message before it started.",
+    ]);
+    expect(words("stopped", "uncertain")).toEqual([
+      "Stopped with it: Pip's run for this message.",
+      "Couldn't confirm whether Pip's run for this message stopped.",
+    ]);
+    expect(words("stopped", "stopped")).toEqual([
+      "Stopped with it: Pip's run for this message and Pip's run for this message.",
+    ]);
+    const keys = handoffLines(
+      [sent(1, "pip", "pending"), sent(2, "pip", "stopped"), sent(3, "pip", "pending")],
+      names,
+    ).flatMap((line) =>
+      "stopped" in line ? line.stopped.map((each) => each.taskId) : [line.taskId],
+    );
+    expect(keys).toEqual(["task-2", "task-1", "task-3"]);
+  });
+
+  it("F-296: beside a run that completed or failed, each run its own line, none saying it was stopped with it", () => {
+    expect(
+      handoffWords(
+        handoffLines(
+          [
+            sent(1, "pip", "uncertain"),
+            sent(2, "marlow", "stopped"),
+            sent(3, "pip", "stopped"),
+            sent(4, "wren", "finished"),
+          ],
+          names,
+          "ended",
+        ),
+      ),
+    ).toEqual([
+      "Marlow's run for this message stopped.",
+      "Pip's run for this message stopped.",
+      "Couldn't confirm whether Pip's run for this message stopped.",
+      "Wren's run for this message had already ended.",
+    ]);
+  });
+
+  it("F-296: a bot with no name here is another bot, never its id", () => {
+    const none = () => undefined;
+    const lines = (source: "stopped" | "ended") =>
+      handoffWords(
+        handoffLines(
+          (["stopped", "pending", "cancelled", "finished", "refused", "uncertain"] as const).map(
+            (stop, n) => sent(n + 1, "b_gone", stop),
+          ),
+          none,
+          source,
+        ),
+      );
+    expect(lines("stopped")).toEqual([
+      "Stopped with it: another bot's run for this message.",
+      "Asked another bot to stop.",
+      "Cancelled another bot's run for this message before it started.",
+      "Another bot's run for this message had already ended.",
+      "Couldn't stop another bot's run for this message.",
+      "Couldn't confirm whether another bot's run for this message stopped.",
+    ]);
+    expect(lines("ended")[0]).toBe("Another bot's run for this message stopped.");
+    expect(handoffWords(handoffLines([sent(1, "pip", "finished")], () => " "))).toEqual([
+      "Another bot's run for this message had already ended.",
+    ]);
+    expect([...lines("stopped"), ...lines("ended")].join(" ")).not.toContain("b_gone");
+  });
+
+  it("F-298: a run with no outcome from the engine claims nothing", () => {
+    expect(stoppedWithLines(run({ state: "stopped" }), (id) => id)).toEqual([]);
   });
 });
 

@@ -19,10 +19,10 @@
 // & access would).
 // What it simplifies, and says so: the approve page stands in for T3 Code's whole approval (a
 // T3 Connect account, a browser already signed in, or a pairing code) and always grants full
-// access; codes and tokens are random and kept in memory. The tools are those of the stdio
-// stand-in (`t3-code-mcp.ts`), the send tool alone. It listens on loopback only and fetches
-// nothing. The development gateway runs it in its scripted provider's process on an instance
-// started with `--with-t3-code-sign-in`, on a port of the instance's own block.
+// access; codes and tokens are random and kept in memory. The tools are those of `t3-code-mcp.ts`,
+// the send tool alone. It listens on loopback only and fetches nothing. The development gateway
+// runs it in its scripted provider's process on an instance started with `--with-t3-code-sign-in`,
+// on a port of the instance's own block.
 
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";

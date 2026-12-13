@@ -2,7 +2,7 @@
 // named "main", with no picture and one main conversation, fed by a channel; Juniper is the Main
 // Bot, the bot Clawtrate made (`clawtrate-main-bot`). The fixture starts with "Show the gateway's
 // own bot" off, as a person does; `gatewaybot=on` turns it on. The rule itself is unit-tested in
-// packages/core/test/gateway-bot.test.ts, and e2e/gateway-bot.spec.ts checks it on a gateway.
+// packages/core/test/gateway-bot.test.ts.
 import { test, type Page } from "@playwright/test";
 import {
   contextFor,

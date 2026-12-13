@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
+import { folderHolds } from "./retry.ts";
 import { sep } from "node:path";
 import {
   cleanText,
@@ -654,6 +655,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    * Before every turn, on a session open or not: the program never runs on a home that is no longer
    * the folder that was added. A home whose identity is not yet kept has it kept now.
    */
+  /** Whether a retry's turn may still run in its subscription's folder; any other turn may. */
+  const retryFolderHolds = (turnId: string): boolean =>
+    record.view((state) => {
+      const retryOf = state.turn(turnId)?.retryOf;
+      const retry = retryOf === undefined ? undefined : state.retryOf(retryOf);
+      return retry === undefined || folderHolds(state, retry);
+    });
+
   const checkHome = (turn: Running, bot: BotSetup): void => {
     if (bot.home === undefined) return;
     const subscription = record.view((state) => state.subscription(bot.subscription ?? bot.agent));
@@ -1028,7 +1037,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       fastUnavailable,
       subscriptionId: subscription,
     });
-    if (!begun?.events.length) return;
+    // Begun only by its own `turn.began`: a retry cancelled at its begin is never run.
+    const began = begun?.events.some(
+      (event) => event.kind === "turn.began" && event.payload.turnId === turn.id,
+    );
+    if (began !== true) return;
     active.set(turn.taskId, turn);
     turn.startedAt = clock.now();
     watchLimits();
@@ -1036,6 +1049,21 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       checkHome(turn, bot);
       const held = (turn.session = await sessionFor(task, messages, bot, adapter, choice, turn));
       if (turn.stopRequested) return finish(turn, "stopped");
+      // Checked again once its session is open, before the program is given anything: the folder
+      // on disk, and for a retry the folder it may run in. A changed one gives it nothing, and the
+      // session opened on it is not kept.
+      try {
+        checkHome(turn, bot);
+        if (!retryFolderHolds(turn.id)) {
+          const id = bot.subscription ?? bot.agent;
+          const name = record.view((state) => state.subscription(id)?.name) ?? bot.agent;
+          throw new HomeChangedError(homeChangedLine(name, true));
+        }
+      } catch (error) {
+        // Closed once its turn has ended with why, so its end is never taken for the program's.
+        setImmediate(() => void closeSession(turn.taskId, held));
+        throw error;
+      }
       // A message a client sent that runs one of the agent's own commands reaches it as written,
       // with no note ahead: the program takes it as the command only at the start. How the message
       // came into the record decides, never how it reads: a task a bot started, a bot's message and

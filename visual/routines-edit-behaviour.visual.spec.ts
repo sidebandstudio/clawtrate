@@ -33,6 +33,27 @@ async function openPage(page: Page, name: string, query = ADMIN) {
 
 const save = (page: Page) => editor(page).getByRole("button", { name: "Save", exact: true });
 
+/** Every routine write the app can ask of the host. */
+const ROUTINE_WRITES = [
+  "createRoutine",
+  "updateRoutine",
+  "setRoutineEnabled",
+  "runRoutineNow",
+  "removeRoutine",
+];
+
+/** The commands of `types` the window has sent, in order. */
+const sentTypes = (page: Page, types: string[]) =>
+  page.evaluate(
+    (types) =>
+      (
+        window as unknown as { clawtrateFixture: { sent: Array<{ type: string }> } }
+      ).clawtrateFixture.sent
+        .map((each) => each.type)
+        .filter((type) => types.includes(type)),
+    types,
+  );
+
 async function fillNew(page: Page, name = "Weekly reading list") {
   await view(page).getByTestId("new-routine").click();
   await expect(editor(page).getByRole("heading", { name: "New routine" })).toBeVisible();
@@ -555,9 +576,7 @@ test.describe("1440", () => {
     await expect(view(page).getByRole("button", { name: "Run once now" })).toBeVisible();
   });
 
-  test("#450: a delete confirmation sends the stamp it opened with, not the host's now", async ({
-    page,
-  }) => {
+  test("#450: a delete confirmation sends the stamp it opened with", async ({ page }) => {
     await openPage(page, "Plan the week");
     await view(page).getByRole("button", { name: "More" }).click();
     await page.getByRole("menuitem", { name: "Delete…" }).click();
@@ -566,11 +585,71 @@ test.describe("1440", () => {
       gatewayId: await connectionValue(page, "gatewayId"),
       target: await connectionTarget(page),
     };
-    // Another gateway names itself on the same target, with the list's number kept: the dialog
-    // stays, and sends the gateway it was opened for, which the host compares and refuses.
-    await setConnection(page, { gatewayId: "another-gateway" });
     await dialog.getByRole("button", { name: "Delete", exact: true }).click();
     await expect.poll(() => sentStamp(page, "removeRoutine")).toEqual(before);
+  });
+
+  test("#450: another identity on the same target closes a delete confirmation, with nothing sent", async ({
+    page,
+  }) => {
+    await openPage(page, "Plan the week");
+    const gatewayId = await connectionValue(page, "gatewayId");
+    await view(page).getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "Delete…" }).click();
+    await expect(page.getByTestId("routine-delete")).toBeVisible();
+    // Another engine names itself on the same target, with the list's number kept: its own
+    // Routines home, the confirmation gone.
+    await setConnection(page, { gatewayId: "another-gateway" });
+    await expect(page.getByTestId("routine-delete")).toHaveCount(0);
+    await expect(view(page).getByRole("heading", { name: "Plan the week" })).toHaveCount(0);
+    await expect(view(page).getByTestId("new-routine")).toBeVisible();
+    // Back on the first: nothing comes back, and nothing was written.
+    await setConnection(page, { gatewayId });
+    await expect(page.getByTestId("routine-delete")).toHaveCount(0);
+    expect(await sentTypes(page, ROUTINE_WRITES)).toEqual([]);
+  });
+
+  test("#450: a delete's reply that comes back after another identity confirms changes nothing there", async ({
+    page,
+  }) => {
+    await openPage(page, "Plan the week");
+    const before = {
+      gatewayId: await connectionValue(page, "gatewayId"),
+      target: await connectionTarget(page),
+    };
+    // The host takes the delete at once; its reply to this window is held.
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        clawtrateFixture: { invoke: (command: { type: string }) => Promise<unknown> };
+        releaseDelete?: () => void;
+      };
+      const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+      w.clawtrateFixture.invoke = (command) => {
+        if (command.type !== "removeRoutine") return invoke(command);
+        const answer = invoke(command);
+        return new Promise((resolve, reject) => {
+          w.releaseDelete = () => void answer.then(resolve, reject);
+        });
+      };
+    });
+    await view(page).getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "Delete…" }).click();
+    await page
+      .getByTestId("routine-delete")
+      .getByRole("button", { name: "Delete", exact: true })
+      .click();
+    await expect.poll(() => sentStamp(page, "removeRoutine")).toEqual(before);
+    // Another engine confirms, and a routine of its own is opened there.
+    await setConnection(page, { gatewayId: "another-gateway" });
+    await expect(view(page).getByTestId("new-routine")).toBeVisible();
+    await row(page, "Morning digest").locator(".r-row-main").click();
+    await expect(view(page).getByRole("heading", { name: "Morning digest" })).toBeVisible();
+    // The first engine's reply comes back now.
+    await page.evaluate(() => (window as unknown as { releaseDelete(): void }).releaseDelete());
+    await page.waitForTimeout(300);
+    await expect(view(page).getByRole("heading", { name: "Morning digest" })).toBeVisible();
+    await expect(page.getByTestId("b-announcer")).not.toHaveText("Deleted Plan the week");
+    expect(await sentTypes(page, ROUTINE_WRITES)).toEqual(["removeRoutine"]);
   });
 
   test("F-352: delete asks first, says what it loses, and the routine leaves the list; a failure keeps the dialog", async ({
@@ -708,55 +787,182 @@ test.describe("1440", () => {
     await expect(row(page, "Nightly backup check")).toContainText("Every day at 3:30 AM, Berlin");
   });
 
-  test("F-196: a zone change is confirmed only by the gateway it was written to", async ({
+  test("#450: a new routine's reply that comes back after A to B to A opens nothing", async ({
+    page,
+  }) => {
+    await open(page);
+    // The host takes the new routine at once; its reply to this window is held.
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        clawtrateFixture: { invoke: (command: { type: string }) => Promise<unknown> };
+        releaseCreate?: () => void;
+      };
+      const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+      w.clawtrateFixture.invoke = (command) => {
+        if (command.type !== "createRoutine") return invoke(command);
+        const answer = invoke(command);
+        return new Promise((resolve, reject) => {
+          w.releaseCreate = () => void answer.then(resolve, reject);
+        });
+      };
+    });
+    const gatewayId = await connectionValue(page, "gatewayId");
+    await fillNew(page);
+    await save(page).click();
+    await expect.poll(() => sentTypes(page, ROUTINE_WRITES)).toEqual(["createRoutine"]);
+    await setConnection(page, { gatewayId: "another-gateway" });
+    await expect(editor(page)).toHaveCount(0);
+    // Back on the first before the reply. A control: the editor itself drops a save still out
+    // when it closes (Editor.tsx), so this passes with or without the shell's own guard, which
+    // the delete case above proves.
+    await setConnection(page, { gatewayId });
+    await row(page, "Morning digest").locator(".r-row-main").click();
+    await expect(view(page).getByRole("heading", { name: "Morning digest" })).toBeVisible();
+    await page.evaluate(() => (window as unknown as { releaseCreate(): void }).releaseCreate());
+    await page.waitForTimeout(300);
+    await expect(view(page).getByRole("heading", { name: "Morning digest" })).toBeVisible();
+    await expect(view(page).getByRole("heading", { name: "Weekly reading list" })).toHaveCount(0);
+    expect(await sentTypes(page, ROUTINE_WRITES)).toEqual(["createRoutine"]);
+  });
+
+  test("F-196: a zone change written to one identity: another confirming closes it, with no second write or success", async ({
     page,
   }) => {
     await open(page, `${ADMIN}&save=noanswer&routinehold=routine-backup`);
-    const gateway = await connectionValue(page, "gatewayId");
+    const before = {
+      gatewayId: await connectionValue(page, "gatewayId"),
+      target: await connectionTarget(page),
+    };
     await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Otto" });
     await view(page).getByTestId("routines-zone").getByRole("button", { name: "Change…" }).click();
     const dialog = page.getByTestId("routines-zone-dialog");
     await dialog.getByLabel("Time zone").selectOption("Europe/Berlin");
     await dialog.getByRole("button", { name: "Save" }).click();
-    // The write was sent to this gateway; another is connected before it is read back.
-    await expect
-      .poll(() =>
-        page.evaluate(() =>
-          (
-            window as unknown as { clawtrateFixture: { sent: Array<{ type: string }> } }
-          ).clawtrateFixture.sent.some((each) => each.type === "updateRoutine"),
-        ),
-      )
-      .toBe(true);
+    // The one write, sent to this identity with its stamp; another confirms before it is read back.
+    await expect.poll(() => sentTypes(page, ROUTINE_WRITES)).toEqual(["updateRoutine"]);
+    expect(await sentStamp(page, "updateRoutine")).toEqual(before);
+    // Its answer is unknown, so the dialog reads it back from A; that read is held.
+    await expect.poll(async () => (await sentTypes(page, ["readRoutine"])).length).toBe(1);
+    expect(await sentStamp(page, "readRoutine")).toEqual(before);
     await setConnection(page, { gatewayId: "another-gateway" });
-    const release = () =>
-      page.evaluate(() =>
-        (window as unknown as { releaseRoutineReads(): void }).releaseRoutineReads(),
-      );
-    const unconfirmed = "Couldn't confirm the time zone of Nightly backup check.";
-    await expect(async () => {
-      await release();
-      await expect(dialog).toContainText(unconfirmed, { timeout: 500 });
-    }).toPass();
-    // Checking again on the other gateway confirms nothing either.
-    await dialog.getByRole("button", { name: "Check now" }).click();
-    await expect(async () => {
-      await release();
-      await expect(dialog.getByRole("button", { name: "Check now" })).toBeEnabled({
-        timeout: 500,
-      });
-    }).toPass();
-    await expect(dialog).toContainText(unconfirmed);
-    await setConnection(page, { gatewayId: gateway });
-    await dialog.getByRole("button", { name: "Check now" }).click();
-    await expect(async () => {
-      await release();
-      await expect(dialog).toHaveCount(0, { timeout: 500 });
-    }).toPass();
-    await expect(page.getByTestId("b-announcer")).toHaveText("Changed the time zone of 1 routine");
+    // Its own Routines home: the dialog and the Otto filter gone.
+    await expect(dialog).toHaveCount(0);
+    await expect(view(page).getByTestId("new-routine")).toBeVisible();
+    await expect(view(page).getByRole("combobox", { name: "Bots" })).toHaveValue("");
+    // The first identity's held reads answer now: nothing of them shows or is written here.
+    await page.evaluate(() =>
+      (window as unknown as { releaseRoutineReads(): void }).releaseRoutineReads(),
+    );
+    await page.waitForTimeout(300);
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId("b-announcer")).not.toHaveText(/Changed the time zone/);
+    // Back on the first: nothing comes back, and still the one write.
+    await setConnection(page, { gatewayId: before.gatewayId });
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId("b-announcer")).not.toHaveText(/Changed the time zone/);
+    expect(await sentTypes(page, ROUTINE_WRITES)).toEqual(["updateRoutine"]);
   });
 
-  test("F-196: the zone dialog keeps the gateway it opened on: another identity on the same target can't save", async ({
+  /**
+   * Every command the window invokes is logged by type and stamp, and the first reply of `type`
+   * is held until `releaseHeld()`: the host has answered, the window hasn't heard yet.
+   */
+  const holdFirstReply = (page: Page, type: string) =>
+    page.evaluate((type) => {
+      const w = window as unknown as {
+        clawtrateFixture: { invoke: (command: { type: string }) => Promise<unknown> };
+        invoked: { type: string; stamp?: unknown }[];
+        releaseHeld?: () => void;
+      };
+      w.invoked = [];
+      const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+      let held = false;
+      w.clawtrateFixture.invoke = (command) => {
+        w.invoked.push({ type: command.type, stamp: (command as { stamp?: unknown }).stamp });
+        const answer = invoke(command);
+        if (command.type !== type || held) return answer;
+        held = true;
+        return new Promise((resolve, reject) => {
+          w.releaseHeld = () => void answer.then(resolve, reject);
+        });
+      };
+    }, type);
+  const invoked = (page: Page, type: string) =>
+    page.evaluate(
+      (type) =>
+        (window as unknown as { invoked: { type: string; stamp?: unknown }[] }).invoked.filter(
+          (each) => each.type === type,
+        ),
+      type,
+    );
+  /** The held reply answers, and what waited on it runs to its end. */
+  const releaseAndDrain = async (page: Page) => {
+    await page.evaluate(() => (window as unknown as { releaseHeld(): void }).releaseHeld());
+    await page.waitForTimeout(500);
+  };
+  const zoneOf = (page: Page, id: string) =>
+    page.evaluate(
+      (id) =>
+        (window as unknown as { clawtrateFixture: { getState(): ClawtrateState } }).clawtrateFixture
+          .getState()
+          .routines.routines.find((each) => each.id === id)?.schedule.tz ?? null,
+      id,
+    );
+
+  for (const back of [false, true]) {
+    test(`F-196: a zone Save whose first read answers after another identity confirmed${back ? ", and the first again," : ""} writes nothing`, async ({
+      page,
+    }) => {
+      await open(page);
+      const gatewayId = await connectionValue(page, "gatewayId");
+      await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Otto" });
+      await view(page)
+        .getByTestId("routines-zone")
+        .getByRole("button", { name: "Change…" })
+        .click();
+      const dialog = page.getByTestId("routines-zone-dialog");
+      await dialog.getByLabel("Time zone").selectOption("Europe/Berlin");
+      await holdFirstReply(page, "readBotRoutines");
+      await dialog.getByRole("button", { name: "Save" }).click();
+      await expect.poll(async () => (await invoked(page, "readBotRoutines")).length).toBe(1);
+      await setConnection(page, { gatewayId: "another-gateway" });
+      await expect(dialog).toHaveCount(0);
+      if (back) await setConnection(page, { gatewayId });
+      await releaseAndDrain(page);
+      // Not one write from the closed dialog, sent or refused; the zone as it was; nothing said.
+      expect(await invoked(page, "updateRoutine")).toEqual([]);
+      expect(await zoneOf(page, "routine-backup")).toBe("America/New_York");
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByText(/Changed the time zone/)).toHaveCount(0);
+    });
+  }
+
+  test("F-196: a zone Save left when its first write is out: that one write, with its stamp, and no next", async ({
+    page,
+  }) => {
+    await open(page);
+    const before = {
+      gatewayId: await connectionValue(page, "gatewayId"),
+      target: await connectionTarget(page),
+    };
+    // Pip has two routines a zone change rewrites.
+    await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Pip" });
+    await view(page).getByTestId("routines-zone").getByRole("button", { name: "Change…" }).click();
+    const dialog = page.getByTestId("routines-zone-dialog");
+    await dialog.getByLabel("Time zone").selectOption("Europe/Berlin");
+    await holdFirstReply(page, "updateRoutine");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect.poll(async () => (await invoked(page, "updateRoutine")).length).toBe(1);
+    await setConnection(page, { gatewayId: "another-gateway" });
+    await expect(dialog).toHaveCount(0);
+    await releaseAndDrain(page);
+    const writes = await invoked(page, "updateRoutine");
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.stamp).toEqual(before);
+    await expect(page.getByText(/Changed the time zone/)).toHaveCount(0);
+  });
+
+  test("F-196: another identity on the same target closes an unsaved zone dialog, with nothing sent", async ({
     page,
   }) => {
     await open(page);
@@ -766,11 +972,12 @@ test.describe("1440", () => {
     const dialog = page.getByTestId("routines-zone-dialog");
     await dialog.getByLabel("Time zone").selectOption("Europe/Berlin");
     await expect(dialog.getByRole("button", { name: "Save" })).toBeEnabled();
-    // A reconnect reports another gateway's identity, on the same target.
     await setConnection(page, { gatewayId: "another-gateway" });
-    await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+    await expect(dialog).toHaveCount(0);
+    await expect(view(page).getByTestId("new-routine")).toBeVisible();
     await setConnection(page, { gatewayId });
-    await expect(dialog.getByRole("button", { name: "Save" })).toBeEnabled();
+    await expect(dialog).toHaveCount(0);
+    expect(await sentTypes(page, ROUTINE_WRITES)).toEqual([]);
   });
 
   test("F-196: after the Disconnect that keeps the gateway, then Reconnect, a zone dialog opened before can't save", async ({
