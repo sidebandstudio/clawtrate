@@ -175,7 +175,6 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-668:", // runs on an engine, with no gateway
   "on the engine: F-662:", // runs on an engine, with no gateway
   "on the engine: F-663:", // runs on an engine, with no gateway
-  "on the engine: F-207:", // runs on an engine, with no gateway
   "on the engine: F-091 F-093 F-293 F-429 F-430 F-431:", // runs on an engine, with no gateway
   "on the engine: F-423 F-090 F-429:", // runs on an engine, with no gateway
   "on the engine: F-020 F-323:", // runs on an engine, with no gateway
