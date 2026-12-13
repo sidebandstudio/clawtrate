@@ -13,7 +13,15 @@ type InstallSystem = "posix" | "windows";
  * Each known kind's own lines, and who runs them: the engine, with the steps in `install.ts`, or
  * the person, who copies the line and then asks the engine to look again. Every kind has its own,
  * so no kind is ever given another program's line.
+ *
+ * OpenCode's is the person's, one line on every system, pinned to the major version its adapter
+ * is built for: the OpenCode that its general instructions install now is a later major under the
+ * same program name, whose routing and ACP behaviour are not assumed. It needs npm where the bot
+ * runs. The engine never runs it, so an installed copy is never changed, overwritten or downgraded.
  */
+/** OpenCode's line, the same on macOS, Linux and Windows: copied by the person, never run here. */
+export const OPENCODE_LINE = "npm install -g opencode-ai@1";
+
 const INSTALLERS: Readonly<
   Record<KnownAgent, { by: "engine" | "person"; lines: Readonly<Record<InstallSystem, string>> }>
 > = {
@@ -34,10 +42,7 @@ const INSTALLERS: Readonly<
   },
   opencode: {
     by: "person",
-    lines: {
-      posix: "curl -fsSL https://opencode.ai/install | bash",
-      windows: "npm install -g opencode-ai",
-    },
+    lines: { posix: OPENCODE_LINE, windows: OPENCODE_LINE },
   },
 };
 

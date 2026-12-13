@@ -906,17 +906,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (bot === undefined) {
       return finish(turn, "failed", { kind: "other", message: "This bot no longer exists." });
     }
+    // An agent this engine doesn't offer, or one that needs a chosen model and has none for this
+    // subscription: never started, and never on another agent's program.
+    const unrunnable = record.view((state) => whyNotRunnable(state, task));
+    if (unrunnable === CHOICE_NEEDED_LINE) {
+      return finish(turn, "failed", { kind: "choice_needed" }, CHOICE_NEEDED_LINE);
+    }
+    if (unrunnable !== undefined) return finish(turn, "failed", { kind: "other" }, unrunnable);
     const adapter = agents.get(bot.agent);
     if (adapter === undefined) {
       return finish(turn, "failed", {
         kind: "other",
         message: `No agent "${bot.agent}" is set up.`,
       });
-    }
-    // An agent that needs a chosen model, with none for this subscription: never started on a
-    // default of its own.
-    if (record.view((state) => whyNotRunnable(state, task)) === CHOICE_NEEDED_LINE) {
-      return finish(turn, "failed", { kind: "choice_needed" }, CHOICE_NEEDED_LINE);
     }
     const { canSteer } = adapter.capabilities();
     const subscription = bot.subscription ?? bot.agent;

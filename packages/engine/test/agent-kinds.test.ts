@@ -73,8 +73,11 @@ describe("the agents an engine knows and the ones it offers", () => {
       args: ["auth", "login"],
       homeVariable: null,
     });
-    expect(installLine("opencode", "darwin")).toContain("opencode");
-    expect(installLine("opencode", "darwin")).not.toContain("codex");
+    // One line the person copies, the same on every system, pinned to the major its adapter is for.
+    for (const platform of ["darwin", "linux", "win32"] as const) {
+      expect(installLine("opencode", platform)).toBe("npm install -g opencode-ai@1");
+    }
+    expect(installLine("opencode", "aix")).toBeUndefined();
     expect(installedBy("opencode")).toBe("person");
     expect(installedBy("claude")).toBe("engine");
     expect(installedBy("codex")).toBe("engine");

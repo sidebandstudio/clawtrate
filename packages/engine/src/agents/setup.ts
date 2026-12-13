@@ -70,7 +70,7 @@ import {
   type InstallerGet,
   type Reservation,
 } from "./install.ts";
-import { installLine, signInCommand } from "./installers.ts";
+import { installedBy, installLine, signInCommand } from "./installers.ts";
 
 /** How long a look's checks have; a look cut short finds nothing and nothing acts on it. */
 export const LOOK_DEADLINE_MS = 20_000;
@@ -627,7 +627,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...(looking || seen.version === undefined ? {} : { version: seen.version }),
         ...storedModels(agent),
         lookedAt: seen?.lookedAt ?? null,
-        canInstall: canInstallHere && known,
+        // Only a kind whose line the engine runs; a person-run line is shown, never run here.
+        canInstall: canInstallHere && known && installedBy(agent) === "engine",
         canSignIn: canSignInHere && canSignIn && known,
         installCommand: line,
         signInCommand: canSignIn ? signInCommand(agent) : null,
@@ -1257,7 +1258,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (setUp === undefined) return notAvailable;
         const { agent } = payload;
         if (!isAgent(agent) || !kinds.includes(agent)) return { refused: agentRefusal(agent) };
-        if (!canInstallHere) return { value: { result: "failed", reason: "not-supported" } };
+        if (!canInstallHere || installedBy(agent) !== "engine") {
+          return { value: { result: "failed", reason: "not-supported" } };
+        }
         // Before anything is fetched: the installer's PATH is made of this home.
         const homeRefused = installHomeRefused(setUp.home);
         if (homeRefused !== undefined) return { refused: homeRefused };

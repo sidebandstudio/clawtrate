@@ -515,7 +515,7 @@ export const isKnown = (value: unknown): value is KnownAgent =>
   typeof value === "string" && (KNOWN_AGENTS as readonly string[]).includes(value);
 
 /** Why a request naming a known agent this engine does not offer yet is refused. */
-export const NOT_OFFERED_LINE = "That agent isn't offered on this engine yet.";
+export const NOT_OFFERED_LINE = "This version of Clawtrate can't run that agent.";
 
 /**
  * Whether a kind's turns need a model the person chose: one the bot keeps for the subscription it
