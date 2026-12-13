@@ -23,7 +23,15 @@ import { entryFor, type KeptModel } from "../agents/models.ts";
 import type { EngineRecord } from "../record.ts";
 import { checkHome as homeChecked, homeChangedLine } from "../subscriptions/record.ts";
 import { guardMark, type Situation, type Told } from "../situation.ts";
-import type { CommitResult, FailureKind, Message, Payload, Task, TaskLink } from "../types.ts";
+import type {
+  CommitResult,
+  FailureKind,
+  Message,
+  Payload,
+  StateView,
+  Task,
+  TaskLink,
+} from "../types.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
@@ -79,6 +87,32 @@ function failureText(
 /** A turn's failure when the agent's program would not run its model, effort or speed. */
 export const MODEL_REFUSED_LINE =
   "The agent would not run this model or effort. Pick another one and send again.";
+
+/** How many times a turn resolves its bot while the record keeps changing under it. */
+export const RESOLVE_TRIES = 3;
+
+/** Why a turn did not start: its bot's settings kept changing as it was about to. */
+export const SETTINGS_CHANGED_LINE =
+  "This bot's settings changed as this was starting. Send it again.";
+
+/**
+ * Whether the bot as resolved is the bot as the record has it now: the same agent, model, effort
+ * and speed, and the same subscription as `resolveBot` takes it (its agent's default when the one
+ * it names is not of its agent).
+ */
+function sameSetup(resolved: BotSetup, state: StateView, botId: string): boolean {
+  const row = state.bot(botId);
+  if (row === undefined) return false;
+  const named = state.subscription(row.subscription);
+  const subscription = named?.agent === row.agent ? row.subscription : row.agent;
+  return (
+    resolved.agent === row.agent &&
+    (resolved.subscription ?? resolved.agent) === subscription &&
+    (resolved.model ?? null) === row.model &&
+    (resolved.effort ?? null) === row.effort &&
+    (resolved.fast ?? false) === row.fast
+  );
+}
 
 /** How a bot runs: what `resolveBot` answers. */
 export interface BotSetup {
@@ -897,14 +931,33 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   const run = async (turn: Running): Promise<void> => {
-    const { task, messages, turns } = record.snapshot(turn.taskId);
+    const { task: queuedTask, messages, turns } = record.snapshot(turn.taskId);
     const queued = turns.find((each) => each.id === turn.id && each.status === "queued");
     const message = messages.find((each) => each.id === queued?.messageId);
     // Stopped or cancelled while it waited.
-    if (task === undefined || message === undefined) return;
-    const bot = await resolveBot(task.botId);
-    if (bot === undefined) {
-      return finish(turn, "failed", { kind: "other", message: "This bot no longer exists." });
+    if (queuedTask === undefined || message === undefined) return;
+    // The bot as resolved, held to the record as it is once resolving ends: its agent, subscription,
+    // model, effort and speed all as the record has them, and the task as it is now. Resolved again
+    // when any of them changed meanwhile, at most `RESOLVE_TRIES` times; then the turn fails and
+    // nothing starts. From here to its begin nothing waits, so the turn runs on one set of values.
+    let task: Task = queuedTask;
+    let bot: BotSetup | undefined;
+    for (let tries = 1; ; tries++) {
+      bot = await resolveBot(task.botId);
+      if (bot === undefined) {
+        return finish(turn, "failed", { kind: "other", message: "This bot no longer exists." });
+      }
+      const resolved = bot;
+      const fresh = record.view((state) => ({
+        task: state.task(task.id),
+        same: sameSetup(resolved, state, task.botId),
+      }));
+      if (fresh.task === undefined) return;
+      task = fresh.task;
+      if (fresh.same) break;
+      if (tries >= RESOLVE_TRIES) {
+        return finish(turn, "failed", { kind: "other" }, SETTINGS_CHANGED_LINE);
+      }
     }
     // An agent this engine doesn't offer, or one that needs a chosen model and has none for this
     // subscription: never started, and never on another agent's program.

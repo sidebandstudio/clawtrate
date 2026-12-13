@@ -8,7 +8,13 @@ import { NOT_ONE_LINE } from "@clawtrate/agents/text";
 import { AGENTS, checkPicture } from "../bots/bot.ts";
 import { botWorkWaitingSql, createBot, pictureInput } from "../bots/record.ts";
 import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
-import type { ImportProgress, ShellImport, TaskLine } from "../wire/frames.ts";
+import {
+  isKnown,
+  NOT_OFFERED_LINE,
+  type ImportProgress,
+  type ShellImport,
+  type TaskLine,
+} from "../wire/frames.ts";
 
 export type { ImportProgress, ShellImport };
 
@@ -355,7 +361,9 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
     ) {
       return { refused: "Choose the bots to bring over." };
     }
-    if (!AGENTS.includes(agent as never)) return { refused: "Choose an agent for the bots." };
+    if (!AGENTS.includes(agent as never)) {
+      return { refused: isKnown(agent) ? NOT_OFFERED_LINE : "Choose an agent for the bots." };
+    }
     if (pictures !== undefined && !isListedPictures(pictures, bots)) {
       return { refused: "A bot's picture isn't one." };
     }

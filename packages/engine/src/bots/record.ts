@@ -48,6 +48,7 @@ import {
 import {
   BOT_CONTENT_TOO_LARGE,
   isKnown,
+  isOffered,
   NOT_OFFERED_LINE,
   type BotFailure,
   type BotStatus,
@@ -337,6 +338,20 @@ function request(
     events: [{ kind: "bot.requested", payload: { botId: row.id } }],
     effects: [effect(row)],
   };
+}
+
+/**
+ * `request`, for work that writes the bot's `bot.json`: refused, before anything is kept, for a
+ * bot a newer build made on an agent this one doesn't offer, whose file this build can't write. Its
+ * row, tasks and file stay as they are, and it stays shown.
+ */
+function requestWrite(
+  row: BotRow | undefined,
+  statuses: readonly BotStatus[],
+  effect: (row: BotRow) => NewEffect,
+): Decision {
+  if (row !== undefined && !isOffered(row.agent)) return { refused: NOT_OFFERED_LINE };
+  return request(row, statuses, effect);
 }
 
 /** A ready or failed bot's removal at `at`: its folder moves into the removed bots' place. */
@@ -653,6 +668,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const other = namedOther(state, name);
       if (other !== undefined) return { refused: nameTaken(other) };
       const { label, picture, agent, model, effort, fast, permissions } = source;
+      // A bot a newer build made on an agent this one doesn't offer is never copied.
+      if (!isOffered(agent)) return { refused: NOT_OFFERED_LINE };
       const bot: Bot = {
         id: freeId((id) => idTaken(state, id), folderFor(name)),
         name,
@@ -667,7 +684,15 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       };
       return {
         events: [
-          { kind: "bot.reserved", payload: { bot, subscription: source.subscription } },
+          {
+            kind: "bot.reserved",
+            // Its model counts where the source's does: its choice is the source's, not a new one.
+            payload: {
+              bot,
+              subscription: source.subscription,
+              modelSubscription: source.modelSubscription,
+            },
+          },
           mainTaskCreated(bot.id, newId()),
         ],
         effects: [{ kind: "bot.create", payload: { ...bot, botId: bot.id, copyOf: source.id } }],
@@ -686,7 +711,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // Its own name in another case is its own.
       const other = namedOther(state, name, botIdOf(command));
       if (other !== undefined) return { refused: nameTaken(other) };
-      return request(state.bot(botIdOf(command)), ["ready"], (row) => ({
+      return requestWrite(state.bot(botIdOf(command)), ["ready"], (row) => ({
         kind: "bot.change",
         payload: { botId: row.id, name, rename, requestId: command.id },
       }));
@@ -704,7 +729,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const name = row.previousName;
       const other = namedOther(state, name, row.id);
       if (other !== undefined) return { refused: nameTaken(other) };
-      return request(row, ["ready"], ({ id }) => ({
+      return requestWrite(row, ["ready"], ({ id }) => ({
         kind: "bot.change",
         payload: { botId: id, name, rename: { id: command.id, by: "undo", undoes: renameId } },
       }));
@@ -744,7 +769,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // The settings are the record's from this commit, whatever the file says or whether it can
       // be written; the write that follows catches the file up. With a new agent, the
       // subscription changes with them.
-      const decided = request(row, ["ready"], ({ id }) => ({
+      const decided = requestWrite(row, ["ready"], ({ id }) => ({
         kind: "bot.change",
         payload: { botId: id },
       }));
@@ -761,7 +786,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
   "bot.picture": (state, command) =>
     decide(() => {
       const { stored } = storedPicture(command.payload.picture);
-      return request(state.bot(botIdOf(command)), ["ready"], (row) => ({
+      return requestWrite(state.bot(botIdOf(command)), ["ready"], (row) => ({
         kind: "bot.picture",
         payload: { botId: row.id, picture: stored, requestId: command.id },
       }));
@@ -932,11 +957,15 @@ const keepChoice = (db: DatabaseSync, botId: string): void => {
 };
 
 export const BOT_PROJECTORS: Record<string, Projector> = {
+  /** With `modelSubscription`, a copy's: its model's choice is its source's as kept. */
   "bot.reserved": (db, event) => {
-    const { subscription } = event.payload;
+    const { subscription, modelSubscription } = event.payload;
     const bot = botOf(event);
     insertBot(db, bot, "creating", typeof subscription === "string" ? subscription : undefined);
-    keepChoice(db, bot.id);
+    if (modelSubscription === undefined) return keepChoice(db, bot.id);
+    db.prepare(
+      "UPDATE bots SET model_subscription = CASE WHEN model IS NULL THEN NULL ELSE ? END WHERE id = ?",
+    ).run(typeof modelSubscription === "string" ? modelSubscription : null, bot.id);
   },
   "bot.rename.undone"(db, event) {
     db.prepare(

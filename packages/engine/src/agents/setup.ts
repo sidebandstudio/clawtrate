@@ -1067,11 +1067,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       going.over = true;
       if (signIns.get(target.id) === going) signIns.delete(target.id);
     };
-    // Started only when a look just before, that finished, says the program is there and not signed in.
+    // Started only when a look just before, that finished, says the program is there and not
+    // signed in, or there with nothing said of its sign-in.
     const looked = await Promise.race([look(target), stopped]);
     if (looked === "stopped" || going.over || closed)
       return { result: "failed", reason: "could-not-start" };
-    if (!looked.finished || looked.state !== "not-signed-in") {
+    const startable = looked.state === "not-signed-in" || looked.state === "unknown";
+    if (!looked.finished || !startable) {
       release();
       if (!looked.finished) return { result: "failed", reason: "could-not-start" };
       return looked.state === "ready"

@@ -25,7 +25,7 @@ import {
   type InstructionFile,
   type ReadStamp,
 } from "@clawtrate/core";
-import { AGENTS, BOT_LABEL_MAX_CHARS, type BotAgent } from "@clawtrate/engine/wire";
+import { AGENTS, BOT_LABEL_MAX_CHARS, isOffered, type BotAgent } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { DEFAULT_MODEL, defaultModelName } from "../fold/accounts.ts";
@@ -108,7 +108,9 @@ function importModel(client: EngineClient, model: string | null, effort: string 
   const [provider, id] =
     model === null ? [] : [model.slice(0, model.indexOf("/")), model.slice(model.indexOf("/") + 1)];
   const named = AGENTS.find((each) => each === provider);
-  const agent: BotAgent = named ?? client.subscriptions()?.[0]?.agent ?? AGENTS[0];
+  // The first subscription of an agent this app offers; one a newer engine has of another never.
+  const first = client.subscriptions()?.find((each) => isOffered(each.agent))?.agent;
+  const agent: BotAgent = named ?? (isOffered(first) ? first : AGENTS[0]);
   const row =
     named === undefined
       ? undefined

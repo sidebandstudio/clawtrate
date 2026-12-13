@@ -547,6 +547,8 @@ const PERSON: Record<string, Decider> = {
     if (message.role !== "person" || message.checkInId !== null) {
       return { refused: "Only a message you wrote can be sent now." };
     }
+    const unrunnable = whyTaskNotRunnable(state, turn);
+    if (unrunnable !== undefined) return { refused: unrunnable };
     const { taskId } = turn;
     const running = state.runningTurn(taskId);
     if (running !== undefined) {
@@ -634,9 +636,9 @@ export function whyNotRunnable(
   return chosen ? undefined : CHOICE_NEEDED_LINE;
 }
 
-/** `whyNotRunnable` for a request's task, with that task's own model. */
-const whyTaskNotRunnable = (state: StateView, request: AgentRequest): string | undefined => {
-  const task = state.task(request.taskId);
+/** `whyNotRunnable` for the task something is in, with that task's own model. */
+const whyTaskNotRunnable = (state: StateView, of: { taskId: string }): string | undefined => {
+  const task = state.task(of.taskId);
   return task === undefined ? undefined : whyNotRunnable(state, task);
 };
 
@@ -881,6 +883,9 @@ const RUNNER: Record<string, Decider> = {
   "message.requeue"(state, command, newId) {
     const message = state.message(text(command, "messageId") ?? "");
     if (message?.status !== "steered") return NOTHING;
+    // No turn is written for a bot that can't run now.
+    const unrunnable = whyTaskNotRunnable(state, message);
+    if (unrunnable !== undefined) return { refused: unrunnable };
     return queueTurn(message.taskId, message.id, newId, state.given(message.id));
   },
 

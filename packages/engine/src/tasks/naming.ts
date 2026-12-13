@@ -7,6 +7,7 @@ import type { EngineRecord } from "../record.ts";
 import { checkHome } from "../subscriptions/record.ts";
 import type { BotSetup } from "../turns/runner.ts";
 import type { Message, Payload } from "../types.ts";
+import { isOffered } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { cutAtWord, TITLE_MAX_CHARS } from "./commands.ts";
 
@@ -143,7 +144,9 @@ export function createNamer(options: NamerOptions): Namer {
     try {
       const bot = await unlessStopped(resolveBot(found.task.botId), signal);
       if (bot === "stopped") return NOT_SAVED;
-      const adapter = bot === undefined ? undefined : agents.get(bot.agent);
+      // Never an agent this engine doesn't offer, whatever adapter there is for it.
+      const adapter =
+        bot === undefined || !isOffered(bot.agent) ? undefined : agents.get(bot.agent);
       if (bot === undefined || adapter?.nameTask === undefined) {
         return { status: "failed", reason: "noModel" };
       }
