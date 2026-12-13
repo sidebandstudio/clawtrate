@@ -23,7 +23,7 @@ import {
   type RunRawRead,
   type Transcript,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { LiveCutNotice, PersonText } from "./whole-text.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { useAnnounce } from "./cards/parts.tsx";
@@ -35,6 +35,7 @@ import {
   endingOf,
   replyCutOff,
   steersMayRun,
+  handoffLines,
   stoppedWithLines,
   turnErrorOf,
   type Resend,
@@ -335,9 +336,38 @@ export function RunEnding({
           )}
           {also.length > 0 && (
             <ul className="turn-note-list" data-testid="stopped-with">
-              {also.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
+              {run.handoffs
+                ? // On the engine: each run named with its bot's id and its outcome, the words as ever.
+                  handoffLines(run.handoffs, (id) => botOfSession(bots, id)).map((line) =>
+                    "stopped" in line ? (
+                      <li key="stopped">
+                        Stopped with it:{" "}
+                        {line.stopped.map((each, index) => (
+                          <Fragment key={each.botId}>
+                            {index === 0 ? "" : index === line.stopped.length - 1 ? " and " : ", "}
+                            <span
+                              data-testid="stop-handoff"
+                              data-bot-id={each.botId}
+                              data-outcome="stopped"
+                            >
+                              {each.text}
+                            </span>
+                          </Fragment>
+                        ))}
+                        .
+                      </li>
+                    ) : (
+                      <li
+                        key={`${line.stop}:${line.botId}:${line.text}`}
+                        data-testid="stop-handoff"
+                        data-bot-id={line.botId}
+                        data-outcome={line.stop}
+                      >
+                        {line.text}
+                      </li>
+                    ),
+                  )
+                : also.map((line) => <li key={line}>{line}</li>)}
             </ul>
           )}
         </div>

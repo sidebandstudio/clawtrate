@@ -43,6 +43,7 @@ import {
   type Run,
   type Transcript,
 } from "@clawtrate/core";
+import type { HandoffStop } from "@clawtrate/core";
 import { machineName } from "./format.ts";
 
 /** The state avatar's states (section 4). */
@@ -866,6 +867,13 @@ function listed(words: string[]): string {
  * is not known (F-298). No process is named: the gateway does not say which run started one.
  */
 export function stoppedWithLines(run: Run, nameOf: (sessionKey: string) => string): string[] {
+  if (run.handoffs) {
+    return handoffLines(run.handoffs, nameOf).map((line) =>
+      "stopped" in line
+        ? `Stopped with it: ${listed(line.stopped.map((each) => each.text))}.`
+        : line.text,
+    );
+  }
   const also = run.stoppedWith;
   if (!also) return [];
   const lines: string[] = [];
@@ -890,6 +898,43 @@ export function stoppedWithLines(run: Run, nameOf: (sessionKey: string) => strin
     );
   return lines;
 }
+
+/**
+ * On the engine, the lines under a stop's note for the runs the stopped run's messages to other
+ * bots started, each as the engine's record says, in the order they were started. Only a confirmed
+ * stop is listed as stopped with it; each other outcome has its own line. `nameOf` takes a bot id.
+ */
+export function handoffLines(
+  handoffs: NonNullable<Run["handoffs"]>,
+  nameOf: (id: string) => string,
+): HandoffLine[] {
+  const stopped = handoffs
+    .filter((each) => each.stop === "stopped")
+    .map((each) => ({ botId: each.botId, text: `${nameOf(each.botId)}'s run for this message` }));
+  const lines: HandoffLine[] = stopped.length > 0 ? [{ stopped }] : [];
+  const say = (stop: Exclude<HandoffStop, "stopped">, botId: string, text: string) =>
+    lines.push({ text, stop, botId });
+  for (const { botId, stop } of handoffs) {
+    const name = nameOf(botId);
+    if (stop === "pending") say(stop, botId, `Asked ${name} to stop.`);
+    if (stop === "cancelled")
+      say(stop, botId, `Cancelled ${name}'s run for this message before it started.`);
+    if (stop === "finished") say(stop, botId, `${name}'s run for this message had already ended.`);
+    if (stop === "refused") say(stop, botId, `Couldn't stop ${name}'s run for this message.`);
+    if (stop === "uncertain")
+      say(stop, botId, `Couldn't confirm whether ${name}'s run for this message stopped.`);
+  }
+  return lines;
+}
+
+/**
+ * One line under a stop's note on the engine: the confirmed stops together, each run's words with
+ * its bot's id ("Stopped with it: …"), or one run's other outcome, as the engine's record says it,
+ * with its words and its bot's id.
+ */
+export type HandoffLine =
+  | { stopped: { botId: string; text: string }[] }
+  | { text: string; stop: Exclude<HandoffStop, "stopped">; botId: string };
 
 /**
  * A steer of a stopped run left for the gateway and never showed as taken in: the gateway may
