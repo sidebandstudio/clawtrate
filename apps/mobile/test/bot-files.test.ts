@@ -288,6 +288,28 @@ describe("F-115: what a bot's file row says on iPhone", () => {
 });
 
 describe("F-115: Save on iPhone", () => {
+  it("F-115: Save reads the file through core for the row's connection and offers its exact bytes, under its name, in the share sheet", async () => {
+    const { send, source, drawnOn, sent } = reading();
+    const sheet = sheetThatCloses("saved");
+    const phases: BotFilePhase[] = [];
+    await saveBotFile(
+      send,
+      source,
+      drawnOn,
+      KEY,
+      file(),
+      sheet.share,
+      (p) => phases.push(p),
+      here(),
+      (text) => text,
+    );
+    expect(sent).toMatchObject([
+      { type: "readChatFile", key: KEY, artifactId: PDF, stamp: { gatewayId: "gateway-1" } },
+    ]);
+    expect(phases).toEqual([{ status: "reading" }, { status: "sharing" }, { status: "saved" }]);
+    expect(sheet.offered).toEqual([{ name: "reviews-draft.pdf", bytes: BYTES }]);
+  });
+
   it("F-115: an empty file saves", async () => {
     const { send, source, drawnOn } = reading(new Uint8Array(0));
     const sheet = sheetThatCloses("shared");

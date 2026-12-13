@@ -33,6 +33,7 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { LINK_WORDS } from "../src/markdown.ts";
+import { ENGINE_READ_ONLY } from "../src/presentation/access.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
@@ -336,7 +337,7 @@ type Screen = {
  * The chat open on a task with this history, whose run streams its reply, drawn from core's
  * state, first as `first` says.
  */
-async function opened(history: Earlier = HISTORY, first: Screen = {}) {
+async function opened(history: Earlier = HISTORY, first: Screen = {}, engine = false) {
   const client = plainClient(
     connected({
       bots: [BOT],
@@ -359,6 +360,7 @@ async function opened(history: Earlier = HISTORY, first: Screen = {}) {
       read: async () => "",
       remove: () => {},
     }),
+    ...(engine && { engine: true }),
   } as unknown as Runtime;
   const theme = themeFor("light");
   function Live({ bot = BOT, task = TASK, state: shape, onTasks }: Screen) {
@@ -480,6 +482,35 @@ describe("a bot conversation's bounds on iPhone", () => {
       });
       expect(more.props.accessibilityLabel).toBe("More chat actions");
       expect(more.props.onChoose).toBeTypeOf("function");
+    } finally {
+      await act(async () => renderer.unmount());
+      client.stop();
+    }
+  });
+
+  it("on an engine that lets this phone only read, bounds the read-only notice and scrolls it below the chat", async () => {
+    // As the engine's client folds a connection without `operate`: it reads, and writes nothing.
+    const { client, renderer } = await opened(
+      NOTHING,
+      {
+        bot: LONG_BOT,
+        state: (state) => ({
+          ...state,
+          connection: { ...state.connection, engine: true, scopes: ["read"], canWrite: false },
+        }),
+      },
+      true,
+    );
+    try {
+      const viewport = one(renderer, "read-only-scroll");
+      expect(viewport.type).toBe("ScrollView");
+      expect(viewport.props.style).toMatchObject({ flexGrow: 0, maxHeight: "35%" });
+      const screen = renderer.root.find((node) => String(node.type) === "SafeAreaView");
+      expect(screen.children.at(-1)).toBe(viewport);
+      // The engine's words, which name no bot and ask for nothing.
+      expect(one(renderer, "read-only", viewport).props.accessibilityLabel).toBe(
+        `${ENGINE_READ_ONLY.lead}${ENGINE_READ_ONLY.rest}`,
+      );
     } finally {
       await act(async () => renderer.unmount());
       client.stop();
