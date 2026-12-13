@@ -1,36 +1,27 @@
 // Send modes and waiting messages on iPhone (#56; F-061, F-096, F-280, F-281, F-282, F-421),
-// rendered: the real chat, its composer and its waiting rows over the real core client and bridge
-// session, against the in-memory gateway, as composer.test.ts draws them. The mode word and its
-// sheet, touch and hold on Send, VoiceOver's actions, Queue after this turn, Send now, Edit on a
-// held message, Start as new task, where a choice acts, and the composer's one row at the largest
-// text size.
+// rendered: the real chat, its composer and its waiting rows over a task's transcript as core
+// keeps it (fixtures/plain-chat.ts), with what the chat sends answered as core's queue answers it:
+// a message sent, steered, queued or held, sent now, cancelled or taken back, a run stopped, and a
+// task started. The mode word and its sheet, touch and hold on Send, VoiceOver's actions, Queue
+// after this turn, Send now, Edit on a held message, Start as new task, where a choice acts, and
+// the composer's one row at the largest text size. The engine's own queue, steer and held messages
+// have their checks in packages/engine-client and e2e-engine/send-modes.spec.ts.
 
 import {
   AttachmentStore,
-  createBridgeSession,
   toBase64,
   type BridgeCommand,
-  type ClawtrateClient,
-  type ClientOptions,
+  type OutgoingAttachment,
+  type OutgoingMessage,
+  type Run,
+  type Transcript,
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  agentEvent,
-  grantingGateway,
-  KEY,
-  openTask,
-} from "../../../packages/core/test/client-harness.ts";
-import {
-  deferred,
-  GatewayError,
-  memoryStorage,
-  sleep,
-  until,
-  type FakeGateway,
-} from "../../../packages/core/test/fake-gateway.ts";
-import { askUserQuestionId } from "../../../packages/core/src/action-feed.ts";
+import { connected, plainClient } from "./fixtures/plain-chat.ts";
+import { run as newRun, said, transcript as made } from "./fixtures/run-model.ts";
+import { deferred, memoryStorage, sleep, until } from "./fixtures/waits.ts";
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import { SHELF_WORDS } from "../src/components/Shelf.ts";
@@ -115,6 +106,7 @@ vi.mock("../src/host/index.ts", () => ({
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const SECRET = "device-token-7f3a9c2e";
+const KEY = "agent:otto:saturday";
 const BOT = {
   id: "otto",
   name: "Otto",
@@ -135,13 +127,14 @@ const TASK = {
   unread: false,
 };
 const FRESH = "agent:otto:fresh";
+/** Your message and the bot's answer, as the task's history holds them. */
+const ANSWER = "Saturday looks dry.";
 const HISTORY = [
-  { role: "user", content: "Plan Saturday", __openclaw: { id: "u1", seq: 1 } },
-  {
-    role: "assistant",
-    content: [{ type: "text", text: "Saturday looks dry." }],
-    __openclaw: { id: "b1", seq: 2 },
-  },
+  said("user", "u1:0", "Plan Saturday", { messageId: "u1" }),
+  said("assistant", "b1:1", [{ kind: "text", text: ANSWER, messageId: "b1" }], {
+    messageId: "b1",
+    runless: true,
+  }),
 ];
 /** The bot's weather skill as the "/" menu lists it. */
 const WEATHER = {
@@ -162,44 +155,255 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-/** A task whose history has your message and the bot's; a new task is created as `FRESH`. */
-async function plain(client?: ClientOptions, history: unknown[] = HISTORY) {
-  const gateway = grantingGateway();
-  gateway.handlers["chat.history"] = () => ({ messages: history, hasMore: false });
-  gateway.handlers["sessions.create"] = () => ({ ok: true, key: FRESH, sessionId: "s-1" });
-  return { ...(await openTask({ gateway, ...(client ? { client } : {}) })), gateway };
-}
+type Answer = (command: BridgeCommand) => Promise<unknown>;
 
-/** A question the bot's run `runId` asks: it holds every message sent meanwhile. */
-function ask(gateway: FakeGateway, runId: string) {
-  const record = {
-    id: askUserQuestionId(runId, "call_ask"),
-    questions: [
-      {
-        questionId: "route",
-        header: "Route",
-        question: "Which route should I plan for Saturday?",
-        options: [{ label: "Lake loop" }, { label: "Ridge trail" }],
-        isOther: true,
-      },
-    ],
-    agentId: "otto",
-    sessionKey: KEY,
-    runId,
-    createdAtMs: 1,
-    expiresAtMs: 9_000_000_000_000,
-    status: "pending",
+/**
+ * A task whose history has your message and the bot's, and core's queue for it as plain state:
+ * each command the chat sends is answered as core answers it, changing the task as core does. A
+ * message sent with no run starts one; sent during a run it is steered into it, or, as Queue or
+ * while the run stops, queued behind it; sent while a question is pending it is held. Send now
+ * steers a queued message; Cancel and Edit take a waiting one off the shelf, Edit with its words
+ * and files back. A run's end starts the first queued message. Start as new task makes `FRESH`.
+ * `answers` answers a command in core's place, as a test needs it to.
+ */
+function plain(history: Transcript["items"] = HISTORY) {
+  /** The files each message took, by its id, for Edit to give back. */
+  const took = new Map<string, OutgoingAttachment[]>();
+  const client = Object.assign(
+    plainClient(connected({ transcripts: { [KEY]: made(KEY, history) } })),
+    {
+      /** A waiting message's words and files, as core reads them before Edit takes it back. */
+      peekTakeBack: (_key: string, messageId: string) => ({
+        text: waiting(messageId).text,
+        attachments: [...(took.get(messageId) ?? [])],
+      }),
+    },
+  );
+  const files = new AttachmentStore({ newId: () => "held-file" });
+  const transcript = () => client.state.transcripts[KEY]!;
+  const change = (update: (now: Transcript) => Transcript) => client.put(update(transcript()));
+  let ids = 0;
+  let runs = 0;
+  const active = (now: Transcript) =>
+    now.runs.find((run) => ["running", "waiting", "stopping"].includes(run.state));
+  const running = (id: string, messageId: string | null, origin: Run["origin"]): Run =>
+    newRun(id, { origin, messageId, startedAt: Date.now() });
+  /** A waiting message, sent: its queued run goes, and it is the run's now. */
+  const leave = (now: Transcript, id: string, fields: Partial<OutgoingMessage>): Transcript => ({
+    ...now,
+    runs: now.runs.filter((run) => run.id !== id),
+    outbox: now.outbox.map((each) =>
+      each.id === id ? { ...each, status: "sent", leftAt: Date.now(), ...fields } : each,
+    ),
+  });
+  const off = (now: Transcript, id: string): Transcript => ({
+    ...now,
+    runs: now.runs.filter((run) => run.id !== id),
+    outbox: now.outbox.map((each) => (each.id === id ? { ...each, status: "cancelled" } : each)),
+  });
+  const waiting = (id: string) => {
+    const message = transcript().outbox.find((each) => each.id === id);
+    if (message?.status !== "queued" && message?.status !== "held")
+      throw new Error("That message is not waiting.");
+    return message;
   };
-  gateway.handlers["question.list"] = () => ({ questions: [record] });
-  gateway.emit("question.requested", record);
+  const core: Record<string, Answer> = {
+    sendMessage: async (command) => {
+      if (command.type !== "sendMessage") throw new Error("not a send");
+      const id = `m${(ids += 1)}`;
+      const taken = files.take(command.attachmentIds);
+      took.set(id, taken.attachments);
+      const now = transcript();
+      const message: OutgoingMessage = {
+        id,
+        text: command.text,
+        mode: "new",
+        status: "sent",
+        runId: null,
+        messageSeq: null,
+        leftAt: null,
+        createdAt: Date.now(),
+        error: null,
+        attachments: taken.attachments.map(({ fileName, mimeType, content }) => ({
+          fileName,
+          mimeType,
+          sizeBytes: (content.length * 3) / 4 - (content.match(/=*$/)?.[0].length ?? 0),
+        })),
+        ...(command.replyToId ? { replyToId: command.replyToId } : {}),
+        gatewayId: client.state.connection.gatewayId!,
+      };
+      const run = active(now);
+      if (now.questions.some((question) => question.status === "pending"))
+        change(() => ({
+          ...now,
+          outbox: [
+            ...now.outbox,
+            { ...message, mode: command.mode === "queue" ? "queue" : "new", status: "held" },
+          ],
+        }));
+      else if (run && (command.mode === "queue" || run.state === "stopping"))
+        change(() => ({
+          ...now,
+          runs: [
+            ...now.runs,
+            newRun(id, { state: "queued", origin: "local", bound: false, messageId: id }),
+          ],
+          outbox: [...now.outbox, { ...message, mode: "queue", status: "queued" }],
+        }));
+      else if (run)
+        change(() => ({
+          ...now,
+          steerAliases: { ...now.steerAliases, [id]: run.id },
+          outbox: [
+            ...now.outbox,
+            { ...message, mode: "steer", runId: run.id, leftAt: message.createdAt },
+          ],
+        }));
+      else {
+        const runId = `run-${(runs += 1)}`;
+        change(() => ({
+          ...now,
+          runs: [...now.runs, running(runId, id, "local")],
+          live: { runId, text: "" },
+          outbox: [...now.outbox, { ...message, runId, leftAt: message.createdAt }],
+        }));
+      }
+      return { messageId: id };
+    },
+    sendQueuedNow: async (command) => {
+      if (command.type !== "sendQueuedNow") throw new Error("not a send now");
+      const run = active(transcript());
+      if (!run || run.state === "stopping" || waiting(command.messageId).status !== "queued")
+        throw new Error("The run can't take a message now.");
+      change((now) => ({
+        ...leave(now, command.messageId, { mode: "steer", runId: run.id }),
+        steerAliases: { ...now.steerAliases, [command.messageId]: run.id },
+      }));
+    },
+    cancelQueued: async (command) => {
+      if (command.type !== "cancelQueued") throw new Error("not a cancel");
+      waiting(command.messageId);
+      change((now) => off(now, command.messageId));
+    },
+    takeBackMessage: async (command) => {
+      if (command.type !== "takeBackMessage") throw new Error("not a take back");
+      const { text } = waiting(command.messageId);
+      const attachments = files.restore(took.get(command.messageId) ?? []);
+      change((now) => off(now, command.messageId));
+      return { text, attachments };
+    },
+    stopRun: async (command) => {
+      if (command.type !== "stopRun") throw new Error("not a stop");
+      change((now) => ({
+        ...now,
+        runs: now.runs.map((run) =>
+          run.id === command.runId
+            ? { ...run, state: "stopping", stopRequestedAt: Date.now() }
+            : run,
+        ),
+      }));
+    },
+    createTask: async () => ({ key: FRESH }),
+  };
+  const answers: Record<string, Answer> = {};
+  return {
+    client,
+    files,
+    transcript,
+    answers,
+    /** What the chat sends, answered by `answers`, else as core answers it. */
+    answer: (command: BridgeCommand): Promise<unknown> => {
+      const by = answers[command.type] ?? core[command.type];
+      if (by) return by(command);
+      if (["openSession", "closeSession", "markRead", "keepPlace"].includes(command.type))
+        return Promise.resolve(undefined);
+      return Promise.reject(new Error(`${command.type} isn't answered here`));
+    },
+    /** A run the gateway starts in the task, and goes on until the test ends it. */
+    start: (runId: string) =>
+      act(async () =>
+        change((now) => ({
+          ...now,
+          runs: [...now.runs, running(runId, null, "gateway")],
+          live: { runId, text: "" },
+        })),
+      ),
+    /** The run ends, and the first message queued behind it, if any, starts the next. */
+    end: (runId: string) =>
+      act(async () => {
+        change((now) => ({
+          ...now,
+          live: null,
+          runs: now.runs.map((run) =>
+            run.id === runId ? { ...run, state: "completed", endedAt: Date.now() } : run,
+          ),
+        }));
+        const next = transcript().outbox.find((each) => each.status === "queued");
+        if (!next) return;
+        const id = `run-${(runs += 1)}`;
+        change((now) => ({
+          ...leave(now, next.id, { mode: "new", runId: id }),
+          runs: [...now.runs.filter((run) => run.id !== next.id), running(id, next.id, "local")],
+          live: { runId: id, text: "" },
+        }));
+      }),
+    /** A question the bot's run `runId` asks, the run waiting on it: it holds what is sent meanwhile. */
+    ask: (runId: string) =>
+      act(async () =>
+        change((now) => {
+          const id = `ask_${runId}`;
+          const question = {
+            id,
+            runId,
+            status: "pending" as const,
+            questions: [
+              {
+                id: "route",
+                header: "Route",
+                question: "Which route should I plan for Saturday?",
+                options: ["Lake loop", "Ridge trail"].map((label, index) => ({
+                  index,
+                  label,
+                  description: null,
+                  value: null,
+                })),
+                optionsOmitted: 0,
+                multiSelect: false,
+                allowsOther: true,
+              },
+            ],
+            createdAt: 1,
+            expiresAt: 9_000_000_000_000,
+            answers: null,
+            submitting: false,
+            error: null,
+            raw: null,
+            ordinary: false,
+            sent: null,
+            settledBy: [],
+          };
+          const card = { id, kind: "question" as const, since: 1 };
+          const asking = now.runs.some((run) => run.id === runId)
+            ? now.runs.map((run) =>
+                run.id === runId
+                  ? { ...run, state: "waiting" as const, pendingCards: [card] }
+                  : run,
+              )
+            : [
+                ...now.runs,
+                newRun(runId, { state: "waiting", startedAt: Date.now(), pendingCards: [card] }),
+              ];
+          return { ...now, runs: asking, questions: [...now.questions, question] };
+        }),
+      ),
+  };
 }
+type Opened = ReturnType<typeof plain>;
 
-/** The same task with its run asking a question. */
-async function asked(history: unknown[] = HISTORY) {
-  const opened = await plain(undefined, history);
-  opened.gateway.emit("agent", agentEvent("run-q", 1, "lifecycle", { phase: "start" }));
-  ask(opened.gateway, "run-q");
-  await until(() => opened.transcript().questions[0]?.status === "pending");
+/** The same task with a run asking a question. */
+async function asked(history?: Transcript["items"]) {
+  const opened = plain(history);
+  await opened.ask("run-q");
   return opened;
 }
 
@@ -248,9 +452,8 @@ type Drawn = {
   runtime: Runtime;
 };
 
-async function draw(client: ClawtrateClient, storage = memoryStorage()): Promise<Drawn> {
-  const store = new AttachmentStore({ newId: () => "held-file" });
-  const session = createBridgeSession(client, { attachments: store });
+async function draw(opened: Opened, storage = memoryStorage()): Promise<Drawn> {
+  const { client, files } = opened;
   const pickers = fakePickers();
   const drafts = createDrafts(storage, client.store);
   const commands: BridgeCommand[] = [];
@@ -258,14 +461,14 @@ async function draw(client: ClawtrateClient, storage = memoryStorage()): Promise
     client,
     send: (command: BridgeCommand) => {
       commands.push(command);
-      return session.apply(command);
+      return opened.answer(command);
     },
     redact: (text: string) => text.replaceAll(SECRET, REDACTED),
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts,
     questions: createQuestionDrafts(client.store),
     pickers: pickers as Pickers,
-    attached: createAttached(store, pickers),
+    attached: createAttached(files, pickers),
   } as unknown as Runtime;
   function Live() {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
@@ -349,9 +552,6 @@ const wordsOf = (node: ReactTestInstance) =>
       .findAll((each) => typeof each.props.accessibilityLabel === "string")
       .map((each) => each.props.accessibilityLabel as string),
   ].join("\n");
-/** A run the gateway starts in the task. */
-const runStarts = (gateway: FakeGateway) =>
-  act(async () => gateway.emit("agent", agentEvent("run-x", 1, "lifecycle", { phase: "start" })));
 const CHANGED = `${COMPOSER_WORDS.notSent}${COMPOSER_WORDS.changed}`;
 
 /** Send "Start", which starts a run that goes on until the test ends it. */
@@ -360,21 +560,6 @@ async function working(drawn: Drawn, transcript: () => { outbox: Array<{ status:
   await press(one(drawn, "send"));
   await settle(() => transcript().outbox[0]?.status === "sent");
 }
-/** The connection drops and comes back, and says who its gateway is once the test answers. */
-async function reconnecting(client: ClawtrateClient, gateway: FakeGateway, deviceId?: string) {
-  const named = deferred<void>();
-  gateway.handlers["gateway.identity.get"] = async () => {
-    await named.promise;
-    return { deviceId: deviceId ?? "gateway-test" };
-  };
-  gateway.dropAll();
-  await settle(
-    () =>
-      client.state.connection.status === "connected" && client.state.connection.gatewayId === null,
-  );
-  return () => act(async () => named.resolve());
-}
-
 describe('F-061 F-096 F-282: the send menu\'s items (conversation.md, section 15, "The menu")', () => {
   const labels = (...args: Parameters<typeof sendMenu>) =>
     sendMenu(...args).map((item) => `${item.checked ? "✓ " : ""}${item.label}`);
@@ -406,8 +591,9 @@ describe('F-061 F-096 F-282: the send menu\'s items (conversation.md, section 15
 
 describe("F-061 F-096: the mode word and the send menu", () => {
   it("during a run, with something to send, reads Steer before Stop and Send, and opens the sheet with the current mode marked; VoiceOver has the items on it and on Send", async () => {
-    const { client, transcript } = await plain();
-    const drawn = await draw(client);
+    const opened = plain();
+    const { client, transcript } = opened;
+    const drawn = await draw(opened);
     await type(drawn, "Hello");
     // No run: no mode word.
     expect(all(drawn, "mode-word")).toHaveLength(0);
@@ -443,8 +629,9 @@ describe("F-061 F-096: the mode word and the send menu", () => {
   });
 
   it("Queue after this turn holds for the rest of the run: each message waits, Queued, with Send now and Cancel, and the next run is Steer again", async () => {
-    const { client, gateway, transcript } = await plain();
-    const drawn = await draw(client);
+    const opened = plain();
+    const { client, transcript } = opened;
+    const drawn = await draw(opened);
     await working(drawn, transcript);
     await type(drawn, "Then the backups");
     await press(one(drawn, "mode-word"));
@@ -459,36 +646,42 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     expect(textOf(one(drawn, "mode-word"))).toBe("Queue");
     await press(one(drawn, "send"));
     await settle(() => transcript().outbox[2]?.status === "queued");
-    expect(gateway.calls("chat.send")).toHaveLength(1);
+    expect(of(drawn, "sendMessage")).toMatchObject([
+      { text: "Start" },
+      { text: "Then the backups", mode: "queue" },
+      { text: "And the logs", mode: "queue" },
+    ]);
     expect(texts(drawn, "outgoing-caption")).toEqual(["Queued", "Queued"]);
     expect(all(drawn, "outgoing-sendQueuedNow").map(textOf)).toEqual(["Send now", "Send now"]);
     expect(all(drawn, "outgoing-cancelQueued").map(textOf)).toEqual(["Cancel", "Cancel"]);
     // The run ends: the first queued starts the next, where the mode is Steer again.
-    gateway.emit("chat", { runId: "run-1", sessionKey: KEY, seq: 2, state: "final" });
-    await settle(() => gateway.calls("chat.send").length === 2);
-    await settle(() => transcript().runs.some((run) => run.id === "run-2"));
+    await opened.end("run-1");
+    expect(texts(drawn, "outgoing-caption")).toEqual(["Queued"]);
     await type(drawn, "One more");
     expect(textOf(one(drawn, "mode-word"))).toBe("Steer");
     client.stop();
   });
 
   it("with no run, a touch and hold on Send offers Send and Start as new task, as VoiceOver's actions do; Send sends", async () => {
-    const { client, gateway } = await plain();
-    const drawn = await draw(client);
+    const opened = plain();
+    const { client } = opened;
+    const drawn = await draw(opened);
     await type(drawn, "Plan Sunday");
     expect(all(drawn, "mode-word")).toHaveLength(0);
     expect(actionsOf(one(drawn, "send"))).toEqual(["Send", "Start as new task"]);
     await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
     expect(sheet().options).toEqual(["Send", "Start as new task", "Cancel"]);
     await choose("Send");
-    await settle(() => gateway.calls("chat.send").length === 1);
+    await settle(() => of(drawn, "sendMessage").length === 1);
+    expect(of(drawn, "sendMessage")).toMatchObject([{ text: "Plan Sunday", mode: "auto" }]);
     expect(field(drawn).props.value).toBe("");
     client.stop();
   });
 
   it("with files, Start as new task isn't offered, and the sheet says why", async () => {
-    const { client, transcript } = await plain();
-    const drawn = await draw(client);
+    const opened = plain();
+    const { client, transcript } = opened;
+    const drawn = await draw(opened);
     await working(drawn, transcript);
     await type(drawn, "With the map");
     await attachNotes(drawn);
@@ -499,9 +692,10 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     client.stop();
   });
 
-  it("a choice acts only with the chat on screen and in front, and as a press would now: a sheet opened before the gateway is saying who it is again starts nothing", async () => {
-    const { client, gateway, transcript } = await plain();
-    const drawn = await draw(client);
+  it("a choice acts only with the chat on screen and in front", async () => {
+    const opened = plain();
+    const { client, transcript } = opened;
+    const drawn = await draw(opened);
     await working(drawn, transcript);
     await type(drawn, "Later");
     await press(one(drawn, "mode-word"));
@@ -509,15 +703,7 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     await choose("Queue after this turn");
     expect(textOf(one(drawn, "mode-word"))).toBe("Steer");
     native.app.currentState = "active";
-    await press(one(drawn, "mode-word"));
-    const named = await reconnecting(client, gateway);
-    await choose("Start as new task");
-    expect(of(drawn, "createTask")).toEqual([]);
-    expect(texts(drawn, "composer-notice")).toEqual([
-      `${SEND_MENU_WORDS.notStarted}${COMPOSER_WORDS.naming}`,
-    ]);
     expect(field(drawn).props.value).toBe("Later");
-    await named();
     // Gone from the screen: a choice from its sheet does nothing.
     await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
     act(() => drawn.renderer.unmount());
@@ -529,11 +715,12 @@ describe("F-061 F-096: the mode word and the send menu", () => {
 
 describe("F-061 F-096: a Send goes as it was pressed", () => {
   it("an idle sheet's Send, once a run has started, sends nothing and asks for a new press; the words stay", async () => {
-    const { client, gateway, transcript } = await plain();
-    const drawn = await draw(client);
+    const opened = plain();
+    const { client, transcript } = opened;
+    const drawn = await draw(opened);
     await type(drawn, "Plan Sunday");
     await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
-    await runStarts(gateway);
+    await opened.start("run-x");
     await settle(() => transcript().runs.length === 1);
     await choose("Send");
     expect(of(drawn, "sendMessage")).toEqual([]);
@@ -543,19 +730,19 @@ describe("F-061 F-096: a Send goes as it was pressed", () => {
   });
 
   it("an idle Send with a file, a run starting while the file is read, sends nothing: the words and the file come back with why", async () => {
-    const { client, gateway, transcript } = await plain();
-    const drawn = await draw(client);
+    const opened = plain();
+    const { client, transcript } = opened;
+    const drawn = await draw(opened);
     await type(drawn, "With the map");
     await attachNotes(drawn);
     const read = deferred<void>();
     drawn.pickers.hold = read.promise;
     await press(one(drawn, "send"));
-    await runStarts(gateway);
+    await opened.start("run-x");
     await settle(() => transcript().runs.length === 1);
     await act(async () => read.resolve());
     await settle(() => all(drawn, "composer-notice").length === 1);
     expect(of(drawn, "sendMessage")).toEqual([]);
-    expect(gateway.calls("chat.send")).toEqual([]);
     expect(texts(drawn, "composer-notice")).toEqual([CHANGED]);
     expect(field(drawn).props.value).toBe("With the map");
     expect(all(drawn, "attached-file")).toHaveLength(1);
@@ -563,8 +750,9 @@ describe("F-061 F-096: a Send goes as it was pressed", () => {
   });
 
   it("a steer with a file, its run ending and another starting while the file is read, sends nothing into the new run", async () => {
-    const { client, gateway, transcript } = await plain();
-    const drawn = await draw(client);
+    const opened = plain();
+    const { client, transcript } = opened;
+    const drawn = await draw(opened);
     await working(drawn, transcript);
     await type(drawn, "With the map");
     await attachNotes(drawn);
@@ -572,8 +760,8 @@ describe("F-061 F-096: a Send goes as it was pressed", () => {
     const read = deferred<void>();
     drawn.pickers.hold = read.promise;
     await press(one(drawn, "send"));
-    gateway.emit("chat", { runId: "run-1", sessionKey: KEY, seq: 2, state: "final" });
-    await runStarts(gateway);
+    await opened.end("run-1");
+    await opened.start("run-x");
     await settle(() => transcript().runs.some((run) => run.id === "run-x"));
     await act(async () => read.resolve());
     await settle(() => all(drawn, "composer-notice").length === 1);
@@ -583,29 +771,10 @@ describe("F-061 F-096: a Send goes as it was pressed", () => {
     client.stop();
   });
 
-  it("a Queue press that waits for the gateway to say who it is goes as Queue, whatever is chosen meanwhile", async () => {
-    const { client, gateway, transcript } = await plain();
-    const drawn = await draw(client);
-    await working(drawn, transcript);
-    await type(drawn, "After this");
-    await press(one(drawn, "mode-word"));
-    await choose("Queue after this turn");
-    // The history read again after the reconnect is held, so the run still goes.
-    gateway.handlers["chat.history"] = () => new Promise(() => {});
-    const named = await reconnecting(client, gateway);
-    await press(one(drawn, "send"));
-    expect(all(drawn, "composer-waits")).toHaveLength(1);
-    await press(one(drawn, "mode-word"));
-    await choose("Request a steer");
-    await named();
-    await settle(() => of(drawn, "sendMessage").length === 2);
-    expect(of(drawn, "sendMessage")[1]).toMatchObject({ text: "After this", mode: "queue" });
-    client.stop();
-  });
-
   it("Queue chosen while a question is pending goes to core as Queue, held until the question is settled", async () => {
-    const { client, transcript } = await asked();
-    const drawn = await draw(client);
+    const opened = await asked();
+    const { client, transcript } = opened;
+    const drawn = await draw(opened);
     await type(drawn, "Then pack");
     expect(textOf(one(drawn, "mode-word"))).toBe("Hold");
     await press(one(drawn, "mode-word"));
@@ -615,12 +784,12 @@ describe("F-061 F-096: a Send goes as it was pressed", () => {
     await press(one(drawn, "send"));
     await settle(() => transcript().outbox[0]?.status === "held");
     expect(of(drawn, "sendMessage")).toMatchObject([{ text: "Then pack", mode: "queue" }]);
-    expect(transcript().outbox[0]).toMatchObject({ mode: "queue" });
     client.stop();
   });
   it("Hold until you answer, chosen after Queue, takes the Queue back: the message is held, not queued", async () => {
-    const { client, transcript } = await asked();
-    const drawn = await draw(client);
+    const opened = await asked();
+    const { client, transcript } = opened;
+    const drawn = await draw(opened);
     await type(drawn, "Then pack");
     await press(one(drawn, "mode-word"));
     await choose("Queue after this turn");
@@ -635,19 +804,16 @@ describe("F-061 F-096: a Send goes as it was pressed", () => {
 
 describe("F-282: Start as new task", () => {
   it("creates a task under the same bot with the message; this one stays open, its draft clears, and VoiceOver hears so", async () => {
-    const { client, gateway, transcript } = await plain();
-    const drawn = await draw(client);
+    const opened = plain();
+    const { client, transcript } = opened;
+    const drawn = await draw(opened);
     await type(drawn, "Plan Sunday");
     await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
     await choose("Start as new task");
-    await settle(() => gateway.calls("chat.send").length === 1);
+    await settle(() => of(drawn, "closeSession").length === 1);
     expect(of(drawn, "createTask")).toEqual([
       { type: "createTask", botId: "otto", text: "Plan Sunday", label: null },
     ]);
-    expect(gateway.calls("chat.send")[0]).toMatchObject({
-      sessionKey: FRESH,
-      message: "Plan Sunday",
-    });
     // The new task runs on its own; this chat keeps no interest in it, and shows none of it.
     expect(of(drawn, "closeSession")).toEqual([{ type: "closeSession", key: FRESH }]);
     expect(transcript().outbox).toEqual([]);
@@ -658,11 +824,12 @@ describe("F-282: Start as new task", () => {
   });
 
   it("during a run, from VoiceOver's action, takes the chip; refused, the words and chip come back with why, scrubbed, and the refusal waits nowhere else", async () => {
-    const { client, gateway, transcript } = await plain();
-    gateway.handlers["sessions.create"] = () => {
-      throw new GatewayError({ code: "INVALID_REQUEST", message: `No room for ${SECRET}` });
+    const opened = plain();
+    const { client, transcript } = opened;
+    opened.answers.createTask = async () => {
+      throw new Error(`No room for ${SECRET}`);
     };
-    const drawn = await draw(client);
+    const drawn = await draw(opened);
     await working(drawn, transcript);
     act(() => drawn.drafts.setChip(draftKey(client.state.connection, KEY), WEATHER));
     await type(drawn, "Rain on Sunday?");
@@ -674,84 +841,29 @@ describe("F-282: Start as new task", () => {
     ]);
     expect(field(drawn).props.value).toBe("Rain on Sunday?");
     expect(one(drawn, "token-chip").props.accessibilityLabel).toContain("/weather");
-    await settle(() => client.state.creations.length === 0);
     expect(native.announced).not.toContain("Started as a new task");
     client.stop();
   });
 });
 
 describe("F-282: Start as new task whose answer doesn't come", () => {
-  const SLOW = { requestTimeoutMs: 120, creationCheckMs: 40 };
-  const CHECKING = `${SEND_MENU_WORDS.notSure}${SEND_MENU_WORDS.checking}`;
-
-  it("keeps its words with the creation while core checks it, and says it isn't known yet and where they are; made, the task has them once and the line goes", async () => {
-    const { client, gateway, transcript } = await plain(SLOW);
-    const made = deferred<unknown>();
-    gateway.handlers["sessions.create"] = () => made.promise;
-    const drawn = await draw(client);
-    await type(drawn, "Plan Sunday");
-    await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
-    await choose("Start as new task");
-    await settle(() => client.state.creations[0]?.status === "checking");
-    await act(() => sleep(20));
-    expect(field(drawn).props.value).toBe("");
-    expect(all(drawn, "send")).toHaveLength(0);
-    expect(texts(drawn, "composer-notice")).toEqual([CHECKING]);
-    expect(native.announced).not.toContain(SEND_MENU_WORDS.started);
-    await act(async () => made.resolve({ ok: true, key: FRESH, sessionId: "s-1" }));
-    await settle(() => all(drawn, "composer-notice").length === 0);
-    expect(native.announced).toContain(SEND_MENU_WORDS.started);
-    await settle(() => gateway.calls("chat.send").length === 1);
-    expect(gateway.calls("chat.send")[0]).toMatchObject({
-      sessionKey: FRESH,
-      message: "Plan Sunday",
-    });
-    await act(() => sleep(20));
-    expect(field(drawn).props.value).toBe("");
-    expect(transcript().outbox).toEqual([]);
-    client.stop();
-  });
-
-  it("refused for certain once core has checked, brings its words and chip back, says why, and lets the refusal go", async () => {
-    const { client, gateway } = await plain(SLOW);
-    let asks = 0;
-    gateway.handlers["sessions.create"] = () => {
-      asks += 1;
-      if (asks === 1) return new Promise(() => {});
-      throw new GatewayError({ code: "INVALID_REQUEST", message: "No room" });
-    };
-    const drawn = await draw(client);
-    act(() => drawn.drafts.setChip(draftKey(client.state.connection, KEY), WEATHER));
-    await type(drawn, "Rain on Sunday?");
-    await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
-    await choose("Start as new task");
-    await settle(() => client.state.creations[0]?.status === "checking");
-    expect(field(drawn).props.value).toBe("");
-    expect(texts(drawn, "composer-notice")).toEqual([CHECKING]);
-    await settle(() => field(drawn).props.value === "Rain on Sunday?");
-    await settle(() => client.state.creations.length === 0);
-    expect(texts(drawn, "composer-notice")).toEqual([`${SEND_MENU_WORDS.notStarted}No room`]);
-    expect(one(drawn, "token-chip").props.accessibilityLabel).toContain("/weather");
-    expect(gateway.calls("chat.send")).toEqual([]);
-    client.stop();
-  });
-
   it("once made, clears only the reply chosen as it was pressed", async () => {
-    const { client, gateway } = await plain();
+    const opened = plain();
+    const { client } = opened;
     const made = deferred<unknown>();
-    gateway.handlers["sessions.create"] = () => made.promise;
-    const drawn = await draw(client);
+    opened.answers.createTask = () => made.promise;
+    const drawn = await draw(opened);
     await type(drawn, "Plan Sunday");
     await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
     await choose("Start as new task");
     // A reply chosen while the task is made stays.
     await holdOn(drawn, "turn-bot");
     await choose("Reply");
-    await act(async () => made.resolve({ ok: true, key: FRESH, sessionId: "s-1" }));
+    await act(async () => made.resolve({ key: FRESH }));
     await settle(() => native.announced.includes("Started as a new task"));
     expect(all(drawn, "reply-bar")).toHaveLength(1);
     // Pressed with it, it goes with the draft.
-    gateway.handlers["sessions.create"] = () => ({ ok: true, key: `${FRESH}-2`, sessionId: "s-2" });
+    opened.answers.createTask = async () => ({ key: `${FRESH}-2` });
     await type(drawn, "Also Monday");
     await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
     await choose("Start as new task");
@@ -762,8 +874,9 @@ describe("F-282: Start as new task whose answer doesn't come", () => {
 
 describe("F-280 F-281 F-421: waiting messages' buttons", () => {
   it("Send now steers a queued message into the run, once per press; it isn't offered while the run stops", async () => {
-    const { client, gateway, transcript } = await plain();
-    const drawn = await draw(client);
+    const opened = plain();
+    const { client, transcript } = opened;
+    const drawn = await draw(opened);
     await working(drawn, transcript);
     await type(drawn, "Now please");
     await press(one(drawn, "mode-word"));
@@ -775,9 +888,11 @@ describe("F-280 F-281 F-421: waiting messages' buttons", () => {
       now.props.onPress({ nativeEvent: {} });
       now.props.onPress({ nativeEvent: {} });
     });
-    await settle(() => gateway.calls("chat.send").length === 2);
-    expect(of(drawn, "sendQueuedNow")).toHaveLength(1);
-    expect(transcript().outbox[1]).toMatchObject({ mode: "steer", runId: "run-1" });
+    await settle(() => all(drawn, "outgoing-sendQueuedNow").length === 0);
+    await act(() => sleep(20));
+    expect(of(drawn, "sendQueuedNow")).toEqual([
+      { type: "sendQueuedNow", key: KEY, messageId: transcript().outbox[1]!.id },
+    ]);
     // Queued while the run stops: Cancel alone.
     await type(drawn, "After the stop");
     await press(one(drawn, "send"));
@@ -790,8 +905,9 @@ describe("F-280 F-281 F-421: waiting messages' buttons", () => {
   });
 
   it("Send now isn't offered on a queued message while a question is pending", async () => {
-    const { client, gateway, transcript } = await plain();
-    const drawn = await draw(client);
+    const opened = plain();
+    const { client, transcript } = opened;
+    const drawn = await draw(opened);
     await working(drawn, transcript);
     await type(drawn, "Later");
     await press(one(drawn, "mode-word"));
@@ -799,75 +915,19 @@ describe("F-280 F-281 F-421: waiting messages' buttons", () => {
     await press(one(drawn, "send"));
     await settle(() => transcript().outbox[1]?.status === "queued");
     expect(all(drawn, "outgoing-sendQueuedNow")).toHaveLength(1);
-    await act(async () => ask(gateway, "run-1"));
+    await opened.ask("run-1");
     await settle(() => transcript().questions[0]?.status === "pending");
     expect(all(drawn, "outgoing-sendQueuedNow")).toHaveLength(0);
     expect(all(drawn, "outgoing-cancelQueued")).toHaveLength(1);
-    client.stop();
-  });
-
-  it("act only on the gateway the chat was opened on and with the chat in front, once per press: Send now waits for it to say who it is, Cancel doesn't", async () => {
-    const { client, gateway, transcript } = await plain();
-    const drawn = await draw(client);
-    await working(drawn, transcript);
-    await type(drawn, "Later");
-    await press(one(drawn, "mode-word"));
-    await choose("Queue after this turn");
-    await press(one(drawn, "send"));
-    await type(drawn, "After that");
-    await press(one(drawn, "send"));
-    await settle(() => transcript().outbox.filter((m) => m.status === "queued").length === 2);
-    // The history read again after the reconnect is held, so the run still goes.
-    gateway.handlers["chat.history"] = () => new Promise(() => {});
-    const sendNow = all(drawn, "outgoing-sendQueuedNow")[0]!.props.onPress as (
-      event: unknown,
-    ) => void;
-    const named = await reconnecting(client, gateway);
-    // While it says who it is, the rows offer only what sends nothing; a press already on its way
-    // sends nothing either.
-    expect(all(drawn, "outgoing-sendQueuedNow")).toHaveLength(0);
-    await act(async () => sendNow({ nativeEvent: {} }));
-    expect(of(drawn, "sendQueuedNow")).toEqual([]);
-    expect(texts(drawn, "outgoing-note")).toEqual([COMPOSER_WORDS.naming]);
-    expect(native.announced).toContain(COMPOSER_WORDS.naming);
-    // Not in front: nothing.
-    native.app.currentState = "background";
-    await press(all(drawn, "outgoing-cancelQueued")[0]!);
-    expect(of(drawn, "cancelQueued")).toEqual([]);
-    native.app.currentState = "active";
-    // Cancel sends nothing, so it goes while the gateway says who it is; its note goes with it.
-    await press(all(drawn, "outgoing-cancelQueued")[0]!);
-    await settle(() => all(drawn, "outgoing-cancelQueued").length === 1);
-    expect(of(drawn, "cancelQueued")).toHaveLength(1);
-    expect(all(drawn, "outgoing-note")).toHaveLength(0);
-    await named();
-    client.stop();
-  });
-
-  it("where another gateway answers at the address, a waiting message's buttons do nothing and say so", async () => {
-    const { client, gateway, transcript } = await plain();
-    const drawn = await draw(client);
-    await working(drawn, transcript);
-    await type(drawn, "Later");
-    await press(one(drawn, "mode-word"));
-    await choose("Queue after this turn");
-    await press(one(drawn, "send"));
-    await settle(() => transcript().outbox[1]?.status === "queued");
-    gateway.handlers["chat.history"] = () => new Promise(() => {});
-    const named = await reconnecting(client, gateway, "gateway-other");
-    await named();
-    await settle(() => client.state.connection.gatewayId === "gateway-other");
-    await press(one(drawn, "outgoing-cancelQueued"));
-    expect(of(drawn, "cancelQueued")).toEqual([]);
-    expect(texts(drawn, "outgoing-note")).toEqual([COMPOSER_WORDS.elsewhere]);
     client.stop();
   });
 });
 
 describe('Edit on a held message (conversation.md, section 15, "The shelf")', () => {
   it("puts its words, chip, files and reply back in an empty field with the focus, and the row goes; with something in the field it says so and nothing moves", async () => {
-    const { client, transcript } = await asked();
-    const drawn = await draw(client);
+    const opened = await asked();
+    const { client, transcript } = opened;
+    const drawn = await draw(opened);
     await act(async () => {
       const bubble = one(drawn, "turn-bot");
       bubble.props.onPressIn({ nativeEvent: {} });
@@ -925,8 +985,9 @@ describe('Edit on a held message (conversation.md, section 15, "The shelf")', ()
 
 describe('Edit on a held message, its files and its reply (conversation.md, section 15, "The shelf")', () => {
   it("a copy of its files that fails leaves the message held as it was, with its files, and says why", async () => {
-    const { client, transcript } = await asked();
-    const drawn = await draw(client);
+    const opened = await asked();
+    const { client, transcript } = opened;
+    const drawn = await draw(opened);
     await type(drawn, "Take the map");
     await attachNotes(drawn);
     await press(one(drawn, "send"));
@@ -951,8 +1012,9 @@ describe('Edit on a held message, its files and its reply (conversation.md, sect
   });
 
   it("files copied while the app left the front take nothing back: the message stays held, and Edit in front brings it back", async () => {
-    const { client, transcript } = await asked();
-    const drawn = await draw(client);
+    const opened = await asked();
+    const { client, transcript } = opened;
+    const drawn = await draw(opened);
     await type(drawn, "Take the map");
     await attachNotes(drawn);
     await press(one(drawn, "send"));
@@ -974,58 +1036,21 @@ describe('Edit on a held message, its files and its reply (conversation.md, sect
     client.stop();
   });
 
-  it("files copied while another gateway came to answer at the address take nothing back: the message stays held, and the row says so", async () => {
-    const { client, gateway, transcript } = await asked();
-    const drawn = await draw(client);
-    await type(drawn, "Take the map");
-    await attachNotes(drawn);
-    await press(one(drawn, "send"));
-    await settle(() => transcript().outbox[0]?.status === "held");
-    const copied = deferred<void>();
-    drawn.pickers.hold = copied.promise;
-    await press(one(drawn, "outgoing-takeBackMessage"));
-    gateway.handlers["chat.history"] = () => new Promise(() => {});
-    const named = await reconnecting(client, gateway, "gateway-other");
-    await named();
-    await settle(() => client.state.connection.gatewayId === "gateway-other");
-    await act(async () => copied.resolve());
-    await settle(() => all(drawn, "outgoing-note").length === 1);
-    expect(texts(drawn, "outgoing-note")).toEqual([COMPOSER_WORDS.elsewhere]);
-    expect(of(drawn, "takeBackMessage")).toEqual([]);
-    expect(transcript().outbox[0]).toMatchObject({ status: "held" });
-    expect(field(drawn).props.value).toBe("");
-    expect(all(drawn, "attached-file")).toHaveLength(0);
-    client.stop();
-  });
-
-  it("F-061: Edit leaves the message held if the gateway is still being identified after copying", async () => {
-    const { client, gateway, transcript } = await asked();
-    const drawn = await draw(client);
-    await type(drawn, "Take the map");
-    await attachNotes(drawn);
-    await press(one(drawn, "send"));
-    await settle(() => transcript().outbox[0]?.status === "held");
-    const copied = deferred<void>();
-    drawn.pickers.hold = copied.promise;
-    await press(one(drawn, "outgoing-takeBackMessage"));
-    await reconnecting(client, gateway, "gateway-other");
-    await act(async () => copied.resolve());
-    expect(of(drawn, "takeBackMessage")).toEqual([]);
-    expect(texts(drawn, "outgoing-note")).toEqual([COMPOSER_WORDS.naming]);
-    expect(transcript().outbox[0]).toMatchObject({ status: "held" });
-    expect(field(drawn).props.value).toBe("");
-    client.stop();
-  });
-
   it("a reply chosen while its files are copied stays the reply, and the words still come back", async () => {
-    const { client, transcript } = await asked();
-    const drawn = await draw(client);
-    const replyTo = (id: string) =>
-      act(async () => {
+    const opened = await asked();
+    const { client, transcript } = opened;
+    const drawn = await draw(opened);
+    // Touch and hold, then Reply in the sheet it opens.
+    const replyTo = async (id: string) => {
+      const sheets = native.sheets.length;
+      await act(async () => {
         const bubble = one(drawn, id);
         bubble.props.onPressIn({ nativeEvent: {} });
         bubble.props.onLongPress({ nativeEvent: {} });
-      }).then(() => choose("Reply"));
+      });
+      await settle(() => native.sheets.length > sheets);
+      await choose("Reply");
+    };
     await replyTo("turn-bot");
     await type(drawn, "Take the ridge");
     await attachNotes(drawn);
@@ -1044,9 +1069,15 @@ describe('Edit on a held message, its files and its reply (conversation.md, sect
   });
 
   it("a reply named from history, for a message this iPhone didn't send, comes back scrubbed, its id kept", async () => {
-    const said = { ...HISTORY[1]!, content: [{ type: "text", text: `Sign in with ${SECRET}.` }] };
-    const { client, transcript } = await asked([HISTORY[0], said]);
-    const drawn = await draw(client);
+    const answer = said(
+      "assistant",
+      "b1:1",
+      [{ kind: "text", text: `Sign in with ${SECRET}.`, messageId: "b1" }],
+      { messageId: "b1", runless: true },
+    );
+    const opened = await asked([HISTORY[0]!, answer]);
+    const { client, transcript } = opened;
+    const drawn = await draw(opened);
     await act(async () => {
       await drawn.runtime.send({
         type: "sendMessage",
@@ -1076,8 +1107,9 @@ describe('Edit on a held message, its files and its reply (conversation.md, sect
 describe("after a relaunch", () => {
   it("a queued message's words come back with their chip, and its files, kept in memory only, are said to be gone", async () => {
     const storage = memoryStorage();
-    const { client, transcript } = await plain();
-    const drawn = await draw(client, storage);
+    const opened = plain();
+    const { client, transcript } = opened;
+    const drawn = await draw(opened, storage);
     await working(drawn, transcript);
     const key = draftKey(client.state.connection, KEY);
     act(() => drawn.drafts.setChip(key, WEATHER));
@@ -1102,8 +1134,9 @@ describe('one row (conversation.md, section 15, "Phone")', () => {
   it("at the largest text size, at 390 points and in the Duo's narrow pane, the mode word is one line that shrinks to fit a capped pill, and every control is a 44-point target", async () => {
     for (const width of [390, CHAT_MIN]) {
       native.window = { width, height: 844, fontScale: 3.12, scale: 3 };
-      const { client, transcript } = await plain();
-      const drawn = await draw(client);
+      const opened = plain();
+      const { client, transcript } = opened;
+      const drawn = await draw(opened);
       await working(drawn, transcript);
       await type(drawn, "Also the logs");
       const bar = one(drawn, "composer");

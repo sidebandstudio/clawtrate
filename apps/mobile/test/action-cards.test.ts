@@ -1,36 +1,39 @@
-// An action's card in a task's chat on iPhone (#55), rendered: the real chat over the real core
-// client and bridge session, against the in-memory gateway core's own tests use. React Native's
-// components are host elements that keep their props, as in held-messages.test.ts; the system's
-// sheet is a list of the sheets asked for, and the clipboard a list of what was put on it.
-// action-details.test.ts covers what the card says, apart from how it is drawn. Every name and
-// text is invented.
+// An action's card in a task's chat on iPhone (#55), rendered: the real chat over a task's
+// transcript as core keeps it, its runs and their steps written here (fixtures/run-model.ts), and
+// the commands the chat sends answered as core answers them: a step's whole Raw read from what core
+// holds of it, and every other command taken. React Native's components are host elements that
+// keep their props, as in held-messages.test.ts; the system's sheet is a list of the sheets asked
+// for, and the clipboard a list of what was put on it. action-details.test.ts covers what the card
+// says, apart from how it is drawn. Every name and text is invented.
 
 import {
   AttachmentStore,
-  createBridgeSession,
-  type BridgeCommand,
-  type ClawtrateClient,
-  type ClawtrateState,
-  type Task,
   MAX_FULL_READS,
+  MAX_STEP_TEXT,
+  RAW_INLINE_LIMIT,
+  type BridgeCommand,
+  type ClawtrateState,
+  type Run,
+  type Step,
+  type StepRaw,
+  type StepRead,
+  type Task,
+  type Transcript,
+  type TranscriptItem,
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { NotAvailable } from "@clawtrate/engine-client";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { connected, plainClient, type PlainClient } from "./fixtures/plain-chat.ts";
 import {
-  agentEvent,
-  grantingGateway,
-  KEY,
-  openTask,
-} from "../../../packages/core/test/client-harness.ts";
-import {
-  memoryStorage,
-  sleep,
-  until,
-  type FakeGateway,
-} from "../../../packages/core/test/fake-gateway.ts";
-import { READ_SCOPES } from "../../../packages/core/src/scopes.ts";
+  run as newRun,
+  said,
+  stepText,
+  toolStep,
+  transcript as made,
+} from "./fixtures/run-model.ts";
+import { memoryStorage, sleep, until } from "./fixtures/waits.ts";
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
@@ -117,7 +120,7 @@ vi.mock("../src/host/index.ts", () => ({
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-/** Two credentials the gateway echoes back, one with a quote JSON escapes: never shown, nor copied. */
+/** Two credentials a result echoes back, one with a quote JSON escapes: never shown, nor copied. */
 const SECRET = "device-token-7f3a9c2e";
 const QUOTED = 'pass"word-91b2';
 const redact = (text: string) => text.replaceAll(SECRET, REDACTED).replaceAll(QUOTED, REDACTED);
@@ -129,13 +132,9 @@ const leaks = (text: string) =>
   [SECRET, QUOTED, JSON.stringify(QUOTED).slice(1, -1), encoded(SECRET)].some((form) =>
     text.includes(form),
   );
-/** What a result's details carry: a key with a credential, and an address that encodes one. */
-const CARRIES = {
-  [`${QUOTED} key`]: SECRET,
-  report: `https://example.com/report?t=${encoded(SECRET)}`,
-};
 const AT = 1_800_000_000_000;
 const RUN = "run-0";
+const KEY = "agent:otto:disk-space";
 const BOT = {
   id: "otto",
   name: "Otto",
@@ -165,100 +164,263 @@ const SPACE = lines(13, (i) =>
 /** The sizes the command printed: longer than a step carries with the snapshot. */
 const SIZES = lines(120, (i) => `${i}.0G\t/srv/media/library/collection-${i}/season`);
 
-const meta = (id: string, seq: number, more: object = {}) => ({
-  __openclaw: { id, seq, runId: RUN, ...more },
-});
-const toolCall = (id: string, name: string, args: object) => ({
-  type: "toolCall",
-  id,
-  name,
-  arguments: args,
-});
-const result = (id: string, name: string, seq: number, text: string, more: object = {}) => ({
-  role: "toolResult",
-  toolCallId: id,
-  toolName: name,
-  content: [{ type: "text", text }],
-  isError: false,
-  timestamp: AT + seq * 1000,
-  ...meta(`r${seq}`, seq),
-  ...more,
-});
-const assistant = (id: string, seq: number, content: unknown[]) => ({
-  role: "assistant",
-  content,
-  timestamp: AT + seq * 1000,
-  ...meta(id, seq),
-});
+/** One call of the bot's turn: its tool, arguments and result, and how it ended. */
+type Call = {
+  id: string;
+  tool: string;
+  args: Record<string, unknown>;
+  text: string;
+  failed?: boolean;
+  /** The gateway cut the result it stored: only its beginning is anyone's to read. */
+  cut?: boolean;
+};
+/** What the bot's turn holds, in order: its words, its calls, and its reasoning. */
+type Part = string | Call | { thought: string };
+const call = (
+  id: string,
+  tool: string,
+  args: Record<string, unknown>,
+  text: string,
+  more: Partial<Call> = {},
+): Call => ({ id, tool, args, text, ...more });
+const isCall = (part: Part): part is Call => typeof part === "object" && "tool" in part;
+
+/** A text as a step keeps it: its first `MAX_STEP_TEXT` characters, and how long it was. */
+const kept = (text: string) => ({ text: text.slice(0, MAX_STEP_TEXT), totalChars: text.length });
+/** A digest of a text, which changes with it, as core's `continuation` does. */
+function digest(text: string) {
+  let a = 0x811c9dc5;
+  for (const ch of text) a = Math.imul(a ^ ch.charCodeAt(0), 0x01000193) >>> 0;
+  return { length: text.length, a, b: text.length };
+}
+
+/** A piece of reasoning, as core keeps its step: its text, its times and what was received. */
+function reasoning(
+  id: string,
+  text: string,
+  raw: StepRaw,
+  startedAt: number,
+  endedAt: number,
+): Step {
+  return {
+    ...toolStep("", "", {
+      id,
+      kind: "reasoning",
+      title: "Reasoning",
+      status: "done",
+      startedAt,
+      endedAt,
+      output: kept(text),
+      continuation: digest(text),
+      raw,
+      rawSize: JSON.stringify(raw).length,
+    }),
+    toolName: null,
+    toolCallId: null,
+  };
+}
 
 /**
- * A finished turn: a read; text, then two reads in a row, which fold, the second failed; text,
- * then a command whose output is too long for the snapshot, cut by the gateway as it stored it.
+ * Every step's whole call and result as core holds them, by task and step: what Raw reads when a
+ * step's payload is too long to come with it.
  */
-const HISTORY = [
-  {
-    role: "user",
-    content: "What is eating the space?",
-    timestamp: AT,
-    __openclaw: { id: "u1", seq: 1 },
-  },
-  assistant("a1", 2, [toolCall("c1", "read", { path: "notes/space.md", [QUOTED]: SECRET })]),
-  result("c1", "read", 3, SPACE, { details: CARRIES }),
-  assistant("a2", 4, [
-    { type: "text", text: "Now the logs." },
-    toolCall("c2", "read", { path: "logs/a.log" }),
-    toolCall("c3", "read", { path: "logs/b.log" }),
-  ]),
-  result("c2", "read", 5, "rotated at noon"),
-  result("c3", "read", 6, "File not found.", { isError: true }),
-  assistant("a3", 7, [
-    { type: "text", text: "And the sizes." },
-    toolCall("c4", "exec", { command: "du -sh /srv/media/*", [QUOTED]: SECRET }),
-  ]),
-  result("c4", "exec", 8, SIZES, {
-    details: CARRIES,
-    __openclaw: { id: "r8", seq: 8, runId: RUN, truncated: true },
-  }),
-  assistant("a4", 9, [{ type: "text", text: "The library is the largest." }]),
-];
+const WHOLE = new Map<string, StepRaw>();
+const wholeKey = (key: string, stepId: string) => `${key}\n${stepId}`;
 
-/** A gateway with this history, and the run it says is in flight, if any, as its history does. */
-function gatewayWith(
-  rows: (params: { sessionKey?: string }) => unknown[],
-  inFlight: () => string | null = () => null,
-): FakeGateway {
-  const gateway = grantingGateway();
-  gateway.handlers["chat.history"] = (params) => {
-    const runId = inFlight();
-    return {
-      messages: rows(params as { sessionKey?: string }),
-      hasMore: false,
-      ...(runId ? { inFlightRun: { runId } } : {}),
+/**
+ * The task `key`'s transcript once the bot's turn, `RUN`, has ended: the person's `ask`, then one
+ * message of the bot's with its words, calls and reasoning in order, and the run with a step for
+ * each call and each piece of reasoning, as core reads them from the task's history. A step's raw
+ * payload comes with it when it is short enough; every step's whole payload is kept in `WHOLE`.
+ */
+function ended(
+  key: string,
+  ask: string,
+  parts: readonly Part[],
+  fields: { revision?: number; steps?: (steps: Step[]) => Step[] } = {},
+): Transcript {
+  const blocks: TranscriptItem["blocks"] = [];
+  const steps: Step[] = [];
+  let thoughts = 0;
+  let anchor: string | null = null;
+  parts.forEach((part, i) => {
+    const at = AT + (i + 1) * 2_000;
+    if (typeof part === "string") {
+      blocks.push({ kind: "text", text: part, messageId: `a${i}` });
+      return;
+    }
+    if (!isCall(part)) {
+      blocks.push({ kind: "reasoning", text: part.thought });
+      const id = `reasoning:${RUN}:${anchor ?? "s"}:${thoughts++}`;
+      const raw: StepRaw = {
+        source: "history",
+        runId: RUN,
+        call: { kind: "reasoning", text: part.thought },
+        result: null,
+      };
+      const size = JSON.stringify(raw).length;
+      WHOLE.set(wholeKey(key, id), raw);
+      steps.push({
+        ...reasoning(id, part.thought, raw, at, at),
+        raw: size <= RAW_INLINE_LIMIT ? raw : null,
+        rowTimes: true,
+      });
+      return;
+    }
+    anchor = `t.${part.id}`;
+    thoughts = 0;
+    const argsText = JSON.stringify(part.args, null, 2);
+    const shown = part.cut ? part.text.slice(0, 1_000) : part.text;
+    blocks.push({
+      kind: "tool-call",
+      callId: part.id,
+      name: part.tool,
+      argumentsText: argsText,
+      result: {
+        isError: part.failed === true,
+        text: shown,
+        ...(part.cut ? { clipped: true } : {}),
+      },
+    });
+    const raw: StepRaw = {
+      source: "history",
+      runId: RUN,
+      call: { id: part.id, name: part.tool, arguments: part.args },
+      result: part.text,
     };
+    const size = JSON.stringify(raw).length;
+    WHOLE.set(wholeKey(key, `tool:${part.id}`), raw);
+    const path = typeof part.args.path === "string" ? part.args.path : null;
+    steps.push({
+      ...toolStep(part.id, part.tool, {
+        status: part.failed ? "failed" : "done",
+        startedAt: at,
+        endedAt: at + 1_000,
+        argsText: stepText(argsText),
+        result: kept(shown),
+        error: part.failed ? part.text : null,
+        truncated: part.cut === true,
+        raw: !part.cut && size <= RAW_INLINE_LIMIT ? raw : null,
+        rawSize: size,
+      }),
+      rowTimes: true,
+      args: part.args,
+      ...(part.cut ? { resultCut: true } : {}),
+      ...(path && part.tool === "read"
+        ? {
+            files: {
+              paths: [path],
+              changed: part.failed ? false : null,
+              created: part.failed ? false : null,
+            },
+          }
+        : {}),
+    });
+  });
+  const end = AT + (parts.length + 1) * 2_000;
+  const run: Run = {
+    ...newRun(RUN, {
+      state: "completed",
+      origin: "history",
+      anchorItemId: "u1",
+      startedAt: AT + 2_000,
+      endedAt: end,
+      textComplete: true,
+      reasoningRevision: fields.revision ?? 0,
+      steps: fields.steps ? fields.steps(steps) : steps,
+    }),
+    ranInHistory: true,
+    endFromRows: true,
+    endReadWhole: true,
   };
-  return gateway;
+  return made(
+    key,
+    [
+      said("user", "u1", ask, { timestamp: AT, messageId: "u1" }),
+      ...(blocks.length > 0
+        ? [said("assistant", "a1", blocks, { timestamp: AT + 2_000, runId: RUN, messageId: "a1" })]
+        : []),
+    ],
+    { runs: blocks.length > 0 ? [run] : [] },
+  );
 }
+
+/**
+ * A step's whole call and result, as core answers `readStepRaw`: null for a step the task doesn't
+ * have; what it holds of the step, with the gateway's cut said when it cut it; and "not yet" for a
+ * step whose whole payload it doesn't hold.
+ */
+function readStepRaw(state: ClawtrateState, key: string, stepId: string): StepRead | null {
+  const step = state.transcripts[key]?.runs
+    .flatMap((each) => each.steps)
+    .find((each) => each.id === stepId);
+  if (!step) return null;
+  const raw = WHOLE.get(wholeKey(key, stepId));
+  if (!raw)
+    return {
+      status: "not-available-yet",
+      reason: "This step's whole text was too long to keep here.",
+    };
+  if (!step.truncated) return { status: "available", raw };
+  return {
+    status: "cut-by-gateway",
+    raw,
+    receivedChars: Math.max(
+      ...[step.argsText, step.output, step.result].map((text) => text?.totalChars ?? 0),
+    ),
+    reason: "The gateway's history holds this step's text only cut to a shorter length.",
+  };
+}
+
+/** The finished turn most tests read: a read; words, then two reads in a row, which fold, the
+ * second failed; words, then a command whose output is too long for the snapshot, cut by the
+ * gateway as it stored it. */
+const ASK = "What is eating the space?";
+const HISTORY: readonly Part[] = [
+  call("c1", "read", { path: "notes/space.md", [QUOTED]: SECRET }, SPACE),
+  "Now the logs.",
+  call("c2", "read", { path: "logs/a.log" }, "rotated at noon"),
+  call("c3", "read", { path: "logs/b.log" }, "File not found.", { failed: true }),
+  "And the sizes.",
+  call("c4", "exec", { command: "du -sh /srv/media/*", [QUOTED]: SECRET }, SIZES, { cut: true }),
+  "The library is the largest.",
+];
 
 let tasks = 0;
 /**
- * A task of its own, open on a gateway with that history. Each test has its own task: what a
- * reader opened is kept per task for as long as the app runs, as the desktop keeps it.
+ * A task of its own whose transcript is the turn `parts` gives for its key, read and ready, on a
+ * connection that writes or, `readOnly`, only reads. Each test has its own task: what a reader
+ * opened is kept per task for as long as the app runs, as the desktop keeps it. `again` reads the
+ * transcript once more, as core does when the task's history changes.
  */
-async function opened(
+function opened(
   options: {
-    rows?: (params: { sessionKey?: string }) => unknown[];
-    inFlight?: () => string | null;
+    parts?: (key: string) => readonly Part[];
     readOnly?: boolean;
+    ask?: string;
+    gatewayId?: string;
   } = {},
 ) {
   const task: Task = { ...TASK, key: `${KEY}-${(tasks += 1)}` };
-  const gateway = gatewayWith(options.rows ?? (() => HISTORY), options.inFlight);
-  const open = await openTask({
-    gateway,
-    key: task.key,
-    ...(options.readOnly ? { held: READ_SCOPES } : {}),
-  });
-  return { ...open, task };
+  const parts = options.parts ?? (() => HISTORY);
+  const read = (key: string) => ended(key, options.ask ?? ASK, parts(key));
+  const state = connected({ transcripts: { [task.key]: read(task.key) } });
+  if (options.gatewayId) state.connection = { ...state.connection, gatewayId: options.gatewayId };
+  if (options.readOnly)
+    state.connection = {
+      ...state.connection,
+      scopes: ["operator.read"],
+      canWrite: false,
+      canAnswer: false,
+      canApprove: false,
+    };
+  const client = plainClient(state);
+  return {
+    client,
+    task,
+    transcript: () => client.state.transcripts[task.key]!,
+    again: (key = task.key) => act(async () => client.put(read(key))),
+  };
 }
 const LINK = { connected: true, closed: false };
 
@@ -304,15 +466,27 @@ type Drawn = {
 };
 
 /**
+ * What core answers a command the chat sends: a step's whole Raw from what it holds of the task as
+ * it is now (`readStepRaw`); every other command the chat sends here (opening its task, marking it
+ * read) is taken, with nothing to give back.
+ */
+async function answer(client: PlainClient, command: BridgeCommand): Promise<unknown> {
+  if (command.type === "readStepRaw") return readStepRaw(client.state, command.key, command.stepId);
+  if (["openSession", "closeSession", "markRead", "keepPlace"].includes(command.type))
+    return undefined;
+  throw new Error(`${command.type} isn't answered here`);
+}
+
+/**
  * The chat of a task, drawn from the client's state as it changes. A command `hold` names waits
  * for its answer until the test lets it go.
  */
 async function draw(
-  client: ClawtrateClient,
+  client: PlainClient,
   screen: Screen = {},
   hold: (command: BridgeCommand) => boolean = () => false,
 ): Promise<Drawn> {
-  const session = createBridgeSession(client);
+  const session = { apply: (command: BridgeCommand) => answer(client, command) };
   const commands: BridgeCommand[] = [];
   const held: Held[] = [];
   const runtime = {
@@ -484,7 +658,7 @@ async function grows(drawn: Drawn, content: number) {
 
 describe("an action's card in a task's chat on iPhone (#55)", () => {
   it("F-091 F-430: each action is a card with the engine's sentence, detail and state, and a fold is one card for reads in a row", async () => {
-    const { client, transcript, task } = await opened();
+    const { client, transcript, task } = opened();
     const drawn = await draw(client, { task });
     const rows = chatRows(task, transcript(), "Otto", 0, LINK);
     const actions = rows.filter((row) => row.kind === "action");
@@ -519,7 +693,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
   });
 
   it("F-293: a tap opens a card in place to its readable view in the desktop's words, and a second tap closes it; only that card opens", async () => {
-    const { client, transcript, task } = await opened();
+    const { client, transcript, task } = opened();
     const drawn = await draw(client, { task });
     const read = card(drawn, "Read space.md");
     await press(read);
@@ -557,7 +731,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
   });
 
   it("F-293: an open command card shows its command once, whole, and no sentence over the output that answers it (#2428)", async () => {
-    const { client, task } = await opened();
+    const { client, task } = opened();
     const drawn = await draw(client, { task });
     const sizes = card(drawn, "Ran du");
     await press(sizes);
@@ -581,8 +755,8 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
   });
 
   it("F-293: opening holds the reader's place: the tapped line stays under the finger, the end isn't followed, and new cards still arrive", async () => {
-    let rows = HISTORY;
-    const { client, gateway, task } = await opened({ rows: () => rows });
+    let rows: readonly Part[] = HISTORY;
+    const { client, again, task } = opened({ parts: () => rows });
     const drawn = await draw(client, { task });
     // A reader at the end follows it: more content is followed.
     await scrolled(drawn, 300, 1000);
@@ -599,12 +773,8 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     // Jump to latest says there is more below.
     expect(all(drawn, "jump-to-latest")).toHaveLength(1);
     // A new action arrives while it is open: drawn, the open one stays open, and nothing scrolls.
-    rows = [
-      ...HISTORY,
-      assistant("a5", 10, [toolCall("c5", "read", { path: "notes/after.md" })]),
-      result("c5", "read", 11, "after"),
-    ];
-    gateway.emit("session.message", { sessionKey: task.key });
+    rows = [...HISTORY, call("c5", "read", { path: "notes/after.md" }, "after")];
+    await again();
     await settle(() => all(drawn, "action-line").length === 4);
     await grows(drawn, 1600);
     expect(isOpen(card(drawn, "Ran du"))).toBe(true);
@@ -614,7 +784,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
   });
 
   it("F-293 F-294: a fold opens to its actions, each opening to its own, the failed one with its error; a result the gateway cut says so", async () => {
-    const { client, task } = await opened();
+    const { client, task } = opened();
     const drawn = await draw(client, { task });
     await press(card(drawn, "Read 1 file"));
     const rows = one(drawn, "action-rows");
@@ -652,12 +822,12 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
 
   it("F-293: opening a failed action shows the whole scrubbed reason and lets VoiceOver read it", async () => {
     const reason = `${"The operation could not finish. ".repeat(5)}Details: ${SECRET}.`;
-    const rows = HISTORY.map((row) =>
-      "toolCallId" in row && (row.toolCallId === "c1" || row.toolCallId === "c3")
-        ? { ...row, content: [{ type: "text", text: reason }], isError: true }
-        : row,
+    const rows = HISTORY.map((part) =>
+      isCall(part) && (part.id === "c1" || part.id === "c3")
+        ? { ...part, text: reason, failed: true }
+        : part,
     );
-    const { client, task } = await opened({ rows: () => rows });
+    const { client, task } = opened({ parts: () => rows });
     const drawn = await draw(client, { task });
     try {
       const single = card(drawn, "Couldn't read space.md");
@@ -683,7 +853,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
   });
 
   it("F-093: Raw shows what the gateway sent for the call, in monospace and selectable, scrubbed, read whole only once Raw shows", async () => {
-    const { client, task } = await opened();
+    const { client, task } = opened();
     const drawn = await draw(client, { task });
     const reads = () => drawn.commands.filter((command) => command.type === "readStepRaw");
     const read = card(drawn, "Read space.md");
@@ -718,14 +888,18 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     await press(one(drawn, "action-tab-raw", shell(sizes)));
     expect(reads()).toEqual([{ type: "readStepRaw", key: task.key, stepId: "tool:c4" }]);
     const whole = () => one(drawn, "action-raw", shell(sizes));
-    await settle(() => textOf(whole()).includes("collection-120"));
+    await settle(() => textOf(whole()).includes("collection-1/"));
     // Long, it shows eight lines with Show all, as the desktop bounds it, and says it was cut.
-    expect(all(drawn, "action-more", whole()).map(textOf)).toContainEqual(
-      expect.stringMatching(/^Show all \d+ lines$/),
+    expect(textOf(whole())).not.toContain("collection-120");
+    const more = all(drawn, "action-more", whole()).filter((each) =>
+      /^Show all \d+ lines$/.test(textOf(each)),
     );
+    expect(more).toHaveLength(1);
     expect(all(drawn, "action-truncated", whole()).map(textOf)).toContain(
       "Truncated by the gateway. The rest was not sent.",
     );
+    await press(more[0]!);
+    expect(textOf(whole())).toContain("collection-120");
     // Back to Readable and to Raw again: read once.
     await press(one(drawn, "action-tab-readable", shell(sizes)));
     await press(one(drawn, "action-tab-raw", shell(sizes)));
@@ -734,32 +908,19 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
   });
 
   it('F-429: a fold whose call ids hold any character, "|" included, splits into parts that open as it was', async () => {
-    const user = {
-      role: "user",
-      content: "What do the logs say?",
-      timestamp: AT,
-      __openclaw: { id: "u1", seq: 1 },
-    };
     const ids = ["log|1", "log|2", "log|3"];
-    const reads = ids.map((id, i) => toolCall(id, "read", { path: `logs/${"abc"[i]}.log` }));
-    const results = ids.map((id, i) => result(id, "read", 3 + i, `line ${i + 1}`));
-    // Three reads in a row, one fold; then the gateway's history has words after the first.
-    let rows: unknown[] = [user, assistant("a1", 2, reads), ...results];
-    const { client, gateway, task } = await opened({ rows: () => rows });
+    const reads = ids.map((id, i) =>
+      call(id, "read", { path: `logs/${"abc"[i]}.log` }, `line ${i + 1}`),
+    );
+    // Three reads in a row, one fold; then the task's history has words after the first.
+    let rows: readonly Part[] = reads;
+    const { client, again, task } = opened({ ask: "What do the logs say?", parts: () => rows });
     const drawn = await draw(client, { task });
     const fold = card(drawn, "Read 3 files");
     await press(fold);
     expect(isOpen(fold)).toBe(true);
-    rows = [
-      user,
-      assistant("a1", 2, [
-        reads[0],
-        { type: "text", text: "Then the other two." },
-        ...reads.slice(1),
-      ]),
-      ...results,
-    ];
-    gateway.emit("session.message", { sessionKey: task.key });
+    rows = [reads[0]!, "Then the other two.", ...reads.slice(1)];
+    await again();
     await settle(
       () => all(drawn, "action-fold").length === 1 && all(drawn, "action-card").length === 1,
     );
@@ -770,38 +931,25 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
 
   /** Four reads in a row, words after the first `split` of them, if any; each test's own ids. */
   const splits = (prefix: string) => {
-    const user = {
-      role: "user",
-      content: "What do the logs say?",
-      timestamp: AT,
-      __openclaw: { id: "u1", seq: 1 },
-    };
     const ids = [1, 2, 3, 4].map((n) => `${prefix}${n}`);
-    const reads = ids.map((id, i) => toolCall(id, "read", { path: `logs/${"abcd"[i]}.log` }));
-    const results = ids.map((id, i) => result(id, "read", 3 + i, `line ${i + 1}`));
-    const words = (n: number) => ({ type: "text", text: `After read ${n}.` });
-    return (...after: number[]) => [
-      user,
-      assistant(
-        "a1",
-        2,
-        reads.flatMap((read, i) => (after.includes(i + 1) ? [read, words(i + 1)] : [read])),
-      ),
-      ...results,
-    ];
+    const reads = ids.map((id, i) =>
+      call(id, "read", { path: `logs/${"abcd"[i]}.log` }, `line ${i + 1}`),
+    );
+    return (...after: number[]): Part[] =>
+      reads.flatMap((read, i) => (after.includes(i + 1) ? [read, `After read ${i + 1}.`] : [read]));
   };
 
   it("F-429: the part after a split opens as the fold was left, closed included, though its first row was open in it", async () => {
     const rowsAfter = splits("closed-");
     let rows = rowsAfter();
-    const { client, gateway, task } = await opened({ rows: () => rows });
+    const { client, again, task } = opened({ parts: () => rows });
     const drawn = await draw(client, { task });
     await press(card(drawn, "Read 4 files"));
     await press(all(drawn, "action-row", one(drawn, "action-rows"))[1]!);
     await press(card(drawn, "Read 4 files"));
     expect(isOpen(card(drawn, "Read 4 files"))).toBe(false);
     rows = rowsAfter(1);
-    gateway.emit("session.message", { sessionKey: task.key });
+    await again();
     await settle(() => all(drawn, "action-card").length === 1);
     expect(isOpen(card(drawn, "Read 3 files"))).toBe(false);
     client.stop();
@@ -810,15 +958,15 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
   it("F-429: a fold that opened as the one it split from keeps that for the next split", async () => {
     const rowsAfter = splits("kept-");
     let rows = rowsAfter();
-    const { client, gateway, task } = await opened({ rows: () => rows });
+    const { client, again, task } = opened({ parts: () => rows });
     const drawn = await draw(client, { task });
     await press(card(drawn, "Read 4 files"));
     rows = rowsAfter(1);
-    gateway.emit("session.message", { sessionKey: task.key });
+    await again();
     await settle(() => all(drawn, "action-card").length === 1);
     expect(isOpen(card(drawn, "Read 3 files"))).toBe(true);
     rows = rowsAfter(1, 2);
-    gateway.emit("session.message", { sessionKey: task.key });
+    await again();
     await settle(() => all(drawn, "action-card").length === 2);
     expect(isOpen(card(drawn, "Read 2 files"))).toBe(true);
     client.stop();
@@ -827,21 +975,21 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
   it("F-429: a card on its own after a split starts a fold later as the card was left, not as its old fold", async () => {
     const rowsAfter = splits("alone-");
     let rows = rowsAfter();
-    const { client, gateway, task } = await opened({ rows: () => rows });
+    const { client, again, task } = opened({ parts: () => rows });
     const drawn = await draw(client, { task });
     rows = rowsAfter(1, 2);
-    gateway.emit("session.message", { sessionKey: task.key });
+    await again();
     await settle(() => all(drawn, "action-card").length === 2);
     await press(card(drawn, "Read b.log"));
     rows = rowsAfter(1);
-    gateway.emit("session.message", { sessionKey: task.key });
+    await again();
     await settle(() => all(drawn, "action-card").length === 1);
     expect(isOpen(card(drawn, "Read 3 files"))).toBe(true);
     client.stop();
   });
 
   it("F-431: touch and hold offers Copy result, which copies exactly the result the readable view shows, scrubbed; a fold offers Copy list; a scroll under the finger opens nothing", async () => {
-    const { client, transcript, task } = await opened();
+    const { client, transcript, task } = opened();
     const drawn = await draw(client, { task });
     const read = card(drawn, "Read space.md");
     await hold(drawn, read, true);
@@ -887,17 +1035,10 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
 
   it("F-431: a command card's touch and hold offers Copy command, which copies the whole command as the line shows it, scrubbed (#2428)", async () => {
     const command = `rsync -a --password-file=${SECRET} /srv/media/films/ /mnt/backup/media/films/ --exclude '*.part' --delete-after`;
-    const rows = [
-      {
-        role: "user",
-        content: "Back up the films.",
-        timestamp: AT,
-        __openclaw: { id: "u1", seq: 1 },
-      },
-      assistant("a1", 2, [toolCall("c1", "exec", { command })]),
-      result("c1", "exec", 3, "sent 12G"),
-    ];
-    const { client, task } = await opened({ rows: () => rows });
+    const { client, task } = opened({
+      ask: "Back up the films.",
+      parts: () => [call("c1", "exec", { command }, "sent 12G")],
+    });
     const drawn = await draw(client, { task });
     const ran = card(drawn, "Ran rsync");
     await hold(drawn, ran);
@@ -920,21 +1061,13 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
   });
 
   it("F-431: a row of a fold of commands offers Copy command too, by touch and hold and to VoiceOver (#2428)", async () => {
-    const rows = [
-      {
-        role: "user",
-        content: "Check the disks.",
-        timestamp: AT,
-        __openclaw: { id: "u1", seq: 1 },
-      },
-      assistant("a1", 2, [
-        toolCall("c1", "exec", { command: "df -h /srv/media" }),
-        toolCall("c2", "exec", { command: `du -sh /srv/media/* --exclude=${SECRET}` }),
-      ]),
-      result("c1", "exec", 3, "84% used"),
-      result("c2", "exec", 4, "12G films"),
-    ];
-    const { client, task } = await opened({ rows: () => rows });
+    const { client, task } = opened({
+      ask: "Check the disks.",
+      parts: () => [
+        call("c1", "exec", { command: "df -h /srv/media" }, "84% used"),
+        call("c2", "exec", { command: `du -sh /srv/media/* --exclude=${SECRET}` }, "12G films"),
+      ],
+    });
     const drawn = await draw(client, { task });
     const fold = card(drawn, "Commands · 2 calls");
     if (!isOpen(fold)) await press(fold);
@@ -962,14 +1095,10 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
   });
 
   it("F-423 F-090: exposed reasoning and a reply have one Thought row and no action or run line", async () => {
-    const rows = [
-      { role: "user", content: "Read the forecast.", ...meta("u1", 1) },
-      assistant("a1", 2, [
-        { type: "thinking", thinking: "Check the date first." },
-        { type: "text", text: "Rain on Monday." },
-      ]),
-    ];
-    const { client, task } = await opened({ rows: () => rows });
+    const { client, task } = opened({
+      ask: "Read the forecast.",
+      parts: () => [{ thought: "Check the date first." }, "Rain on Monday."],
+    });
     const transcript = client.state.transcripts[task.key]!;
     const projected = chatRows(task, transcript, BOT.name, AT, LINK, redact, {
       showThinking: true,
@@ -983,14 +1112,10 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
   });
 
   it("F-423: a run that only thought draws one Thought line", async () => {
-    const rows = [
-      { role: "user", content: "Read the forecast.", ...meta("u1", 1) },
-      assistant("a1", 2, [
-        { type: "thinking", thinking: "Check the date first." },
-        { type: "text", text: "Rain on Monday." },
-      ]),
-    ];
-    const { client, task } = await opened({ rows: () => rows });
+    const { client, task } = opened({
+      ask: "Read the forecast.",
+      parts: () => [{ thought: "Check the date first." }, "Rain on Monday."],
+    });
     try {
       const drawn = await draw(client, { task });
       const lines = drawn.renderer.root.findAll(
@@ -1005,32 +1130,29 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
   it("F-423 F-090: the live Thought keeps its gateway duration and exact Raw through history, inside run activity", async () => {
     const text = "Check the forecast date.";
     const reply = "Rain on Monday.";
-    const user = {
-      role: "user",
-      content: "What is the forecast?",
-      timestamp: AT,
-      ...meta("u1", 1),
-    };
-    let rows: unknown[] = [user];
-    const { client, gateway, task } = await opened({ rows: () => rows });
+    const ask = "What is the forecast?";
+    const { client, task } = opened({ ask, parts: () => [] });
     try {
       const drawn = await draw(client, { task });
-      const frame = (seq: number, stream: string, data: Record<string, unknown>, ms: number) => ({
-        ...agentEvent(RUN, seq, stream, data, task.key),
-        ts: AT + ms,
+      // The reasoning as it was received while the run went on, from a second in to the reply at
+      // five: core keeps exactly that for its Raw, and its times.
+      const thought = { kind: "reasoning", text, at: AT + 1_000 };
+      const raw: StepRaw = { source: "live", runId: RUN, call: thought, result: null };
+      const step = reasoning(`reasoning:${RUN}:s:0`, text, raw, AT + 1_000, AT + 5_000);
+      const going = newRun(RUN, {
+        startedAt: AT,
+        reportedStartAt: AT,
+        text: reply,
+        textSource: "agent",
+        steps: [step],
       });
-      const thought = frame(
-        2,
-        "thinking",
-        { text, delta: text, itemId: "forecast-thought" },
-        1_000,
+      await act(async () =>
+        client.put({
+          ...client.state.transcripts[task.key]!,
+          runs: [going],
+          live: { runId: RUN, text: reply },
+        }),
       );
-      await act(async () => {
-        gateway.emit("agent", frame(1, "lifecycle", { phase: "start", startedAt: AT }, 0));
-        gateway.emit("agent", thought);
-        gateway.emit("agent", frame(3, "assistant", { text: reply }, 5_000));
-        await sleep(30);
-      });
       expect(all(drawn, "turn-bot")).toHaveLength(1);
       const line = () => one(drawn, "thought-line");
       expect(all(drawn, "thought-line")).toHaveLength(0);
@@ -1044,20 +1166,41 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
       expect(drawn.commands.some((c) => c.type === "readStepRaw")).toBe(false);
       await press(one(drawn, "thought-raw-toggle"));
       await settle(() => all(drawn, "action-raw-block").length === 1);
-      await press(one(drawn, "action-more"));
       expect(JSON.parse(textOf(one(drawn, "action-raw-block-text")))).toEqual(thought);
-      rows = [
-        user,
-        assistant("a1", 2, [
-          { type: "thinking", thinking: text },
-          { type: "text", text: reply },
-        ]),
-      ];
-      await act(async () => {
-        gateway.emit("agent", frame(4, "lifecycle", { phase: "end", endedAt: AT + 6000 }, 6000));
-        gateway.emit("session.message", { sessionKey: task.key });
-      });
-      await settle(() => client.state.transcripts[task.key]?.items.length === 2);
+      // The run ends, and the task's history holds its reasoning and reply: core keeps the step
+      // it had, with its times and Raw.
+      await act(async () =>
+        client.put(
+          made(
+            task.key,
+            [
+              said("user", "u1", ask, { timestamp: AT, messageId: "u1" }),
+              said(
+                "assistant",
+                "a1",
+                [
+                  { kind: "reasoning", text },
+                  { kind: "text", text: reply, messageId: "a1" },
+                ],
+                { timestamp: AT + 2_000, runId: RUN, messageId: "a1" },
+              ),
+            ],
+            {
+              runs: [
+                {
+                  ...going,
+                  state: "completed",
+                  anchorItemId: "u1",
+                  endedAt: AT + 6_000,
+                  textComplete: true,
+                  ranInHistory: true,
+                  endReadWhole: true,
+                },
+              ],
+            },
+          ),
+        ),
+      );
       expect(line().props.accessibilityLabel).toBe("Thought for 4s");
       expect(isOpen(line())).toBe(true);
       expect(JSON.parse(textOf(one(drawn, "action-raw-block-text")))).toEqual(thought);
@@ -1075,14 +1218,10 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
   it("F-423: a whole Raw read belongs to the reasoning the gateway still holds at that place", async () => {
     const common = "Check the date. ".repeat(220);
     let words = common + "Monday";
-    const rows = () => [
-      { role: "user", content: "Forecast?", ...meta("u1", 1) },
-      assistant("a1", 2, [
-        { type: "thinking", thinking: words },
-        { type: "text", text: "Rain." },
-      ]),
-    ];
-    const { client, gateway, task } = await opened({ rows });
+    const { client, again, task } = opened({
+      ask: "Forecast?",
+      parts: () => [{ thought: words }, "Rain."],
+    });
     try {
       const drawn = await draw(client, { task }, (command) => command.type === "readStepRaw");
       await press(one(drawn, "thought-line"));
@@ -1091,21 +1230,17 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
       const before = words;
       const beforeStep = client.state.transcripts[task.key]!.runs[0]!.steps[0]!;
       words = common + "Friday";
-      await act(async () => {
-        gateway.emit("session.message", { sessionKey: task.key });
-        await until(
-          () =>
-            client.state.transcripts[task.key]!.runs[0]!.steps[0]!.continuation?.a !==
-            beforeStep.continuation?.a,
-        );
-      });
+      await again();
+      expect(client.state.transcripts[task.key]!.runs[0]!.steps[0]!.continuation?.a).not.toBe(
+        beforeStep.continuation?.a,
+      );
       expect(drawn.held).toHaveLength(2);
       await drawn.held[0]!.answer({
         status: "available",
         raw: {
           source: "history",
           runId: RUN,
-          call: { type: "thinking", thinking: before },
+          call: { kind: "reasoning", text: before },
           result: null,
         },
       });
@@ -1115,8 +1250,8 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
         "Reasoning as the gateway's history returned it",
       );
       expect(JSON.parse(textOf(one(drawn, "action-raw-block-text")))).toEqual({
-        type: "thinking",
-        thinking: words,
+        kind: "reasoning",
+        text: words,
       });
     } finally {
       client.stop();
@@ -1127,18 +1262,14 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     const other = "agent:fern:forecast";
     const text = "Read the date first.";
     const changed = "Use the new date.";
-    const user = { role: "user", content: "What day?", ...meta("u1", 1) };
-    const blocks = (thoughts: string[]) =>
-      assistant("a1", 2, [
-        ...thoughts.map((thinking) => ({ type: "thinking", thinking })),
-        { type: "text", text: "Monday." },
-      ]);
     let thoughts = [text];
-    const rows = ({ sessionKey }: { sessionKey?: string }) => [
-      user,
-      blocks(sessionKey === other ? ["Check a different calendar."] : thoughts),
+    const parts = (key: string): Part[] => [
+      ...(key === other ? ["Check a different calendar."] : thoughts).map((thought) => ({
+        thought,
+      })),
+      "Monday.",
     ];
-    const { client, gateway, task } = await opened({ rows });
+    const { client, again, task } = opened({ ask: "What day?", parts });
     const both = { task };
     try {
       const drawn = await draw(client, both);
@@ -1148,32 +1279,25 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
       await scrolled(drawn, 1500, 2400);
       await scrolled(drawn, 0, 2400);
       expect(textOf(one(drawn, "thought-text"))).toBe(text);
-      client.openSession(other);
-      await settle(() => client.state.transcripts[other]?.status === "ready");
+      await again(other);
       await drawn.update({ ...both, task: { ...task, key: other, botId: "fern" } });
       expect(isOpen(line())).toBe(false);
       expect(shownWords(drawn)).not.toContain(text);
       await drawn.update(both);
       expect(isOpen(line())).toBe(true);
-      const reads = gateway.calls("chat.history").length;
-      gateway.dropAll();
-      await settle(
-        () =>
-          client.state.connection.status === "connected" &&
-          gateway.calls("chat.history").length > reads &&
-          client.state.transcripts[task.key]?.status === "ready",
-      );
+      // A reconnect reads the task again.
+      await act(async () => client.reconnect());
       expect(textOf(one(drawn, "thought-text"))).toBe(text);
-      const twin = gatewayWith(rows);
-      twin.handlers["gateway.identity.get"] = () => ({ deviceId: "other-test-gateway" });
-      const another = await openTask({ gateway: twin, key: task.key });
-      try {
-        const there = await draw(another.client, both);
-        expect(isOpen(one(there, "thought-line"))).toBe(false);
-        expect(all(there, "thought-text")).toHaveLength(0);
-      } finally {
-        another.client.stop();
-      }
+      // The same task on another gateway: nothing of it was opened there.
+      const twin = connected({
+        transcripts: { [task.key]: ended(task.key, "What day?", parts(task.key)) },
+      });
+      twin.connection = { ...twin.connection, gatewayId: "other-test-gateway" };
+      const another = plainClient(twin);
+      const there = await draw(another, both);
+      expect(isOpen(one(there, "thought-line"))).toBe(false);
+      expect(all(there, "thought-text")).toHaveLength(0);
+      await act(async () => there.renderer.unmount());
       await drawn.update({
         ...both,
         state: (live) => ({
@@ -1188,10 +1312,12 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
       expect(all(drawn, "thought-line")).toHaveLength(0);
       expect(shownWords(drawn)).not.toContain(text);
       await drawn.update(both);
+      // Core revises the run's reasoning: a block before the one that was open.
       const revision = client.state.transcripts[task.key]!.runs[0]!.reasoningRevision;
       thoughts = [changed, text];
-      gateway.emit("session.message", { sessionKey: task.key });
-      await settle(() => client.state.transcripts[task.key]!.runs[0]!.reasoningRevision > revision);
+      await act(async () =>
+        client.put(ended(task.key, "What day?", parts(task.key), { revision: revision + 1 })),
+      );
       expect(isOpen(line())).toBe(false);
       expect(all(drawn, "thought-text")).toHaveLength(0);
       await press(line());
@@ -1203,12 +1329,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
 
   it("F-429: what was opened stays open after scrolling away and back, another task and back, and a reconnect, in its view", async () => {
     let other = "";
-    const { client, gateway, task } = await opened({
-      rows: ({ sessionKey }) =>
-        sessionKey === other
-          ? [{ role: "user", content: "Did the backups run?", __openclaw: { id: "o1", seq: 1 } }]
-          : HISTORY,
-    });
+    const { client, again, task } = opened({ parts: (key) => (key === other ? [] : HISTORY) });
     other = `${task.key}:backups`;
     const drawn = await draw(client, { task });
     await press(card(drawn, "Read space.md"));
@@ -1228,94 +1349,64 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     await scrolled(drawn, 0, 2400);
     expect(shownNow()).toEqual(was);
     // Another task: its chat has none of these cards. Back again, they are as they were.
-    client.openSession(other);
-    await settle(() => client.state.transcripts[other]?.status === "ready");
+    await again(other);
     await drawn.update({ task: { ...task, key: other, title: "Backups" } });
     expect(all(drawn, "action-line")).toHaveLength(0);
     await drawn.update({ task });
     await settle(() => all(drawn, "action-line").length === 3);
     expect(shownNow()).toEqual(was);
     // A reconnect reads the history again: nothing closes.
-    const before = gateway.calls("chat.history").length;
-    gateway.dropAll();
-    await settle(
-      () =>
-        client.state.connection.status === "connected" &&
-        gateway.calls("chat.history").length > before &&
-        client.state.transcripts[task.key]?.status === "ready",
-    );
+    await act(async () => client.reconnect());
     expect(shownNow()).toEqual(was);
     client.stop();
   });
 
   it("F-432: an open running step shows its output as the gateway streams it, asking the gateway for nothing more", async () => {
-    const user = {
-      role: "user",
-      content: "How big is the media folder?",
-      timestamp: AT,
-      __openclaw: { id: "u1", seq: 1 },
-    };
-    let rows: unknown[] = [user];
-    const run = "run-9";
-    let inFlight: string | null = null;
-    const { client, gateway, task } = await opened({ rows: () => rows, inFlight: () => inFlight });
+    const { client, task } = opened({ ask: "How big is the media folder?", parts: () => [] });
     const drawn = await draw(client, { task: { ...task, status: "running" } });
-    const event = (seq: number, stream: string, data: Record<string, unknown>) =>
+    // The run starts and its command with it, as core follows them while they go on.
+    const command = { command: "du -sh /srv/media" };
+    const started = toolStep("c9", "exec", {
+      startedAt: 1_002,
+      argsText: stepText(JSON.stringify(command, null, 2)),
+      raw: { source: "live", runId: "run-9", call: { name: "exec", args: command }, result: null },
+    });
+    const going = (output: string | null) =>
       act(async () => {
-        gateway.emit("agent", agentEvent(run, seq, stream, data, task.key));
+        client.put({
+          ...client.state.transcripts[task.key]!,
+          runs: [
+            newRun("run-9", {
+              startedAt: 1_001,
+              steps: [{ ...started, args: command, output: output ? stepText(output) : null }],
+            }),
+          ],
+          live: { runId: "run-9", text: "" },
+        });
         await sleep(20);
       });
-    inFlight = run;
-    await event(1, "lifecycle", { phase: "start", startedAt: 1_001 });
-    await event(2, "tool", {
-      phase: "start",
-      name: "exec",
-      toolCallId: "c9",
-      args: { command: "du -sh /srv/media" },
-    });
-    rows = [
-      user,
-      {
-        role: "assistant",
-        content: [toolCall("c9", "exec", { command: "du -sh /srv/media" })],
-        timestamp: AT + 1000,
-        __openclaw: { id: "a9", seq: 2, runId: run },
-      },
-    ];
-    const historyReads = gateway.calls("chat.history").length;
-    gateway.emit("session.message", { sessionKey: task.key });
-    await settle(() => gateway.calls("chat.history").length > historyReads);
+    await going(null);
     await openActivity(drawn);
     await settle(() => all(drawn, "action-line").length === 1);
     const line = () => one(drawn, "action-line");
     expect(line().props.accessibilityLabel).toMatch(/^Running du/);
     expect(all(drawn, "action-working", line())).toHaveLength(1);
-    const stream = (seq: number, text: string) =>
-      event(seq, "tool", {
-        phase: "update",
-        name: "exec",
-        toolCallId: "c9",
-        partialResult: { content: [{ type: "text", text }] },
-      });
     // Closed, it shows nothing of its output.
-    await stream(3, "12G\t/srv/media/films");
+    await going("12G\t/srv/media/films");
     expect(all(drawn, "action-result")).toHaveLength(0);
-    const asked = () => ({
-      history: gateway.calls("chat.history").length,
-      raw: drawn.commands.filter((command) => command.type === "readStepRaw").length,
-    });
+    const asked = () => drawn.commands.length;
     const before = asked();
     await press(line());
     const body = one(drawn, "action-body");
     expect(textOf(body)).toContain("Output so far");
     expect(textOf(one(drawn, "action-result", body))).toBe("12G\t/srv/media/films");
-    await stream(4, "12G\t/srv/media/films\n3G\t/srv/media/music");
+    await going("12G\t/srv/media/films\n3G\t/srv/media/music");
     expect(textOf(one(drawn, "action-result"))).toBe("12G\t/srv/media/films\n3G\t/srv/media/music");
     // While it runs there is no result to copy; its command is there.
     expect(line().props.accessibilityActions).toEqual([
       { name: "copyCommand", label: "Copy command" },
     ]);
-    // Opening and streaming asked the gateway for nothing.
+    // Opening and streaming asked for nothing.
     expect(asked()).toEqual(before);
     // The connection lost: what was running is last seen running, and stays open.
     await drawn.update({
@@ -1330,7 +1421,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
 
   it("in dark, at the largest text size and on a connection that reads only: the dark palette, the state on a line of its own, 44-point targets", async () => {
     native.window = { width: 390, height: 844, fontScale: 3.1, scale: 3 };
-    const { client, task } = await opened({ readOnly: true });
+    const { client, task } = opened({ readOnly: true });
     const drawn = await draw(client, { task, dark: true });
     expect(all(drawn, "read-only")).toHaveLength(1);
     const read = card(drawn, "Read space.md");
@@ -1358,7 +1449,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
   });
 
   it('F-093: a "not yet" answered while the step ran gives way once it has ended, and Raw asks for its result once', async () => {
-    const { client, task } = await opened();
+    const { client, task } = opened();
     // The command's step as it was while it ran, its whole payload not here.
     const running = (live: ClawtrateState) => {
       const transcript = live.transcripts[task.key]!;
@@ -1406,7 +1497,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
   });
 
   it("a Raw read the engine doesn't answer yet is one quiet line with no Try again", async () => {
-    const { client, task } = await opened();
+    const { client, task } = opened();
     const drawn = await draw(client, { task }, (command) => command.type === "readStepRaw");
     const sizes = card(drawn, "Ran du");
     await press(sizes);
@@ -1418,7 +1509,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
   });
 
   it("F-093 F-429: a Raw read is this step's result on this gateway: an answer that comes once the chat is elsewhere or the result changed isn't shown, and Raw asks again", async () => {
-    const { client, task } = await opened();
+    const { client, task } = opened();
     const drawn = await draw(client, { task }, (command) => command.type === "readStepRaw");
     const reads = () => drawn.commands.filter((command) => command.type === "readStepRaw");
     const sizes = card(drawn, "Ran du");
@@ -1438,13 +1529,13 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
       "This chat was opened on another gateway. What it sent is read only from that one.",
     );
     await drawn.held[0]!.release();
-    expect(raw()).not.toContain("collection-120");
+    expect(raw()).not.toContain("collection-1/");
     expect(reads()).toHaveLength(1);
     // Back on the gateway it was opened on, nothing is kept for it: Raw asks again, and shows it.
     await drawn.update({ task });
     expect(reads()).toHaveLength(2);
     await drawn.held[1]!.release();
-    expect(raw()).toContain("collection-120");
+    expect(raw()).toContain("collection-1/");
     // The step's result changes: what was read of the earlier one isn't this one's.
     const corrected = (live: ClawtrateState) => {
       const transcript = live.transcripts[task.key]!;
@@ -1475,13 +1566,13 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     await press(retry);
     expect(reads()).toHaveLength(4);
     await drawn.held[3]!.release();
-    expect(raw()).toContain("collection-120");
+    expect(raw()).toContain("collection-1/");
     expect(leaks(shownWords(drawn))).toBe(false);
     client.stop();
   });
 
   it("F-093: Raw never sits on Loading: a payload the snapshot no longer carries is read, a read on its way isn't asked twice, and a kept answer isn't asked again", async () => {
-    const { client, task } = await opened();
+    const { client, task } = opened();
     let drop = false;
     // A later snapshot no longer carries the inline payload of the first read.
     const later = (live: ClawtrateState) => {
@@ -1536,13 +1627,9 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
   });
 
   it("Show all draws a long block in pieces, so no one text is too tall to draw", async () => {
-    const wide = `${"9.0G\t/srv/media/".repeat(1_600)}end`;
-    const { client, task } = await opened({
-      rows: () => [
-        HISTORY[0],
-        assistant("a1", 2, [toolCall("c1", "exec", { command: "du -sh /srv/media/*" })]),
-        result("c1", "exec", 3, wide),
-      ],
+    const wide = `${"9.0G\t/srv/media/\n".repeat(1_600)}end`;
+    const { client, task } = opened({
+      parts: () => [call("c1", "exec", { command: "du -sh /srv/media/*" }, wide)],
     });
     const drawn = await draw(client, { task });
     const sizes = card(drawn, "Ran du");
@@ -1556,13 +1643,13 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     const pieces = all(drawn, "action-raw-block-text", block);
     expect(pieces.length).toBeGreaterThan(2);
     for (const piece of pieces) expect(textOf(piece).length).toBeLessThanOrEqual(8_000);
-    // All of it, as JSON writes it, across the pieces.
-    expect(textOf(block)).toContain(JSON.stringify(wide).slice(1, -1));
+    // All of it, every line, across the pieces.
+    expect(textOf(block).replaceAll("\n", "")).toBe(wide.replaceAll("\n", ""));
     client.stop();
   });
 
   it("F-293: a card that grows above the reader's place, as late Raw or streaming output does, keeps that place, and so does one that closes there, whichever row reports first; one below it moves nothing", async () => {
-    const { client, task } = await opened();
+    const { client, task } = opened();
     const drawn = await draw(client, { task });
     const wrapperOf = (line: ReactTestInstance) => {
       let node = shell(line).parent;
@@ -1625,7 +1712,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
   });
 
   it("a long block's own scroll has nothing above it that takes the touch: the card's tap and hold are on its line alone", async () => {
-    const { client, task } = await opened();
+    const { client, task } = opened();
     const drawn = await draw(client, { task });
     const read = card(drawn, "Read space.md");
     await press(read);
@@ -1662,17 +1749,11 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     const label = (i: number) => `n${String(i).padStart(2, "0")}.md`;
     const name = (i: number) => `notes/${label(i)}`;
     // Each a read whose payload is too long to travel with the snapshot, between the bot's words.
-    const rows = [
-      HISTORY[0],
-      ...Array.from({ length: OPEN }, (_, i) => [
-        assistant(`a${i}`, 2 + i * 2, [
-          { type: "text", text: `Note ${i + 1}.` },
-          toolCall(`c${i}`, "read", { path: name(i + 1) }),
-        ]),
-        result(`c${i}`, "read", 3 + i * 2, `${"line of the note ".repeat(200)}${i + 1}`),
-      ]).flat(),
-    ];
-    const { client, task } = await opened({ rows: () => rows });
+    const rows = Array.from({ length: OPEN }, (_, i) => [
+      `Note ${i + 1}.`,
+      call(`c${i}`, "read", { path: name(i + 1) }, `${"line of the note ".repeat(200)}${i + 1}`),
+    ]).flat();
+    const { client, task } = opened({ parts: () => rows });
     const drawn = await draw(client, { task });
     const reads = () => drawn.commands.filter((command) => command.type === "readStepRaw");
     const raw = (i: number) =>
@@ -1704,18 +1785,15 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
   /** `count` reads whose payloads are too long for the snapshot, each a card of its own. */
   const notes = (prefix: string, count: number) => ({
     label: (i: number) => `${prefix}${String(i).padStart(2, "0")}.md`,
-    rows: [
-      HISTORY[0],
-      ...Array.from({ length: count }, (_, i) => [
-        assistant(`${prefix}a${i}`, 2 + i * 2, [
-          { type: "text", text: `Note ${i + 1}.` },
-          toolCall(`${prefix}c${i}`, "read", {
-            path: `q/${prefix}${String(i + 1).padStart(2, "0")}.md`,
-          }),
-        ]),
-        result(`${prefix}c${i}`, "read", 3 + i * 2, `${"line of the note ".repeat(200)}${i + 1}`),
-      ]).flat(),
-    ],
+    rows: Array.from({ length: count }, (_, i) => [
+      `Note ${i + 1}.`,
+      call(
+        `${prefix}c${i}`,
+        "read",
+        { path: `q/${prefix}${String(i + 1).padStart(2, "0")}.md` },
+        `${"line of the note ".repeat(200)}${i + 1}`,
+      ),
+    ]).flat(),
   });
   /** Open card `i` and its Raw tab. */
   const openRaw = async (drawn: Drawn, label: string) => {
@@ -1727,7 +1805,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
   it("F-093: reads waiting their turn are kept apart from the answers kept, so none still going offers Try again, and each is asked once", async () => {
     const OPEN = MAX_READS + 2;
     const { label, rows } = notes("w", OPEN);
-    const { client, task } = await opened({ rows: () => rows });
+    const { client, task } = opened({ parts: () => rows });
     const drawn = await draw(client, { task }, (command) => command.type === "readStepRaw");
     for (let i = 1; i <= OPEN; i += 1) await openRaw(drawn, label(i));
     await act(() => sleep(30));
@@ -1741,7 +1819,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
   it("F-093: a read waiting its turn goes unasked once its panel shows Readable, or its chat is left", async () => {
     const OPEN = MAX_FULL_READS + 1;
     const { label, rows } = notes("x", OPEN);
-    const { client, task } = await opened({ rows: () => rows });
+    const { client, task } = opened({ parts: () => rows });
     let drawn = await draw(client, { task }, (command) => command.type === "readStepRaw");
     for (let i = 1; i <= OPEN; i += 1) await openRaw(drawn, label(i));
     expect(drawn.held).toHaveLength(MAX_FULL_READS);
@@ -1757,7 +1835,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     // Left with one waiting: it isn't asked.
     await act(async () => drawn.renderer.unmount());
     const more = notes("y", OPEN);
-    const second = await opened({ rows: () => more.rows });
+    const second = opened({ parts: () => more.rows });
     drawn = await draw(
       second.client,
       { task: second.task },
@@ -1775,7 +1853,7 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
 
   it("F-093: a Raw panel that shows Readable again before its task's opening settles isn't asked for once it does", async () => {
     const { label, rows } = notes("o", 2);
-    const { client, task } = await opened({ rows: () => rows });
+    const { client, task } = opened({ parts: () => rows });
     const drawn = await draw(client, { task }, (command) => command.type === "openSession");
     await openRaw(drawn, label(1));
     await openRaw(drawn, label(2));
@@ -1793,13 +1871,12 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
   it("F-093: a read waiting its turn goes unasked once another gateway is named at the address", async () => {
     const OPEN = MAX_FULL_READS + 1;
     const { label, rows } = notes("z", OPEN);
-    const { client, gateway, task } = await opened({ rows: () => rows });
+    const { client, task } = opened({ parts: () => rows });
     const drawn = await draw(client, { task }, (command) => command.type === "readStepRaw");
     for (let i = 1; i <= OPEN; i += 1) await openRaw(drawn, label(i));
     expect(drawn.held).toHaveLength(MAX_FULL_READS);
-    gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "another-gateway" });
-    gateway.dropAll();
-    await settle(() => client.state.connection.gatewayId === "another-gateway");
+    // The connection drops, and another gateway answers at the address.
+    await act(async () => client.reconnect("another-gateway"));
     await drawn.held[0]!.fail();
     await act(() => sleep(30));
     expect(drawn.held).toHaveLength(MAX_FULL_READS);
@@ -1810,17 +1887,11 @@ describe("an action's card in a task's chat on iPhone (#55)", () => {
     const OPEN = MAX_FULL_READS + 1;
     const label = (i: number) => `r${String(i).padStart(2, "0")}.md`;
     const name = (i: number) => `again/${label(i)}`;
-    const rows = [
-      HISTORY[0],
-      ...Array.from({ length: OPEN }, (_, i) => [
-        assistant(`ra${i}`, 2 + i * 2, [
-          { type: "text", text: `Again ${i + 1}.` },
-          toolCall(`rc${i}`, "read", { path: name(i + 1) }),
-        ]),
-        result(`rc${i}`, "read", 3 + i * 2, `${"line of the note ".repeat(200)}${i + 1}`),
-      ]).flat(),
-    ];
-    const { client, task } = await opened({ rows: () => rows });
+    const rows = Array.from({ length: OPEN }, (_, i) => [
+      `Again ${i + 1}.`,
+      call(`rc${i}`, "read", { path: name(i + 1) }, `${"line of the note ".repeat(200)}${i + 1}`),
+    ]).flat();
+    const { client, task } = opened({ parts: () => rows });
     let drawn = await draw(client, { task });
     const raw = (i: number) =>
       textOf(one(drawn, "action-raw", shell(card(drawn, `Read ${label(i)}`))));
