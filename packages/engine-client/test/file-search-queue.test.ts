@@ -5,8 +5,9 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createEngineSession } from "../src/index.ts";
-import { bot, engine, peer, type Peer } from "./engine.ts";
+import { CHANGED_WHILE_CHOOSING } from "@clawtrate/core";
+import { createEngineSession, RETRY_FIRST_MS } from "../src/index.ts";
+import { bot, engine, peer, until, type Peer } from "./engine.ts";
 
 const WAIT = 8_000;
 
@@ -77,6 +78,59 @@ describe("a file search waiting its turn on the engine (F-033, #2570)", () => {
     await tab;
     expect(queries(me)).toEqual(["plan"]);
     other.dispose();
+  });
+
+  it("F-033: a search waiting when the palette closes isn't sent after it reopens on the same query; the reopened one goes once", async () => {
+    const started = await engine([]);
+    const me = await peer(started.address);
+    const botId = await gardenBot(me, started.home);
+    const held = holdAnswers(me, new Set(["bot.workspace"]));
+    const tab = me.apply({ type: "listWorkspace", botId, path: "", offset: 0 });
+    await settle();
+    const closed = me.apply({ type: "searchFiles", query: "garden", botId, search: 1 });
+    await settle();
+    await me.apply({ type: "endFileSearches" });
+    // Reopened, the palette counts its searches from the start again: the same query, the same number.
+    const reopened = me.apply({ type: "searchFiles", query: "garden", botId, search: 1 });
+    await settle();
+    held.free();
+    expect(await closed).toEqual({ status: "dropped", botId });
+    expect(await reopened).toMatchObject({ status: "searched", paths: ["garden-plan.txt"] });
+    await tab;
+    expect(queries(me)).toEqual(["garden"]);
+  });
+
+  it("F-033: a search waiting when another engine takes the same address is never sent to it", async () => {
+    const old = await engine([]);
+    const me = await peer(old.address);
+    const botId = await gardenBot(me, old.home);
+    holdAnswers(me, new Set(["bot.workspace"]));
+    const tab = me
+      .apply({ type: "listWorkspace", botId, path: "", offset: 0 })
+      .catch((error: unknown) => error);
+    await settle();
+    const search = me
+      .apply({ type: "searchFiles", query: "garden", botId, search: 1 })
+      .catch((error: unknown) => error);
+    await settle();
+    expect(queries(me)).toEqual([]);
+    await old.close();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.hold.when = null;
+    const fresh = await engine([], { port: old.port });
+    me.clock.advance(RETRY_FIRST_MS);
+    await until(me.client, (state) => state.connection.gatewayId === fresh.engineId);
+    expect(await search).toMatchObject({ message: CHANGED_WHILE_CHOOSING });
+    await tab;
+    const searches = () =>
+      me.sockets.flatMap((socket) => socket.sent).filter((f) => f.kind === "bot.workspace.search");
+    expect(searches()).toEqual([]);
+    // The queue isn't left waiting on the old engine: a search asked of the new one goes and answers.
+    const freshBot = await gardenBot(me, fresh.home);
+    expect(
+      await me.apply({ type: "searchFiles", query: "garden", botId: freshBot, search: 2 }),
+    ).toMatchObject({ status: "searched", paths: ["garden-plan.txt"] });
+    expect(searches()).toHaveLength(1);
   });
 
   it("F-033: a viewer that goes takes its waiting searches with it", async () => {
