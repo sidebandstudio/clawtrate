@@ -873,6 +873,173 @@ describe("a bot behind a subscription", () => {
   });
 });
 
+describe("the subscription a failed turn ran on", () => {
+  /** A turn's begin and end as the task's events carried them, the live way a client gets them. */
+  const carried = (e: ReturnType<typeof engine>, taskId: string, turnId: string) =>
+    e.record
+      .eventsAfter(0, { taskId })
+      .filter(
+        (event) =>
+          (event.kind === "turn.began" || event.kind === "turn.ended") &&
+          event.payload.turnId === turnId,
+      )
+      .map((event) => [event.kind, event.payload.subscriptionId]);
+
+  it("a moved folder: its own kind, naming the subscription, kept after the bot moves", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    const side = e.subscription("Side");
+    e.scripts[side.home] = [[SAY]];
+    const taskId = await e.bot("Ada", work.id);
+    const botId = e.record.snapshot(taskId).task!.botId;
+    renameSync(work.home, `${work.home}-moved`);
+    onTestFinished(() => rmSync(`${work.home}-moved`, { recursive: true, force: true }));
+    await e.turn(taskId);
+    const failed = e.record.snapshot(taskId).turns.at(-1)!;
+    expect(failed).toMatchObject({
+      status: "failed",
+      failureKind: "home-changed",
+      failureMessage: homeChangedLine("Work", true),
+      subscriptionId: work.id,
+    });
+    expect(carried(e, taskId, failed.id)).toEqual([
+      ["turn.began", work.id],
+      ["turn.ended", work.id],
+    ]);
+
+    // Moved onto Side, where its next turn runs: the earlier one still names Work.
+    commit(e.record, "bot.update", { botId, subscription: side.id });
+    await e.turn(taskId);
+    const [before, after] = e.record.snapshot(taskId).turns.slice(-2);
+    expect(before).toMatchObject({ id: failed.id, subscriptionId: work.id });
+    expect(after).toMatchObject({ status: "finished", subscriptionId: side.id });
+    expect(after).not.toHaveProperty("failureKind", "home-changed");
+  });
+
+  it("a usage limit: each turn names its own of two of one agent, out until the same time", async () => {
+    const resetsAt = "2026-12-07T20:00:00.000Z";
+    const limited: ScriptStep = {
+      type: "end",
+      outcome: "failed",
+      failure: { kind: "usage_limit", resetsAt },
+    };
+    const e = engine();
+    const a = e.subscription("A");
+    const b = e.subscription("B");
+    e.scripts[a.home] = [[limited]];
+    e.scripts[b.home] = [[limited], [SAY]];
+    const onA = await e.bot("Ada", a.id);
+    const onB = await e.bot("Bob", b.id);
+    await e.turn(onA);
+    await e.turn(onB);
+    const until = Date.parse(resetsAt);
+    const lastOf = (taskId: string) => e.record.snapshot(taskId).turns.at(-1)!;
+    expect(lastOf(onA)).toMatchObject({
+      failureKind: "usage-limit",
+      resetsAt: until,
+      subscriptionId: a.id,
+    });
+    expect(lastOf(onB)).toMatchObject({
+      failureKind: "usage-limit",
+      resetsAt: until,
+      subscriptionId: b.id,
+    });
+    const limitedA = lastOf(onA).id;
+    expect(carried(e, onA, limitedA)).toEqual([
+      ["turn.began", a.id],
+      ["turn.ended", a.id],
+    ]);
+
+    // Ada moved onto B: her limited turn is still A's, and her next runs on B.
+    const ada = e.record.snapshot(onA).task!.botId;
+    commit(e.record, "bot.update", { botId: ada, subscription: b.id });
+    await e.turn(onA);
+    expect(e.record.snapshot(onA).turns.map((turn) => turn.subscriptionId)).toEqual([a.id, b.id]);
+  });
+
+  it("an engine restart's end keeps it; a turn that never began names none", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    const taskId = await e.bot("Ada", work.id);
+    commit(e.record, "message.send", { taskId, text: "Hello" });
+    const [queued] = e.record.snapshot(taskId).turns;
+    expect(queued).not.toHaveProperty("subscriptionId");
+    commit(e.record, "turn.begin", { turnId: queued!.id, subscriptionId: work.id });
+    commit(e.record, "turns.recover", {});
+    expect(e.record.snapshot(taskId).turns[0]).toMatchObject({
+      status: "stopped",
+      failureKind: "engine-restarted",
+      subscriptionId: work.id,
+    });
+    expect(carried(e, taskId, queued!.id)).toEqual([
+      ["turn.began", work.id],
+      ["turn.ended", work.id],
+    ]);
+  });
+});
+
+describe("migration 34", () => {
+  it("keeps every turn as it was, naming no subscription, and takes a moved folder's kind", () => {
+    const path = recordPath();
+    testRecord(path).close();
+    const db = new DatabaseSync(path);
+    // The turns' table as schema 33 had it.
+    db.exec(`
+      PRAGMA foreign_keys = OFF;
+      DROP TABLE turns;
+      CREATE TABLE turns (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('queued', 'running', 'finished', 'stopped', 'failed')),
+        can_steer INTEGER NOT NULL DEFAULT 0,
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        ended_at INTEGER,
+        failure_kind TEXT CHECK (failure_kind IN ('usage-limit', 'not-found', 'not-signed-in',
+          'process-ended', 'engine-restarted', 'model-refused', 'other')),
+        failure_message TEXT,
+        resets_at INTEGER,
+        stop_reason TEXT CHECK (stop_reason IN ('limit')),
+        failure_detail TEXT
+      );
+      CREATE INDEX turns_by_task ON turns (task_id, status);
+      INSERT INTO tasks (id, bot_id, title, status, created_at, updated_at, last_sequence)
+        VALUES ('t1', 'bot-1', 'Plan', 'idle', 1, 1, 0);
+      INSERT INTO turns (id, task_id, message_id, status, can_steer, stop_requested, created_at,
+          started_at, ended_at, failure_kind, failure_message, resets_at, stop_reason,
+          failure_detail)
+        VALUES
+          ('u1', 't1', 'm1', 'failed', 1, 0, 1, 2, 3, 'usage-limit', 'Out.', 4000, NULL, NULL),
+          ('u2', 't1', 'm2', 'stopped', 0, 1, 5, 6, 7, NULL, NULL, NULL, 'limit', NULL),
+          ('u3', 't1', 'm3', 'failed', 0, 0, 8, 9, 10, 'model-refused', 'No.', NULL, NULL, 'x');
+      UPDATE meta SET value = '33' WHERE key = 'schema_version';
+    `);
+    const before = db.prepare("SELECT * FROM turns ORDER BY id").all();
+    db.close();
+
+    testRecord(path).close();
+    const after = new DatabaseSync(path);
+    onTestFinished(() => after.close());
+    expect(after.prepare("SELECT * FROM turns ORDER BY id").all()).toEqual(
+      before.map((row) => ({ ...row, subscription_id: null })),
+    );
+    after
+      .prepare(
+        "UPDATE turns SET failure_kind = 'home-changed', subscription_id = 'w' WHERE id = 'u1'",
+      )
+      .run();
+    expect(after.prepare("SELECT failure_kind FROM turns WHERE id = 'u1'").get()).toEqual({
+      failure_kind: "home-changed",
+    });
+    expect(() =>
+      after.prepare("UPDATE turns SET failure_kind = 'made-up' WHERE id = 'u1'").run(),
+    ).toThrow();
+  });
+});
+
 describe("limits", () => {
   const seen = (record: EngineRecord) =>
     record.eventsAfter(0).filter((event) => event.kind === "subscription.limits.seen");

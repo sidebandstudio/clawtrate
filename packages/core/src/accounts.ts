@@ -185,6 +185,8 @@ export type GatewayAccount = {
   homeChanged?: true;
   /** On the engine, while a turn on it last stopped on its usage limit: when that resets, if said. */
   out?: { until: number | null };
+  /** On the engine, the engine's own id of the subscription, as a run names the one it ran on. */
+  subscription?: string;
 };
 
 /** What the person does in a sign-in, predicted from the method; the steps decide. */
