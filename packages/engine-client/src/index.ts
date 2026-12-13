@@ -10,7 +10,13 @@ export {
   ENGINE_SEND_LIMITS,
   PAIR_CODE_REFUSED,
 } from "./fold/connection.ts";
-export { RETRY_FIRST_MS, RETRY_MAX_MS, type EngineClock } from "./clock.ts";
+export {
+  PING_AFTER_MS,
+  RETRY_FIRST_MS,
+  RETRY_MAX_MS,
+  SILENT_MS,
+  type EngineClock,
+} from "./clock.ts";
 export { EngineRefusal, NOT_CONNECTED, type Committed } from "./requests.ts";
 export { createEngineSession, ANSWERED, type Kind } from "./session.ts";
 export { NOT_AVAILABLE, NotAvailable, OutcomeUnknownError } from "./errors.ts";

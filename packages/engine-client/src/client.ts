@@ -28,7 +28,7 @@ import {
   type ShellBot,
   type ShellSubscription,
 } from "@clawtrate/engine/wire";
-import { retryWait, SYSTEM_CLOCK, type EngineClock } from "./clock.ts";
+import { PING_AFTER_MS, retryWait, SILENT_MS, SYSTEM_CLOCK, type EngineClock } from "./clock.ts";
 import { DEVICE_NAME_ERROR, refusal, welcomed } from "./fold/connection.ts";
 import {
   applyEvents,
@@ -99,6 +99,14 @@ export type EngineClientOptions = {
    * connection's `sendLimits` stays null, and the screens check the app's own ceilings.
    */
   fileLimits?: SendLimits;
+  /**
+   * For the local owner's client (#2576): an engine that sends nothing on an open connection is
+   * asked with a `ping` after `PING_AFTER_MS`, and again as long after while it stays silent; one
+   * that sends no frame at all for `SILENT_MS`, or doesn't welcome a dial made after the first
+   * welcome within it, is let go as a drop is, except that no command or call that went is sent
+   * again (`silenced`). Off, nothing is watched, as before.
+   */
+  liveness?: boolean;
 } & (
   | { credential: string }
   /**
@@ -203,7 +211,13 @@ export const arrivedSend = (error: unknown) =>
   unansweredSend(error) && (error as { arrived?: unknown }).arrived === true;
 
 export function createEngineClient(options: EngineClientOptions): EngineClient {
-  const { open, clock = SYSTEM_CLOCK, reconnect = true, fileLimits = null } = options;
+  const {
+    open,
+    clock = SYSTEM_CLOCK,
+    reconnect = true,
+    fileLimits = null,
+    liveness = false,
+  } = options;
   let credential =
     "credential" in options
       ? options.credential
@@ -232,6 +246,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let ready = false;
   let attempt = 0;
   let cancelRetry: (() => void) | null = null;
+  /** Whether an engine has welcomed this client since it was first connected: dials are bounded after it. */
+  let verified = false;
+  /** When the socket in use last brought a frame (`liveness`). */
+  let heard = 0;
+  /** Stops the silence watch on the socket in use (`liveness`). */
+  let unwatch: (() => void) | null = null;
   /** Whether a frame that reports something as it happens is being folded (`handlingEvent`). */
   let live = false;
   /** The shell the engine sends for the follow after a welcome: what it holds, not news. */
@@ -373,6 +393,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const receive = (data: unknown) => {
     const frame = decodeServerFrame(data);
     if (frame === undefined) return;
+    heard = clock.now();
     switch (frame.t) {
       case "welcome": {
         if (pair !== null && frame.device !== undefined && "pair" in options) {
@@ -382,6 +403,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         }
         ready = true;
         attempt = 0;
+        verified = true;
+        watch(socket!);
         if (engineId !== null && frame.engineId !== engineId) forgetEngine();
         engineId = frame.engineId;
         shellRead = true;
@@ -488,12 +511,19 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     return true;
   }
 
-  const dropped = (from: EngineSocket) => {
+  /**
+   * The socket `from` went: it closed, or its engine went silent (`liveness`), when it is let go at
+   * once without waiting for its close. Either way what waits on the shell (`reaching`) stays.
+   */
+  const dropped = (from: EngineSocket, how: "closed" | "silent" = "closed") => {
     if (from !== socket) return;
+    stopWatching();
     socket = null;
     ready = false;
+    if (how === "silent") from.close();
     if (address === null) return;
-    requests.dropped();
+    if (how === "silent") requests.silenced();
+    else requests.dropped();
     if (!reconnect) return connection({ status: "reconnecting", retryAt: null });
     const wait = retryWait(attempt);
     attempt += 1;
@@ -504,10 +534,52 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     });
   };
 
+  /**
+   * Watches `on` for silence (`liveness`): from now, then from each frame it brings, a `ping` after
+   * `PING_AFTER_MS` once welcomed, and the drop after `SILENT_MS`. A timer that fires well after it
+   * was due means this process was asleep or held, not the engine: it asks again and waits anew.
+   */
+  function watch(on: EngineSocket) {
+    stopWatching();
+    if (!liveness) return;
+    let since = clock.now();
+    let cancel = () => {};
+    // The next look: when silence reaches the next ping, or the end, whichever is first.
+    const next = (quiet: number) => {
+      const wait =
+        quiet < PING_AFTER_MS
+          ? PING_AFTER_MS - quiet
+          : Math.min(PING_AFTER_MS - ((quiet - PING_AFTER_MS) % PING_AFTER_MS), SILENT_MS - quiet);
+      const due = clock.now() + wait;
+      cancel = clock.after(wait, () => {
+        if (on !== socket) return;
+        const now = clock.now();
+        if (now - due > PING_AFTER_MS / 2) {
+          since = now;
+          if (ready) send({ t: "ping" });
+          return next(0);
+        }
+        const silent = now - Math.max(heard, since);
+        if (silent >= SILENT_MS) return dropped(on, "silent");
+        if (ready && silent >= PING_AFTER_MS) send({ t: "ping" });
+        next(silent);
+      });
+    };
+    next(0);
+    unwatch = () => cancel();
+  }
+  function stopWatching() {
+    unwatch?.();
+    unwatch = null;
+  }
+
   const openSocket = () => {
     if (address === null) return;
     const opened = open(address);
     socket = opened;
+    // A dial after the first welcome waits for its own welcome no longer than silence is allowed.
+    if (verified) watch(opened);
+    else stopWatching();
     opened.onopen = () => {
       if (opened !== socket) return;
       const protocol = ENGINE_PROTOCOL;
@@ -526,6 +598,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
 
   /** Closes the socket this client chose to close: nothing reconnects by itself. */
   const close = () => {
+    stopWatching();
     cancelRetry?.();
     cancelRetry = null;
     const closing = socket;
@@ -537,6 +610,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
 
   /** The socket goes, as in a drop: what waits is sent again once on the next welcome. */
   const drop = () => {
+    stopWatching();
     cancelRetry?.();
     cancelRetry = null;
     const closing = socket;
@@ -668,6 +742,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     },
     disconnect() {
       close();
+      verified = false;
       address = null;
       records.clear();
       forgetSendings();
@@ -685,6 +760,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     },
     stop() {
       close();
+      verified = false;
       address = null;
     },
     command(kind, payload, outgoing) {

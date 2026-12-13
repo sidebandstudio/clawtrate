@@ -15,6 +15,17 @@ export const SYSTEM_CLOCK: EngineClock = {
   },
 };
 
+/**
+ * An engine on an open connection that has sent nothing this long is asked with a `ping`, and
+ * again each time as long after while it stays silent (#2576).
+ */
+export const PING_AFTER_MS = 10_000;
+/**
+ * One that has sent no frame at all for this long, since its last or since a dial after the first
+ * welcome, is let go as gone silent.
+ */
+export const SILENT_MS = 45_000;
+
 /** The first wait before a reconnect; each failed one doubles it, up to `RETRY_MAX_MS`. */
 export const RETRY_FIRST_MS = 500;
 export const RETRY_MAX_MS = 30_000;

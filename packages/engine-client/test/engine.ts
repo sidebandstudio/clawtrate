@@ -167,7 +167,8 @@ function apart(
 
 /**
  * A client connected to `address` with a session of its own; `rewrite` changes what it sends,
- * `drop` says which frames it is sent never reach it, and `reconnect` is the client's own option.
+ * `drop` says which frames it is sent never reach it, and `reconnect` and `liveness` are the
+ * client's own options.
  */
 export async function peer(
   address: string,
@@ -177,6 +178,7 @@ export async function peer(
     drop?: (frame: Record<string, unknown>) => boolean;
     reconnect?: boolean;
     fileLimits?: SendLimits;
+    liveness?: boolean;
   } = {},
 ): Promise<Peer> {
   const clock = manualClock();
@@ -188,6 +190,7 @@ export async function peer(
     clock,
     ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),
     ...(options.fileLimits === undefined ? {} : { fileLimits: options.fileLimits }),
+    ...(options.liveness === undefined ? {} : { liveness: options.liveness }),
     open(url) {
       const socket = new WebSocket(url);
       const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
