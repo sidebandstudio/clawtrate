@@ -1,9 +1,0 @@
-- status
-- main:
-  - button "Back"
-  - heading "On this computer" [level=2]
-  - heading "This OpenClaw is too old for automatic setup" [level=3]
-  - paragraph: Automatic setup requires OpenClaw 2026.7.0 or later. Clawtrate found 2026.6.2.
-  - button "Look again"
-  - button "Use Advanced"
-  - paragraph: On this computer
