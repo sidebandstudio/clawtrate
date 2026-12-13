@@ -5,6 +5,7 @@ import {
   jsonTextLength,
   MAX_MENU_QUERY_CHARS,
   MAX_MENU_ROWS,
+  MAX_SHOWN,
   parseThreadLinkMarkdown,
   UNTITLED_THREAD,
   THREAD_DRAG_TYPE,
@@ -65,7 +66,6 @@ import {
   leadingCommand,
   tasksRefusal,
   matches,
-  MAX_SHOWN,
   MENU_WORDS,
   menuAt,
   OWN_MARK,
@@ -928,8 +928,8 @@ export function Composer({
         error: null,
         loading: true,
       }));
-      // "@" lists the tasks the list holds too, those the client would link: this bot's before the
-      // gateway's bots and routines, the others after (`atMenuRows`).
+      // "@" lists the tasks the list holds too, after the gateway's bots and routines: those the
+      // client would link, with room kept for this bot's (`atMenuRows`).
       const tasks =
         trigger === "@" && threadLinks
           ? threadLinks.tasks.filter((task) => task.key !== taskKey)

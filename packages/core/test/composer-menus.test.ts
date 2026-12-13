@@ -5,6 +5,7 @@ import {
   detached,
   MAX_MENU_QUERY_CHARS,
   MAX_MENU_ROWS,
+  MAX_SHOWN,
   mentionRows,
   slashRows,
   threadMentionRows,
@@ -353,31 +354,48 @@ describe("the composer's menus", () => {
       { kind: "routine", name: "Zebra audit", description: null, insert: "@Zebra audit" },
     ]);
   });
+});
 
-  it("F-070: a bare @ lists the bot's own tasks before 60 bots, so a composer's first 50 rows hold them", () => {
-    const GW = "a".repeat(64);
-    const bots = [
-      ...Array.from({ length: 59 }, (_, n) => ({ id: `bot-${n}`, name: `Bot ${n}` })),
-      { id: "ada", name: "Ada" },
-    ];
-    const tasks = [
-      { key: "agent:ada:main", botId: "ada", title: "Here", updatedAt: 9 },
-      { key: "agent:ada:trip", botId: "ada", title: "Trip", updatedAt: 1 },
-      { key: "agent:ada:budget", botId: "ada", title: "Budget", updatedAt: 2 },
-      { key: "agent:ada:garden", botId: "ada", title: "Garden", updatedAt: 3 },
-      { key: "agent:bot-0:main", botId: "bot-0", title: "Elsewhere", updatedAt: 8 },
-    ];
-    const rows = atMenuRows(
-      mentionRows(bots, null),
-      "ada",
-      tasks,
-      GW,
-      "agent:ada:main",
-      () => null,
+describe('the "@" menu with tasks', () => {
+  const GW = "a".repeat(64);
+  const bots = (count: number) => [
+    { id: "ada", name: "Ada" },
+    ...Array.from({ length: count - 1 }, (_, n) => ({ id: `bot-${n}`, name: `Bot ${n}` })),
+  ];
+  const tasksOf = (botId: string, count: number, from = 0) =>
+    Array.from({ length: count }, (_, n) => ({
+      key: `agent:${botId}:${n}`,
+      botId,
+      title: `${botId} task ${n}`,
+      updatedAt: from + n,
+    }));
+  const menu = (botCount: number, tasks: ReturnType<typeof tasksOf>) =>
+    atMenuRows(mentionRows(bots(botCount), null), "ada", tasks, GW, "agent:ada:main", () => null);
+  const names = (rows: { name: string }[]) => rows.map((row) => row.name);
+  const allBots = (rows: { kind: string }[]) => rows.every((row) => row.kind === "bot");
+
+  it("F-070: a bare @ that fits in the rows shown lists the bots, then every task newest first", () => {
+    const tasks = [...tasksOf("ada", 13), ...tasksOf("bot-0", 1, 6.5)];
+    expect(menu(5, tasks)).toEqual([
+      ...mentionRows(bots(5), null),
+      ...threadMentionRows(tasks, GW, "agent:ada:main", () => null),
+    ]);
+  });
+
+  it("F-070: a bare @ with 60 bots shows the bot's 3 tasks at rows 48 to 50, the other bots' tasks last", () => {
+    const rows = menu(60, [...tasksOf("ada", 3), ...tasksOf("bot-0", 2, 10)]);
+    expect(allBots(rows.slice(0, 47))).toBe(true);
+    expect(names(rows.slice(47, MAX_SHOWN))).toEqual(["ada task 2", "ada task 1", "ada task 0"]);
+    expect(allBots(rows.slice(MAX_SHOWN, 63))).toBe(true);
+    expect(names(rows.slice(63))).toEqual(["bot-0 task 1", "bot-0 task 0"]);
+  });
+
+  it("F-070: a bare @ with 60 bots and 25 of the bot's tasks shows 40 bots, then its 10 newest", () => {
+    const rows = menu(60, tasksOf("ada", 25)).slice(0, MAX_SHOWN);
+    expect(allBots(rows.slice(0, 40))).toBe(true);
+    expect(names(rows.slice(40))).toEqual(
+      Array.from({ length: 10 }, (_, n) => `ada task ${24 - n}`),
     );
-    expect(rows.map((row) => row.name).slice(0, 4)).toEqual(["Garden", "Budget", "Trip", "Bot 0"]);
-    expect(rows.slice(3, 63).every((row) => row.kind === "bot")).toBe(true);
-    expect(rows.slice(63).map((row) => row.name)).toEqual(["Elsewhere"]);
   });
 });
 
