@@ -42,6 +42,9 @@ function agent() {
   const prompted: string[] = [];
   const failing = new Set<string>();
   const waiting = new Map<string, Promise<void>>();
+  /** While set, the next session close waits on it; `closing` counts the closes begun. */
+  let closeWait: Promise<void> | null = null;
+  let closing = 0;
   let sessions = 0;
   const adapter: AgentAdapter = {
     kind: "codex",
@@ -65,6 +68,14 @@ function agent() {
         turns: Array.from({ length: 8 }, () => [SAY]),
         sessionId: id,
       }).openSession(input);
+      const close = session.close.bind(session);
+      session.close = async () => {
+        closing++;
+        const wait = closeWait;
+        closeWait = null;
+        if (wait !== null) await wait;
+        return close();
+      };
       const start = session.startTurn.bind(session);
       session.startTurn = (turn) => {
         prompted.push(id);
@@ -79,7 +90,21 @@ function agent() {
     waiting.set(home, new Promise<void>((resolve) => (release = resolve)));
     return () => release();
   };
-  return { adapter, opened, prompted, fail: (home: string) => failing.add(home), hold };
+  /** The next session close waits until what this returns is called. */
+  const holdClose = () => {
+    let release = () => {};
+    closeWait = new Promise<void>((resolve) => (release = resolve));
+    return () => release();
+  };
+  return {
+    adapter,
+    opened,
+    prompted,
+    fail: (home: string) => failing.add(home),
+    hold,
+    holdClose,
+    closes: () => closing,
+  };
 }
 
 /** A record with a turn runner and its worker on `stand`, which a test can close and open again. */
@@ -309,6 +334,80 @@ describe("a named subscription's folder replaced at the same path", () => {
       subscription: work.id,
       home: e.identity(work.id),
     });
+  });
+
+  for (const replaced of [true, false])
+    it(`a session closed to open anew, ${replaced ? "with another folder confirmed while it closed: the new open is given no old id" : "with its folder unchanged: the new open goes on with its id"}`, async () => {
+      const e = engine();
+      const work = e.subscription("Work");
+      const { botId, taskId } = await e.task("Ada", work.id);
+      await e.turn(taskId);
+      expect(e.saved(taskId)).toMatchObject({ id: "session-1", home: e.identity(work.id) });
+      // Another permission opens the session anew: the open one is closed first, and that waits.
+      e.ok("bot.update", { botId, permissions: "ask" });
+      const release = e.stand.holdClose();
+      e.ok("message.send", { taskId, text: "Hello" });
+      const running = e.drain();
+      while (e.stand.closes() === 0) await new Promise((resolve) => setImmediate(resolve));
+      if (replaced) e.replace(work);
+      release();
+      await running;
+      // Every open after the first, by what it was given: its home, and the id it was to go on with.
+      expect(
+        e.stand.opened.slice(1).map(({ home, resumeSessionId }) => ({ home, resumeSessionId })),
+      ).toEqual([{ home: work.home, resumeSessionId: replaced ? undefined : "session-1" }]);
+      expect(e.saved(taskId)).toMatchObject({
+        id: replaced ? "session-2" : "session-1",
+        home: e.identity(work.id),
+      });
+    });
+
+  it("a session closed to open anew, with another folder put in its place but not confirmed while it closed: nothing more is opened", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    const { botId, taskId } = await e.task("Ada", work.id);
+    await e.turn(taskId);
+    e.ok("bot.update", { botId, permissions: "ask" });
+    const release = e.stand.holdClose();
+    e.ok("message.send", { taskId, text: "Hello" });
+    const running = e.drain();
+    while (e.stand.closes() === 0) await new Promise((resolve) => setImmediate(resolve));
+    // Another folder at the path, not confirmed: the check after the close finds it.
+    const old = `${work.home}-before`;
+    renameSync(work.home, old);
+    onTestFinished(() => rmSync(old, { recursive: true, force: true }));
+    mkdirSync(work.home);
+    release();
+    await running;
+    expect(e.stand.opened.map(({ resumeSessionId }) => resumeSessionId)).toEqual([undefined]);
+    const turn = e.record().snapshot(taskId).turns.at(-1)!;
+    expect(turn).toMatchObject({ status: "failed", failureKind: "home-changed" });
+    expect(e.saved(taskId)).toMatchObject({ id: "session-1" });
+  });
+
+  it("a session closed to open anew, with its conversation reported anew while it closed: the open goes on with the id and folder read together after the close", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    const { botId, taskId } = await e.task("Ada", work.id);
+    await e.turn(taskId);
+    e.ok("bot.update", { botId, permissions: "ask" });
+    const release = e.stand.holdClose();
+    e.ok("message.send", { taskId, text: "Hello" });
+    const running = e.drain();
+    while (e.stand.closes() === 0) await new Promise((resolve) => setImmediate(resolve));
+    // A report of the same folder lands while the close waits: the saved pair changes.
+    const a = e.identity(work.id)!;
+    e.ok("turn.session", {
+      taskId,
+      agentSessionId: "reported-later",
+      subscriptionId: work.id,
+      home: a,
+    });
+    release();
+    await running;
+    expect(
+      e.stand.opened.slice(1).map(({ home, resumeSessionId }) => ({ home, resumeSessionId })),
+    ).toEqual([{ home: work.home, resumeSessionId: "reported-later" }]);
   });
 
   it("another subscription's conversation is left as it was", async () => {

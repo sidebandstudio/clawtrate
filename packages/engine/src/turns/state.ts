@@ -429,6 +429,11 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     // Kept with the folder its session was opened in: the decider let it through only while that
     // folder is the one its subscription is confirmed on, in this same commit, so that is the one
     // read here. A report whose folder wasn't checked keeps none, which proves nothing.
+    // This read is right only because an event is projected once, by the record's `#append`, in
+    // the transaction that decided it (a repeated command returns its stored events, unprojected;
+    // following, reopening and pruning project nothing). Were events ever projected again later,
+    // the folder read here would be the one confirmed then: the folder the session was opened in
+    // would have to be carried to this write instead.
     const { subscription, inFolder } = event.payload;
     const named = typeof subscription === "string" ? subscription : null;
     db.prepare(

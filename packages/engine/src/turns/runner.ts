@@ -931,14 +931,23 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     if (kept !== undefined) await closeSession(task.id, kept);
     if (closing) throw new EngineClosingError();
+    // Read again after that wait, together and with nothing between them and the open: the folder
+    // on disk, the folder confirmed now, and the conversation kept with the folder it was made in.
+    // What was read before the wait may be of a folder replaced and confirmed meanwhile.
+    checkHome(turn, bot);
+    const openedIn = confirmedHome(bot);
+    const saved = record.view((state) => ({
+      id: state.task(task.id)?.agentSessionId ?? null,
+      subscription: state.task(task.id)?.agentSubscription ?? null,
+      made: state.agentHome(task.id),
+    }));
     const subscription = bot.subscription ?? bot.agent;
-    const earlier = adapter.capabilities().canResumeAfterRestart ? task.agentSessionId : null;
+    const earlier = adapter.capabilities().canResumeAfterRestart ? saved.id : null;
     // A conversation made under one home cannot be carried on under another, nor in another folder.
-    const made = record.view((state) => state.agentHome(task.id));
     const moved =
       earlier !== null &&
-      (task.agentSubscription !== subscription ||
-        !conversationGoesOn(bot.home !== undefined, made, home));
+      (saved.subscription !== subscription ||
+        !conversationGoesOn(bot.home !== undefined, saved.made, openedIn));
     const resume = moved ? null : earlier;
     linkFor(turn, task.botId);
     const start = situation?.start(task, messages, bot);
@@ -970,16 +979,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           granted?.revoke();
           return session.close().catch(() => {});
         }
-        if (confirmedHome(bot) !== home) {
+        if (confirmedHome(bot) !== openedIn) {
           replaced = true;
           granted?.revoke();
           return session.close().catch(() => {});
         }
-        const sessionId = moved ? null : task.agentSessionId;
+        const sessionId = moved ? null : saved.id;
         const botId = task.botId;
         const kept: Held = {
           session,
-          home,
+          home: openedIn,
           key,
           botId,
           agent: bot.agent,
