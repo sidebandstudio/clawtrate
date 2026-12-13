@@ -4,19 +4,12 @@
 // pair, and the row says Awake. A seeded bot's scripted `#computer` run then takes a screenshot,
 // clicks, types, scrolls and drags through OpenClaw's own `computer` tool, the pill is shown with
 // its name, and the row says Working. A second run is stopped in the middle of its drag by the
-// pill's Stop, which ends the use and the task; and with `--own-pid` a third finds the test window
-// counted as Clawtrate's own, as the pill is, and is refused.
+// pill's Stop, which ends the use and the task.
 //
 //   node e2e-packaged/computer/check.ts --instance <name> --hands double
-//   node e2e-packaged/computer/check.ts --instance <name> --hands <launcher> --helper <proof build>
-//     --shipping <shipping build> --window-log <file> --own-pid <pid>
 //
 // The instance is started first with `--with-computer`. `double` captures, clicks and types
-// nothing: its screenshot is a blank JPEG of the asked size and its posts are recorded. A launcher
-// (launcher.c, signed ad hoc with the app's identifier) starts the helper's proof build as the app
-// does, which drives this computer for real; the test window (test-window.swift) records what
-// reached it. The shipping build, and the proof build started by anything but the launcher, are
-// checked to refuse. Only on a GitHub-hosted Mac, never on a person's own.
+// nothing: its screenshot is a blank JPEG of the asked size and its posts are recorded.
 
 import { existsSync, readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
