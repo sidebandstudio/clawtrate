@@ -59,6 +59,7 @@ import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { nameInLine } from "./make.ts";
 import type { FolderGone } from "./trash.ts";
+import { goneHandoffs } from "../turns/commands.ts";
 
 export type { BotFailure, BotStatus, ShellBot };
 
@@ -480,7 +481,8 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     // Where its folder went: the person's Trash, or deleted. None for a bot that had no folder.
     const { folder } = command.payload as { folder?: FolderGone };
     const went = folder === "trash" || folder === "deleted" ? { folder } : {};
-    return { events: [{ kind: "bot.purged", payload: { botId, ...went } }], effects: [] };
+    const gone = goneHandoffs(state, state.pendingHandoffsTo(botId));
+    return { events: [...gone, { kind: "bot.purged", payload: { botId, ...went } }], effects: [] };
   }
   const patch: Payload = { botId, done: 1, failure: failed };
   // The command the work was for, so what waits on it knows its own report.
@@ -1077,6 +1079,8 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     for (const table of ["files", "task_changes", "requests", "items", "turns", "messages"]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id IN (${TASKS})`).run(id);
     }
+    // What its tasks' tools started goes with them, as a deleted task's does.
+    db.prepare(`DELETE FROM handoffs WHERE source_task_id IN (${TASKS})`).run(id);
     db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(id);
     // Kept, so a bot made later under its id counts on from it.
     db.prepare(
