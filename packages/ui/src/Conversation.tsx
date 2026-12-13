@@ -79,6 +79,7 @@ import {
 import { Composer, reachable, type NeedsYou, type Notice } from "./Composer.tsx";
 import { takeCardArrival } from "./notify.ts";
 import {
+  callsWithoutRow,
   currentRun,
   heldByEngine,
   earlierPlace,
@@ -1163,6 +1164,7 @@ export function buildLive(
   );
   // A finished run with a steer history doesn't hold yet draws its ending in the foot, under it.
   const afterSteers: Run[] = [];
+  const engineRuns: Run[] = [];
   for (const run of transcript.runs) {
     if (footRuns.includes(run) || run.anchorItemId === null || resent.runs.has(run.id)) continue;
     // A finished run that history holds: its ending sits under its turn, after every message
@@ -1174,6 +1176,14 @@ export function buildLive(
       continue;
     }
     const list = endingsBefore.get(at) ?? [];
+    if (callsWithoutRow(run, transcript.items)) {
+      // No row of history draws its calls, so they come from the engine's record, in its place.
+      engineRuns.push(run);
+      drawsCards.add(run.id);
+      list.push(
+        <RunFeed key={`feed-${run.id}`} runId={run.id} reply={(each) => <RunReply run={each} />} />,
+      );
+    }
     list.push(
       <RunEnding
         key={`end-${run.id}`}
@@ -1240,7 +1250,6 @@ export function buildLive(
   const nextAt = liveRun ? nextRunRow(liveRun, transcript) : null;
   const liveBlock: ReactNode[] = [];
 
-  const engineRuns: Run[] = [];
   for (const run of footRuns) {
     // Where the run's block is drawn, whole, when it is not the foot's (`earlierPlace`, #1373).
     const start = foot.length;

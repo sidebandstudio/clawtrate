@@ -678,6 +678,22 @@ function ownRow(run: Run, calls: ReadonlySet<string>, item: TranscriptItem): boo
 }
 
 /**
+ * A run whose calls no history row draws (#2611): none holds one of its calls, and no reply follows
+ * its message before your next. On the engine, whose rows never hold a call, that is a run stopped
+ * or failed mid-call before it said anything: only the engine's record can draw its actions.
+ */
+export function callsWithoutRow(run: Run, items: readonly TranscriptItem[]): boolean {
+  const calls = callIds(run);
+  const at = items.findIndex((item) => item.id === run.anchorItemId);
+  if (calls.size === 0 || at === -1) return false;
+  const next = items.findIndex((item, i) => i > at && item.role === "user");
+  return (
+    !items.slice(at + 1, next === -1 ? undefined : next).some((item) => item.role === "assistant") &&
+    !items.some((item) => ownRow(run, calls, item))
+  );
+}
+
+/**
  * Where the foot's block of a finished run with no message on the page moves, whole and unchanged
  * (#1373): before the message of the next run on the page, when row order and ids alone settle
  * it. The run has a row of its own on the page; after the last of them comes, before any other
