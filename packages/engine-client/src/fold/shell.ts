@@ -88,6 +88,9 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.pinned ? { pinned: true } : {}),
     ...(task.isMain ? { isMain: true } : {}),
     ...(waitingFor ? { waitingFor: task.waitingFor as "approval" | "question" } : {}),
+    ...(task.startedBy === null
+      ? {}
+      : { startedBy: { botId: task.startedBy.botId, fromKey: task.startedBy.taskId } }),
     ...choiceOf(task, bot),
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
   };

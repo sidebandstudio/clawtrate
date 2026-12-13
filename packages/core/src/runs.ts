@@ -205,6 +205,11 @@ export type Step = {
    */
   messaged?: { botId: string; taskId: string };
   /**
+   * On the engine, a `start_task` call that started a task of the bot's own: that task, which
+   * draws the call as its "Started a task" card (`selectStartedTasks`).
+   */
+  startedTask?: string;
+  /**
    * The raw call and result as known so far, inline when its JSON form is at
    * most `RAW_INLINE_LIMIT` characters (set at the tool's start and again when
    * it finishes). Otherwise null; read it with the client's `stepRaw` (bridge

@@ -544,6 +544,7 @@ export const STEP: Bound = flagged<Step>()({
   }),
   // Two ids, never cut: a cut one would name another bot or task.
   messaged: object<NonNullable<Step["messaged"]>>()({ botId: ID, taskId: ID }),
+  startedTask: ID,
 });
 const pendingCard = object<PendingCard>()({ id: ID, kind: ENUM, since: NUMBER });
 const closedCard = object<ClosedCard>()({ id: ID, kind: ENUM, since: NUMBER, reason: ENUM });
