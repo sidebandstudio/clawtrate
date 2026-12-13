@@ -473,6 +473,10 @@ function Bringing({
 }) {
   const states = botStates(run, running);
   const ids = botIds(run);
+  // For its face alone, until its result names it: a bot brought over before, by the preview's id.
+  // Whether it is here, and everything said or done about it, waits for the result.
+  const faceId = (bot: ImportBotPreview) =>
+    ids.get(bot.source) ?? (bot.before ? bot.botId : undefined);
   // Its end not known: only a bot a read confirmed is said to be here; nothing is next.
   const unknown = run.unsettled !== undefined;
   return (
@@ -488,11 +492,7 @@ function Bringing({
               data-next={state === "next" && !unknown ? "" : undefined}
               data-testid="bring-landing"
             >
-              <Face
-                listed={bot}
-                bot={bots.find((each) => each.id === ids.get(bot.source))}
-                landed={here}
-              />
+              <Face listed={bot} bot={bots.find((each) => each.id === faceId(bot))} landed={here} />
               <div className="fr-grow">
                 <p className="fr-name">{bot.name}</p>
                 {unknown && !here ? null : typeof state === "object" ? (

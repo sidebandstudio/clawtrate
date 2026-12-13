@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import type * as React from "react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Bot, ImportBotPreview } from "@clawtrate/core";
+import type { Bot, EngineImport, ImportBotPreview } from "@clawtrate/core";
 import { Avatar, Creature } from "../src/Avatar.tsx";
 import { BringBotsOver } from "../src/import/BringBotsOver.tsx";
 import { creatureOf, listedCreature, type BringOver, type BringRun } from "../src/import/run.ts";
@@ -123,27 +123,27 @@ const run: BringRun = {
   ],
 };
 
-const sheet = (bots: Bot[], at: "choose" | "landed") =>
+/** The sheet at the list to choose from, landed, or at a run as it goes, with what it lists. */
+type At = "choose" | "landed" | { run: BringRun; running?: EngineImport };
+const sheet = (bots: Bot[], at: At, previews: ImportBotPreview[] = LISTED) =>
   createElement(BringBotsOver, {
     found: {
       status: "ready",
-      homes: [{ id: HOME, product: "openclaw", name: ".openclaw", bots: LISTED }],
+      homes: [{ id: HOME, product: "openclaw", name: ".openclaw", bots: previews }],
     },
-    over: { ...idle, run: at === "landed" ? run : null },
-    agents: [
-      {
-        agent: "codex",
-        state: "ready",
-        canInstall: true,
-        canSignIn: true,
-        installCommand: null,
-        installing: false,
-        installUnfinished: false,
-        signingIn: false,
-        lastSignIn: null,
-      },
-    ],
-    running: undefined,
+    over: { ...idle, run: at === "choose" ? null : at === "landed" ? run : at.run },
+    agents: (["claude", "codex"] as const).map((agent) => ({
+      agent,
+      state: "ready" as const,
+      canInstall: true,
+      canSignIn: true,
+      installCommand: null,
+      installing: false,
+      installUnfinished: false,
+      signingIn: false,
+      lastSignIn: null,
+    })),
+    running: typeof at === "object" ? at.running : undefined,
     bots,
     where: "this Mac",
     initial: at === "choose" ? { at: "choose", home: HOME } : { at: "sources" },
@@ -247,5 +247,218 @@ describe("a bot's face in Bring your bots over, beside the bots list's, by id", 
     }
     expect(after[0]?.face).toBe(`picture ${PHOTO}`);
     expect(after[4]?.face).toBe(before[4]?.face);
+  });
+});
+
+/**
+ * A bringing over of `previews` in two groups, from the press to the end: Pebble and Scout run on
+ * one agent first, the rest on the other. Each step is a render of the sheet, the list to choose
+ * from first; `ids` gives the id each result names.
+ */
+function steps(previews: ImportBotPreview[], ids: Record<string, string>): At[] {
+  const first = new Set([PEBBLE.source, SCOUT.source]);
+  const bots = previews.map((each) => ({
+    ...each,
+    agent: first.has(each.source) ? ("claude" as const) : ("codex" as const),
+  }));
+  const result = (id: string, group: boolean) => ({
+    id,
+    status: "done" as const,
+    bots: bots
+      .filter((each) => first.has(each.source) === group)
+      .map((each) => ({
+        source: each.source,
+        botId: ids[each.source] as string,
+        came: { chats: 1 },
+        left: {},
+        paused: 0,
+      })),
+  });
+  const base = { home: HOME, product: "openclaw" as const, bots, stopped: false, undoing: false };
+  const going = (id: string, done: number, total: number): EngineImport => ({
+    id,
+    product: "openclaw",
+    bots: { done, total },
+    chats: { done, total },
+    messages: { done: 0 },
+  });
+  const one = [result("i1", true)];
+  return [
+    "choose",
+    {
+      run: {
+        ...base,
+        queue: ["claude", "codex"],
+        imports: [],
+        current: null,
+        results: [],
+        starting: true,
+      },
+    },
+    {
+      run: { ...base, queue: ["codex"], imports: ["i1"], current: "i1", results: [] },
+      running: going("i1", 0, 2),
+    },
+    {
+      run: { ...base, queue: ["codex"], imports: ["i1"], current: "i1", results: [] },
+      running: going("i1", 1, 2),
+    },
+    {
+      run: {
+        ...base,
+        queue: ["codex"],
+        imports: ["i1"],
+        current: null,
+        results: one,
+        starting: true,
+      },
+    },
+    {
+      run: { ...base, queue: [], imports: ["i1", "i2"], current: "i2", results: one },
+      running: going("i2", 1, 3),
+    },
+    {
+      run: {
+        ...base,
+        queue: [],
+        imports: ["i1", "i2"],
+        current: null,
+        results: [...one, result("i2", false)],
+      },
+    },
+  ];
+}
+
+/**
+ * Two ends a run can have short of every result: stopped after its first group, the second never
+ * run; and a start the engine never confirmed, with no result at all.
+ */
+function shortEnds(previews: ImportBotPreview[], ids: Record<string, string>): At[] {
+  const all = steps(previews, ids);
+  const first = all[4] as { run: BringRun };
+  return [
+    { run: { ...first.run, queue: [], starting: false, stopped: true } },
+    { run: { ...first.run, queue: [], starting: false, results: [], unconfirmed: true } },
+  ];
+}
+
+/** The words `node` holds, in order. */
+const words = (node: Instance): string =>
+  node
+    .findAll((each) => typeof each.type === "string")
+    .flatMap((each) => {
+      const { children } = each.props as { children?: unknown };
+      return (Array.isArray(children) ? children : [children]).filter(
+        (child): child is string | number => typeof child === "string" || typeof child === "number",
+      );
+    })
+    .join(" ");
+
+/**
+ * Every row's name and face at each step, under whichever view the sheet shows; and, apart, what
+ * the sheet says and offers at that step: its words, and how many Open buttons it has.
+ */
+async function walk(
+  bots: Bot[],
+  previews: ImportBotPreview[],
+  ids: Record<string, string>,
+  through: At[] = steps(previews, ids),
+) {
+  const seen: { name: string; face: string }[][] = [];
+  const said: { words: string; opens: number }[] = [];
+  let tree: Renderer | undefined;
+  for (const at of through) {
+    if (tree === undefined) tree = await mount(sheet(bots, at, previews));
+    else await act(() => tree!.update(sheet(bots, at, previews)));
+    seen.push(
+      ["bring-bot", "bring-landing", "bring-here"].flatMap((testId) => rows(tree!, testId)),
+    );
+    const buttons = tree.root.findAll((each) => each.type === "button");
+    said.push({
+      words: words(tree.root),
+      opens: buttons.filter((each) => words(each) === "Open").length,
+    });
+  }
+  return Object.assign(seen, { said });
+}
+
+describe("a bot's face from the press to the end of the run", () => {
+  // The bots list in reverse, so nothing lines up by place.
+  const ALL = [...HERE, MADE].reverse();
+
+  it("draws a bot brought over before as the bots list does at every step, never another", async () => {
+    const seen = await walk(ALL, LISTED, IDS);
+    const want = await Promise.all(
+      LISTED.map(async (each) => {
+        const here = ALL.find((one) => one.id === each.botId);
+        return here === undefined ? await listedFace(each) : await railFace(here);
+      }),
+    );
+    expect(seen).toHaveLength(7);
+    for (const [step, shown] of seen.entries()) {
+      expect([step, shown.map((row) => row.name)]).toEqual([step, LISTED.map((each) => each.name)]);
+      // Pebble and Scout by their own ids; the photo; the chosen creature; Wren as listed.
+      expect([step, shown.map((row) => row.face)]).toEqual([step, want]);
+    }
+    expect(want[2]).toBe(`picture ${PHOTO}`);
+  });
+
+  it("from an engine that doesn't name the bot, draws it as listed until its result, as before", async () => {
+    const older = LISTED.map(({ botId: _, ...each }) => each);
+    const seen = await walk(ALL, older, IDS);
+    const listed = await Promise.all(older.map((each) => listedFace(each)));
+    const rail = await Promise.all(
+      older.map(async (each) =>
+        each.before
+          ? await railFace(ALL.find((one) => one.id === IDS[each.source]) as Bot)
+          : await listedFace(each),
+      ),
+    );
+    // Before any result, and for the second group until its own.
+    for (const step of [0, 1, 2, 3])
+      expect([step, seen[step]!.map((row) => row.face)]).toEqual([step, listed]);
+    for (const step of [4, 5])
+      expect([step, seen[step]!.map((row) => row.face)]).toEqual([
+        step,
+        [...rail.slice(0, 2), ...listed.slice(2)],
+      ]);
+    expect([6, seen[6]!.map((row) => row.face)]).toEqual([6, rail]);
+  });
+
+  it("draws the bot a result names, once it names one, over the one the list named", async () => {
+    // Pebble's result names another bot than the list did: a bot made again since.
+    const again = bot("pebble-2", "Pebble", CHOSEN);
+    const seen = await walk([...ALL, again], LISTED, { ...IDS, [PEBBLE.source]: again.id });
+    const before = await railFace(HERE[0] as Bot);
+    const after = await railFace(again);
+    expect(before).not.toBe(after);
+    expect(seen.map((shown) => shown[0]?.face)).toEqual([
+      before,
+      before,
+      before,
+      before,
+      after,
+      after,
+      after,
+    ]);
+  });
+
+  it("names the bot for its face alone: nothing says it is here or offers to open it sooner", async () => {
+    const older = LISTED.map(({ botId: _, ...each }) => each);
+    const { said } = await walk(ALL, LISTED, IDS);
+    // What the sheet says and offers is the same at every step whether the list named the bots or
+    // not: the result alone decides it.
+    expect(said).toEqual((await walk(ALL, older, IDS)).said);
+    // No Open while the run is under way, and Open for each bot once it is here.
+    expect(said.map((step) => step.opens)).toEqual([0, 0, 0, 0, 0, 0, 5]);
+
+    // Stopped after the first group: only its two bots are here to open. Never confirmed: none.
+    const ends = await walk(ALL, LISTED, IDS, shortEnds(LISTED, IDS));
+    expect(ends.said).toEqual((await walk(ALL, older, IDS, shortEnds(older, IDS))).said);
+    expect(ends.map((shown) => shown.map((row) => row.name))).toEqual([
+      ["Pebble", "Research helper"],
+      [],
+    ]);
+    expect(ends.said.map((step) => step.opens)).toEqual([2, 0]);
   });
 });
