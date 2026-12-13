@@ -189,6 +189,7 @@ function showGatewayBot(dataDir: string): void {
  * `e2e/gateway-bot.spec.ts` checks the default.
  *
  * A host on the engine (`CLAWTRATE_ENGINE` in `env`) takes no data folder: `dataDir` is null.
+ * Any other host asks for the gateway with `--gateway`, since the host's default is the engine.
  */
 export function startHost(
   instance: string,
@@ -208,6 +209,7 @@ export function startHost(
     process.execPath,
     [
       join(ROOT, "apps/desktop/src/web-host/main.ts"),
+      ...(options.env?.CLAWTRATE_ENGINE === "1" ? [] : ["--gateway"]),
       "--host",
       "127.0.0.1",
       // The system picks a free port; the host prints the one it bound.

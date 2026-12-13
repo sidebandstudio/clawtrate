@@ -4,9 +4,7 @@
 // composer's field and the card's own answer take the app's appearance and follow it; a hold on
 // the bot's message above the card offers that message's actions and leaves the card as it is;
 // and files sent while the question is open go with their message, which the engine keeps queued
-// behind the turn until the card is answered. The same over a gateway's client, with Reply,
-// is in questions-with-actions.test.ts; the address screen's fields in keyboard-appearance.test.ts.
-// Every name and text is invented.
+// behind the turn until the card is answered. Every name and text is invented.
 
 import { toBase64 } from "@clawtrate/core";
 import type { ReactElement } from "react";

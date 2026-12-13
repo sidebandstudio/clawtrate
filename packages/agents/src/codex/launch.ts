@@ -25,7 +25,7 @@ export interface LaunchHost {
   readonly exists: (path: string) => boolean;
 }
 
-const THIS_HOST: LaunchHost = { platform: process.platform, exists: existsSync };
+export const THIS_HOST: LaunchHost = { platform: process.platform, exists: existsSync };
 
 /** The variable Codex reads its home folder from: its settings, sign-in and conversations. */
 export const CODEX_HOME_VARIABLE = "CODEX_HOME";
@@ -314,7 +314,7 @@ const NPM_SHIM = /(node_modules[\\/]\.bin|[\\/]npm)[\\/][^\\/]+\.cmd$/i;
  * A `.cmd` or `.bat` runs through `cmd.exe /d /s /c`, each argument quoted on its own. The
  * quoting is ported from cross-spawn 7.0.6 (lib/util/escape.js, lib/parse.js; MIT).
  */
-function windowsCommand(
+export function windowsCommand(
   resolved: string,
   args: readonly string[],
   env: Readonly<Record<string, string>>,

@@ -152,6 +152,16 @@
           "shipsIn": ["desktop"]
         },
         {
+          "repoPath": "packages/agents/src/acp/opencode.ts",
+          "upstream": "packages/provider-acp-registry/src/server/opencodeAcp.ts (OpenCode's question form and the content its answer sends, commit c1c461d0)",
+          "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "packages/agents/test/acp/asks.test.ts",
+          "upstream": "packages/provider-acp-registry/src/server/opencodeAcp.test.ts (the question form's cases, commit c1c461d0)",
+          "shipsIn": []
+        },
+        {
           "repoPath": "packages/agents/src/codex/account.ts",
           "upstream": "apps/server/src/provider/CodexCliAuth.ts (Codex's words when device code sign-in is off, commit c1c461d0)",
           "shipsIn": ["desktop"]

@@ -1,9 +1,8 @@
-// A chat's model on iPhone, apart from a connection: the bridge's model change, a task row's
-// inherited model, the picker's groups and words, and which confirmed changes the chat says.
-// Changing it through a gateway's client is in task-model-gateway.test.ts; on the engine, in
+// A chat's model on iPhone, apart from a connection: the bridge's model change, the picker's
+// groups and words, and which confirmed changes the chat says. Changing it on the engine is in
 // engine-task-model.test.ts.
 
-import { mapSessionRow, parseBridgeCommand, type CatalogModel } from "@clawtrate/core";
+import { parseBridgeCommand, type CatalogModel } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
   changesHere,
@@ -34,7 +33,7 @@ const dev2 = {
 };
 
 describe("F-045: a chat's model change as the bridge takes it", () => {
-  it("rejects extra bridge fields and keeps inherited gateway model separate from the override", () => {
+  it("rejects extra bridge fields", () => {
     expect(() =>
       parseBridgeCommand({
         type: "setTaskModel",
@@ -43,9 +42,6 @@ describe("F-045: a chat's model change as the bridge takes it", () => {
         patch: { model: "scripted/dev-2", reasoningLevel: "high" },
       }),
     ).toThrow("invalid model change");
-    const inherited = mapSessionRow({ ...target, model: "dev-1", modelProvider: "scripted" })!;
-    expect(inherited).toMatchObject({ inheritedModel: "scripted/dev-1" });
-    expect(inherited.modelOverride).toBeUndefined();
   });
 });
 

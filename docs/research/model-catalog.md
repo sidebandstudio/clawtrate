@@ -8,7 +8,7 @@ How to read the citations, as in `steer-stop.md`:
 - `<protocol>` is `@openclaw/gateway-protocol` 2026.10.6, `dist/catalog-WA519PXd.mjs`.
 - **Live** means it was run on a development instance, and the output is quoted. **Source** means it was read in shipped code or documentation only.
 
-Where it was run: a named instance, `pnpm dev-gateway start --instance models --with-accounts --no-seed`, with the scripted providers `acme` and `globex`. The probe is [`dev-gateway/models/probe.mjs`](dev-gateway/models/probe.mjs). The instance was reset when the work ended. No real provider was used, so nothing here was checked against a real ChatGPT account.
+Where it was run: a named instance, `pnpm dev-gateway start --instance models --with-accounts --no-seed`, with the scripted providers `acme` and `globex`. The probe is `dev-gateway/models/probe.mjs`. The instance was reset when the work ended. No real provider was used, so nothing here was checked against a real ChatGPT account.
 
 ## Summary
 

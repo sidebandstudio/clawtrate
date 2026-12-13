@@ -1,4 +1,4 @@
-// The joining screens on an engine, drawn as keyboard-appearance.test.ts draws the setup screens:
+// The joining screens on an engine, rendered with the app's appearance:
 // the welcome's title and hint, an engine code's review without a time, its problems in their own
 // words on the same page, the ended session's two buttons, and Forget's one confirm; then the rest.
 

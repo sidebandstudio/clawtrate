@@ -14,6 +14,8 @@ export const MARKS = [
   "linked-tasks",
   // The conversation a task is named from.
   "conversation",
+  // A bot's instructions, ahead of a prompt, for an agent that takes them no other way.
+  "bot-instructions",
 ] as const;
 
 export type MarkName = (typeof MARKS)[number];

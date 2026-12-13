@@ -1,0 +1,73 @@
+// How an ACP agent's program is found and started. What differs between agents is in its
+// `AcpAgent`; the rest is the same for every one.
+
+import type { OpenSessionInput, ProgramLaunch } from "../adapter.ts";
+import { isProgram, programOnPath } from "../find.ts";
+import { resolveOnWindows, THIS_HOST, windowsCommand, type LaunchHost } from "../codex/launch.ts";
+import type { QuestionForm } from "./asks.ts";
+
+/** One agent that speaks ACP: its program and what it does differently. */
+export interface AcpAgent {
+  /** The adapter's kind. */
+  readonly kind: string;
+  /** Its name in a message, such as an error's. */
+  readonly name: string;
+  /** Its program's name on the PATH. */
+  readonly program: string;
+  /** What starts the program as an ACP agent on its standard input and output. */
+  readonly args: readonly string[];
+  /**
+   * The variable the program reads its settings and sign-in folder from; none when it has no one
+   * such folder, and then a session cannot be given a `home`.
+   */
+  readonly homeVariable?: string;
+  /**
+   * Whether the program keeps a conversation that a later start can load or resume. A session
+   * still uses only what the program advertises when it starts.
+   */
+  readonly canResumeAfterRestart: boolean;
+  /** The agent's own form of a question, read into questions; undefined for any other form. */
+  readonly questionForm?: (request: unknown) => QuestionForm | undefined;
+}
+
+/** The agent's program: `programPath`, or the first on the session's PATH; undefined when none. */
+export async function findAcpProgram(
+  agent: AcpAgent,
+  env: Readonly<Record<string, string>>,
+  programPath?: string,
+  host: LaunchHost = THIS_HOST,
+): Promise<string | undefined> {
+  if (host.platform === "win32") {
+    const resolved = resolveOnWindows(programPath ?? agent.program, env, host);
+    return host.exists(resolved) ? resolved : undefined;
+  }
+  if (programPath !== undefined) return (await isProgram(programPath)) ? programPath : undefined;
+  return programOnPath(agent.program, env);
+}
+
+/**
+ * The program found by `findAcpProgram`, started as an ACP agent in the session's folder with the
+ * session's environment. A `home` is set only through the agent's own variable; one it has none
+ * for is refused, never guessed.
+ */
+export function acpLaunch(
+  agent: AcpAgent,
+  program: string,
+  input: Pick<OpenSessionInput, "cwd" | "env" | "home">,
+  host: LaunchHost = THIS_HOST,
+): ProgramLaunch {
+  const env: Record<string, string> = { ...input.env };
+  if (input.home !== undefined) {
+    if (agent.homeVariable === undefined)
+      throw new Error(`${agent.name} has no setting for a folder of its own`);
+    env[agent.homeVariable] = input.home;
+  }
+  for (const [name, value] of Object.entries(env)) {
+    if (name.includes("\0") || value.includes("\0"))
+      throw new Error(`the environment variable ${name.replaceAll("\0", "")} holds a NUL byte`);
+  }
+  if (program.includes("\0") || input.cwd.includes("\0"))
+    throw new Error("the program or its folder holds a NUL byte");
+  if (host.platform !== "win32") return { command: program, args: agent.args, cwd: input.cwd, env };
+  return { ...windowsCommand(program, agent.args, env), cwd: input.cwd, env };
+}
