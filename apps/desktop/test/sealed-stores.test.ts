@@ -4,7 +4,7 @@
 // secure storage is touched.
 
 import type { SecretBox } from "@clawtrate/core/node";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { sealedMachineStore, type KeptMachine } from "../src/host/machines.ts";
@@ -165,10 +165,14 @@ describe.each(stores)("%s", (_, make, kept) => {
     expect(asked.available).toBe(1);
   });
 
-  it("gives back what it holds for this run, without secure storage, though no file is saved", async () => {
-    const path = join(tempDir("kept-"), "store");
-    const only = store(path, box(async () => false).box);
-    await only.save(kept);
-    expect(await only.load()).toEqual(kept);
+  it("keeps what it saves only for this run, and writes no file, when secure storage is not available", async () => {
+    for (const sealer of [box(async () => false).box, null]) {
+      const path = join(tempDir("kept-"), "store");
+      const only = store(path, sealer);
+      await only.save(kept);
+      expect(existsSync(path), "no file at the path").toBe(false);
+      expect(existsSync(`${path}.next`), "no file beside it").toBe(false);
+      expect(await only.load()).toEqual(kept);
+    }
   });
 });
