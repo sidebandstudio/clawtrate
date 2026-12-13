@@ -74,7 +74,9 @@ async function removal(
   botId: string,
 ): Promise<"done" | BotDeleteOutcome> {
   try {
-    await client.command(kind, { botId });
+    // The engine stops the bot's own turns, then removes it; one before `stopWork` refuses a bot
+    // at work instead, so nothing of another bot's is ever stopped.
+    await client.command(kind, kind === "bot.remove" ? { botId, stopWork: true } : { botId });
     return "done";
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
