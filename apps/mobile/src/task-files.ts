@@ -12,7 +12,7 @@ import {
   type Transcript,
   type WorkspaceEntry,
 } from "@clawtrate/core";
-import { limitSentence } from "../../../packages/ui/src/work/files-format.ts";
+import { engineLimitSentence, limitSentence } from "../../../packages/ui/src/work/files-format.ts";
 import { sendWait } from "./presentation/composer.ts";
 import { collectPicture } from "./sent-pictures.ts";
 
@@ -138,6 +138,7 @@ export function previewBody(
   name: string,
   bot: string,
   reduceMotion: boolean,
+  engine: boolean,
 ): PreviewBody {
   switch (preview.status) {
     case "failed":
@@ -145,7 +146,12 @@ export function previewBody(
     case "missing":
       return { kind: "note", text: "This file is missing." };
     case "cannot-show":
-      return { kind: "note", text: limitSentence(name, preview.limit, bot) };
+      return {
+        kind: "note",
+        text: engine
+          ? engineLimitSentence(name, preview.limit)
+          : limitSentence(name, preview.limit, bot),
+      };
     case "content":
       if (preview.kind === "text") {
         try {
