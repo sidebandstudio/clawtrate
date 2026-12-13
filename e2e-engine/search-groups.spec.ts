@@ -2,13 +2,31 @@
 // search there asks nothing of them, and finishes with its message and file results and no routines
 // error. Two bots, each with a file the search finds; a task of one holds the message.
 import { expect, test } from "@playwright/test";
+import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { botsRoot } from "./bot-folder.ts";
+import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { seedBot } from "./seed.ts";
 
-const URL = process.env.CLAWTRATE_E2E_URL!;
+// A host and engine of its own: its two bots are the only ones its search covers.
+let record: ReturnType<typeof engineRecord>;
+let host: { child: ChildProcess; url: string };
+
+test.beforeAll(async () => {
+  record = engineRecord(randomBytes(4).toString("hex"));
+  host = await startEngineHost(record, process.env.CLAWTRATE_E2E_STATIC!);
+});
+
+test.afterAll(async () => {
+  if (host && host.child.exitCode === null)
+    await new Promise<void>((ended) => {
+      host.child.once("exit", () => ended());
+      host.child.kill("SIGTERM");
+    });
+  if (record) cleanUpEngine(record);
+});
 /** A word only this run's message and files hold. */
 const STAMP = `sorrel${randomBytes(3).toString("hex")}`;
 const MESSAGE = `Note the ${STAMP} by the gate`;
@@ -17,18 +35,31 @@ test("F-033: a search on the engine finishes with message and file results and n
   page,
 }) => {
   for (const name of ["Sorrel", "Thyme"]) {
-    const botId = await seedBot(URL, name);
-    writeFileSync(join(botsRoot(), botId, `${STAMP}-${name.toLowerCase()}.txt`), "Beds.\n");
+    const botId = await seedBot(host.url, name);
+    writeFileSync(
+      join(botsRoot(record.run), botId, `${STAMP}-${name.toLowerCase()}.txt`),
+      "Beds.\n",
+    );
   }
-  await page.goto(URL);
+  await page.goto(host.url);
   await page
     .getByTestId("bot-list")
     .getByRole("button", { name: /^Sorrel\b/ })
     .click();
+  // The bot's own screen shows only once its transcript has loaded.
+  await expect(
+    page
+      .getByTestId("transcript")
+      .getByRole("heading", { level: 1, name: /^(Send a message to start|Nothing here yet)$/ }),
+  ).toBeVisible();
   // A task of its own, named by its first message, whose words the engine then finds.
   await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
   await page.getByRole("menuitem", { name: "New task for Sorrel" }).click();
-  await expect(page.getByRole("heading", { name: "Nothing here yet" })).toBeVisible();
+  await expect(
+    page
+      .getByRole("list", { name: "Sorrel's tasks" })
+      .locator('[data-testid="task"][aria-current="true"]'),
+  ).toHaveCount(1);
   const composer = page.getByTestId("composer-input");
   await composer.fill(MESSAGE);
   await expect(composer).toHaveValue(MESSAGE);
