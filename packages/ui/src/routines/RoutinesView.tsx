@@ -3,8 +3,7 @@
 // and a run's conversation. It takes the conversation's place in the main
 // pane. With admin access a routine is created and changed in the editor, and
 // paused, run and deleted from its row and its page (sections 9 and 10);
-// without it nothing that writes is offered, and the access bar at the foot
-// says how to ask for admin.
+// without it nothing that writes is offered.
 
 import { BRING_WORDS } from "../import/words.ts";
 import { GetHelpButton } from "../GetHelp.tsx";
@@ -31,7 +30,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { Menu, type MenuEntry } from "../Menu.tsx";
-import { AdminBar, GrantedBar, useAnnouncer, useGranted } from "../bots/parts.tsx";
+import { GrantedBar, useAnnouncer, useGranted } from "../bots/parts.tsx";
 import {
   canAdmin,
   DeleteRoutine,
@@ -42,7 +41,7 @@ import {
   useRoutineActions,
   type RoutineActions,
 } from "./Actions.tsx";
-import { ADMIN_NEED, Editor, type EditorTarget } from "./Editor.tsx";
+import { Editor, type EditorTarget } from "./Editor.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, ChevronIcon, ClockIcon, MoreIcon, PlusIcon } from "../icons.tsx";
@@ -1268,16 +1267,10 @@ export function RoutinesView({
           </>
         )}
       </div>
-      {granted ? (
+      {granted && (
         <div className="r-foot">
           <GrantedBar />
         </div>
-      ) : (
-        !admin && (
-          <div className="r-foot">
-            <AdminBar connection={state.connection} info={info} need={ADMIN_NEED} />
-          </div>
-        )
       )}
       {announcer}
       {menu && (

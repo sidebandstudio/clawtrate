@@ -123,14 +123,9 @@ for (const size of SIZES) {
       await expect(page).toHaveScreenshot(`delete-bot-shared-${size.name}.png`);
     });
 
-    test("F-050: a read-only connection sees the list and why it can't delete", async ({
-      page,
-    }) => {
+    test("F-050: a read-only connection sees the list and no Delete", async ({ page }) => {
       const dialog = await openDelete(page, "access=read");
       await expect(dialog.getByTestId("delete-goes")).toBeVisible();
-      await expect(dialog.getByTestId("admin-bar")).toContainText(
-        "Deleting Pip needs admin access.",
-      );
       await expect(dialog.getByRole("button", { name: "Delete Pip" })).toHaveCount(0);
       await settle(page);
       await expect(page).toHaveScreenshot(`delete-bot-read-only-${size.name}.png`);

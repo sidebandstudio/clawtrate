@@ -24,15 +24,13 @@ import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { copyOffer, copyUnavailable } from "./copy-words.ts";
 import { ManageGroup } from "./DeleteBot.tsx";
-import { connectionKey, RunsOnPage, RunsOnRow, usePlacement } from "../machines/RunsOn.tsx";
-import { DesktopState, type DesktopKept } from "../machines/DesktopState.tsx";
 import { BotMemory, MemoryRow } from "../memory/BotMemory.tsx";
 import { BotInstructions, InstructionsRow } from "./Instructions.tsx";
 import { StartTasksRow } from "./StartTasks.tsx";
 import { NotificationsRow } from "./NotificationsRow.tsx";
 import { NameChanges } from "./NameLine.tsx";
 import { JobRow } from "./JobRow.tsx";
-import { Note, StateDot, useGranted } from "./parts.tsx";
+import { Note, StateDot } from "./parts.tsx";
 import {
   accountInSentence,
   accountName,
@@ -45,7 +43,7 @@ import {
 } from "./words.ts";
 import { engineMachine } from "../format.ts";
 
-type View = "main" | "account" | "change" | "runs" | "memory" | "instructions";
+type View = "main" | "account" | "change" | "memory" | "instructions";
 
 export function BotSettings({
   bot,
@@ -107,12 +105,7 @@ export function BotSettings({
     };
   }, [connection.status, connection.connectedAt]);
   const rootRef = useRef<HTMLDivElement>(null);
-  // A gateway's grant of admin, for the held "Where <Bot> runs" page alone.
-  const granted = useGranted(connection);
   const admin = connection.canAdmin;
-  // Where a bot runs is a gateway's machines (held while e2e/machines.spec.ts drives "Where Otto
-  // runs" on a gateway): the engine runs every bot on its own computer.
-  const engine = connection.engine === true;
   const computer = connection.computer ?? "this computer";
   const binding = accounts.bindings.find((each) => each.botId === bot.id) ?? null;
   // The bot's model, and Change account's provider: each read when opened and held by this
@@ -135,23 +128,6 @@ export function BotSettings({
   const word = binding ? accountWord(binding) : null;
   const name = bot.name;
   const nameChangesKey = JSON.stringify([connection.gatewayId, connection.target, bot.id]);
-  // Where the bot runs (controls.md section 14): read while the tab shows its first page or that page.
-  const placement = usePlacement(
-    bot.id,
-    connection,
-    !engine && visible && (view === "main" || view === "runs"),
-  );
-  const nameOf = (id: string) => bots.find((each) => each.id === id)?.name ?? id;
-  // The gateway desktop's failed prepare, kept while these settings live for this bot on this
-  // connection, and each opening of the page where it shows.
-  const desktopFor = `${bot.id}\n${connectionKey(connection)}`;
-  const [desktopKept, setDesktopKept] = useState<{ key: string; kept: DesktopKept }>({
-    key: desktopFor,
-    kept: null,
-  });
-  const keptNow = desktopKept.key === desktopFor ? desktopKept.kept : null;
-  const runsOpen = visible && view === "runs";
-  const [runsShowing, setRunsShowing] = useState(0);
 
   // The tab reads the accounts when it is first shown, and again, once, for a bot the
   // last read did not have (one another client made since).
@@ -289,48 +265,6 @@ export function BotSettings({
         {usagePage}
       </div>
     );
-  // --- Where the bot runs (controls.md section 14): its own read, whatever the accounts do --
-  if (view === "runs") {
-    return (
-      <div ref={rootRef}>
-        <RunsOnPage
-          // Another bot, connection or access: the old page and any form on it go.
-          key={`${bot.id}\n${connectionKey(connection)}`}
-          botId={bot.id}
-          botName={name}
-          read={placement.read}
-          reload={placement.reload}
-          begin={placement.begin}
-          beginWorkspace={placement.beginWorkspace}
-          commandsCurrent={placement.commandsCurrent}
-          nameOf={nameOf}
-          connection={connection}
-          info={info}
-          // The grant is detected here, where a reconnect's new scopes and connect time don't
-          // remount the detector, not inside the page that this key does remount.
-          granted={granted}
-          announce={announce}
-          onBack={() => go("main", "[data-bs='runs-on']")}
-          desktop={
-            <DesktopState
-              bridge={bridge}
-              botId={bot.id}
-              online={runsOpen && connection.status === "connected"}
-              showing={runsShowing}
-              kept={keptNow}
-              onKeep={(next) =>
-                setDesktopKept((before) => ({
-                  key: desktopFor,
-                  kept: next(before.key === desktopFor ? before.kept : null),
-                }))
-              }
-            />
-          }
-        />
-      </div>
-    );
-  }
-
   if (view === "instructions") {
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
@@ -375,20 +309,6 @@ export function BotSettings({
     );
   }
 
-  // Where a bot runs is the gateway's machines: the engine runs every bot on its own computer.
-  const runsOnRow = !engine && (
-    <RunsOnRow
-      botName={name}
-      read={placement.read}
-      nameOf={nameOf}
-      onOpen={() => {
-        // The page reads the gateway each time it opens.
-        placement.reload();
-        setRunsShowing((n) => n + 1);
-        go("runs");
-      }}
-    />
-  );
   const manage = (
     <ManageGroup
       bot={bot}
@@ -412,7 +332,6 @@ export function BotSettings({
         <NotificationsRow botId={bot.id} name={name} announce={announce} />
         <StartTasksRow botId={bot.id} transcripts={transcripts} />
         {extraGroups}
-        {runsOnRow}
         <NameChanges key={nameChangesKey} bot={bot} announce={announce} />
         {manage}
       </div>
@@ -586,7 +505,6 @@ export function BotSettings({
         <NotificationsRow botId={bot.id} name={name} announce={announce} />
         <StartTasksRow botId={bot.id} transcripts={transcripts} />
         {extraGroups}
-        {runsOnRow}
         <NameChanges key={nameChangesKey} bot={bot} announce={announce} />
         {manage}
       </div>
