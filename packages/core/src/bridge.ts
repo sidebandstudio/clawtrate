@@ -1385,7 +1385,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   importStart: { importId: string };
   importStop: void;
   importResult: ImportResult;
-  importUndo: void;
+  /** How many of the run's bots went, and how many it stopped before. */
+  importUndo: { removed: number; notRemoved: number };
   loadModelCatalog: ModelList;
   refreshModels: ModelRefresh;
   checkLock: void;

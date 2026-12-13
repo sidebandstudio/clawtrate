@@ -11,6 +11,7 @@ import {
   noticeOf,
   RECHECK_LIMIT,
   RECHECK_MS,
+  runEnded,
   useBringOver,
   useFound,
   type BringRun,
@@ -464,6 +465,14 @@ describe("a bringing over bound to its engine and its run", () => {
       // Nothing reaches machine 2: no read, and above all no start of the second agent's run.
       expect(run.calls.slice(before)).toEqual([]);
       expect(vi.getTimerCount()).toBe(0);
+      // An answer that came while the app was there was not taken: back on machine 1, the run
+      // is read again there, and goes on to both bots.
+      run.on.at = 1;
+      harness.redraw();
+      await vi.advanceTimersByTimeAsync(10 * RECHECK_MS);
+      expect(run.hold.run?.results.map((each) => each.id)).toEqual(["import-1", "import-2"]);
+      expect(starts(run.calls)).toEqual(["1 importStart claude", "1 importStart codex"]);
+      expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
     }
@@ -640,5 +649,373 @@ describe("a bringing over bound to its engine and its run", () => {
     const stamp = { gatewayId: "machine-3", target: 3, connectedAt: 7 };
     expect(steps.find((step) => step.type === "importStart")?.stamp).toEqual(stamp);
     expect(steps.find((step) => step.type === "importUndo")?.stamp).toEqual(stamp);
+  });
+});
+
+describe("where a bringing over is shown, and what it says it did", () => {
+  const SCOUT = { ...BOT, name: "Scout", source: "openclaw:home:scout", agent: "codex" as const };
+  type Step = { type: string; agent?: string; importId?: string; stamp?: unknown };
+  type Answer = (step: Step) => Promise<unknown> | undefined;
+
+  /**
+   * A bridge on engine `machine-<on.at>` (none while `on.at` is 0), connected since `on.since`.
+   * Each command is answered by `answer` when it gives an answer, else at once: a start with its
+   * agent's import, a read as done, a stop or undo as all went. `calls` says where each went.
+   */
+  function bridged(answer: Answer = () => undefined) {
+    const on = { at: 1, since: 1 };
+    const calls: string[] = [];
+    const bridge = {
+      getState: () =>
+        on.at === 0
+          ? { connection: { ...connectedTo(1, on.since).connection, status: "reconnecting" } }
+          : connectedTo(on.at, on.since),
+      invoke(step: Step) {
+        calls.push(`${on.at} ${step.type} ${step.agent ?? step.importId}`);
+        const given = answer(step);
+        if (given !== undefined) return given;
+        if (step.type === "importStart")
+          return Promise.resolve({ importId: step.agent === "claude" ? "import-1" : "import-2" });
+        if (step.type === "importResult") return Promise.resolve(doneAs(step.importId!));
+        if (step.type === "importUndo") return Promise.resolve({ removed: 1, notRemoved: 0 });
+        return Promise.resolve(undefined);
+      },
+    } as unknown as ClawtrateBridge;
+    let hold!: ReturnType<typeof useBringOver>;
+    harness.run(() => {
+      hold = useBringOver(bridge, undefined);
+    });
+    const move = (to: number, since = on.since) => {
+      on.at = to;
+      on.since = since;
+      harness.redraw();
+    };
+    return {
+      calls,
+      move,
+      get hold() {
+        return hold;
+      },
+    };
+  }
+  const of = (calls: string[], type: string) => calls.filter((call) => call.includes(type));
+  /** A run that ended done: the first agent's made Pebble, the second's Scout. */
+  const doneAs = (importId: string): ImportResult => ({
+    ...ended("done"),
+    id: importId,
+    bots: [
+      {
+        source: importId === "import-1" ? BOT.source : SCOUT.source,
+        botId: importId === "import-1" ? "pebble" : "scout",
+        came: {},
+        left: {},
+        paused: 0,
+      },
+    ],
+  });
+  /** An answer the test gives when it chooses. */
+  const held = <T>() => {
+    let give!: (value: T) => void;
+    let refuse!: (error: Error) => void;
+    const promise = new Promise<T>((resolve, reject) => {
+      give = resolve;
+      refuse = reject;
+    });
+    return { promise, give, refuse };
+  };
+
+  it("is shown, and tried again, only on the engine it ran on", async () => {
+    vi.useFakeTimers();
+    try {
+      let reachable = false;
+      const run = bridged((step) =>
+        step.type === "importResult" && !reachable
+          ? Promise.reject(new Error("no answer"))
+          : undefined,
+      );
+      run.hold.start("home", "openclaw", [BOT, SCOUT]);
+      await vi.advanceTimersByTimeAsync(10 * RECHECK_MS);
+      expect(noticeOf(run.hold.run)?.partway).toBe(true);
+      reachable = true;
+      // On machine 2, its bots aren't shown, and Try again sends machine 1's choices nowhere.
+      run.move(2);
+      expect(run.hold.run).toBeNull();
+      run.hold.retry();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(run.calls.filter((call) => call.startsWith("2 "))).toEqual([]);
+      // Back on machine 1 it is there again, and Try again runs there.
+      run.move(1);
+      expect(noticeOf(run.hold.run)?.partway).toBe(true);
+      run.hold.retry();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(of(run.calls, "importStart")).toEqual([
+        "1 importStart claude",
+        "1 importStart claude",
+        "1 importStart codex",
+      ]);
+      expect(run.hold.run?.results).toHaveLength(2);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      harness.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["while the app isn't connected", 0],
+    ["while the app is on another machine", 2],
+  ])("keeps a start answered %s, and reads it once back", async (_, away) => {
+    vi.useFakeTimers();
+    try {
+      const start = held<{ importId: string }>();
+      const run = bridged((step) =>
+        step.type === "importStart" && step.agent === "claude" ? start.promise : undefined,
+      );
+      run.hold.start("home", "openclaw", [BOT, SCOUT]);
+      run.move(away);
+      start.give({ importId: "import-1" });
+      await vi.advanceTimersByTimeAsync(10 * RECHECK_MS);
+      // Nothing was asked of the other machine, and the run waits with its import kept.
+      expect(run.calls.filter((call) => !call.startsWith("1 "))).toEqual([]);
+      run.move(1, 2);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(run.hold.run).toMatchObject({ current: null, queue: [] });
+      expect(run.hold.run?.results.map((each) => each.id)).toEqual(["import-1", "import-2"]);
+      expect(of(run.calls, "importStart")).toEqual(["1 importStart claude", "1 importStart codex"]);
+      expect(noticeOf(run.hold.run)?.partway).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      harness.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it("ends partway when a start fails while the app isn't connected, and never sends it again", async () => {
+    vi.useFakeTimers();
+    try {
+      const start = held<{ importId: string }>();
+      const run = bridged((step) =>
+        step.type === "importStart" && step.agent === "claude" ? start.promise : undefined,
+      );
+      run.hold.start("home", "openclaw", [BOT, SCOUT]);
+      run.move(0);
+      start.refuse(new Error("the connection closed"));
+      await vi.advanceTimersByTimeAsync(0);
+      run.move(1, 2);
+      await vi.advanceTimersByTimeAsync(10 * RECHECK_MS);
+      expect(run.hold.run).toMatchObject({ current: null, queue: [] });
+      expect(noticeOf(run.hold.run)).toEqual({
+        text: "Bringing bots over stopped partway. 0 of 2 are here.",
+        partway: true,
+      });
+      expect(of(run.calls, "importStart")).toEqual(["1 importStart claude"]);
+    } finally {
+      harness.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["answered", "refused"])(
+    "reads the next run while a read left from a cleared run is still out, then %s",
+    async (how) => {
+      vi.useFakeTimers();
+      try {
+        const left = held<ImportResult>();
+        const run = bridged((step) =>
+          step.type === "importResult" && step.importId === "import-1" ? left.promise : undefined,
+        );
+        run.hold.start("home", "openclaw", [BOT]);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(of(run.calls, "importResult")).toEqual(["1 importResult import-1"]);
+        run.hold.clear();
+        run.hold.start("home", "openclaw", [SCOUT]);
+        await vi.advanceTimersByTimeAsync(0);
+        if (how === "answered") left.give({ ...ended("done"), id: "import-1" });
+        else left.refuse(new Error("no answer"));
+        await vi.advanceTimersByTimeAsync(10 * RECHECK_MS);
+        expect(run.hold.run?.results.map((each) => each.id)).toEqual(["import-2"]);
+        expect(run.hold.run?.current).toBeNull();
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        harness.unmount();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each(["cleared", "gone with the shell"])(
+    "sends no more of an Undo once it is %s, and says nothing went",
+    async (how) => {
+      const removing = held<{ removed: number; notRemoved: number }>();
+      const run = bridged((step) =>
+        step.type === "importUndo" && step.importId === "import-1" ? removing.promise : undefined,
+      );
+      run.hold.start("home", "openclaw", [BOT, SCOUT]);
+      await settle();
+      const undone = run.hold.undo();
+      if (how === "cleared") run.hold.clear();
+      else harness.unmount();
+      removing.give({ removed: 1, notRemoved: 0 });
+      expect(await undone).toBe(false);
+      await settle();
+      expect(of(run.calls, "importUndo")).toEqual(["1 importUndo import-1"]);
+    },
+  );
+
+  it.each([
+    ["is refused", () => Promise.reject(new Error("That was asked on another connection."))],
+    ["stops partway", () => Promise.resolve({ removed: 0, notRemoved: 1 })],
+  ])(
+    "says how many bots went when the second run's Undo %s, and never that all did",
+    async (_, second) => {
+      const run = bridged((step) =>
+        step.type === "importUndo" && step.importId === "import-2" ? second() : undefined,
+      );
+      run.hold.start("home", "openclaw", [BOT, SCOUT]);
+      await settle();
+      expect(await run.hold.undo()).toBe(false);
+      expect(run.hold.run).toMatchObject({ undoing: false, undone: { removed: 1, total: 2 } });
+      // Undo can be pressed again for the rest, and once all went it says so.
+      expect(await run.hold.undo()).toBe(false);
+      const whole = bridged();
+      whole.hold.start("home", "openclaw", [BOT, SCOUT]);
+      await settle();
+      expect(await whole.hold.undo()).toBe(true);
+      expect(of(whole.calls, "importUndo")).toEqual([
+        "1 importUndo import-1",
+        "1 importUndo import-2",
+      ]);
+    },
+  );
+
+  it("says no bots went, and sends nothing, when Undo is pressed away from the run's engine", async () => {
+    const run = bridged();
+    run.hold.start("home", "openclaw", [BOT]);
+    await settle();
+    run.move(0);
+    expect(await run.hold.undo()).toBe(false);
+    expect(of(run.calls, "importUndo")).toEqual([]);
+    expect(run.hold.run).toMatchObject({ undone: { removed: 0, total: 1 } });
+  });
+
+  it.each([
+    ["its start fails", (step: Step) => step.type === "importStart" && step.agent === "codex"],
+    ["its reads keep failing", (step: Step) => step.importId === "import-2"],
+  ])(
+    "ends partway, offering Try again, when the second agent's run is missing because %s",
+    async (_, fails) => {
+      vi.useFakeTimers();
+      try {
+        const run = bridged((step) =>
+          fails(step) ? Promise.reject(new Error("no answer")) : undefined,
+        );
+        run.hold.start("home", "openclaw", [BOT, SCOUT]);
+        await vi.advanceTimersByTimeAsync(10 * RECHECK_MS);
+        expect(run.hold.run).toMatchObject({ current: null, queue: [] });
+        expect(noticeOf(run.hold.run)).toEqual({
+          text: "Bringing bots over stopped partway. 1 of 2 are here.",
+          partway: true,
+        });
+        expect(of(run.calls, "importStart")).toHaveLength(2);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        harness.unmount();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("is not ended while a start it stopped is out, so Undo and Done wait for it", async () => {
+    const start = held<{ importId: string }>();
+    const run = bridged((step) =>
+      step.type === "importStart" && step.agent === "codex" ? start.promise : undefined,
+    );
+    run.hold.start("home", "openclaw", [BOT, SCOUT]);
+    await settle();
+    // The first agent's run has ended; the second's start is out.
+    expect(run.hold.run).toMatchObject({ current: null, starting: true });
+    run.hold.stop();
+    expect(runEnded(run.hold.run!)).toBe(false);
+    expect(noticeOf(run.hold.run)).toBeNull();
+    start.give({ importId: "import-2" });
+    await settle();
+    expect(of(run.calls, "importStop")).toEqual(["1 importStop import-2"]);
+    expect(of(run.calls, "importStart")).toHaveLength(2);
+    // Once the stopped run is read as ended, the bringing over has ended.
+    expect(run.hold.run).toMatchObject({ current: null, stopped: true, starting: false });
+    expect(runEnded(run.hold.run!)).toBe(true);
+    run.hold.clear();
+  });
+
+  it.each([
+    ["Done", false],
+    ["Open", false],
+    ["Undo", false],
+    ["Done", true],
+    ["Open", true],
+    ["Undo", true],
+  ])(
+    "keeps a Stop pressed while a start is out through %s (on another machine meanwhile: %s), and sends it once to that run on its engine",
+    async (then, away) => {
+      const start = held<{ importId: string }>();
+      const run = bridged((step) =>
+        step.type === "importStart" && step.agent === "codex" ? start.promise : undefined,
+      );
+      run.hold.start("home", "openclaw", [BOT, SCOUT]);
+      await settle();
+      run.hold.stop();
+      // Done and Open both clear the bringing over; Undo waits for it to end.
+      const undone = then === "Undo" ? run.hold.undo() : undefined;
+      if (then !== "Undo") run.hold.clear();
+      if (away) run.move(2);
+      start.give({ importId: "import-2" });
+      await settle();
+      if (away) {
+        // Nothing goes to machine 2; back on machine 1, the Stop goes out there.
+        expect(run.calls.filter((call) => call.startsWith("2 "))).toEqual([]);
+        expect(of(run.calls, "importStop")).toEqual([]);
+        run.move(1, 2);
+        await settle();
+      }
+      expect(of(run.calls, "importStop")).toEqual(["1 importStop import-2"]);
+      expect(of(run.calls, "importStart")).toHaveLength(2);
+      if (then === "Undo") {
+        // Undo went only once the stopped run ended, and removed both runs' bots.
+        expect(await undone).toBe(true);
+        expect(of(run.calls, "importUndo")).toEqual([
+          "1 importUndo import-1",
+          "1 importUndo import-2",
+        ]);
+        expect(run.calls.indexOf("1 importStop import-2")).toBeLessThan(
+          run.calls.indexOf("1 importUndo import-1"),
+        );
+      } else {
+        expect(of(run.calls, "importUndo")).toEqual([]);
+        expect(run.hold.run).toBeNull();
+      }
+      // A later run on the same engine is never stopped by it.
+      run.hold.start("home", "openclaw", [BOT]);
+      await settle();
+      expect(of(run.calls, "importStop")).toHaveLength(1);
+      run.hold.clear();
+    },
+  );
+
+  it("sends a Stop pressed while the app isn't connected once it is back on the run's engine", async () => {
+    const run = bridged((step) =>
+      step.type === "importResult"
+        ? Promise.resolve({ ...ended("running"), id: step.importId })
+        : undefined,
+    );
+    run.hold.start("home", "openclaw", [BOT]);
+    await settle();
+    run.move(0);
+    run.hold.stop();
+    await settle();
+    expect(of(run.calls, "importStop")).toEqual([]);
+    run.move(1, 2);
+    await settle();
+    expect(of(run.calls, "importStop")).toEqual(["1 importStop import-1"]);
+    run.hold.clear();
   });
 });

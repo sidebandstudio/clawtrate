@@ -111,7 +111,9 @@ describe("bringing bots over through the client", () => {
   it("undoes only the bots that run made", async () => {
     const { me, importId, result } = await broughtOver();
     const [pebble, scout] = result.bots.map((bot) => bot.botId!);
-    await me.apply({ type: "importUndo", importId, sources: [result.bots[0]!.source] });
+    expect(
+      await me.apply({ type: "importUndo", importId, sources: [result.bots[0]!.source] }),
+    ).toEqual({ removed: 1, notRemoved: 0 });
     const left = await until(
       me.client,
       (state) => !state.bots.some((bot) => bot.id === pebble) && state.bots,
@@ -239,5 +241,57 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
     );
     const ids = result.bots.map((bot) => bot.botId);
     expect(ids.every((id) => me.client.state.bots.some((bot) => bot.id === id))).toBe(true);
+  });
+
+  it("refuses a start whose viewer went before it was handled, or sent while not connected", async () => {
+    const made = makeHome();
+    const { address } = await engine([], {
+      importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
+    });
+    const me = await peer(address);
+    const [home] = await me.apply({ type: "importHomes" });
+    const bots = (await me.apply({ type: "importPreview", home: home!.id })).bots.map(
+      (bot) => bot.source,
+    );
+    const start = { type: "importStart", home: home!.id, bots, agent: "codex" } as const;
+    // Its viewer gone between the window's write and its handling: nothing goes out.
+    const gone = me.apply({ ...start, stamp: stampOf(me.client.state) });
+    me.session.dispose();
+    await expect(gone).rejects.toThrow(IMPORT_MOVED);
+    // While the connection is down, its stamp unchanged: refused, not held to go out later.
+    const other = await peer(address);
+    const stamp = stampOf(other.client.state);
+    other.sockets.at(-1)!.socket.terminate();
+    await until(other.client, (state) => state.connection.status !== "connected");
+    await expect(other.apply({ ...start, stamp })).rejects.toThrow(IMPORT_MOVED);
+    const sent = [...me.sockets, ...other.sockets].flatMap((socket) => socket.sent);
+    expect(sent.filter((frame) => frame.kind === "import.start")).toEqual([]);
+  });
+
+  it("removes each bot only while still on the connection, and says how many went when it stops", async () => {
+    const { me, importId, result } = await broughtOver();
+    const sources = result.bots.map((bot) => bot.source);
+    const removes = () =>
+      me.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.kind === "bot.remove");
+    // The first removal's answer is held, and the viewer goes meanwhile.
+    me.hold.when = (frame) => frame.t === "result";
+    const undo = me.apply({
+      type: "importUndo",
+      importId,
+      sources,
+      stamp: stampOf(me.client.state),
+    });
+    await until(me.client, () => me.hold.frames.length > 0);
+    me.session.dispose();
+    me.hold.when = null;
+    for (const held of me.hold.frames.splice(0)) held.deliver();
+    expect(await undo).toEqual({ removed: 1, notRemoved: 1 });
+    expect(removes()).toHaveLength(1);
+    // The other bot is still there.
+    const ids = result.bots.map((bot) => bot.botId);
+    await until(
+      me.client,
+      (state) => ids.filter((id) => state.bots.some((bot) => bot.id === id)).length === 1,
+    );
   });
 });

@@ -19,14 +19,27 @@ type Counts = Record<string, number>;
 export const IMPORT_MOVED = "That was asked on another connection, so nothing was sent.";
 
 /**
- * Refuses a start, stop or undo the window sent while connected elsewhere: a window may still be
- * drawing the engine it was on when the host has moved to another. One with no stamp is sent.
+ * Whether a write the window stamped may go out now: its viewer is still there, and the client is
+ * connected on the very connection the window wrote on. One with no stamp may.
  */
-function onThisConnection(client: EngineClient, stamp: ReadStamp | undefined): void {
-  if (stamp === undefined) return;
+function stillOnIt(client: EngineClient, stamp: ReadStamp | undefined, signal: AbortSignal) {
+  if (stamp === undefined) return true;
   const now = client.state.connection;
-  if (!sameStamp(stamp, gatewayStamp(now)) || stamp.connectedAt !== now.connectedAt)
-    throw new Error(IMPORT_MOVED);
+  return (
+    !signal.aborted &&
+    now.status === "connected" &&
+    sameStamp(stamp, gatewayStamp(now)) &&
+    stamp.connectedAt === now.connectedAt
+  );
+}
+
+/**
+ * Refuses a start, stop or undo the window sent while connected elsewhere, or while not connected,
+ * or once its viewer is gone: a window may still be drawing the engine it was on when the host has
+ * moved to another, and a write held for a connection to come back would go out unasked.
+ */
+function onThisConnection(client: EngineClient, stamp: ReadStamp | undefined, signal: AbortSignal) {
+  if (!stillOnIt(client, stamp, signal)) throw new Error(IMPORT_MOVED);
 }
 
 // The engine's reads, as `packages/engine/src/import/work.ts` gives them.
@@ -121,8 +134,8 @@ export const IMPORT_COMMANDS = {
     }
     return { product, bots: bots.slice(0, MAX_IMPORT_BOTS) };
   },
-  async importStart({ home, path, bots, agent, pictures, stamp }, { client }) {
-    onThisConnection(client, stamp);
+  async importStart({ home, path, bots, agent, pictures, stamp }, { client, signal }) {
+    onThisConnection(client, stamp, signal);
     const { made } = await client.command("import.start", {
       home,
       ...(path === undefined ? {} : { path }),
@@ -132,8 +145,8 @@ export const IMPORT_COMMANDS = {
     });
     return { importId: made[0] ?? "" };
   },
-  async importStop({ importId, stamp }, { client }) {
-    onThisConnection(client, stamp);
+  async importStop({ importId, stamp }, { client, signal }) {
+    onThisConnection(client, stamp, signal);
     await client.command("import.stop", { importId });
   },
   async importResult({ importId }, { client }) {
@@ -160,19 +173,30 @@ export const IMPORT_COMMANDS = {
   },
   // The bots of `sources` the run made, each removed with its chats and routines. Made by the run
   // is the engine's record (`made`), never a screen's. One an earlier run made, which this run only
-  // added to, stays; one already gone is left as it is.
-  async importUndo({ importId, sources, stamp }, { client }) {
-    onThisConnection(client, stamp);
+  // added to, stays; one already gone is left as it is, and counts as removed. Each removal is sent
+  // only while still on the connection the window wrote on: when it isn't, or a removal fails,
+  // Undo stops and says how many went. With none gone, a refusal or the failure is the answer.
+  async importUndo({ importId, sources, stamp }, { client, signal }) {
+    onThisConnection(client, stamp, signal);
     const result = (await client.read("import.result", { importId })) as Result;
     const chosen = new Set(sources);
-    for (const bot of result.bots) {
-      if (bot.made !== true || bot.botId === null || !chosen.has(bot.source)) continue;
+    const made = result.bots.filter(
+      (bot) => bot.made === true && bot.botId !== null && chosen.has(bot.source),
+    );
+    let removed = 0;
+    for (const bot of made) {
       try {
+        onThisConnection(client, stamp, signal);
         await client.command("bot.remove", { botId: bot.botId });
       } catch (error) {
-        if (!(error instanceof EngineRefusal)) throw error;
+        if (!(error instanceof EngineRefusal)) {
+          if (removed === 0) throw error;
+          return { removed, notRemoved: made.length - removed };
+        }
       }
+      removed += 1;
     }
+    return { removed, notRemoved: 0 };
   },
 } satisfies Handlers;
 

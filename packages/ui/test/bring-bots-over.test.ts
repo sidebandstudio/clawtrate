@@ -88,7 +88,7 @@ const idle: BringOver = {
   run: null,
   start: () => {},
   stop: () => {},
-  undo: async () => {},
+  undo: async () => true,
   clear: () => {},
   retry: () => {},
 };
@@ -569,6 +569,45 @@ describe("the desk's round 3", () => {
     expect(text(sheet({ run, left: true, updates: true }))).toContain(
       "\nA chat from a newer OpenClaw\nUpdate Clawtrate, then bring over what's new.\nCheck for updates\n",
     );
+  });
+
+  it("an Undo that stopped says how many bots went on the landed panel, never that all did", () => {
+    const landed = (undone?: { removed: number; total: number }): BringRun => ({
+      home: HOME,
+      product: "openclaw",
+      bots: [
+        { ...preview("Otto"), agent: "claude" },
+        { ...preview("Wren"), agent: "claude" },
+      ],
+      queue: [],
+      imports: ["i1"],
+      current: null,
+      stopped: false,
+      results: [
+        {
+          id: "i1",
+          status: "done",
+          bots: ["Otto", "Wren"].map((name) => ({
+            source: preview(name).source,
+            botId: name.toLowerCase(),
+            came: {},
+            left: {},
+            paused: 0,
+          })),
+        },
+      ],
+      undoing: false,
+      ...(undone ? { undone } : {}),
+    });
+    expect(text(sheet({ run: landed({ removed: 1, total: 2 }) }))).toContain(
+      "\nUndo stopped after removing 1 of 2 bots. Press Undo to remove the rest.\n",
+    );
+    expect(text(sheet({ run: landed({ removed: 0, total: 2 }) }))).toContain(
+      "\nUndo didn't finish, and no bots were removed. Press Undo to try again.\n",
+    );
+    for (const run of [landed({ removed: 1, total: 2 }), landed()])
+      expect(text(sheet({ run }))).not.toContain("Removed the");
+    expect(sheet({ run: landed() })).not.toContain("bring-undo-stopped");
   });
 
   it("Choose folder only where the app can choose one: under the sources, and on an empty OpenClaw", () => {

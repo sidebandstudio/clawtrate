@@ -81,6 +81,14 @@ export const BRING_WORDS = {
   /** After Undo, under the sources' title until the sheet closes. */
   removed: (n: number, product: ImportProduct) =>
     `Removed the ${many(n, "bot")} brought over. Nothing changed in ${PRODUCT_NAMES[product]}.`,
+  /**
+   * An Undo that stopped before it finished, on its panel: how many of the bots went, never that
+   * all did. Undo can be pressed again for the rest.
+   */
+  undoStopped: (removed: number, total: number) =>
+    removed === 0
+      ? "Undo didn't finish, and no bots were removed. Press Undo to try again."
+      : `Undo stopped after removing ${removed} of ${many(total, "bot")}. Press Undo to remove the rest.`,
   /** The notice when a run ends with the sheet closed. */
   noticeDone: (n: number, product: ImportProduct, left: number) =>
     `${n === 1 ? "1 bot is here" : `${n} bots are here`} from ${PRODUCT_NAMES[product]}.${left > 0 ? ` ${many(left, "thing")} stayed behind.` : ""}`,

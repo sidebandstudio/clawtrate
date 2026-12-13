@@ -25,6 +25,7 @@ import {
   foundByProduct,
   noticeOf,
   readyAgents,
+  runEnded,
   runsOn,
   tickedAtFirst,
   type BringOver,
@@ -576,6 +577,11 @@ function Landed({
         </ul>
       )}
       {paused && <p className="other-fine bring-fine">{W.pausedNote(run.product)}</p>}
+      {run.undone && !run.undoing && (
+        <p className="other-fine bring-fine" role="status" data-testid="bring-undo-stopped">
+          {W.undoStopped(run.undone.removed, run.undone.total)}
+        </p>
+      )}
       {total > 0 && (
         <button type="button" className="bring-unfold" onClick={onLeft}>
           {W.stayedBehind(total)}
@@ -676,7 +682,7 @@ export function BringBotsOver({
   const choosing =
     view.at === "choose" ? found.homes.find((home) => home.id === view.home) : undefined;
   // A run under way, or ended and not closed, is what the sheet shows.
-  const ended = run !== null && run.current === null && run.queue.length === 0;
+  const ended = run !== null && runEnded(run);
   const landed = run === null ? 0 : botIds(run).size;
   let title: string;
   let body: ReactNode;
@@ -714,7 +720,9 @@ export function BringBotsOver({
         onUndo={() => {
           const made = run.bots.filter((bot) => !bot.before && botIds(run).has(bot.source));
           const removed = W.removed(made.length, run.product);
-          void over.undo().then(() => {
+          // Said only once every bot went: an Undo that stopped says so on this panel instead.
+          void over.undo().then((done) => {
+            if (!done) return;
             over.clear();
             setRemoved(removed);
             setView({ at: "sources" });
