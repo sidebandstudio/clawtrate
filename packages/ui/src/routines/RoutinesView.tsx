@@ -930,13 +930,23 @@ export function RoutinesView({
     owner !== null &&
     state.connection.status === "connected" &&
     state.connection.gatewayId === owner;
-  const deleted =
+  const deletedNow =
     shown !== null &&
     !routine &&
     fromOwner &&
     (store.removed?.id === nav.routine ||
       (store.status === "loaded" &&
         (store.omitted === 0 || (botRead.status === "ready" && botRead.value.omitted === 0))));
+  // A deletion its own engine already said, held for this routine on this page while a
+  // gateway's identity is being read again after a reconnect: the note stays and nothing that
+  // writes comes back. Nothing learnt while the identity is unknown says or ends one; it ends on
+  // leaving this routine, on a remount (another machine), or when its own engine lists it again.
+  const [established, setEstablished] = useState<string | null>(null);
+  if (deletedNow && established !== nav.routine) setEstablished(nav.routine);
+  else if (established !== null && (established !== nav.routine || (fromOwner && routine)))
+    setEstablished(null);
+  const deleted =
+    deletedNow || (shown !== null && established !== null && established === nav.routine);
   const modes = phone ? MODES.slice(0, 2) : MODES;
   const mode = phone && nav.mode !== "list" ? "day" : nav.mode;
   const headingRef = useRef<HTMLHeadingElement>(null);
