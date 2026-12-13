@@ -1,4 +1,3 @@
 # CI's second e2e shard: see 1.txt.
 preview.spec.ts
-thread-links.spec.ts
 steer-no-reply.spec.ts

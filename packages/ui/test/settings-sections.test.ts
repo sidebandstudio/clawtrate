@@ -4,7 +4,7 @@ import { initialState, type ConnectionState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { findIn } from "../src/search/match.ts";
 import { gatewayRowName } from "../src/format.ts";
-import { gatewayRow, SETTINGS_PAGES, SETTINGS_SECTIONS, viewMove } from "../src/Settings.tsx";
+import { gatewayWords, SETTINGS_PAGES, SETTINGS_SECTIONS, viewMove } from "../src/Settings.tsx";
 
 describe("Settings' sections", () => {
   it("are six, Accounts first, named as the iPhone app names Gateway and Usage", () => {
@@ -18,11 +18,9 @@ describe("Settings' sections", () => {
     ]);
   });
 
-  it("open their pages from a row of their own: the default model, other chats, the gateway's details, credits and licenses", () => {
+  it("open their pages from a row of their own: the default model, credits and licenses", () => {
     expect(SETTINGS_PAGES).toEqual({
       models: ["accounts", "Default model"],
-      otherchats: ["general", "Other chats"],
-      details: ["gateway", "Details"],
       credits: ["updates", "Credits and licenses"],
     });
   });
@@ -60,36 +58,20 @@ describe("Settings' sections", () => {
   });
 });
 
-describe("the Gateway's first row", () => {
+describe("the gateway's state in words", () => {
   const at = (change: Partial<ConnectionState>): ConnectionState => ({
     ...initialState.connection,
     gatewayUrl: "wss://gateway.example:18789",
     ...change,
   });
 
-  it("offers Disconnect while connected or trying again by itself, and says it is trying", () => {
-    expect(gatewayRow(at({ status: "connected" }))).toEqual({
-      words: "Connected",
-      action: "suspend",
-    });
-    // Offline between two attempts: Disconnect stops the retries.
-    expect(gatewayRow(at({ status: "reconnecting", retryAt: 1 }))).toEqual({
-      words: "Offline, trying again",
-      action: "suspend",
-    });
-    expect(gatewayRow(at({ status: "connecting", retryAt: null }))).toEqual({
-      words: "Connecting",
-      action: "suspend",
-    });
-  });
-
-  it("offers Reconnect once it is stopped or failed and not retrying, and nothing before a gateway", () => {
-    expect(gatewayRow(at({ status: "error" }))).toEqual({ words: "Offline", action: "retry" });
-    expect(gatewayRow(at({ status: "disconnected" }))).toEqual({
-      words: "Disconnected",
-      action: "retry",
-    });
-    expect(gatewayRow(at({ status: "idle" })).action).toBeNull();
+  it("says it is trying again while offline between two attempts", () => {
+    expect(gatewayWords(at({ status: "connected" }))).toBe("Connected");
+    expect(gatewayWords(at({ status: "reconnecting", retryAt: 1 }))).toBe("Offline, trying again");
+    expect(gatewayWords(at({ status: "connecting", retryAt: null }))).toBe("Connecting");
+    expect(gatewayWords(at({ status: "error" }))).toBe("Offline");
+    expect(gatewayWords(at({ status: "disconnected" }))).toBe("Disconnected");
+    expect(gatewayWords(at({ status: "idle" }))).toBe("Not connected");
   });
 
   it("is named by the gateway's name or where it runs, never by its address", () => {
