@@ -234,9 +234,11 @@ export function WorkPanel({
       }
     } catch (failure) {
       const now = bridge.getState().bots.find((each) => each.id === open.botId);
+      // Only the edit that failed moves on: an earlier one's refusal landing late leaves a newer
+      // edit as it is.
       if (now)
         setHeroEdit((current) =>
-          current?.botId === open.botId && current.field === open.field
+          current === open
             ? { ...current, seen: open.field === "name" ? now.name : now.theme }
             : current,
         );
@@ -257,9 +259,12 @@ export function WorkPanel({
   const endHeroEdit = (ended: HeroEdit) => {
     if (heroOpen.current !== ended) return;
     setHeroEdit(null);
-    requestAnimationFrame(() =>
-      heroRef.current?.querySelector<HTMLElement>(`[data-hero="${ended.field}"]`)?.focus(),
-    );
+    requestAnimationFrame(() => {
+      // Focus taken since, by a newer field or any other control, stays where it is.
+      const at = document.activeElement;
+      if (at !== null && at !== document.body) return;
+      heroRef.current?.querySelector<HTMLElement>(`[data-hero="${ended.field}"]`)?.focus();
+    });
   };
   const editing =
     pictureSession !== null &&

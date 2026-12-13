@@ -194,8 +194,9 @@ export type AccountParams = {
     "hold" | "refused" | "unconfirmed" | "release" | "changed" | "nobot" | "config" | null;
   /**
    * How a name or label typed where a bot is shown is answered (bots.md section 25): never, a label
-   * when the page calls `releaseBotEdit()`, refused by the gateway, or changed elsewhere first (the
-   * bot is then called "Juniper Two", or labelled "Writing").
+   * when the page answers it (`heldLabels.get(label)(refused)`, so held saves land in the order a
+   * test chooses), refused by the gateway, or changed elsewhere first (the bot is then called
+   * "Juniper Two", or labelled "Writing").
    */
   botedit: "hold" | "release" | "refused" | "elsewhere" | null;
   /**
@@ -2578,9 +2579,15 @@ export function accountCommand(
         return { label, confirmed: true };
       };
       if (params.botedit === "release")
-        return new Promise((resolve) => {
-          (globalThis as unknown as { releaseBotEdit: () => void }).releaseBotEdit = () =>
-            resolve(save());
+        return new Promise((resolve, reject) => {
+          const page = globalThis as unknown as {
+            heldLabels?: Map<string, (refused: boolean) => void>;
+          };
+          (page.heldLabels ??= new Map()).set(label ?? "", (refused) =>
+            refused
+              ? reject(new Error("config.patch: INVALID_REQUEST (a gateway's own words)"))
+              : resolve(save()),
+          );
         });
       return Promise.resolve(save());
     }
