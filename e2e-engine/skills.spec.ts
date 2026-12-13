@@ -1,18 +1,18 @@
 // A bot's skills and commands in the composer on the engine. The "/" menu lists what the bot's agent
 // last reported (packages/engine/src/bots/agent-commands.ts), so each task here first has a turn:
 // this file's own engine's scripted agents report two skills and a command at every turn
-// (own-engine.ts) and keep the text each turn was given. A message that starts with a listed name
+// (recording-engine.ts) and keep the text each turn was given. A message that starts with a listed name
 // reaches the agent as it was written.
 import { expect, test, type Page } from "@playwright/test";
-import { startOwnEngine, type OwnEngine } from "./own-engine.ts";
+import { startRecordingEngine, type RecordingEngine } from "./recording-engine.ts";
 import { seedBot } from "./seed.ts";
 
-let own: OwnEngine;
+let own: RecordingEngine;
 
 test.describe.configure({ mode: "serial" });
 
 test.beforeAll(async () => {
-  own = await startOwnEngine({
+  own = await startRecordingEngine({
     commands: [
       { name: "weather", kind: "skill", description: "Get the weather" },
       { name: "status", kind: "command", description: "Show the session's status" },

@@ -4,7 +4,7 @@
 
 import type { ClawtrateBridge, EngineImport, ImportHome, ImportResult } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
-import { useBringOver, useFound, type BringRun } from "../src/import/run.ts";
+import { LOOK_WAIT_MS, useBringOver, useFound, type BringRun } from "../src/import/run.ts";
 
 const harness = vi.hoisted(() => {
   const slots: unknown[] = [];
@@ -33,7 +33,12 @@ const harness = vi.hoisted(() => {
       const slot = at++;
       if (!(slot in slots)) slots[slot] = { value: initial };
       const kept = slots[slot] as { value: unknown };
-      return [kept.value, (next: unknown) => ((kept.value = next), draw())];
+      const set = (next: unknown) => {
+        kept.value =
+          typeof next === "function" ? (next as (was: unknown) => unknown)(kept.value) : next;
+        draw();
+      };
+      return [kept.value, set];
     },
     useRef(initial: unknown) {
       const slot = at++;
@@ -126,6 +131,51 @@ describe("choosing a folder", () => {
     const result = await choice;
     expect(commands).toHaveLength(held);
     expect(result).toBeNull();
+  });
+});
+
+describe("a look that gets no answer", () => {
+  const home: ImportHome = {
+    id: "openclaw-test",
+    product: "openclaw",
+    name: ".openclaw",
+    readable: true,
+  };
+  const connection = { engine: true, status: "connected", gatewayId: "this-mac", target: 1 };
+  /** Reads the homes, the engine answering each command as `answer` says or never. */
+  async function look(answer: (type: string) => unknown) {
+    vi.useFakeTimers();
+    const bridge = {
+      getState: () => ({ connection }),
+      invoke: ({ type }: { type: string }) => {
+        const answered = answer(type);
+        return answered === undefined ? new Promise(() => {}) : Promise.resolve(answered);
+      },
+    } as unknown as ClawtrateBridge;
+    let found!: ReturnType<typeof useFound>;
+    harness.run(() => {
+      found = useFound(bridge, true, "this-mac#1");
+    });
+    await vi.advanceTimersByTimeAsync(LOOK_WAIT_MS - 1);
+    const before = found.found;
+    await vi.advanceTimersByTimeAsync(1);
+    vi.useRealTimers();
+    return { before, after: found.found };
+  }
+
+  it("ends in Couldn't check once the homes go unanswered for its time", async () => {
+    const { before, after } = await look(() => undefined);
+    expect(before).toEqual({ status: "looking", homes: [] });
+    expect(after).toEqual({ status: "idle", homes: [], failed: true });
+  });
+
+  it("ends a home's row in Try again once its bots go unanswered for its time", async () => {
+    const { before, after } = await look((type) => (type === "importHomes" ? [home] : undefined));
+    expect(before.status).toBe("looking");
+    expect(after).toEqual({
+      status: "ready",
+      homes: [{ id: home.id, product: "openclaw", name: ".openclaw", bots: null }],
+    });
   });
 });
 

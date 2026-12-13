@@ -4,19 +4,19 @@
 // the engine client answers no `searchRoutines`.
 import { expect, test, type Page } from "@playwright/test";
 import { randomBytes } from "node:crypto";
-import { startOwnEngine, type OwnEngine } from "./own-engine.ts";
+import { startRecordingEngine, type RecordingEngine } from "./recording-engine.ts";
 import { seedBot } from "./seed.ts";
 
 /** A word only this run's message holds. */
 const STAMP = `heron${randomBytes(3).toString("hex")}`;
 const MESSAGE = `Say hello about the ${STAMP} by the pond`;
 
-let own: OwnEngine;
+let own: RecordingEngine;
 
 test.describe.configure({ mode: "serial" });
 
 test.beforeAll(async () => {
-  own = await startOwnEngine();
+  own = await startRecordingEngine();
   await seedBot(own.url, "Pip");
 });
 

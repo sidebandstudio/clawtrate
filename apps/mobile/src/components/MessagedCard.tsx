@@ -339,35 +339,43 @@ export function MessagedCard({
           testID="messaged-body"
           style={{ paddingHorizontal: 14, paddingBottom: S["space-3"], gap: S["space-3"] }}
         >
-          <Item who={view.sent.who} verb={view.sent.verb} at={view.sent.at}>
-            {view.sent.text !== null ? (
-              <>
-                <Inset testID="messaged-sent" text={view.sent.text} />
-                {cutIncomingItem && (
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
-                    <Txt testID="messaged-ellipsis" accessibilityLabel={CUT_WORDS.notice}>
-                      …
-                    </Txt>
-                    {held?.canReadWhole && (
-                      <Pressable
-                        testID="messaged-show-all"
-                        accessibilityRole="button"
-                        onPress={() => held.selectIncoming(cutIncomingItem, view.sent.text ?? "")}
-                        style={{ minHeight: TOUCH.taskRow, justifyContent: "center" }}
-                      >
-                        <Txt color="accent">{CUT_WORDS.showAll}</Txt>
-                      </Pressable>
-                    )}
-                  </View>
-                )}
-              </>
-            ) : (
-              <Txt size={S["text-base"]} color="text-muted">
-                {engine ? W.noTextHere : W.noText}
-              </Txt>
-            )}
-          </Item>
-          {back?.kind === "live" && (
+          {/* A task this phone doesn't list can't be opened: its own line says so, alone. */}
+          {view.only !== undefined && !(view.open && "line" in view.open) && (
+            <Txt testID="messaged-note" size={S["text-base"]} color="text-muted">
+              {view.only}
+            </Txt>
+          )}
+          {view.only === undefined && (
+            <Item who={view.sent.who} verb={view.sent.verb} at={view.sent.at}>
+              {view.sent.text !== null ? (
+                <>
+                  <Inset testID="messaged-sent" text={view.sent.text} />
+                  {cutIncomingItem && (
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
+                      <Txt testID="messaged-ellipsis" accessibilityLabel={CUT_WORDS.notice}>
+                        …
+                      </Txt>
+                      {held?.canReadWhole && (
+                        <Pressable
+                          testID="messaged-show-all"
+                          accessibilityRole="button"
+                          onPress={() => held.selectIncoming(cutIncomingItem, view.sent.text ?? "")}
+                          style={{ minHeight: TOUCH.taskRow, justifyContent: "center" }}
+                        >
+                          <Txt color="accent">{CUT_WORDS.showAll}</Txt>
+                        </Pressable>
+                      )}
+                    </View>
+                  )}
+                </>
+              ) : (
+                <Txt size={S["text-base"]} color="text-muted">
+                  {engine ? W.noTextHere : W.noText}
+                </Txt>
+              )}
+            </Item>
+          )}
+          {view.only === undefined && back?.kind === "live" && (
             <View
               testID="messaged-live"
               accessible
@@ -383,12 +391,12 @@ export function MessagedCard({
               </Txt>
             </View>
           )}
-          {back?.kind === "reply" && (
+          {view.only === undefined && back?.kind === "reply" && (
             <Item who={back.who} verb="replied" at={back.at}>
               <Inset testID="messaged-reply" text={back.text} />
             </Item>
           )}
-          {back?.kind === "note" && (
+          {view.only === undefined && back?.kind === "note" && (
             <Item who={back.who} verb="" at="">
               <Txt testID="messaged-note" size={S["text-base"]} color="text-muted">
                 {back.text}

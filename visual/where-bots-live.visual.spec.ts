@@ -343,17 +343,17 @@ const STOPS: [string, Record<string, unknown>, string][] = [
   ],
 ];
 
-/** The app on the machine once its run is done: the first run goes on there. */
-async function onMachine(page: Page, lingerCommand: string | null) {
+/** The app on the machine `name` once its run is done: the first run goes on there. */
+async function onMachine(page: Page, lingerCommand: string | null, name = "homelab") {
   const keepRunning = lingerCommand
     ? { state: "running", lingering: "off", lingerCommand, phone: null }
     : RUNNING;
   await setState(page, {
-    computer: "homelab",
+    computer: name,
     scopes: ["read", "operate", "manage"],
     machine: {
-      kept: { name: "homelab", current: true, revoked: false, removal: null },
-      run: run("homelab", "connect", "done", {
+      kept: { name, current: true, revoked: false, removal: null },
+      run: run(name, "connect", "done", {
         reach: REACHED,
         look: LOOKED,
         install: INSTALLED,
@@ -521,6 +521,33 @@ for (const theme of ["dark", "light"] as const) {
       });
     });
   }
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`Where your bots live, a long machine name, dark, at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("3: the ready state beside the title keeps the whole name within the page", async ({
+      page,
+    }) => {
+      const long = "Studio-MacBook-Pro-Upstairs-Office-Desk2";
+      await open(page);
+      const shown = await onMachine(page, null, long);
+      const part = shown.locator(".fr-part.wbl-first");
+      const state = part.locator(".fr-state");
+      await expect(state).toHaveText(long);
+      // Its settle slides in from the side: measured where it comes to rest.
+      await state.evaluate((element) =>
+        Promise.all(element.getAnimations().map((animation) => animation.finished)),
+      );
+      const [partBox, stateBox] = [(await part.boundingBox())!, (await state.boundingBox())!];
+      expect(stateBox.x + stateBox.width).toBeLessThanOrEqual(partBox.x + partBox.width);
+      expect(await state.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
+        true,
+      );
+      await picture(page, `where-bots-live-long-name-dark-${size.name}.png`);
+    });
+  });
 }
 
 test.describe("Where your bots live: each other stopped state, dark, at 1440", () => {

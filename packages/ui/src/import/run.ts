@@ -111,6 +111,18 @@ export function foundByProduct(found: Found): { product: ImportProduct; bots: nu
   return [...by].map(([product, bots]) => ({ product, bots }));
 }
 
+/** How long a look waits for the engine to list its homes, or read a home's bots. */
+export const LOOK_WAIT_MS = 30_000;
+
+/** A look's request that gives up after `LOOK_WAIT_MS`, as one that got no answer. */
+function inTime<T>(promise: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("no answer")), LOOK_WAIT_MS);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
 /**
  * A home listed, then its bots read: none when it can't be read, saying why when the engine does.
  * `unanswered` hears of a read of its bots that failed or got no answer, by the home's id.
@@ -125,11 +137,9 @@ async function previewed(
   const at = { id, product, name, ...(path === undefined ? {} : { path }) };
   if (!readable) return { ...at, bots: null, ...(why === undefined ? {} : { why }) };
   try {
-    const preview = await bridge.invoke({
-      type: "importPreview",
-      home: id,
-      ...(path === undefined ? {} : { path }),
-    });
+    const preview = await inTime(
+      bridge.invoke({ type: "importPreview", home: id, ...(path === undefined ? {} : { path }) }),
+    );
     return { ...at, bots: preview.bots };
   } catch {
     unanswered?.(id);
@@ -185,7 +195,7 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
       const unanswered = (home: string) => missed.add(home);
       let homes: FoundHome[];
       try {
-        const listed = await bridge.invoke({ type: "importHomes" });
+        const listed = await inTime(bridge.invoke({ type: "importHomes" }));
         if (moved()) return;
         homes = await Promise.all(
           listed.map((home) => previewed(bridge, home, undefined, unanswered)),
@@ -203,7 +213,7 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
       for (const path of chosen.current) {
         if (moved()) return;
         try {
-          const [home] = await bridge.invoke({ type: "importHomes", path });
+          const [home] = await inTime(bridge.invoke({ type: "importHomes", path }));
           if (moved()) return;
           if (home !== undefined && !homes.some((each) => each.id === home.id))
             homes.push(await previewed(bridge, home, path, unanswered));

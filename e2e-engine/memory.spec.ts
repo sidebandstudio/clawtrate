@@ -1,12 +1,12 @@
 // A bot's memory on the engine, through its Settings tab's Memory page: the items of its USER.md
 // and MEMORY.md, read, edited, added and deleted, each write checked in the engine's own copy of the
 // file and in what a new task's agent is given. The engine is one of this file's own, whose
-// scripted agents keep what each session was opened with (own-engine.ts). The web host's viewer is
+// scripted agents keep what each session was opened with (recording-engine.ts). The web host's viewer is
 // the engine's owner, so the page edits without asking for access: the engine has none to ask for.
 import { expect, test, type Page } from "@playwright/test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { startOwnEngine, type OwnEngine } from "./own-engine.ts";
+import { startRecordingEngine, type RecordingEngine } from "./recording-engine.ts";
 import { seedBot, seedReadMemory, seedWriteMemory } from "./seed.ts";
 
 const original = "Keep a weekly release log.";
@@ -16,13 +16,13 @@ const known = "Prefers plain summaries on Friday.";
 /** How the engine opens the notes of MEMORY.md it gives a new session. */
 const NOTES = "Your notes from MEMORY.md";
 
-let own: OwnEngine;
+let own: RecordingEngine;
 let botId: string;
 
 test.describe.configure({ mode: "serial" });
 
 test.beforeAll(async () => {
-  own = await startOwnEngine();
+  own = await startRecordingEngine();
   botId = await seedBot(own.url, "Otto");
   await seedWriteMemory(own.url, botId, "MEMORY.md", original);
 });
