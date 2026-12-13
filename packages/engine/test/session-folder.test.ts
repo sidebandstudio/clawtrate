@@ -1,0 +1,503 @@
+// A task's agent session and its saved conversation belong to the folder its named subscription
+// was confirmed on when that session was opened (#2659). Another folder confirmed in its place,
+// found by the engine's check or confirmed directly, opens a fresh conversation there: the old
+// folder's session is never given a turn and its id is never sent, after a failed open, a restart
+// or the pruning of old events too. A default subscription resumes as it always has. Through the
+// real resolver and runner, on a scripted agent.
+import { randomUUID } from "node:crypto";
+import { mkdirSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import {
+  ScriptedAgent,
+  type AgentAdapter,
+  type OpenSessionInput,
+  type ScriptStep,
+} from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import {
+  botEffectHandlers,
+  createBotResolver,
+  createTurnRunner,
+  EVENT_RETENTION_MS,
+  FRESH_CONVERSATION_LINE,
+  Live,
+  type EngineRecord,
+  type Payload,
+} from "../src/index.ts";
+import { SCHEMA_VERSION } from "../src/schema.ts";
+import { conversationGoesOn } from "../src/turns/runner.ts";
+import { BEFORE_AGENT_HOME, recordPath, testRecord } from "./helpers.ts";
+import { manualClock } from "./socket.ts";
+
+const SAY: ScriptStep = { type: "say", pieces: ["Hi."] };
+
+/**
+ * A stand-in for the agent: each session plays `SAY` turns and reports an id of its own (or the
+ * one it resumed). An open can be made to fail, or to wait, by its home; every open and every turn
+ * a session is given is noted, by that session's id.
+ */
+function agent() {
+  const opened: OpenSessionInput[] = [];
+  const prompted: string[] = [];
+  const failing = new Set<string>();
+  const waiting = new Map<string, Promise<void>>();
+  let sessions = 0;
+  const adapter: AgentAdapter = {
+    kind: "codex",
+    capabilities: () => ({
+      canSteer: false,
+      canResumeAfterRestart: true,
+      permissionModes: [],
+      hasSpeedOption: false,
+    }),
+    async openSession(input) {
+      opened.push(input);
+      const home = input.home ?? "default";
+      const wait = waiting.get(home);
+      if (wait !== undefined) {
+        waiting.delete(home);
+        await wait;
+      }
+      if (failing.delete(home)) throw new Error("The program did not start.");
+      const id = input.resumeSessionId ?? `session-${++sessions}`;
+      const session = await new ScriptedAgent({
+        turns: Array.from({ length: 8 }, () => [SAY]),
+        sessionId: id,
+      }).openSession(input);
+      const start = session.startTurn.bind(session);
+      session.startTurn = (turn) => {
+        prompted.push(id);
+        return start(turn);
+      };
+      return session;
+    },
+  };
+  /** The next open in `home` waits until what this returns is called. */
+  const hold = (home: string) => {
+    let release = () => {};
+    waiting.set(home, new Promise<void>((resolve) => (release = resolve)));
+    return () => release();
+  };
+  return { adapter, opened, prompted, fail: (home: string) => failing.add(home), hold };
+}
+
+/** A record with a turn runner and its worker on `stand`, which a test can close and open again. */
+function engine(stand = agent()) {
+  const path = recordPath();
+  const root = tempDir("bots-");
+  const clock = manualClock();
+  clock.advance(10_000);
+  let record: EngineRecord = testRecord(path, { newId: randomUUID });
+  let runner: ReturnType<typeof createTurnRunner>;
+  let worker: ReturnType<EngineRecord["startWorker"]>;
+  const start = () => {
+    const resolveBot = createBotResolver({ record, botsRoot: root, rules: "" });
+    runner = createTurnRunner({
+      record,
+      agents: new Map([["codex", stand.adapter]]),
+      resolveBot,
+      live: new Live(),
+      clock,
+      env: { ENGINE_TEST: "yes" },
+    });
+    worker = record.startWorker({
+      handlers: { ...runner.handlers, ...botEffectHandlers(record, root) },
+      now: clock.now,
+    });
+  };
+  start();
+  onTestFinished(() => runner.close());
+  let ids = 0;
+  const commit = (kind: string, payload: Payload) =>
+    record.commit({ id: `c-${++ids}`, kind, payload, at: clock.now() });
+  const ok = (kind: string, payload: Payload) => {
+    const result = commit(kind, payload);
+    expect(result.receipt.status, `${kind}: ${result.receipt.error}`).toBe("accepted");
+    return result;
+  };
+  const made = (result: ReturnType<typeof commit>) => String(result.receipt.made[0]);
+  /** A named subscription on a folder of its own. */
+  const subscription = (name: string) => {
+    const home = realpathSync.native(tempDir(`codex-${name.toLowerCase()}-`));
+    return { id: made(ok("subscription.add", { agent: "codex", name, home })), home };
+  };
+  /** A bot on `subscription` (its agent's default when none), and a task of it. */
+  const task = async (name: string, subscriptionId?: string) => {
+    const bot = ok("bot.create", {
+      name,
+      job: "Helps.",
+      agent: "codex",
+      ...(subscriptionId === undefined ? {} : { subscription: subscriptionId }),
+    });
+    await worker.drain();
+    const botId = made(bot);
+    return { botId, taskId: made(ok("task.create", { botId, title: name })) };
+  };
+  /** One message, run to its end. */
+  const turn = async (taskId: string) => {
+    ok("message.send", { taskId, text: "Hello" });
+    await worker.drain();
+    return record.snapshot(taskId).turns.at(-1)!;
+  };
+  /** Another folder at the same path, confirmed: directly, or after the engine's check found it. */
+  const replace = (subscription: { id: string; home: string }, found = false) => {
+    const old = `${subscription.home}-before`;
+    renameSync(subscription.home, old);
+    onTestFinished(() => rmSync(old, { recursive: true, force: true }));
+    mkdirSync(subscription.home);
+    if (found) ok("subscription.home", { subscriptionId: subscription.id, changed: true });
+    ok("subscription.home.confirm", { subscriptionId: subscription.id });
+  };
+  const identity = (subscriptionId: string) =>
+    record.view((state) => state.subscription(subscriptionId)?.homeIdentity ?? null);
+  /** The task's saved conversation as the record keeps it. */
+  const saved = (taskId: string) => {
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      // A record from before the folder was kept has no column for it.
+      const hasHome = db
+        .prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'agent_home'")
+        .get();
+      const row = db
+        .prepare(
+          `SELECT agent_session_id, agent_subscription, ${hasHome ? "agent_home" : "NULL AS agent_home"}
+           FROM tasks WHERE id = ?`,
+        )
+        .get(taskId) as Record<string, string | null>;
+      return {
+        id: row.agent_session_id,
+        subscription: row.agent_subscription,
+        home: row.agent_home,
+      };
+    } finally {
+      db.close();
+    }
+  };
+  /** Closes the engine, runs `between` on its record file, and opens it again. */
+  const reopen = async (between?: (db: DatabaseSync) => void) => {
+    await worker.drain();
+    await runner.close();
+    record.close();
+    if (between) {
+      const db = new DatabaseSync(path);
+      try {
+        between(db);
+      } finally {
+        db.close();
+      }
+    }
+    record = testRecord(path, { newId: randomUUID });
+    start();
+  };
+  const lines = (taskId: string) =>
+    record
+      .snapshot(taskId)
+      .messages.filter(
+        (message) => message.role === "system" && message.text === FRESH_CONVERSATION_LINE,
+      );
+  return {
+    stand,
+    clock,
+    path,
+    record: () => record,
+    commit,
+    ok,
+    subscription,
+    task,
+    turn,
+    replace,
+    identity,
+    saved,
+    reopen,
+    lines,
+    drain: () => worker.drain(),
+  };
+}
+
+/** The resume ids each open was given, in order. */
+const resumes = (e: ReturnType<typeof engine>) =>
+  e.stand.opened.map((each) => each.resumeSessionId);
+
+describe("whether a saved conversation goes on in the folder confirmed now", () => {
+  it("on a default subscription always, as before; on a named one only in the folder it was made in", () => {
+    expect(conversationGoesOn(false, null, null)).toBe(true);
+    expect(conversationGoesOn(false, "a", null)).toBe(true);
+    expect(conversationGoesOn(true, "a", "a")).toBe(true);
+    expect(conversationGoesOn(true, "a", "b")).toBe(false);
+    // Kept before folders were kept with it: proves nothing on a named subscription.
+    expect(conversationGoesOn(true, null, "a")).toBe(false);
+    expect(conversationGoesOn(true, null, null)).toBe(false);
+  });
+});
+
+describe("a named subscription's folder replaced at the same path", () => {
+  for (const reopened of [false, true])
+    it(`the open in the new folder fails before it says anything: the next turn opens fresh there, never with the old id${reopened ? ", across a restart" : ""}`, async () => {
+      const e = engine();
+      const work = e.subscription("Work");
+      const { taskId } = await e.task("Ada", work.id);
+      await e.turn(taskId);
+      const old = e.saved(taskId);
+      expect(old).toMatchObject({
+        id: "session-1",
+        subscription: work.id,
+        home: e.identity(work.id),
+      });
+      e.replace(work);
+      e.stand.fail(work.home);
+      const failed = await e.turn(taskId);
+      expect(failed.status).toBe("failed");
+      // Nothing came of the failed open: the id kept is still the old folder's, with its folder.
+      expect(e.saved(taskId)).toEqual(old);
+      if (reopened) await e.reopen();
+      const next = await e.turn(taskId);
+      expect(next.status).toBe("finished");
+      expect(resumes(e)).toEqual([undefined, undefined, undefined]);
+      // The old folder's session had the first turn only; the new folder's has the last.
+      expect(e.stand.prompted).toEqual(["session-1", "session-2"]);
+      expect(e.saved(taskId)).toEqual({
+        id: "session-2",
+        subscription: work.id,
+        home: e.identity(work.id),
+      });
+      // A fresh conversation, said once it began, and the history kept.
+      expect(e.lines(taskId)).toHaveLength(1);
+      expect(
+        e
+          .record()
+          .snapshot(taskId)
+          .messages.filter((m) => m.role === "person"),
+      ).toHaveLength(3);
+    });
+
+  for (const found of [false, true])
+    it(`${found ? "found by the engine's check and then confirmed" : "confirmed directly"}: the cached session and the saved conversation both end there`, async () => {
+      const e = engine();
+      const work = e.subscription("Work");
+      const { taskId } = await e.task("Ada", work.id);
+      await e.turn(taskId);
+      const a = e.identity(work.id);
+      e.replace(work, found);
+      expect(e.identity(work.id)).not.toBe(a);
+      await e.turn(taskId);
+      // A new session in the new folder; the one open on the old folder is never given the turn.
+      expect(resumes(e)).toEqual([undefined, undefined]);
+      expect(e.stand.prompted).toEqual(["session-1", "session-2"]);
+      expect(e.saved(taskId).home).toBe(e.identity(work.id));
+      expect(e.lines(taskId)).toHaveLength(1);
+    });
+
+  it("a session still opening in the old folder when the new one is confirmed: closed unused, and the turn runs in the new one", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    const { taskId } = await e.task("Ada", work.id);
+    const release = e.stand.hold(work.home);
+    e.ok("message.send", { taskId, text: "Hello" });
+    const running = e.drain();
+    while (e.stand.opened.length === 0) await new Promise((resolve) => setImmediate(resolve));
+    e.replace(work);
+    release();
+    await running;
+    const turn = e.record().snapshot(taskId).turns.at(-1)!;
+    expect(turn.status).toBe("finished");
+    // The open that waited was given nothing; it was opened once more, in the new folder.
+    expect(e.stand.opened).toHaveLength(2);
+    expect(e.stand.prompted).toEqual(["session-2"]);
+    expect(e.saved(taskId)).toEqual({
+      id: "session-2",
+      subscription: work.id,
+      home: e.identity(work.id),
+    });
+  });
+
+  it("another subscription's conversation is left as it was", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    const side = e.subscription("Side");
+    const one = await e.task("Ada", work.id);
+    const two = await e.task("Bea", side.id);
+    await e.turn(one.taskId);
+    await e.turn(two.taskId);
+    const kept = e.saved(two.taskId);
+    e.replace(work);
+    await e.turn(two.taskId);
+    expect(e.saved(two.taskId)).toEqual(kept);
+    expect(e.stand.opened.at(-1)?.resumeSessionId).toBeUndefined();
+    // Its own session was still open and kept: given the turn, with nothing opened anew.
+    expect(e.stand.opened).toHaveLength(2);
+    expect(e.stand.prompted.filter((id) => id === kept.id)).toHaveLength(2);
+    expect(e.lines(two.taskId)).toHaveLength(0);
+  });
+});
+
+describe("the folder kept with a conversation", () => {
+  it("is the one its session was opened in: a report from a session of the old folder keeps nothing", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    const { taskId } = await e.task("Ada", work.id);
+    await e.turn(taskId);
+    const a = e.identity(work.id)!;
+    const before = e.saved(taskId);
+    e.replace(work);
+    // As the runner reports a session: its id, and the folder it was opened in.
+    const late = e.ok("turn.session", {
+      taskId,
+      agentSessionId: "late-from-a",
+      subscriptionId: work.id,
+      home: a,
+    });
+    expect(late.events).toEqual([]);
+    expect(e.saved(taskId)).toEqual(before);
+  });
+
+  it("a report from a session of the new folder keeps its id with that folder", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    const { taskId } = await e.task("Ada", work.id);
+    e.replace(work);
+    const b = e.identity(work.id)!;
+    e.ok("turn.session", { taskId, agentSessionId: "from-b", subscriptionId: work.id, home: b });
+    expect(e.saved(taskId)).toEqual({ id: "from-b", subscription: work.id, home: b });
+  });
+
+  it("is the one captured at its open, even with the same folder confirmed again in between", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    const { taskId } = await e.task("Ada", work.id);
+    const release = e.stand.hold(work.home);
+    e.ok("message.send", { taskId, text: "Hello" });
+    const running = e.drain();
+    while (e.stand.opened.length === 0) await new Promise((resolve) => setImmediate(resolve));
+    const captured = e.identity(work.id);
+    // The unchanged folder confirmed again while the session opens.
+    e.ok("subscription.home.confirm", { subscriptionId: work.id });
+    release();
+    await running;
+    expect(e.saved(taskId)).toEqual({ id: "session-1", subscription: work.id, home: captured });
+    expect(e.stand.opened).toHaveLength(1);
+  });
+
+  it("goes on in the same folder, also after that folder is confirmed again unchanged", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    const { taskId } = await e.task("Ada", work.id);
+    await e.turn(taskId);
+    await e.reopen();
+    await e.turn(taskId);
+    e.ok("subscription.home.confirm", { subscriptionId: work.id });
+    await e.reopen();
+    await e.turn(taskId);
+    expect(resumes(e)).toEqual([undefined, "session-1", "session-1"]);
+    expect(e.lines(taskId)).toHaveLength(0);
+  });
+
+  it("outlasts the events that made it: pruned, it still goes on there, and still ends with another folder", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    const { taskId } = await e.task("Ada", work.id);
+    await e.turn(taskId);
+    const kept = e.saved(taskId);
+    e.clock.advance(EVENT_RETENTION_MS + 60_000);
+    // Something newer in another task, so what led to the conversation is older than all kept.
+    const other = await e.task("Bea");
+    await e.turn(other.taskId);
+    expect(e.record().prune(e.clock.now())).toBeGreaterThan(0);
+    expect(e.saved(taskId)).toEqual(kept);
+    await e.reopen();
+    await e.turn(taskId);
+    expect(e.stand.opened.at(-1)?.resumeSessionId).toBe("session-1");
+    e.replace(work);
+    await e.turn(taskId);
+    expect(e.stand.opened.at(-1)?.resumeSessionId).toBeUndefined();
+  });
+});
+
+describe("conversations kept before folders were kept with them", () => {
+  it("on a named subscription: a fresh one, the history kept, said once it began and not on a failed open", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    const { taskId } = await e.task("Ada", work.id);
+    await e.turn(taskId);
+    await e.reopen((db) => db.prepare("UPDATE tasks SET agent_home = NULL").run());
+    e.stand.fail(work.home);
+    await e.turn(taskId);
+    expect(e.lines(taskId)).toHaveLength(0);
+    await e.turn(taskId);
+    expect(resumes(e)).toEqual([undefined, undefined, undefined]);
+    expect(e.stand.prompted).toEqual(["session-1", "session-2"]);
+    expect(e.lines(taskId)).toHaveLength(1);
+    expect(
+      e
+        .record()
+        .snapshot(taskId)
+        .messages.filter((m) => m.role === "person"),
+    ).toHaveLength(3);
+  });
+
+  it("on a default subscription: goes on as it always has", async () => {
+    const e = engine();
+    const { taskId } = await e.task("Ada");
+    await e.turn(taskId);
+    expect(e.saved(taskId).home).toBeNull();
+    await e.reopen((db) => db.prepare("UPDATE tasks SET agent_home = NULL").run());
+    await e.turn(taskId);
+    expect(resumes(e)).toEqual([undefined, "session-1"]);
+    expect(e.lines(taskId)).toHaveLength(0);
+  });
+
+  it("a task moved from the default to a named subscription and back starts fresh each time", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    const { botId, taskId } = await e.task("Ada");
+    await e.turn(taskId);
+    e.ok("bot.update", { botId, subscription: work.id });
+    await e.reopen();
+    await e.turn(taskId);
+    e.ok("bot.update", { botId, subscription: "codex" });
+    await e.reopen();
+    await e.turn(taskId);
+    expect(resumes(e)).toEqual([undefined, undefined, undefined]);
+    expect(e.saved(taskId)).toMatchObject({ id: "session-3", subscription: "codex", home: null });
+  });
+});
+
+describe("the migration that keeps a conversation's folder", () => {
+  it("from the record before it: every task's is empty, and nothing else changes", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    const { taskId } = await e.task("Ada", work.id);
+    await e.turn(taskId);
+    const kept = e.saved(taskId);
+    let turnHomes = 0;
+    // The record as the migration before this one left it, built by the newest rollback link.
+    await e.reopen((db) => {
+      turnHomes = Number(
+        (db.prepare("SELECT count(*) AS n FROM turn_homes").get() as { n: number }).n,
+      );
+      db.exec(BEFORE_AGENT_HOME);
+      db.prepare("UPDATE meta SET value = ? WHERE key = 'schema_version'").run(
+        String(SCHEMA_VERSION - 1),
+      );
+    });
+    const db = new DatabaseSync(e.path, { readOnly: true });
+    try {
+      const version = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as {
+        value: string;
+      };
+      expect(version.value).toBe(String(SCHEMA_VERSION));
+      const rows = db.prepare("SELECT agent_home FROM tasks").all();
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.every((row) => row.agent_home === null)).toBe(true);
+      expect(
+        Number((db.prepare("SELECT count(*) AS n FROM turn_homes").get() as { n: number }).n),
+      ).toBe(turnHomes);
+      expect(
+        Number((db.prepare("SELECT count(*) AS n FROM retries").get() as { n: number }).n),
+      ).toBe(0);
+    } finally {
+      db.close();
+    }
+    expect(e.saved(taskId)).toEqual({ ...kept, home: null });
+  });
+});

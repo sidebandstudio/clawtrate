@@ -134,6 +134,11 @@ export interface StateView
   ): Retry[];
   /** The folder a named subscription was confirmed on when the turn began; null with none kept. */
   turnHome(turnId: string): string | null;
+  /**
+   * The folder the task's saved conversation was made in: its named subscription's confirmed one
+   * when its session was opened; null on a default, and for a conversation kept before this was.
+   */
+  agentHome(taskId: string): string | null;
   /** Every attempt of a message: its own turn, then each retry of it, in order. */
   turnsOfMessage(messageId: string): Turn[];
   /** The tasks the turn's tools started, as each was bound when made, in the order made. */

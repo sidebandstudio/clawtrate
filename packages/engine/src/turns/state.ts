@@ -147,6 +147,7 @@ export const requestsOf = (db: DatabaseSync, taskId: string): AgentRequest[] =>
 
 type TurnView = Pick<
   StateView,
+  | "agentHome"
   | "turn"
   | "runningTurn"
   | "activeTurns"
@@ -168,6 +169,10 @@ export function turnView(db: DatabaseSync): TurnView {
     return row === undefined ? undefined : toTurn(row);
   };
   return {
+    agentHome(taskId) {
+      const row = db.prepare("SELECT agent_home FROM tasks WHERE id = ?").get(taskId);
+      return row?.agent_home == null ? null : String(row.agent_home);
+    },
     turn: (id) => turn(`${TURNS} WHERE id = ?`, id),
     runningTurn: (taskId) =>
       turn(`${TURNS} WHERE task_id = ? AND status = 'running' LIMIT 1`, taskId),
@@ -421,12 +426,16 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     }
   },
   "agent.session"(db, event) {
-    const { subscription } = event.payload;
-    db.prepare("UPDATE tasks SET agent_session_id = ?, agent_subscription = ? WHERE id = ?").run(
-      value(event, "agentSessionId"),
-      typeof subscription === "string" ? subscription : null,
-      event.taskId,
-    );
+    // Kept with the folder its session was opened in: the decider let it through only while that
+    // folder is the one its subscription is confirmed on, in this same commit, so that is the one
+    // read here. A report whose folder wasn't checked keeps none, which proves nothing.
+    const { subscription, inFolder } = event.payload;
+    const named = typeof subscription === "string" ? subscription : null;
+    db.prepare(
+      `UPDATE tasks SET agent_session_id = ?, agent_subscription = ?,
+         agent_home = CASE WHEN ? THEN (SELECT home_identity FROM subscriptions WHERE id = ?) END
+       WHERE id = ?`,
+    ).run(value(event, "agentSessionId"), named, inFolder === true ? 1 : 0, named, event.taskId);
   },
   "bot.message"(db, event) {
     db.prepare(

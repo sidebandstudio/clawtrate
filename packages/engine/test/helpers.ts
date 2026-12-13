@@ -4,8 +4,14 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
+/**
+ * Takes the folder a task's saved conversation was made in back out, for a test that stands in for
+ * a record from before it. The newest link: each earlier one builds on it.
+ */
+export const BEFORE_AGENT_HOME = "ALTER TABLE tasks DROP COLUMN agent_home;";
+
 /** Takes the retries' table back out, for a test that stands in for a record from before it. */
-export const BEFORE_RETRIES = "DROP TABLE retries; DROP TABLE turn_homes;";
+export const BEFORE_RETRIES = `${BEFORE_AGENT_HOME} DROP TABLE retries; DROP TABLE turn_homes;`;
 
 /** Takes the work items' times back out, for a test that stands in for a record from before them. */
 export const BEFORE_ITEM_TIMES = `${BEFORE_RETRIES} ALTER TABLE items DROP COLUMN started_at; ALTER TABLE items DROP COLUMN ended_at;`;
