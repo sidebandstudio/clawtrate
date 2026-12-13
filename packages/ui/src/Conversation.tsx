@@ -12,7 +12,7 @@ import type {
 } from "@clawtrate/core";
 import { OTHER_WORDS, SavedWait, syncHold, WayInRow } from "./OtherComputer.tsx";
 import { reconnectHold, writableOwner } from "./reconnect-hold.ts";
-import { adoptLegacyDraft, provenLegacyScope } from "./legacy-drafts.ts";
+import { adoptLegacyDraft, perEngineSince, provenLegacyScope } from "./legacy-drafts.ts";
 import {
   browserUse,
   cutRow,
@@ -127,6 +127,19 @@ import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
+
+/** When drafts were first kept per engine on this device; never, when storage can't say. */
+let perEngine: number | null = null;
+const draftsPerEngineSince = () => {
+  if (perEngine === null) {
+    try {
+      perEngine = perEngineSince(localStorage, Date.now());
+    } catch {
+      perEngine = Number.NEGATIVE_INFINITY;
+    }
+  }
+  return perEngine;
+};
 
 /**
  * One transcript item. Your message is a bubble; the bot's item is its
@@ -1581,9 +1594,9 @@ export function Conversation({
         : null
       : (connection.gatewayUrl ?? saved?.url ?? null);
   // An older build's draft of this chat, kept under its address, moves to the engine's own scope
-  // only where a machine's kept view proves whose it is (`provenLegacyScope`); once a chat, before
-  // its composer reads its draft.
-  const legacy = provenLegacyScope(connection);
+  // only where a machine's kept view from before proves whose it is (`provenLegacyScope`); once a
+  // chat, before its composer reads its draft.
+  const legacy = task ? provenLegacyScope(connection, task.key, draftsPerEngineSince()) : null;
   const adoption =
     task && legacy && draftScope === `engine:${legacy.engineId}`
       ? `${legacy.url}|${task.key}->${draftScope}|${task.key}`

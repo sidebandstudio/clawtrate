@@ -1,102 +1,183 @@
 // An older build's drafts, kept per address and task with no engine named (#2569): moved to the
-// engine's own scope only where a machine's kept view proves whose they are, the old entry retired
-// only after the new one reads back; otherwise left as they are and not shown.
+// engine's own scope only where a machine's kept view from before proves whose they are, words and
+// linked tasks as one draft, the old entry retired only after the new one reads back, and decided
+// once; otherwise left as they are and not shown.
 import { describe, expect, it } from "vitest";
-import { adoptLegacyDraft, provenLegacyScope, type DraftStorage } from "../src/legacy-drafts.ts";
+import {
+  adoptLegacyDraft,
+  perEngineSince,
+  provenLegacyScope,
+  type DraftStorage,
+} from "../src/legacy-drafts.ts";
 
 const URL = "ws://127.0.0.1:4790/ws";
 const TASK = "t-beds";
 const OLD = `${URL}|${TASK}`;
 const NEW = `engine:engine-1|${TASK}`;
+const SINCE = 1_000;
+const WORDS = (scope: string) => `clawtrate.draft.${scope}`;
+const LINKED = (scope: string) => `clawtrate.draft-tasks.${scope}`;
 
-/** Storage made here; `failWrites` drops every write, as a full store does. */
-function storage(seed: Record<string, string> = {}, failWrites = false) {
+/** Storage made here; `fail` says which writes or removals throw, as a full or locked store does. */
+function storage(
+  seed: Record<string, string> = {},
+  fail: { set?: (key: string) => boolean; remove?: (key: string) => boolean } = {},
+) {
   const items = new Map(Object.entries(seed));
   const store: DraftStorage & { items: Map<string, string> } = {
     items,
     getItem: (key) => items.get(key) ?? null,
-    setItem: (key, value) => void (failWrites || items.set(key, value)),
-    removeItem: (key) => void items.delete(key),
+    setItem: (key, value) => {
+      if (fail.set?.(key)) throw new Error("full");
+      items.set(key, value);
+    },
+    removeItem: (key) => {
+      if (fail.remove?.(key)) throw new Error("locked");
+      items.delete(key);
+    },
   };
   return store;
 }
 
 const oldDraft = () => ({
-  [`clawtrate.draft.${OLD}`]: "Water the beds tonight",
-  [`clawtrate.draft-tasks.${OLD}`]: JSON.stringify(["t-compost"]),
+  [WORDS(OLD)]: "Water the beds tonight",
+  [LINKED(OLD)]: JSON.stringify(["t-compost"]),
 });
 
-describe("F-287: an older build's draft on the engine", () => {
-  it("is proven only by a kept view of a machine naming its engine and its drafts' address", () => {
-    const saved = { url: URL, engineId: "engine-1" };
-    expect(provenLegacyScope({ engine: true, gatewayId: null, saved })).toEqual(saved);
-    expect(provenLegacyScope({ engine: true, gatewayId: "engine-1", saved })).toEqual(saved);
-    // This Mac's own engine keeps no view: nothing proves whose an old draft is.
-    expect(provenLegacyScope({ engine: true, gatewayId: "engine-1" })).toBeNull();
-    // Another engine at the same address.
-    expect(provenLegacyScope({ engine: true, gatewayId: "engine-2", saved })).toBeNull();
-    // A view that names no engine, or no address.
-    expect(provenLegacyScope({ engine: true, gatewayId: null, saved: { url: URL } })).toBeNull();
+/** What the composer would show for `scope`: its words and its linked tasks. */
+const shown = (store: DraftStorage, scope: string) => ({
+  words: store.getItem(WORDS(scope)),
+  linked: store.getItem(LINKED(scope)),
+});
+
+const kept = { at: 500, url: URL, engineId: "engine-1", covers: [TASK] };
+
+describe("F-287: whose an older build's draft is", () => {
+  it("is proven only by a kept view from before, naming the engine and its drafts' address, listing the task", () => {
+    expect(provenLegacyScope({ engine: true, gatewayId: null, saved: kept }, TASK, SINCE)).toEqual({
+      url: URL,
+      engineId: "engine-1",
+    });
     expect(
-      provenLegacyScope({ engine: true, gatewayId: null, saved: { url: null, engineId: "e" } }),
+      provenLegacyScope({ engine: true, gatewayId: "engine-1", saved: kept }, TASK, SINCE),
+    ).not.toBeNull();
+  });
+
+  it("isn't proven on This Mac's own engine, which keeps no view", () => {
+    expect(provenLegacyScope({ engine: true, gatewayId: "engine-1" }, TASK, SINCE)).toBeNull();
+  });
+
+  it("isn't proven by a kept view that didn't list the task", () => {
+    expect(
+      provenLegacyScope(
+        { engine: true, gatewayId: null, saved: { ...kept, covers: ["t-other"] } },
+        TASK,
+        SINCE,
+      ),
     ).toBeNull();
-    // A gateway keeps its drafts per address, as before.
-    expect(provenLegacyScope({ gatewayId: null, saved })).toBeNull();
   });
 
-  it("moves once to the proven engine, words and linked tasks, the old one gone only after", () => {
+  it("isn't proven by a view kept after drafts were kept per engine here", () => {
+    expect(
+      provenLegacyScope(
+        { engine: true, gatewayId: null, saved: { ...kept, at: 1_500 } },
+        TASK,
+        SINCE,
+      ),
+    ).toBeNull();
+  });
+
+  it("isn't proven for another engine at the same address, nor on a gateway", () => {
+    expect(
+      provenLegacyScope({ engine: true, gatewayId: "engine-2", saved: kept }, TASK, SINCE),
+    ).toBeNull();
+    expect(provenLegacyScope({ gatewayId: null, saved: kept }, TASK, SINCE)).toBeNull();
+  });
+
+  it("remembers when drafts were first kept per engine", () => {
+    const store = storage();
+    expect(perEngineSince(store, 1_000)).toBe(1_000);
+    expect(perEngineSince(store, 9_000)).toBe(1_000);
+  });
+});
+
+describe("F-287: an older build's draft moved to its proven engine", () => {
+  it("moves once, words and linked tasks, the old entries gone only after they read back", () => {
     const store = storage(oldDraft());
-    expect(adoptLegacyDraft(store, OLD, NEW)).toEqual(["moved", "moved"]);
-    expect(store.items.get(`clawtrate.draft.${NEW}`)).toBe("Water the beds tonight");
-    expect(store.items.get(`clawtrate.draft-tasks.${NEW}`)).toBe(JSON.stringify(["t-compost"]));
-    expect(store.items.has(`clawtrate.draft.${OLD}`)).toBe(false);
-    expect(store.items.has(`clawtrate.draft-tasks.${OLD}`)).toBe(false);
+    expect(adoptLegacyDraft(store, OLD, NEW)).toBe("moved");
+    expect(shown(store, NEW)).toEqual({
+      words: "Water the beds tonight",
+      linked: JSON.stringify(["t-compost"]),
+    });
+    expect(shown(store, OLD)).toEqual({ words: null, linked: null });
   });
 
-  it("does nothing on a second start", () => {
+  it("changes nothing on a second start", () => {
     const store = storage(oldDraft());
     adoptLegacyDraft(store, OLD, NEW);
     const after = new Map(store.items);
-    expect(adoptLegacyDraft(store, OLD, NEW)).toEqual(["none", "none"]);
+    expect(adoptLegacyDraft(store, OLD, NEW)).toBe("none");
     expect(store.items).toEqual(after);
   });
 
-  it("never overwrites a newer draft of the engine's own, and keeps the old one then", () => {
-    const store = storage({ ...oldDraft(), [`clawtrate.draft.${NEW}`]: "Newer words" });
-    expect(adoptLegacyDraft(store, OLD, NEW)).toEqual(["kept", "moved"]);
-    expect(store.items.get(`clawtrate.draft.${NEW}`)).toBe("Newer words");
-    expect(store.items.get(`clawtrate.draft.${OLD}`)).toBe("Water the beds tonight");
+  it("keeps a newer draft whole, and the old words don't come back after it is cleared", () => {
+    const store = storage({ ...oldDraft(), [WORDS(NEW)]: "Newer words" });
+    expect(adoptLegacyDraft(store, OLD, NEW)).toBe("kept");
+    // Not mixed: the newer draft has its own words and none of the old linked tasks.
+    expect(shown(store, NEW)).toEqual({ words: "Newer words", linked: null });
+    expect(shown(store, OLD)).toEqual({
+      words: "Water the beds tonight",
+      linked: JSON.stringify(["t-compost"]),
+    });
+    // The person clears that draft (or sends it); the app starts again.
+    store.removeItem(WORDS(NEW));
+    expect(adoptLegacyDraft(store, OLD, NEW)).toBe("none");
+    expect(shown(store, NEW)).toEqual({ words: null, linked: null });
   });
 
-  it("keeps the old entry when the write doesn't hold", () => {
-    const store = storage(oldDraft(), true);
-    expect(adoptLegacyDraft(store, OLD, NEW)).toEqual(["kept", "kept"]);
-    expect(store.items.get(`clawtrate.draft.${OLD}`)).toBe("Water the beds tonight");
-    expect(store.items.has(`clawtrate.draft.${NEW}`)).toBe(false);
+  it("keeps a newer draft that is only linked tasks whole, the old words not added to it", () => {
+    const store = storage({ ...oldDraft(), [LINKED(NEW)]: JSON.stringify(["t-shed"]) });
+    expect(adoptLegacyDraft(store, OLD, NEW)).toBe("kept");
+    expect(shown(store, NEW)).toEqual({ words: null, linked: JSON.stringify(["t-shed"]) });
+    expect(shown(store, OLD).words).toBe("Water the beds tonight");
+  });
+
+  it("offers no partial draft when a write fails, and keeps the old one as it was", () => {
+    const store = storage(oldDraft(), { set: (key) => key === LINKED(NEW) });
+    expect(adoptLegacyDraft(store, OLD, NEW)).toBe("kept");
+    expect(shown(store, NEW)).toEqual({ words: null, linked: null });
+    expect(shown(store, OLD)).toEqual({
+      words: "Water the beds tonight",
+      linked: JSON.stringify(["t-compost"]),
+    });
+  });
+
+  it("is moved whole even when the old entries can't be removed, and never moved again", () => {
+    const store = storage(oldDraft(), { remove: (key) => key === WORDS(OLD) });
+    expect(adoptLegacyDraft(store, OLD, NEW)).toBe("moved");
+    expect(shown(store, NEW).words).toBe("Water the beds tonight");
+    // The engine's draft is sent and cleared; the old entry left behind is never read again.
+    store.removeItem(WORDS(NEW));
+    store.removeItem(LINKED(NEW));
+    expect(adoptLegacyDraft(store, OLD, NEW)).toBe("none");
+    expect(shown(store, NEW)).toEqual({ words: null, linked: null });
   });
 
   it("leaves an unproven old draft untouched: nothing is read into the engine's draft", () => {
     const store = storage(oldDraft());
     const before = new Map(store.items);
-    // This Mac: no kept view, so nothing is moved and the engine's draft stays empty.
-    if (provenLegacyScope({ engine: true, gatewayId: "engine-1" }) !== null)
+    if (provenLegacyScope({ engine: true, gatewayId: "engine-1" }, TASK, SINCE) !== null)
       adoptLegacyDraft(store, OLD, NEW);
     expect(store.items).toEqual(before);
-    expect(store.getItem(`clawtrate.draft.${NEW}`)).toBeNull();
+    expect(shown(store, NEW)).toEqual({ words: null, linked: null });
   });
 
   it("shows another engine at the same address nothing of it", () => {
     const store = storage(oldDraft());
     const other = `engine:engine-2|${TASK}`;
-    if (
-      provenLegacyScope({
-        engine: true,
-        gatewayId: "engine-2",
-        saved: { url: URL, engineId: "engine-1" },
-      }) !== null
-    )
+    if (provenLegacyScope({ engine: true, gatewayId: "engine-2", saved: kept }, TASK, SINCE))
       adoptLegacyDraft(store, OLD, other);
-    expect(store.getItem(`clawtrate.draft.${other}`)).toBeNull();
-    expect(store.getItem(`clawtrate.draft.${OLD}`)).toBe("Water the beds tonight");
+    expect(shown(store, other)).toEqual({ words: null, linked: null });
+    expect(shown(store, OLD).words).toBe("Water the beds tonight");
   });
 });

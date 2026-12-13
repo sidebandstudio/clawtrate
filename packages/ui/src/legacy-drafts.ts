@@ -1,9 +1,13 @@
 // Drafts an older build kept per address and task (`clawtrate.draft.<url>|<task>`, and the tasks
 // linked in them under `clawtrate.draft-tasks.`), with no engine named. On the engine a draft now
 // belongs to the engine by its verified id (#2569). An old draft moves there only where its owner is
-// proven by what was kept before: a machine's kept view names its engine and the address its drafts
-// were kept under, and a task's key is made by one engine. Anywhere else the old entries stay as
-// they are, untouched and not shown. Nothing is ever sent from them.
+// proven by what was kept before this build first ran: a machine's kept view names its engine, the
+// address its drafts were kept under, and the tasks it listed. Anywhere else, This Mac included,
+// the old entries stay as they are, untouched and not shown. Nothing is ever sent from them.
+//
+// The words and the linked tasks are one draft: moved together or not at all, never mixed with a
+// newer draft of the engine's own, and decided once, so a draft cleared or sent later never comes
+// back from the old entries.
 
 /** The browser storage the drafts live in, as far as moving one needs it. */
 export type DraftStorage = {
@@ -12,47 +16,94 @@ export type DraftStorage = {
   removeItem(key: string): void;
 };
 
-/** The two kinds of entry a draft has: its words, and the tasks linked in it. */
-const FAMILIES = ["clawtrate.draft.", "clawtrate.draft-tasks."] as const;
+const WORDS = "clawtrate.draft.";
+const LINKED = "clawtrate.draft-tasks.";
+/** An old draft already decided (moved, or left for a newer one): never looked at again. */
+const DECIDED = "clawtrate.draft-decided.";
+/** When this build first kept drafts per engine: a kept view written since proves nothing old. */
+export const SINCE = "clawtrate.drafts-per-engine-since";
+
+/** When drafts were first kept per engine here, written the first time it is asked. */
+export function perEngineSince(storage: DraftStorage, now: number): number {
+  const kept = Number(storage.getItem(SINCE));
+  if (Number.isFinite(kept) && kept > 0) return kept;
+  storage.setItem(SINCE, String(now));
+  return now;
+}
 
 /**
- * The old address a draft of this chat was kept under, when its owner is proven: a kept view of a
- * machine shows (`saved`), naming its engine and its drafts' address, and the engine this connection
- * names, if any yet, is that one. Null otherwise, This Mac's own engine included: it keeps no view.
+ * The old address a draft of `task` was kept under, when its owner is proven: a machine's kept view
+ * shows (`saved`), written before drafts were kept per engine here (`since`), naming its engine and
+ * its drafts' address and listing `task`; and the engine this connection names, if any yet, is that
+ * one. Null otherwise, This Mac's own engine included: it keeps no view.
  */
-export function provenLegacyScope(connection: {
-  engine?: true;
-  gatewayId: string | null;
-  saved?: { url: string | null; engineId?: string | null };
-}): { url: string; engineId: string } | null {
+export function provenLegacyScope(
+  connection: {
+    engine?: true;
+    gatewayId: string | null;
+    saved?: { at: number; url: string | null; engineId?: string | null; covers?: string[] };
+  },
+  task: string,
+  since: number,
+): { url: string; engineId: string } | null {
   const { saved } = connection;
   if (connection.engine !== true || !saved?.url || !saved.engineId) return null;
   if (connection.gatewayId !== null && connection.gatewayId !== saved.engineId) return null;
+  if (!(saved.at < since) || !saved.covers?.includes(task)) return null;
   return { url: saved.url, engineId: saved.engineId };
 }
 
 /**
- * Moves the old entries of `from` (an address and task) to `to` (an engine and task), each kind on
- * its own: written, read back, and only then the old one removed. One already under `to` is never
- * overwritten, and the old one is then kept. A write that fails or doesn't read back keeps the old
- * one. Run again, it finds nothing to move. Says what became of each kind.
+ * Moves the old draft `from` (an address and task) to `to` (an engine and task), its words and
+ * linked tasks together:
+ * - decided before: nothing;
+ * - any part of a draft already under `to`: that draft stays whole, the old one stays as it is, and
+ *   it is decided, so it never comes back after that draft is cleared or sent;
+ * - otherwise written, read back, and only then decided and the old entries removed. A write that
+ *   fails or doesn't read back takes back what it wrote and leaves the old draft as it is.
  */
 export function adoptLegacyDraft(
   storage: DraftStorage,
   from: string,
   to: string,
-): Array<"none" | "moved" | "kept"> {
-  return FAMILIES.map((family) => {
-    try {
-      const old = storage.getItem(`${family}${from}`);
-      if (old === null) return "none";
-      if (storage.getItem(`${family}${to}`) !== null) return "kept";
-      storage.setItem(`${family}${to}`, old);
-      if (storage.getItem(`${family}${to}`) !== old) return "kept";
-      storage.removeItem(`${family}${from}`);
-      return "moved";
-    } catch {
+): "none" | "moved" | "kept" {
+  try {
+    if (storage.getItem(`${DECIDED}${from}`) !== null) return "none";
+    const words = storage.getItem(`${WORDS}${from}`);
+    const linked = storage.getItem(`${LINKED}${from}`);
+    if (words === null && linked === null) return "none";
+    if (storage.getItem(`${WORDS}${to}`) !== null || storage.getItem(`${LINKED}${to}`) !== null) {
+      storage.setItem(`${DECIDED}${from}`, to);
       return "kept";
     }
-  });
+    const parts = [
+      [WORDS, words],
+      [LINKED, linked],
+    ].filter((part): part is [string, string] => part[1] !== null);
+    try {
+      for (const [family, value] of parts) storage.setItem(`${family}${to}`, value);
+      for (const [family, value] of parts)
+        if (storage.getItem(`${family}${to}`) !== value) throw new Error("not written");
+    } catch {
+      for (const [family] of parts) {
+        try {
+          storage.removeItem(`${family}${to}`);
+        } catch {
+          // What can't be taken back is the engine's own draft now; the old one stays as it is.
+        }
+      }
+      return "kept";
+    }
+    storage.setItem(`${DECIDED}${from}`, to);
+    for (const [family] of parts) {
+      try {
+        storage.removeItem(`${family}${from}`);
+      } catch {
+        // Decided: an old entry left behind is never read again.
+      }
+    }
+    return "moved";
+  } catch {
+    return "kept";
+  }
 }

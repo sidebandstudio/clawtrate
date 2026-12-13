@@ -1075,6 +1075,7 @@ const connection = object<ConnectionState>()({
     tasks: list(1, ID),
     url: text(MAX_GATEWAY_URL_CHARS),
     engineId: ID,
+    covers: list(MAX_BOTS * MAX_LISTED_TASKS, ID),
     place: object<ReadingPlace>()({ item: ID, offset: NUMBER }),
   }),
 });

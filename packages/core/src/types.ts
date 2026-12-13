@@ -213,6 +213,8 @@ export type SavedMark = {
   url: string | null;
   /** The engine the view was kept of: the owner of what it shows, drafts included. */
   engineId?: string | null;
+  /** The tasks the kept view listed, by key: the ones whose old drafts it can prove are this engine's. */
+  covers?: string[];
   /** In the kept chat, where the reader was: the message at the reading line and its offset. */
   place?: ReadingPlace;
 };
