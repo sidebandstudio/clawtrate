@@ -71,14 +71,22 @@ async function answered(unread: boolean) {
   return { me, key, row };
 }
 
-/** The task's chat on screen: what it reads, as `Chat.tsx` runs it. Gives the reads it asked for. */
-async function openChat(me: Peer, key: string) {
+/**
+ * The task's chat on screen: what it reads, as `Chat.tsx` runs it. Gives the reads it asked for.
+ * With `refuseFirst`, the first read fails before it reaches the engine, as one can when the
+ * connection drops.
+ */
+async function openChat(me: Peer, key: string, refuseFirst = false) {
   const asked: unknown[] = [];
   await me.apply({ type: "openSession", key });
   await until(me.client, (state) => state.transcripts[key]?.status === "ready");
   // One send for the screen's life, as the chat's own is.
   const send = (command: Parameters<Peer["apply"]>[0]) => {
-    if (command.type === "markTask") asked.push(command);
+    if (command.type === "markTask") {
+      asked.push(command);
+      if (refuseFirst && asked.length === 1)
+        return Promise.reject(new Error("The connection closed."));
+    }
     return me.apply(command);
   };
   function ChatReads() {
@@ -119,6 +127,23 @@ describe("F-022 on the engine: opening a task reads it", () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(asked).toHaveLength(1);
     expect(reads(me)).toHaveLength(1);
+  });
+
+  it("reads again when the app comes back after a read that failed, and not before", async () => {
+    const { me, key, row } = await answered(true);
+    const asked = await openChat(me, key, true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // The read failed: the engine heard nothing, the task is still unread, and nothing retries it
+    // while the app stays in the foreground.
+    expect(asked).toHaveLength(1);
+    expect(reads(me)).toEqual([]);
+    expect(row()?.unread).toBe(true);
+    // Away and back: the chat reads it again, and this time it lands.
+    await appGoes("background");
+    await appGoes("active");
+    await until(me.client, () => row()?.unread === false);
+    expect(asked).toHaveLength(2);
+    expect(reads(me)).toEqual([{ taskId: key, unread: false }]);
   });
 
   it("asks once on opening a task that isn't unread, and the engine's client sends the engine nothing for it", async () => {
