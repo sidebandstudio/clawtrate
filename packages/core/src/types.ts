@@ -653,6 +653,12 @@ export type TranscriptItem = {
    * has no blocks. Only the engine sets it, and only for a kind this build draws.
    */
   engineLine?: EngineLine;
+  /**
+   * On the engine, a bot's message that began after some of its turn's calls: the last of them, by
+   * its call id. History draws the calls up to it before the message, where the engine's record
+   * places them. Absent when no call came first, or where the message began is not known.
+   */
+  followsCall?: string;
 };
 
 /** An agent a bot can run on, as the engine names it: one this app offers. */

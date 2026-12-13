@@ -119,9 +119,25 @@ function senderOf(message: Message): NonNullable<TranscriptItem["sender"]> | nul
 /** One item a stored message: the same message object always gives the same item. */
 const items = new WeakMap<Message, TranscriptItem>();
 
-function itemOf(message: Message): TranscriptItem {
+/**
+ * The last call of its turn a bot message began after, as this client saw the engine's record
+ * then (`TaskRecord.begun`): never its time. Undefined when no call came first, or where it began
+ * is not known.
+ */
+function followsOf(record: TaskRecord, message: Message): string | undefined {
+  const began = record.begun?.[message.id];
+  if (began === undefined || message.role !== "bot") return undefined;
+  return record.items
+    .filter(
+      (item) => item.turnId === message.turnId && item.ordinal <= began && item.kind !== "thinking",
+    )
+    .sort((a, b) => a.ordinal - b.ordinal)
+    .at(-1)?.id;
+}
+
+function itemOf(message: Message, followsCall: string | undefined): TranscriptItem {
   const known = items.get(message);
-  if (known !== undefined) return known;
+  if (known !== undefined && known.followsCall === followsCall) return known;
   const role = ROLES[message.role] ?? "system";
   const bot = role === "assistant";
   const line = message.line === null ? null : drawnLine(message.line);
@@ -146,6 +162,7 @@ function itemOf(message: Message): TranscriptItem {
     ...handedOf(message),
     // A line is drawn from its fields alone, never its fallback text.
     ...(line === null ? {} : { blocks: [], engineLine: line }),
+    ...(followsCall === undefined ? {} : { followsCall }),
   };
   items.set(message, item);
   return item;
@@ -351,7 +368,8 @@ export function transcriptOf(
     // A system line is drawn from its fields, in place: one of a kind this build does not draw
     // is left out (`drawnLine`).
     else if (message.line && drawnLine(message.line) === null) continue;
-    else if (message.role !== "bot" || message.status !== "streaming") shown.push(itemOf(message));
+    else if (message.role !== "bot" || message.status !== "streaming")
+      shown.push(itemOf(message, followsOf(record, message)));
   }
   const drawn = new Set(shown.map((item) => item.id));
   const runs = record.turns.map((turn) => {
