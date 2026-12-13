@@ -867,13 +867,7 @@ function listed(words: string[]): string {
  * is not known (F-298). No process is named: the gateway does not say which run started one.
  */
 export function stoppedWithLines(run: Run, nameOf: (sessionKey: string) => string): string[] {
-  if (run.handoffs) {
-    return handoffLines(run.handoffs, nameOf).map((line) =>
-      "stopped" in line
-        ? `Stopped with it: ${listed(line.stopped.map((each) => each.text))}.`
-        : line.text,
-    );
-  }
+  if (run.handoffs) return handoffWords(handoffLines(run.handoffs, nameOf));
   const also = run.stoppedWith;
   if (!also) return [];
   const lines: string[] = [];
@@ -900,41 +894,65 @@ export function stoppedWithLines(run: Run, nameOf: (sessionKey: string) => strin
 }
 
 /**
- * On the engine, the lines under a stop's note for the runs the stopped run's messages to other
- * bots started, each as the engine's record says, in the order they were started. Only a confirmed
- * stop is listed as stopped with it; each other outcome has its own line. `nameOf` takes a bot id.
+ * On the engine, the lines for the runs a run's messages to other bots started, each as the
+ * engine's record says what a person's Stop did to it. Under a stopped run's note (`source`
+ * `stopped`), the confirmed stops come first, together on one line ("Stopped with it: …"), then
+ * each other outcome on a line of its own. Beside a run that completed or failed instead (`ended`),
+ * each run has its own line, the confirmed stops first, each saying that run stopped, and nothing
+ * says the run itself was stopped. Within each group the runs are in the order they were started. Each
+ * run is the task it started, so two of one bot's are two runs. `nameOf` takes a bot id; a bot with
+ * no name there is "another bot", never its id.
  */
 export function handoffLines(
   handoffs: NonNullable<Run["handoffs"]>,
-  nameOf: (id: string) => string,
+  nameOf: (id: string) => string | null | undefined,
+  source: "stopped" | "ended" = "stopped",
 ): HandoffLine[] {
-  const stopped = handoffs
-    .filter((each) => each.stop === "stopped")
-    .map((each) => ({ botId: each.botId, text: `${nameOf(each.botId)}'s run for this message` }));
-  const lines: HandoffLine[] = stopped.length > 0 ? [{ stopped }] : [];
-  const say = (stop: Exclude<HandoffStop, "stopped">, botId: string, text: string) =>
-    lines.push({ text, stop, botId });
-  for (const { botId, stop } of handoffs) {
-    const name = nameOf(botId);
-    if (stop === "pending") say(stop, botId, `Asked ${name} to stop.`);
+  const name = (id: string, first: boolean) =>
+    nameOf(id)?.trim() || (first ? "Another bot" : "another bot");
+  const confirmed = handoffs.filter((each) => each.stop === "stopped");
+  const lines: HandoffLine[] = [];
+  if (source === "stopped" && confirmed.length > 0) {
+    lines.push({
+      stopped: confirmed.map(({ taskId, botId }) => ({
+        taskId,
+        botId,
+        text: `${name(botId, false)}'s run for this message`,
+      })),
+    });
+  }
+  const others = handoffs.filter((each) => each.stop !== "stopped");
+  for (const { taskId, botId, stop } of source === "stopped" ? others : [...confirmed, ...others]) {
+    const say = (text: string) => lines.push({ text, stop, taskId, botId });
+    if (stop === "stopped") say(`${name(botId, true)}'s run for this message stopped.`);
+    if (stop === "pending") say(`Asked ${name(botId, false)} to stop.`);
     if (stop === "cancelled")
-      say(stop, botId, `Cancelled ${name}'s run for this message before it started.`);
-    if (stop === "finished") say(stop, botId, `${name}'s run for this message had already ended.`);
-    if (stop === "refused") say(stop, botId, `Couldn't stop ${name}'s run for this message.`);
+      say(`Cancelled ${name(botId, false)}'s run for this message before it started.`);
+    if (stop === "finished") say(`${name(botId, true)}'s run for this message had already ended.`);
+    if (stop === "refused") say(`Couldn't stop ${name(botId, false)}'s run for this message.`);
     if (stop === "uncertain")
-      say(stop, botId, `Couldn't confirm whether ${name}'s run for this message stopped.`);
+      say(`Couldn't confirm whether ${name(botId, false)}'s run for this message stopped.`);
   }
   return lines;
 }
 
+/** The lines as words: the confirmed stops' line joined as a sentence. */
+export function handoffWords(lines: readonly HandoffLine[]): string[] {
+  return lines.map((line) =>
+    "stopped" in line
+      ? `Stopped with it: ${listed(line.stopped.map((each) => each.text))}.`
+      : line.text,
+  );
+}
+
 /**
- * One line under a stop's note on the engine: the confirmed stops together, each run's words with
- * its bot's id ("Stopped with it: …"), or one run's other outcome, as the engine's record says it,
- * with its words and its bot's id.
+ * One handoff line: the confirmed stops together, each run's words with the task it started and its
+ * bot's id ("Stopped with it: …"), or one run's outcome, as the engine's record says it, with its
+ * words, its task and its bot's id. The task tells two runs of one bot apart; it is never shown.
  */
 export type HandoffLine =
-  | { stopped: { botId: string; text: string }[] }
-  | { text: string; stop: Exclude<HandoffStop, "stopped">; botId: string };
+  | { stopped: { taskId: string; botId: string; text: string }[] }
+  | { text: string; stop: HandoffStop; taskId: string; botId: string };
 
 /**
  * A steer of a stopped run left for the gateway and never showed as taken in: the gateway may

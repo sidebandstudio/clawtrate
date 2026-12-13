@@ -727,10 +727,11 @@ export type Run = {
    */
   stoppedWith?: StoppedWith;
   /**
-   * On the engine, what a person's Stop of this run did to each bot's run its `message_bot` calls
-   * started, in the order they were started, read from the engine's record. Absent when none.
+   * On the engine, what a person's Stop of this run did to each run its `message_bot` calls
+   * started, in the order they were started, read from the engine's record: each by the task it
+   * started (two may be one bot's) and that task's bot. Absent when none.
    */
-  handoffs?: { botId: string; stop: HandoffStop }[];
+  handoffs?: { taskId: string; botId: string; stop: HandoffStop }[];
   /**
    * This client stopped the run because that many of its tool calls in a row timed out
    * (`TIMEOUTS_IN_A_ROW`; F-101). 0 once that stop failed (the gateway refused it): the run goes

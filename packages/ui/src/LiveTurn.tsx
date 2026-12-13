@@ -37,6 +37,7 @@ import {
   steersMayRun,
   handoffLines,
   stoppedWithLines,
+  type HandoffLine,
   turnErrorOf,
   type Resend,
 } from "./live.ts";
@@ -231,10 +232,73 @@ export { stoppedWithLines };
 export { messageReplyOf, messageTextOf, retryPlan } from "@clawtrate/core";
 
 /**
+ * On the engine, the runs a run's messages to other bots started, each as the engine's record says
+ * what a person's Stop did to it, each keyed by the task it started.
+ */
+function HandoffList({ lines }: { lines: readonly HandoffLine[] }) {
+  return (
+    <ul className="turn-note-list" data-testid="stopped-with">
+      {lines.map((line) =>
+        "stopped" in line ? (
+          <li key="stopped">
+            Stopped with it:{" "}
+            {line.stopped.map((each, index) => (
+              <Fragment key={each.taskId}>
+                {index === 0 ? "" : index === line.stopped.length - 1 ? " and " : ", "}
+                <span data-testid="stop-handoff" data-bot-id={each.botId} data-outcome="stopped">
+                  {each.text}
+                </span>
+              </Fragment>
+            ))}
+            .
+          </li>
+        ) : (
+          <li
+            key={line.taskId}
+            data-testid="stop-handoff"
+            data-bot-id={line.botId}
+            data-outcome={line.stop}
+          >
+            {line.text}
+          </li>
+        ),
+      )}
+    </ul>
+  );
+}
+
+/** A bot's name on the engine, from its exact id: none when no bot with that id has one. */
+const nameOfBot =
+  (bots: readonly Pick<Bot, "id" | "name">[]) =>
+  (id: string): string | undefined =>
+    bots.find((each) => each.id === id)?.name;
+
+/**
+ * How a run ended, and, on the engine, for one that completed or failed with the runs its messages
+ * started recorded, those runs once beside it: its reply or its card stay as they are.
+ */
+export function RunEnding(props: { run: Run; bot: Bot; transcript: Transcript; taskKey: string }) {
+  const { bots } = useClawtrateState();
+  const { run } = props;
+  const ended =
+    (run.state === "completed" || run.state === "failed") && (run.handoffs?.length ?? 0) > 0;
+  if (!ended) return <RunEndingCard {...props} />;
+  return (
+    <>
+      <RunEndingCard {...props} />
+      <div className="turn-note" data-testid="handoff-note" data-run={run.id}>
+        <span aria-hidden="true" />
+        <HandoffList lines={handoffLines(run.handoffs!, nameOfBot(bots), "ended")} />
+      </div>
+    </>
+  );
+}
+
+/**
  * How a run ended, where the transcript says more than its text: the stop
  * note, a finish that beat Stop, a time limit, or a failed turn's card.
  */
-export function RunEnding({
+function RunEndingCard({
   run,
   bot,
   transcript,
@@ -302,7 +366,9 @@ export function RunEnding({
   const ending = endingOf(run, transcript);
   if (!ending) return null;
   if (ending.kind === "stopped") {
-    const also = stoppedWithLines(run, (key) => botOfSession(bots, key));
+    // On the engine, from the record: each run by its task, a bot with no name "another bot".
+    const handoffs = run.handoffs ? handoffLines(run.handoffs, nameOfBot(bots)) : null;
+    const also = handoffs ? [] : stoppedWithLines(run, (key) => botOfSession(bots, key));
     return (
       <div className="turn-note" data-testid="stop-note" data-run={run.id}>
         <span className="glyph" data-state="stopped" aria-hidden="true" />
@@ -334,42 +400,15 @@ export function RunEnding({
           {(run.omittedTools ?? 0) > 0 && (
             <p>Some actions are no longer shown. Other bots' work may continue.</p>
           )}
-          {also.length > 0 && (
-            <ul className="turn-note-list" data-testid="stopped-with">
-              {run.handoffs
-                ? // On the engine: each run named with its bot's id and its outcome, the words as ever.
-                  handoffLines(run.handoffs, (id) => botOfSession(bots, id)).map((line) =>
-                    "stopped" in line ? (
-                      <li key="stopped">
-                        Stopped with it:{" "}
-                        {line.stopped.map((each, index) => (
-                          <Fragment key={each.botId}>
-                            {index === 0 ? "" : index === line.stopped.length - 1 ? " and " : ", "}
-                            <span
-                              data-testid="stop-handoff"
-                              data-bot-id={each.botId}
-                              data-outcome="stopped"
-                            >
-                              {each.text}
-                            </span>
-                          </Fragment>
-                        ))}
-                        .
-                      </li>
-                    ) : (
-                      <li
-                        key={`${line.stop}:${line.botId}:${line.text}`}
-                        data-testid="stop-handoff"
-                        data-bot-id={line.botId}
-                        data-outcome={line.stop}
-                      >
-                        {line.text}
-                      </li>
-                    ),
-                  )
-                : also.map((line) => <li key={line}>{line}</li>)}
-            </ul>
-          )}
+          {handoffs
+            ? handoffs.length > 0 && <HandoffList lines={handoffs} />
+            : also.length > 0 && (
+                <ul className="turn-note-list" data-testid="stopped-with">
+                  {also.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              )}
         </div>
       </div>
     );

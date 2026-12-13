@@ -44,7 +44,7 @@ describe("Stop and the runs a run's messages started, on the engine", () => {
       const run = state.transcripts[key]?.runs[0];
       return run?.state === "stopped" && run.handoffs?.[0]?.stop === "stopped" && run;
     });
-    expect(stopped.handoffs).toEqual([{ botId: bo, stop: "stopped" }]);
+    expect(stopped.handoffs).toEqual([{ taskId: expect.any(String), botId: bo, stop: "stopped" }]);
     expect(stoppedWithLines(stopped, names)).toEqual([
       "Stopped with it: Bo's run for this message.",
     ]);
@@ -56,7 +56,54 @@ describe("Stop and the runs a run's messages started, on the engine", () => {
       const run = state.transcripts[key]?.runs[0];
       return run?.state === "stopped" && run;
     });
-    expect(read.handoffs).toEqual([{ botId: bo, stop: "stopped" }]);
+    expect(read.handoffs).toEqual(stopped.handoffs);
+  });
+
+  it("F-296: two messages to one bot are two runs, each stopped with it once, live and once opened anew", async () => {
+    const send = (id: string) =>
+      ({ type: "tool", id, tool: "message_bot", input: { bot: "Bo", message: "Look" } }) as const;
+    const server = await engine(
+      // Ada's turn: two messages to Bo, then it goes on; Bo's first turn of each.
+      [[send("one"), send("two"), HOLD], [HOLD], [HOLD]],
+      { agent: { clock: { sleep: () => new Promise<void>(() => {}) } } },
+    );
+    const me = await peer(server.address);
+    const ada = await bot(me, "Ada");
+    const bo = await bot(me, "Bo");
+    const { key } = await me.apply({ type: "createTask", botId: ada, text: "Go", label: null });
+    await me.apply({ type: "openSession", key });
+    await until(
+      me.client,
+      (state) =>
+        (state.tasksByBot[bo]?.filter((task) => task.status === "running").length ?? 0) === 2,
+    );
+    const runId = me.client.state.transcripts[key]!.runs[0]!.id;
+    await me.apply({ type: "stopRun", key, runId });
+
+    const names = (id: string) => botOfSession(me.client.state.bots, id);
+    const stopped = await until(me.client, (state) => {
+      const run = state.transcripts[key]?.runs[0];
+      return (
+        run?.state === "stopped" &&
+        run.handoffs?.length === 2 &&
+        run.handoffs.every((each) => each.stop === "stopped") &&
+        run
+      );
+    });
+    const tasks = stopped.handoffs!.map((each) => each.taskId);
+    expect(new Set(tasks).size).toBe(2);
+    expect(stopped.handoffs!.map((each) => each.botId)).toEqual([bo, bo]);
+    expect(stoppedWithLines(stopped, names)).toEqual([
+      "Stopped with it: Bo's run for this message and Bo's run for this message.",
+    ]);
+
+    const later = await peer(server.address);
+    await later.apply({ type: "openSession", key });
+    const read = await until(later.client, (state) => {
+      const run = state.transcripts[key]?.runs[0];
+      return run?.state === "stopped" && run;
+    });
+    expect(read.handoffs).toEqual(stopped.handoffs);
   });
 });
 
@@ -71,8 +118,8 @@ describe("a stopped run already drawn", () => {
     occurredAt: 100 + sequence,
     payload,
   });
-  const told = (stop: string) =>
-    event("handoff.stop", { turnId: "u1", taskId: "t9", botId: "pip", stop });
+  const told = (stop: string, taskId = "t9") =>
+    event("handoff.stop", { turnId: "u1", taskId, botId: "pip", stop });
   const empty = fromSnapshot({
     t: "task.snapshot",
     taskId: "t1",
@@ -136,9 +183,67 @@ describe("a stopped run already drawn", () => {
 
     const later = runOf(applyEvents(stopped, [told(stop)]));
     expect(later).not.toBe(cached);
-    expect(later.handoffs).toEqual([{ botId: "pip", stop }]);
+    expect(later.handoffs).toEqual([{ taskId: "t9", botId: "pip", stop }]);
     expect(stoppedWithLines(later, names)).toEqual(lines);
   });
+  it("F-296: two runs of one bot each take their own word, with no line left from before, and read back the same", () => {
+    const begun = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m2",
+        role: "person",
+        text: "Go",
+        ordinal: 1,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+    ]);
+    let record = begun;
+    const steps: [string, string][][] = [
+      [
+        ["t1", "pending"],
+        ["t2", "pending"],
+      ],
+      [
+        ["t1", "pending"],
+        ["t2", "stopped"],
+        ["t3", "pending"],
+      ],
+      [
+        ["t1", "pending"],
+        ["t2", "stopped"],
+        ["t3", "stopped"],
+      ],
+    ];
+    for (const step of steps) {
+      record = applyEvents(
+        record,
+        step.map(([taskId, stop]) => told(stop, taskId)),
+      );
+      const run = runOf(record);
+      expect(run.handoffs).toEqual(step.map(([taskId, stop]) => ({ taskId, botId: "pip", stop })));
+    }
+    record = applyEvents(record, [event("turn.ended", { turnId: "u1", status: "stopped" })]);
+    const lines = [
+      "Stopped with it: Pip's run for this message and Pip's run for this message.",
+      "Asked Pip to stop.",
+    ];
+    expect(stoppedWithLines(runOf(record), names)).toEqual(lines);
+    // The task opened anew, from a snapshot of the same record: each run once.
+    const read = fromSnapshot({
+      t: "task.snapshot",
+      taskId: "t1",
+      sequence: record.sequence,
+      task: record.task!,
+      messages: [...record.messages],
+      turns: [...record.turns],
+      items: [...record.items],
+      requests: [...record.requests],
+      earlier: false,
+    });
+    expect(runOf(read).handoffs).toEqual(runOf(record).handoffs);
+    expect(stoppedWithLines(runOf(read), names)).toEqual(lines);
+  });
+
   it("F-616: one stopped with a steer it never answered shows the stop's note and its lines, never the no-reply line", () => {
     const steered = (end: "stopped" | "finished") => {
       const record = applyEvents(empty, [

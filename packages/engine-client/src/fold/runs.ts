@@ -195,7 +195,7 @@ export function runOf(
     stopRequestedAt: turn.stopRequested ? (turn.endedAt ?? turn.startedAt ?? turn.createdAt) : null,
     // What that Stop did to the runs the turn's messages to other bots started, as the record says.
     ...(turn.handoffs?.length
-      ? { handoffs: turn.handoffs.map(({ botId, stop }) => ({ botId, stop })) }
+      ? { handoffs: turn.handoffs.map(({ taskId, botId, stop }) => ({ taskId, botId, stop })) }
       : {}),
     finishedBeforeStop: false,
     stopError: null,
