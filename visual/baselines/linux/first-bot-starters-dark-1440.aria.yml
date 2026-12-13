@@ -7,14 +7,12 @@
   - button "New"
   - list:
     - listitem:
-      - button "main, primary bot": main
+      - strong: No bots
   - status
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
-  - button "main, no task selected. Show details.": main
-  - button "Show work panel"
   - heading "Set up your first bot" [level=1]
   - button "Get started"
   - status

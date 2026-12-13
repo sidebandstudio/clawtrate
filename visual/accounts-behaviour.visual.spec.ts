@@ -626,7 +626,7 @@ for (const size of [WIDE, PHONE]) {
   });
 }
 
-test("F-490: a read-only connection shows a bot's settings with every value, and changes nothing", async ({
+test("a read-only connection shows a bot's settings with every value, and changes nothing", async ({
   page,
 }) => {
   await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=read`, "light");

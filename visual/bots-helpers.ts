@@ -2,14 +2,14 @@
 // the engine inside this app on this Mac with its owner, and the accounts as the engine's client
 // folds them (packages/engine-client/src/fold/accounts.ts): each subscription an account through
 // its agent on this Mac, every bot on one of them with its model or the agent's default, and none
-// of a gateway's default model, order, lock, fallbacks, sign-in or half-made bot. The fixture's
+// of a gateway's own bot, default model, order, lock, fallbacks, sign-in or half-made bot. The fixture's
 // answers are folded as the engine's client gives them (packages/engine-client/src/commands/):
 // a copy is made whole or not sent, a bot is made whole, and Refresh says what it found. The
 // subscriptions and models are made up.
 import type { Page } from "@playwright/test";
 import type { ClawtrateBridge, ClawtrateState } from "../packages/core/src/index.ts";
 
-/** `agents`: the models Codex lists after its default, with efforts; else its default alone. */
+/** `listed`: the models Codex lists after its default, with efforts; else its default alone. */
 export async function onEngine(page: Page, { listed = false }: { listed?: boolean } = {}) {
   await page.evaluate((listed) => {
     type Any = Record<string, unknown>;
@@ -84,13 +84,18 @@ export async function onEngine(page: Page, { listed = false }: { listed?: boolea
       evidence: UNREAD,
       fallbacksUnwritten: false,
     });
+    const GATEWAY_BOT = "main";
     const folded = new WeakMap<object, ClawtrateState>();
     const fold = (state: ClawtrateState): ClawtrateState => {
       const known = folded.get(state);
       if (known) return known;
       const { connection } = state;
+      // The gateway's own bot (`main`, its default) has no place on the engine, whose first run
+      // has no bot at all.
+      const bots = state.bots.filter((bot) => bot.id !== GATEWAY_BOT);
       const next = {
         ...state,
+        bots,
         connection: {
           ...connection,
           engine: true,
@@ -128,7 +133,7 @@ export async function onEngine(page: Page, { listed = false }: { listed?: boolea
           creation: null,
           signIn: null,
           clear: null,
-          bindings: state.bots.map((bot) =>
+          bindings: bots.map((bot) =>
             binding(
               bot.id,
               (state.accounts.bindings as unknown as Any[]).find((each) => each.botId === bot.id),

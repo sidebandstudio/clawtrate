@@ -102,11 +102,6 @@ const SCENES: Scene[] = [
       await expect(page.getByRole("alertdialog")).toBeVisible();
     },
   },
-  // A bot's settings
-  // The lock's own page, in each state it has.
-  // OpenClaw 2026.10.10 on changes a bot's account order only while the gateway is stopped.
-  // Below admin the unlock and the clear stay the gateway's steps; with admin they are buttons.
-  // Unlock with a button (F-592): its confirmation, and the page after the gateway's read.
 ];
 
 for (const size of SIZES) {
