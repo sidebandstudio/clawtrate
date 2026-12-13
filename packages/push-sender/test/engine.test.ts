@@ -175,20 +175,20 @@ describe("the engine through the push sender", () => {
 
     await command(me, "message.send", { taskId, text: MESSAGE });
     await vi.waitFor(() => expect(apnsStandIn.pushed).toHaveLength(1), { timeout: 10_000 });
-    expect(apnsStandIn.pushed[0]).toMatchObject({
-      token: TOKEN,
-      headers: { "apns-topic": "dev.clawtrate.mobile", "apns-push-type": "alert" },
-      payload: {
-        aps: { alert: { title: "Clawtrate", body: "Finished." } },
-        engineId: engine.engineId,
-        botId,
-        taskId,
-        kind: "finished",
-      },
+    const { token, headers, payload } = apnsStandIn.pushed[0]!;
+    expect(token).toBe(TOKEN);
+    expect(headers).toMatchObject({
+      "apns-topic": "dev.clawtrate.mobile",
+      "apns-push-type": "alert",
     });
-    const brief = String(apnsStandIn.pushed[0]!.payload.brief);
-    expect(openBrief(brief, own.getPrivateKey(), auth)).toBe(REPLY);
-    const sent = JSON.stringify(apnsStandIn.pushed[0]);
-    for (const words of ["Ada", TITLE, MESSAGE, REPLY]) expect(sent).not.toContain(words);
+    expect(payload).toEqual({
+      aps: { alert: { title: "Clawtrate", body: "Finished." }, sound: "default" },
+      engineId: engine.engineId,
+      botId,
+      taskId,
+      kind: "finished",
+      brief: expect.any(String),
+    });
+    expect(openBrief(String(payload.brief), own.getPrivateKey(), auth)).toBe(REPLY);
   });
 });

@@ -301,6 +301,31 @@ test("F-189: a new name leaves a one-time schedule's time and the instruction as
   expect(after?.text).toBe("Please wait");
 });
 
+test("F-189: a new name leaves a routine's own time zone and next run as the engine has them", async ({
+  page,
+}) => {
+  // The viewer is in New York; the routine runs on weekdays at 5:00 PM, London time.
+  const botId = await seedBot(url(), "Yarrow");
+  const made = await seedRoutine(url(), {
+    botId,
+    name: "Yarrow in London",
+    schedule: schedule({ kind: "cron", expr: "0 17 * * 1-5", tz: "Europe/London" }),
+  });
+  await openPage(page, made.name);
+  await view(page).getByRole("button", { name: "Edit", exact: true }).click();
+  await editor(page).getByLabel("Name").fill("Yarrow renamed");
+  await save(page).click();
+  await expect(view(page).getByRole("heading", { name: "Yarrow renamed" })).toBeVisible();
+  const after = await readBack(made.id);
+  expect(after?.name).toBe("Yarrow renamed");
+  expect(after?.schedule).toMatchObject({
+    kind: "cron",
+    expr: "0 17 * * 1-5",
+    tz: "Europe/London",
+  });
+  expect(after?.nextRunAt).toBe(made.nextRunAt);
+});
+
 // The engine's editor has no time zone of its own: a schedule is in this device's zone
 // (packages/ui/src/routines/Editor.tsx, `tzField` and "On the engine a schedule is always in this
 // device's zone").

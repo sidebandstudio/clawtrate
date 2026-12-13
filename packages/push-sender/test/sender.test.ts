@@ -151,11 +151,11 @@ describe("the push sender", () => {
     expect(claims).toEqual({ iss: apnsStandIn.key.teamId, iat: 1000 });
 
     // The brief goes as the engine sealed it, byte for byte; a bot name from an older engine goes nowhere.
-    const brief = randomBytes(MAX_BRIEF_CHARS * 0.75).toString("base64url");
+    const brief = "Otto".padEnd(MAX_BRIEF_CHARS, "A");
     expect((await push(address, "question", { brief, botName: "Otto" })).status).toBe(200);
     const sent = apnsStandIn.pushed.at(-1)!.payload as Record<string, unknown>;
     expect(sent.brief).toBe(brief);
-    expect(JSON.stringify(sent)).not.toContain("Otto");
+    expect(JSON.stringify({ ...sent, brief: undefined })).not.toContain("Otto");
     expect(Buffer.byteLength(JSON.stringify(sent))).toBeLessThanOrEqual(4096);
   });
 

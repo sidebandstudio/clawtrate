@@ -240,11 +240,11 @@ describe("a device's push address", () => {
     expect(kept()).toEqual({ push_address: ADDRESS, push_choices_json: null });
   });
 
-  it("F-709: upgrades schema 37, keeps the key given with the address, refuses one that can't be used, and drops it with an address alone", async () => {
+  it("F-709: upgrades schema 38, keeps the key given with the address, refuses one that can't be used, and drops it with an address alone", async () => {
     const path = recordPath();
     testRecord(path).close();
     const before = new DatabaseSync(path);
-    before.exec(`${BEFORE_PUSH_KEY} UPDATE meta SET value = '37' WHERE key = 'schema_version';`);
+    before.exec(`${BEFORE_PUSH_KEY} UPDATE meta SET value = '38' WHERE key = 'schema_version';`);
     before.close();
 
     const { port, me } = await setUp(testRecord(path));
@@ -503,6 +503,10 @@ describe("briefOf", () => {
     );
     expect(asked("\n  Which route on Saturday?\nThe coast or the hills.")).toBe(
       "Which route on Saturday?",
+    );
+    expect(finished("[".repeat(30_000))).toBe("[".repeat(BRIEF_MAX_CHARS - 1) + "…");
+    expect(finished("[unfinished [the log](https://example.invalid).")).toBe(
+      "[unfinished the log.",
     );
     const long = finished("word ".repeat(100));
     expect([...long!]).toHaveLength(BRIEF_MAX_CHARS);
@@ -791,34 +795,32 @@ describe("notifications to a closed device", () => {
     await closeDevice(me, device);
     // A device that gave no key gets the same moments with no brief.
     await closedDevice(engine.port, me, "keyless-address");
-    const sealed = (index: number) =>
-      parsed(sender).filter((body) => body.address === ADDRESS)[index];
 
     await message(me, taskId);
     await sender.received(2);
-    expect(phone.open(sealed(0)!.brief!)).toBe("Cleared 14 GB of old transcodes on the media box.");
     await message(me, taskId);
     await message(me, taskId, "request.changed");
-    await message(me, await newTask(me, botId), "request.changed");
+    const other = await newTask(me, botId);
+    await message(me, other, "request.changed");
     await sender.received(8);
     await settle();
     expect(sender.bodies).toHaveLength(8);
-    expect(sealed(1)).toMatchObject({ kind: "failed" });
-    expect(sealed(2)).toMatchObject({ kind: "approval" });
-    expect(Object.keys(sealed(1)!)).not.toContain("brief");
-    expect(Object.keys(sealed(2)!)).not.toContain("brief");
-    expect(sealed(3)).toMatchObject({ kind: "question" });
-    expect(phone.open(sealed(3)!.brief!)).toBe("Private question?");
-    for (const body of parsed(sender).filter(({ address }) => address !== ADDRESS)) {
-      expect(Object.keys(body)).not.toContain("brief");
-    }
-    const all = sender.bodies.join("\n");
-    for (const word of [
-      ...reply.split(/\W+/).filter((each) => each.length > 3),
-      "Private",
-      "Ada",
-    ]) {
-      expect(all).not.toContain(word);
+    for (const address of [ADDRESS, "keyless-address"]) {
+      const bodies = parsed(sender).filter((body) => body.address === address);
+      const base = { address, engineId: engine.engineId, botId, taskId, botName: "" };
+      const keyed = address === ADDRESS;
+      expect(bodies).toEqual([
+        { ...base, kind: "finished", ...(keyed && { brief: expect.any(String) }) },
+        { ...base, kind: "failed" },
+        { ...base, kind: "approval" },
+        { ...base, kind: "question", taskId: other, ...(keyed && { brief: expect.any(String) }) },
+      ]);
+      if (keyed) {
+        expect(phone.open(bodies[0]!.brief!)).toBe(
+          "Cleared 14 GB of old transcodes on the media box.",
+        );
+        expect(phone.open(bodies[3]!.brief!)).toBe("Private question?");
+      }
     }
   });
 

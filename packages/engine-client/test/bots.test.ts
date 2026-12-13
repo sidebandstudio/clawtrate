@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { CHANGED_SINCE_READ, type BotPurged } from "../src/index.ts";
-import { bot, engine, peer, stamp, type Peer } from "./engine.ts";
+import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 describe("a bot's files on the engine", () => {
   it("reads the bot's instructions, and refuses a memory write held to a stale hash", async () => {
@@ -171,6 +171,72 @@ describe("where a bot deleted for good left its folder", () => {
     expect(answer).toMatchObject({ kind: "answered", deleteFiles: true, purgeFailed: false });
     expect(answer).not.toHaveProperty("folder");
     expect(me.client.bot(botId)).toBeUndefined();
+  });
+});
+
+describe("deleting a bot whose task is running", () => {
+  /** Ada, with a task whose turn runs until it is stopped, on a peer made with `options`. */
+  async function working(options: Parameters<typeof peer>[1] = {}) {
+    const forever = { sleep: () => new Promise<void>(() => {}) };
+    const { address } = await engine([[{ type: "pause", ms: 1 }]], { agent: { clock: forever } });
+    const me = await peer(address, options);
+    const botId = await bot(me, "Ada");
+    const { key } = await me.apply({ type: "newTask", botId, label: "Plan" });
+    await me.apply({ type: "openSession", key });
+    await me.apply({ type: "sendMessage", key, text: "Wait", mode: "auto", attachmentIds: [] });
+    await until(me.client, () => me.client.record(key)?.turns[0]?.status === "running");
+    return { me, botId, key };
+  }
+
+  const remove = async (me: Peer, botId: string, deleteFiles: boolean) => {
+    const shown = await me.apply({ type: "readBotDelete", botId });
+    return me.apply({
+      type: "deleteBot",
+      botId,
+      stamp: stamp(me.client),
+      deleteFiles,
+      reviewed: reviewOf(shown),
+      typed: "Ada",
+    });
+  };
+
+  const sent = (me: Peer) =>
+    me.sockets
+      .flatMap((socket) => socket.sent)
+      .filter((frame) => frame.kind === "turn.stop" || frame.kind === "bot.remove")
+      .map((frame) => [frame.kind, frame.payload]);
+
+  for (const deleteFiles of [false, true]) {
+    it(`asks the engine to stop the bot's own turns and remove it, ${deleteFiles ? "with its folder" : "its folder kept"}`, async () => {
+      const { me, botId, key } = await working();
+      expect(await remove(me, botId, deleteFiles)).toMatchObject({
+        kind: "answered",
+        deleteFiles,
+        purgeFailed: false,
+      });
+      expect(sent(me)).toEqual([["bot.remove", { botId, stopWork: true }]]);
+      expect((await me.apply({ type: "readBotDelete", botId })).listed).toBe(false);
+      // A bot whose folder is kept keeps its tasks on the engine: the turn's end is read back.
+      if (!deleteFiles) expect(me.client.record(key)?.turns[0]?.status).toBe("stopped");
+    });
+  }
+
+  it("leaves the bot as it was on an engine that doesn't stop it, and says why", async () => {
+    // An engine before `stopWork` ignores it.
+    const { me, botId, key } = await working({
+      rewrite: (frame) => {
+        if (frame.kind === "bot.remove") delete (frame.payload as { stopWork?: true }).stopWork;
+      },
+    });
+    expect(await remove(me, botId, false)).toEqual({
+      kind: "not-sent",
+      message: "That bot is working on a task. Stop it first.",
+    });
+    expect((await me.apply({ type: "readBotDelete", botId })).listed).toBe(true);
+    expect(me.client.record(key)?.turns[0]).toMatchObject({
+      status: "running",
+      stopRequested: false,
+    });
   });
 });
 

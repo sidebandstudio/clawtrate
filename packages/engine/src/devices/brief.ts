@@ -95,6 +95,8 @@ export function sealBrief(
   return Buffer.concat([header, ours, sealed]).toString("base64url");
 }
 
+// Cleanup runs synchronously while the engine handles a notification.
+const MAX_SOURCE_CHARS = 8192;
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /**
@@ -102,15 +104,19 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
  * words as a locked screen should read them.
  */
 function plain(text: string): string {
-  return text
-    .split("\n")
-    .map((line) => line.replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/u, ""))
-    .join(" ")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/gu, "$1")
-    .replace(/(\*\*|__|~~|`+)/gu, "")
-    .replace(/[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu, " ")
-    .replace(/\s+/gu, " ")
-    .trim();
+  return (
+    text
+      .slice(0, MAX_SOURCE_CHARS)
+      .split("\n")
+      .map((line) => line.replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/u, ""))
+      .join(" ")
+      // Stop at the next opener so malformed links cannot rescan the same suffix.
+      .replace(/!?\[([^[\]]*)\]\([^[)]*\)/gu, "$1")
+      .replace(/(\*\*|__|~~|`+)/gu, "")
+      .replace(/[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu, " ")
+      .replace(/\s+/gu, " ")
+      .trim()
+  );
 }
 
 /** Whole characters only, at most BRIEF_MAX_CHARS of them and BRIEF_MAX_BYTES, an ellipsis ending one cut. */
@@ -123,8 +129,10 @@ function cut(text: string): string {
 }
 
 /** The first sentence of `text`, plain: up to its first `.`, `!`, `?` or `…` before a space or the end. */
-const firstSentence = (text: string): string =>
-  /^.*?[.!?…](?=\s|$)/u.exec(plain(text))?.[0] ?? plain(text);
+function firstSentence(text: string): string {
+  const words = plain(text);
+  return /^.*?[.!?…](?=\s|$)/u.exec(words)?.[0] ?? words;
+}
 
 /**
  * The brief for the moment `event` is, of `kind`: a reply's first sentence for a finished turn, the
@@ -136,7 +144,10 @@ export function briefOf(event: StoredEvent, state: StateView, kind: PushKind): s
   const { payload } = event;
   let text: string | undefined;
   if (kind === "question" && typeof payload.prompt === "string") {
-    text = plain(payload.prompt.split("\n").find((line) => plain(line) !== "") ?? "");
+    for (const line of payload.prompt.slice(0, MAX_SOURCE_CHARS).split("\n")) {
+      text = plain(line);
+      if (text) break;
+    }
   }
   if (kind === "finished" || kind === "routine") {
     const turn = typeof payload.turnId === "string" ? state.turn(payload.turnId) : undefined;
