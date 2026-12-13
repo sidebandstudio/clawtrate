@@ -119,6 +119,8 @@ type Handler = ((event: unknown) => void) | null;
 export type Hold = {
   when: ((frame: Record<string, unknown>) => boolean) | null;
   frames: { frame: Record<string, unknown>; deliver(): void }[];
+  /** Told each time a frame is held, so a test waits on the frame itself and never on a clock. */
+  onHeld?: () => void;
 };
 
 /**
@@ -141,7 +143,8 @@ function apart(
       const frame = name === "onmessage" && JSON.parse(String((event as MessageEvent).data));
       if (frame && drop?.(frame)) return;
       if (frame && hold?.when?.(frame)) {
-        return void hold.frames.push({ frame, deliver: () => handlers[name]?.(event) });
+        hold.frames.push({ frame, deliver: () => handlers[name]?.(event) });
+        return void hold.onHeld?.();
       }
       setImmediate(() => handlers[name]?.(event));
     }) as never;
