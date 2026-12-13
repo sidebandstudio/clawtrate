@@ -935,14 +935,18 @@ export function Composer({
         trigger === "@" && threadLinks
           ? threadLinks.tasks.filter((task) => task.key !== taskKey)
           : [];
-      // Asked in groups the bridge takes, so a long list loses none; a group that fails fails the
-      // read, which the menu says, never "no tasks" (F-070).
+      // Asked of the engine the list is of, in groups the bridge takes, so a long list loses none;
+      // a group that fails, or answers for another engine, fails the read, which the menu says,
+      // never "no tasks". Once this read is no longer the latest, no further group goes (F-070).
+      const engineAsked = gatewayNow;
       const linkable =
-        tasks.length === 0
+        tasks.length === 0 || engineAsked === null
           ? Promise.resolve([])
           : linkableInBatches(
               (command) => bridge.invoke(command),
               tasks.map((task) => task.key),
+              engineAsked,
+              () => asked === menuRead.current,
             );
       void Promise.all([
         bridge.invoke({
@@ -1011,15 +1015,18 @@ export function Composer({
   // An attach or Undo changed the task's "/" list, and a read from before may still list it as it
   // was. An open "/" menu reads again, which drops that read. A menu that opens later reads anyway,
   // and an open "@" menu, which lists no skills, already replaced it.
-  // Another engine: no answer read from the last one is shown, and an open "@" is read again here.
+  // Another engine: no answer read from the last one is shown, settled or still on its way. An
+  // open menu ("/" or "@") is read again here; anything else read before is let go, so the next
+  // open of a menu reads this engine's.
   const menuEngine = useRef(gatewayNow);
   useEffect(() => {
     if (menuEngine.current === gatewayNow) return;
     menuEngine.current = gatewayNow;
     menuRead.current++;
     const live = pickerRef.current;
-    if (live?.trigger === "@" && live.query.length <= MAX_MENU_QUERY_CHARS)
-      readMenu("@", live.query, false);
+    if (live && live.query.length <= MAX_MENU_QUERY_CHARS)
+      readMenu(live.trigger, live.query, false);
+    else setMenuRows(null);
   }, [gatewayNow, readMenu]);
 
   const skillsChanged = () => {
@@ -1707,7 +1714,7 @@ export function Composer({
                   className="composer-menu-note composer-menu-more"
                   data-testid="composer-menu-more"
                 >
-                  {AT_MENU_WORDS.more}
+                  {AT_MENU_WORDS.more(MAX_SHOWN)}
                 </p>
               )}
             </div>

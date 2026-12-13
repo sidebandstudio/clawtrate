@@ -155,7 +155,7 @@
     - option "Bed47 Otto Task"
     - option "Bed48 Otto Task"
     - option "Bed49 Otto Task"
-  - paragraph: More match than fit here. Type more of the name to narrow it.
+  - paragraph: Showing 50 matches. Type more to narrow the list.
   - button "Attach files"
   - textbox "Message Otto": "@Bed"
   - button "Send"

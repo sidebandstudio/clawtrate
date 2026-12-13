@@ -9,24 +9,59 @@ import { MAX_SHOWN, type ClawtrateBridge, type LinkedThread, type MenuRow } from
 /** The most keys one `linkTasks` takes (the bridge's own bound). */
 export const LINK_BATCH = 200;
 
-/** What the menu says when more rows match than it shows. */
+/**
+ * How many groups are asked at once. The list isn't bounded upstream (the engine's shell lists
+ * every task), so a long one is asked a little at a time: two keeps one group ready behind the
+ * one being answered, without many reads of the host at once.
+ */
+export const LINK_GROUPS_AT_ONCE = 2;
+
+/** Why a read of the groups stopped without an answer. */
+export const FOREIGN_ANSWER = "An answer came for another machine.";
+export const NO_LONGER_ASKED = "This menu was read again.";
+
+/** What the menu says when more rows match than it shows (`shown`: how many it shows). */
 export const AT_MENU_WORDS = {
-  more: "More match than fit here. Type more of the name to narrow it.",
+  more: (shown: number) => `Showing ${shown} matches. Type more to narrow the list.`,
 } as const;
 
 /**
- * The tasks of `keys` that may be linked, asked in groups of at most `LINK_BATCH`, in the order of
- * `keys`. Any group refused or unanswered rejects the whole: none of it is taken as an answer.
+ * The tasks of `keys` that may be linked on the engine `engine`, asked in groups of at most
+ * `LINK_BATCH`, at most `LINK_GROUPS_AT_ONCE` at a time, in the order of `keys`. Each group's
+ * answer is checked as it comes: a link of another engine fails the whole read. A group refused or
+ * unanswered fails it too, and once the read has failed, or `still` says it is no longer the one
+ * wanted (another engine, a newer read), no further group is asked.
  */
 export async function linkableInBatches(
   invoke: ClawtrateBridge["invoke"],
   keys: readonly string[],
+  engine: string,
+  still: () => boolean = () => true,
 ): Promise<LinkedThread[]> {
   const groups: string[][] = [];
   for (let at = 0; at < keys.length; at += LINK_BATCH) groups.push(keys.slice(at, at + LINK_BATCH));
-  const answers = await Promise.all(
-    groups.map((group) => invoke({ type: "linkTasks", keys: group })),
-  );
+  const answers: LinkedThread[][] = [];
+  let next = 0;
+  let stopped = false;
+  const asker = async () => {
+    while (next < groups.length) {
+      if (stopped) return;
+      if (!still()) {
+        stopped = true;
+        throw new Error(NO_LONGER_ASKED);
+      }
+      const at = next++;
+      try {
+        const answer = await invoke({ type: "linkTasks", keys: groups[at]! });
+        if (answer.some(({ link }) => link.gateway !== engine)) throw new Error(FOREIGN_ANSWER);
+        answers[at] = answer;
+      } catch (error) {
+        stopped = true;
+        throw error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(LINK_GROUPS_AT_ONCE, groups.length) }, asker));
   return answers.flat();
 }
 

@@ -16,20 +16,23 @@ type Fixture = {
  * The composer on Otto's task, with `titles` added to Otto's tasks, and `linkTasks` answered as
  * the host answers it, refusing more than 200 keys: the group sizes asked are kept; `fail` fails
  * each read's last group of several; `hold` holds the first group's answer until
- * `window.atRelease()`.
+ * `window.atRelease()`; `holdMenu` holds the first `readComposerMenu` until
+ * `window.atMenuRelease()`, and every `readComposerMenu` asked is kept, by its query.
  */
 async function open(
   page: Page,
   titles: string[],
-  options: { fail?: boolean; hold?: boolean } = {},
+  options: { fail?: boolean; hold?: boolean; holdMenu?: boolean; foreign?: boolean } = {},
 ) {
   await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`);
   await page.evaluate(
-    ({ titles, fail, hold }) => {
+    ({ titles, fail, hold, holdMenu, foreign }) => {
       const win = window as unknown as {
         clawtrateFixture: Fixture;
         atGroups: number[];
         atRelease: () => void;
+        atMenuReads: string[];
+        atMenuRelease: () => void;
       };
       const fixture = win.clawtrateFixture;
       fixture.setState((state) => {
@@ -44,14 +47,28 @@ async function open(
         return { ...state, tasksByBot: { ...state.tasksByBot, otto: [...own, ...added] } };
       });
       win.atGroups = [];
+      win.atMenuReads = [];
       const invoke = fixture.invoke.bind(fixture);
       fixture.invoke = (command) => {
+        if (command.type === "readComposerMenu") {
+          const read = win.atMenuReads.push((command as { query?: string }).query ?? "") - 1;
+          if (holdMenu && read === 0) {
+            const answer = invoke(command);
+            return new Promise((resolve) => (win.atMenuRelease = () => resolve(answer)));
+          }
+          return invoke(command);
+        }
         if (command.type !== "linkTasks") return invoke(command);
         const keys = command.keys ?? [];
         if (keys.length > 200) return Promise.reject(new Error("invalid task list"));
         const group = win.atGroups.push(keys.length) - 1;
         // Every read's last group, when there is more than one, fails.
         if (fail && keys.length < 200) return Promise.reject(new Error("No answer."));
+        // Every read's last group, when there is more than one, answers for another engine.
+        if (foreign && keys.length < 200)
+          return Promise.resolve(
+            keys.map((key) => ({ link: { gateway: "e".repeat(64), key }, title: key })),
+          );
         if (hold && group === 0)
           return new Promise((resolve) => {
             // Held, and then let through as an answer that links nothing.
@@ -60,10 +77,34 @@ async function open(
         return invoke(command);
       };
     },
-    { titles, fail: options.fail ?? false, hold: options.hold ?? false },
+    {
+      titles,
+      fail: options.fail ?? false,
+      hold: options.hold ?? false,
+      holdMenu: options.holdMenu ?? false,
+      foreign: options.foreign ?? false,
+    },
   );
   await page.getByTestId("composer-input").click();
 }
+
+/** Another engine, and the list read from it: what the composer's menus are of. */
+const anotherEngine = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, gatewayId: "f".repeat(64) },
+      discovery: {
+        ...state.discovery,
+        tasksRead:
+          state.discovery.tasksRead === null
+            ? null
+            : { ...state.discovery.tasksRead, gatewayId: "f".repeat(64) },
+      },
+    })),
+  );
+const menuReads = (page: Page) =>
+  page.evaluate(() => (window as unknown as { atMenuReads: string[] }).atMenuReads);
 
 const groups = (page: Page) =>
   page.evaluate(() => (window as unknown as { atGroups: number[] }).atGroups);
@@ -95,7 +136,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.keyboard.type("@Bed");
       await expect(menu(page).getByRole("option").first()).toHaveAttribute("data-name", "Bed");
       await expect(page.getByTestId("composer-menu-more")).toHaveText(
-        "More match than fit here. Type more of the name to narrow it.",
+        "Showing 50 matches. Type more to narrow the list.",
       );
       await picture(page, `at-menu-more-dark-${size.name}.png`);
       // A bare "@" says nothing of more.
@@ -109,6 +150,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       await open(page, fillers(250), { fail: true });
       await page.keyboard.type("@Filler");
+      await expect(menu(page).getByRole("alert")).toContainText("Couldn't load the list:");
+      await expect(menu(page).getByRole("option")).toHaveCount(0);
+    });
+
+    test("a group answered for another engine: the read fails, and no task of it is offered", async ({
+      page,
+    }) => {
+      await open(page, [...fillers(250), "Needle-ledger"], { foreign: true });
+      await page.keyboard.type("@Needle");
       await expect(menu(page).getByRole("alert")).toContainText("Couldn't load the list:");
       await expect(menu(page).getByRole("option")).toHaveCount(0);
     });
@@ -138,6 +188,36 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.evaluate(() => (window as unknown as { atRelease: () => void }).atRelease());
       await expect(menu(page).getByRole("option").first()).toContainText("Needle-ledger");
       expect((await groups(page)).length).toBe(2);
+    });
+
+    test("an open / menu whose read is held over another engine: read again there, not left loading", async ({
+      page,
+    }) => {
+      await open(page, [], { holdMenu: true });
+      await page.keyboard.type("/");
+      await expect(menu(page)).toContainText("Loading skills and commands…");
+      await anotherEngine(page);
+      await page.evaluate(() =>
+        (window as unknown as { atMenuRelease: () => void }).atMenuRelease(),
+      );
+      await expect(menu(page).getByRole("option").first()).toBeVisible();
+      await expect(menu(page)).not.toContainText("Loading skills and commands…");
+      expect(await menuReads(page)).toEqual(["", ""]);
+    });
+
+    test("an @ query too long to ask over another engine: back within the limit, it is asked, not left loading", async ({
+      page,
+    }) => {
+      await open(page, [], { holdMenu: true });
+      await page.keyboard.type("@");
+      await page.keyboard.insertText("x".repeat(257));
+      await anotherEngine(page);
+      await page.evaluate(() =>
+        (window as unknown as { atMenuRelease: () => void }).atMenuRelease(),
+      );
+      await page.keyboard.press("Backspace");
+      await expect.poll(async () => (await menuReads(page)).at(-1)).toBe("x".repeat(256));
+      await expect(page.getByText("Loading bots, routines and tasks…")).toHaveCount(0);
     });
   });
 }
