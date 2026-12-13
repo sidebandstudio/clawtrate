@@ -4,7 +4,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, constants } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, join, sep } from "node:path";
 import { cleanText } from "@clawtrate/agents";
 import {
   chosenHomeKind,
@@ -118,6 +118,14 @@ function findHomes(from: ImportFrom): FoundHome[] {
 }
 
 /**
+ * `path` with each `\ ` a terminal's completion wrote turned back into a space; undefined when it
+ * has none, or where `separator` (this system's) is `\`: there `\ ` ends one folder's name and
+ * starts a name that begins with a space, and undoing it would choose a folder in another parent.
+ */
+export const unescapedSpaces = (path: string, separator = sep): string | undefined =>
+  separator === "/" && path.includes("\\ ") ? path.replaceAll("\\ ", " ") : undefined;
+
+/**
  * The home in the folder the person chose, or the refusal when its path or the folder fails a
  * check (`isChosenPath`, `chosenHomeKind`), or it is the engine's own folder or inside it
  * (`keepOut`: the engine's home and its bots' folders, where a bot could write a home's settings).
@@ -127,10 +135,11 @@ function chosenHome(path: unknown, keepOut: readonly string[]): FoundHome | { re
   if (!isChosenPath(path)) return { refused: CHOSEN_REFUSED };
   let dir = path;
   let kind = chosenHomeKind(dir, keepOut);
-  // A terminal completes a space in a path as `\ `, but a backslash may be part of a name: the
-  // path as given comes first, and only `\ ` is undone, only when nothing is there.
-  if (kind === "missing" && dir.includes("\\ ")) {
-    dir = dir.replaceAll("\\ ", " ");
+  // A backslash may be part of a name, so the path as given comes first, and the other is looked
+  // at only when nothing is there: a link or any other refusal is the answer.
+  const unescaped = kind === "missing" ? unescapedSpaces(dir) : undefined;
+  if (unescaped !== undefined) {
+    dir = unescaped;
     kind = chosenHomeKind(dir, keepOut);
   }
   if (kind === "link") return { refused: CHOSEN_LINK };
