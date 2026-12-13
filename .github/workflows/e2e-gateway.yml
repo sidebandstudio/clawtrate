@@ -2,9 +2,10 @@ name: E2E gateway
 
 # The end-to-end checks still held against the development gateway until their engine
 # replacements land. The app runs on its engine (apps/desktop/src/engine/mode.ts), whose own suite
-# ci.yml runs on every pull request, so this one runs by hand and on a pull request that changes
-# these checks, the development gateway they drive or their configuration. It is no part of
-# ci.yml's result.
+# ci.yml runs on every push and on a pull request that changes more than documentation or the
+# iPhone app (.github/scripts/ci-plan.ts), so this one runs by hand and on a pull request that
+# changes these checks, the development gateway they drive or their configuration. It is no part
+# of ci.yml's result.
 
 on:
   pull_request:

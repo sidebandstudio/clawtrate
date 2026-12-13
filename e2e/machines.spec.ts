@@ -36,6 +36,8 @@ let nodeId: string;
 /** What the checks change, as it was before, to put back. */
 let ottoTools: Json;
 let ottoWorkspace: string;
+/** Otto's name as the interface shows it: "otto" on an instance that was not seeded. */
+let OTTO = "Otto";
 
 async function config(timeoutMs?: number): Promise<Json> {
   return ((await admin.request<{ config: Json }>("config.get", {}, timeoutMs)).config ??
@@ -122,6 +124,46 @@ async function machinePage(page: Page, to: string) {
   );
 }
 
+/** Otto's "Where Otto runs" page, in the Work pane's Settings tab. */
+async function runsOn(page: Page) {
+  const otto = page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: new RegExp(`^${OTTO}\\b`) });
+  await otto.click();
+  if (!(await page.getByTestId("work-panel").isVisible()))
+    await page.keyboard.press("ControlOrMeta+\\");
+  await page.getByRole("tab", { name: "Settings" }).click();
+  const back = page.getByRole("button", { name: "Back to settings" });
+  if (await back.isVisible()) await back.click();
+  await page
+    .getByRole("button", { name: new RegExp(`^Where ${OTTO} runs: `) })
+    .click({ timeout: 30_000 });
+  await expect(page.getByTestId("runs-on-workspace")).toBeVisible({ timeout: 30_000 });
+}
+
+/**
+ * The writer's device access, then admin, each asked for as the person asks and approved by the
+ * gateway's owner: Request access in Computer's device bar, then Request admin access in the
+ * admin bar of Otto's "Where Otto runs" page.
+ */
+async function deviceAndAdminAccess(page: Page): Promise<void> {
+  const settings = await machines(page);
+  await settings.getByTestId("device-bar").getByRole("button", { name: "Request access" }).click();
+  await expect(settings.getByTestId("device-bar")).toContainText(
+    "Waiting for the gateway's owner.",
+    { timeout: 15_000 },
+  );
+  await approve();
+  await expect(settings.getByTestId("device-bar")).toHaveCount(0, { timeout: 30_000 });
+  await page.keyboard.press("Escape");
+  await runsOn(page);
+  const bar = page.getByTestId("admin-bar");
+  await bar.getByRole("button", { name: "Request admin access" }).click();
+  await expect(bar).toContainText("Waiting for the gateway's owner.", { timeout: 15_000 });
+  await approve();
+  await expect(page.getByTestId("runs-on-machine")).toBeEnabled({ timeout: 30_000 });
+}
+
 test.beforeAll(async ({ accountsInstance, browser }) => {
   // Started by the first of the accounts instance's specs this worker runs (accounts-instance.ts).
   expect(accountsInstance).toBe(INSTANCE);
@@ -141,6 +183,9 @@ test.beforeAll(async ({ accountsInstance, browser }) => {
   expect(media).toMatchObject({ connected: true, approvalState: "approved" });
   expect(media!.commands).toEqual(["system.execApprovals.get", "system.execApprovals.set"]);
   nodeId = media!.nodeId as string;
+  const listed = await admin.request<{ agents: Json[] }>("agents.list", {});
+  const row = listed.agents.find((agent) => agent.id === "otto") ?? {};
+  OTTO = String((row.identity as Json | undefined)?.name ?? row.name ?? "otto");
   const cfg = await config();
   ottoTools = (entry(cfg, "otto").tools ?? {}) as Json;
   ottoWorkspace = entry(cfg, "otto").workspace as string;
@@ -243,7 +288,8 @@ test.afterAll(async () => {
 });
 
 test("F-157: machines and paired devices as last seen; with admin, a machine and a device are renamed and an offline device removed, each read back from the whole listing", async () => {
-  test.setTimeout(120_000);
+  test.setTimeout(240_000);
+  await deviceAndAdminAccess(writer.page);
   // A device that pairs and goes away: offline, to be removed.
   const gone = await openOperator(
     openInstance(INSTANCE),

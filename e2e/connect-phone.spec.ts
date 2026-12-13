@@ -4,13 +4,10 @@
 // part is the real SetupController with its dialog answered here. Nothing here drives the
 // interface: the screens are the visual checks'.
 //
-// A development gateway listens only on loopback, so first it makes no code. Then the instance
-// is given a made-up plain local address with its own CLI (`gateway.remote.url`, which a gateway in
-// local mode only names in its codes), and no code is shown: Clawtrate's phone refuses one. Then
-// that address is removed and a made-up encrypted public origin set, and the gateway makes limited
-// codes; once the desktop's connection drops and it reconnects to the same gateway, a stamp read
-// on the earlier connection makes no code and reads no use. The
-// phone is Clawtrate's core client in this process, redeeming the code; every development
+// The instance is given a made-up encrypted public origin with its own CLI, and the gateway
+// makes limited codes; once the desktop's connection drops and it reconnects to the same gateway,
+// a stamp read on the earlier connection makes no code and reads no use. The phone is Clawtrate's
+// core client in this process, redeeming the code; every development
 // instance keeps local auto-approval off, so its request waits as one from a phone does, and the
 // desktop approves it by the phone's own code. A device that says it is OpenClaw's own phone app
 // is let in by a code alone; the screen's own steps, driven here against the desktop's client in
@@ -308,7 +305,6 @@ test.afterAll(async () => {
 
 test("F-506: with an encrypted address, the gateway makes a limited code, and a phone's request is approved here by its own code", async () => {
   test.setTimeout(240_000);
-  await config("unset", "gateway.remote.url");
   await config("set", "gateway.publicOrigin", ORIGIN);
   const answer = await answerOf("made");
   const made = (answer as Extract<Answer, { kind: "made" }>).code;
