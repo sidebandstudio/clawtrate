@@ -326,11 +326,23 @@ describe("the parity table", () => {
         status: "retired",
         target: "retired: removed in #10; a gap; successor F-099",
       },
+      {
+        id: "F-030",
+        platform: "desktop",
+        status: "retired",
+        target: "retired: removed in #0; zero; successor F-002",
+      },
+      {
+        id: "F-031",
+        platform: "desktop",
+        status: "retired",
+        target: "retired: removed in #10; UI; successor F-002",
+      },
     ];
     const desktop = new Set(["F-001", "F-002", "F-003"]);
     const ios = new Set(["F-001", "F-005"]);
     expect(parityProblems(rows, desktop, ios)).toEqual([
-      'F-020: retired, but its target is not "retired: removed in #N; what went away; successor F-NNN" or "…; no successor, decided by lead on YYYY-MM-DD"',
+      'F-020: retired, but its target is not "retired: removed in #N; what went away; successor F-NNN" or "…; no successor, decided by lead or product desk on YYYY-MM-DD"',
       "F-021: retired, but names itself as its successor",
       "F-022: retired, but its successor F-010 is retired too",
       "F-023: retired, but its successor F-004 has no check (todo)",
@@ -338,8 +350,9 @@ describe("the parity table", () => {
       "F-025: retired, but its successor F-005 has no desktop check",
       "F-026: retired, but says nothing of what went away",
       'F-027: retired, but "2026-13-40" is not a real date',
-      'F-028: retired, but its target is not "retired: removed in #N; what went away; successor F-NNN" or "…; no successor, decided by lead on YYYY-MM-DD"',
+      'F-028: retired, but its target is not "retired: removed in #N; what went away; successor F-NNN" or "…; no successor, decided by lead or product desk on YYYY-MM-DD"',
       "F-029: retired, but its successor F-099 is not a row",
+      'F-030: retired, but its target is not "retired: removed in #N; what went away; successor F-NNN" or "…; no successor, decided by lead or product desk on YYYY-MM-DD"',
     ]);
   });
 

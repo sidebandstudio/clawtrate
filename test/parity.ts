@@ -36,7 +36,7 @@ export type ParityRow = { id: string; platform: string; status: string; target?:
  * either the live row that carries it now or a product decision that it has none.
  */
 const RETIRED =
-  /^retired: removed in #(\d+); (.*?); (?:successor (F-\d{3})|no successor, decided by (lead|product desk) on (\d{4}-\d{2}-\d{2}))$/;
+  /^retired: removed in #([1-9]\d*); (.*?); (?:successor (F-\d{3})|no successor, decided by (lead|product desk) on (\d{4}-\d{2}-\d{2}))$/;
 
 /** A check that will run, as the titles from its outermost group down to the test. */
 export type CheckPath = string[];
@@ -245,11 +245,11 @@ function retiredProblems(
   const found = RETIRED.exec(row.target ?? "");
   if (!found)
     return [
-      `${row.id}: retired, but its target is not "retired: removed in #N; what went away; successor F-NNN" or "…; no successor, decided by lead on YYYY-MM-DD"`,
+      `${row.id}: retired, but its target is not "retired: removed in #N; what went away; successor F-NNN" or "…; no successor, decided by lead or product desk on YYYY-MM-DD"`,
     ];
   const [, , what, successor, , decided] = found;
   const problems: string[] = [];
-  if (what!.trim().length < 3)
+  if (what!.trim().length === 0)
     problems.push(`${row.id}: retired, but says nothing of what went away`);
   if (decided !== undefined) {
     if (!isIsoDate(decided))
