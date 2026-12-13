@@ -231,7 +231,7 @@ const pairedOn = (settings: Locator) =>
 const row = (section: Locator, id: string | null) =>
   section.locator(`[data-testid="paired-device"][data-device-id="${id}"]`);
 
-test("F-157: a phone paired here, its code sheet closed and the app started afresh, is listed in Settings › Machines, renamed there and removed only after Remove is confirmed; a press made before a reconnect or a switch sends nothing, and nor does a session without the manage grant", async ({
+test("F-157: a phone paired here that went away, its code sheet closed and the app started afresh, is listed in Settings › Machines, renamed there while still away and removed by its new name only after Remove is confirmed; a press made before a reconnect or a switch sends nothing, and nor does a session without the manage grant", async ({
   browser,
 }) => {
   test.setTimeout(180_000);
@@ -453,61 +453,75 @@ test("F-157: a phone paired here, its code sheet closed and the app started afre
     expect(writes()).toEqual([]);
     expect((await devicesOn(owner)).length).toBe(4);
 
-    // 4. Rename: a changed name not yet saved holds the other rows back, as does the write and the
-    // list read after it; then the engine and the list both have the new name.
-    await row(section, garage.id()).getByTestId("device-rename").click();
+    // 4. Rename the phone that went away, still away: a changed name not yet saved holds the other
+    // rows back, as does the write and the list read after it; then the engine and the list both
+    // have the new name for its id, and it is still not connected.
+    await row(section, pantry.id()).getByTestId("device-rename").click();
     const field = section.getByTestId("device-rename-input");
     await expect(field).toBeFocused();
-    await expect(field).toHaveValue("Garage tablet");
-    await field.fill("Loft tablet");
-    const pantryRename = row(section, pantry.id()).getByTestId("device-rename");
-    await expect(pantryRename).toHaveAttribute("aria-disabled", "true");
+    await expect(field).toHaveValue("Pantry iPad");
+    await field.fill("Larder iPad");
+    const garageRename = row(section, garage.id()).getByTestId("device-rename");
+    await expect(garageRename).toHaveAttribute("aria-disabled", "true");
     // Pressed all the same (past Playwright's own wait for an enabled button): nothing opens.
-    await pantryRename.click({ force: true });
-    await expect(field).toHaveValue("Loft tablet");
+    await garageRename.click({ force: true });
+    await expect(field).toHaveValue("Larder iPad");
     await expect(section.getByTestId("device-rename-input")).toHaveCount(1);
     const release = holdWrites();
     await section.getByRole("button", { name: "Save" }).click();
     await expect.poll(() => heldAt).toEqual(["pairedDeviceRename"]);
     await expect(section.getByRole("button", { name: "Saving…" })).toBeVisible();
-    for (const other of [twinA, pantry])
+    for (const other of [twinA, garage])
       await expect(row(section, other.id()).getByTestId("device-remove")).toHaveAttribute(
         "aria-disabled",
         "true",
       );
     release();
-    await expect(announcer).toHaveText("Renamed to Loft tablet");
-    await expect(row(section, garage.id()).locator(".settings-card-title")).toHaveText(
-      "Loft tablet",
+    await expect(announcer).toHaveText("Renamed to Larder iPad");
+    await expect(row(section, pantry.id()).locator(".settings-card-title")).toHaveText(
+      "Larder iPad",
     );
-    expect((await listed(owner, garage.id()))?.name).toBe("Loft tablet");
+    await expect(row(section, pantry.id())).toHaveAttribute("data-connected", "false");
+    expect(await listed(owner, pantry.id())).toMatchObject({
+      name: "Larder iPad",
+      connected: false,
+    });
     expect(writes()).toEqual(["device.rename"]);
-    await expect(row(section, pantry.id()).getByTestId("device-remove")).not.toHaveAttribute(
+    await expect(row(section, garage.id()).getByTestId("device-remove")).not.toHaveAttribute(
       "aria-disabled",
     );
 
-    // 5. Remove confirmed, on the phone that went away: exactly it goes, its old token is refused,
-    // and every other device, the one of the same name too, keeps working.
+    // 5. Remove confirmed, on that same phone by its new name: exactly its id goes, its old token
+    // is refused, and every other device, the one of the same name and Garage too, keeps working
+    // as it was.
     await row(section, pantry.id()).getByTestId("device-remove").click();
     confirm = page.getByTestId("device-remove-confirm");
+    await expect(confirm.getByRole("heading", { name: "Remove Larder iPad?" })).toBeVisible();
+    await expect(confirm).toContainText(`Larder iPad will no longer open the bots on ${HERE}.`);
     await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
     await confirm.getByRole("button", { name: "Remove", exact: true }).click();
     await expect(confirm).toHaveCount(0);
     await expect(row(section, pantry.id())).toHaveCount(0);
     await expect(section.getByRole("heading", { name: "Paired devices" })).toBeFocused();
-    await expect(announcer).toHaveText("Removed Pantry iPad");
+    await expect(announcer).toHaveText("Removed Larder iPad");
     expect(writes()).toEqual(["device.rename", "device.revoke"]);
     expect(removals()).toEqual([{ kind: "done" }]);
     let removed = 1;
+    expect(await listed(owner, pantry.id())).toBeNull();
     expect((await devicesOn(owner)).map((device) => device.id).sort()).toEqual(
       [twinA.id(), twinB.id(), garage.id()].sort(),
     );
     expect(await helloAgain(pantry)).toBe(DEVICE_SESSION_ENDED);
     expect(await helloAgain(twinB)).toBe("connected");
+    expect(await helloAgain(garage)).toBe("connected");
     for (const kept of [twinA, twinB, garage]) {
       expect(kept.client.state.connection.status).toBe("connected");
       expect((await listed(owner, kept.id()))?.connected).toBe(true);
     }
+    expect((await listed(owner, garage.id()))?.name).toBe("Garage tablet");
+    await expect(row(section, garage.id()).locator(".settings-card-title")).toHaveText(
+      "Garage tablet",
+    );
     await expect(rows).toHaveCount(3);
 
     // 6a. Stale, by a switch: Remove confirmed here reaches the host only after the app has
