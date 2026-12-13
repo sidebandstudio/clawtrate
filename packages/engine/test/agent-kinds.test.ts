@@ -987,7 +987,8 @@ describe("a newer build's bot, on a build that knows its agent and doesn't offer
       "INSERT INTO subscriptions (id, agent, name, home, created_at) VALUES ('w', 'opencode', 'W', ?, 1), ('w2', 'opencode', 'W2', ?, 1)",
     ).run(realpathSync(tempDir("w-")), realpathSync(tempDir("w2-")));
     db.prepare(
-      "UPDATE bots SET subscription = 'w', commands_json = '[]', commands_rev = 3 WHERE id = 'oc'",
+      `UPDATE bots SET subscription = 'w', commands_json = '[{"name":"plan"}]',
+         commands_at = 7, commands_under = 'w', commands_rev = 3 WHERE id = 'oc'`,
     ).run();
     const before = row();
     for (const payload of [
