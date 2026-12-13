@@ -1102,7 +1102,7 @@ describe("a bot whose subscription is used up", () => {
         to: "claude:claude",
         run: failed("usage-limit", UNTIL, "claude"),
       });
-    const toWork = ["Move to Claude Code · Work"];
+    const toWork = ["Move to Claude Code\u00a0·\u00a0Work"];
     expect(buttons(max())).toEqual(toWork);
     for (const state of ["ready", "unchecked", "unknown"])
       expect(buttons(max({ work: { state } }))).toEqual(toWork);
@@ -1113,7 +1113,7 @@ describe("a bot whose subscription is used up", () => {
     for (const state of ["not-signed-in", "not-found"]) {
       const html = max({ work: { state } });
       expect(title(html)).toBe(
-        `Claude Code · Max is used up until ${untilWords(UNTIL, NOW)}.`,
+        `Claude Code\u00a0·\u00a0Max is used up until ${untilWords(UNTIL, NOW)}.`,
       );
       expect(buttons(html)).toEqual([]);
       expect(view(html)).toEqual([["claude:claude", "View in Providers"]]);
