@@ -824,7 +824,10 @@ export function startWebHost(options: WebHostOptions) {
     const seen = publicOrigin ? new URL(publicOrigin).port || "443" : port;
     if (privateAccess) cookieName = `${ACCESS_COOKIE}_${seen}`;
   });
-  /** The connections nothing has been asked on yet: a browser's spares among them. */
+  /**
+   * The connections nothing has been asked on yet: a browser's spares among them. This host serves
+   * no TLS itself: with TLS, `connection` would give the raw socket and `req.socket` the TLS one.
+   */
   const unasked = new Set<Duplex>();
   server.on("connection", (socket) => {
     unasked.add(socket);
