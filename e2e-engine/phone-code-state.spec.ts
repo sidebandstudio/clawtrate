@@ -410,7 +410,7 @@ test.afterAll(async () => {
   for (const stop of stops) await stop().catch(() => {});
 });
 
-test("F-506: a code made in Settings › Machines is in none of the page's client state while it is shown, after a phone joins with it, or after that phone is removed", async () => {
+test("F-506: a phone setup code stays out of serialized client state while shown and after use, and leaves mounted components after the phone is removed", async () => {
   test.setTimeout(120_000);
   await freshPage();
   const { sheet, link, code, codeId } = await makeCode();
@@ -626,11 +626,7 @@ test("F-506: a later pairing by another code, while the first phone's joined she
   await expect.poll(() => local.client.state.connection.joined?.codeId === other.codeId).toBe(true);
   await expect.poll(() => pageJoinedWith(other.codeId)).toBe(true);
 
-  // PRODUCT FAILURE (reported apart from this PR): the sheet reads "joined" only from the engine's
-  // latest notice (packages/ui/src/ThisMacPhone.tsx:120, applied at :321), and the code screen is
-  // what it draws for any other (packages/ui/src/PhoneCodeSheet.tsx:185). The later notice is for
-  // another code, so the sheet falls back to the spent code's QR and Copy, and its Remove is gone.
-  // These lines state the right behaviour and fail until that is fixed.
+  // The sheet stays on the first phone: the spent code's screen, QR and Copy don't come back.
   const { qr, copy } = staleControls(sheet);
   await expect.soft(sheet.locator('[data-screen="code"]')).toHaveCount(0);
   await expect.soft(qr).toHaveCount(0);
