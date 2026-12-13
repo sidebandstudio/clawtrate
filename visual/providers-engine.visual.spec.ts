@@ -1097,6 +1097,32 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `used-up-dark-${size.name}.png`);
     });
 
+    test("F-480: used up, the agent's other one signed out by its own look: no Move to", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"]);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "claude:work" ? { ...each, ownSignIn: "not-signed-in" as const } : each,
+            ),
+          },
+        }));
+      });
+      const card = page.getByTestId("used-up");
+      await expect(card.locator(".fr-name")).toHaveText(
+        "Claude Code · Max is used up until 7:20 PM.",
+      );
+      await expect(card.getByRole("button")).toHaveText(["View in Providers"]);
+      await picture(page, `used-up-other-signed-out-dark-${size.name}.png`);
+    });
+
     test("used up: View in Providers opens the page of the subscription the turn's record names, and writes nothing", async ({
       page,
     }) => {
