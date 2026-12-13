@@ -21,12 +21,11 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { clockTime, stampTime } from "../format.ts";
-import { BackIcon, CheckIcon, ChevronIcon, WarnIcon } from "../icons.tsx";
+import { BackIcon, CheckIcon, ChevronIcon, EyeIcon, LockIcon, WarnIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { AdminBar, GrantedBar, useGranted } from "../bots/parts.tsx";
+import { GrantedBar, useGranted } from "../bots/parts.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
-import { connectionKey, Mark } from "./RunsOn.tsx";
 import { CHOICE_WORDS, lastSeen, levelsWords, names, nodeState } from "./words.ts";
 import "./machines.css";
 
@@ -44,6 +43,30 @@ type Removal = {
   bots: string[];
   shown: ShownStamp;
 };
+
+/** The connection and the access a read or a form belongs to. */
+const connectionKey = (connection: ConnectionState) =>
+  [
+    connection.status,
+    connection.gatewayUrl ?? "",
+    connection.deviceId ?? "",
+    connection.connectedAt ?? "",
+    connection.scopes.join(" "),
+  ].join("\n");
+
+/** A mark of section 2: an icon and its words, never colour alone. */
+function Mark({ kind }: { kind: "set" | "shown" }) {
+  const [icon, words] =
+    kind === "set"
+      ? [<LockIcon key="i" />, "Set on the gateway"]
+      : [<EyeIcon key="i" />, "Shown only"];
+  return (
+    <span className="m-mark">
+      {icon}
+      {words}
+    </span>
+  );
+}
 
 const PAIRING = "operator.pairing";
 
@@ -377,15 +400,7 @@ export function useMachinesSection({
   const pairing = holdsPairing(connection) && !info.readOnly;
   const nameOf = (id: string) => bots.find((bot) => bot.id === id)?.name ?? id;
 
-  const foot = granted ? (
-    <GrantedBar />
-  ) : !connection.canAdmin ? (
-    <AdminBar
-      connection={connection}
-      info={info}
-      need="Setting approvals, and renaming or removing another machine or device, needs admin access."
-    />
-  ) : null;
+  const foot = granted ? <GrantedBar /> : null;
 
   if (read.status !== "ready") {
     const body =

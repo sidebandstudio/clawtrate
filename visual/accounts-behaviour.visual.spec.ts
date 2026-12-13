@@ -1,7 +1,7 @@
 // How the account screens behave (docs/design/bots.md, sections 2 to 11 and
 // 19): the "+" menu and ⌘N, focus in and out of the dialogs, the radio groups'
 // one tab stop and arrows, the selects, Escape that belongs to the innermost
-// thing, the access bar for admin, and what a read-only connection shows. New bot's Create and a
+// thing, and what a read-only connection shows. New bot's Create and a
 // typed model id run on the fixture made the engine's (visual/bots-helpers.ts); the gateway's
 // Connect, sign-ins, lock, Clear order and View more are no longer in New bot or a bot's settings.
 import type { ClawtrateBridge, ClawtrateState } from "../packages/core/src/index.ts";

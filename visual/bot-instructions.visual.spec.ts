@@ -110,7 +110,7 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`bot-instructions-unknown-dark-${size.name}.png`);
     });
 
-    test("F-040: below admin the files are text, with the reason and the access bar", async ({
+    test("F-040: below admin the files are text, with the reason behind the i", async ({
       page,
     }) => {
       await open(page, SETTINGS);

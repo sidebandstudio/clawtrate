@@ -8,7 +8,6 @@ import {
   type Bot,
   type ClawtrateBridge,
   type ClawtrateState,
-  type HostInfo,
   type Run,
   type TaskFileList,
   type Transcript,
@@ -18,7 +17,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { AdminBar } from "../src/bots/parts.tsx";
 import { RunEnding } from "../src/LiveTurn.tsx";
 import { settingEntries } from "../src/search/SearchPalette.tsx";
 import { SETTINGS_SECTIONS } from "../src/Settings.tsx";
@@ -573,27 +571,6 @@ describe("a file opened from the Files tab on the engine", () => {
 });
 
 describe("Settings' parts on the engine", () => {
-  const bar = (engine: boolean) =>
-    renderToStaticMarkup(
-      createElement(BridgeProvider, {
-        bridge: { getState: () => initialState } as unknown as ClawtrateBridge,
-        children: createElement(AdminBar, {
-          connection: {
-            ...initialState.connection,
-            status: "connected",
-            canWrite: true,
-            ...(engine ? { engine: true as const } : {}),
-          },
-          info: { readOnly: false } as HostInfo,
-          need: "Changing this needs admin access.",
-        }),
-      }),
-    );
-
-  it("draws no admin bar, which only asks for access", () => {
-    expect(bar(true)).toBe("");
-  });
-
   it("offers search no Computer section, and no words for what is hidden", () => {
     const engine = settingEntries(true);
     expect(engine.map(([section]) => section)).not.toContain("computer");

@@ -1,13 +1,8 @@
 // Pieces the account screens share (docs/design/bots.md, section 2): notes,
 // results, the waiting line, commands and codes with their copy buttons, the
-// model and effort selects, the access bar for admin, and the announcer.
+// model and effort selects, the bar that says admin was granted, and the announcer.
 
-import {
-  MAX_BOT_JOB_CHARS,
-  NEEDS_A_JOB,
-  type ConnectionState,
-  type HostInfo,
-} from "@clawtrate/core";
+import { MAX_BOT_JOB_CHARS, NEEDS_A_JOB, type ConnectionState } from "@clawtrate/core";
 import { JOB_EXAMPLE, JOB_PROMPT, jobGiven } from "./setup-ask.ts";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { CopyFace, useCopied } from "../copied.tsx";
@@ -417,15 +412,6 @@ export function useAnnouncer(): [ReactNode, (text: string, still?: () => boolean
 /** Whether the request under way asks for admin. */
 export function askingAdmin(connection: ConnectionState): boolean {
   return connection.upgrade.scopes.includes("operator.admin");
-}
-
-/**
- * Where a screen once asked a gateway for admin (bots.md section 2). The engine gives a device its
- * access when it is let in, so there is nothing to ask for and nothing to say. Held, drawing
- * nothing, for the screens that still place it.
- */
-export function AdminBar(_props: { connection: ConnectionState; info: HostInfo; need: string }) {
-  return null;
 }
 
 /**

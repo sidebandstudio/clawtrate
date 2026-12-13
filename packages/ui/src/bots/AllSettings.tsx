@@ -25,7 +25,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
-import { AdminBar, Select } from "./parts.tsx";
+import { Select } from "./parts.tsx";
 import { settingValueWords } from "./SettingsFoot.tsx";
 
 /** How long typing rests before the search is asked. */
@@ -392,12 +392,5 @@ export function useAllSettingsPart({
       )}
     </div>
   );
-  const foot = admin ? null : (
-    <AdminBar
-      connection={connection}
-      info={info}
-      need="Changing OpenClaw's settings needs admin access."
-    />
-  );
-  return { body, foot };
+  return { body, foot: null };
 }
