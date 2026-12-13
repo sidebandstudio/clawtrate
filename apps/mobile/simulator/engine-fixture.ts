@@ -799,7 +799,6 @@ export async function serveEngine() {
     return {
       url: `ws://127.0.0.1:${engine.port}/ws`,
       credential,
-      home: join(home, "engine"),
       close: async () => {
         await engine.close();
         rmSync(home, { recursive: true, force: true });

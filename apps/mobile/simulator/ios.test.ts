@@ -10,7 +10,6 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import {
   AVATAR_BALL,
   AVATAR_COLORS,
@@ -5647,28 +5646,11 @@ describe("the iOS app", () => {
       ]);
       await shoot("brief-settings-on");
 
-      const record = new DatabaseSync(join(engine.home, "record.sqlite"), {
-        readOnly: true,
-        timeout: 5_000,
-      });
-      onTestFinished(() => record.close());
-      const engineId = await until(
-        "the engine's id in its record",
-        async () => {
-          try {
-            return record.prepare("SELECT value FROM meta WHERE key = 'engine_id'").get()?.value;
-          } catch (error) {
-            // The engine writes the record meanwhile: one still busy is "not yet".
-            if ((error as { errcode?: number }).errcode === 5) return undefined;
-            throw error;
-          }
-        },
-        30_000,
-      );
+      const engineId = await engineIdOf(engine.url, engine.credential);
       const file = join(mkdtempSync(join(tmpdir(), "brief-push-")), "push.json");
       const payload = apnsPayload({
         kind: "finished",
-        engineId: String(engineId),
+        engineId,
         botId: juniper!,
         taskId: "task-1",
       });
