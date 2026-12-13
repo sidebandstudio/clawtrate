@@ -14,8 +14,11 @@ export type Push = {
   connected(): void;
   /** A message went: the first one asks. */
   sent(): void;
-  /** The app came back with its socket open: the engine hears only a change. */
-  foreground(): void;
+  /**
+   * The app came back: Settings shows what iOS says now. With its socket still `open`, the engine
+   * hears a change; else the new connection tells it.
+   */
+  foreground(open: boolean): void;
   /** "Not asked yet" was pressed: the system's dialog. */
   ask(): void;
   /** What iOS said last; null until it has answered. */
@@ -45,14 +48,18 @@ export function createPush({ sender, system }: PushHost, engine: Pick<EngineClie
       address = null;
       throw error;
     }));
-  const tell = async (permission: Permission) => {
-    if (permission === "granted")
-      await engine.call("device.push.set", { address: await addressNow() });
-    if (permission === "denied") await engine.call("device.push.clear", {});
+  const permission = createStore<Permission | null>(null);
+  const tell = async (answer: Permission) => {
+    if (answer === "granted") {
+      const registered = await addressNow();
+      // Turned off while registering: the clear that followed stands.
+      if (permission.get() === "granted")
+        await engine.call("device.push.set", { address: registered });
+    }
+    if (answer === "denied") await engine.call("device.push.clear", {});
   };
   // Nothing here is shown: a failure is tried again on the next connection.
   const quietly = (work: Promise<unknown>) => void work.catch(() => {});
-  const permission = createStore<Permission | null>(null);
   const read = (answer: Permission) => (permission.set(answer), answer);
   const now = () => system.permission().then(read);
   const ask = () => system.ask().then(read).then(tell);
@@ -64,10 +71,12 @@ export function createPush({ sender, system }: PushHost, engine: Pick<EngineClie
     connected: () => quietly(now().then(tell)),
     sent: () =>
       quietly((looked ??= now().then((answer) => (answer === "undetermined" ? ask() : undefined)))),
-    foreground: () => {
+    foreground: (open) => {
       const before = permission.get();
       quietly(
-        now().then((answer) => (before !== null && answer !== before ? tell(answer) : undefined)),
+        now().then((answer) =>
+          open && before !== null && answer !== before ? tell(answer) : undefined,
+        ),
       );
     },
     ask: () => quietly(ask()),

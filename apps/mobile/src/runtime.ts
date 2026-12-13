@@ -382,8 +382,8 @@ function createRuntime(
     if (!background) {
       leaving?.();
       // A socket opened again tells the engine on its own (`push.connected`).
+      push?.foreground(!suspended);
       if (suspended) engine!.retry();
-      else push?.foreground();
       suspended = false;
       return;
     }
