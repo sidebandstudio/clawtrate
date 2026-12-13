@@ -202,7 +202,10 @@ const SYSTEM_ROOT = "\\\\?\\GLOBALROOT\\SystemRoot";
  * Runs `script` in Windows PowerShell, from the system folder Windows itself names, and gives what
  * it printed. Its values come from `values`, never from its text. Node adds the few variables
  * Windows needs from this process. PSModulePath is not one of them, so a PowerShell 7 that started
- * this one can't hand Windows PowerShell its modules: the scripts use .NET calls alone.
+ * this one can't hand Windows PowerShell its modules: the scripts use .NET calls alone. Nor is the
+ * path of the cache that lists each module's commands, so a cmdlet could make Windows PowerShell
+ * look through every module installed, which takes tens of seconds where many are. Loading a
+ * module is turned off, so a script that needs one fails at once.
  */
 export async function runWindowsPowerShell(
   script: string,
@@ -210,7 +213,8 @@ export async function runWindowsPowerShell(
 ): Promise<string> {
   const root = realpathSync.native(SYSTEM_ROOT);
   const shell = win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const encoded = Buffer.from(script, "utf16le").toString("base64");
+  const guarded = `$PSModuleAutoLoadingPreference = 'None'\n${script}`;
+  const encoded = Buffer.from(guarded, "utf16le").toString("base64");
   const { stdout } = await promisify(execFile)(
     shell,
     ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],

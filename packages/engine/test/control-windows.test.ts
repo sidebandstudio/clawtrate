@@ -49,6 +49,7 @@ import {
   openRequest,
   parseControlFile,
   publishControlFile,
+  runWindowsPowerShell,
   sealAnswer,
   sealRequest,
   startWindowsControl,
@@ -625,6 +626,16 @@ function holdOpen(path: string): () => void {
 }
 
 describe.runIf(process.platform === "win32")("the Windows control channel on this computer", () => {
+  it("runs Windows PowerShell with loading modules turned off: a cmdlet from one fails, .NET works", async () => {
+    const ran = (script: string) =>
+      runWindowsPowerShell(`$ErrorActionPreference = 'Stop'\n${script}`, {}).then(
+        (stdout) => stdout.trim(),
+        (error: { code?: unknown }) => `failed with ${String(error.code)}`,
+      );
+    expect(await ran("(New-Object Text.StringBuilder 'made').ToString()")).toBe("failed with 1");
+    expect(await ran("[Text.StringBuilder]::new('made').ToString()")).toBe("made");
+  });
+
   it("moves a file in with Windows' own move only where nothing is, never over a file or a link", async () => {
     const root = tempDir("control-windows-");
     const from = join(root, "from");
