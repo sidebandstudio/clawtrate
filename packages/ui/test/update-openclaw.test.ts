@@ -646,10 +646,7 @@ describe("F-591: the updater lives in Settings › Updates; elsewhere one line l
     const html = render(
       createElement(OpenOpenClawUpdates.Provider, {
         value: open,
-        children: createElement(UpdateOpenClawLink, {
-          line: "OpenClaw is updating.",
-          where: "notice",
-        }),
+        children: createElement(UpdateOpenClawLink, { line: "OpenClaw is updating." }),
       }),
     );
     expect(html).toContain('<button type="button" class="link-button">Settings › Updates</button>');

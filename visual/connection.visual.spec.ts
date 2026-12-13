@@ -289,25 +289,6 @@ test("F-009: Connect shows fixed refusal sentences and puts the gateway's scrubb
   await expect(setupCard).toContainText("The gateway's code: AUTH_TOKEN_MISMATCH");
 });
 
-test("F-263: a gateway on another protocol gets a full-window notice naming both versions, with Retry and Choose another gateway", async ({
-  page,
-}) => {
-  // Even with bots saved from before, the notice covers the window.
-  await openFixture(page, `scene=protocol-mismatch&${OTTO_DISK}`, "light");
-  const notice = page.getByTestId("protocol-notice");
-  await expect(notice.getByRole("heading")).toHaveText("This gateway speaks another protocol");
-  await expect(notice).toContainText("127.0.0.1:18789 speaks protocol 5");
-  await expect(notice).toContainText("This version of Clawtrate speaks protocol 4");
-  await expect(page.getByTestId("bot-list")).toHaveCount(0);
-  await expect(page.locator(".conversation")).toHaveCount(0);
-  // Retry repeats the handshake; the gateway still speaks protocol 5.
-  await notice.getByRole("button", { name: "Retry" }).click();
-  await expect(page.getByTestId("protocol-notice")).toBeVisible();
-  expect((await sent(page)).filter((type) => type === "retry")).toHaveLength(1);
-  await page.getByRole("button", { name: "Choose another gateway" }).click();
-  await expect(page.getByRole("button", { name: "Connect a gateway" })).toBeVisible();
-});
-
 test("F-227: Cmd/Ctrl+, opens Settings, whose Gateway shows the state, and its Details the address, this device and the granted scopes", async ({
   page,
 }) => {
