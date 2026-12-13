@@ -2,7 +2,7 @@
 // run, open by itself, says what it found, the sheet brings both bots over, and both are in the rail, the first one's
 // main chat ending in the line where it was brought over. The host is the web host on an engine of
 // its own in this process, which looks only in that home; its scripted agents look signed in.
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -21,7 +21,29 @@ const signedIn = () =>
     ]),
   );
 
-test("brings a home's two bots over, and the main chat ends in its line", async ({ page }) => {
+/**
+ * The window's bridge, its state frames passed on except those that show an import running other
+ * than the first: as a busy window's bridge, which writes only the newest state, can skip them.
+ */
+async function missingSecondImport(page: Page) {
+  let first: string | null = null;
+  await page.routeWebSocket(/\/bridge/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => server.send(message));
+    server.onMessage((message) => {
+      if (typeof message === "string") {
+        const frame = JSON.parse(message) as { state?: { engineImport?: { id: string } } };
+        const id = frame.state?.engineImport?.id;
+        if (id !== undefined) first ??= id;
+        if (id !== undefined && id !== first) return;
+      }
+      ws.send(message);
+    });
+  });
+}
+
+/** Brings the made-up home's two bots over, with the window's bridge as `bridge` makes it. */
+async function bringsBoth(page: Page, bridge?: (page: Page) => Promise<void>) {
   const made = makeHome();
   const dir = mkdtempSync(join(tmpdir(), "bring-"));
   const stops: (() => Promise<unknown>)[] = [];
@@ -49,6 +71,7 @@ test("brings a home's two bots over, and the main chat ends in its line", async 
     stops.unshift(() => host.close());
     await new Promise((listening) => host.server.once("listening", listening));
     const { port } = host.server.address() as AddressInfo;
+    await bridge?.(page);
     await page.goto(`http://127.0.0.1:${port}/?token=${token}`);
 
     const found = page.getByTestId("first-run").getByTestId("bring-found");
@@ -82,4 +105,14 @@ test("brings a home's two bots over, and the main chat ends in its line", async 
     for (const stop of stops) await stop().catch(() => {});
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+test("brings a home's two bots over, and the main chat ends in its line", async ({ page }) => {
+  await bringsBoth(page);
+});
+
+test("ends the bringing over when the window never sees the second bot's import running", async ({
+  page,
+}) => {
+  await bringsBoth(page, missingSecondImport);
 });

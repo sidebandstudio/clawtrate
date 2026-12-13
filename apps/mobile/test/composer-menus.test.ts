@@ -134,7 +134,7 @@ type Screen = {
   task?: Task;
   newTask?: boolean;
   state?: (state: ClawtrateState) => ClawtrateState;
-  refuse?: (command: BridgeCommand) => Error | null;
+  refuse?: (command: BridgeCommand) => Promise<never> | null;
   /** The host's redactor (`Secrets.redact`): none by default. */
   redact?: (text: string) => string;
   /** The app runs on an engine (`Runtime.engine`). */
@@ -168,8 +168,7 @@ async function draw(
     client,
     send: (command: BridgeCommand) => {
       commands.push(command);
-      const refused = refuse?.(command);
-      return refused ? Promise.reject(refused) : session.apply(command);
+      return refuse?.(command) ?? session.apply(command);
     },
     redact: screen.redact ?? ((text: string) => text),
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
@@ -1005,7 +1004,8 @@ describe("a chip in the draft on the engine (F-073)", () => {
 
   it("F-073: comes back with its words when the send is refused, a chip chosen meanwhile after them as its text", async () => {
     const { drawn, sent } = await onEngine({
-      refuse: (command) => (command.type === "sendMessage" ? new Error("Refused here.") : null),
+      refuse: (command) =>
+        command.type === "sendMessage" ? Promise.reject(new Error("Refused here.")) : null,
     });
     await focus(drawn);
     await slash(drawn);
@@ -1112,8 +1112,17 @@ describe("a chip in the draft on the engine (F-073)", () => {
 
   it("F-073: refused, its send comes back first in the field with its own chip, a chip chosen meanwhile after it as its text, all in the store change that stops holding it", async () => {
     const { store, writes } = recording();
+    // Replacing send after mount would close the session on Chat's next render.
+    const refusal = deferred<never>();
+    let refuse = true;
     const { drawn, mine, sent } = await onEngine(
-      {},
+      {
+        refuse: (command) => {
+          if (command.type !== "sendMessage" || !refuse) return null;
+          refuse = false;
+          return refusal.promise;
+        },
+      },
       {
         turns: [[{ type: "say", pieces: ["Done."] }]],
         drafts: async (chat) => {
@@ -1123,18 +1132,6 @@ describe("a chip in the draft on the engine (F-073)", () => {
         },
       },
     );
-    // The send is refused once, after a while.
-    const refusal = deferred<void>();
-    let refuse = true;
-    const apply = drawn.runtime.send;
-    drawn.runtime.send = (async (command: BridgeCommand) => {
-      if (command.type === "sendMessage" && refuse) {
-        refuse = false;
-        await refusal.promise;
-        throw new Error("Refused here.");
-      }
-      return apply(command);
-    }) as Runtime["send"];
     await focus(drawn);
     await slash(drawn);
     await choose(drawn, SLASH_ROWS[1]!);
@@ -1146,7 +1143,7 @@ describe("a chip in the draft on the engine (F-073)", () => {
     await typeAt(drawn, "later");
     await flush();
     writes.length = 0;
-    await act(async () => refusal.resolve());
+    await act(async () => refusal.reject(new Error("Refused here.")));
     await flush();
     expect(writes[0]).toMatchObject({
       drafts: { [mine()]: "for Boston\n/status later" },

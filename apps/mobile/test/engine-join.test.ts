@@ -618,6 +618,37 @@ describe("joining an engine by its link", () => {
     }
   });
 
+  it("F-704: a paired phone restores an answer on launch and removes it on Forget", async () => {
+    const pair = codes();
+    expect(await redeem(pair.setup, await newLink())).toBe("paired");
+    host.session = pair.joined[0]!;
+    const launch = async () => (await import("../src/runtime.ts")).startRuntime();
+    let runtime = await launch();
+    try {
+      await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      await runtime.drafts.ready;
+      const { key } = runtime.drafts.place(runtime.client.state.connection, "walk");
+      runtime.drafts.set(key, "Coast weekend", null, [], "trip-name");
+      runtime.client.stop();
+      vi.resetModules();
+      runtime = await launch();
+      await runtime.drafts.ready;
+      expect(runtime.drafts.get(key)).toBe("Coast weekend");
+      expect(runtime.drafts.questionId(key)).toBe("trip-name");
+      await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      await runtime.engineSession!.forget();
+      await vi.waitFor(() => expect(host.keychain.size).toBe(0));
+      (await import("../src/runtime.ts")).shownRuntime.get().client.stop();
+    } finally {
+      runtime.client.stop();
+      host.session = null;
+      host.keychain.clear();
+      host.opened = [];
+      host.settings.clear();
+      vi.resetModules();
+    }
+  });
+
   it("revokes the session a second link replaces, and keeps the new one", async () => {
     const first = codes();
     expect(await redeem(first.setup, await newLink())).toBe("paired");
