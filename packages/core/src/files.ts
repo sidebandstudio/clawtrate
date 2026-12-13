@@ -1457,8 +1457,8 @@ export function fileMarks(transcript: Pick<Transcript, "runs">): Map<string, Fil
 
 /**
  * Whether the task ran a command after `checkedAt` (section 9, F-448): one still running, or one
- * that ended after it. Null when a command carries no time and none is known to be later: the
- * engine keeps none on its steps (#2504).
+ * that ended after it. Null when a command carries no time and none is known to be later: a step
+ * an engine kept before it timed its work items has none.
  */
 export function commandsSince(
   transcript: Pick<Transcript, "runs">,
