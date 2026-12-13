@@ -861,6 +861,15 @@ describe("the failed turn's card on the engine, pressed (#55)", () => {
       { type: "sendAgain", key: made.chat.key, messageId: id },
     ]);
     await act(() => made.chat.held.release());
+    // The engine runs the message again: a new run, once.
+    await act(() => until(() => made.t().runs.length === 2));
+    await act(() => sleep(30));
+    expect(made.t().runs).toHaveLength(2);
+    expect(made.t().runs[1]!.id).not.toBe(made.t().runs[0]!.id);
+    expect(made.chat.sent("message.send")).toEqual([
+      { taskId: made.chat.key, text: ASK },
+      expect.objectContaining({ taskId: made.chat.key, text: ASK }),
+    ]);
   });
 
   it("F-301: a failed turn on the engine offers no Copy request ID and no Raw payload: the engine reports neither", async () => {

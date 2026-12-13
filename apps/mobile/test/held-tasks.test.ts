@@ -792,6 +792,26 @@ describe("what a removal leaves, and what it says (#1282)", () => {
     expect(made.chat.sent("task.delete")).toEqual([{ taskId: made.backups }]);
   });
 
+  it("F-278: a Delete the engine refuses says Couldn't delete with why, and the task stays listed", async () => {
+    const made = await phone();
+    // The engine refuses the next delete this phone sends: it names no task it has.
+    made.chat.held.rewrite = (frame) => {
+      if (frame.kind !== "task.delete") return;
+      made.chat.held.rewrite = null;
+      (frame.payload as Record<string, unknown>).taskId = "no-such-task";
+    };
+    const drawn = await draw(made);
+    await choose((await hold(drawn, made.disk))!, "Delete…");
+    await answer("Delete");
+    await settle(() => all(drawn, "task-notice-text").length === 1);
+    expect(notice(drawn)).toBe("Couldn't delete Disk space. That task does not exist.");
+    expect(native.announced).toContain(notice(drawn));
+    expect(native.announced).not.toContain("Deleted Disk space.");
+    expect(all(drawn, `task-${made.disk}`)).toHaveLength(1);
+    expect(made.chat.task().title).toBe("Disk space");
+    expect(drawn.gone).toEqual([]);
+  });
+
   it("F-278: a deleted task's draft whose store write fails is said and tried again", async () => {
     const made = await phone();
     const storage = memoryStorage();

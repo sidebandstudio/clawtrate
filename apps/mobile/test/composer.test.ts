@@ -920,7 +920,7 @@ describe("the composer at the foot of a task's chat on the engine (F-068)", () =
 });
 
 describe("sending on the engine (F-106)", () => {
-  it("F-106: the message shows at once from core's outbox, then in your colour, then as history holds it, exactly once", async () => {
+  it("F-106: the message shows at once from core's outbox, then once as the engine's record holds it", async () => {
     const chat = await engineChat([[{ type: "say", pieces: ["It is 91% full."] }]]);
     const drawn = await drawOn(chat);
     chat.held.hold();

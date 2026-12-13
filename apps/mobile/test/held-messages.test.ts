@@ -1454,6 +1454,48 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     expect(native.copied).toEqual([BOT_TEXT]);
   });
 
+  it("F-243: Select Text on a connection that only reads has Copy and no Add to Chat, and Done closes it", async () => {
+    const reading = (state: ClawtrateState): ClawtrateState => ({
+      ...state,
+      connection: { ...state.connection, canWrite: false },
+    });
+    const drawn = await drawEngine(await onEngine(), { state: reading });
+    await hold(drawn, yours(drawn));
+    expect(sheet().choices).toEqual(["Copy", "Select Text"]);
+    await choose("Select Text");
+    expect(one(drawn, "select-text-field").props.value).toBe(
+      `Is the disk full?\nMy token is ${REDACTED}`,
+    );
+    expect(all(drawn, "add-to-chat")).toHaveLength(0);
+    // Its buttons are 44 points tall.
+    const copy = one(drawn, "select-copy");
+    expect(Object.assign({}, ...[copy.props.style({ pressed: false })].flat(2))).toMatchObject({
+      minHeight: 44,
+    });
+    await press(one(drawn, "select-text-done"));
+    expect(all(drawn, "select-text")).toHaveLength(0);
+  });
+
+  it("F-283: on a connection that only reads, reactions show under their message and are not buttons", async () => {
+    const chat = await onEngine();
+    const other = await another(chat);
+    await other.apply({
+      type: "setReaction",
+      key: chat.key,
+      messageId: itemOf(chat, "assistant").id,
+      emoji: "🙏",
+      remove: false,
+    });
+    const reading = (state: ClawtrateState): ClawtrateState => ({
+      ...state,
+      connection: { ...state.connection, canWrite: false },
+    });
+    const drawn = await drawEngine(chat, { state: reading });
+    await settle(() => badges(drawn).length === 1);
+    expect(badges(drawn)).toEqual([{ label: "🙏 1 reaction", role: "image", text: "🙏1" }]);
+    expect(one(drawn, "reaction").props.onPress).toBeUndefined();
+  });
+
   it("Copy and Select Text hide what the bubble hides: an address carrying a credential, written percent-encoded, is its link's text", async () => {
     const encoded = [...SECRET]
       .map((character) => `%${character.charCodeAt(0).toString(16).padStart(2, "0")}`)
