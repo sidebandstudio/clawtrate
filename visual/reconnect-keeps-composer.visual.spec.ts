@@ -206,7 +206,11 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
         ...state.connection,
         status: "reconnecting" as const,
         retryAt: null,
-        error: { code: "DEVICE_SESSION_ENDED", message: "This device was removed." },
+        error: {
+          code: "DEVICE_SESSION_ENDED",
+          message: "This device was removed on that machine.",
+          hint: null,
+        },
       },
     }));
     await expect(field(page)).toHaveCount(0);

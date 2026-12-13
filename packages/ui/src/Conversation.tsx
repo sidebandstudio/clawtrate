@@ -12,6 +12,7 @@ import type {
 } from "@clawtrate/core";
 import { OTHER_WORDS, SavedWait, syncHold, WayInRow } from "./OtherComputer.tsx";
 import { reconnectHold, writableOwner } from "./reconnect-hold.ts";
+import { adoptLegacyDraft, provenLegacyScope } from "./legacy-drafts.ts";
 import {
   browserUse,
   cutRow,
@@ -1579,6 +1580,23 @@ export function Conversation({
         ? `engine:${engineId}`
         : null
       : (connection.gatewayUrl ?? saved?.url ?? null);
+  // An older build's draft of this chat, kept under its address, moves to the engine's own scope
+  // only where a machine's kept view proves whose it is (`provenLegacyScope`); once a chat, before
+  // its composer reads its draft.
+  const legacy = provenLegacyScope(connection);
+  const adoption =
+    task && legacy && draftScope === `engine:${legacy.engineId}`
+      ? `${legacy.url}|${task.key}->${draftScope}|${task.key}`
+      : null;
+  const [adopted, setAdopted] = useState<string | null>(null);
+  if (adoption !== null && adoption !== adopted) {
+    setAdopted(adoption);
+    try {
+      adoptLegacyDraft(localStorage, `${legacy!.url}|${task!.key}`, `${draftScope}|${task!.key}`);
+    } catch {
+      // Storage may be unavailable: nothing old is read, and nothing is lost.
+    }
+  }
   const pillName = bot
     ? task && !firstRun
       ? task.isMain === true
