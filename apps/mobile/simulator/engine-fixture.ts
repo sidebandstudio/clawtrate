@@ -1671,6 +1671,24 @@ export function engineLink(
   });
 }
 
+/**
+ * A link for a new code, as `engineLink` makes one, and when the engine says the code expires,
+ * from the same answer (`expiresAt`, by the engine's clock): for a check that reports its timing.
+ */
+export function engineLinkExpiring(
+  url: string,
+  credential: string,
+  host = new URL(url).host,
+): Promise<{ link: string; expiresAt: number }> {
+  return asOwner(url, credential, async (client) => {
+    const { code, expiresAt } = (await client.call("device.code.create", { host })) as {
+      code: string;
+      expiresAt: number;
+    };
+    return { link: pairLink(host, code), expiresAt };
+  });
+}
+
 /** A link to the engine whose code it never made, so it refuses it. */
 export const refusedLink = (url: string): string =>
   pairLink(new URL(url).host, "ABCDEFGHIJKLMNOPQRST");

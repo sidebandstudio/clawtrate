@@ -144,7 +144,6 @@ import {
 } from "./harness.ts";
 import { loadOrTryAgain, triedAgain } from "./held-runs.ts";
 import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts";
-import { PAIR_CODE_TTL_MS } from "../../../packages/engine/src/devices/devices.ts";
 import { EngineProxy } from "./engine-proxy.ts";
 import {
   ENGINE_CHANGER,
@@ -176,6 +175,7 @@ import {
   engineInstruction,
   engineLateReply,
   engineLink,
+  engineLinkExpiring,
   engineMadeLines,
   engineMessages,
   engineMessagedBot,
@@ -7371,12 +7371,17 @@ describe("the iOS app", () => {
             waitFor({ id: "setup-code-field" }),
           ]);
           // The code is made only now, with the paste page open: it lasts five minutes from when it
-          // is made, and the machine's address is let in only while it does. Starting a flow can
-          // take minutes on a loaded runner (#2261), so entry, review and Connect go in one flow.
+          // is made. On a first join only the code lets the phone in at this address, so once it
+          // has expired the engine refuses the socket and the phone says it couldn't reach it; a
+          // session already joined there keeps the address open, and an expired code is then
+          // refused as used instead. Starting a flow can take minutes on a loaded runner (#2261),
+          // so entry, review and Connect go in one flow.
           const dialsBefore = proxy.requests.length;
-          const issuing = Date.now();
-          const link = await engineLink(engine.url, engine.credential, through.host);
-          const issued = Date.now();
+          const { link, expiresAt } = await engineLinkExpiring(
+            engine.url,
+            engine.credential,
+            through.host,
+          );
           try {
             await withSetupCode(`engine-machines-join-${tag}`, link, () =>
               steps(`engine-machines-join-${tag}`, [
@@ -7388,15 +7393,10 @@ describe("the iOS app", () => {
                 waitFor({ id: `bot-${ada}` }, 120_000),
               ]),
             );
-          } catch (error) {
-            // When the phone's first dial came, against when its code stopped letting it in: times
-            // only, nothing of the code.
-            const dial = proxy.requests.slice(dialsBefore).find((each) => each.upgrade);
-            const at = (ms: number) => `${Math.round((ms - issued) / 1000)} s`;
-            throw new Error(
-              `${error instanceof Error ? error.message : String(error)}\nThe code was made in ${issued - issuing} ms; it stopped letting the phone in between ${at(issuing + PAIR_CODE_TTL_MS)} and ${at(issued + PAIR_CODE_TTL_MS)} after that. ${dial ? `The phone's first dial through the proxy came ${at(dial.openedAt)} after it.` : "No dial reached the proxy."}`,
-              { cause: error },
-            );
+          } finally {
+            // One line of timing, joined or not: when the proxy took the first new WebSocket
+            // upgrade, against the code's expiry. Nothing of the code, the address or the frames.
+            console.log(joinTiming(tag, proxy.requests.slice(dialsBefore), expiresAt));
           }
           await proxy.cut();
           await holdWelcome();
@@ -9068,4 +9068,20 @@ function forgetSheet(hierarchy: string, title: string, message: string) {
   if (!viewport || !forget || !cancel)
     throw new Error("The confirm's viewport or choices are missing");
   return { text: found.box, viewport, forget, cancel };
+}
+
+/**
+ * The setup code's timing for one join, as one line: the size, and when the check's proxy took the
+ * first new WebSocket upgrade, in ms from the code's expiry (negative before it). It says when the
+ * proxy accepted the socket, not when the engine looked at the code.
+ */
+function joinTiming(
+  size: string,
+  requests: readonly { upgrade: boolean; openedAt: number }[],
+  expiresAt: number,
+): string {
+  const first = requests.find((each) => each.upgrade);
+  return first
+    ? `Join timing (${size}): first new WebSocket upgrade at ${first.openedAt - expiresAt} ms from the code's expiry.`
+    : `Join timing (${size}): No new WebSocket upgrade observed.`;
 }
