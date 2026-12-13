@@ -157,6 +157,8 @@ export type GapsEngine = {
   turns: TurnInput[];
   /** The next `count` session openings fail, as they do when the agent's program is missing. */
   failOpenings(count: number): void;
+  /** How many of the agents' pauses have been reached and wait now. */
+  pausing(): number;
   /** Lets every pause waiting now go on. */
   release(): void;
   stop(): Promise<void>;
@@ -167,7 +169,16 @@ export async function startGapsEngine(): Promise<GapsEngine> {
   let failing = 0;
   let release = () => {};
   let held = new Promise<void>((resolve) => (release = resolve));
-  const clock = { sleep: () => held };
+  let pausing = 0;
+  // A pause counts as reached when the script sleeps, and stops counting once it is let go.
+  const clock = {
+    sleep: () => {
+      pausing += 1;
+      return held.then(() => {
+        pausing -= 1;
+      });
+    },
+  };
   const adapter: AgentAdapter = {
     kind: "scripted",
     capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
@@ -228,6 +239,7 @@ export async function startGapsEngine(): Promise<GapsEngine> {
       failOpenings(count) {
         failing = count;
       },
+      pausing: () => pausing,
       release() {
         release();
         held = new Promise<void>((resolve) => (release = resolve));

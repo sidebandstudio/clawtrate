@@ -9,6 +9,7 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 import { stopChild } from "../e2e/global-setup.ts";
 import { solidPng } from "../packages/core/test/sent-attachments-rows.ts";
 import { NOTE_OPEN } from "../packages/engine/src/situation.ts";
+import { fromBotText } from "../packages/engine/src/tools/record.ts";
 import { CODER_LINK, MADE_JOB, startGapsEngine, type GapsEngine } from "./gaps-engine.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { seedBot, seedCommand } from "./seed.ts";
@@ -258,10 +259,10 @@ test.describe("a message to another bot", () => {
       "aria-label",
       "Messaged Turnstone. Sent.",
     );
-    // The other bot's agent was given the words, in a task the call started.
-    await expect
-      .poll(() => own.turns.some((turn) => turn.text.includes("the shed key under the pot")))
-      .toBe(true);
+    // The other bot's agent was given the words, in a task the call started: as the engine
+    // gives another bot's message, named as Sanderling's, which the sender's own text never is.
+    const forwarded = fromBotText("Sanderling", "the shed key under the pot");
+    await expect.poll(() => own.turns.some((turn) => turn.text === forwarded)).toBe(true);
 
     await page.reload();
     await botRow(page, "Sanderling").click();
@@ -407,7 +408,8 @@ test.describe("calls of another tool server's tools", () => {
     await seedBot(own.url, "Siskin");
     await openMain(page, "Siskin");
     await send(page, "Please make a slow call");
-    await expect(page.getByRole("button", { name: "Stop Siskin" })).toBeVisible();
+    // Let go once the agent's script has reached its pause, with its call running.
+    await expect.poll(() => own.pausing()).toBe(1);
     own.release();
     await expect(said(page, "The checks passed.")).toHaveCount(1);
     await openLastRun(page);
@@ -419,8 +421,8 @@ test.describe("calls of another tool server's tools", () => {
 
     // Stopped while its call runs: the run line counts the call, and no card stands for it.
     await send(page, "Please make a long call");
+    await expect.poll(() => own.pausing()).toBe(1);
     const stop = page.getByRole("button", { name: "Stop Siskin" });
-    await expect(stop).toBeVisible();
     await stop.click();
     await expect(page.getByRole("status").filter({ hasText: /^Stopped$/ })).toBeVisible();
     await expect(
@@ -501,7 +503,7 @@ test.describe("a message whose agent never ran", () => {
   });
 });
 
-test("#666 #743: the agent's copy of a message has the engine's note ahead of the words, from the main conversation, New task and Start as new task; the person sees what they typed; a command the agent offers goes as written with no note", async ({
+test("F-282 #666 #743: the agent's copy of a message has the engine's note ahead of the words, from the main conversation, New task and Start as new task; the person sees what they typed; a command the agent offers goes as written with no note", async ({
   page,
 }) => {
   await seedBot(own.url, "Twite");
@@ -553,7 +555,7 @@ test("#666 #743: the agent's copy of a message has the engine's note ahead of th
   expect(own.turns.at(-1)?.context).toContain(NOTE_OPEN);
 });
 
-test("#592: the host restarted under an open page: once it is back nothing says offline, and a message sends and is answered", async ({
+test("F-107 #592: the host restarted under an open page: the page says the connection is lost, recovers by itself, then nothing says offline, and a message sends and is answered", async ({
   page,
   context,
 }) => {
@@ -569,46 +571,64 @@ test("#592: the host restarted under an open page: once it is back nothing says 
     await send(page, "Say hello");
     await expect(said(page, HELLO)).toHaveCount(1);
 
+    // From before the stop: each change of the connection, and anything that says offline or
+    // reconnecting while it is up.
+    await page.evaluate(() => {
+      const seen = { states: ["up"], offlineWhileUp: [] as string[] };
+      (window as unknown as { seen: typeof seen }).seen = seen;
+      const look = () => {
+        const lost = document.querySelector('.app[data-connection="lost"]') !== null;
+        const state = lost ? "lost" : "up";
+        if (seen.states.at(-1) !== state) seen.states.push(state);
+        if (lost) return;
+        const strip = document.querySelector('[data-testid="status-strip"]')?.textContent;
+        const placeholder = document
+          .querySelector('[data-testid="composer-input"]')
+          ?.getAttribute("placeholder");
+        for (const words of [strip, placeholder])
+          if (words && /^(Offline|Reconnecting)/.test(words)) seen.offlineWhileUp.push(words);
+      };
+      new MutationObserver(look).observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        characterData: true,
+      });
+    });
+    const seen = () =>
+      page.evaluate(
+        () => (window as unknown as { seen: { states: string[]; offlineWhileUp: string[] } }).seen,
+      );
+
     await stopChild(host.child);
     host = null;
+    // Lost: the page says so while no host answers.
+    await expect(page.locator('.app[data-connection="lost"]')).toHaveCount(1);
     host = await startEngineHost(record, staticDir, { port });
     const token = new URL(host.url).searchParams.get("token")!;
     await context.addCookies([
       { name: "clawtrate_access", value: token, url: new URL(host.url).origin },
     ]);
 
-    // Back: nothing says the connection is lost or offline.
+    // Back by itself: nothing says the connection is lost or offline.
     await expect(page.locator('.app[data-connection="lost"]')).toHaveCount(0);
     await expect(page.getByTestId("status-strip")).toHaveCount(0);
     const composer = page.getByTestId("composer-input");
     await expect(composer).not.toHaveAttribute("placeholder", /Offline|Reconnecting/);
     await expect(page.getByText(/Offline\. Messages send|Reconnecting\. Last seen/)).toHaveCount(0);
-    // From here on, anything that says offline or reconnecting is kept.
-    await page.evaluate(() => {
-      const seen: string[] = [];
-      (window as unknown as { seen: string[] }).seen = seen;
-      new MutationObserver(() => {
-        const strip = document.querySelector('[data-testid="status-strip"]')?.textContent;
-        const placeholder = document
-          .querySelector('[data-testid="composer-input"]')
-          ?.getAttribute("placeholder");
-        const lost = document.querySelector('.app[data-connection="lost"]') ? "lost" : null;
-        for (const words of [strip, placeholder, lost])
-          if (words && /^(Offline|Reconnecting|lost)/.test(words)) seen.push(words);
-      }).observe(document.body, { subtree: true, childList: true, attributes: true });
-    });
     await send(page, "Say hello again");
     await expect(said(page, HELLO)).toHaveCount(2);
     await expect(userRows(page)).toHaveText(["Say hello", "Say hello again"]);
     await expect(page.getByText("Sends when reconnected")).toHaveCount(0);
-    expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
+    // Up, lost once, then up again; and while up, nothing ever said offline.
+    expect(await seen()).toEqual({ states: ["up", "lost", "up"], offlineWhileUp: [] });
   } finally {
     if (host) await stopChild(host.child);
     cleanUpEngine(record);
   }
 });
 
-test("tasks made one after another, more than eight, each run their first message to its reply", async () => {
+test("F-054: tasks made one after another, more than eight, each run their first message to its reply", async () => {
   const botId = await seedBot(own.url, "Shoveler");
   const keys: string[] = [];
   for (let made = 1; made <= 9; made += 1) {
