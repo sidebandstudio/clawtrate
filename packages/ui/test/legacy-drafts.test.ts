@@ -234,7 +234,12 @@ describe("F-073: a draft follows its engine, not its address (#2559)", () => {
     expect(draftScopeOf({ engine: true, gatewayId: "engine-1", gatewayUrl: AT })).toBe(ONE);
     expect(draftScopeOf({ engine: true, gatewayId: "engine-1", gatewayUrl: MOVED })).toBe(ONE);
     expect(
-      draftScopeOf({ engine: true, gatewayId: null, gatewayUrl: MOVED, saved: { ...kept, url: AT } }),
+      draftScopeOf({
+        engine: true,
+        gatewayId: null,
+        gatewayUrl: MOVED,
+        saved: { ...kept, url: AT },
+      }),
     ).toBe(ONE);
   });
 
