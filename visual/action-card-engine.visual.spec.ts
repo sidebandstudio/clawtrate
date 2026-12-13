@@ -9,7 +9,7 @@ import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState, StepRead, Transcript } from "../packages/core/src/index.ts";
 import type { Message, Turn, WorkItem } from "../packages/engine/src/wire/frames.ts";
 import { EXTRA_COMMANDS } from "../packages/engine-client/src/commands/extras.ts";
-import type { TaskRecord } from "../packages/engine-client/src/fold/record.ts";
+import { withoutOwn, type TaskRecord } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
 import { contextFor, expect, NOW, openFixture, settle, SIZES } from "./fixture.ts";
 import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
@@ -70,15 +70,21 @@ function record(ended: boolean): TaskRecord {
     task: null,
     messages: [
       message({ id: "asked", role: "person", text: "Read your instructions" }),
-      message({ id: "replied", role: "bot", text: REPLY, turnId: turn.id, ordinal: 2 }),
+      // It came into the turn after the turn's one command, as the engine keeps it.
+      message({
+        id: "replied",
+        role: "bot",
+        text: REPLY,
+        turnId: turn.id,
+        ordinal: 2,
+        callsBefore: 1,
+      }),
     ],
     turns: [turn],
     items: [item],
     requests: [],
     earlier: false,
     live: {},
-    // This client saw the reply begin after the turn's one command.
-    begun: { replied: 1 },
   };
 }
 
@@ -87,6 +93,8 @@ async function rawRead(held: TaskRecord): Promise<StepRead | null> {
   const item = held.items[0]!;
   const client = {
     record: () => held,
+    // Made up: the client's own credential, which nothing in this record repeats.
+    hideOwn: (text: string) => withoutOwn(text, "owner-secret-made-up-0000"),
     read: async () => ({ item, cut: false }),
   };
   return EXTRA_COMMANDS.readStepRaw({ type: "readStepRaw", key: TASK, stepId: `tool:${item.id}` }, {

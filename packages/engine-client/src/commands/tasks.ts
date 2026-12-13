@@ -34,16 +34,20 @@ function answerOf(request: AgentRequest, given: QuestionAnswer | { text: string 
   return { optionId: option.id };
 }
 
-/** A message to a task, shown in it at once while it goes. */
+/** A message to a task, shown in it at once while it goes; with `replyTo`, a reply to that one. */
 function send(
   client: EngineClient,
   taskId: string,
   text: string,
   linkKeys?: readonly string[],
+  replyTo?: string,
 ): Promise<string> {
-  return client.sending(taskId, { text, attachments: [], files: [] }, async (outgoing) => {
+  const reply = replyTo === undefined ? {} : { replyTo };
+  const shown = { text, attachments: [], files: [], ...(replyTo && { replyToId: replyTo }) };
+  return client.sending(taskId, shown, async (outgoing) => {
     const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
-    const { made } = await client.command("message.send", { taskId, text, ...links }, outgoing);
+    const payload = { taskId, text, ...links, ...reply };
+    const { made } = await client.command("message.send", payload, outgoing);
     return made[0]!;
   });
 }
@@ -131,11 +135,13 @@ export const TASK_COMMANDS = {
   },
   async sendMessage(command, viewer) {
     const key = viewer.mine(command.key);
-    const { attachmentIds: ids, linkKeys } = command;
+    const { attachmentIds: ids, linkKeys, replyToId } = command;
     if (ids.length === 0) {
-      return { messageId: await send(viewer.client, key, command.text, linkKeys) };
+      return { messageId: await send(viewer.client, key, command.text, linkKeys, replyToId) };
     }
-    return { messageId: await sendWithFiles(viewer, key, command.text, ids, linkKeys) };
+    return {
+      messageId: await sendWithFiles(viewer, key, command.text, ids, linkKeys, replyToId),
+    };
   },
   // New bot's ask to set up, and the one a job's offer makes: a message in the bot's main task,
   // only on the engine the screen was read from.

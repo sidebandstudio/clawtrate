@@ -6,7 +6,7 @@
 // responder hears. Beside the list, the chat's real read of the open task (`useGatewayRead`), as on
 // iPhone Duo unfolded; or, in its place, the list of every bot the open Duo shows beside a chat.
 // Rename, Archive and Restore are in engine-held-tasks.test.ts. One check of Mark as unread stays
-// on core's in-memory gateway, as its own comment says. Every name and text is invented.
+// on core's in-memory gateway. Every name and text is invented.
 
 import {
   ACTIVE_RUN_MESSAGE,
@@ -26,7 +26,8 @@ import type * as TaskMenu from "../../../packages/ui/src/task-menu.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import { createArrangements } from "../src/arrangements.ts";
-import { useGatewayRead } from "../src/gateway-read.ts";
+import type { Route } from "../src/navigation.ts";
+import { TaskVisit, useGatewayRead, useTaskVisit } from "../src/gateway-read.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
@@ -222,15 +223,19 @@ async function phone(
   options: {
     disk?: string;
     backups?: string | null;
+    reply?: string;
     running?: Array<"disk" | "backups">;
     archived?: boolean;
   } = {},
 ): Promise<Phone> {
   const pace = paced();
-  const chat = await engineChat([WORKING], {
-    label: options.disk ?? "Disk space",
-    agent: { clock: pace.clock },
-  });
+  const chat = await engineChat(
+    [options.reply ? [PAUSE, { type: "say", pieces: [options.reply] }] : WORKING],
+    {
+      label: options.disk ?? "Disk space",
+      agent: { clock: pace.clock },
+    },
+  );
   const client = chat.me.client;
   const backups =
     options.backups === null
@@ -338,11 +343,16 @@ async function draw(
     return null;
   }
   function Live({ state }: { state: ClawtrateState }) {
+    const [route, setRoute] = useState<Route>(
+      screen.openKey ? { name: "task", botId, key: screen.openKey } : { name: "bot", botId },
+    );
+    const visit = useTaskVisit(route);
+    const openKey = visit?.key ?? null;
     const [list, setList] = useState(screen.list === true);
     const bot = state.bots.find((each) => each.id === botId)!;
     return createElement(
-      Fragment,
-      null,
+      TaskVisit.Provider,
+      { value: visit },
       list
         ? createElement(ConversationList, {
             state,
@@ -364,14 +374,14 @@ async function draw(
             bot,
             seen: {},
             now: Date.now(),
-            openKey: screen.openKey ?? null,
+            openKey,
             onBack: () => {},
             onProfile: () => {},
-            onOpenTask: () => {},
+            onOpenTask: (key: string) => setRoute({ name: "task", botId, key }),
             onOpenMain: screen.split ? () => {} : undefined,
             onTaskGone: (key: string) => void gone.push(key),
           }),
-      screen.openKey ? createElement(ChatReads, { state, taskKey: screen.openKey }) : null,
+      openKey ? createElement(ChatReads, { key: openKey, state, taskKey: openKey }) : null,
     );
   }
   const renderer = await drawOver(made.chat, (state) => createElement(Live, { state }), {
@@ -1225,10 +1235,36 @@ describe("nothing a person presses does nothing without saying so", () => {
   });
 });
 
-// On the engine the open chat's own read undoes a Mark as unread made from the list: an engine
-// task carries no unread marker (`unreadMarker`), so `useGatewayRead` reads it again at once. Until
-// the app keeps that mark on the engine, this check stays on core's in-memory gateway, whose task
-// rows keep the marker as a gateway does.
+it("F-022: the open engine task stays unread through a reply and a re-render", async () => {
+  const made = await phone({ running: ["disk"], reply: "Plenty of space." });
+  const { chat, disk } = made;
+  const drawn = await draw(made, { openKey: disk });
+  await choose((await hold(drawn, disk))!, "Mark as unread");
+  await settle(() => chat.sent("task.mark").length > 0);
+  await made.pace.next();
+  await settle(() => chat.task().status === "done");
+  expect(chat.sent("task.mark")).toEqual([{ taskId: disk, unread: true }]);
+  expect(chat.task().unread).toBe(true);
+  expect((await hold(drawn, disk))?.options.options).toContain("Mark as read");
+});
+
+it("F-022: leaving an engine task keeps it unread until the person opens it again", async () => {
+  const made = await phone();
+  const { chat, disk, backups } = made;
+  const drawn = await draw(made, { openKey: disk });
+  await choose((await hold(drawn, disk))!, "Mark as unread");
+  await settle(() => chat.task().unread === true || chat.sent("task.mark").length > 1);
+  await press(row(drawn, backups));
+  expect(chat.sent("task.mark")).toEqual([{ taskId: disk, unread: true }]);
+  expect(chat.task().unread).toBe(true);
+  await press(row(drawn, disk));
+  await settle(() => chat.task().unread === false);
+  expect(chat.sent("task.mark")).toEqual([
+    { taskId: disk, unread: true },
+    { taskId: disk, unread: false },
+  ]);
+});
+
 describe("Mark as unread and as read (F-022), on a gateway", () => {
   const DISK = "agent:otto:disk";
 

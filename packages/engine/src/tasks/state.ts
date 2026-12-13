@@ -10,7 +10,7 @@ import type {
   Task,
   WorkItem,
 } from "../types.ts";
-import { toItem } from "../turns/state.ts";
+import { ITEMS, toItem } from "../turns/state.ts";
 import { cutAtWord, graphemes } from "./commands.ts";
 
 /** A list row's preview of its last message is cut to this many characters. */
@@ -153,12 +153,17 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
    */
   "task.deleted"(db, event) {
     const taskId = String(event.taskId);
+    db.prepare(
+      "DELETE FROM turn_homes WHERE turn_id IN (SELECT id FROM turns WHERE task_id = ?)",
+    ).run(taskId);
     for (const table of ["files", "task_changes", "items", "requests", "turns", "messages"]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(taskId);
     }
     cancelTaskEffects(db, "?", taskId, event.occurredAt, "The task was deleted.");
     // What its turns' tools started goes with it; a task it was started by keeps its own row.
     db.prepare("DELETE FROM handoffs WHERE source_task_id = ?").run(taskId);
+    // Its retries go with it: nothing is left to run.
+    db.prepare("DELETE FROM retries WHERE task_id = ?").run(taskId);
     db.prepare("DELETE FROM events WHERE task_id = ? AND sequence < ?").run(taskId, event.sequence);
     const deleted = db.prepare("DELETE FROM tasks WHERE id = ?").run(taskId);
     if (deleted.changes !== 1) throw new Error(`${event.kind} names no task`);
@@ -355,7 +360,7 @@ export const TASK_READERS: Record<string, Reader> = {
     const turn = db.prepare("SELECT 1 FROM turns WHERE id = ? AND task_id = ?").get(turnId, taskId);
     if (turn === undefined) return { refused: "That turn is not in the task." };
     const row = db
-      .prepare("SELECT * FROM items WHERE turn_id = ? AND id = ? AND task_id = ?")
+      .prepare(`${ITEMS} WHERE turn_id = ? AND id = ? AND task_id = ?`)
       .get(turnId, itemId, taskId);
     if (row === undefined) return { refused: "That step is not in the turn." };
     const answer = itemForWire(toItem(row));

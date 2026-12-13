@@ -1,4 +1,5 @@
 import { cleanText } from "@clawtrate/agents";
+import { cancelRetriesForMessage, deleteAttempts, folderHolds } from "./retry.ts";
 import { isId as isModelId } from "../agents/models.ts";
 import { TITLE_MAX_CHARS, titleEvents, UNTITLED } from "../tasks/commands.ts";
 import { MAX_UNSENT_FILE_BYTES, messageFiles, type NamedFile, ownFiles } from "../tools/put.ts";
@@ -19,8 +20,10 @@ import {
   LINK_UNLINKED,
   MAX_MESSAGE_LINKS,
   MAX_MESSAGE_REACTIONS,
+  type MessageReply,
   REACTION_NOT_ONE,
   REACTION_TOO_MANY,
+  REPLY_PREVIEW_CHARS,
   TOO_MUCH_WAITING,
   isReaction,
   type TaskLine,
@@ -33,6 +36,7 @@ import type {
   Handoff,
   HandoffStop,
   LinkState,
+  Message,
   NewEffect,
   NewEvent,
   Payload,
@@ -157,7 +161,7 @@ const startOf = (taskId: string, turnId: string, messageId: string): NewEffect =
  * A turn for the message, waiting in its task's lane. `handed`: whether the message was given to
  * the agent's program already, which a new turn with no item or request has from its message.
  */
-function queueTurn(
+export function queueTurn(
   taskId: string,
   messageId: string,
   newId: () => string,
@@ -187,6 +191,7 @@ export function sendToTask(
     files?: NamedFile[];
     links?: TaskLink[];
     byClient?: true;
+    replyTo?: MessageReply;
   } = {},
   task: Pick<Task, "id" | "titleSource"> | undefined = state.task(taskId),
 ): Decided {
@@ -209,8 +214,10 @@ export function sendToTask(
   // call cut short by a restart is not asked again.
   const naming =
     named.length === 0 ? [] : [{ kind: "task.name", payload: { taskId }, diesWithAgent: true }];
+  // A new message: a retry not run in the task is not run.
+  const retries = cancelRetriesForMessage(state, taskId);
   return {
-    events: [{ kind: "message.sent", taskId, payload: sent }, ...named],
+    events: [...retries, { kind: "message.sent", taskId, payload: sent }, ...named],
     effects: [...effects, ...naming],
   };
 }
@@ -382,6 +389,11 @@ export function firstMessage(
  */
 export function stopTurn(turn: Turn, reason?: StopReason): Decided {
   const { id: turnId, taskId } = turn;
+  // A retry's turn not begun: only that retry is cancelled, never the message it is of.
+  if (turn.status === "queued" && turn.retryOf !== undefined) {
+    const payload = { turnId: turn.retryOf, why: "stop", retryTurnId: turnId };
+    return { events: [{ kind: "turn.retry.cancelled", taskId, payload }], effects: [] };
+  }
   if (turn.status === "queued") {
     const payload = { turnId, messageId: turn.messageId };
     return { events: [{ kind: "turn.cancelled", taskId, payload }], effects: [] };
@@ -472,6 +484,44 @@ export const ALREADY_READ = "The bot has already read this message.";
 const NO_MESSAGE = "That message does not exist.";
 const NOT_WAITING = "That message is not waiting.";
 const NOT_YOURS_TO_CHANGE = "That message is not yours to change.";
+export const NOT_IN_TASK = "That message is not in this task.";
+
+/**
+ * The bot that wrote a message of `task`, by id, or null for the person's own: a bot's message is
+ * its task's bot's; a routine's is no bot's, though it names its own bot in `fromBot`; another
+ * bot's message names it in `fromBot`. A bot's brief for a task it started with `start_task` is
+ * stored in the person's place: it is the message whose first turn the task's handoff is bound
+ * to, written by the bot that started the task. A task the bot started for itself before handoffs
+ * were kept has none: its brief is the message of the exact accepted `task.start` that made the
+ * task, that message and its first turn. Anything less names no bot.
+ */
+function writerOf(state: StateView, task: Task, message: Message): string | null {
+  if (message.role === "bot") return task.botId;
+  if (message.checkInId !== null) return null;
+  if (message.fromBot !== null) return message.fromBot;
+  const turn = state.turnOfMessage(message.id);
+  if (turn === undefined) return null;
+  const starter = task.startedBy?.botId ?? null;
+  if (state.handoffTo(turn.id)?.taskId === task.id) return starter;
+  if (starter !== task.botId) return null;
+  const made = state.startOf(message.id);
+  return made?.[0] === task.id && made[2] === turn.id ? starter : null;
+}
+
+/**
+ * The message of `task` a reply answers, as the reply keeps it: undefined when it answers none,
+ * null when `id` names no message of that task.
+ */
+function repliedTo(state: StateView, task: Task, id: unknown): MessageReply | null | undefined {
+  if (id === undefined) return undefined;
+  const message = typeof id === "string" ? state.message(id) : undefined;
+  if (message === undefined || message.taskId !== task.id) return null;
+  const files = message.file === null ? message.files : [message.file];
+  const words = message.text.trim() || files.map((file) => file.name).join(", ");
+  const by = writerOf(state, task, message);
+  const from = by === null ? null : (state.bot(by)?.name ?? null);
+  return { messageId: message.id, text: cleanText(words, REPLY_PREVIEW_CHARS), from };
+}
 
 /** A message's turn, message, files and links removed in one write, as a cancel removes them. */
 const removed = (turn: Turn): NewEvent => ({
@@ -493,8 +543,10 @@ const PERSON: Record<string, Decider> = {
     const checked = checkedMessage(state, taskId, command.payload, true);
     if ("refused" in checked) return checked;
     const { body } = checked;
+    const replyTo = repliedTo(state, task, command.payload.replyTo);
+    if (replyTo === null) return { refused: NOT_IN_TASK };
     // Sent by a client: the one kind of message that can run one of the agent's commands.
-    const carries = { byClient: true as const, ...checked.carries };
+    const carries = { byClient: true as const, ...checked.carries, ...(replyTo && { replyTo }) };
     const running = state.runningTurn(taskId);
     if (running === undefined || !running.canSteer || running.stopRequested) {
       return sendToTask(state, taskId, body, newId, carries);
@@ -502,7 +554,16 @@ const PERSON: Record<string, Decider> = {
     const messageId = newId();
     const ordinal = nextOrdinal(state, taskId);
     const turnId = running.id;
-    const sent = { messageId, role: "person", text: body, ordinal, status: "steered", turnId };
+    const callsBefore = state.callCount(turnId);
+    const sent = {
+      messageId,
+      role: "person",
+      text: body,
+      ordinal,
+      status: "steered",
+      turnId,
+      callsBefore,
+    };
     const own = ownFiles(carries.files, newId);
     return {
       events: [{ kind: "message.sent", taskId, payload: { ...sent, ...carries, ...own } }],
@@ -514,6 +575,22 @@ const PERSON: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn === undefined) return { refused: "That turn does not exist." };
     const stopped = stopTurn(turn);
+    // A Stop of a failed turn whose retry has not run: that retry is not run.
+    const retry = state.retryOf(turn.id);
+    if (
+      retry !== undefined &&
+      state.pendingRetries({ taskId: turn.taskId }).some((each) => each.turnId === turn.id)
+    ) {
+      const payload = {
+        turnId: turn.id,
+        why: "stop",
+        ...(retry.retryTurnId === null ? {} : { retryTurnId: retry.retryTurnId }),
+      };
+      return {
+        events: [{ kind: "turn.retry.cancelled", taskId: turn.taskId, payload }],
+        effects: [],
+      };
+    }
     // Only a person's Stop of a turn still running, and asked once, reaches what it started.
     if (turn.status !== "running" || turn.stopRequested) return stopped;
     const reached = stopHandoffs(state, turn);
@@ -543,6 +620,9 @@ const PERSON: Record<string, Decider> = {
     if (turn === undefined || turn.status === "running" || turn.handed) {
       return { refused: ALREADY_READ };
     }
+    // Tried again: every attempt of it weighed, the whole chain, in the same commit.
+    const chain = deleteAttempts(state, message.id);
+    if (chain !== undefined) return "refused" in chain ? chain : { ...chain, effects: [] };
     return { events: [removed(turn)], effects: [] };
   },
 
@@ -637,7 +717,12 @@ const PERSON: Record<string, Decider> = {
       if (!running.canSteer || running.stopRequested) {
         return { refused: "The running turn can't take a message now. This one waits for it." };
       }
-      const payload = { messageId: message.id, queuedTurnId: turn.id, turnId: running.id };
+      const payload = {
+        messageId: message.id,
+        queuedTurnId: turn.id,
+        turnId: running.id,
+        callsBefore: state.callCount(running.id),
+      };
       return {
         events: [{ kind: "message.steered", taskId, payload }],
         effects: [
@@ -719,7 +804,10 @@ export function whyNotRunnable(
 }
 
 /** `whyNotRunnable` for the task something is in, with that task's own model. */
-const whyTaskNotRunnable = (state: StateView, of: { taskId: string }): string | undefined => {
+export const whyTaskNotRunnable = (
+  state: StateView,
+  of: { taskId: string },
+): string | undefined => {
   const task = state.task(of.taskId);
   return task === undefined ? undefined : whyNotRunnable(state, task);
 };
@@ -734,6 +822,24 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "queued") return NOTHING;
     const subscriptionId = text(command, "subscriptionId");
+    // A retry runs on the subscription it was asked for, never one its bot was moved to since, and
+    // only in the folder it may run in.
+    const retry = turn.retryOf === undefined ? undefined : state.retryOf(turn.retryOf);
+    if (retry !== undefined) {
+      const why =
+        subscriptionId !== retry.subscriptionId
+          ? "moved"
+          : !folderHolds(state, retry)
+            ? "folder"
+            : undefined;
+      if (why !== undefined) {
+        const payload = { turnId: retry.turnId, why, retryTurnId: turn.id };
+        return {
+          events: [{ kind: "turn.retry.cancelled", taskId: turn.taskId, payload }],
+          effects: [],
+        };
+      }
+    }
     const payload = {
       turnId: turn.id,
       canSteer: command.payload.canSteer === true,
@@ -817,12 +923,15 @@ const RUNNER: Record<string, Decider> = {
     const known = state.message(messageId);
     // A whole message is final.
     if (known?.status === "whole") return NOTHING;
+    // Where it came into its turn among the calls, fixed by its first piece.
+    const callsBefore = known === undefined ? state.callCount(turn.id) : known.callsBefore;
     const payload = {
       messageId,
       turnId: turn.id,
       text: String(command.payload.text ?? ""),
       status: command.payload.whole === true ? "whole" : "streaming",
       ordinal: known?.ordinal ?? nextOrdinal(state, turn.taskId),
+      ...(callsBefore === undefined ? {} : { callsBefore }),
     };
     return { events: [{ kind: "bot.message", taskId: turn.taskId, payload }], effects: [] };
   },
@@ -831,11 +940,17 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const { itemId, kind, status, title, detail, input, inputCut, startedTaskId } = command.payload;
-    // Only a task this turn's task started is named: the engine's own record says so.
+    // Only a task this turn's task started is named: the engine's own record says so. Its first
+    // turn only as this turn's call bound it.
+    const handoff = typeof startedTaskId === "string" ? state.handoffOf(startedTaskId) : undefined;
+    const firstTurn =
+      handoff?.sourceTurnId === turn.id && handoff.turnId !== null
+        ? { startedTurnId: handoff.turnId }
+        : {};
     const started =
       typeof startedTaskId === "string" &&
       state.task(startedTaskId)?.startedBy?.taskId === turn.taskId
-        ? { startedTaskId }
+        ? { startedTaskId, ...firstTurn }
         : {};
     const changes = checkedChanges(command.payload.changes);
     const total = Number(command.payload.changesTotal ?? changes?.length ?? 0);

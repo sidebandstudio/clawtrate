@@ -455,7 +455,13 @@ describe("Claude Code's sign-in from another computer", () => {
     expect(engine.entry("claude")).toMatchObject({ state: "unknown", canSignIn: true });
     const phone = await engine.device();
     expect(await ask(phone.peer, "agent.sign-in.away", { agent: "claude" })).toEqual({
-      value: { result: "started", way: "paste", url: ADDRESS, expiresAt: AWAY_SIGN_IN_LIMIT_MS },
+      value: {
+        result: "started",
+        id: expect.any(String),
+        way: "paste",
+        url: ADDRESS,
+        expiresAt: AWAY_SIGN_IN_LIMIT_MS,
+      },
     });
   });
 
@@ -471,7 +477,13 @@ describe("Claude Code's sign-in from another computer", () => {
     const other = await engine.device();
     const answer = await ask(phone.peer, "agent.sign-in.away", { agent: "claude" });
     expect(answer).toEqual({
-      value: { result: "started", way: "paste", url: ADDRESS, expiresAt: AWAY_SIGN_IN_LIMIT_MS },
+      value: {
+        result: "started",
+        id: expect.any(String),
+        way: "paste",
+        url: ADDRESS,
+        expiresAt: AWAY_SIGN_IN_LIMIT_MS,
+      },
     });
     expect(script.read("args")).toBe("auth login --claudeai");
     expect(script.read("browser")).toBe("/usr/bin/true");
@@ -621,6 +633,24 @@ describe("Claude Code's sign-in from another computer", () => {
     );
   });
 
+  it("gives each sign-in its own mark, the one its end carries on the row", async () => {
+    const engine = await awayEngine();
+    claudeScript(engine.folder, [ADDRESS], { quit: true });
+    const phone = await engine.device();
+    const first = (await ask(phone.peer, "agent.sign-in.away", { agent: "claude" })) as {
+      value: { id: string };
+    };
+    await until(() => expect(engine.entry("claude").lastSignIn).toBe("failed"));
+    expect(engine.entry("claude").lastSignInId).toBe(first.value.id);
+    claudeScript(engine.folder, [ADDRESS], { quit: true });
+    const second = (await ask(phone.peer, "agent.sign-in.away", { agent: "claude" })) as {
+      value: { id: string };
+    };
+    expect(second.value.id).not.toBe(first.value.id);
+    await until(() => expect(engine.entry("claude").lastSignInId).toBe(second.value.id));
+    expect(engine.entry("claude").lastSignIn).toBe("failed");
+  });
+
   it("takes no code once its program has ended, and ends failed", async () => {
     const engine = await awayEngine();
     claudeScript(engine.folder, [ADDRESS], { quit: true });
@@ -688,6 +718,7 @@ describe("Codex's sign-in from another computer", () => {
     expect(await ask(phone.peer, "agent.sign-in.away", { agent: "codex" })).toEqual({
       value: {
         result: "started",
+        id: expect.any(String),
         way: "device",
         url: DEVICE_PAGE,
         code: SHORT_CODE,

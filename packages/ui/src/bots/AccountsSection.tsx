@@ -22,7 +22,7 @@ import { CLAUDE_PLAN_WORDS } from "./claude-plan-words.ts";
 import { Connect, keptLabel } from "./Connect.tsx";
 import { foundChoices, FoundRows, useFindAccounts, type FoundPath } from "./FoundAccounts.tsx";
 import { Confirm } from "./Dialog.tsx";
-import { AdminBar, GrantedBar, Note, StateDot, useGranted } from "./parts.tsx";
+import { GrantedBar, Note, StateDot, useGranted } from "./parts.tsx";
 import {
   accountGroups,
   accountName,
@@ -130,15 +130,7 @@ export function useAccountsSection({
       <BackIcon />
     </button>
   );
-  const adminFoot = granted ? (
-    <GrantedBar />
-  ) : admin || engine ? null : (
-    <AdminBar
-      connection={connection}
-      info={info}
-      need="Connecting and changing accounts needs admin access."
-    />
-  );
+  const adminFoot = granted ? <GrantedBar /> : null;
 
   if (page.page === "connect") {
     return {

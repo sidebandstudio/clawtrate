@@ -79,6 +79,11 @@ describe("parseBridgeCommand for reading the accounts again", () => {
       type: "refreshAccounts",
       stamp,
     });
+    expect(parseBridgeCommand({ type: "refreshAccounts", named: true, stamp })).toEqual({
+      type: "refreshAccounts",
+      named: true,
+      stamp,
+    });
     for (const bad of [
       null,
       "made-up-studio-engine",

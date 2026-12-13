@@ -114,6 +114,7 @@ import {
 import { TASK_WORDS } from "./presentation/summary.ts";
 import { READS_STORE } from "./reads-store.ts";
 import { usePhoneReads } from "./reads.ts";
+import { TaskVisit, useTaskVisit } from "./gateway-read.ts";
 import {
   RuntimeContext,
   sampleRuntime,
@@ -186,7 +187,8 @@ function Screens({
   const workFirst = !!engine && !sample && !split;
   const [places] = useState(() => new Map<string, ReadingPlace>());
   const [visits, setVisits] = useState<string[]>([]);
-  const visiting = route.name === "task" || route.name === "new" ? route.key : null;
+  const visit = useTaskVisit(route);
+  const visiting = visit?.key;
   if (engine && visiting && visits[0] !== visiting) setVisits(recentVisits(visits, visiting));
   const following = useRef(new Set<string>());
 
@@ -1118,7 +1120,7 @@ function Screens({
       : {}),
   };
   const profileUsesRail = verticalBar && listBarActive && list !== null;
-  return (
+  const screens = (
     <View style={{ flex: 1, backgroundColor: theme.c.bg }}>
       {/* While Settings covers the panes, nothing under it keeps controls in the rail. */}
       <VerticalBarScope active={!settingsInline}>
@@ -1302,6 +1304,7 @@ function Screens({
       )}
     </View>
   );
+  return <TaskVisit.Provider value={engine ? visit : null}>{screens}</TaskVisit.Provider>;
 }
 
 export function App() {

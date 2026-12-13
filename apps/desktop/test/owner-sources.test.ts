@@ -376,8 +376,6 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/update/fetch.ts:REDIRECTS": "static, the five redirect statuses",
   "apps/desktop/src/main/machines/transport.ts:settingsText>files":
     "one call's settings files, at most 64, handed to the caller when it ends",
-  "apps/desktop/src/main/machines/transport.ts:settingsText>seen":
-    "one call's paths already read, at most 64, gone when it ends",
   "apps/desktop/src/main/machines/transport.ts:<anonymous>>chunks":
     "one program's output stream, at most its limit in bytes, gone when it ends",
   // The avatar spec (avatar.ts): constant part lists, geometry and keyframes, and one bounded cache.

@@ -40,6 +40,8 @@ import { makeHermesHome } from "../../import/test/hermes/make-hermes-home.ts";
 import {
   botEffectHandlers,
   CHAT_BATCH_MESSAGES,
+  CHOSEN_LINK,
+  CHOSEN_MISSING,
   CHOSEN_PATH_MAX_CHARS,
   CHOSEN_REFUSED,
   checkBots,
@@ -63,20 +65,22 @@ import {
   type ShellTask,
   type StoredEvent,
 } from "../src/index.ts";
+import { unescapedSpaces } from "../src/import/work.ts";
+import { createFileStore, sweepUnused } from "../src/tools/files.ts";
+import { createUploads } from "../src/tools/uploads.ts";
+import { CHAT_CHANGED, CHAT_WRITTEN_IN } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
-// A caller without `manage`, for the one test that needs one.
-const scopes = vi.hoisted(() => ({ withoutManage: false }));
+// A caller without the scopes in `drop`, for the tests that need one.
+const scopes = vi.hoisted(() => ({ drop: [] as string[] }));
 vi.mock("../src/wire/scopes.ts", async (importOriginal) => {
   const original = await importOriginal<typeof Scopes>();
   return {
     ...original,
     credentialScopes(credential: string, ownerSecret: string) {
       const given = original.credentialScopes(credential, ownerSecret);
-      return scopes.withoutManage
-        ? given?.filter((scope) => scope !== "manage" && scope !== "owner")
-        : given;
+      return given?.filter((scope) => !scopes.drop.includes(scope));
     },
   };
 });
@@ -182,8 +186,19 @@ async function engine(
     ...importEffectHandlers({ record, botsRoot, importFrom: from, engineHome: home }),
   };
   const worker = record.startWorker({ handlers });
+  // A person's files go up with the `file.put` calls, as the engine's own socket takes them.
+  const files = createFileStore(home);
+  const uploads = createUploads({
+    record,
+    files,
+    sweep: () => sweepUnused(record, files),
+    home,
+    clock,
+  });
+  onTestFinished(() => uploads.close());
   const server = await serve(record, {
     readers: importReaders({ record, importFrom: from, engineHome: home, botsRoot }),
+    callers: uploads.callers,
   });
   return { home, record, botsRoot, worker, opened, agent, peer: await owner(server.port) };
 }
@@ -192,16 +207,16 @@ type Engine = Awaited<ReturnType<typeof engine>>;
 
 let frames = 0;
 /** Sends a frame and returns its answer's value, or its reason when refused. */
-async function ask(peer: Peer, t: "read" | "command", kind: string, payload: object) {
+async function ask(peer: Peer, t: "read" | "command" | "call", kind: string, payload: object) {
   const id = `frame-${++frames}`;
   peer.send({ t, id, kind, payload });
   for (;;) {
     const frame = await peer.next();
     if (frame.id !== id) continue;
     return frame.ok === true
-      ? t === "read"
-        ? frame.value
-        : frame.made
+      ? t === "command"
+        ? frame.made
+        : frame.value
       : { refused: frame.reason };
   }
 }
@@ -580,8 +595,8 @@ describe("bringing bots over", () => {
     for (const kind of ["import.messages", "import.task", "import.bot", "import.end"]) {
       expect(await ask(e.peer, "command", kind, {})).toEqual({ refused: "unknown command" });
     }
-    scopes.withoutManage = true;
-    onTestFinished(() => void (scopes.withoutManage = false));
+    scopes.drop = ["manage", "owner"];
+    onTestFinished(() => void (scopes.drop = []));
     const { port } = await serve(e.record, {
       readers: importReaders({
         record: e.record,
@@ -1277,6 +1292,17 @@ describe("bringing bots over again after Undo", () => {
     }
   });
 
+  it("names in the preview the bot here that holds each source brought over before", async () => {
+    const { e, home } = await openclawEngine();
+    const first = await importAll(e);
+    const preview = (await ask(e.peer, "read", "import.preview", { home })) as {
+      bots: { source: string; before: boolean; botId?: string }[];
+    };
+    expect(preview.bots.map((bot) => [bot.source, bot.before, bot.botId])).toEqual(
+      first.bots.map((bot) => [bot.source, true, bot.botId]),
+    );
+  });
+
   it("makes fresh bots with their chats and routines again, and the preview counts them as new", async () => {
     const { e, home } = await openclawEngine();
     const first = await importAll(e);
@@ -1295,6 +1321,7 @@ describe("bringing bots over again after Undo", () => {
     for (const bot of preview.bots) {
       expect(bot.before).toBe(false);
       expect(bot.new).toBeUndefined();
+      expect(bot).not.toHaveProperty("botId");
     }
     expect(preview.bots[0]?.left.schedulesRemoved).toBe(1);
 
@@ -1483,6 +1510,32 @@ describe("bringing bots over again after Undo", () => {
     }
   });
 
+  /** Each bot of `ids` made a kind this build knows and doesn't offer, as a newer build would. */
+  function madeUnoffered(e: Engine, ids: string[]): void {
+    const db = new DatabaseSync(join(e.home, "record.sqlite"));
+    try {
+      for (const id of ids) db.prepare("UPDATE bots SET agent = 'opencode' WHERE id = ?").run(id);
+    } finally {
+      db.close();
+    }
+  }
+
+  it("counts a bot of a kind it doesn't offer, found up front, and writes nothing to it", async () => {
+    const { e } = await openclawEngine();
+    const first = await importAll(e);
+    const ids = first.bots.map((bot) => bot.botId as string);
+    madeUnoffered(e, ids);
+    const before = ids.map((id) => chatsOf(e, id));
+    const again = await importAll(e);
+    for (const bot of again.bots) {
+      expect(bot.left.botNotOffered).toBe(1);
+      // Nothing was written to it, so its id is not given for this run.
+      expect(bot.botId).toBe(null);
+      expect(bot.made).toBeUndefined();
+    }
+    expect(ids.map((id) => chatsOf(e, id))).toEqual(before);
+  });
+
   it("gives the id of a bot it made whose making failed, so Undo can remove it", async () => {
     const { e, home } = await openclawEngine();
     chmodSync(e.botsRoot, 0o500);
@@ -1531,6 +1584,189 @@ describe("bringing bots over again after Undo", () => {
       bots: { made?: boolean }[];
     };
     expect(read.bots.every((bot) => bot.made === true)).toBe(true);
+  });
+});
+
+describe("Undo of the chats a run added to a bot already here", () => {
+  /** Hermes chats `ids` (each its own title), new since a first run, brought by a second. */
+  async function addedChats(ids: string[], script: Partial<ScriptedAgentOptions> = {}) {
+    const made = makeHermesHome();
+    const e = await engine({ home: made.root, env: {} }, undefined, script);
+    const first = await importAll(e);
+    const db = new DatabaseSync(join(made.dir, "state.db"));
+    for (const id of ids) {
+      db.prepare(
+        "INSERT INTO sessions (id, source, started_at, title, archived) VALUES (?, 'cli', ?, ?, 0)",
+      ).run(id, T0 + 5000, id);
+      db.prepare(
+        "INSERT INTO messages (session_id, role, content, timestamp) VALUES (?, 'user', 'Hello again', ?)",
+      ).run(id, T0 + 5001);
+    }
+    db.close();
+    const again = await importAll(e);
+    const bot = again.bots[0]!;
+    const botId = bot.botId as string;
+    const taskOf = (title: string) =>
+      e.record.shell().tasks.find((task) => task.botId === botId && task.title === title)?.id;
+    return { e, made, first, again, botId, added: ids.map(taskOf) };
+  }
+
+  const tasksOfBot = (e: Engine, botId: string) =>
+    e.record
+      .shell()
+      .tasks.filter((task) => task.botId === botId)
+      .map((task) => task.id);
+
+  const undo = (e: Engine, importId: string, taskId: string | undefined, peer = e.peer) =>
+    ask(peer, "command", "import.undo.task", { importId, taskId });
+
+  /** A file put in the task and not sent: its id. */
+  async function putFile(e: Engine, taskId: string | undefined) {
+    const { uploadId } = (await ask(e.peer, "call", "file.put.begin", {
+      taskId,
+      name: "note.txt",
+      size: 2,
+    })) as { uploadId: string };
+    const bytes = Buffer.from("hi").toString("base64");
+    expect(await ask(e.peer, "call", "file.put.piece", { uploadId, offset: 0, bytes })).toEqual({
+      received: 2,
+    });
+    return uploadId;
+  }
+
+  it("removes each chat the run added, and keeps the chats the bot had before", async () => {
+    const { e, first, again, botId, added } = await addedChats(["s-new"]);
+    // A bot the first run made has none: its Undo removes the bot.
+    expect(first.bots.map((bot) => bot.added)).toEqual(first.bots.map(() => undefined));
+    expect(again.bots[0]?.added).toEqual({ [added[0]!]: { ordinal: 1, look: expect.any(String) } });
+    const before = tasksOfBot(e, botId);
+    // Its main task and the first run's chats.
+    expect(before.length).toBeGreaterThan(2);
+    expect(await undo(e, again.id, added[0])).toEqual([]);
+    expect(tasksOfBot(e, botId)).toEqual(before.filter((id) => id !== added[0]));
+    expect(e.record.view((state) => state.bot(botId))?.status).toBe("ready");
+    // A task of the bot the run didn't add is never Undo's.
+    const earlier = before.find((id) => id !== added[0]);
+    expect(await undo(e, again.id, earlier)).toEqual({
+      refused: "That import added no such task.",
+    });
+    expect(await undo(e, first.id, earlier)).toEqual({
+      refused: "That import added no such task.",
+    });
+    expect(tasksOfBot(e, botId)).toHaveLength(before.length - 1);
+  });
+
+  it("leaves a chat written in after the import, by the person or a later import, and says so", async () => {
+    const said: ScriptStep[] = [{ type: "say", pieces: ["Noted."] }];
+    const { e, made, again, botId, added } = await addedChats(["s-new", "s-two"], {
+      turns: [said],
+    });
+    expect(Object.keys(again.bots[0]?.added ?? {}).sort()).toEqual([...added].sort());
+    await ask(e.peer, "command", "message.send", { taskId: added[0], text: "One more thing" });
+    await e.worker.drain();
+    const db = new DatabaseSync(join(made.dir, "state.db"));
+    db.prepare(
+      "INSERT INTO messages (session_id, role, content, timestamp) VALUES ('s-two', 'user', 'And later', ?)",
+    ).run(T0 + 6000);
+    db.close();
+    const third = await importAll(e);
+    expect(third.bots[0]?.came.messages).toBe(1);
+    expect(third.bots[0]?.added).toBeUndefined();
+    for (const taskId of added) {
+      expect(await undo(e, again.id, taskId)).toEqual({ refused: CHAT_WRITTEN_IN });
+    }
+    expect(tasksOfBot(e, botId)).toEqual(expect.arrayContaining(added));
+  });
+
+  it("is refused while the bot is at work", async () => {
+    const asked: ScriptStep[] = [{ type: "ask", id: "q1", kind: "question", prompt: "Which?" }];
+    const { e, again, botId, added } = await addedChats(["s-new"], { turns: [asked] });
+    const main = e.record.shell().tasks.find((task) => task.botId === botId && task.isMain)!;
+    await ask(e.peer, "command", "message.send", { taskId: main.id, text: "Hello" });
+    await vi.waitFor(() =>
+      expect(e.record.view((state) => state.botTurnRunning(botId))).toBe(true),
+    );
+    expect(await undo(e, again.id, added[0])).toEqual({
+      refused: "That bot is working on a task. Stop it first.",
+    });
+    expect(tasksOfBot(e, botId)).toContain(added[0]);
+  });
+
+  it("removes nothing from a run recorded before it kept the chats it added", async () => {
+    const { e, again, botId, added } = await addedChats(["s-new"]);
+    const db = new DatabaseSync(join(e.home, "record.sqlite"));
+    db.prepare(
+      "UPDATE imports SET counts_json = json_remove(counts_json, '$.bots[0].added') WHERE id = ?",
+    ).run(again.id);
+    db.close();
+    const read = (await ask(e.peer, "read", "import.result", { importId: again.id })) as ImportRow;
+    expect(read.bots.map((bot) => bot.added)).toEqual(read.bots.map(() => undefined));
+    expect(await undo(e, again.id, added[0])).toEqual({
+      refused: "That import added no such task.",
+    });
+    expect(tasksOfBot(e, botId)).toContain(added[0]);
+  });
+
+  it("takes both manage and operate", async () => {
+    const { e, again, botId, added } = await addedChats(["s-new"]);
+    onTestFinished(() => void (scopes.drop = []));
+    for (const drop of [["manage", "owner"], ["operate"]]) {
+      scopes.drop = drop;
+      const { port } = await serve(e.record);
+      const peer = await connect(port);
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+      expect(await peer.next()).toMatchObject({ t: "welcome" });
+      expect(await undo(e, again.id, added[0], peer)).toEqual({ refused: "not allowed" });
+    }
+    expect(tasksOfBot(e, botId)).toContain(added[0]);
+  });
+
+  it("keeps a chat the person changed or put a file in, and removes one opened and read", async () => {
+    const edits: [string, string, object][] = [
+      ["s-title", "task.rename", { title: "Mine now" }],
+      ["s-pin", "task.pin", { pinned: true }],
+      ["s-archive", "task.archive", {}],
+      ["s-model", "task.model.set", { model: "gpt-5" }],
+      ["s-effort", "task.model.set", { effort: "high" }],
+      ["s-fast", "task.model.set", { fast: true }],
+    ];
+    const { e, again, botId, added } = await addedChats([
+      ...edits.map(([id]) => id),
+      "s-file",
+      "s-read",
+    ]);
+    for (const [index, [, kind, payload]] of edits.entries()) {
+      expect(await ask(e.peer, "command", kind, { taskId: added[index], ...payload })).toEqual([]);
+    }
+    const [file, read] = added.slice(edits.length);
+    const uploadId = await putFile(e, file);
+    const put = (await ask(e.peer, "call", "file.put.end", { uploadId })) as { fileId: string };
+    // Opened and read: no change of its own.
+    for (const unread of [true, false]) {
+      expect(await ask(e.peer, "command", "task.mark", { taskId: read, unread })).toEqual([]);
+    }
+    for (const taskId of [...added.slice(0, edits.length), file]) {
+      expect(await undo(e, again.id, taskId)).toEqual({ refused: CHAT_CHANGED });
+    }
+    expect(await undo(e, again.id, read)).toEqual([]);
+    const kept = added.map((id) => e.record.view((state) => state.task(id as string)?.botId));
+    expect(kept).toEqual(added.map((id) => (id === read ? undefined : botId)));
+    // Opened again, the chat still holds its file, put and not sent.
+    expect(e.record.view((state) => state.storedFile(put.fileId))).toMatchObject({
+      taskId: file,
+      messageId: null,
+    });
+  });
+
+  it("ends an upload under way into a chat Undo removed as refused, never as put", async () => {
+    const { e, again, added } = await addedChats(["s-new"]);
+    const uploadId = await putFile(e, added[0]);
+    expect(await undo(e, again.id, added[0])).toEqual([]);
+    expect(await ask(e.peer, "call", "file.put.end", { uploadId })).toEqual({
+      refused: expect.any(String),
+    });
+    expect(e.record.view((state) => state.task(added[0] as string))).toBeUndefined();
+    expect(e.record.view((state) => state.unsentFiles(Date.now() + 1))).toEqual([]);
   });
 });
 
@@ -2144,38 +2380,129 @@ describe("what the bring-over panel reads", () => {
     },
   );
 
-  it("refuses a chosen folder that fails a check, with one sentence", async () => {
+  it("refuses a chosen folder that fails a check, saying when its path has a link or nothing", async () => {
     const made = makeHome();
     const real = realpathSync(made.root);
     symlinkSync(real, join(real, "via"));
+    symlinkSync(join(real, "openclaw"), join(real, "last"));
     write(join(real, "plain/notes.md"), "");
     const e = await findsNone();
     const home = "openclaw-0123456789abcdef";
-    const refused = [
-      "openclaw", // relative
-      `${real}/plain/../openclaw`, // not resolved
-      `${real}/openclaw/`, // not resolved: a separator at its end
-      `${real}/open\nclaw`, // not one line
-      `/${"x".repeat(CHOSEN_PATH_MAX_CHARS)}`, // too long
-      join(real, "via/openclaw"), // a link on the way
-      join(real, "plain"), // not a home
-      join(real, "plain/notes.md"), // not a folder
-      join(real, "gone"), // not there
-      42,
+    const refused: [unknown, string][] = [
+      ["openclaw", CHOSEN_REFUSED], // relative
+      [`${real}/plain/../openclaw`, CHOSEN_REFUSED], // not resolved
+      [`${real}/openclaw/`, CHOSEN_REFUSED], // not resolved: a separator at its end
+      [`${real}/open\nclaw`, CHOSEN_REFUSED], // not one line
+      [`/${"x".repeat(CHOSEN_PATH_MAX_CHARS)}`, CHOSEN_REFUSED], // too long
+      [join(real, "via/openclaw"), CHOSEN_LINK], // a link on the way
+      [join(real, "last"), CHOSEN_LINK], // a link at its end
+      [join(real, "plain"), CHOSEN_REFUSED], // not a home
+      [join(real, "plain/notes.md"), CHOSEN_REFUSED], // not a folder
+      [join(real, "gone"), CHOSEN_MISSING], // not there
+      [join(real, "gone/openclaw"), CHOSEN_MISSING], // a folder on the way not there
+      [42, CHOSEN_REFUSED],
     ];
-    for (const path of refused) {
+    for (const [path, refusal] of refused) {
       expect(await ask(e.peer, "read", "import.homes", { path }), String(path)).toEqual({
-        refused: CHOSEN_REFUSED,
+        refused: refusal,
       });
       expect(await ask(e.peer, "read", "import.preview", { home, path }), String(path)).toEqual({
-        refused: CHOSEN_REFUSED,
+        refused: refusal,
       });
     }
+    // A client that knows only the one sentence still reads each as a refusal.
+    for (const refusal of [CHOSEN_LINK, CHOSEN_MISSING]) expect(refusal).toContain(CHOSEN_REFUSED);
     // The command refuses what the text shows.
     const start = { home, bots: ["x"], agent: "codex" };
     expect(await ask(e.peer, "command", "import.start", { ...start, path: "openclaw" })).toEqual({
       refused: CHOSEN_REFUSED,
     });
+  });
+
+  /** A home in `My Bots`, and the path to it as a terminal completes it, `My\ Bots`. */
+  const escapedHome = () => {
+    const made = makeHome();
+    const real = realpathSync(made.root);
+    mkdirSync(join(real, "My Bots"));
+    renameSync(made.dir, join(real, "My Bots/.openclaw"));
+    return {
+      real,
+      typed: `${real}/My\\ Bots/.openclaw`,
+      literal: join(real, "My\\ Bots/.openclaw"),
+    };
+  };
+
+  it("undoes a terminal's escaped spaces only where `/` separates a path's parts", () => {
+    expect(unescapedSpaces("/srv/My\\ Bots/.openclaw", "/")).toBe("/srv/My Bots/.openclaw");
+    expect(unescapedSpaces("/srv/bots", "/")).toBeUndefined();
+    // On Windows this is ` old` inside `Bots`: undone, it would be `Bots old`, in another parent.
+    expect(unescapedSpaces("C:\\srv\\Bots\\ old", "\\")).toBeUndefined();
+  });
+
+  it("takes a typed path whose spaces a terminal escaped, and brings its bots over", async () => {
+    const { real, typed } = escapedHome();
+    const e = await findsNone();
+    const { homes } = (await ask(e.peer, "read", "import.homes", { path: typed })) as Homes;
+    expect(homes).toEqual([expect.objectContaining({ product: "openclaw", name: ".openclaw" })]);
+    const plain = join(real, "My Bots/.openclaw");
+    expect(await ask(e.peer, "read", "import.homes", { path: plain })).toEqual({ homes });
+    const home = homes[0]?.id as string;
+    const preview = (await ask(e.peer, "read", "import.preview", { home, path: typed })) as Preview;
+    const bots = preview.bots.map((bot) => bot.source);
+    expect(bots).toHaveLength(2);
+    const started = (await ask(e.peer, "command", "import.start", {
+      home,
+      path: typed,
+      bots,
+      agent: "codex",
+    })) as string[];
+    await e.worker.drain();
+    expect(e.record.view((state) => state.importRow(started[0] as string))?.status).toBe("done");
+    // Only `\ ` is undone.
+    write(join(real, "Bots (old)/config.yaml"), "");
+    expect(await ask(e.peer, "read", "import.homes", { path: `${real}/Bots\\ (old)` })).toEqual({
+      homes: [expect.objectContaining({ product: "hermes", name: "Bots (old)" })],
+    });
+    expect(await ask(e.peer, "read", "import.homes", { path: `${real}/Bots\\ \\(old\\)` })).toEqual(
+      { refused: CHOSEN_MISSING },
+    );
+  });
+
+  it("takes a folder named with the backslash as typed first, and its refusal is the answer", async () => {
+    const { real, typed, literal } = escapedHome();
+    const e = await findsNone();
+    const homes = () => ask(e.peer, "read", "import.homes", { path: typed });
+    // A backslash may be part of a folder's name: one named so is the folder typed.
+    write(join(literal, "config.yaml"), "");
+    expect(await homes()).toEqual({ homes: [expect.objectContaining({ product: "hermes" })] });
+    // Something there that isn't a home, or a link, is refused, though `My Bots` holds one.
+    rmSync(join(literal, "config.yaml"));
+    expect(await homes()).toEqual({ refused: CHOSEN_REFUSED });
+    rmSync(literal, { recursive: true });
+    symlinkSync(join(real, "My Bots/.openclaw"), literal);
+    expect(await homes()).toEqual({ refused: CHOSEN_LINK });
+  });
+
+  it("checks a typed path's home again when the import runs: a folder named as typed put there since ends it", async () => {
+    const { typed, literal } = escapedHome();
+    const e = await findsNone();
+    const { homes } = (await ask(e.peer, "read", "import.homes", { path: typed })) as Homes;
+    const home = homes[0]?.id as string;
+    const preview = (await ask(e.peer, "read", "import.preview", { home, path: typed })) as Preview;
+    // The path as typed now names another home, whose id isn't the one the import was given.
+    write(join(literal, "openclaw.json"), "{}");
+    const started = (await ask(e.peer, "command", "import.start", {
+      home,
+      path: typed,
+      bots: preview.bots.map((bot) => bot.source),
+      agent: "codex",
+    })) as string[];
+    await e.worker.drain();
+    expect(e.record.view((state) => state.importRow(started[0] as string))).toMatchObject({
+      status: "failed",
+      failure: "homeNotFound",
+    });
+    expect(e.record.shell().bots).toEqual([]);
   });
 
   it("checks a chosen folder on the disk again when the import runs: a link put on the way ends it", async () => {

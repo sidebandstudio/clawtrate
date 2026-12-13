@@ -7535,7 +7535,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: hidden controls: a task has no Computer row, Settings no Home and chats, Usage only the limits, the composer no skill to attach, and a held message no Reply",
+    "on the engine: hidden controls: a task has no Computer row, Settings no Home and chats, Usage only the limits, and the composer no skill to attach; a held message still offers Reply",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -7559,7 +7559,7 @@ describe("the iOS app", () => {
             notSee({ id: "token-chip" }),
           ]);
           await shoot(`engine-hidden-composer-${tag}`, "dark");
-          // Held, the bot's reply offers React and Copy but no Reply: the engine keeps no reply's
+          // Held, the bot's sent reply offers Reply, React and Copy: the engine keeps a reply's
           // reference. Sent once: Ada's second turn holds until it is stopped.
           if (tag === "default")
             await steps("engine-hidden-reply", [
@@ -7568,9 +7568,9 @@ describe("the iOS app", () => {
               waitGone({ id: "stop" }, 60_000),
               { longPressOn: { text: lit(ENGINE_REPLY) } },
               waitFor("Select Text", 10_000),
+              see("Reply"),
               see("React"),
               see("Copy"),
-              notSee("Reply"),
               tap("Cancel"),
               waitGone("Select Text", 10_000),
             ]);
@@ -11055,7 +11055,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-061 F-096 F-281 F-282: on iPhone, paired with write, during a run the mode word opens the send menu in the system's sheet; Queue after this turn waits as Queued with Send now and Cancel, Cancel takes it away, and Start as new task starts one under the same bot while this chat stays open",
+    "on the engine: F-061 F-096 F-281 F-282: on iPhone, paired with write, during a run whose turn takes no message the mode word reads Queue; the message waits as Queued with Edit and Cancel and no Send now, Cancel takes it away, and Start as new task from the mode word's sheet starts one under the same bot while this chat stays open",
     { tags: ["engine"] },
     async ({ annotate }) => {
       const { engine, bot, newTask, held, goOn, working } = await holdingBot("Clove", ENGINE_BRIEF);
@@ -11087,14 +11087,15 @@ describe("the iOS app", () => {
         tap({ id: "send" }),
         waitFor({ id: "stop", text: "Stop Clove" }, 120_000),
         typeInto("composer-field", queued),
-        waitFor({ id: "mode-word", text: "How to send: Steer" }, 10_000),
-        ...menu("Queue after this turn"),
+        // This engine's turns take no message, so the engine queues it.
         waitFor({ id: "mode-word", text: "How to send: Queue" }, 10_000),
         tap({ id: "send" }),
         // The row reads as one element, its state after its words.
         waitFor({ id: "outgoing-waiting", text: `${lit(queued)}, Queued` }, 30_000),
-        see({ id: "outgoing-sendQueuedNow", text: "Send now" }),
+        see({ id: "outgoing-takeBackMessage", text: "Edit" }),
         see({ id: "outgoing-cancelQueued", text: "Cancel" }),
+        // The engine refuses Send now next to a turn that takes no message.
+        notSee({ id: "outgoing-sendQueuedNow" }),
       ]);
       await shoot("modes-queued");
       // Cancel takes it away, and the run goes on.

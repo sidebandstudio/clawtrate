@@ -1,8 +1,9 @@
 // Notifications to a device with no socket open: the engine asks a sender to notify the push
-// address the device gave. What is sent names the moment's kind and ids alone: the sender has its
-// own fixed words for each kind, and nothing a bot or a person wrote ever leaves in one.
+// address the device gave. What is sent names the moment's kind and ids, and the sender has its
+// own fixed words for each kind. A bot's words leave only as a brief sealed to the device's key.
 import type { StateView, StoredEvent } from "../types.ts";
 import { ENGINE_PUSH, httpsAddressProblem } from "../address.ts";
+import { sealBrief, type PushKey } from "./brief.ts";
 
 /**
  * What happened: a question or an approval card waits, a turn ended finished or failed, or a
@@ -12,7 +13,7 @@ export type PushKind = "question" | "approval" | "finished" | "failed" | "routin
 
 /** The environment setting that names the sender's address, https only. */
 export const PUSH_URL_ENV = "CLAWTRATE_ENGINE_PUSH_URL";
-/** A notification's whole body is this many bytes at most; the bot's name is cut to fit. */
+/** A notification's whole body is this many bytes at most: a brief that won't fit is omitted. */
 export const PUSH_BODY_MAX_BYTES = 2048;
 /** A network error or a 5xx is tried once more, this long after. */
 export const PUSH_RETRY_MS = 1000;
@@ -61,40 +62,26 @@ export interface PushMoment {
   engineId: string;
   botId: string;
   taskId: string;
-  botName: string;
+  /** The bot's words for the moment (`briefOf`), never sent but sealed. */
+  brief?: string;
 }
 
-/** A device with a push address. */
+/** A device with a push address, and the key its briefs are sealed to when it gave one. */
 export interface PushTarget {
   id: string;
   address: string;
+  key: PushKey | null;
 }
 
-/** Controls, bidi marks and line breaks become spaces, and runs of space one. */
-const cleanName = (name: string): string =>
-  name
-    .replace(/[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu, " ")
-    .replace(/\s+/gu, " ")
-    .trim();
-
-const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
-/** The JSON body for `address`: the six fields alone, the bot's name cleaned and cut to fit the bound. */
-export function pushBody(address: string, moment: PushMoment): string {
-  const { kind, engineId, botId, taskId } = moment;
-  const body = (botName: string): string =>
-    JSON.stringify({ address, kind, engineId, botId, taskId, botName });
-  const room = PUSH_BODY_MAX_BYTES - Buffer.byteLength(body(""));
-  let name = "";
-  let used = 0;
-  // Whole characters only, as written in JSON.
-  for (const { segment } of graphemes.segment(cleanName(moment.botName))) {
-    const bytes = Buffer.byteLength(JSON.stringify(segment)) - 2;
-    if (used + bytes > room) break;
-    name += segment;
-    used += bytes;
+export function pushBody(address: string, moment: PushMoment, key: PushKey | null): string {
+  const { kind, engineId, botId, taskId, brief } = moment;
+  // Older senders require a string and use the app title when it is empty.
+  const body = { address, kind, engineId, botId, taskId, botName: "" };
+  if (key !== null && brief !== undefined) {
+    const sealed = JSON.stringify({ ...body, brief: sealBrief(key, brief) });
+    if (Buffer.byteLength(sealed) <= PUSH_BODY_MAX_BYTES) return sealed;
   }
-  return body(name);
+  return JSON.stringify(body);
 }
 
 /**
@@ -188,7 +175,7 @@ const timeZoneOf = (value: unknown): string | undefined => {
  * payload with an address alone. Undefined when any part given can't be used.
  */
 export function pushChoicesFrom(payload: Record<string, unknown>): PushChoices | undefined {
-  if (!only(payload, ["address", "quiet", "off", "tasks"])) return undefined;
+  if (!only(payload, ["address", "key", "quiet", "off", "tasks"])) return undefined;
   const { quiet, off, tasks } = payload;
   const choices: PushChoices = {};
   if (quiet !== undefined) {
@@ -333,7 +320,7 @@ export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
           continue;
         }
         inFlight += 1;
-        void deliver(target, pushBody(target.address, moment))
+        void deliver(target, pushBody(target.address, moment, target.key))
           .catch(() => {})
           .finally(() => (inFlight -= 1));
       }

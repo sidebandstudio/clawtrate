@@ -27,7 +27,15 @@ import {
   type Store,
   type Task,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   AccessibilityInfo,
   Alert,
@@ -57,7 +65,7 @@ import {
 } from "../../../../packages/ui/src/task-menu.ts";
 import { forgetDeletedTask } from "../deleted-task.ts";
 import { draftKey } from "../drafts.ts";
-import { useOpenedOn } from "../gateway-read.ts";
+import { TaskVisit, useOpenedOn } from "../gateway-read.ts";
 import { elsewhere, refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
 import {
   archivedSheet,
@@ -243,7 +251,7 @@ export function useTaskActions({
   const [gone, setGone] = useState<ReadonlyMap<string, number | null>>(() => new Map());
 
   const tasks = state.tasksByBot[bot.id] ?? [];
-  const listedNow = () => latest.current.state.tasksByBot[bot.id] ?? [];
+  const listedNow = () => client.store.get().tasksByBot[bot.id] ?? [];
   // A rename sheet belongs to its task on its gateway: either gone, it closes and sends nothing.
   if (
     renaming &&
@@ -405,9 +413,18 @@ export function useTaskActions({
     });
   };
 
+  const visit = useContext(TaskVisit);
   const mark = (task: Task, unread: boolean, at: GatewayStamp) =>
     void run(TASK_FAILED.mark(unread), async () => {
-      await send({ type: "markTask", key: task.key, unread, opened: false, stamp: at });
+      const kept = visit?.key === task.key ? visit.keptUnread : null;
+      const before = kept?.current;
+      if (kept) kept.current = unread;
+      try {
+        await send({ type: "markTask", key: task.key, unread, opened: false, stamp: at });
+      } catch (failure) {
+        if (kept) kept.current = before ?? null;
+        throw failure;
+      }
     });
 
   const regenerate = async (held: HeldTask, at: GatewayStamp) => {

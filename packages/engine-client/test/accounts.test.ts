@@ -157,6 +157,48 @@ describe("accounts' words on the engine", () => {
     expect(ENGINE_AGENT_NAMES).toEqual(AGENT_NAMES);
   });
 
+  it("places a program on the computer only once a look has found it there", () => {
+    const defaults = [subscription("codex"), subscription("claude")];
+    const lines = (state: ClawtrateState) =>
+      state.accounts.accounts.map((each) => [each.status, each.detail]);
+    // The first look still runs for Codex; Claude Code's was cut short.
+    const first = foldAccounts(
+      welcomedOn(MAC),
+      shellOf(defaults, [
+        agentRow("codex", { state: "looking" }),
+        agentRow("claude", { state: "unchecked" }),
+      ]),
+      READ,
+      10,
+    );
+    expect(lines(first)).toEqual([
+      [null, "Through Codex."],
+      ["unchecked", "Through Claude Code."],
+    ]);
+    // Codex is found; a look at Claude Code runs again, and keeps it unchecked meanwhile.
+    const found = foldAccounts(
+      first,
+      shellOf(defaults, [agentRow("codex"), agentRow("claude", { state: "looking" })]),
+      READ,
+      11,
+    );
+    expect(lines(found)).toEqual([
+      ["ok", "Through Codex on this Mac."],
+      ["unchecked", "Through Claude Code."],
+    ]);
+    // A look again keeps what the last one found.
+    const again = foldAccounts(
+      found,
+      shellOf(defaults, [agentRow("codex", { state: "looking" }), agentRow("claude")]),
+      READ,
+      12,
+    );
+    expect(lines(again)).toEqual([
+      ["ok", "Through Codex on this Mac."],
+      ["ok", "Through Claude Code on this Mac."],
+    ]);
+  });
+
   it("stays ready when a subscription is added while a look runs: the new account takes its agent's state", () => {
     const defaults = [subscription("codex"), subscription("claude")];
     const ready = foldAccounts(

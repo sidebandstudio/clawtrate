@@ -1,14 +1,15 @@
 import {
+  atMenuRows,
   isPersonsOwn,
   isStopNow,
   jsonTextLength,
   MAX_MENU_QUERY_CHARS,
   MAX_MENU_ROWS,
+  MAX_SHOWN,
   parseThreadLinkMarkdown,
   UNTITLED_THREAD,
   THREAD_DRAG_TYPE,
   threadChip,
-  threadMentionRows,
   withThreadLinks,
   MAX_MESSAGE_CHARS,
   MAX_MESSAGE_JSON_CHARS,
@@ -58,6 +59,7 @@ import {
   type ComposerView,
   type SendMode,
 } from "./live.ts";
+import { AT_MENU_WORDS, ForeignAnswerError, linkableInBatches, shownAt } from "./at-menu.ts";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import {
   chipTag,
@@ -65,7 +67,6 @@ import {
   leadingCommand,
   tasksRefusal,
   matches,
-  MAX_SHOWN,
   MENU_WORDS,
   menuAt,
   OWN_MARK,
@@ -265,7 +266,11 @@ type MenuState = {
 export function MenuFailed({ error, failure }: { error: string; failure?: unknown }) {
   return (
     <p className="composer-menu-note" role="alert">
-      {isNotAvailable(failure) ? notAvailableWords("This menu") : MENU_WORDS.failed(error)}
+      {failure instanceof ForeignAnswerError
+        ? AT_MENU_WORDS.unavailable
+        : isNotAvailable(failure)
+          ? notAvailableWords("This menu")
+          : MENU_WORDS.failed(error)}
     </p>
   );
 }
@@ -929,17 +934,24 @@ export function Composer({
         loading: true,
       }));
       // "@" lists the tasks the list holds too, after the gateway's bots and routines: those the
-      // client would link.
+      // client would link, with room kept for this bot's (`atMenuRows`).
       const tasks =
         trigger === "@" && threadLinks
           ? threadLinks.tasks.filter((task) => task.key !== taskKey)
           : [];
+      // Asked of the engine the list is of, in groups the bridge takes, so a long list loses none;
+      // a group that fails, or answers for another engine, fails the read, which the menu says,
+      // never "no tasks". Once this read is no longer the latest, no further group goes (F-070).
+      const engineAsked = gatewayNow;
       const linkable =
-        tasks.length === 0
+        tasks.length === 0 || engineAsked === null
           ? Promise.resolve([])
-          : bridge
-              .invoke({ type: "linkTasks", keys: tasks.map((task) => task.key) })
-              .catch(() => []);
+          : linkableInBatches(
+              (command) => bridge.invoke(command),
+              tasks.map((task) => task.key),
+              engineAsked,
+              () => asked === menuRead.current,
+            );
       void Promise.all([
         bridge.invoke({
           type: "readComposerMenu",
@@ -952,15 +964,14 @@ export function Composer({
         ([gatewayRows, links]) => {
           if (asked !== menuRead.current) return;
           const keys = new Set(links.map(({ link }) => link.key));
-          const rows = [
-            ...gatewayRows,
-            ...threadMentionRows(
-              tasks.filter((task) => keys.has(task.key)),
-              gatewayNow,
-              taskKey,
-              (id) => threadLinks?.bot(id)?.name ?? null,
-            ),
-          ];
+          const rows = atMenuRows(
+            gatewayRows,
+            bot.id,
+            tasks.filter((task) => keys.has(task.key)),
+            gatewayNow,
+            taskKey,
+            (id) => threadLinks?.bot(id)?.name ?? null,
+          );
           const settled: MenuState = {
             trigger,
             query,
@@ -1003,27 +1014,42 @@ export function Composer({
         },
       );
     },
-    [bridge, taskKey, threadLinks, gatewayNow],
+    [bridge, bot.id, taskKey, threadLinks, gatewayNow],
   );
   // An attach or Undo changed the task's "/" list, and a read from before may still list it as it
   // was. An open "/" menu reads again, which drops that read. A menu that opens later reads anyway,
   // and an open "@" menu, which lists no skills, already replaced it.
+  // Another engine: no answer read from the last one is shown, settled or still on its way. An
+  // open menu ("/" or "@") is read again here; anything else read before is let go, so the next
+  // open of a menu reads this engine's.
+  const menuEngine = useRef(gatewayNow);
+  useEffect(() => {
+    if (menuEngine.current === gatewayNow) return;
+    menuEngine.current = gatewayNow;
+    menuRead.current++;
+    const live = pickerRef.current;
+    if (live && live.query.length <= MAX_MENU_QUERY_CHARS)
+      readMenu(live.trigger, live.query, false);
+    else setMenuRows(null);
+  }, [gatewayNow, readMenu]);
+
   const skillsChanged = () => {
     const live = pickerRef.current;
     if (live?.trigger === "/" && live.query.length <= MAX_MENU_QUERY_CHARS)
       readMenu("/", live.query, false);
   };
   const queryTooLong = picker !== null && picker.query.length > MAX_MENU_QUERY_CHARS;
-  const shownRows =
+  const matchedRows =
     picker && !queryTooLong && menuRows?.trigger === picker.trigger && menuRows.rows
-      ? menuRows.rows
-          .filter((row) => {
-            // While Undo takes a skill off, nothing is attached: its late answer would undo that too.
-            if (row.attach && detaching !== null) return false;
-            return matches(row, picker.query);
-          })
-          .slice(0, MAX_SHOWN)
+      ? menuRows.rows.filter((row) => {
+          // While Undo takes a skill off, nothing is attached: its late answer would undo that too.
+          if (row.attach && detaching !== null) return false;
+          return matches(row, picker.query);
+        })
       : [];
+  // "@" typed: the closest matches first, before the menu is cut; it says when more matched.
+  const atShown = picker?.trigger === "@" ? shownAt(matchedRows, picker.query) : null;
+  const shownRows = atShown?.rows ?? matchedRows.slice(0, MAX_SHOWN);
   const menuLoading =
     picker !== null &&
     (menuRows === null ||
@@ -1041,8 +1067,22 @@ export function Composer({
     !queryTooLong &&
     (menuLoading || (menuRows !== null && menuRows.error !== null) || shownRows.length > 0);
   const watchCaret = (value: string, caret: number) => {
+    // An "@" query goes on past a space only while it continues the open "@" menu and the list may
+    // still hold a match: before it is read, while it may hold more than was read, or while a row
+    // read matches. A read that completed with nothing matching closes the menu, the words kept. A
+    // read of these words that failed keeps saying so, as no title can be told missing from it;
+    // typing on closes it, the words kept.
+    const continues = (phrase: string, start: number) =>
+      picker?.trigger === "@" &&
+      picker.start === start &&
+      menuRows?.trigger === "@" &&
+      (menuRows.error !== null
+        ? menuRows.query === phrase
+        : menuRows.rows === null ||
+          !menuRows.complete ||
+          menuRows.rows.some((row) => matches(row, phrase)));
     // "/" only at the start, and only while no skill or command is chosen (`menuAt`).
-    const at = menuAt(value.slice(0, caret), tokens.length > 0);
+    const at = menuAt(value.slice(0, caret), tokens.length > 0, continues);
     if (!at) {
       setPicker(null);
       return;
@@ -1175,6 +1215,8 @@ export function Composer({
     );
   };
 
+  // An "@" query that went on past a space (`menuAt`): a single word or a "/" never holds one.
+  const continuedPhrase = picker?.trigger === "@" && /\s/.test(picker.query);
   const onFieldKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (pickerOpen && !event.nativeEvent.isComposing) {
       if (event.key === "Escape") {
@@ -1198,9 +1240,10 @@ export function Composer({
           choose(shownRows[Math.min(active, shownRows.length - 1)]!);
           return;
         }
-      } else if (choosing && menuRereading && !isTypedStop(text)) {
+      } else if (choosing && menuRereading && !isTypedStop(text) && !continuedPhrase) {
         // Reading again over an earlier answer with no matching row yet: Enter and Tab wait for
-        // the rows, and never send the typed query as words. A typed stop never waits on a list.
+        // the rows, and never send the typed query as words. A typed stop never waits on a list,
+        // nor do words an "@" query went on with past a space: those are the field's own.
         event.preventDefault();
         return;
       }
@@ -1687,6 +1730,14 @@ export function Composer({
                   ))}
                 </ul>
               )}
+              {atShown?.more && !menuRows?.error && (
+                <p
+                  className="composer-menu-note composer-menu-more"
+                  data-testid="composer-menu-more"
+                >
+                  {AT_MENU_WORDS.more(MAX_SHOWN)}
+                </p>
+              )}
             </div>
           )}
           <QuoteChips
@@ -2042,7 +2093,10 @@ export function ShelfRow({
    * now, Edit and Cancel do nothing and say so; nothing pressed is kept to go later.
    */
   offline?: boolean;
-  /** On the engine a queued message offers Edit too. */
+  /**
+   * On the engine a queued message offers Edit too, but not a reply in a thread: the composer
+   * cannot hold the message it answers, so its words would go back without it.
+   */
   engine?: boolean;
   /** Runs an action whose control then goes away, keeping focus somewhere useful. */
   act: (action: () => unknown) => void;
@@ -2158,7 +2212,7 @@ export function ShelfRow({
       <span className="shelf-text">
         <b>{held ? "Held until you answer" : "Queued"}</b> <span>{message.text}</span>
       </span>
-      {(held || engine) && edit}
+      {(engine ? !message.replyToId : held) && edit}
       {!held && !stopping && !asking && (
         <button
           type="button"

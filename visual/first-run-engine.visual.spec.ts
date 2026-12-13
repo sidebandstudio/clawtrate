@@ -66,22 +66,25 @@ async function agents(page: Page, rows: EngineAgent[], computer = "this Mac", ow
 }
 
 /**
- * The engine's answer to each of the page's calls by its type: a value, `hold` (none comes) or
- * `refuse`. The calls made are kept in `window.agentCalls`.
+ * The engine's answer to each of the page's calls by its type: a value, `hold` (none comes until
+ * `release`) or `refuse`. The calls made are kept in `window.agentCalls`.
  */
 async function answers(page: Page, given: Record<string, unknown>) {
   await page.evaluate((given) => {
     const host = window as unknown as {
       clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
       agentCalls: unknown[];
+      agentHeld: Record<string, (answer: unknown) => void>;
     };
     const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
     host.agentCalls = [];
+    host.agentHeld = {};
     host.clawtrateFixture.invoke = (command) => {
       if (!(command.type in given)) return invoke(command);
       host.agentCalls.push(command);
       const answer = given[command.type];
-      if (answer === "hold") return new Promise(() => {});
+      if (answer === "hold")
+        return new Promise((resolve) => (host.agentHeld[command.type] = resolve));
       if (answer === "refuse") return Promise.reject(new Error("refused"));
       return Promise.resolve(answer);
     };
@@ -100,6 +103,16 @@ const engineStamp = (page: Page) =>
     const { gatewayId, target } = clawtrateFixture.getState().connection;
     return { gatewayId, target };
   });
+
+/** The held call of `type`, answered now with `answer`. */
+const release = (page: Page, type: string, answer: unknown) =>
+  page.evaluate(
+    ([type, answer]) =>
+      (window as unknown as { agentHeld: Record<string, (answer: unknown) => void> }).agentHeld[
+        type as string
+      ]!(answer),
+    [type, answer] as const,
+  );
 
 /** The page, open by itself on the engine owner's first run, over New bot's own. */
 async function firstRun(
@@ -687,25 +700,25 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       await firstRun(page, [row("codex", "not-signed-in")], "studio", false);
       // Before its code comes, the step says what it does without one.
-      await answers(page, { signInAgent: "hold" });
+      await answers(page, { signInAgent: "hold", stopAgentSignIn: undefined });
       const codex = agentRow(page, "codex");
       await codex.getByRole("button", { name: "Sign in" }).click();
       await expect(codex).toContainText("Sign in with a code on OpenAI's page.");
       await expect(codex).not.toContainText("this code");
-      await answers(page, {
-        signInAgent: {
-          result: "started",
-          way: "device",
-          url: "javascript:alert(1)",
-          code: "WXRT-4KQ9",
-          expiresAt: LATER,
-        },
-        stopAgentSignIn: undefined,
+      // That one start's answer, with a page that isn't https: no second start is pressed for it.
+      await release(page, "signInAgent", {
+        result: "started",
+        way: "device",
+        url: "javascript:alert(1)",
+        code: "WXRT-4KQ9",
+        expiresAt: LATER,
       });
-      await codex.getByRole("button", { name: "Sign in" }).click();
       await expect(codex).toContainText("Sign-in didn't finish.");
       await expect(codex.getByRole("link")).toHaveCount(0);
       await expect(codex.locator("code")).toHaveCount(0);
+      expect(
+        (await calls(page)).filter((each) => (each as { type: string }).type === "signInAgent"),
+      ).toHaveLength(1);
     });
 
     test("two quick submits of the code send it once", async ({ page }) => {
@@ -1377,12 +1390,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(claude).toContainText(there("Claude Code"));
       await reconnect(page);
       await expect(claude).toContainText(there("Claude Code"));
-      // Codex asks this engine; another takes its place before the answer comes.
+      // Codex asks this engine; another takes its place before the answer comes. The step's Sign in
+      // waits for that answer on this engine alone: on the next it can be pressed, and holds focus.
       await codex.getByRole("button", { name: "Sign in" }).click();
       const step = codex.locator(".fr-step").getByRole("button", { name: "Sign in" });
-      await step.focus();
+      await expect(step).toBeDisabled();
       await reconnect(page, { gatewayId: "made-up-workshop-engine", computer: "workshop" });
       const workshop = await engineStamp(page);
+      await expect(step).toBeEnabled();
+      await step.focus();
       await answer(page, { result: "failed", reason: "not-supported" });
       await expect(codex).toContainText("Sign in with a code on OpenAI's page.");
       await expect(codex).not.toContainText(there("Codex"));

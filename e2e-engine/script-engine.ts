@@ -36,6 +36,7 @@ export const SAID = {
   notes: "That file does not exist, so the step failed. I will carry on without it.",
   readTask: "I read the task you gave me.",
   started: "I started a task for the hedge.",
+  startedSlow: "I started a task for the path.",
   draftAfter: "Want it shorter?",
   draftText: "Fair. Mine sits on two open projects and says so in the readme.",
 } as const;
@@ -54,6 +55,12 @@ export const DRAFT_REPLY =
 
 /** The brief and name of the task the "start a task" script starts. */
 export const HEDGE = { title: "Trim the hedge", brief: "Trim the hedge along the lane." } as const;
+
+/**
+ * The brief and name of the task the "start a slow task" script starts: its brief is a busy run,
+ * so the started task works until the check calls `release`.
+ */
+export const SWEEP = { title: "Sweep the path", brief: "Sweep the path as a busy run." } as const;
 
 const work = (
   id: string,
@@ -117,6 +124,12 @@ function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
     ];
   if (/\bstuck call\b/i.test(text))
     return [work("stuck", "tool_call", "coder: slow task"), { type: "pause", ms: 3_600_000 }];
+  if (/\bsteer me, then stay quiet\b/i.test(text))
+    return [
+      { type: "say", pieces: [STEER_ME] },
+      { type: "pause", ms: 1 },
+      work("look", "command", "ls photos", { status: "completed", detail: "2026" }),
+    ];
   if (/\bsteer me thrice\b/i.test(text))
     return [
       { type: "say", pieces: [STEER_ME] },
@@ -133,6 +146,16 @@ function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
         input: { message: HEDGE.brief, title: HEDGE.title },
       },
       { type: "say", pieces: [SAID.started] },
+    ];
+  if (/\bstart a slow task\b/i.test(text))
+    return [
+      {
+        type: "tool",
+        id: "start",
+        tool: "start_task",
+        input: { message: SWEEP.brief, title: SWEEP.title },
+      },
+      { type: "say", pieces: [SAID.startedSlow] },
     ];
   const link = turn.links?.[0];
   if (/\bread the linked task\b/i.test(text) && link !== undefined)

@@ -140,6 +140,10 @@
         - button "Sun"
       - text: At
       - textbox "At": 08:00
+      - text: Time zone
+      - combobox "Time zone":
+        - option "Auto-detect (New York)" [selected]
+      - paragraph: Writes this device's zone, America/New_York. It does not follow the device later.
       - paragraph: "Runs on Mondays and Fridays at 8:00 AM, New York time. Next: Fri Nov 20, 8:00 AM, then Mon Nov 23, Fri Nov 27."
       - group: More
     - paragraph: It runs first at its next time; creating it doesn't run it.

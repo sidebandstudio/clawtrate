@@ -865,8 +865,8 @@ describe("F-689: a held credential the gateway shortened, on iPhone (#1944)", ()
 });
 
 // On the engine: your message and Otto's answer on a real engine in this process
-// (fixtures/engine-chat.ts), the chat drawn over its client. The engine keeps no reply's reference,
-// so its sheet has no Reply; it cuts no message, so nothing is read whole from Show all.
+// (fixtures/engine-chat.ts), the chat drawn over its client. The engine keeps a reply's reference,
+// so its sheet has Reply; it cuts no message, so nothing is read whole from Show all.
 
 const YOU = `Is the disk full?\nMy token is ${SECRET}`;
 
@@ -970,18 +970,18 @@ const sentOn = (chat: EngineChat) =>
   (chat.sent("message.send") as Array<{ text: string }>).map((each) => each.text);
 
 describe("touching and holding a message on iPhone, on the engine (#54)", () => {
-  it("F-243: opens the system's sheet headed by when the message was stored, with React, Copy and Select Text, and no Reply", async () => {
+  it("F-243: opens the system's sheet headed by when the message was stored, with Reply, React, Copy and Select Text", async () => {
     const chat = await onEngine();
     const drawn = await drawEngine(chat);
     await hold(drawn, yours(drawn));
     expect(sheet()).toEqual({
       title: fullDate(itemOf(chat, "user").timestamp!),
-      choices: ["React", "Copy", "Select Text"],
+      choices: ["Reply", "React", "Copy", "Select Text"],
     });
     await hold(drawn, theirs(drawn));
     expect(sheet()).toEqual({
       title: fullDate(itemOf(chat, "assistant").timestamp!),
-      choices: ["React", "Copy", "Select Text"],
+      choices: ["Reply", "React", "Copy", "Select Text"],
     });
   });
 
@@ -1294,7 +1294,7 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
         holder!.props.onLongPress({ nativeEvent: {} });
       });
       expect(native.sheets, word).toHaveLength(asked + 1);
-      expect(sheet().choices).toEqual(["React", "Copy", "Select Text"]);
+      expect(sheet().choices).toEqual(["Reply", "React", "Copy", "Select Text"]);
       await choose("Cancel");
     }
     // The link in the table keeps its own presses, below the hold.
@@ -1308,6 +1308,7 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
   it("VoiceOver has the sheet's choices as custom actions: on your bubble, and on each part of the bot's, whose link keeps its own presses", async () => {
     const drawn = await drawEngine(await onEngine());
     const offered = [
+      { name: "reply", label: "Reply" },
       { name: "react", label: "React" },
       { name: "copy", label: "Copy" },
       { name: "select", label: "Select Text" },
