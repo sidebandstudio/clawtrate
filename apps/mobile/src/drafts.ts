@@ -299,7 +299,8 @@ type Holding = {
   cameBack: boolean;
 };
 
-export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts {
+export function createDrafts(store: KeyValueStore, state?: DraftsState, session?: string): Drafts {
+  const item = session ? `engine.drafts.${session}` : DRAFTS_KEY;
   const drafts = new Map<string, string>();
   const answers = new Map<string, NonNullable<DraftQuestion>>();
   const separate = (key: string) => {
@@ -363,7 +364,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     const done =
       order.size > 0 || holding.length > 0 || lost.size > 0
         ? store.set(
-            DRAFTS_KEY,
+            item,
             JSON.stringify({
               // Every draft, oldest change first, as it gives way here: a chip alone, no words.
               drafts: Object.fromEntries([...order].map((key) => [key, drafts.get(key) ?? ""])),
@@ -384,7 +385,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
               ...(lost.size > 0 ? { lost: [...lost] } : {}),
             }),
           )
-        : store.delete(DRAFTS_KEY);
+        : store.delete(item);
     const landed = (stored: boolean) => {
       writing = false;
       for (const settle of settling) settle(stored);
@@ -480,7 +481,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
   };
 
   const load = () =>
-    store.get(DRAFTS_KEY).then((value) => {
+    store.get(item).then((value) => {
       const kept = parse(forgotten ? null : value);
       // The chips first, then every draft in the order kept, before the bound applies: a chip
       // alone keeps its place. One kept with no place, by an earlier version, follows them.

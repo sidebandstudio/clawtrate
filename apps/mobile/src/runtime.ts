@@ -240,25 +240,30 @@ function createRuntime(
           : { device: { id: joined!.id, token: joined!.token } },
         attachments,
       );
+  const drafts = createDrafts(devEngine ? NOTHING_KEPT : host.storage, client.store, joined?.id);
   // Once the session ended, or is being let go of here, nothing more of it is dialled or kept.
   let ended = false;
   /** This runtime's client goes, after `drop`; a session it joined is revoked where it can be. */
   const letGo = async (drop: () => Promise<void>) => {
     ended = true;
     if (engine && dials && joined)
-      return forgetEngine(engine, joined.id, drop, dials).catch(async (error: unknown) => {
-        // One that failed let go of nothing: the session's own end still clears it then.
-        if (client.state.connection.error?.code !== DEVICE_SESSION_ENDED) {
-          ended = false;
-          throw error;
-        }
-        // The engine ended it while `drop` was pending, a change the store's listener skipped: no
-        // revoke is owed and nothing more is dialled, and `drop` once more says what was let go
-        // of (#2242).
-        dials(0);
-        await drop();
-        engine.stop();
-      });
+      return forgetEngine(engine, joined.id, drop, dials)
+        .catch(async (error: unknown) => {
+          // One that failed let go of nothing: the session's own end still clears it then.
+          if (client.state.connection.error?.code !== DEVICE_SESSION_ENDED) {
+            ended = false;
+            throw error;
+          }
+          // The engine ended it while `drop` was pending, a change the store's listener skipped: no
+          // revoke is owed and nothing more is dialled, and `drop` once more says what was let go
+          // of (#2242).
+          dials(0);
+          await drop();
+          engine.stop();
+        })
+        .then(() => {
+          void drafts.forget().catch(() => {});
+        });
     await drop();
     client.stop();
   };
@@ -270,6 +275,7 @@ function createRuntime(
       dials(0);
       keepMachine(READS_STORE, joined.id, null);
       void ios.engineSessions.forget().catch(() => {});
+      void drafts.forget().catch(() => {});
     });
   // The name the machine gives in each hello is kept for the next launch (`kept-machine.ts`).
   let keptName = joined && keptMachine(READS_STORE, joined.id);
@@ -294,8 +300,6 @@ function createRuntime(
       show(createRuntime(ios, { joined: next }));
     },
   };
-  // On an engine, nothing is kept in the Keychain or marks the install.
-  const kept = gateway ? host.storage : NOTHING_KEPT;
   const installed = gateway ? markInstalled : () => {};
   // From before the first connect, so every read of a task's history is stamped.
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
@@ -337,7 +341,6 @@ function createRuntime(
     if (command.type === "sendMessage" || command.type === "createTask") push?.sent();
     return result;
   };
-  const drafts = createDrafts(kept, client.store);
   const attached = createAttached(attachments, pickers);
   const questions = createQuestionDrafts(client.store);
   const arrangements = createArrangements(READS_STORE);
