@@ -47,6 +47,8 @@ import {
   type EffectReport,
 } from "../worker.ts";
 import {
+  CHOSEN_LINK,
+  CHOSEN_MISSING,
   CHOSEN_REFUSED,
   isChosenPath,
   newEntries,
@@ -116,17 +118,25 @@ function findHomes(from: ImportFrom): FoundHome[] {
 }
 
 /**
- * The home in the folder the person chose, or undefined when its path or the folder fails a check
- * (`isChosenPath`, `chosenHomeKind`), or it is the engine's own folder or inside it (`keepOut`: the
- * engine's home and its bots' folders, where a bot could write a home's settings). Nothing in it
- * is read, and it is not kept.
+ * The home in the folder the person chose, or the refusal when its path or the folder fails a
+ * check (`isChosenPath`, `chosenHomeKind`), or it is the engine's own folder or inside it
+ * (`keepOut`: the engine's home and its bots' folders, where a bot could write a home's settings).
+ * Nothing in it is read, and it is not kept.
  */
-function chosenHome(path: unknown, keepOut: readonly string[]): FoundHome | undefined {
-  if (!isChosenPath(path)) return undefined;
-  const product = chosenHomeKind(path, keepOut);
-  return product === undefined
-    ? undefined
-    : { id: idOf(product, path), product, dir: path, chosen: true };
+function chosenHome(path: unknown, keepOut: readonly string[]): FoundHome | { refused: string } {
+  if (!isChosenPath(path)) return { refused: CHOSEN_REFUSED };
+  let dir = path;
+  let kind = chosenHomeKind(dir, keepOut);
+  // A terminal completes a space in a path as `\ `, but a backslash may be part of a name: the
+  // path as given comes first, and only `\ ` is undone, only when nothing is there.
+  if (kind === "missing" && dir.includes("\\ ")) {
+    dir = dir.replaceAll("\\ ", " ");
+    kind = chosenHomeKind(dir, keepOut);
+  }
+  if (kind === "link") return { refused: CHOSEN_LINK };
+  if (kind === "missing") return { refused: CHOSEN_MISSING };
+  if (kind === undefined) return { refused: CHOSEN_REFUSED };
+  return { id: idOf(kind, dir), product: kind, dir, chosen: true };
 }
 
 /**
@@ -282,16 +292,16 @@ const NOT_AVAILABLE = "Importing is not available.";
 
 /**
  * The home `payload` names by its `home` id: a found one, or with `path` the one in that chosen
- * folder; "refused" when the chosen folder fails a check.
+ * folder; the refusal when the chosen folder fails a check.
  */
 function lookup(
   from: ImportFrom,
   payload: Payload,
   keepOut: readonly string[],
-): FoundHome | "refused" | undefined {
+): FoundHome | { refused: string } | undefined {
   if (payload.path === undefined) return findHomes(from).find((found) => found.id === payload.home);
   const chosen = chosenHome(payload.path, keepOut);
-  if (chosen === undefined) return "refused";
+  if ("refused" in chosen) return chosen;
   return chosen.id === payload.home ? chosen : undefined;
 }
 
@@ -327,16 +337,14 @@ export function importReaders(options: {
     "import.homes"(payload) {
       if (payload.path !== undefined) {
         const chosen = chosenHome(payload.path, keepOut);
-        return chosen === undefined
-          ? { refused: CHOSEN_REFUSED }
-          : { value: { homes: [listed(chosen)] } };
+        return "refused" in chosen ? chosen : { value: { homes: [listed(chosen)] } };
       }
       return { value: { homes: findHomes(importFrom).map(listed) } };
     },
 
     "import.preview"(payload) {
       const found = lookup(importFrom, payload, keepOut);
-      if (found === "refused") return { refused: CHOSEN_REFUSED };
+      if (found !== undefined && "refused" in found) return found;
       if (found === undefined) return { refused: "No such home." };
       const after = payload.after ?? 0;
       if (!Number.isSafeInteger(after) || (after as number) < 0) return { refused: "Bad page." };
@@ -873,7 +881,7 @@ export function importEffectHandlers(options: {
       if (row?.id !== importId) return undefined;
       if (row.stopRequested) return end("stopped");
       const found = lookup(importFrom, effect.payload, keepOut);
-      if (found === undefined || found === "refused") return end("failed", "homeNotFound");
+      if (found === undefined || "refused" in found) return end("failed", "homeNotFound");
       let home: OpenClawHome;
       try {
         home = readHome(found, importFrom);

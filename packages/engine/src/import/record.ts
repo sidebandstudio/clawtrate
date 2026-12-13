@@ -27,8 +27,13 @@ export type ImportStatus = "running" | "done" | "failed" | "stopped";
 export const HOME_ID = /^(openclaw|hermes)-[0-9a-f]{16}$/;
 /** The longest path of a folder the person chooses as a home. */
 export const CHOSEN_PATH_MAX_CHARS = 4096;
-/** Why a chosen folder is refused, whichever check it failed. */
+/** Why a chosen folder is refused, for any check but the two below. */
 export const CHOSEN_REFUSED = "That folder isn't an OpenClaw or Hermes home of yours.";
+// Each begins with `CHOSEN_REFUSED`, so a client that knows only that sentence still reads a refusal.
+/** Why a chosen folder is refused when a folder on its path is a link. */
+export const CHOSEN_LINK = `${CHOSEN_REFUSED} A folder on its path is a link.`;
+/** Why a chosen folder is refused when nothing is at its path. */
+export const CHOSEN_MISSING = `${CHOSEN_REFUSED} Nothing is at that path.`;
 
 /** A chosen folder's path as text the engine takes: absolute, resolved, one printable line. */
 export const isChosenPath = (path: unknown): path is string =>
