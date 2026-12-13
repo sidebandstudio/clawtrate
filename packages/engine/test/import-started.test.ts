@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import { ENGINE_PROTOCOL, EVENT_RETENTION_MS, type EngineRecord } from "../src/index.ts";
+import type { Decider } from "../src/types.ts";
 import { NOT_SETTLEABLE, SETTLED_LINE } from "../src/import/started.ts";
 import { settleIdOf } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
@@ -47,9 +48,10 @@ const settle = (peer: Peer, commandId: string, id = settleIdOf(commandId)) =>
 const start = (peer: Peer, id: string, payload: object = START) =>
   ask(peer, "command", "import.start", payload, id);
 
-async function engine() {
+/** A record and its server; `deciders` only for the record as first opened, an older engine's. */
+async function engine(deciders?: Record<string, Decider>) {
   const path = recordPath();
-  let record: EngineRecord = testRecord(path);
+  let record: EngineRecord = testRecord(path, deciders === undefined ? {} : { deciders });
   let { port } = await serve(record);
   const rows = (sql: string, ...values: string[]) => {
     const db = new DatabaseSync(path, { readOnly: true });
@@ -68,6 +70,9 @@ async function engine() {
       return peer;
     },
     imports: () => rows("SELECT id, status FROM imports"),
+    /** Every row of the tables a start could touch. */
+    facts: () =>
+      ["imports", "effects", "events", "receipts"].map((t) => rows(`SELECT * FROM ${t}`)),
     events: () => Number(rows("SELECT count(*) AS n FROM events")[0]?.n),
     receipt: (id: string) => rows("SELECT * FROM receipts WHERE command_id = ?", id)[0],
     record: () => record,
@@ -373,6 +378,82 @@ describe("a record from before these id formats", () => {
         under === "the start's id" ? await start(app, target) : await settle(app, target);
       expect(again).toEqual({ refused: NOT_SETTLEABLE });
       expect(e.receipt(occupied)).toEqual(kept);
+    });
+  }
+});
+
+describe("a start under an older app's ordinary id", () => {
+  /** The whole result frame a command is answered with. */
+  async function result(peer: Peer, id: string, kind: string, payload: object) {
+    peer.send({ t: "command", id, kind, payload });
+    for (;;) {
+      const frame = await peer.next();
+      if (frame.id === id) return frame;
+    }
+  }
+
+  // A receipt of another kind kept under an ordinary id, taken or refused, as an older record may
+  // hold one: a start under that id never gives back its ids, its words or what it was for.
+  for (const kept of ["taken", "refused"] as const) {
+    it(`never answers from another kind's ${kept} receipt under that id`, async () => {
+      const e = await engine({
+        "older.refusal": () => ({ refused: "An older refusal.", refusedFor: "task-of-another" }),
+      });
+      const id = "older-app:17";
+      const old =
+        kept === "taken"
+          ? e.record().commit({ id, kind: "task.create", payload: { botId: "bot-1" }, at: 1 })
+          : e.record().commit({ id, kind: "older.refusal", payload: {}, at: 1 });
+      expect(old.receipt.status).toBe(kept === "taken" ? "accepted" : "refused");
+      await e.reopen();
+      const before = e.facts();
+      const app = await e.peer();
+      for (let n = 0; n < 2; n++) {
+        expect(await result(app, id, "import.start", START)).toEqual({
+          t: "result",
+          id,
+          ok: false,
+          reason: NOT_SETTLEABLE,
+        });
+        expect(await read(app, id)).toEqual({ state: "no-receipt" });
+        expect(e.facts()).toEqual(before);
+      }
+    });
+  }
+
+  // An older app's own start, taken or refused, after pruning and a restart: asked again, the
+  // same answer each time, and nothing changes.
+  for (const was of ["taken", "refused"] as const) {
+    it(`gives an older app's ${was} start its own answer again, after pruning and a restart`, async () => {
+      const e = await engine();
+      const id = "older-app:53";
+      const first = e.record().commit({
+        id,
+        kind: "import.start",
+        payload: was === "taken" ? START : { ...START, bots: [] },
+        at: 1000,
+      });
+      expect(first.receipt.status).toBe(was === "taken" ? "accepted" : "refused");
+      // A refused start wrote no event: there is nothing to prune then.
+      expect(e.prune() > 0).toBe(was === "taken");
+      await e.reopen();
+      const before = e.facts();
+      const app = await e.peer();
+      for (let n = 0; n < 2; n++) {
+        const frame = await result(app, id, "import.start", START);
+        if (was === "taken") {
+          expect(frame).toMatchObject({ t: "result", id, ok: true, committed: false });
+          expect(frame.made).toEqual(first.receipt.made);
+          expect(await read(app, id)).toEqual({
+            state: "started",
+            importId: first.receipt.made[0],
+          });
+        } else {
+          expect(frame).toEqual({ t: "result", id, ok: false, reason: first.receipt.error });
+          expect(await read(app, id)).toEqual({ state: "refused", refused: first.receipt.error });
+        }
+        expect(e.facts()).toEqual(before);
+      }
     });
   }
 });
