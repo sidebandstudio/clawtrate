@@ -329,6 +329,22 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   /** The turn's message given to the agent's program. */
   "turn.handed"(db, event) {
+    // A named subscription's turn is kept with the folder its input is given in, which its retry
+    // may run in: the folder it began in may have been replaced and confirmed while its session
+    // opened, or while an old one closed, and the input then went to a session in the new one. The
+    // runner hands it over only while its session's folder is the one confirmed, checked with
+    // nothing between that and this commit, so that is the folder read here (read once, as
+    // `agent.session`'s is: an event is projected only in the transaction that decided it). A
+    // retry's own turn keeps the folder it was allowed to run in; a turn never handed over keeps
+    // the folder it began in.
+    db.prepare(
+      `INSERT OR REPLACE INTO turn_homes (turn_id, home_identity)
+       SELECT turns.id, subscriptions.home_identity FROM turns
+         JOIN subscriptions ON subscriptions.id = turns.subscription_id
+       WHERE turns.id = ? AND subscriptions.home_identity IS NOT NULL
+         AND subscriptions.home_changed = 0
+         AND NOT EXISTS (SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id)`,
+    ).run(value(event, "turnId"));
     db.prepare(
       "UPDATE messages SET handed_at = ? WHERE id = (SELECT message_id FROM turns WHERE id = ?)",
     ).run(event.occurredAt, value(event, "turnId"));

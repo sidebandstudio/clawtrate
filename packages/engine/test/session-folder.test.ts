@@ -26,18 +26,28 @@ import {
   type Payload,
 } from "../src/index.ts";
 import { SCHEMA_VERSION } from "../src/schema.ts";
+import { retryEffectHandlers } from "../src/turns/retry.ts";
 import { conversationGoesOn } from "../src/turns/runner.ts";
 import { BEFORE_AGENT_HOME, recordPath, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
 const SAY: ScriptStep = { type: "say", pieces: ["Hi."] };
+/** A usage limit, its reset at 100 s on the test's clock. */
+const RESET = 100_000;
+const LIMIT: ScriptStep = {
+  type: "end",
+  outcome: "failed",
+  failure: { kind: "usage_limit", resetsAt: new Date(RESET).toISOString() },
+};
 
 /**
  * A stand-in for the agent: each session plays `SAY` turns and reports an id of its own (or the
- * one it resumed). An open can be made to fail, or to wait, by its home; every open and every turn
- * a session is given is noted, by that session's id.
+ * one it resumed), or, once `limit` is called, each turn of a session opened after it ends at a
+ * usage limit. An open can be made to fail, or to wait, by its home; every open and every turn a
+ * session is given is noted, by that session's id.
  */
 function agent() {
+  let limited = false;
   const opened: OpenSessionInput[] = [];
   const prompted: string[] = [];
   const failing = new Set<string>();
@@ -65,7 +75,7 @@ function agent() {
       if (failing.delete(home)) throw new Error("The program did not start.");
       const id = input.resumeSessionId ?? `session-${++sessions}`;
       const session = await new ScriptedAgent({
-        turns: Array.from({ length: 8 }, () => [SAY]),
+        turns: Array.from({ length: 8 }, () => [limited ? LIMIT : SAY]),
         sessionId: id,
       }).openSession(input);
       const close = session.close.bind(session);
@@ -101,6 +111,9 @@ function agent() {
     opened,
     prompted,
     fail: (home: string) => failing.add(home),
+    limit: () => {
+      limited = true;
+    },
     hold,
     holdClose,
     closes: () => closing,
@@ -127,7 +140,11 @@ function engine(stand = agent()) {
       env: { ENGINE_TEST: "yes" },
     });
     worker = record.startWorker({
-      handlers: { ...runner.handlers, ...botEffectHandlers(record, root) },
+      handlers: {
+        ...retryEffectHandlers(record),
+        ...runner.handlers,
+        ...botEffectHandlers(record, root),
+      },
       now: clock.now,
     });
   };
@@ -142,9 +159,13 @@ function engine(stand = agent()) {
     return result;
   };
   const made = (result: ReturnType<typeof commit>) => String(result.receipt.made[0]);
-  /** A named subscription on a folder of its own. */
+  /**
+   * A named subscription on a folder of its own, written in as a used one is: its identity then
+   * keeps its birth time, so the same folder renamed away and back is still the same folder.
+   */
   const subscription = (name: string) => {
     const home = realpathSync.native(tempDir(`codex-${name.toLowerCase()}-`));
+    mkdirSync(`${home}/sessions`);
     return { id: made(ok("subscription.add", { agent: "codex", name, home })), home };
   };
   /** A bot on `subscription` (its agent's default when none), and a task of it. */
@@ -171,6 +192,7 @@ function engine(stand = agent()) {
     renameSync(subscription.home, old);
     onTestFinished(() => rmSync(old, { recursive: true, force: true }));
     mkdirSync(subscription.home);
+    mkdirSync(`${subscription.home}/sessions`);
     if (found) ok("subscription.home", { subscriptionId: subscription.id, changed: true });
     ok("subscription.home.confirm", { subscriptionId: subscription.id });
   };
@@ -598,5 +620,148 @@ describe("the migration that keeps a conversation's folder", () => {
       db.close();
     }
     expect(e.saved(taskId)).toEqual({ ...kept, home: null });
+  });
+});
+
+describe("a turn's retry folder: the folder its input was given in", () => {
+  type Engine = ReturnType<typeof engine>;
+  const home = (e: Engine, turnId: string) => e.record().view((state) => state.turnHome(turnId));
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  /**
+   * A turn of Ada's on Work that ends at a usage limit, its session opened while the turn waited
+   * on `boundary` (its own open, or the close of the session before it), with another folder
+   * confirmed in Work's place meanwhile when `replaced`; then a restart.
+   */
+  const limited = async (boundary: "open" | "close", replaced: boolean) => {
+    const e = engine();
+    const work = e.subscription("Work");
+    const { botId, taskId } = await e.task("Ada", work.id);
+    const a = e.identity(work.id)!;
+    if (boundary === "close") {
+      await e.turn(taskId);
+      // Another permission opens the session anew: the open one is closed first.
+      e.ok("bot.update", { botId, permissions: "ask" });
+    }
+    e.stand.limit();
+    const release = boundary === "open" ? e.stand.hold(work.home) : e.stand.holdClose();
+    e.ok("message.send", { taskId, text: "Hello" });
+    const running = e.drain();
+    while ((boundary === "open" ? e.stand.opened.length : e.stand.closes()) === 0) await settle();
+    const turnId = e.record().snapshot(taskId).turns.at(-1)!.id;
+    // Begun in A.
+    expect(home(e, turnId)).toBe(a);
+    if (replaced) e.replace(work);
+    const b = e.identity(work.id)!;
+    release();
+    await running;
+    expect(e.record().snapshot(taskId).turns.at(-1)).toMatchObject({
+      id: turnId,
+      status: "failed",
+      failureKind: "usage-limit",
+      resetsAt: RESET,
+      handed: true,
+    });
+    await e.reopen();
+    return { e, work, taskId, turnId, a, b };
+  };
+
+  for (const boundary of ["open", "close"] as const) {
+    const waited = boundary === "open" ? "its session opened" : "the session before it closed";
+
+    it(`B confirmed while ${waited}: kept with B, which got its input; after a restart a retry on unchanged B is accepted and runs there`, async () => {
+      const { e, taskId, turnId, a, b } = await limited(boundary, true);
+      expect(b).not.toBe(a);
+      expect(e.stand.prompted.at(-1)).toBe("session-2");
+      expect(home(e, turnId)).toBe(b);
+      const prompts = e.stand.prompted.length;
+      e.ok("turn.retry.schedule", { turnId });
+      e.clock.advance(RESET);
+      await e.drain();
+      expect(e.stand.prompted.slice(prompts)).toEqual(["session-2"]);
+      expect(e.record().snapshot(taskId).turns.at(-1)).toMatchObject({
+        retryOf: turnId,
+        handed: true,
+      });
+    });
+
+    it(`B confirmed while ${waited}: with A put back and confirmed after a restart, a retry is refused and nothing is prompted at the reset`, async () => {
+      const { e, work, taskId, turnId, a } = await limited(boundary, true);
+      rmSync(work.home, { recursive: true, force: true });
+      renameSync(`${work.home}-before`, work.home);
+      e.ok("subscription.home.confirm", { subscriptionId: work.id });
+      expect(e.identity(work.id)).toBe(a);
+      const prompts = e.stand.prompted.length;
+      const result = e.commit("turn.retry.schedule", { turnId });
+      expect(result.receipt).toMatchObject({
+        status: "refused",
+        error: "That subscription's folder has changed since this turn ran.",
+      });
+      expect(result.events).toHaveLength(0);
+      e.clock.advance(RESET);
+      await e.drain();
+      expect(e.stand.prompted).toHaveLength(prompts);
+      expect(e.record().snapshot(taskId).turns.at(-1)!.id).toBe(turnId);
+    });
+
+    it(`the folder unchanged while ${waited}: kept with A, and a retry is accepted and runs there`, async () => {
+      const { e, turnId, a, b } = await limited(boundary, false);
+      expect(b).toBe(a);
+      expect(home(e, turnId)).toBe(a);
+      const prompts = e.stand.prompted.length;
+      e.ok("turn.retry.schedule", { turnId });
+      e.clock.advance(RESET);
+      await e.drain();
+      expect(e.stand.prompted.slice(prompts)).toEqual(["session-1"]);
+    });
+  }
+
+  it("a turn that ends before its input is given keeps the folder it began in", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    const { taskId } = await e.task("Ada", work.id);
+    const a = e.identity(work.id)!;
+    const release = e.stand.hold(work.home);
+    e.ok("message.send", { taskId, text: "Hello" });
+    const running = e.drain();
+    while (e.stand.opened.length === 0) await settle();
+    e.replace(work);
+    // The open that waited fails: nothing is given to any session.
+    e.stand.fail(work.home);
+    release();
+    await running;
+    const turn = e.record().snapshot(taskId).turns.at(-1)!;
+    expect(turn).toMatchObject({ status: "failed", handed: false });
+    expect(e.stand.prompted).toEqual([]);
+    expect(e.identity(work.id)).not.toBe(a);
+    expect(home(e, turn.id)).toBe(a);
+  });
+
+  it("a retry already begun keeps the folder it was allowed: B confirmed while it opens, it is given nothing", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    const { taskId } = await e.task("Ada", work.id);
+    const a = e.identity(work.id)!;
+    e.stand.limit();
+    const failed = await e.turn(taskId);
+    await e.reopen();
+    e.ok("turn.retry.schedule", { turnId: failed.id });
+    const release = e.stand.hold(work.home);
+    e.clock.advance(RESET);
+    const running = e.drain();
+    while (e.stand.opened.length === 1) await settle();
+    e.replace(work);
+    release();
+    await running;
+    // Only the failed turn was ever given anything.
+    expect(e.stand.prompted).toEqual(["session-1"]);
+    const retry = e.record().snapshot(taskId).turns.at(-1)!;
+    expect(retry).toMatchObject({
+      retryOf: failed.id,
+      status: "failed",
+      failureKind: "home-changed",
+    });
+    expect(home(e, retry.id)).toBe(a);
+    expect(home(e, failed.id)).toBe(a);
   });
 });
