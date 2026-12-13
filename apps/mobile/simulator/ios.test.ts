@@ -144,6 +144,7 @@ import {
 } from "./harness.ts";
 import { loadOrTryAgain, triedAgain } from "./held-runs.ts";
 import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts";
+import { PAIR_CODE_TTL_MS } from "../../../packages/engine/src/devices/devices.ts";
 import { EngineProxy } from "./engine-proxy.ts";
 import {
   ENGINE_CHANGER,
@@ -7364,20 +7365,39 @@ describe("the iOS app", () => {
           launch({ fresh: true, engine: "joined" });
           await steps(`engine-machines-welcome-${tag}`, [waitFor({ id: "welcome" }, 120_000)]);
           await shoot(`engine-machines-welcome-${tag}`, "dark");
-          // Made after the picture: a code lasts five minutes, and a picture can take minutes.
+          await steps(`engine-machines-paste-${tag}`, [
+            scrollTo({ id: "paste-setup-code" }, "DOWN"),
+            tap({ id: "paste-setup-code" }),
+            waitFor({ id: "setup-code-field" }),
+          ]);
+          // The code is made only now, with the paste page open: it lasts five minutes from when it
+          // is made, and the machine's address is let in only while it does. Starting a flow can
+          // take minutes on a loaded runner (#2261), so entry, review and Connect go in one flow.
+          const dialsBefore = proxy.requests.length;
+          const issuing = Date.now();
           const link = await engineLink(engine.url, engine.credential, through.host);
-          await withSetupCode(`engine-machines-join-${tag}`, link, () =>
-            steps(`engine-machines-join-${tag}`, [
-              scrollTo({ id: "paste-setup-code" }, "DOWN"),
-              tap({ id: "paste-setup-code" }),
-              typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
-              { pressKey: "Enter" },
-              waitFor({ id: "setup-code-review" }),
-              scrollTo({ id: "connect-setup-code" }, "DOWN"),
-              tap({ id: "connect-setup-code" }),
-              waitFor({ id: `bot-${ada}` }, 120_000),
-            ]),
-          );
+          const issued = Date.now();
+          try {
+            await withSetupCode(`engine-machines-join-${tag}`, link, () =>
+              steps(`engine-machines-join-${tag}`, [
+                typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+                { pressKey: "Enter" },
+                waitFor({ id: "setup-code-review" }),
+                scrollTo({ id: "connect-setup-code" }, "DOWN"),
+                tap({ id: "connect-setup-code" }),
+                waitFor({ id: `bot-${ada}` }, 120_000),
+              ]),
+            );
+          } catch (error) {
+            // When the phone's first dial came, against when its code stopped letting it in: times
+            // only, nothing of the code.
+            const dial = proxy.requests.slice(dialsBefore).find((each) => each.upgrade);
+            const at = (ms: number) => `${Math.round((ms - issued) / 1000)} s`;
+            throw new Error(
+              `${error instanceof Error ? error.message : String(error)}\nThe code was made in ${issued - issuing} ms; it stopped letting the phone in between ${at(issuing + PAIR_CODE_TTL_MS)} and ${at(issued + PAIR_CODE_TTL_MS)} after that. ${dial ? `The phone's first dial through the proxy came ${at(dial.openedAt)} after it.` : "No dial reached the proxy."}`,
+              { cause: error },
+            );
+          }
           await proxy.cut();
           await holdWelcome();
           launch({ engine: "joined" });
