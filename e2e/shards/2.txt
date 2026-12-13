@@ -1,5 +1,3 @@
 # CI's second e2e shard: see 1.txt.
-preview.spec.ts
-routines.spec.ts
-other-tools.spec.ts
-t3-code-connect.spec.ts
+preview-held.spec.ts
+thread-links.spec.ts

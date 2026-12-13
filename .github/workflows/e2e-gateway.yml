@@ -1,9 +1,10 @@
 name: E2E gateway
 
-# The end-to-end suite against the development gateway. The app runs on its engine
-# (apps/desktop/src/engine/mode.ts), whose own suite ci.yml runs on every pull request, so this one
-# runs by hand and on a pull request that changes the suite, the development gateway it drives or
-# its configuration. It is no part of ci.yml's result.
+# The end-to-end checks still held against the development gateway until their engine
+# replacements land. The app runs on its engine (apps/desktop/src/engine/mode.ts), whose own suite
+# ci.yml runs on every pull request, so this one runs by hand and on a pull request that changes
+# these checks, the development gateway they drive or their configuration. It is no part of
+# ci.yml's result.
 
 on:
   pull_request:
@@ -23,7 +24,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The suite runs one test at a time against one gateway, so it is split by file across six
+  # The checks run one test at a time against one gateway, so they are split by file across three
   # runners, each with a gateway of its own. The lists in e2e/shards/ split the files by how long
   # each takes, so the runners finish together (#485).
   e2e:
@@ -32,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -47,7 +48,6 @@ jobs:
       - run: echo "OPENCLAW_BIN=$(npm prefix --global)/bin/openclaw" >> "$GITHUB_ENV"
       - run: openclaw --version
       - run: bash .github/scripts/install-browser.sh
-      # e2e/setup.spec.ts drives the desktop app's development build, which needs a display.
       # This runner's list; the last one also runs every spec file that no list names.
       - run: node e2e/shards.ts ${{ matrix.shard }} | tee "$RUNNER_TEMP/e2e-shard.txt"
       - run: xvfb-run --auto-servernum pnpm e2e --test-list "$RUNNER_TEMP/e2e-shard.txt"
