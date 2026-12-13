@@ -94,7 +94,10 @@ function draw(): string {
     onReview: () => {},
     leaving: null,
   });
-  const nodes: ReactNode[] = [...[...parts.endingsBefore.values()].flat(), ...parts.foot];
+  const nodes: ReactNode[] = [
+    ...[...parts.endingsBefore.values()].flat(),
+    ...(parts.foot as ReactNode[]),
+  ];
   const bridge = {
     invoke: () => Promise.reject(new Error("not in this test")),
     send: () => Promise.reject(new Error("not in this test")),

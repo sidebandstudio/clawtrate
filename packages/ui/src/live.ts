@@ -688,8 +688,9 @@ export function callsWithoutRow(run: Run, items: readonly TranscriptItem[]): boo
   if (calls.size === 0 || at === -1) return false;
   const next = items.findIndex((item, i) => i > at && item.role === "user");
   return (
-    !items.slice(at + 1, next === -1 ? undefined : next).some((item) => item.role === "assistant") &&
-    !items.some((item) => ownRow(run, calls, item))
+    !items
+      .slice(at + 1, next === -1 ? undefined : next)
+      .some((item) => item.role === "assistant") && !items.some((item) => ownRow(run, calls, item))
   );
 }
 
