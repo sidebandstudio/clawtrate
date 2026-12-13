@@ -431,6 +431,8 @@ interface Target {
   id: string;
   agent: BotAgent;
   home?: string;
+  /** A named one's folder identity as the record held it when the target was checked. */
+  identity?: string | null;
 }
 
 interface Looked {
@@ -584,7 +586,29 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const kinds = AGENTS.filter((agent) => agents.get(agent)?.look !== undefined);
   const defaults = new Map<BotAgent, Seen>();
   /** Named subscriptions' last looks, for `agents.look`. */
-  const named = new Map<string, Looked & { lookedAt: number }>();
+  const named = new Map<string, Looked & { lookedAt: number; identity: string | null }>();
+  /** The folder a named subscription is on now, as the record says; undefined while it can't run. */
+  const currentFolder = (id: string): { identity: string | null } | undefined => {
+    const subscription = record.view((state) => state.subscription(id));
+    if (subscription === undefined || subscription.homeChanged) return undefined;
+    return { identity: subscription.homeIdentity };
+  };
+  /**
+   * A named subscription's last finished look, only while it is of the folder the subscription is
+   * on now: none while its folder has moved or changed, and none once another was confirmed in
+   * its place, which drops it for good.
+   */
+  const namedSeen = (id: string) => {
+    const seen = named.get(id);
+    if (seen === undefined) return undefined;
+    const folder = currentFolder(id);
+    if (folder === undefined) return undefined;
+    if (folder.identity !== seen.identity) {
+      named.delete(id);
+      return undefined;
+    }
+    return seen;
+  };
   const looks = new Map<string, Promise<LookResult>>();
   /** Defaults with a look under way that a client asked for: they show `looking`. */
   const showing = new Set<BotAgent>();
@@ -669,7 +693,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   }): SubscriptionSignIn | undefined => {
     if (!kinds.includes(subscription.agent)) return undefined;
     const key = subscription.isDefault ? subscription.agent : subscription.id;
-    const seen = subscription.isDefault ? defaults.get(subscription.agent) : named.get(key);
+    const seen = subscription.isDefault ? defaults.get(subscription.agent) : namedSeen(key);
     // A default look that did not finish keeps the last finished one's state; with none, unchecked.
     const state = seen?.state ?? "unchecked";
     return {
@@ -693,8 +717,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         .sort()
         .map((id) => [
           id,
-          named.get(id)?.state,
-          named.get(id)?.plan,
+          namedSeen(id)?.state,
+          namedSeen(id)?.plan,
+          namedSeen(id)?.signedOutBecause,
           signIns.get(id)?.child !== undefined,
           lastSignIns.get(id),
         ]),
@@ -736,7 +761,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (running !== undefined) return running;
     /** What a look that did not finish answers: the state the last finished one gave, if any. */
     const unfinished = (checkFailed: CheckFailure): LookResult => {
-      const kept = isDefault ? defaults.get(target.agent) : named.get(target.id);
+      const kept = isDefault ? defaults.get(target.agent) : namedSeen(target.id);
       if (kept === undefined) return { state: "unchecked", checkFailed, finished: false };
       return {
         state: kept.state,
@@ -812,7 +837,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       if (finished && read === true)
         keepModels(target.id, models ?? null, facts ?? null, chosen === true);
       if (!isDefault) {
-        if (finished) named.set(target.id, { ...looked, lookedAt });
+        // Kept only as the look of the folder it began on, and only while that is still the one.
+        const identity = target.identity ?? null;
+        if (finished && currentFolder(target.id)?.identity === identity)
+          named.set(target.id, { ...looked, lookedAt, identity });
         changed();
         return;
       }
@@ -873,7 +901,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       }
     };
     if (!checkHome(subscription, report)) return homeChangedLine(subscription.name);
-    return { id, agent: subscription.agent, home: subscription.home };
+    // The identity the check left in the record: what this look is of.
+    const identity = currentFolder(id)?.identity ?? null;
+    return { id, agent: subscription.agent, home: subscription.home, identity };
   };
 
   /** The target of a sign-in's payload: `{ agent }` for its default, or `{ subscription }`. */
@@ -1255,7 +1285,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    * look that did not finish, so the next `agents.look` looks again.
    */
   const recent = (target: Target): Looked | undefined => {
-    const seen = target.home === undefined ? defaults.get(target.agent) : named.get(target.id);
+    const seen = target.home === undefined ? defaults.get(target.agent) : namedSeen(target.id);
     if (seen === undefined || clock.now() - seen.lookedAt >= LOOK_AGAIN_MS) return undefined;
     if ("finished" in seen && !seen.finished) return undefined;
     return {

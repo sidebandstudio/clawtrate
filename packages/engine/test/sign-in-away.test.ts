@@ -3,7 +3,15 @@
 // and reads its standard input; Codex's app-server is a stand-in transport that answers its
 // requests. The address and the codes are made up.
 import { EventEmitter } from "node:events";
-import { chmodSync, existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { PassThrough } from "node:stream";
@@ -27,6 +35,7 @@ import {
 import {
   AWAY_SIGN_IN_LIMIT_MS,
   ENGINE_PROTOCOL,
+  LOOK_AGAIN_MS,
   SIGN_IN_ADDRESS_WAIT_MS,
   subscriptionDeciders,
   type ShellAgent,
@@ -890,6 +899,112 @@ describe("the address and the codes", () => {
       expect(elsewhere).not.toContain(secret);
       for (const [index, table] of tables.entries())
         expect(rows[index], table).not.toContain(secret);
+    }
+  });
+});
+
+describe("a named subscription's sign-in is of its own folder", () => {
+  /**
+   * The agents' work with a stand-in Claude Code whose look answers what `answer` holds, and a
+   * named subscription on a folder of its own; the record checks that folder as it does for runs.
+   */
+  function named() {
+    const cwd = realpathSync(tempDir("named-home-"));
+    const record = testRecord(recordPath(), {
+      deciders: subscriptionDeciders({ engineHome: cwd }),
+    });
+    const clock = manualClock();
+    const state = { answer: { found: true, signedIn: false } as Record<string, unknown>, looks: 0 };
+    const adapter = {
+      kind: "claude",
+      look: async () => {
+        state.looks += 1;
+        return state.answer;
+      },
+    } as unknown as AgentAdapter;
+    const work = createAgentWork({
+      record,
+      agents: new Map([["claude", adapter]]),
+      env: {},
+      cwd,
+      clock,
+    });
+    onTestFinished(() => work.close());
+    const home = join(realpathSync(tempDir("named-folder-")), "work");
+    mkdirSync(home);
+    const add = record.commit({
+      id: "add-work",
+      kind: "subscription.add",
+      payload: { agent: "claude", name: "Work", home },
+      at: 1,
+    });
+    const id = String(add.receipt.made[0]);
+    const row = () => record.shell(clock.now()).subscriptions.find((each) => each.id === id)!;
+    const signIn = () => work.signInOf(row());
+    const look = () =>
+      work.callers["agents.look"]!({ subscription: id }, new AbortController().signal);
+    let told = 0;
+    work.subscribe(() => (told += 1));
+    return { record, clock, state, home, id, row, signIn, look, told: () => told };
+  }
+
+  it("keeps nothing of a folder replaced at its path: not while it waits to be confirmed, not after, not from the look cache", async () => {
+    const e = named();
+    e.state.answer = { found: true, signedIn: true, plan: "max" };
+    await e.look();
+    expect(e.signIn()).toMatchObject({ state: "ready", plan: "max" });
+
+    // A fresh empty folder at the same path.
+    renameSync(e.home, `${e.home}-old`);
+    mkdirSync(e.home);
+    e.clock.jump(1);
+    expect(await e.look()).toMatchObject({ refused: expect.stringMatching(/moved or changed/) });
+    expect(e.row().homeChanged).toBe(true);
+    // Its folder can't be run: nothing of the old one is said, a look refused included.
+    expect(e.signIn()).toEqual({ state: "unchecked", signingIn: false, lastSignIn: null });
+
+    // Confirmed as the folder now there: still nothing until a look of it.
+    e.record.commit({
+      id: "confirm-work",
+      kind: "subscription.home.confirm",
+      payload: { subscriptionId: e.id },
+      at: 2,
+    });
+    expect(e.row().homeChanged).toBe(false);
+    expect(e.signIn()).toEqual({ state: "unchecked", signingIn: false, lastSignIn: null });
+    // A look at once, inside the window a look is kept for, asks its program again.
+    const looks = e.state.looks;
+    e.state.answer = { found: true, signedIn: false };
+    expect(await e.look()).toMatchObject({ value: { state: "not-signed-in" } });
+    expect(e.state.looks).toBe(looks + 1);
+    expect(e.signIn()).toEqual({ state: "not-signed-in", signingIn: false, lastSignIn: null });
+  });
+
+  it("keeps the last finished look of a folder that did not change when a look of it fails", async () => {
+    const e = named();
+    e.state.answer = { found: true, signedIn: true, plan: "max" };
+    await e.look();
+    e.clock.jump(LOOK_AGAIN_MS);
+    e.state.answer = { couldNotLook: true };
+    await e.look();
+    expect(e.signIn()).toMatchObject({ state: "ready", plan: "max" });
+  });
+
+  it("tells a change when only why it is signed out appears, and when it clears", async () => {
+    const e = named();
+    await e.look();
+    expect(e.signIn()).toEqual({ state: "not-signed-in", signingIn: false, lastSignIn: null });
+    const steps = [
+      { found: true, signedIn: false, signedOutBecause: "unreachable" },
+      { found: true, signedIn: false },
+    ];
+    for (const [index, answer] of steps.entries()) {
+      e.clock.jump(LOOK_AGAIN_MS);
+      e.state.answer = answer;
+      const before = e.told();
+      await e.look();
+      expect(e.told(), `step ${index}`).toBe(before + 1);
+      expect(e.signIn()?.signedOutBecause).toBe(answer.signedOutBecause);
     }
   });
 });
