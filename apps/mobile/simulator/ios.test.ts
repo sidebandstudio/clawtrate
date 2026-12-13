@@ -5536,21 +5536,34 @@ describe("the iOS app", () => {
         waitFor(lit(ENGINE_REPLY), 120_000),
       ]);
       // The key this install gave the engine with its address, as the engine keeps it.
-      const record = new DatabaseSync(join(engine.home, "record.sqlite"), { readOnly: true });
+      // The engine writes the record meanwhile: a busy read waits, and one still busy is "not yet".
+      const record = new DatabaseSync(join(engine.home, "record.sqlite"), {
+        readOnly: true,
+        timeout: 5_000,
+      });
+      onTestFinished(() => record.close());
+      const busy = (error: unknown) => (error as { errcode?: number }).errcode === 5;
+      const read = (sql: string) => {
+        try {
+          return record.prepare(sql).get();
+        } catch (error) {
+          if (busy(error)) return undefined;
+          throw error;
+        }
+      };
       const kept = await until(
         "the phone's brief key on the engine",
         async () =>
-          record
-            .prepare(
-              "SELECT push_key_json AS key FROM devices WHERE push_key_json IS NOT NULL ORDER BY created_at DESC",
-            )
-            .get()?.key,
+          read(
+            "SELECT push_key_json AS key FROM devices WHERE push_key_json IS NOT NULL ORDER BY created_at DESC",
+          )?.key,
         30_000,
       );
-      const engineId = record
-        .prepare("SELECT value FROM meta WHERE key = 'engine_id'")
-        .get()?.value;
-      record.close();
+      const engineId = await until(
+        "the engine's id in its record",
+        async () => read("SELECT value FROM meta WHERE key = 'engine_id'")?.value,
+        30_000,
+      );
       const payload = apnsPayload({
         kind: "finished",
         engineId: String(engineId),
