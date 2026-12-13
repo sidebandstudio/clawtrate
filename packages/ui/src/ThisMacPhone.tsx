@@ -121,6 +121,48 @@ export const joinedWith = (
     ? { deviceId: joined.deviceId, name: joined.name }
     : null;
 
+/**
+ * Whose a sheet's code is: the engine that made it, the connection, the grant, and the machine
+ * named for it. Another of any of them is another owner.
+ */
+export const sheetOwner = (connection: ConnectionState, machine: string) =>
+  JSON.stringify([connection.gatewayId, connection.hello, connection.canAdmin, machine]);
+
+/**
+ * The phone that joined with the code on a sheet (F-506): named by the engine's notice for that
+ * code, then kept by the phone's id through notices for other codes, which name only the newest
+ * phone. Only a notice that came after the code was on the sheet counts: the one already there when
+ * the sheet, its code or its owner began (a phone that joined before, or with this code before
+ * another connection) never claims it. Held while the sheet is open, and only the code's id, the
+ * phone's id and name, and which notice was already there: never the code. Another code, another
+ * owner or a closed sheet (it unmounts) let it go.
+ */
+export function useJoinedPhone(
+  joined: ConnectionState["joined"],
+  codeId: string | undefined,
+  owner: string,
+): JoinedPhone | null {
+  const notice = joined === undefined ? null : JSON.stringify(joined);
+  const [kept, setKept] = useState<{
+    codeId: string | undefined;
+    owner: string;
+    /** The notice there when this code and owner began. */
+    before: string | null;
+    phone: JoinedPhone | null;
+  }>(() => ({ codeId, owner, before: notice, phone: null }));
+  let next = kept;
+  if (kept.codeId !== codeId || kept.owner !== owner)
+    next = { codeId, owner, before: notice, phone: null };
+  const fresh = notice === next.before ? null : joinedWith(joined, codeId);
+  if (
+    fresh !== null &&
+    (fresh.deviceId !== next.phone?.deviceId || fresh.name !== next.phone?.name)
+  )
+    next = { ...next, phone: fresh };
+  if (next !== kept) setKept(next);
+  return next.phone;
+}
+
 /** Asks the host for a code for the Wi-Fi: the sheet's screen for its answer, never a rejection. */
 function useWifiCode() {
   const bridge = useBridge();
@@ -318,7 +360,11 @@ export function ThisMacPhoneSheet({
           expiresAtMs: screen.code.expiresAtMs,
         }
       : null;
-  const joined = screen.kind === "made" ? joinedWith(connection.joined, screen.code.codeId) : null;
+  const joined = useJoinedPhone(
+    connection.joined,
+    screen.kind === "made" ? screen.code.codeId : undefined,
+    sheetOwner(connection, machineName(connection)),
+  );
   return (
     <Dialog
       kind="confirm"

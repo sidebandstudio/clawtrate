@@ -15,7 +15,13 @@ import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { PhoneCodeSheet, PHONE_SHEET_WORDS, type ShownPhoneCode } from "../PhoneCodeSheet.tsx";
-import { joinedWith, ThisMacPhoneCards, ThisMacSharing, wifiOffered } from "../ThisMacPhone.tsx";
+import {
+  sheetOwner,
+  ThisMacPhoneCards,
+  ThisMacSharing,
+  useJoinedPhone,
+  wifiOffered,
+} from "../ThisMacPhone.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { BringOverRow } from "../import/BringBotsOver.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
@@ -407,6 +413,7 @@ function MachinePhone({ name }: { name: string }) {
     setAsking(false);
     setCode(null);
   };
+  const joined = useJoinedPhone(connection.joined, code?.codeId, sheetOwner(connection, name));
   return (
     <MachinePhoneRow name={name} stop={stop} asking={asking} busy={busy} onPress={press}>
       {code && (
@@ -419,7 +426,7 @@ function MachinePhone({ name }: { name: string }) {
           <PhoneCodeSheet
             code={machineCode(code, name)}
             machine={name}
-            joined={joinedWith(connection.joined, code.codeId)}
+            joined={joined}
             making={asking}
             // The code stays on screen while the new one is made.
             onNewCode={() => make(false)}
