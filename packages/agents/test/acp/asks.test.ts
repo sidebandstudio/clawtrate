@@ -1,0 +1,278 @@
+// What an ACP agent asks the person: a permission, a question of OpenCode's, and a request the
+// adapter cannot read. Each is shown and answered by the person; none is answered for them or
+// dropped. Scripted only.
+
+import { describe, expect, it } from "vitest";
+import type { RequestAnswer } from "../../src/index.ts";
+import { AcpAdapter } from "../../src/acp/adapter.ts";
+import { openCodeQuestions, OPENCODE } from "../../src/acp/opencode.ts";
+import { flush, Heard, ManualClock, ScriptedAcp, SESSION } from "./scripted.ts";
+
+async function turn() {
+  const acp = new ScriptedAcp();
+  const adapter = new AcpAdapter({
+    agent: OPENCODE,
+    version: "1",
+    start: () => acp.process,
+    clock: new ManualClock(),
+  });
+  const session = await adapter.openSession({ cwd: "/work", instructions: "", env: {} });
+  const heard = new Heard(session);
+  await session.startTurn({ turnId: "t1", text: "go", files: [] });
+  const prompt = await acp.next("session/prompt");
+  return { acp, session, heard, prompt };
+}
+
+const PERMISSION = {
+  sessionId: SESSION,
+  toolCall: { toolCallId: "c1", title: "Run rm -rf build", kind: "execute", status: "pending" },
+  options: [
+    { optionId: "once", name: "Allow once", kind: "allow_once" },
+    { optionId: "reject", name: "Reject", kind: "reject_once" },
+  ],
+};
+
+describe("a permission request", () => {
+  it("shows the call with the agent's own options and sends the person's choice", async () => {
+    const { acp, session, heard } = await turn();
+    const answered = acp.ask("session/request_permission", PERMISSION, 7);
+    await flush();
+    expect(heard.of("request")).toEqual([
+      {
+        type: "request",
+        turnId: "t1",
+        id: "acp:7",
+        kind: "approval",
+        prompt: "Run rm -rf build",
+        options: [
+          { id: "once", label: "Allow once" },
+          { id: "reject", label: "Reject" },
+        ],
+        status: "open",
+      },
+    ]);
+    expect(acp.answered(7)).toBe(false);
+    await session.respond({ requestId: "acp:7", answer: { optionId: "once" } });
+    expect(await answered).toEqual({
+      jsonrpc: "2.0",
+      id: 7,
+      result: { outcome: { outcome: "selected", optionId: "once" } },
+    });
+    expect(heard.of("request").at(-1)).toMatchObject({ status: "answered" });
+  });
+
+  it("refused: the call fails, the turn goes on and finishes", async () => {
+    const { acp, session, heard, prompt } = await turn();
+    acp.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "c1",
+      title: "Run rm -rf build",
+      kind: "execute",
+      status: "pending",
+    });
+    const answered = acp.ask("session/request_permission", PERMISSION, 8);
+    await flush();
+    await session.respond({ requestId: "acp:8", answer: { optionId: "reject" } });
+    expect((await answered).result).toEqual({
+      outcome: { outcome: "selected", optionId: "reject" },
+    });
+    acp.update({ sessionUpdate: "tool_call_update", toolCallId: "c1", status: "failed" });
+    acp.say("I did not run it.");
+    prompt.answer({ stopReason: "end_turn" });
+    expect(await heard.ended("t1")).toEqual({
+      type: "turn_ended",
+      turnId: "t1",
+      outcome: "finished",
+    });
+    expect(heard.of("work_item").at(-1)).toMatchObject({ kind: "command", status: "failed" });
+  });
+
+  it("the adapter cannot read stays visible with Decline, and waits for the person", async () => {
+    const { acp, session, heard } = await turn();
+    const answered = acp.ask(
+      "session/request_permission",
+      { sessionId: SESSION, toolCall: { title: "Do a thing" }, options: [] },
+      9,
+    );
+    await flush();
+    expect(heard.of("request")).toMatchObject([
+      {
+        id: "acp:9",
+        kind: "question",
+        prompt: "Do a thing",
+        options: [{ id: "decline", label: "Decline" }],
+        status: "open",
+      },
+    ]);
+    expect(acp.answered(9)).toBe(false);
+    await expect(session.respond({ requestId: "acp:9", answer: { text: "sure" } })).rejects.toThrow(
+      "does not take that answer",
+    );
+    await session.respond({ requestId: "acp:9", answer: { optionId: "decline" } });
+    expect((await answered).result).toEqual({ outcome: { outcome: "cancelled" } });
+  });
+
+  it("left open when the turn stops is dismissed, and the agent is told it was cancelled", async () => {
+    const { acp, session, heard, prompt } = await turn();
+    const answered = acp.ask("session/request_permission", PERMISSION, 10);
+    await flush();
+    const stopping = session.interruptTurn();
+    expect((await answered).result).toEqual({ outcome: { outcome: "cancelled" } });
+    prompt.answer({ stopReason: "cancelled" });
+    await stopping;
+    expect(heard.of("request").at(-1)).toMatchObject({ id: "acp:10", status: "dismissed" });
+  });
+
+  it("outside a turn is declined, and said in a notice", async () => {
+    const { acp, heard, prompt } = await turn();
+    prompt.answer({ stopReason: "end_turn" });
+    await heard.ended("t1");
+    const answered = await acp.ask("session/request_permission", PERMISSION, 11);
+    expect(answered.result).toEqual({ outcome: { outcome: "cancelled" } });
+    expect(heard.of("request")).toEqual([]);
+    expect(heard.of("notice")).toEqual([
+      {
+        type: "notice",
+        notice: {
+          kind: "warning",
+          text: 'OpenCode asked something outside a turn: "Run rm -rf build". It was declined.',
+        },
+      },
+    ]);
+  });
+});
+
+const colorQuestion = {
+  type: "string",
+  title: "Color preference",
+  description: "Which color do you prefer?",
+  oneOf: [
+    { const: "red", title: "Red", description: "Choose the color red" },
+    { const: "blue", title: "Blue" },
+  ],
+  default: "red",
+};
+const colorCompanion = {
+  type: "string",
+  title: "Color preference (other)",
+  description: "Type your own answer",
+  minLength: 1,
+};
+const form = (properties: Record<string, unknown>) => ({
+  mode: "form",
+  sessionId: SESSION,
+  message: "Questions",
+  requestedSchema: { type: "object", properties },
+});
+
+// T3 Code's "OpenCode ACP question form" cases, carried over.
+describe("OpenCode's question form", () => {
+  it("folds the custom-answer companion into its question", () => {
+    const read = openCodeQuestions(
+      form({
+        q0: colorQuestion,
+        q0_custom: colorCompanion,
+        q1: { type: "string", title: "Notes", description: "Anything else?" },
+      }),
+    );
+    expect(read?.questions).toEqual([
+      {
+        id: "q0",
+        prompt: "Which color do you prefer?",
+        options: [
+          { id: "red", label: "Red" },
+          { id: "blue", label: "Blue" },
+        ],
+        freeText: true,
+        companion: true,
+      },
+      { id: "q1", prompt: "Anything else?", options: [], freeText: true, companion: false },
+    ]);
+    const answers: RequestAnswer[] = [{ optionId: "blue" }, { text: "Later" }];
+    expect(read?.content(answers)).toEqual({ q0: "blue", q1: "Later" });
+  });
+
+  it("sends a free-form answer to the companion field", () => {
+    const read = openCodeQuestions(form({ q0: colorQuestion, q0_custom: colorCompanion }));
+    expect(read?.content([{ text: "green" }])).toEqual({ q0_custom: "green" });
+  });
+
+  it.each([
+    ["a text-only form", { q0: { type: "string", title: "Name", description: "Who?" } }],
+    [
+      "a multi-select choice",
+      {
+        q0: {
+          type: "array",
+          title: "Colors",
+          description: "Which colors?",
+          items: { anyOf: [{ const: "red", title: "Red" }] },
+        },
+        q0_custom: { type: "string", description: "Add your own answer" },
+      },
+    ],
+  ])("leaves %s to the generic card", (_, properties) => {
+    expect(openCodeQuestions(form(properties))).toBeUndefined();
+  });
+});
+
+describe("a question through the adapter", () => {
+  it("takes the person's own words for OpenCode's choice, as its companion field", async () => {
+    const { acp, session, heard } = await turn();
+    const answered = acp.ask(
+      "elicitation/create",
+      form({ q0: colorQuestion, q0_custom: colorCompanion }),
+      12,
+    );
+    await flush();
+    expect(heard.of("request")).toMatchObject([
+      {
+        id: "acp:12",
+        kind: "question",
+        prompt: "Which color do you prefer?",
+        options: [{ id: "red" }, { id: "blue" }],
+        status: "open",
+      },
+    ]);
+    await session.respond({ requestId: "acp:12", answer: { text: "green" } });
+    expect((await answered).result).toEqual({ action: "accept", content: { q0_custom: "green" } });
+  });
+
+  it("asks a form of two questions as two, and answers once both are answered", async () => {
+    const { acp, session } = await turn();
+    const answered = acp.ask(
+      "elicitation/create",
+      form({
+        q0: colorQuestion,
+        q0_custom: colorCompanion,
+        q1: { type: "string", title: "Notes" },
+      }),
+      13,
+    );
+    await flush();
+    await session.respond({ requestId: "acp:13/1", answer: { optionId: "red" } });
+    await flush();
+    expect(acp.answered(13)).toBe(false);
+    await session.respond({ requestId: "acp:13/2", answer: { text: "none" } });
+    expect((await answered).result).toEqual({
+      action: "accept",
+      content: { q0: "red", q1: "none" },
+    });
+  });
+
+  it("shows a form it cannot read with Decline, and declines only when the person does", async () => {
+    const { acp, session, heard } = await turn();
+    const answered = acp.ask(
+      "elicitation/create",
+      form({ name: { type: "string", title: "Name" } }),
+      14,
+    );
+    await flush();
+    expect(heard.of("request")).toMatchObject([
+      { id: "acp:14", prompt: "Questions", options: [{ id: "decline" }], status: "open" },
+    ]);
+    expect(acp.answered(14)).toBe(false);
+    await session.respond({ requestId: "acp:14", answer: { optionId: "decline" } });
+    expect((await answered).result).toEqual({ action: "decline" });
+  });
+});

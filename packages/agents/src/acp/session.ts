@@ -1,0 +1,451 @@
+// One conversation with an ACP agent over one process of its program.
+//
+// A turn's events come only from updates that arrive while its prompt is in flight: a replay of
+// the conversation while it loads, and anything said after a turn ended, belong to no turn and
+// are dropped. Stop sends `session/cancel` and the turn ends when the agent answers its prompt,
+// so its last updates land in the stopped turn and a next prompt is not sent before.
+
+import type {
+  AgentEvent,
+  AgentSession,
+  OpenSessionInput,
+  RequestAnswer,
+  SessionEvent,
+  TurnFailure,
+  TurnInput,
+} from "../adapter.ts";
+import { UNHEARD_NOTICES } from "../adapter.ts";
+import type { Clock } from "../clock.ts";
+import { SYSTEM_CLOCK } from "../codex/rpc.ts";
+import { Secrets } from "../codex/scrub.ts";
+import type { CodexProcess as AgentProcess } from "../codex/transport.ts";
+import { turnText } from "../context.ts";
+import { TOOL_SERVER_NAME } from "../engine-tools.ts";
+import { guardMarks, mark } from "../marks.ts";
+import { OpenWork } from "../settle.ts";
+import type { ProgramExit } from "../transport.ts";
+import { elicitationAsk, OpenAsks, permissionAsk, type AcpAsk } from "./asks.ts";
+import { readSettings, settingRequest, type SessionSettings, type SettingName } from "./config.ts";
+import type { AcpAgent } from "./launch.ts";
+import {
+  ACP_ERRORS,
+  ACP_VERSIONS,
+  isRecord,
+  negotiatedVersion,
+  text,
+  type AgentCapabilitiesV1,
+  type InitializeResult,
+  type McpServerHttp,
+  type SessionSetup,
+  type TextBlock,
+} from "./protocol.ts";
+import { AcpNoAnswerError, AcpRpc, AcpRpcError, type RpcId } from "./rpc.ts";
+import { TurnUpdates } from "./updates.ts";
+
+/** How long a stopped turn's agent has to answer its prompt before its program is ended. */
+export const CANCEL_WAIT_MS = 15_000;
+
+const INSTRUCTIONS = mark("bot-instructions");
+
+interface Turn {
+  readonly id: string;
+  readonly updates: TurnUpdates;
+  /** Its prompt was sent: updates from now on are its own. */
+  dispatched: boolean;
+  /** Stop was asked before the prompt was sent: it is not sent. */
+  stopWanted: boolean;
+  /** `session/cancel` was sent. */
+  stopping: boolean;
+  readonly ended: Promise<void>;
+  readonly settle: () => void;
+}
+
+const newTurn = (id: string): Turn => {
+  let settle = () => {};
+  const ended = new Promise<void>((resolve) => (settle = resolve));
+  return {
+    id,
+    updates: new TurnUpdates(id),
+    dispatched: false,
+    stopWanted: false,
+    stopping: false,
+    ended,
+    settle,
+  };
+};
+
+type Ending = { outcome: "finished" | "stopped" } | { failure: TurnFailure };
+
+export class AcpSession implements AgentSession {
+  readonly #agent: AcpAgent;
+  readonly #process: AgentProcess;
+  readonly #input: OpenSessionInput;
+  readonly #clock: Clock;
+  readonly #rpc: AcpRpc;
+  readonly #listeners = new Set<(event: AgentEvent) => void>();
+  readonly #open = new OpenWork();
+  readonly #asks = new OpenAsks();
+  readonly #secrets: Secrets;
+  #state: SessionEvent = { type: "session", status: "starting" };
+  #capabilities: AgentCapabilitiesV1 = {};
+  #sessionId: string | null = null;
+  /** The conversation is being loaded: what the agent replays is history, not a turn. */
+  #loading = false;
+  #settings: SessionSettings = {};
+  /** The bot's instructions, still to go with this process's first prompt. */
+  #instructions: string | undefined;
+  #turn: Turn | null = null;
+  #unheard: AgentEvent[] = [];
+
+  constructor(agent: AcpAgent, process: AgentProcess, input: OpenSessionInput, clock?: Clock) {
+    this.#agent = agent;
+    this.#process = process;
+    this.#input = input;
+    this.#clock = clock ?? SYSTEM_CLOCK;
+    this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
+    this.#rpc = new AcpRpc(
+      agent.name,
+      process.transport,
+      {
+        notification: (method, params) => this.#onNotification(method, params),
+        request: (id, method, params) => this.#onRequest(id, method, params),
+        exit: (exit) => this.#onExit(exit),
+      },
+      this.#clock,
+    );
+  }
+
+  /** What the agent offers to set, as it last said. */
+  get settings(): SessionSettings {
+    return this.#settings;
+  }
+
+  /** The handshake, then a new, loaded or resumed conversation. */
+  async open(version: string): Promise<void> {
+    try {
+      const init = await this.#rpc.request<InitializeResult>("initialize", {
+        protocolVersion: Math.max(...ACP_VERSIONS),
+        clientCapabilities: {
+          fs: { readTextFile: false, writeTextFile: false },
+          terminal: false,
+          ...(this.#agent.questionForm ? { elicitation: { form: {} } } : {}),
+        },
+        clientInfo: { name: "clawtrate", title: "Clawtrate", version },
+      });
+      if (negotiatedVersion(init?.protocolVersion) === undefined) {
+        const said = JSON.stringify(init?.protocolVersion ?? null);
+        throw new Error(
+          `${this.#agent.name} answered with ACP version ${said}; Clawtrate speaks version ${ACP_VERSIONS.join(", ")}`,
+        );
+      }
+      this.#capabilities = isRecord(init.agentCapabilities) ? init.agentCapabilities : {};
+      const { setup, gone } = await this.#startConversation();
+      this.#settings = readSettings(setup);
+      const model = this.#settings.model?.current;
+      this.#emit({
+        type: "session",
+        status: "ready",
+        agentSessionId: this.#sessionId!,
+        ...(gone ? { conversationGone: true as const } : {}),
+        ...(model === undefined ? {} : { model }),
+      });
+    } catch (error) {
+      await this.close();
+      throw this.#error(error);
+    }
+  }
+
+  /** Sets the agent's mode, as one of the values its mode setting lists. */
+  async setMode(value: string): Promise<void> {
+    if (!this.#settings.mode) throw new Error(`${this.#agent.name} offers no mode to set`);
+    await this.#set("mode", value);
+  }
+
+  subscribe(listener: (event: AgentEvent) => void): () => void {
+    this.#listeners.add(listener);
+    listener(this.#state);
+    for (const notice of this.#unheard.splice(0)) listener(notice);
+    return () => this.#listeners.delete(listener);
+  }
+
+  async startTurn(input: TurnInput): Promise<void> {
+    if (this.#state.status !== "ready" || !this.#sessionId)
+      throw new Error("the session is not ready");
+    if (this.#turn) throw new Error(`turn ${this.#turn.id} is still running`);
+    const turn = newTurn(input.turnId);
+    this.#turn = turn;
+    this.#emit({ type: "turn_started", turnId: turn.id });
+    const refused = await this.#applyChoice(input);
+    if (refused !== undefined) return this.#end(turn, { failure: refused });
+    if (turn.stopWanted) return this.#end(turn, { outcome: "stopped" });
+    if (this.#turn !== turn) return;
+    const prompt: TextBlock[] = [];
+    const instructions = this.#instructions;
+    if (instructions) {
+      const words = guardMarks(instructions);
+      prompt.push({ type: "text", text: `${INSTRUCTIONS.open}${words}${INSTRUCTIONS.close}` });
+      this.#instructions = undefined;
+    }
+    // Every file is named by its path, for the agent to read with its own tools.
+    prompt.push({ type: "text", text: turnText(input, input.files) });
+    turn.dispatched = true;
+    this.#rpc.request<unknown>("session/prompt", { sessionId: this.#sessionId, prompt }).then(
+      (answer) => this.#end(turn, this.#ending(answer)),
+      (error: unknown) => {
+        // A prompt the agent refused may not be in its history: the next one carries them again.
+        this.#instructions ??= instructions;
+        this.#end(turn, { failure: this.#failure(error) });
+      },
+    );
+  }
+
+  async steerTurn(): Promise<void> {
+    throw new Error(`${this.#agent.name} cannot take words into a running turn`);
+  }
+
+  /** Resolves once the turn has ended: its agent answered, or was ended for not answering. */
+  async interruptTurn(): Promise<void> {
+    const turn = this.#turn;
+    if (!turn) return;
+    if (!turn.dispatched) {
+      turn.stopWanted = true;
+      return turn.ended;
+    }
+    if (!turn.stopping) {
+      turn.stopping = true;
+      this.#rpc.notify("session/cancel", { sessionId: this.#sessionId });
+      // The protocol has the client answer what it still asks as cancelled.
+      for (const reply of this.#asks.cancel(turn.id)) this.#rpc.respond(reply.id, reply.result);
+      void this.#clock.sleep(CANCEL_WAIT_MS).then(() => {
+        if (this.#turn !== turn) return;
+        this.#end(turn, { outcome: "stopped" });
+        void this.close();
+      });
+    }
+    return turn.ended;
+  }
+
+  async respond(input: {
+    readonly requestId: string;
+    readonly answer: RequestAnswer;
+  }): Promise<void> {
+    const { event, reply } = this.#asks.answer(input.requestId, input.answer);
+    this.#emit(event);
+    if (reply) this.#rpc.respond(reply.id, reply.result);
+  }
+
+  async close(): Promise<void> {
+    if (this.#state.status === "closed") return;
+    const turn = this.#turn;
+    if (turn) {
+      if (turn.dispatched) this.#rpc.notify("session/cancel", { sessionId: this.#sessionId });
+      this.#end(turn, { outcome: "stopped" });
+    }
+    this.#rpc.detach();
+    this.#process.stop();
+    this.#emit({ ...this.#state, status: "closed" });
+  }
+
+  async #startConversation(): Promise<{ setup: SessionSetup; gone: boolean }> {
+    const { cwd, resumeSessionId } = this.#input;
+    const caps = this.#capabilities;
+    const params = { cwd, mcpServers: this.#toolServers(), ...this.#systemPrompt() };
+    if (resumeSessionId) {
+      this.#sessionId = resumeSessionId;
+      const method =
+        caps.loadSession === true
+          ? "session/load"
+          : caps.sessionCapabilities?.resume != null
+            ? "session/resume"
+            : undefined;
+      if (method === undefined)
+        throw new Error(`${this.#agent.name} does not offer to load or resume a conversation`);
+      this.#loading = method === "session/load";
+      try {
+        const setup = await this.#rpc.request<SessionSetup>(method, {
+          ...params,
+          sessionId: resumeSessionId,
+        });
+        return { setup, gone: false };
+      } catch (error) {
+        if (!(error instanceof AcpRpcError) || error.code !== ACP_ERRORS.resourceNotFound)
+          throw error;
+      } finally {
+        this.#loading = false;
+      }
+    }
+    const setup = await this.#rpc.request<SessionSetup>("session/new", params);
+    const sessionId = text(setup?.sessionId);
+    if (!sessionId) throw new Error(`${this.#agent.name} started no conversation`);
+    this.#sessionId = sessionId;
+    return { setup, gone: Boolean(resumeSessionId) };
+  }
+
+  /** The engine's tools, over HTTP when the agent takes that; none otherwise, said in a notice. */
+  #toolServers(): McpServerHttp[] {
+    const server = this.#input.toolServer;
+    if (!server) return [];
+    if (this.#capabilities.mcpCapabilities?.http !== true) {
+      this.#emit({
+        type: "notice",
+        notice: { kind: "tool_server_failed", name: TOOL_SERVER_NAME },
+      });
+      return [];
+    }
+    const authorization = { name: "Authorization", value: `Bearer ${server.bearerToken}` };
+    return [{ type: "http", name: TOOL_SERVER_NAME, url: server.url, headers: [authorization] }];
+  }
+
+  /**
+   * The bot's instructions with the session, when the agent takes them; otherwise they go ahead
+   * of this process's first prompt, as the protocol has no other way to give them.
+   */
+  #systemPrompt(): { systemPrompt?: { mode: "append"; content: TextBlock[] } } {
+    const { instructions } = this.#input;
+    if (!instructions) return {};
+    if (this.#capabilities.sessionCapabilities?.systemPrompt == null) {
+      this.#instructions = instructions;
+      return {};
+    }
+    return { systemPrompt: { mode: "append", content: [{ type: "text", text: instructions }] } };
+  }
+
+  /** Sets what the turn runs on; the refusal when the agent has no way to set it or says no. */
+  async #applyChoice(input: TurnInput): Promise<TurnFailure | undefined> {
+    const { model, effort, fast } = input.choice ?? this.#input;
+    if (fast === true)
+      return { kind: "model_refused", message: `${this.#agent.name} has no faster mode` };
+    const wanted: [SettingName, string | undefined][] = [
+      ["model", model],
+      ["effort", effort],
+    ];
+    for (const [name, value] of wanted) {
+      const setting = this.#settings[name];
+      if (value === undefined || value === setting?.current) continue;
+      if (!setting)
+        return { kind: "model_refused", message: `${this.#agent.name} offers no ${name} to set` };
+      try {
+        await this.#set(name, value);
+      } catch (error) {
+        return { kind: "model_refused", message: this.#error(error).message };
+      }
+    }
+    return undefined;
+  }
+
+  /** Sets one setting; the agent's answer says them all again, or the one set is taken as set. */
+  async #set(name: SettingName, value: string): Promise<void> {
+    const setting = this.#settings[name]!;
+    const { method, params } = settingRequest(this.#sessionId!, setting, value);
+    const answer = await this.#rpc.request<SessionSetup | null>(method, params);
+    this.#settings =
+      isRecord(answer) && Array.isArray(answer.configOptions)
+        ? readSettings(answer)
+        : { ...this.#settings, [name]: { ...setting, current: value } };
+  }
+
+  #ending(answer: unknown): Ending {
+    const reason = isRecord(answer) ? answer.stopReason : undefined;
+    if (reason === "end_turn") return { outcome: "finished" };
+    if (reason === "cancelled") return { outcome: "stopped" };
+    const said = typeof reason === "string" ? reason : "no reason";
+    const message =
+      reason === "refusal"
+        ? `${this.#agent.name} refused to go on`
+        : `${this.#agent.name} ended the turn early (${said})`;
+    return { failure: { kind: "other", message } };
+  }
+
+  #failure(error: unknown): TurnFailure {
+    const { message } = this.#error(error);
+    if (error instanceof AcpRpcError && error.code === ACP_ERRORS.authRequired)
+      return { kind: "not_signed_in", message };
+    if (error instanceof AcpNoAnswerError) return { kind: "no_answer", step: error.step, message };
+    return { kind: "other", message };
+  }
+
+  #onNotification(method: string, params: unknown) {
+    if (method !== "session/update" || !isRecord(params)) return;
+    // One session a process: another session's updates are not this one's.
+    if (params.sessionId !== this.#sessionId) return;
+    const update = params.update;
+    if (!isRecord(update)) return;
+    if (update.sessionUpdate === "config_option_update") this.#settings = readSettings(update);
+    // What the agent replays while it loads is the conversation's history.
+    if (this.#loading) return;
+    const turn = this.#turn;
+    // Nothing said outside a prompt belongs to a turn: a late update after one ended is dropped.
+    if (!turn?.dispatched) return;
+    for (const event of turn.updates.apply(update)) this.#emit(event);
+  }
+
+  #onRequest(id: RpcId, method: string, params: unknown) {
+    let ask: AcpAsk;
+    if (method === "session/request_permission") ask = permissionAsk(params, this.#agent.name);
+    else if (method === "elicitation/create")
+      ask = elicitationAsk(params, this.#agent.name, this.#agent.questionForm);
+    else return this.#rpc.respondError(id, ACP_ERRORS.methodNotFound, `${method} is not supported`);
+    const turn = this.#turn;
+    const sessionId = isRecord(params) ? params.sessionId : undefined;
+    if (!turn?.dispatched || (sessionId !== undefined && sessionId !== this.#sessionId)) {
+      // Nobody can answer it outside the running turn: declined at once, and said.
+      this.#rpc.respond(id, ask.cancelled);
+      const text = `${this.#agent.name} asked something outside a turn: "${ask.parts[0]!.prompt}". It was declined.`;
+      return this.#emit({ type: "notice", notice: { kind: "warning", text } });
+    }
+    for (const event of this.#asks.add(id, ask, turn.id)) this.#emit(event);
+    // A stopping turn's question is shown and answered as cancelled, as the protocol asks.
+    if (turn.stopping)
+      for (const reply of this.#asks.cancel(turn.id)) this.#rpc.respond(reply.id, reply.result);
+  }
+
+  #onExit(exit: ProgramExit) {
+    if (this.#state.status === "closed") return;
+    if (this.#turn) {
+      const message =
+        exit.status === "success" ? undefined : `${this.#agent.name} stopped unexpectedly`;
+      this.#end(this.#turn, {
+        failure: { kind: "process_ended", ...(message ? { message } : {}) },
+      });
+    }
+    this.#rpc.detach();
+    this.#emit({ ...this.#state, status: "closed" });
+  }
+
+  #end(turn: Turn, ending: Ending) {
+    if (this.#turn !== turn) return;
+    for (const reply of this.#asks.cancel(turn.id)) this.#rpc.respond(reply.id, reply.result);
+    for (const event of turn.updates.finish()) this.#emit(event);
+    this.#turn = null;
+    for (const event of this.#open.settle(turn.id)) this.#emit(event);
+    this.#emit(
+      "failure" in ending
+        ? { type: "turn_ended", turnId: turn.id, outcome: "failed", failure: ending.failure }
+        : { type: "turn_ended", turnId: turn.id, outcome: ending.outcome },
+    );
+    turn.settle();
+  }
+
+  /** An error for the caller, without a secret. A missed deadline keeps its kind and step. */
+  #error(error: unknown): Error {
+    if (error instanceof AcpNoAnswerError) return error;
+    const message = error instanceof Error ? error.message : String(error);
+    return new Error(this.#secrets.text(message));
+  }
+
+  /** Nothing follows the session's closed event, and no event shows a secret, even in part. */
+  #emit(event: AgentEvent) {
+    if (this.#state.status === "closed") return;
+    let shown = this.#secrets.value(event);
+    if (shown.type === "message" && shown.streaming) {
+      shown = { ...shown, text: this.#secrets.streamed(shown.text) };
+    }
+    this.#open.track(shown);
+    if (shown.type === "session") this.#state = shown;
+    if (shown.type === "notice" && this.#listeners.size === 0) {
+      if (this.#unheard.length < UNHEARD_NOTICES) this.#unheard.push(shown);
+      return;
+    }
+    for (const listener of [...this.#listeners]) listener(shown);
+  }
+}
