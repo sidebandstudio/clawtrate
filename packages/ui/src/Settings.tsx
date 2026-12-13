@@ -444,6 +444,13 @@ export function Settings({
   useEffect(() => {
     const dialog = dialogRef.current;
     if (atOpenClaw && toOpenClaw()) return;
+    // Opened on a subscription's own page (View in Providers): on its heading, as Providers' own
+    // pages take it; the Providers heading when that page is gone.
+    const opened =
+      initialAccount !== null && section === "accounts"
+        ? dialog?.querySelector<HTMLElement>("#b-section-title")
+        : null;
+    if (opened) return void opened.focus();
     const close = [...(dialog?.querySelectorAll<HTMLElement>(".settings-close") ?? [])].find(
       (each) => each.getClientRects().length > 0,
     );

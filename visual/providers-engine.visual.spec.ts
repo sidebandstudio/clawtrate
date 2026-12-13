@@ -1166,6 +1166,108 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect.poll(kinds).toEqual(settingsOwn);
     });
 
+    // Where the keyboard goes when View in Providers opens Settings (#2712): once, on the page's own
+    // heading, as Providers' own pages take it; every element that takes focus is recorded.
+    const focusMoves = (page: Page) =>
+      page.evaluate(() => {
+        const moves: string[] = [];
+        (window as unknown as { focusMoves: string[] }).focusMoves = moves;
+        document.addEventListener("focusin", (event) => {
+          const target = event.target as HTMLElement;
+          moves.push(`${target.tagName}#${target.id}|${target.textContent?.trim().slice(0, 40)}`);
+        });
+      });
+    const movesNow = (page: Page) =>
+      page.evaluate(() => (window as unknown as { focusMoves: string[] }).focusMoves);
+
+    for (const [grant, account, access] of [
+      ["admin", "claude:claude", "admin"],
+      ["read only", "claude:work", "read"],
+    ] as const)
+      test(`used up, ${grant}: View in Providers puts the keyboard once on that subscription's own heading, keeps it through a refresh, and Back returns to its row (#2712)`, async ({
+        page,
+      }) => {
+        await usedUp(page, [account], {
+          access,
+          ...(account === "claude:work" ? { movedTo: account } : {}),
+        });
+        const settings = page.getByRole("dialog", { name: "Settings" });
+        const heading = settings.locator("#b-section-title");
+        const view = page.getByTestId("used-up").getByRole("button", { name: "View in Providers" });
+        await focusMoves(page);
+        await view.click();
+        await expect(settings.getByTestId("subscription")).toHaveAttribute("data-account", account);
+        await expect(heading).toBeFocused();
+        const title = (await heading.textContent())!.trim();
+        expect(title).not.toBe("Providers");
+        await frames(page);
+        await frames(page);
+        expect(
+          (await movesNow(page)).filter((move) => move.startsWith("H3#b-section-title")),
+        ).toEqual([`H3#b-section-title|${title}`]);
+        // A refresh of the accounts while it is open: the keyboard stays where it is.
+        const before = (await movesNow(page)).length;
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            accounts: {
+              ...state.accounts,
+              accounts: state.accounts.accounts.map((each) => ({ ...each })),
+            },
+          }));
+        });
+        await frames(page);
+        await frames(page);
+        await expect(heading).toBeFocused();
+        expect((await movesNow(page)).length).toBe(before);
+        // Back: to the row of the subscription it showed.
+        await settings.getByRole("button", { name: /^Back/ }).first().click();
+        await expect(settings.locator(`[data-account="${account}"]`).first()).toBeFocused();
+      });
+
+    test("used up: View in Providers for a subscription gone meanwhile puts the keyboard on the Providers heading (#2712)", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:work"], { movedTo: "claude:work" });
+      const view = page.getByTestId("used-up").getByRole("button", { name: "View in Providers" });
+      await expect(view).toHaveAttribute("data-account", "claude:work");
+      // Pressed, and Work removed elsewhere in the same moment, before Settings is drawn: the card no
+      // longer offers the press once Work is gone, so only this order reaches a page that is gone.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        document
+          .querySelector<HTMLElement>('[data-testid="used-up"] button[data-account="claude:work"]')!
+          .click();
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.filter((each) => each.id !== "claude:work"),
+          },
+        }));
+      });
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(settings).toBeVisible();
+      await expect(settings.getByTestId("subscription")).toHaveCount(0);
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+      await expect(settings.locator("#b-section-title")).toBeFocused();
+    });
+
+    test("Settings opened the usual way still puts the keyboard on Close (#2712)", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"]);
+      await page.keyboard.press("ControlOrMeta+,");
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(settings).toBeVisible();
+      await expect(settings.locator(".settings-close:visible")).toBeFocused();
+    });
+
     // A reset 12,345 ms after the page's clock stops, between the shared clock's 30-second ticks: the
     // turn's own, its subscription's mark, both (the earlier one ends it), or neither ("for now").
     for (const [due, turnAt, markAt] of [
