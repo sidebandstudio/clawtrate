@@ -363,6 +363,8 @@ const ALLOWED: Record<string, string> = {
     "one upload's body while it arrives, within its declared length, dropped at the deadline",
   "apps/desktop/src/web-host/server.ts:startWebHost>ownOrigins":
     "a private host's own origins, set once when it listens: at most three",
+  "apps/desktop/src/web-host/server.ts:startWebHost>unasked":
+    "one per open connection nothing was asked on yet, so never more than the server's open connections; removed at its first request or upgrade, or when it closes, and the host's close destroys the rest",
   "apps/desktop/src/engine/scripted-agents.ts:openSession>turns":
     "the engine mode's scripted agent: one session's scripts, one a turn it starts, gone with the session",
   "apps/desktop/src/engine/login-path.ts:NAMES": "static, the four names read from a login shell",

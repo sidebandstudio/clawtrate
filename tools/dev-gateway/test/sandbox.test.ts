@@ -177,10 +177,9 @@ describe("development gateway config", () => {
 
   it("names no `~` path and no secret provider, which OpenClaw would resolve in the person's home", () => {
     // OpenClaw expands `~` against OPENCLAW_HOME, the person's home (docs/development/dev-gateway.md).
-    const plugins = [
-      ...["clawtrate-dev-signin", "clawtrate-computer", "clawtrate-tool-rules"],
-      ...["clawtrate-bots", "clawtrate-voice", "clawtrate-memory"],
-    ].map((name) => loadDevPlugin(name, CHECKOUT_DIR, PLUGIN_RULE));
+    const plugins = ["clawtrate-dev-signin", "clawtrate-bots"].map((name) =>
+      loadDevPlugin(name, CHECKOUT_DIR, PLUGIN_RULE),
+    );
     const every = { accounts: true, images: true, messageTool: true, httpApi: true, t3Code: true };
     const configs = [
       config,

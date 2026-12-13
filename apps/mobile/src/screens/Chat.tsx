@@ -440,6 +440,7 @@ function RowView({
   ring,
   ending,
   messaged,
+  first = false,
 }: {
   row: ShownRow;
   taskKey?: string;
@@ -468,6 +469,8 @@ function RowView({
   ending?: { env: EndingEnv; effort: string | null };
   /** A message between bots: its card's view, and what "Open in <bot>" does. */
   messaged?: { view: MessagedView | null; onOpen: ((target: OpenTarget) => void) | null };
+  /** The row starts the transcript. */
+  first?: boolean;
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
@@ -483,7 +486,8 @@ function RowView({
           testID="stamp"
           size={S["text-xs"]}
           color="text-faint"
-          style={{ textAlign: "center", marginTop: 22, marginBottom: 10 }}
+          // Its top margin parts it from the message above; the first has none above it.
+          style={{ textAlign: "center", marginTop: first ? 0 : 22, marginBottom: 10 }}
         >
           {row.text}
         </Txt>
@@ -936,10 +940,6 @@ export function Chat({
   // Leave a reading area beside the keyboard, even with a multi-line draft at AX5.
   const tightChat =
     duo && stacked(fontScale) && keyboardHeight > 0 && windowHeight - keyboardHeight < 480;
-  const compactHeader =
-    tightChat ||
-    (chatHeight > 0 && compactChatHeader(Math.max(1, chatHeight - noticeHeight), headerHeight));
-  const readingTop = chatReadingTop(compactHeader, headerHeight);
   // Where the title and each row sit in the scroll content, the reader's place
   // among them, and, while the view goes back to that place after the chat
   // changed width, that width and whether the content has its layout there
@@ -1202,6 +1202,12 @@ export function Chat({
     );
   const hasMessages =
     items > 0 || shownRows.some((row) => row.kind === "bot" || row.kind === "outgoing");
+  // The large creature is the face of an empty task; once there are messages, they get the room.
+  const compactHeader =
+    hasMessages ||
+    tightChat ||
+    (chatHeight > 0 && compactChatHeader(Math.max(1, chatHeight - noticeHeight), headerHeight));
+  const readingTop = chatReadingTop(compactHeader, headerHeight);
   const runningRow = rows.find(
     (row) => row.kind === "running" || (row.kind === "activity" && row.running),
   );
@@ -1719,6 +1725,7 @@ export function Chat({
                     reduce,
                     row.kind === "turn-error" || row.kind === "run-line" ? ending : null,
                     view,
+                    index === 0,
                   ],
                   () => (
                     <RowView
@@ -1739,6 +1746,7 @@ export function Chat({
                       ring={ringed === rowKey(row) ? { reduce, done: unring } : undefined}
                       ending={ending}
                       messaged={{ view, onOpen }}
+                      first={index === 0}
                     />
                   ),
                 )
@@ -1919,7 +1927,8 @@ export function Chat({
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
-            paddingTop: readingTop + S["space-2"],
+            // The compact header's own padding parts it from the transcript.
+            paddingTop: compactHeader ? 0 : readingTop + S["space-2"],
             paddingHorizontal: S["space-4"],
             paddingBottom: S["space-6"],
           }}

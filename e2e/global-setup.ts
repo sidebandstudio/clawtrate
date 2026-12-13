@@ -189,6 +189,7 @@ function showGatewayBot(dataDir: string): void {
  * `e2e/gateway-bot.spec.ts` checks the default.
  *
  * A host on the engine (`CLAWTRATE_ENGINE` in `env`) takes no data folder: `dataDir` is null.
+ * Any other host asks for the gateway with `--gateway`, since the host's default is the engine.
  */
 export function startHost(
   instance: string,
@@ -208,6 +209,7 @@ export function startHost(
     process.execPath,
     [
       join(ROOT, "apps/desktop/src/web-host/main.ts"),
+      ...(options.env?.CLAWTRATE_ENGINE === "1" ? [] : ["--gateway"]),
       "--host",
       "127.0.0.1",
       // The system picks a free port; the host prints the one it bound.
@@ -323,10 +325,7 @@ export default async function globalSetup() {
       if (cleaned) return reject(new Error("the run was interrupted"));
       child = spawn(process.execPath, [CLI, ...args, "--instance", instance], {
         cwd: ROOT,
-        env: {
-          ...cliEnv(),
-          ...(args.includes("clawtrate-memory") ? { FS_SAFE_NATIVE_MODE: "require" } : {}),
-        },
+        env: cliEnv(),
         stdio: ["ignore", "inherit", "inherit"],
       });
       child.once("error", reject);
@@ -386,8 +385,6 @@ export default async function globalSetup() {
     // Its desktop port is left free: e2e/computer-desktop.spec.ts serves it, in both sign-in kinds.
     await startInstance(
       name,
-      "--with-plugin",
-      "clawtrate-memory",
       "--with-images",
       "--with-message-tool",
       "--with-t3-code",

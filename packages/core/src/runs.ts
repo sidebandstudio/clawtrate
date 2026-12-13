@@ -452,6 +452,11 @@ export type RunError = {
   reason?: FailureReason;
   /** On the engine, a run its subscription's usage limit stopped: when that limit resets. */
   resetsAt?: number;
+  /**
+   * On the engine, the subscription the run ran on, by the engine's id for it (an account's
+   * `subscription`), as the record kept it when the run began. Not there when it isn't known.
+   */
+  subscription?: string;
 };
 
 /** Why a provider refused a run, in the gateway's own classification (`failoverReason`). */

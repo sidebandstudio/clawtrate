@@ -126,7 +126,7 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
 }));
-// The gateway's read mark has tests of its own (access.test.ts).
+// The chat's read of its task has tests of its own (engine-task-read.test.ts).
 vi.mock("../src/gateway-read.ts", async (load) => ({
   ...(await load<typeof GatewayReadModule>()),
   useGatewayRead: () => {},
@@ -1013,6 +1013,21 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     scroll.scrollToEnd.mockClear();
     await grows(drawn, 1500);
     expect(scroll.scrollToEnd).toHaveBeenCalledWith({ animated: false });
+    client.stop();
+  });
+
+  it("F-646: the main conversation with messages has a compact header that names only the bot", async () => {
+    const { client, task: shown } = await chatOn(SENT);
+    const drawn = await draw(client, { ...shown, title: "Main", isMain: true }, OTTO);
+    const header = one(drawn, "chat-header-compact");
+    expect(all(drawn, "chat-header-overlay")).toHaveLength(0);
+    expect(one(drawn, "title-pill", header).props.accessibilityLabel).toBe("Otto");
+    expect(all(drawn, "task-line")).toHaveLength(0);
+    // The first message's stamp starts the transcript: no margin parts it from a message above.
+    const [first, ...later] = all(drawn, "stamp");
+    expect(first!.props.style).toContainEqual(expect.objectContaining({ marginTop: 0 }));
+    for (const stamp of later)
+      expect(stamp.props.style).toContainEqual(expect.objectContaining({ marginTop: 22 }));
     client.stop();
   });
 

@@ -1,5 +1,4 @@
 # CI's third e2e shard: see 1.txt.
-work-computer.spec.ts
 first-run-approvals.spec.ts
 skill-notes.spec.ts
 messages-say-clawtrate.spec.ts

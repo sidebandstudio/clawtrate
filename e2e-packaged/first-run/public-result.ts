@@ -473,8 +473,6 @@ const ANYWHERE = new Set<string>([
   "unverified",
   "shown",
   "not-observed",
-  "added-by-check",
-  "bundled",
   "advanced-without-press",
   "closed-without-press",
   "still-open",
