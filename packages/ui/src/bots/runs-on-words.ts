@@ -112,16 +112,43 @@ export const planWord = (account: GatewayAccount): string | null =>
 export const ownName = (account: GatewayAccount): string | null =>
   isAgentsOwn(account) ? planWord(account) : account.label;
 
+/** What the agent's own is called when it reported no plan, or its plan's name is another's. */
+export const DEFAULT_NAME = "Default";
+
 export const agentName = (account: GatewayAccount): string =>
   ENGINE_AGENT_NAMES[account.provider] ?? account.provider;
 
 /**
- * "Claude Code · Work"; the agent alone when it has no name of its own. No-break spaces around the
- * "·", so a sentence never breaks a name there.
+ * "Claude Code · Work". The agent's own is named by its reported plan ("Codex · Plus"), or
+ * "Codex · Default" when it reported none, or when a named one of the same agent among `accounts`
+ * has its plan's name: never a guessed plan, and never two alike. No-break spaces around the "·",
+ * so a sentence never breaks a name there.
  */
-export function subscriptionName(account: GatewayAccount): string {
+export function subscriptionName(
+  account: GatewayAccount,
+  accounts: readonly GatewayAccount[],
+): string {
+  const name = shortName(account, accounts);
+  return name === null ? agentName(account) : `${agentName(account)}\u00a0·\u00a0${name}`;
+}
+
+/** The part of its name after its agent's ("Work", "Plus", "Default"); null when it has none. */
+export function shortName(
+  account: GatewayAccount,
+  accounts: readonly GatewayAccount[],
+): string | null {
   const own = ownName(account);
-  return own === null ? agentName(account) : `${agentName(account)}\u00a0·\u00a0${own}`;
+  if (!isAgentsOwn(account)) return own;
+  const taken =
+    own !== null &&
+    accounts.some(
+      // As the engine tells names apart: trimmed, whatever their case.
+      (each) =>
+        each.provider === account.provider &&
+        !isAgentsOwn(each) &&
+        each.label?.trim().toLowerCase() === own.toLowerCase(),
+    );
+  return own === null || taken ? DEFAULT_NAME : own;
 }
 
 /** The agent's own signed out: its bots wait. Only the agent's own is looked at by itself. */

@@ -62,13 +62,14 @@ function accounts(subscriptions: ShellSubscription[], found: ShellAgent = agent(
   return foldAccounts(initialState, shell, READ, 10).accounts.accounts;
 }
 
-/** A row as Providers draws it on Harbor: its line, its spoken name and its sign-in hook. */
-function row(account: GatewayAccount, bots = 1) {
+/** A row as Providers draws it on Harbor, among `siblings`: its line, spoken name and sign-in hook. */
+function row(account: GatewayAccount, bots = 1, siblings: readonly GatewayAccount[] = [account]) {
   const html = renderToStaticMarkup(
     createElement(BridgeProvider, {
       bridge: { getState: () => ({ bots: [] }) } as unknown as ClawtrateBridge,
       children: createElement(ProviderRow, {
         account,
+        siblings,
         bots,
         computer: "Harbor",
         now: NOW,

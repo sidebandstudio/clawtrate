@@ -32,7 +32,7 @@ import {
   movesTo,
   nameProblem,
   openLabel,
-  ownName,
+  shortName,
   planWord,
   RUNS_ON_WORDS as W,
   signedOut,
@@ -266,6 +266,7 @@ export function useProvidersSection({
         <ul className="b-choices settings-account-rows settings-card" data-testid="providers">
           {rows.map((each) => (
             <ProviderRow
+              siblings={accounts.accounts}
               key={each.id}
               account={each}
               bots={botsOn(each, accounts.bindings).length}
@@ -511,7 +512,7 @@ export function useProvidersSection({
               <div className="settings-card-row">
                 <span className="settings-card-text">
                   <small id="b-subscription-moves" className="b-subscription-moves">
-                    {W.movesTo(on, subscriptionName(to))}
+                    {W.movesTo(on, subscriptionName(to, accounts.accounts))}
                   </small>
                 </span>
                 {removeButton("b-subscription-moves")}
@@ -520,11 +521,11 @@ export function useProvidersSection({
           ))}
         {asking && (
           <Confirm
-            title={W.removeTitle(subscriptionName(account))}
+            title={W.removeTitle(subscriptionName(account, accounts.accounts))}
             text={
               to === undefined
                 ? W.keepsFolders
-                : `${W.movesTo(on, subscriptionName(to))} ${W.keepsFolders}`
+                : `${W.movesTo(on, subscriptionName(to, accounts.accounts))} ${W.keepsFolders}`
             }
             action={W.remove}
             busy={busy}
@@ -554,7 +555,7 @@ export function useProvidersSection({
       );
     }
     return {
-      title: subscriptionName(account),
+      title: subscriptionName(account, accounts.accounts),
       back: (
         <button
           type="button"
@@ -622,12 +623,14 @@ function usedUpLine(account: GatewayAccount, now: number): string | null {
  * What a subscription's row says under its name, whether in amber, and its sign-in as the row's
  * hook gives it. An agent's own row reads its agent's state, as ever. An added one reads only its
  * own evidence, looks of its own folder, never its agent's. From an engine that doesn't say, it
- * makes no sign-in claim, and only a program found missing from the computer is said. A moved or changed folder is said first; then an added one's confirmed
- * sign-out, unreachable sign-in or missing program; then a used-up mark; then an added one's
- * unknown or unchecked sign-in; else its plan, its bots and whether new bots start here.
+ * makes no sign-in claim, and only a program found missing from the computer is said. A moved or
+ * changed folder is said first; then an added one's confirmed sign-out, unreachable sign-in or
+ * missing program; then a used-up mark; then an added one's unknown or unchecked sign-in; else its
+ * plan (unless that is its name among `siblings`), its bots and whether new bots start here.
  */
 export function providerRowState(
   account: GatewayAccount,
+  siblings: readonly GatewayAccount[],
   bots: number,
   computer: string,
   now: number,
@@ -639,7 +642,7 @@ export function providerRowState(
     plain(
       // Its plan, unless that is already its name or it has none, then its bots.
       [
-        planWord(account) !== ownName(account) ? planWord(account) : null,
+        planWord(account) !== shortName(account, siblings) ? planWord(account) : null,
         botsWord(bots),
         account.startsHere ? W.startsHere : null,
       ]
@@ -695,8 +698,11 @@ export function ProviderRow({
   now,
   onOpen,
   beside,
+  siblings,
 }: {
   account: GatewayAccount;
+  /** Every subscription, so the agent's own is never named like a named one. */
+  siblings: readonly GatewayAccount[];
   bots: number;
   /** The computer its bots run on, where a program that isn't there is said to be missing. */
   computer: string;
@@ -708,10 +714,10 @@ export function ProviderRow({
 }) {
   const self = useRef<HTMLButtonElement>(null);
   const logo = engineAgentLogo(account.provider);
-  const name = subscriptionName(account);
+  const name = subscriptionName(account, siblings);
   const unchecked = isAgentsOwn(account) && account.status === "unchecked";
   const usedUp = usedUpLine(account, now);
-  const { line, warn: out, signIn } = providerRowState(account, bots, computer, now);
+  const { line, warn: out, signIn } = providerRowState(account, siblings, bots, computer, now);
   return (
     <li>
       <button
