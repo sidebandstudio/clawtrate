@@ -31,7 +31,13 @@ import { createGatewayStore, type GatewayStore } from "./gateways.ts";
 import { createKeychainStore } from "./store.ts";
 import { createDocumentPreviews, type DocumentPreviews, type NativePreview } from "./preview.ts";
 import { createPickers, type CameraCheck, type Pickers } from "./pickers.ts";
-import { createPushShare, pushSender, type PushHost, type PushSystem } from "./push.ts";
+import {
+  apnsEnvironment,
+  createPushShare,
+  pushSender,
+  type PushHost,
+  type PushSystem,
+} from "./push.ts";
 import { createSecrets, learningStore, type Secrets } from "./secrets.ts";
 import { createSharing, type ShareFile, type SheetEnd, type ShareSystem } from "./share.ts";
 
@@ -130,7 +136,7 @@ function iosShareSystem(native: NativeShare): ShareSystem {
 }
 
 /** Alerts, sounds and the badge: not provisional, time-sensitive or critical (design 4.1). */
-const iosPushSystem: PushSystem = {
+const iosPushSystem = (simulator: boolean): PushSystem => ({
   permission: async () => (await getPermissionsAsync()).status,
   ask: async () =>
     (
@@ -139,12 +145,15 @@ const iosPushSystem: PushSystem = {
       })
     ).status,
   registration: async () => {
-    const environment = await getIosPushNotificationServiceEnvironmentAsync();
+    const environment = apnsEnvironment(
+      await getIosPushNotificationServiceEnvironmentAsync(),
+      simulator,
+    );
     if (environment === null) return null;
     const { data } = await getDevicePushTokenAsync();
     return { apnsToken: String(data), environment };
   },
-};
+});
 
 export function createIosHost(): IosHost {
   const accessible = SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY;
@@ -173,7 +182,7 @@ export function createIosHost(): IosHost {
         ? null
         : {
             sender,
-            system: iosPushSystem,
+            system: iosPushSystem(fetch.isSimulator()),
             share: createPushShare(
               SecureStore,
               SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,

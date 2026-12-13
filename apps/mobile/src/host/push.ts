@@ -120,6 +120,18 @@ export function createPushShare(
   };
 }
 
+/**
+ * The APNs environment this install's token is for: the one its provisioning profile names. The
+ * Simulator has no profile, and its tokens are the sandbox's.
+ */
+export function apnsEnvironment(
+  profile: string | null,
+  simulator: boolean,
+): ApnsRegistration["environment"] | null {
+  if (profile === "development" || profile === "production") return profile;
+  return simulator ? "development" : null;
+}
+
 const LOOPBACK_URL = /^http:\/\/127\.0\.0\.1:\d{1,5}$/;
 
 /** The sender the build names, an https address, else the Simulator's stand-in; else none. */

@@ -22,6 +22,7 @@ import type { KeychainOptions, SecureStoreLike } from "../src/host/keychain.ts";
 import {
   BOT_NAMES_ITEM,
   BRIEF_KEY_ITEM,
+  apnsEnvironment,
   createPushShare,
   PUSH_GROUP,
   pushSender,
@@ -639,6 +640,16 @@ describe("F-698: what the phone leaves its notification service extension", () =
     const names = JSON.parse(keychain.get(BOT_NAMES_ITEM)!.value) as Record<string, unknown>;
     expect(names["other-engine"]).toEqual({ pip: "Pip Bot" });
     expect(Object.keys(names)).toEqual([engineId, "other-engine"]);
+  });
+});
+
+describe("F-698: the APNs environment the phone registers for", () => {
+  it("is its profile's, and the sandbox's in the Simulator, which has no profile", () => {
+    expect(apnsEnvironment("production", false)).toBe("production");
+    expect(apnsEnvironment("development", true)).toBe("development");
+    expect(apnsEnvironment(null, true)).toBe("development");
+    expect(apnsEnvironment(null, false)).toBeNull();
+    expect(apnsEnvironment("enterprise", false)).toBeNull();
   });
 });
 

@@ -5511,7 +5511,10 @@ describe("the iOS app", () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const [juniper] = await engineBots(engine.url, engine.credential, ["Juniper"]);
+      // What the phone asked the stand-in sender, for when its key never reaches the engine.
+      const asked: string[] = [];
       const sender = createServer((request, response) => {
+        asked.push(`${request.method} ${request.url}`);
         request.resume();
         request.on("end", () =>
           response
@@ -5552,7 +5555,8 @@ describe("the iOS app", () => {
         }
       };
       const kept = await until(
-        "the phone's brief key on the engine",
+        () =>
+          `the phone's brief key on the engine (the sender was asked: ${asked.join(", ") || "nothing"})`,
         async () =>
           read(
             "SELECT push_key_json AS key FROM devices WHERE push_key_json IS NOT NULL ORDER BY created_at DESC",
@@ -5573,9 +5577,11 @@ describe("the iOS app", () => {
       });
       const file = join(mkdtempSync(join(tmpdir(), "brief-push-")), "push.json");
       writeFileSync(file, JSON.stringify(payload));
-      await steps("brief-away", [{ pressKey: "Home" }, notSee({ id: "composer-field" })]);
+      await steps("brief-away", [{ pressKey: "home" }, notSee({ id: "composer-field" })]);
       simctlOnce(["push", env.device, env.bundle, file]);
+      // Its banner is gone before Maestro starts looking; Notification Center keeps it.
       await steps("brief-off", [
+        { swipe: { start: "15%,1%", end: "15%,70%", duration: 600 } },
         waitFor({ text: ".*Juniper.*" }, 30_000),
         waitFor({ text: ".*Finished\\..*" }, 10_000),
         notSee({ text: ".*Watered the beds by the gate.*" }),
