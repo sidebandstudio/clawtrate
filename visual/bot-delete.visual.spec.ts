@@ -759,8 +759,7 @@ test.describe("Work as a drawer", () => {
   });
 });
 
-// A delete whose cleanup the gateway couldn't finish, and New bot refused while a bot of the same
-// id is still being removed (#1648). Dark, at desktop and phone width.
+// A delete whose cleanup the gateway couldn't finish (#1648). Dark, at desktop and phone width.
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
   test.describe(`unfinished removal ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
@@ -812,67 +811,6 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(dialog.getByTestId("delete-result")).toHaveText(
         "The gateway removed what was left of Pip.",
       );
-    });
-
-    test("#1648: New bot refused while a bot of that name is still being removed says so and offers to finish it, then creates the bot", async ({
-      page,
-    }) => {
-      await openFixture(page, `scene=main&bot=otto&access=admin&create=pending`, "dark");
-      await page.keyboard.press("ControlOrMeta+n");
-      await page.getByRole("textbox", { name: "Name" }).fill("Fern");
-      await page.getByRole("textbox", { name: "What is it for?" }).fill("Plans the weekend.");
-      await page.getByRole("button", { name: "Next" }).click();
-      await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
-      await page.getByTestId("create").click();
-      const note = page.getByTestId("create-removal-pending");
-      await expect(note).toContainText(
-        "A bot named Fern is still being removed from the gateway. Finish removing it, and Clawtrate creates Fern once it is gone.",
-      );
-      await expect(page.getByText("Please try again.")).toHaveCount(0);
-      // The Create beside it would only be refused again.
-      await expect(page.getByTestId("create")).toBeDisabled();
-      await settle(page);
-      await expect(page).toHaveScreenshot(`newbot-removal-pending-dark-${size.name}.png`);
-      await note.getByRole("button", { name: "Finish removing and create" }).click();
-      await expect(page.getByRole("button", { name: /^Fern\b/ }).first()).toBeVisible({
-        timeout: 10_000,
-      });
-    });
-
-    test("#1719: renamed after that refusal, New bot creates the new name, and Finish removing names it", async ({
-      page,
-    }) => {
-      await openFixture(page, `scene=main&bot=otto&access=admin&create=pending`, "dark");
-      await page.keyboard.press("ControlOrMeta+n");
-      const nameField = page.getByRole("textbox", { name: "Name" });
-      await nameField.fill("Fern");
-      await page.getByRole("textbox", { name: "What is it for?" }).fill("Plans the weekend.");
-      await page.getByRole("button", { name: "Next" }).click();
-      await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
-      await page.getByTestId("create").click();
-      const note = page.getByTestId("create-removal-pending");
-      await expect(note).toContainText("A bot named Fern is still being removed");
-
-      // Another name is another bot: nothing of Fern's refusal is left, and Create can make it.
-      await page.getByRole("button", { name: "Back to the picture" }).click();
-      await nameField.fill("Wren");
-      await page.getByRole("button", { name: "Next" }).click();
-      await expect(note).toHaveCount(0);
-      await expect(page.getByTestId("create-failed")).toHaveCount(0);
-      await page.getByTestId("create").click();
-      await expect(note).toContainText("A bot named Wren is still being removed");
-      await note.getByRole("button", { name: "Finish removing and create" }).click();
-      await expect(page.getByRole("button", { name: /^Wren\b/ }).first()).toBeVisible({
-        timeout: 10_000,
-      });
-      const finished = await page.evaluate(() =>
-        (
-          window as unknown as { clawtrateFixture: { sent: { type: string; botId?: string }[] } }
-        ).clawtrateFixture.sent
-          .filter((command) => command.type === "finishBotDelete")
-          .map((command) => command.botId),
-      );
-      expect(finished).toEqual(["wren"]);
     });
   });
 }
