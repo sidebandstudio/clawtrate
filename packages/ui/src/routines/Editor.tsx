@@ -31,6 +31,7 @@ import { AdminBar, Note } from "../bots/parts.tsx";
 import {
   draftOf,
   fieldsOfDraft,
+  forBot,
   MAX_NAME_CHARS,
   nextRuns,
   openingDraft,
@@ -225,6 +226,8 @@ export function Editor({
     initial ? fieldsOf(initial) : null,
   );
   const [accepted, setAccepted] = useState(initial);
+  // A bot's usual zone is read only from a list that holds all of its routines (F-196).
+  const complete = store.omitted === 0;
   const [draft, setDraft] = useState<Draft>(() =>
     openingDraft(
       initial,
@@ -233,6 +236,7 @@ export function Editor({
         "main",
       store.routines,
       now,
+      complete,
     ),
   );
   // And always the bot the draft is for, whichever way the editor was opened.
@@ -645,6 +649,55 @@ export function Editor({
     );
   };
 
+  // A daily kind's zone, shown before Save and changeable (F-196). Every has no zone, and Once is
+  // read in this device's: neither shows one, and neither does a cron expression typed under More.
+  const zones = [
+    ...new Set(
+      store.routines
+        .filter((each) => each.botId === draft.botId && each.schedule.tz)
+        .map((each) => each.schedule.tz!),
+    ),
+  ];
+  const allZones = Intl.supportedValuesOf("timeZone");
+  const tzField = draft.when !== "every" && draft.when !== "once" && !draft.cron.trim() && (
+    <Field id="e-tz" label="Time zone" error={undefined}>
+      <select
+        className="b-select"
+        id="e-tz"
+        value={draft.tz}
+        onChange={(event) => set({ tz: event.target.value, tzChosen: true })}
+      >
+        <option value="auto">Auto-detect ({zoneCity(viewerZone())})</option>
+        {zones.length > 0 && (
+          <optgroup label={`${botName}'s routines`}>
+            {zones.map((zone) => (
+              <option key={zone} value={zone}>
+                {zoneCity(zone)} ({zone})
+              </option>
+            ))}
+          </optgroup>
+        )}
+        <optgroup label="Every zone">
+          {allZones
+            .filter((zone) => !zones.includes(zone))
+            .map((zone) => (
+              <option key={zone} value={zone}>
+                {zoneCity(zone)} ({zone})
+              </option>
+            ))}
+          {draft.tz !== "auto" && !allZones.includes(draft.tz) && !zones.includes(draft.tz) && (
+            <option value={draft.tz}>{draft.tz}</option>
+          )}
+        </optgroup>
+      </select>
+      {draft.tz === "auto" && (
+        <p className="r-hint">
+          Writes this device&apos;s zone, {viewerZone()}. It does not follow the device later.
+        </p>
+      )}
+    </Field>
+  );
+
   let when: ReactNode;
   if (draft.locked) {
     const words = scheduleWords(draft.locked);
@@ -778,6 +831,7 @@ export function Editor({
             </p>
           )}
         </div>
+        {tzField}
         {!errors.when && !errors.cron && <Preview draft={draft} now={checkedAt ?? now} on={on} />}
       </>
     );
@@ -863,10 +917,7 @@ export function Editor({
                   id="e-bot"
                   value={draft.botId}
                   onChange={(event) =>
-                    set({
-                      botId: event.target.value,
-                      tz: "auto",
-                    })
+                    setDraft((each) => forBot(each, event.target.value, store.routines, complete))
                   }
                 >
                   {offered.map((each) => (
