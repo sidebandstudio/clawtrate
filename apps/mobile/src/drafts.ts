@@ -799,9 +799,13 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
           notify();
         },
         sent: (task, id) => {
-          // The engine returns the recorded message ID. Closing the chat can already
-          // have dropped the transcript by then, so no later store event is required.
-          if (state?.get().connection.engine) {
+          // A queued message also gets an engine ID. Keep it until it leaves the outbox.
+          // An accepted send may have no transcript left if the chat already closed.
+          const current = state?.get();
+          if (
+            current?.connection.engine &&
+            !current.transcripts[task]?.outbox.some((m) => m.id === id)
+          ) {
             held = held.filter((other) => other !== each);
             void write();
             return;
