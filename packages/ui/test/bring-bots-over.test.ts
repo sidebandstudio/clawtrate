@@ -95,7 +95,7 @@ const idle: BringOver = {
   run: null,
   start: () => {},
   stop: () => {},
-  undo: async () => true,
+  undo: async () => ({ kept: 0, changed: 0 }),
   clear: () => {},
   retry: () => {},
   startUnsure: false,
@@ -422,7 +422,7 @@ describe("the desk's round 2", () => {
   });
 
   it("after Undo, the sources with what went, in the lede's place", () => {
-    const html = text(sheet({ removed: BRING_WORDS.removed(4, "openclaw") }));
+    const html = text(sheet({ removed: BRING_WORDS.removed(4, 0, 0, 0, "openclaw") }));
     expect(html).toContain(
       "\nBring your bots over\nRemoved the 4 bots brought over. Nothing changed in OpenClaw.\n",
     );
@@ -584,6 +584,53 @@ describe("the desk's round 3", () => {
     );
   });
 
+  it("offers Undo for the chats a run added to a bot already here, and says what went and stayed", () => {
+    const filled = (added?: number): BringRun => ({
+      home: HOME,
+      product: "openclaw",
+      bots: [{ ...preview("Otto"), before: true, agent: "claude" }],
+      queue: [],
+      imports: ["i1"],
+      current: null,
+      stopped: false,
+      results: [
+        {
+          id: "i1",
+          status: "done",
+          bots: [
+            {
+              source: preview("Otto").source,
+              botId: "otto",
+              came: { chats: 2 },
+              left: {},
+              paused: 0,
+              ...(added === undefined ? {} : { added }),
+            },
+          ],
+        },
+      ],
+      undoing: false,
+    });
+    expect(text(sheet({ run: filled(2) }))).toContain("\nUndo\n");
+    // A run recorded before the engine kept its chats: nothing of it to undo.
+    expect(text(sheet({ run: filled() }))).not.toContain("\nUndo\n");
+    expect(text(sheet({ run: { ...filled(2), undone: { removed: 0, total: 0 } } }))).toContain(
+      "\nUndo didn't finish. Press Undo to try again.\n",
+    );
+    expect(BRING_WORDS.removed(0, 2, 0, 0, "openclaw")).toBe(
+      "Removed the 2 chats brought over. Nothing changed in OpenClaw.",
+    );
+    expect(BRING_WORDS.removed(4, 1, 2, 0, "openclaw")).toBe(
+      "Removed the 4 bots and 1 chat brought over. Kept 2 chats that have new messages. Nothing changed in OpenClaw.",
+    );
+    expect(BRING_WORDS.removed(0, 0, 1, 1, "hermes")).toBe(
+      "Kept 1 chat that has new messages. Kept 1 chat that changed after it was brought over. Nothing changed in Hermes.",
+    );
+    expect(BRING_WORDS.removed(1, 0, 0, 2, "openclaw")).toBe(
+      "Removed the 1 bot brought over. Kept 2 chats that changed after they were brought over. Nothing changed in OpenClaw.",
+    );
+  });
+
   it("an Undo that stopped says how many bots went on the landed panel, never that all did", () => {
     const landed = (undone?: { removed: number; total: number }): BringRun => ({
       home: HOME,
@@ -659,6 +706,21 @@ describe("the desk's round 3", () => {
     const both = run({ unsure: ["Otto", "Wren"].map((name) => preview(name).source) });
     expect(text(sheet({ run: both }))).toContain(
       "\nWe couldn't confirm which bots were removed. Check the bot list before trying Undo again.\n",
+    );
+    // Otto was here before, and only the chats brought to it were being removed.
+    const chats = run({
+      bots: [
+        { ...preview("Otto"), agent: "claude", before: true },
+        { ...preview("Wren"), agent: "claude" },
+      ],
+      unsure: [preview("Otto").source],
+    });
+    expect(text(sheet({ run: chats }))).toContain("\nOtto\nChat removal unconfirmed\n");
+    expect(text(sheet({ run: chats }))).toContain(
+      "\nWe couldn't confirm whether the chats brought over to Otto were removed. Check Otto before trying Undo again.\n",
+    );
+    expect(text(sheet({ run: { ...chats, unsure: both.unsure ?? [] } }))).toContain(
+      "\nWe couldn't confirm which bots and chats were removed. Check the bot list before trying Undo again.\n",
     );
     expect(text(sheet({ run: run({}) }))).toContain("\nUndo\n");
     expect(text(sheet({ run: run({ unconfirmed: true }) }))).not.toContain("\nUndo\n");
