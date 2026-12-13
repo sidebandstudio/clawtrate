@@ -245,7 +245,8 @@ const SAY: ScriptStep = { type: "say", pieces: ["Hi."] };
 
 /** A record, a turn runner over a scripted Codex playing `turns`, and their worker. */
 function engine(turns: (readonly ScriptStep[])[]) {
-  const record = testRecord(recordPath(), { newId: randomUUID });
+  const path = recordPath();
+  const record = testRecord(path, { newId: randomUUID });
   const root = tempDir("bots-");
   const clock = manualClock();
   clock.advance(10_000);
@@ -274,7 +275,7 @@ function engine(turns: (readonly ScriptStep[])[]) {
     await worker.drain();
     return madeId(commit(record, "task.create", { botId: madeId(made), title: "Plan" }));
   };
-  return { record, worker, scripted, task };
+  return { record, path, worker, scripted, task };
 }
 
 describe("a turn the agent refused", () => {
@@ -448,5 +449,171 @@ describe("migration 35", () => {
     expect(() =>
       after.prepare("UPDATE turns SET failure_kind = 'made-up' WHERE id = 'u1'").run(),
     ).toThrow();
+  });
+});
+
+describe("every write that would start a turn for a bot this engine can't run", () => {
+  /** A record with Codex's `bot-1`, a ready OpenCode bot a newer build wrote, and a task of each. */
+  function record() {
+    const path = recordPath();
+    const made = testRecord(path, { newId: randomUUID });
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    db.prepare(
+      `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
+       VALUES ('oc', 'Otto', 'null', 'opencode', 'full', 1, 'ready', 'opencode')`,
+    ).run();
+    const codexTask = madeId(commit(made, "task.create", { botId: "bot-1", title: "Codex" }));
+    const otto = madeId(commit(made, "task.create", { botId: "oc", title: "Otto" }));
+    /** How many tasks, messages and turns the record holds. */
+    const counts = () =>
+      ["tasks", "messages", "turns"].map((table) =>
+        Number(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n),
+      );
+    return { record: made, db, codexTask, otto, counts };
+  }
+
+  it("a new task with a first message, with or without a link, refused; an empty one made", () => {
+    const { record: r, codexTask, counts } = record();
+    const before = counts();
+    const link = [codexTask];
+    for (const payload of [{ text: "Hello" }, { text: "Hello", links: link }]) {
+      const result = commit(r, "task.create", { botId: "oc", title: "", ...payload });
+      expect(refusal(result)).toBe(NOT_OFFERED_LINE);
+      expect(result.events).toEqual([]);
+    }
+    expect(counts()).toEqual(before);
+    expect(refusal(commit(r, "task.create", { botId: "oc", title: "Empty" }))).toBeNull();
+    // Codex's, as before.
+    const sent = commit(r, "task.create", {
+      botId: "bot-1",
+      title: "",
+      text: "Hello",
+      links: link,
+    });
+    expect(refusal(sent)).toBeNull();
+    expect(counts()).toEqual([before[0]! + 2, before[1]! + 1, before[2]! + 1]);
+  });
+
+  it("a task another bot starts: closed to it says so first, then refused, nothing kept", () => {
+    const { record: r, db, codexTask, counts } = record();
+    const before = counts();
+    const start = { botId: "oc", text: "Help", startedBy: { botId: "bot-1", taskId: codexTask } };
+    expect(refusal(commit(r, "task.start", start))).toBe(NOT_OFFERED_LINE);
+    db.prepare(`UPDATE bots SET closed_to_json = '["bot-1"]' WHERE id = 'oc'`).run();
+    expect(refusal(commit(r, "task.start", start))).toBe("You can't message Otto.");
+    expect(counts()).toEqual(before);
+    const own = { botId: "bot-1", text: "Help", startedBy: { botId: "bot-1", taskId: codexTask } };
+    expect(refusal(commit(r, "task.start", own))).toBeNull();
+  });
+
+  it("a routine's Run now refused; its due run kept as failed, its schedule moved on, nothing sent", () => {
+    const { record: r, counts } = record();
+    const at = 10_000_000;
+    const created = commit(r, "checkin.create", {
+      botId: "oc",
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "every", ms: 3_600_000, anchor: at },
+    });
+    expect(refusal(created)).toBeNull();
+    const checkInId = created.events[0]?.payload.checkIn as { id: string; nextRunAt: number };
+    const before = counts();
+    expect(refusal(commit(r, "checkin.run", { checkInId: checkInId.id }))).toBe(NOT_OFFERED_LINE);
+    const due = checkInId.nextRunAt;
+    const fired = r.commit({
+      id: `effect:checkin:${checkInId.id}:${due}`,
+      kind: "checkin.fire",
+      payload: { checkInId: checkInId.id, slot: due },
+      at: due,
+    });
+    const ran = fired.events.find((event) => event.kind === "checkin.ran")?.payload as {
+      run: { status: string; reason: string; taskId: string | null; turnId: string | null };
+      fields: { nextRunAt: number };
+    };
+    expect(ran.run).toMatchObject({
+      status: "failed",
+      reason: NOT_OFFERED_LINE,
+      taskId: null,
+      turnId: null,
+    });
+    expect(ran.fields.nextRunAt).toBeGreaterThan(due);
+    expect(fired.events.map((event) => event.kind)).toEqual(["checkin.ran"]);
+    expect(counts()).toEqual(before);
+  });
+
+  /** A turn of `taskId` that has ended, with an open question and an open approval on it. */
+  function endedTurnWithRequests(db: DatabaseSync, taskId: string, id: string) {
+    db.prepare(
+      `INSERT INTO turns (id, task_id, message_id, status, created_at, ended_at)
+       VALUES (?, ?, ?, 'stopped', 1, 2)`,
+    ).run(id, taskId, `${id}-m`);
+    for (const [request, kind] of [
+      ["q", "question"],
+      ["a", "approval"],
+    ] as const) {
+      db.prepare(
+        `INSERT INTO requests (turn_id, id, task_id, kind, prompt, options_json, status, created_at)
+         VALUES (?, ?, ?, ?, 'Which?', '[{"id":"yes","label":"Yes"}]', 'open', 1)`,
+      ).run(id, request, taskId, kind);
+    }
+  }
+  const statusOf = (db: DatabaseSync, turnId: string, id: string) =>
+    db.prepare("SELECT status FROM requests WHERE turn_id = ? AND id = ?").get(turnId, id)?.status;
+
+  it("a late answer to a question refused and left open; an old approval closed as before", () => {
+    const { record: r, db, otto, codexTask, counts } = record();
+    endedTurnWithRequests(db, otto, "u-oc");
+    endedTurnWithRequests(db, codexTask, "u-codex");
+    const before = counts();
+    const answer = (turnId: string, requestId: string) =>
+      commit(r, "request.answer", { turnId, requestId, answer: { optionId: "yes" } });
+    expect(refusal(answer("u-oc", "q"))).toBe(NOT_OFFERED_LINE);
+    expect(statusOf(db, "u-oc", "q")).toBe("open");
+    const approval = answer("u-oc", "a");
+    expect(refusal(approval)).toBeNull();
+    expect(approval.events.map((event) => event.kind)).toEqual([
+      "request.answered",
+      "request.closed",
+    ]);
+    expect(counts()).toEqual(before);
+    // Codex's question, answered late, starts a turn as before.
+    expect(refusal(answer("u-codex", "q"))).toBeNull();
+    expect(counts()).toEqual([before[0], before[1]! + 1, before[2]! + 1]);
+  });
+
+  it("an answer taken while its turn ran, then forwarded once it ended: kept, and no turn for it", () => {
+    const { record: r, db, otto, codexTask, counts } = record();
+    endedTurnWithRequests(db, otto, "u-oc");
+    endedTurnWithRequests(db, codexTask, "u-codex");
+    db.prepare(
+      `UPDATE requests SET status = 'answered', answer_json = '{"optionId":"yes"}' WHERE id = 'q'`,
+    ).run();
+    const before = counts();
+    const forward = (turnId: string) => commit(r, "request.forward", { turnId, requestId: "q" });
+    expect(forward("u-oc").events).toEqual([]);
+    expect(statusOf(db, "u-oc", "q")).toBe("answered");
+    expect(counts()).toEqual(before);
+    expect(forward("u-codex").events.map((event) => event.kind)).toContain("message.sent");
+  });
+});
+
+describe("work already queued for a bot that can't run now", () => {
+  it("ends failed, saying why, and starts no program, another agent's least of all", async () => {
+    const e = engine([[SAY]]);
+    const taskId = await e.task();
+    const botId = e.record.snapshot(taskId).task!.botId;
+    commit(e.record, "message.send", { taskId, text: "Hello" });
+    // A newer build's record names another agent for it before the turn starts.
+    const db = new DatabaseSync(e.path);
+    onTestFinished(() => db.close());
+    db.prepare("UPDATE bots SET agent = 'opencode', subscription = 'opencode' WHERE id = ?").run(
+      botId,
+    );
+    await e.worker.drain();
+    expect(e.record.snapshot(taskId).turns).toMatchObject([
+      { status: "failed", failureKind: "other", failureMessage: NOT_OFFERED_LINE },
+    ]);
+    expect(e.scripted.started).toEqual([]);
   });
 });

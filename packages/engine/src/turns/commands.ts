@@ -592,6 +592,10 @@ const PERSON: Record<string, Decider> = {
     if (state.turn(request.turnId)?.status === "running") {
       return { events: [answered], effects: [respond(request, answer)] };
     }
+    // A question's answer would start a turn: refused as `message.send` refuses one, the question
+    // left open. An approval only closes.
+    const unrunnable = request.kind === "question" ? whyTaskNotRunnable(state, request) : undefined;
+    if (unrunnable !== undefined) return { refused: unrunnable };
     const after = afterTurnEnded(state, request, answer, newId);
     return { events: [answered, ...after.events], effects: after.effects };
   },
@@ -629,6 +633,12 @@ export function whyNotRunnable(
   const chosen = bot.model !== null && bot.modelSubscription === bot.subscription;
   return chosen ? undefined : CHOICE_NEEDED_LINE;
 }
+
+/** `whyNotRunnable` for a request's task, with that task's own model. */
+const whyTaskNotRunnable = (state: StateView, request: AgentRequest): string | undefined => {
+  const task = state.task(request.taskId);
+  return task === undefined ? undefined : whyNotRunnable(state, task);
+};
 
 /** The subscription a turn ran on, as its end repeats it: nothing when that is not known. */
 const ranOn = (turn: Turn): { subscriptionId?: string } =>
@@ -879,6 +889,11 @@ const RUNNER: Record<string, Decider> = {
     const request = requestOf(state, command);
     const answer = request?.answer as Answer | null | undefined;
     if (request?.status !== "answered" || answer == null) return NOTHING;
+    // The answer stays as it was taken; a bot that can't run now is given no turn for it, and
+    // nothing is sent again.
+    if (request.kind === "question" && whyTaskNotRunnable(state, request) !== undefined) {
+      return NOTHING;
+    }
     return afterTurnEnded(state, request, answer, newId);
   },
 
