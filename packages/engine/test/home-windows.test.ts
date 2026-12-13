@@ -7,6 +7,7 @@ import { existsSync, linkSync, mkdirSync, readdirSync, symlinkSync, writeFileSyn
 import { join, win32 } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { POWERSHELL_MS } from "../src/control-windows.ts";
 import {
   checkWindowsHome,
   parseHomeFacts,
@@ -556,6 +557,31 @@ function printedBy() {
 }
 
 describe.runIf(process.platform === "win32")("the Windows home check on this computer", () => {
+  // First, so its runs are this file's first. Each run ends within POWERSHELL_MS, so 125 seconds
+  // hold both, and a failure gives only each run's outcome and seconds, never a path or what
+  // Windows PowerShell printed: a slow run, one killed at that limit and one that never started
+  // each read differently.
+  it("gives a folder's facts twice, the second within a test's 15 seconds", async () => {
+    const folder = tempDir("home-windows-");
+    const runs: { outcome: string; seconds: number }[] = [];
+    for (let run = 0; run < 2; run += 1) {
+      const started = performance.now();
+      const outcome = await readHomeFacts([folder], win32.parse(folder).root, 0, false).then(
+        (stdout) => (parseHomeFacts(stdout, 1) === undefined ? "other output" : "facts"),
+        (error: { code?: unknown; killed?: boolean }) =>
+          error.killed === true ? "killed at the limit" : `failed with ${String(error.code)}`,
+      );
+      runs.push({ outcome, seconds: Math.round((performance.now() - started) / 100) / 10 });
+    }
+    const said = JSON.stringify(runs);
+    expect(
+      runs.map(({ outcome }) => outcome),
+      said,
+    ).toEqual(["facts", "facts"]);
+    expect(runs[1]!.seconds, said).toBeLessThan(15);
+    expect(2 * POWERSHELL_MS).toBeLessThan(125_000);
+  }, 125_000);
+
   it("makes a missing home for serve with one rule of this user's, and never for a command", async () => {
     const home = join(tempDir("home-windows-"), "above", "home");
     expect(await checkWindowsHome(home, "reach")).toEqual({ home, found: "missing" });
