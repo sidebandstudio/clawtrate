@@ -4,6 +4,7 @@
 // token). React Native's components are host elements that keep their props, as in
 // held-tasks.test.ts; the system's sheet is a list of what was asked of it, a hold is the press-in
 // and the long press iOS reports for it, and a swipe is what React Native's responder hears.
+// Home's rows, New bot and the hidden section on the engine are in engine-held-bots.test.ts.
 
 import {
   createBridgeSession,
@@ -28,7 +29,7 @@ import { ConversationList } from "../src/screens/ConversationList.tsx";
 import { Home } from "../src/screens/Home.tsx";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
 import type { WindowShape } from "../src/presentation/panes.ts";
-import { FONTS, S, ThemeContext, themeFor } from "../src/theme/index.ts";
+import { S, ThemeContext, themeFor } from "../src/theme/index.ts";
 
 type Sheet = {
   options: { title?: string; message?: string; options: string[]; cancelButtonIndex?: number };
@@ -509,47 +510,6 @@ async function swipe(drawn: Drawn, botId: string, dx: number, dy = 2): Promise<b
 const prefsSet = (drawn: { gateway: ReturnType<typeof grantingGateway> }) =>
   drawn.gateway.calls("users.prefs.set") as Array<{ entries: Record<string, unknown> }>;
 
-it("F-017: the bot name leads its preview and time on Home", async () => {
-  const { client } = await phone();
-  const drawn = await draw(client);
-  const { c } = themeFor("light");
-  expect(one(drawn, "bot-name-otto").props.style[0]).toMatchObject({
-    fontFamily: FONTS.strong,
-  });
-  expect(one(drawn, "bot-preview-otto").props.style[0]).toMatchObject({
-    fontFamily: FONTS.regular,
-    color: c["text-muted"],
-  });
-  const layout = (width: number) => ({ nativeEvent: { layout: { width } } });
-  const row = one(drawn, "bot-otto");
-  const line = row.find(
-    (node) => String(node.type) === "View" && typeof node.props.onLayout === "function",
-  );
-  const fitAt = async (width: number) => {
-    await act(async () => line.props.onLayout(layout(width)));
-    const measurements = line.findAll(
-      (node) => String(node.type) === "Text" && typeof node.props.onLayout === "function",
-    );
-    expect(measurements).toHaveLength(2);
-    await act(async () => {
-      measurements[0]!.props.onLayout(layout(36));
-      measurements[1]!.props.onLayout(layout(34));
-    });
-  };
-  await fitAt(200);
-  const time = one(drawn, "bot-time-otto");
-  expect(time.props.style[0]).toMatchObject({
-    fontSize: S["text-xs"],
-    color: c["text-faint"],
-  });
-  const words = time.children[0];
-  expect(words).toEqual(expect.any(String));
-  await fitAt(50);
-  expect(all(drawn, "bot-time-otto")).toHaveLength(0);
-  expect(one(drawn, "bot-name-otto").children).toEqual(["Otto"]);
-  expect(row.props.accessibilityLabel).toContain(words);
-});
-
 it("F-017: a bot's job shows beside its name on Home only when it fits whole", async () => {
   const JOB = {
     long: "Keeps the media box tidy and its backups running",
@@ -614,13 +574,11 @@ it("Home draws its main bot's creature on the centre line, and a row's as croppe
   expect(face("bot-otto").centred).toBeFalsy();
 });
 
-it("Home lifts the Main Bot on a gateway, and no bot on the engine, whatever its id", async () => {
+// On the engine no bot is lifted: engine-held-bots.test.ts.
+it("Home lifts the Main Bot on a gateway", async () => {
   const { client } = await phone({ extras: ["clawtrate-main-bot"] });
   const gateway = await draw(client);
   expect(has(gateway, "main-bot-face")).toBe(true);
-  const engine = await draw(client, undefined, null, true);
-  expect(has(engine, "main-bot-face")).toBe(false);
-  expect(has(engine, "bot-clawtrate-main-bot")).toBe(true);
 });
 
 describe("copying a main task from Home", () => {

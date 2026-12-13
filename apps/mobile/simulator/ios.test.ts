@@ -103,7 +103,7 @@ import {
 import { scriptedPicture } from "../../../tools/dev-gateway/src/scripted-images.ts";
 import { trailMap } from "../../../tools/dev-gateway/src/seed-files.ts";
 import { LOOKED_AT_TEXT } from "../../../tools/dev-gateway/src/scenarios.ts";
-import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
+import { MAIN_BOT, SHELL_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
 import { sealBrief, type PushKey } from "../../../packages/engine/src/devices/brief.ts";
 import { apnsPayload } from "../../../packages/push-sender/src/handler.ts";
 import { REDACTED } from "../src/host/secrets.ts";
@@ -472,6 +472,24 @@ const LARGEST_TEXT_SCROLL_MS = 180_000;
 const SETTINGS_SCROLL_MS = 120_000;
 
 const openSettings = [tap({ id: "settings-button" }), waitFor({ id: "settings" }, 20_000)];
+
+/** The system's dialog for notifications. */
+const ASKING = { text: ".*Would Like to Send You Notifications.*" };
+
+/** The notifications' sender, standing in on loopback: whatever registers gets an address. */
+async function standInSender() {
+  const sender = createServer((request, response) => {
+    request.resume();
+    request.on("end", () =>
+      response
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ address: "address-1" })),
+    );
+  });
+  await new Promise<void>((resolve) => sender.listen(0, "127.0.0.1", resolve));
+  onTestFinished(() => new Promise<void>((resolve) => sender.close(() => resolve())));
+  return `http://127.0.0.1:${(sender.address() as { port: number }).port}`;
+}
 const gatewayDetails = [
   tap({ id: "gateway-details-open" }),
   waitFor({ id: "gateway-details" }, 20_000),
@@ -1241,6 +1259,8 @@ describe("the iOS app", () => {
       ...chatAction("Task details"),
       waitFor({ id: "task-info" }),
       notSee({ id: "status-strip" }),
+      // This bot changes no file: its list is checked, and empty, before the cut.
+      waitFor("No files yet", 60_000),
     ]);
     await link.cut();
     try {
@@ -1253,6 +1273,13 @@ describe("the iOS app", () => {
       expect(strips[0]!.x2).toBeLessThanOrEqual(info.x2);
       expect(strips[0]!.y1).toBeGreaterThanOrEqual(info.y1);
       await shoot("task-info-disconnected");
+      await steps("task-files-offline", [
+        waitFor({ text: "Last checked .*" }, 60_000),
+        see("No files yet"),
+        notSee({ text: "Sort: .*" }),
+        notSee("Refresh"),
+      ]);
+      await shoot("task-files-offline");
     } finally {
       await link.restore();
     }
@@ -1388,6 +1415,61 @@ describe("the iOS app", () => {
       await until("Show all has the whole message", async () => pasteboard() === message);
     } finally {
       await gatewayCall("sessions.delete", { key: long.key, deleteTranscript: true });
+    }
+  });
+
+  // On the engine a step carries no time, so only a gateway's commands can be told apart from the check.
+  it("F-448: on iPhone, an empty file list says commands ran since it was checked, with Refresh and no sort", async ({
+    annotate,
+  }) => {
+    await firstRun(SHELL_BOT, annotate);
+    const task = await gatewayTask(SHELL_BOT, "Commands since");
+    const approver = await operator("Clawtrate commands check", ["operator.approvals"]);
+    onTestFinished(() => approver.close());
+    try {
+      await steps("files-command-before", [
+        ...openBotTasks(SHELL_BOT),
+        waitFor({ id: `bot-tasks-${SHELL_BOT}` }, 20_000),
+        waitFor({ id: `task-${lit(task.key)}` }, 60_000),
+        tap({ id: `task-${lit(task.key)}` }),
+        // The session is read-only: the chat has no composer, but its menu.
+        waitFor({ id: "chat-more" }, 60_000),
+        ...chatAction("Task details"),
+        waitFor({ id: "task-info-details" }),
+        waitFor("No files yet", 60_000),
+        notSee("Refresh"),
+      ]);
+      // The scripted model's command, sent while Task info is open: its list was checked before.
+      await gatewayCall("chat.send", {
+        sessionKey: task.key,
+        message: "#exit-code",
+        idempotencyKey: task.key,
+      });
+      const asked = await approver.waitFor(
+        "the command's approval request",
+        (event) => event.event === "exec.approval.requested",
+        120_000,
+      );
+      await approver.request("exec.approval.resolve", {
+        id: (asked.payload as { id: string }).id,
+        decision: "allow-once",
+      });
+      await steps("files-command", [
+        waitFor({ text: "Commands ran since then.*" }, 120_000),
+        see("No files yet"),
+        see("Refresh"),
+        notSee({ text: "Sort: .*" }),
+      ]);
+      await shoot("task-files-command");
+      await steps("files-command-home", [
+        tap({ id: "back", text: "Back to chat" }),
+        tap({ id: "back" }),
+        waitFor({ id: `bot-tasks-${SHELL_BOT}` }, 20_000),
+        ...backToBots(),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+    } finally {
+      await gatewayCall("sessions.delete", { key: task.key, deleteTranscript: true });
     }
   });
 
@@ -3937,7 +4019,7 @@ describe("the iOS app", () => {
   }
 
   it(
-    "on the engine: F-322 F-450: on iPhone, task info lists changed files, opens a workspace file with share actions, and Back restores the chat",
+    "on the engine: F-322 F-450: on iPhone, task info lists changed files, sorts them from a menu, opens a workspace file with share actions, and Back restores the chat; with no files it shows no sort or Refresh",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -3952,6 +4034,22 @@ describe("the iOS app", () => {
       const file = { id: "task-file-row", text: "2026-transcode-cache\\.md, .*" };
       const folder = { id: "task-folder-row", text: "changes, .*" };
       launch({ fresh: true, engine: true });
+      // Heath's main conversation touched no files (#2432).
+      await steps("task-files-none", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${heath}` }, 60_000),
+        tap({ id: `bot-${heath}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+        ...chatAction("Task details"),
+        waitFor({ id: "task-info-details" }),
+        scrollTo({ text: "No files yet" }, "DOWN"),
+        see({ id: "task-folder-row", text: "Heath's workspace, .*" }),
+        notSee({ text: "Sort: .*" }),
+        notSee("Refresh"),
+        notSee({ text: "Checked .*" }),
+      ]);
+      await shoot("task-files-none");
+      launch({ engine: true });
       await steps("task-files", [
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: `bot-${heath}` }, 60_000),
@@ -3963,11 +4061,32 @@ describe("the iOS app", () => {
         waitFor({ id: "task-info-details" }),
         waitFor(file, 60_000),
         see({ text: "Changed" }),
+        see({ text: "Sort: Modified.*" }),
+        see("Refresh"),
+      ]);
+      await shoot("task-files");
+      await steps("task-files-sort-sheet", [
+        tap({ text: "Sort: Modified.*" }),
+        waitFor("Modified, newest first"),
+        see("Cancel"),
+      ]);
+      await shoot("task-files-sort-sheet");
+      await steps("task-files-sort-name", [
+        tap("Name"),
+        waitFor({ text: "Sort: Name" }),
+        see(file),
+      ]);
+      await shoot("task-files-sort-name");
+      await steps("task-folder", [
         scrollTo({ id: "task-folder-row", text: "Heath's workspace, .*" }, "DOWN"),
         tap({ id: "task-folder-row", text: "Heath's workspace, .*" }),
         waitFor(folder, 60_000),
         tap(folder),
         waitFor(file, 60_000),
+        see({ text: "Sort: Name" }),
+      ]);
+      await shoot("task-folder");
+      await steps("task-files-open", [
         tap(file),
         waitFor({ id: "task-file-text" }, 60_000),
         still,
@@ -5461,45 +5580,33 @@ describe("the iOS app", () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const [juniper] = await engineBots(engine.url, engine.credential, ["Juniper"]);
-      // The sender, standing in: whatever the Simulator registers is answered an address.
-      const sender = createServer((request, response) => {
-        request.resume();
-        request.on("end", () =>
-          response
-            .writeHead(200, { "content-type": "application/json" })
-            .end(JSON.stringify({ address: "address-1" })),
-        );
-      });
-      await new Promise<void>((resolve) => sender.listen(0, "127.0.0.1", resolve));
-      onTestFinished(() => new Promise<void>((resolve) => sender.close(() => resolve())));
-      const { port } = sender.address() as { port: number };
-      const asking = { text: ".*Would Like to Send You Notifications.*" };
+      const push = await standInSender();
       // iOS keeps the answer until the app is deleted.
       reinstall();
-      launch({ fresh: true, engine: true, push: `http://127.0.0.1:${port}` });
+      launch({ fresh: true, engine: true, push });
       await steps("notifications-launch", [
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: `bot-${juniper}` }, 60_000),
         tap({ id: `bot-${juniper}` }),
         waitFor({ id: "composer-field" }, 60_000),
-        notSee(asking),
+        notSee(ASKING),
       ]);
       await steps("notifications-first-send", [
         typeInto("composer-field", "Water the beds"),
         waitFor({ id: "send" }),
         tap({ id: "send" }),
-        waitFor(asking, 30_000),
+        waitFor(ASKING, 30_000),
       ]);
       await shoot("notifications-ask");
       await steps("notifications-allowed", [
         tap({ text: "Allow" }),
-        waitGone(asking, 10_000),
+        waitGone(ASKING, 10_000),
         waitFor(lit(ENGINE_REPLY), 120_000),
         waitGone({ id: "stop" }, 60_000),
         typeInto("composer-field", "And the roses?"),
         tap({ id: "send" }),
         waitFor({ text: ".*And the roses\\?.*" }, 30_000),
-        notSee(asking),
+        notSee(ASKING),
       ]);
     },
   );
@@ -5525,7 +5632,6 @@ describe("the iOS app", () => {
       await new Promise<void>((resolve) => sender.listen(0, "127.0.0.1", resolve));
       onTestFinished(() => new Promise<void>((resolve) => sender.close(() => resolve())));
       const { port } = sender.address() as { port: number };
-      const asking = { text: ".*Would Like to Send You Notifications.*" };
       reinstall();
       launch({ fresh: true, engine: true, push: `http://127.0.0.1:${port}` });
       await steps("brief-allowed", [
@@ -5538,11 +5644,11 @@ describe("the iOS app", () => {
         tap({ id: "send" }),
         // A run once showed no dialog here: it is answered when it shows, and the key's wait says
         // whether the phone registered at all.
-        { extendedWaitUntil: { visible: asking, timeout: 30_000, optional: true } },
+        { extendedWaitUntil: { visible: ASKING, timeout: 30_000, optional: true } },
         {
           runFlow: {
-            when: { visible: asking },
-            commands: [tap({ text: "Allow" }), waitGone(asking, 10_000)],
+            when: { visible: ASKING },
+            commands: [tap({ text: "Allow" }), waitGone(ASKING, 10_000)],
           },
         },
         waitFor(lit(ENGINE_REPLY), 120_000),
@@ -5596,6 +5702,46 @@ describe("the iOS app", () => {
         notSee({ text: ".*Watered the beds by the gate.*" }),
       ]);
       await shoot("brief-off-banner");
+    },
+  );
+
+  it(
+    "on the engine: F-206: on iPhone, Settings says notifications are not asked yet, then off with Open Settings after a No, or on after Allow",
+    { tags: ["engine"] },
+    async () => {
+      if (!env.engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const push = await standInSender();
+      // A fresh install each time: iOS keeps the answer until the app is deleted.
+      const askFromSettings = async (name: string, answer: Selector) => {
+        reinstall();
+        launch({ fresh: true, engine: true, push });
+        await steps(name, [
+          waitFor({ id: "home" }, 120_000),
+          ...openSettings,
+          scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
+          see(lit("Notifications, Not asked yet")),
+          tap({ id: "notifications" }),
+          waitFor(ASKING, 30_000),
+          tap(answer),
+          waitGone(ASKING, 10_000),
+        ]);
+      };
+      await askFromSettings("notifications-denied", { text: "Don.t Allow" });
+      await steps("notifications-off", [
+        waitFor({ id: "notifications-off" }, 20_000),
+        see(lit("Notifications are off")),
+        see({ id: "notifications-open-settings" }),
+        notSee(lit("Notifications, Not asked yet")),
+        still,
+      ]);
+      await shoot("notifications-off");
+      await askFromSettings("notifications-allowed", { text: "Allow" });
+      await steps("notifications-on", [
+        waitFor(lit("Notifications, On"), 20_000),
+        notSee(lit("Notifications are off")),
+        still,
+      ]);
+      await shoot("notifications-on");
     },
   );
 
@@ -10249,6 +10395,8 @@ describe("the iOS app", () => {
       await steps("engine-action-hold", [
         { longPressOn: { id: "action-line", text: read } },
         waitFor("Copy result", 10_000),
+        // Readable doesn't repeat the command the line shows; the sheet copies it (#2428).
+        see("Copy command"),
       ]);
       await shoot("engine-action-hold");
       await steps("engine-action-copied", [
@@ -10289,7 +10437,9 @@ describe("the iOS app", () => {
         tap({ id: "back" }),
         waitFor({ id: `bot-tasks-${yarrow}` }, 20_000),
         tap({ id: `task-${key}` }),
-        waitFor({ id: "action-line", text: read }, 60_000),
+        // It opens at its end: the open card's line is above, with its Raw under it.
+        waitFor({ id: "transcript" }, 60_000),
+        scrollTo({ id: "action-line", text: read }, "UP", TRANSCRIPT_SCROLL_MS),
         scrollTo({ id: "action-raw-block-text" }, "DOWN", TRANSCRIPT_SCROLL_MS),
         see({ id: "action-tab-raw", selected: true }),
       ]);

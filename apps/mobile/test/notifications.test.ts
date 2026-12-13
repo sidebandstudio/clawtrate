@@ -43,6 +43,10 @@ const host = vi.hoisted(() => ({
   /** What the person answers the system's dialog. */
   answer: "granted" as Permission,
   asks: 0,
+  /** While set, registering with the sender waits for it. */
+  registering: null as Promise<void> | null,
+  /** While set, the engine can't be reached. */
+  unreachable: false,
   /** While set, what the engine sends waits here, in order, until `release`. */
   held: null as (() => void)[] | null,
   /** The kind of request whose answer alone is held, from when it goes out. */
@@ -75,7 +79,8 @@ vi.mock("../src/host/index.ts", () => {
       storage,
       createWebSocket: (url) => {
         host.opened.push(url);
-        const socket = new WebSocket(url);
+        // Nothing listens on port 9 (discard).
+        const socket = new WebSocket(host.unreachable ? "ws://127.0.0.1:9/ws" : url);
         const send = socket.send.bind(socket);
         socket.send = ((data: string) => {
           host.sent.push(data);
@@ -185,7 +190,10 @@ const system: PushHost["system"] = {
     host.permission = host.answer;
     return host.permission;
   },
-  registration: async () => ({ apnsToken: "a1b2c3", environment: "development" }),
+  registration: async () => {
+    await host.registering;
+    return { apnsToken: "a1b2c3", environment: "development" };
+  },
 };
 
 let engine: Engine;
@@ -320,6 +328,8 @@ afterEach(async () => {
     permission: "undetermined",
     answer: "granted",
     asks: 0,
+    registering: null,
+    unreachable: false,
     held: null,
     holdFrom: null,
     holdId: null,
@@ -423,6 +433,90 @@ describe("F-011: notifications on the engine", () => {
     await named.send({ type: "sendMessage", key, text: "Now?", mode: "auto", attachmentIds: [] });
     await vi.waitFor(() => expect(pushCalls()).toEqual([pushSet("address-1")]));
     expect(host.asks).toBe(1);
+  });
+});
+
+describe("F-206: what iOS says, read each time the app comes to the foreground", () => {
+  it("clears the engine's address when turned off in iOS, and sets it again when turned back on, with the socket still open", async () => {
+    host.push = { sender: sender.url, system, share: share() };
+    host.permission = "granted";
+    const runtime = await pair();
+    await vi.waitFor(() => expect(pushCalls()).toEqual([pushSet("address-1")]));
+    expect(runtime.push!.permission.get()).toBe("granted");
+    const opened = host.opened.length;
+
+    host.permission = "denied";
+    runtime.away!(false);
+    await vi.waitFor(() => expect(runtime.push!.permission.get()).toBe("denied"));
+    await vi.waitFor(() => expect(pushCalls().at(-1)).toEqual(["device.push.clear", {}]));
+
+    host.permission = "granted";
+    runtime.away!(false);
+    await vi.waitFor(() => expect(pushCalls().at(-1)).toEqual(pushSet("address-1")));
+    expect(runtime.push!.permission.get()).toBe("granted");
+
+    // Unchanged, the engine hears nothing.
+    runtime.away!(false);
+    await settle();
+    expect(pushCalls()).toEqual([
+      pushSet("address-1"),
+      ["device.push.clear", {}],
+      pushSet("address-1"),
+    ]);
+    expect(host.opened).toHaveLength(opened);
+    expect(host.asks).toBe(0);
+  });
+
+  it("leaves the address cleared when turned off in iOS while an Allow was still registering", async () => {
+    host.push = { sender: sender.url, system, share: share() };
+    let registered!: () => void;
+    host.registering = new Promise((resolve) => (registered = resolve));
+    const runtime = await pair();
+    await vi.waitFor(() => expect(runtime.push!.permission.get()).toBe("undetermined"));
+    runtime.push!.ask();
+    await vi.waitFor(() => expect(runtime.push!.permission.get()).toBe("granted"));
+
+    host.permission = "denied";
+    runtime.away!(false);
+    await vi.waitFor(() => expect(pushCalls()).toEqual([["device.push.clear", {}]]));
+    registered();
+    await vi.waitFor(() => expect(sender.registered).toHaveLength(1));
+    await settle();
+    expect(pushCalls()).toEqual([["device.push.clear", {}]]);
+  });
+
+  it("shows what iOS says on coming back even before the engine can be reached again, which then hears it", async () => {
+    host.push = { sender: sender.url, system, share: share() };
+    host.permission = "granted";
+    const runtime = await pair();
+    await vi.waitFor(() => expect(pushCalls()).toEqual([pushSet("address-1")]));
+    runtime.away!(true);
+    await vi.waitFor(() => expect(runtime.client.state.connection.status).toBe("disconnected"));
+
+    host.permission = "denied";
+    host.unreachable = true;
+    runtime.away!(false);
+    await vi.waitFor(() => expect(runtime.push!.permission.get()).toBe("denied"));
+    expect(runtime.client.state.connection.status).not.toBe("connected");
+
+    host.unreachable = false;
+    await runtime.send({ type: "retry" });
+    await connected(runtime);
+    await vi.waitFor(() =>
+      expect(pushCalls()).toEqual([pushSet("address-1"), ["device.push.clear", {}]]),
+    );
+  });
+
+  it("is known before anything is asked, and asking from Settings sets the address", async () => {
+    host.push = { sender: sender.url, system, share: share() };
+    const runtime = await pair();
+    await vi.waitFor(() => expect(runtime.push!.permission.get()).toBe("undetermined"));
+    expect(pushCalls()).toEqual([]);
+
+    runtime.push!.ask();
+    await vi.waitFor(() => expect(pushCalls()).toEqual([pushSet("address-1")]));
+    expect(host.asks).toBe(1);
+    expect(runtime.push!.permission.get()).toBe("granted");
   });
 });
 

@@ -3,9 +3,11 @@
 // of the app's own before it. iOS asks only once, so after a No nothing asks again. Once allowed,
 // the phone registers with the sender and gives the engine the address it answers, with this
 // install's key for the briefs the engine seals, on every connection. Once refused or turned off,
-// it clears it. It keeps the engine's bots' names where the notification service extension reads
+// it clears it. Settings shows what iOS says (4.2), read again each time the app comes to the
+// foreground. It keeps the engine's bots' names where the notification service extension reads
 // them.
 
+import { createStore, type Store } from "@clawtrate/core";
 import type { EngineClient } from "@clawtrate/engine-client";
 import type { Permission, PushHost } from "./host/push.ts";
 
@@ -16,6 +18,15 @@ export type Push = {
   sent(): void;
   /** The engine's bots now: the extension names a notification's bot from them. */
   bots(engineId: string, bots: readonly { id: string; name: string }[]): void;
+  /**
+   * The app came back: Settings shows what iOS says now. With its socket still `open`, the engine
+   * hears a change; else the new connection tells it.
+   */
+  foreground(open: boolean): void;
+  /** "Not asked yet" was pressed: the system's dialog. */
+  ask(): void;
+  /** What iOS said last; null until it has answered. */
+  permission: Store<Permission | null>;
 };
 
 export function createPush(
@@ -44,22 +55,32 @@ export function createPush(
       address = null;
       throw error;
     }));
-  const tell = async (permission: Permission) => {
-    if (permission === "granted")
-      await engine.call("device.push.set", { address: await addressNow(), key: await share.key() });
-    if (permission === "denied") await engine.call("device.push.clear", {});
+  const permission = createStore<Permission | null>(null);
+  const tell = async (answer: Permission) => {
+    if (answer === "granted") {
+      const registered = await addressNow();
+      // Turned off while registering: the clear that followed stands.
+      if (permission.get() === "granted")
+        await engine.call("device.push.set", { address: registered, key: await share.key() });
+    }
+    if (answer === "denied") await engine.call("device.push.clear", {});
   };
   // Nothing here is shown: a failure is tried again on the next connection.
   const quietly = (work: Promise<unknown>) => void work.catch(() => {});
+  const read = (answer: Permission) => (permission.set(answer), answer);
+  const now = () => system.permission().then(read);
+  const ask = () => system.ask().then(read).then(tell);
   // The first send of a launch looks; two sends in a row ask once.
   let looked: Promise<unknown> | null = null;
+  quietly(now());
   let named = "";
   return {
+    permission,
     bots(engineId, bots) {
       const names = Object.fromEntries(bots.map(({ id, name }) => [id, name]));
-      const now = JSON.stringify([engineId, names]);
-      if (now === named) return;
-      named = now;
+      const current = JSON.stringify([engineId, names]);
+      if (current === named) return;
+      named = current;
       quietly(
         share.setNames(engineId, names).catch((error: unknown) => {
           named = "";
@@ -67,12 +88,17 @@ export function createPush(
         }),
       );
     },
-    connected: () => quietly(system.permission().then(tell)),
+    connected: () => quietly(now().then(tell)),
     sent: () =>
+      quietly((looked ??= now().then((answer) => (answer === "undetermined" ? ask() : undefined)))),
+    foreground: (open) => {
+      const before = permission.get();
       quietly(
-        (looked ??= system
-          .permission()
-          .then((now) => (now === "undetermined" ? system.ask().then(tell) : undefined))),
-      ),
+        now().then((answer) =>
+          open && before !== null && answer !== before ? tell(answer) : undefined,
+        ),
+      );
+    },
+    ask: () => quietly(ask()),
   };
 }

@@ -255,18 +255,39 @@ packages/ui/src/setup/machine-icons.tsx draws three of Rune Icons' outline icons
 
 ## Third-party logos
 
-| Source                                                                     | Marks                                                    | File in this repository                       | Licence                                                            |
-| -------------------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------ |
-| T3 Code logo (https://github.com/pingdotgg/t3code)                         | T3 Code                                                  | `packages/ui/src/cards/parts.tsx`             | MIT                                                                |
-| Lobe Icons (https://github.com/lobehub/lobe-icons)                         | OpenAI, xAI                                              | `packages/ui/src/bots/logos/ProviderLogo.tsx` | MIT                                                                |
-| GitHub Primer Octicons (https://primer.style/foundations/icons/copilot-24) | GitHub Copilot                                           | `packages/ui/src/bots/logos/ProviderLogo.tsx` | MIT                                                                |
-| Simple Icons (https://simpleicons.org)                                     | Claude, MiniMax, OpenRouter, OpenCode, Ollama, LM Studio | `packages/ui/src/bots/logos/ProviderLogo.tsx` | CC0 1.0 (MiniMax under MiniMax's own terms, simple-icons PR 13982) |
-| Claude Code logo, from Rune Icons (https://github.com/Runeicons/runeicons) | Claude Code                                              | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
-| Codex logo, from Rune Icons (https://github.com/Runeicons/runeicons)       | Codex                                                    | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
-| Hermes logo, from Rune Icons (https://github.com/Runeicons/runeicons)      | Hermes                                                   | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
-| Tailscale logo, from Rune Icons (https://github.com/Runeicons/runeicons)   | Tailscale                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
-| Anthropic logo, from Rune Icons (https://github.com/Runeicons/runeicons)   | Anthropic                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
-| OpenClaw logo (https://github.com/openclaw/openclaw)                       | OpenClaw                                                 | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
+| Source                                                                                 | Marks                                                    | File in this repository                       | Licence                                                            |
+| -------------------------------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------ |
+| Klaviyo wordmark (https://www.klaviyo.com/)                                            | Klaviyo                                                  | `site/assets/logos/klaviyo.svg`               | Trademark                                                          |
+| Microsoft wordmark (https://commons.wikimedia.org/wiki/File:Microsoft_logo_(2012).svg) | Microsoft                                                | `site/assets/logos/microsoft.svg`             | Trademark                                                          |
+| Zipline wordmark (https://www.zipline.com/)                                            | Zipline                                                  | `site/assets/logos/zipline.svg`               | Trademark                                                          |
+| T3 Code logo (https://github.com/pingdotgg/t3code)                                     | T3 Code                                                  | `packages/ui/src/cards/parts.tsx`             | MIT                                                                |
+| Lobe Icons (https://github.com/lobehub/lobe-icons)                                     | OpenAI, xAI                                              | `packages/ui/src/bots/logos/ProviderLogo.tsx` | MIT                                                                |
+| GitHub Primer Octicons (https://primer.style/foundations/icons/copilot-24)             | GitHub Copilot                                           | `packages/ui/src/bots/logos/ProviderLogo.tsx` | MIT                                                                |
+| Simple Icons (https://simpleicons.org)                                                 | Claude, MiniMax, OpenRouter, OpenCode, Ollama, LM Studio | `packages/ui/src/bots/logos/ProviderLogo.tsx` | CC0 1.0 (MiniMax under MiniMax's own terms, simple-icons PR 13982) |
+| Claude Code logo, from Rune Icons (https://github.com/Runeicons/runeicons)             | Claude Code                                              | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
+| Codex logo, from Rune Icons (https://github.com/Runeicons/runeicons)                   | Codex                                                    | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
+| Hermes logo, from Rune Icons (https://github.com/Runeicons/runeicons)                  | Hermes                                                   | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
+| Tailscale logo, from Rune Icons (https://github.com/Runeicons/runeicons)               | Tailscale                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
+| Anthropic logo, from Rune Icons (https://github.com/Runeicons/runeicons)               | Anthropic                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
+| OpenClaw logo (https://github.com/openclaw/openclaw)                                   | OpenClaw                                                 | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
+
+### Klaviyo wordmark
+
+Source: https://www.klaviyo.com/ (Website header).
+
+The Klaviyo mark belongs to Klaviyo. It appears in the website's team section.
+
+### Microsoft wordmark
+
+Source: https://commons.wikimedia.org/wiki/File:Microsoft_logo_(2012).svg (Microsoft logo (2012) on Wikimedia Commons).
+
+The Microsoft mark belongs to Microsoft. It appears in the website's team section.
+
+### Zipline wordmark
+
+Source: https://www.zipline.com/ (Website header).
+
+The Zipline mark belongs to Zipline. It appears in the website's team section.
 
 ### T3 Code logo
 
