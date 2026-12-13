@@ -85,7 +85,7 @@ test("F-152 F-319: a file in the bot's folder opens with its content, and Downlo
   expect(readFileSync(await download.path())).toEqual(botFileBytes(botId, "notes/scratch.md"));
 });
 
-test("F-449: a file over the reader's limit says so with the engine's limit, and has no Download", async ({
+test("F-449: a file over the reader's limit says so with that limit, and has no Download", async ({
   page,
 }) => {
   const botId = await seedBot(URL, "Madder");
@@ -121,6 +121,11 @@ test("#1370: each kind in the bot's folder opens in its viewer: JSON laid out, a
   await expect(reader.locator(".hljs-attr").first()).toHaveText('"legs"');
   const laidOut = JSON.stringify(JSON.parse(legs), null, 2).split("\n");
   await expect(reader.locator(".code-line .lc")).toHaveText(laidOut);
+  // Source gives it as it came.
+  await reader.getByRole("tab", { name: "Source" }).click();
+  await expect(reader.locator(".code-view")).toContainText(
+    '{"legs":[{"from":"gate","to":"ridge","km":2.4}',
+  );
   await back(page).click();
 
   await row(page, "loop-stops.csv").click();
@@ -172,9 +177,14 @@ test("#1370: a page in the bot's folder is drawn in a frame that allows nothing:
   const drawn = page.frameLocator('[data-testid="page-frame"]');
   await expect(drawn.getByRole("heading", { name: "Ridge loop" })).toBeVisible();
   expect(await drawn.locator("body").getAttribute("data-ran")).toBeNull();
+  // The drawn link has no address to follow, so the click below can only do nothing.
+  expect(await drawn.getByText("The trail's own page").getAttribute("href")).toBeNull();
   await drawn.getByText("The trail's own page").click();
   await expect(drawn.getByRole("heading", { name: "Ridge loop" })).toBeVisible();
   expect(windows).toBe(0);
+  // Source shows the page as text, its link's address included.
+  await reader.getByRole("tab", { name: "Source" }).click();
+  await expect(reader.locator(".code-view")).toContainText("trails.example/ridge-loop");
   expect(elsewhere).toEqual([]);
 });
 
