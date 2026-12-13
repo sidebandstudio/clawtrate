@@ -1305,9 +1305,16 @@ describe("a task's files on iPhone, on the engine", () => {
     },
   );
 
-  it("F-322 F-446: opens task info, lists the files the task changed, and browses and sorts the bot's folders", async () => {
+  it("F-322 F-446: on an engine that lets this phone only read, opens task info, lists the files the task changed, and browses and sorts the bot's folders", async () => {
     native.window = { width: 350, height: 640, fontScale: 2, scale: 3 };
-    const { chat, drawn, write } = await setup();
+    // A phone joined with read access only, as the engine's client folds a connection without
+    // `operate`: Task details and the file reads need no write.
+    const { chat, drawn, write } = await setup({
+      state: (state) => ({
+        ...state,
+        connection: { ...state.connection, engine: true, scopes: ["read"], canWrite: false },
+      }),
+    });
     // Older than the note the turn wrote, z after a.
     write("notes/a.txt", "A.\n", 1_600_000_000);
     write("notes/z.txt", "Z.\n", 1_700_000_000);

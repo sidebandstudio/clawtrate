@@ -592,9 +592,9 @@ describe("F-649: task keys in the iPhone composer, on the engine", () => {
     await linkBackups(drawn, "A fresh start with this");
     await fromSendSheet(drawn, "Start as new task");
     expect(linkKeysOf(drawn, "createTask")).toEqual(["none", [backups]]);
-    const made = chat.sent("task.create") as Array<{ text?: string; links?: string[] }>;
-    await waitFor(() => made.length >= 1);
-    expect(made.flatMap((each) => each.links ?? [])).toEqual([backups]);
+    const made = () => chat.sent("task.create") as Array<{ text?: string; links?: string[] }>;
+    await waitFor(() => made().length >= 1);
+    expect(made().flatMap((each) => each.links ?? [])).toEqual([backups]);
   });
 
   it("F-649: names the chips' tasks on a new task's first message, and only with chips", async () => {
