@@ -30,6 +30,11 @@
       - textbox "A secure address for this Mac, if you have one": https://mac.example.com
       - button "Make a code"
       - paragraph: It must start with https:// and lead to this Mac.
+    - region "Paired devices":
+      - heading "Paired devices" [level=4]
+      - text: iPhone Connected
+      - button "Rename iPhone": Rename
+      - button "Remove iPhone": Remove
     - button "Details"
   - status
 - navigation "Bots":
