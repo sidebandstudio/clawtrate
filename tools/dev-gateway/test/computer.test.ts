@@ -1,7 +1,8 @@
-// The computer plugin on a development instance: its contract addition, the
-// browser setup the tool writes from it, the guard over that setup, the ports
-// it uses, the scripted pages, and the confinement of the development browser
-// to those pages (with a real Chromium, against addresses nothing answers).
+// Bot browsers on a development instance, from a plugin that declares them (the
+// fixture plugin `browser-bots`): its contract addition, the browser setup the
+// tool writes from it, the guard over that setup, the ports it uses, the
+// scripted pages, and the confinement of the development browser to those
+// pages (with a real Chromium, against addresses nothing answers).
 
 import { spawn, type ChildProcess } from "node:child_process";
 import {
@@ -41,7 +42,7 @@ import {
   botBrowsersProblems,
   loadDevPlugin,
 } from "../src/dev-plugins.ts";
-import { CHECKOUT_DIR, OpenclawRunner } from "../src/env.ts";
+import { OpenclawRunner } from "../src/env.ts";
 import { processIdentity } from "../src/state-guard.ts";
 import { CHECKOUT as FIXTURE_CHECKOUT, seedInstance, testInstance } from "./fixtures.ts";
 import { choosePorts } from "../src/registry.ts";
@@ -64,15 +65,17 @@ const temp = () => {
   return dir;
 };
 
-const plugin = () => loadDevPlugin("clawtrate-computer", CHECKOUT_DIR, PLUGIN_RULE);
+/** A checkout-like folder whose plugins/ holds the test plugins. */
+const FIXTURES = join(import.meta.dirname, "fixtures");
+const plugin = () => loadDevPlugin("browser-bots", FIXTURES, PLUGIN_RULE);
 type Config = ReturnType<typeof devConfig> & Record<string, unknown>;
 const config = (state: string) =>
   devConfig("tok", PORTS, state, [plugin()], {}, CHROMIUM) as Config;
 
-describe("the computer plugin's contract addition", () => {
+describe("a bot-browser plugin's contract addition", () => {
   it("passes the guard and declares browsers for two seeded bots, with timings from their sets", () => {
     const loaded = plugin();
-    expect(loaded).toMatchObject({ id: "clawtrate-computer", tools: [], settings: {} });
+    expect(loaded).toMatchObject({ id: "clawtrate-browser-bots", tools: [], settings: {} });
     expect(loaded.botBrowsers).toEqual({
       bots: ["marlow", "pip"],
       drainTimeoutMs: 5000,
@@ -118,7 +121,7 @@ describe("the computer plugin's contract addition", () => {
     for (const name of ["computer-a", "computer-b"]) {
       const dir = join(checkout, "plugins", name);
       mkdirSync(dir, { recursive: true });
-      cpSync(join(CHECKOUT_DIR, "plugins", "clawtrate-computer"), dir, { recursive: true });
+      cpSync(join(FIXTURES, "plugins", "browser-bots"), dir, { recursive: true });
       for (const file of ["openclaw.plugin.json", "clawtrate-dev-contract.json"]) {
         const path = join(dir, file);
         const json = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
@@ -159,7 +162,7 @@ describe("the browser setup the tool writes", () => {
         "bot-pip": { cdpPort: 19414 },
       },
     });
-    expect((c.plugins.entries as Record<string, unknown>)["clawtrate-computer"]).toEqual({
+    expect((c.plugins.entries as Record<string, unknown>)["clawtrate-browser-bots"]).toEqual({
       enabled: true,
       config: {
         bots: {
@@ -183,7 +186,7 @@ describe("the browser setup the tool writes", () => {
     const state = temp();
     const chosen = devConfig("tok", PORTS, state, [plugin()], { renewTimeoutMs: 20000 }, CHROMIUM);
     const entry = (chosen.plugins.entries as Record<string, { config: Record<string, unknown> }>)[
-      "clawtrate-computer"
+      "clawtrate-browser-bots"
     ]!;
     expect(entry.config).toMatchObject({ drainTimeoutMs: 5000, renewTimeoutMs: 20000 });
     expect(
@@ -200,7 +203,7 @@ describe("the browser setup the tool writes", () => {
     // Refused before anything changes: a value outside the set, or no plugin with browsers.
     const inst = testInstance(temp(), temp(), "renew");
     await expect(
-      start(inst, { plugins: ["clawtrate-computer"], renewTimeoutMs: 7000 }),
+      start(inst, { plugins: ["clawtrate-browser-bots"], renewTimeoutMs: 7000 }),
     ).rejects.toThrow(/--renew-timeout-ms must be one of 6000, 10000, 20000/);
     await expect(start(inst, { renewTimeoutMs: 20000 })).rejects.toThrow(
       /needs a plugin that gives bots browsers/,
@@ -313,7 +316,7 @@ describe("the browser setup the tool writes", () => {
         "a bot's endpoint elsewhere",
         (c) => {
           const bots = (
-            (c.plugins.entries as Record<string, unknown>)["clawtrate-computer"] as {
+            (c.plugins.entries as Record<string, unknown>)["clawtrate-browser-bots"] as {
               config: { bots: Record<string, { cdpUrl: string }> };
             }
           ).config.bots;
@@ -324,7 +327,7 @@ describe("the browser setup the tool writes", () => {
         "a longer drain",
         (c) => {
           (
-            (c.plugins.entries as Record<string, unknown>)["clawtrate-computer"] as {
+            (c.plugins.entries as Record<string, unknown>)["clawtrate-browser-bots"] as {
               config: { drainTimeoutMs: number };
             }
           ).config.drainTimeoutMs = 15000;

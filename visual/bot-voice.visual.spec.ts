@@ -2,17 +2,13 @@
 // the setting as the gateway's voice plugin reads it back, a change reaching
 // the host, what it says when the plugin's permission is missing, and nothing at
 // all when the plugin isn't on the gateway (#796: no link out to set it up).
-// The gateway's half is e2e/bot-voice.spec.ts.
-import { readFileSync } from "node:fs";
 import { test, type Page } from "@playwright/test";
+import { VOICE_GUIDE } from "../packages/core/src/guide-text.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
-const GUIDE = readFileSync(
-  new URL("../plugins/clawtrate-voice/voice.md", import.meta.url),
-  "utf8",
-).trim();
+const GUIDE = VOICE_GUIDE;
 
 /**
  * Settings › General › Bot voice, where the switch's state, the hook and the guide are. A gateway
