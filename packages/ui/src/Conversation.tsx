@@ -69,6 +69,7 @@ import {
   useSavedJob,
   type SetupAsk,
 } from "./bots/setup-ask.ts";
+import { useAnnouncer } from "./announcer.ts";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
 import { Avatar, Presence } from "./Avatar.tsx";
 import {
@@ -1777,12 +1778,15 @@ export function Conversation({
   // The conversation's one polite live region. It speaks a run's lifecycle,
   // the connection and access, and the result of what the person did; not
   // each phrase. A repeated message is spoken again.
-  const [announcement, setAnnouncement] = useState("");
+  // A removed bot's status, still the line, is not left to be read.
+  const { bots } = useClawtrateState();
+  const announcer = useAnnouncer(discovery.status === "ready" ? bots : null);
+  const announcement = announcer.text;
   // Nothing said on another machine is left to be read, or said late (#2652).
-  const stillOn = useMachineChange(machine, () => setAnnouncement(""));
+  const stillOn = useMachineChange(machine, announcer.clear);
   const onAnnounce = (text: string) => {
     if (!stillOn()) return;
-    setAnnouncement((current) => (current === text ? `${text}\u00a0` : text));
+    announcer.say(text);
   };
   const lastRun = transcript?.runs.filter((run) => run.state !== "queued").at(-1);
   const heard = [
@@ -1806,7 +1810,8 @@ export function Conversation({
     const news = changed.filter(
       (words) => words !== "Connected" || (spoken[1] !== null && spoken[1] !== "Connected"),
     );
-    if (news.length > 0) setAnnouncement(news.at(-1)!);
+    const said = news.at(-1);
+    if (said) announcer.status(said, said === heard[0] && bot ? bot.id : null);
   }
 
   // A control that held focus and has gone (a failed message's Resend or
