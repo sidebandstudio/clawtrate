@@ -20,6 +20,9 @@ export interface EffectReport {
 
 export type EffectHandler = (effect: Effect) => Promise<EffectReport | undefined>;
 
+/** The longest a timer can wait: past it, Node fires at once. */
+export const MAX_WAIT_MS = 2 ** 31 - 1;
+
 export interface WorkerOptions {
   /** One an effect kind. An effect with none is marked failed. */
   handlers: Record<string, EffectHandler>;
@@ -108,7 +111,11 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   /** Set when something may have changed since the round last looked. */
   let poked = false;
   let resumeRound: (() => void) | undefined;
-  let retryTimer = false;
+  /**
+   * When the wait armed for the nearest effect not yet due ends; null with none armed. A nearer
+   * one arms its own wait, so a later deadline never holds an earlier effect back.
+   */
+  let armedUntil: number | null = null;
 
   const poke = (): void => {
     poked = true;
@@ -226,14 +233,20 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
               if (effect !== undefined) start(effect);
             }
           }
-          if (delay !== Infinity && !retryTimer) {
-            retryTimer = true;
-            void wait(delay).then(() => {
-              retryTimer = false;
-              poke();
-            });
+          if (delay !== Infinity) {
+            // No longer than a timer can hold: a far deadline is waited for in steps, each waking to
+            // look again, and nothing is run before it is due.
+            const step = Math.min(delay, MAX_WAIT_MS);
+            const until = now() + step;
+            if (armedUntil === null || until < armedUntil) {
+              armedUntil = until;
+              void wait(step).then(() => {
+                if (armedUntil === until) armedUntil = null;
+                poke();
+              });
+            }
           }
-          if (busy.size === 0 && !retryTimer) {
+          if (busy.size === 0 && armedUntil === null) {
             // Something was queued while this round looked: look again.
             if (poked) continue;
             // Nothing is awaited from here until `running` is false, so no wake falls between.
