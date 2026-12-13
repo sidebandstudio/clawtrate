@@ -106,15 +106,17 @@ function accountOf(
     // The line places the program on the computer only once a look has found it there: not
     // before the first look ends, after one cut short, or where it isn't. An added one's own look
     // says so for it, when the engine gives one.
-    detail: (
-      !subscription.isDefault && subscription.state !== undefined
-        ? subscription.state === "ready" ||
-          subscription.state === "not-signed-in" ||
-          subscription.state === "unknown"
-        : status === "ok" || status === "missing" || status === "unknown"
-    )
-      ? `Through ${AGENT_NAMES[agent]} on ${computer}.`
-      : `Through ${AGENT_NAMES[agent]}.`,
+    detail:
+      // An added one's own finished look places its program; before one has, its agent's does.
+      (
+        !subscription.isDefault &&
+        subscription.state !== undefined &&
+        subscription.state !== "unchecked"
+          ? subscription.state !== "not-found"
+          : status === "ok" || status === "missing" || status === "unknown"
+      )
+        ? `Through ${AGENT_NAMES[agent]} on ${computer}.`
+        : `Through ${AGENT_NAMES[agent]}.`,
     ...(plan === undefined ? {} : { plan }),
     ...(subscription.isDefault ? {} : { nameMax: SUBSCRIPTION_NAME_MAX_CHARS }),
     ...(subscription.startsHere ? { startsHere: true as const } : {}),

@@ -95,7 +95,7 @@ describe("a subscription row's own state on the engine", () => {
     ]);
   });
 
-  it("a named one's program is placed on the computer by its own look, never its agent's", () => {
+  it("a named one's program is placed on the computer by its own finished look, else as its agent's", () => {
     const signIn = { signingIn: false, lastSignIn: null };
     const shell = (state: "ready" | "not-found" | "unchecked", found: "ready" | "not-found") =>
       foldAccounts(
@@ -108,8 +108,10 @@ describe("a subscription row's own state on the engine", () => {
         10,
       ).accounts.accounts[1]?.detail;
     expect(shell("not-found", "ready")).toBe("Through Claude Code.");
-    expect(shell("unchecked", "ready")).toBe("Through Claude Code.");
     expect(shell("ready", "not-found")).toBe("Through Claude Code on this computer.");
+    // Not looked at on its own folder yet (only Providers asks): as its agent's.
+    expect(shell("unchecked", "ready")).toBe("Through Claude Code on this computer.");
+    expect(shell("unchecked", "not-found")).toBe("Through Claude Code.");
     // From an engine that doesn't say, as its agent's.
     const older = (found: "ready" | "not-found") =>
       foldAccounts(
