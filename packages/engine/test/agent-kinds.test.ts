@@ -496,7 +496,7 @@ describe("migration 35", () => {
     expect(after.prepare("SELECT * FROM turns ORDER BY id").all()).toEqual(
       before.map((row) => ({ ...row, failure_choice: null })),
     );
-    // Migration 38 gives each item its times, none for one from before; 39 gives no message from
+    // Migration 38 gives each item its times, none for one from before; 40 gives no message from
     // before a place among its turn's calls.
     const [messages, items, requests] = others;
     const untimed = items?.map((row) => ({ ...row, started_at: null, ended_at: null }));
