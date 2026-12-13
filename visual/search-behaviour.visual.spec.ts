@@ -2,7 +2,7 @@
 // opens and closes, which groups it draws, opening a result where it lives,
 // nothing found, and the partial, failed and offline states. The fixture's
 // messages, files and routines are made up (apps/desktop/src/fixture/search.ts);
-// the gateway's part is checked against a development gateway in e2e/search.spec.ts.
+// the palette is checked against a real engine in e2e-engine/search.spec.ts.
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { contextFor, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";

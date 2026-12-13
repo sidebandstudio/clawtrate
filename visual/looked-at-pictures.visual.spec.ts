@@ -1,8 +1,7 @@
 // Pictures a bot only looked at (F-682): under its reply they are one quiet line, "Looked at 4
 // pictures", that opens to them small; pictures it made stay full size, first. The scene is written
 // in the gateway's own shapes (apps/desktop/src/fixture/pictures.ts, `pictures-looked`); the flag is
-// read from the gateway's label in core (packages/core/test/looked-at-pictures.test.ts); the live
-// check is e2e/ui-pictures.spec.ts.
+// read from the gateway's label in core (packages/core/test/looked-at-pictures.test.ts).
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
 

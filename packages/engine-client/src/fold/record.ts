@@ -28,10 +28,10 @@ export interface TaskRecord {
   /** A reply's text while it streams, by message id, until the stored message is whole. */
   live: Readonly<Record<string, LivePiece>>;
   /**
-   * For each bot message this client saw begin, in the engine's order of events and stream: the
-   * highest ordinal of its turn's items the record held then (0 for none). A message first known
-   * from a snapshot or an older page is not here: where it began among its turn's items is not
-   * known.
+   * For each bot message this client saw begin, and each steer it saw sent, in the engine's order
+   * of events and stream: the highest ordinal of its turn's items the record held then (0 for
+   * none). A message first known from a snapshot or an older page is not here: where it began
+   * among its turn's items is not known.
    */
   begun?: Readonly<Record<string, number>>;
 }
