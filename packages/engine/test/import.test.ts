@@ -1498,6 +1498,32 @@ describe("bringing bots over again after Undo", () => {
     }
   });
 
+  /** Each bot of `ids` made a kind this build knows and doesn't offer, as a newer build would. */
+  function madeUnoffered(e: Engine, ids: string[]): void {
+    const db = new DatabaseSync(join(e.home, "record.sqlite"));
+    try {
+      for (const id of ids) db.prepare("UPDATE bots SET agent = 'opencode' WHERE id = ?").run(id);
+    } finally {
+      db.close();
+    }
+  }
+
+  it("counts a bot of a kind it doesn't offer, found up front, and writes nothing to it", async () => {
+    const { e } = await openclawEngine();
+    const first = await importAll(e);
+    const ids = first.bots.map((bot) => bot.botId as string);
+    madeUnoffered(e, ids);
+    const before = ids.map((id) => chatsOf(e, id));
+    const again = await importAll(e);
+    for (const bot of again.bots) {
+      expect(bot.left.botNotOffered).toBe(1);
+      // Nothing was written to it, so its id is not given for this run.
+      expect(bot.botId).toBe(null);
+      expect(bot.made).toBeUndefined();
+    }
+    expect(ids.map((id) => chatsOf(e, id))).toEqual(before);
+  });
+
   it("gives the id of a bot it made whose making failed, so Undo can remove it", async () => {
     const { e, home } = await openclawEngine();
     chmodSync(e.botsRoot, 0o500);

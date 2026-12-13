@@ -296,6 +296,62 @@ describe("what came over", () => {
   });
 });
 
+describe("a bot's workspace folder that wasn't found", () => {
+  // Otto and Wren, each with a folder that couldn't be found or read; `here` says which came.
+  const missing = (here: { otto: boolean; wren: boolean }): BringRun => ({
+    home: HOME,
+    product: "openclaw",
+    bots: [
+      { ...OTTO, agent: "codex" },
+      { ...preview("Wren", { chats: 4 }), agent: "codex" },
+    ],
+    queue: [],
+    imports: ["i1"],
+    current: null,
+    stopped: false,
+    results: [
+      {
+        id: "i1",
+        status: "done",
+        bots: (["otto", "wren"] as const).map((id) => ({
+          source: id === "otto" ? OTTO.source : preview("Wren").source,
+          botId: here[id] ? id : null,
+          came: here[id] ? { chats: id === "otto" ? 112 : 4 } : {},
+          // One that didn't come was a kind this version doesn't offer: nothing was written.
+          left: here[id] ? { workspacesNotFound: 1 } : { botNotOffered: 1, workspacesNotFound: 1 },
+          paused: 0,
+        })),
+      },
+    ],
+    undoing: false,
+  });
+  const shown = (here: { otto: boolean; wren: boolean }) =>
+    text(
+      sheet({
+        run: missing(here),
+        bots: [
+          ...(here.otto ? [{ id: "otto", name: "Otto" } as Bot] : []),
+          ...(here.wren ? [{ id: "wren", name: "Wren" } as Bot] : []),
+        ],
+        left: true,
+      }),
+    );
+
+  for (const [label, here] of [
+    ["no bot came over", { otto: false, wren: false }],
+    ["one bot came over, one didn't", { otto: true, wren: false }],
+    ["every bot came over", { otto: true, wren: true }],
+  ] as const) {
+    it(`says what happened to the folder, and promises nothing more (${label})`, () => {
+      const html = shown(here);
+      expect(html).toContain("\nFiles not found\n");
+      expect(html).toContain("\nClawtrate couldn't find or read the workspace folder.\n");
+      expect(html).not.toContain("came over.\n");
+      expect(html).not.toContain("The bot and its chats came over");
+    });
+  }
+});
+
 describe("where a conversation brought over ends", () => {
   const line = { kind: "fresh-start", product: "openclaw", at: Date.UTC(2026, 11, 7, 12) } as const;
 
