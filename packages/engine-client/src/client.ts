@@ -4,6 +4,7 @@
 import {
   activeRun,
   createStore,
+  HELD_MARK,
   initialState,
   MAX_HISTORY_ITEMS,
   questionPending,
@@ -27,6 +28,7 @@ import {
   type Payload,
   type ShellBot,
   type ShellSubscription,
+  type ShellTask,
 } from "@clawtrate/engine/wire";
 import { retryWait, SYSTEM_CLOCK, type EngineClock } from "./clock.ts";
 import { DEVICE_NAME_ERROR, refusal, welcomed } from "./fold/connection.ts";
@@ -34,6 +36,7 @@ import {
   applyEvents,
   applyLive,
   fromSnapshot,
+  shownRecord,
   withEarlier,
   type EarlierPage,
   type TaskRecord,
@@ -160,6 +163,11 @@ export interface EngineClient extends HostClient {
   loadEarlier(taskId: string): Promise<void>;
   /** What the client holds of a followed task. */
   record(taskId: string): TaskRecord | undefined;
+  /**
+   * `text` with this device's own credential for the engine shown as `HELD_MARK`, should a bot
+   * print it. The credential stays here: only the text, hidden, goes on to a screen.
+   */
+  hideOwn(text: string): string;
   /** A bot as the engine's latest shell has it, whatever its status. */
   bot(botId: string): ShellBot | undefined;
   /** The subscriptions as the engine's latest shell has them; null before its first. */
@@ -203,6 +211,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   /** Whether this client speaks for a device session, not the owner. */
   const device = !("credential" in options);
   const store = createStore<ClawtrateState>(initialState);
+  const hideOwn = (text: string) => (credential ? text.replaceAll(credential, HELD_MARK) : text);
+  const shownPreview = (task: ShellTask) => {
+    const preview = hideOwn(task.preview);
+    return preview === task.preview ? task : { ...task, preview };
+  };
   const requests = createRequests(randomId());
   const follows = new Map<string, number>();
   const records = new Map<string, TaskRecord>();
@@ -297,7 +310,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       return setTranscript(taskId, { ...loadingTranscript(taskId), outbox });
     }
     const { turnLimitMinutes: limit, connection, bots, tasksByBot } = store.get();
-    const transcript = transcriptOf(taskId, record, clock.now(), limit, bots, tasksByBot);
+    const shown = shownRecord(record, hideOwn);
+    const transcript = transcriptOf(taskId, shown, clock.now(), limit, bots, tasksByBot);
     const outbox = [...transcript.outbox, ...going.map((each) => each.row)];
     setTranscript(taskId, {
       ...transcript,
@@ -420,7 +434,17 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         const fold = () =>
           update((state) =>
             foldUsage(
-              foldAccounts(foldShell(state, frame, read, pictures.urlOf), frame, read, clock.now()),
+              foldAccounts(
+                foldShell(
+                  state,
+                  { ...frame, tasks: frame.tasks.map(shownPreview) },
+                  read,
+                  pictures.urlOf,
+                ),
+                frame,
+                read,
+                clock.now(),
+              ),
               frame.subscriptions,
             ),
           );
@@ -809,6 +833,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (held?.messages[0]?.id === before) setRecord(taskId, withEarlier(held, page));
     },
     record: (taskId) => records.get(taskId),
+    hideOwn,
     bot: (botId) => bots.find((bot) => bot.id === botId),
     subscriptions: () => subscriptions,
     onShell(listener) {

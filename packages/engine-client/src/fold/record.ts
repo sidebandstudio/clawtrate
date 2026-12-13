@@ -128,3 +128,44 @@ function settleLive(record: TaskRecord): TaskRecord {
   for (const piece of behind) delete live[piece.messageId];
   return { ...record, live };
 }
+
+/** `value` with `hide` over its JSON text; the same value when nothing was hidden. */
+function hiddenIn<T>(value: T, hide: (text: string) => string): T {
+  if (value === undefined) return value;
+  const json = JSON.stringify(value);
+  const shown = hide(json);
+  return shown === json ? value : (JSON.parse(shown) as T);
+}
+
+/** A work item with `hide` over what its action shows: its title, its input and its output. */
+export function shownItem(item: WorkItem, hide: (text: string) => string): WorkItem {
+  const title = hide(item.title);
+  const detail = hiddenIn(item.detail, hide);
+  const input = hiddenIn(item.input, hide);
+  return title === item.title && detail === item.detail && input === item.input
+    ? item
+    : { ...item, title, detail, ...(input === undefined ? {} : { input }) };
+}
+
+/**
+ * `record` with `hide` over the text its screens show of a bot's words and work: its messages,
+ * their streaming pieces and its work items. A row with nothing hidden is the same row.
+ */
+export function shownRecord(record: TaskRecord, hide: (text: string) => string): TaskRecord {
+  const text = <R extends { text: string }>(row: R) => {
+    const shown = hide(row.text);
+    return shown === row.text ? row : { ...row, text: shown };
+  };
+  const messages = record.messages.map(text);
+  const items = record.items.map((item) => shownItem(item, hide));
+  const live = Object.fromEntries(
+    Object.entries(record.live).map(([id, piece]) => [id, text(piece)]),
+  );
+  const same = (a: readonly unknown[], b: readonly unknown[]) =>
+    a.every((row, at) => row === b[at]);
+  return same(messages, record.messages) &&
+    same(items, record.items) &&
+    same(Object.values(live), Object.values(record.live))
+    ? record
+    : { ...record, messages, items, live };
+}

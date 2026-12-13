@@ -2,6 +2,7 @@
 // output, answered in the shapes a gateway's answers have. Each write held to a stamp is held to it.
 import { MAX_FILE_HITS, type FileSearch, type StepRead } from "@clawtrate/core";
 import { ITEM_INPUT_MAX_BYTES, type WorkItem } from "@clawtrate/engine/wire";
+import { shownItem } from "../fold/record.ts";
 import { commandArgs } from "../fold/runs.ts";
 import type { Handlers } from "../session.ts";
 import { heldTo } from "./bots.ts";
@@ -50,11 +51,13 @@ export const EXTRA_COMMANDS = {
     const itemId = command.stepId.replace(/^(?:tool|reasoning):/, "");
     const held = client.record(key)?.items.find((item) => item.id === itemId);
     if (held === undefined) return null;
-    const { item, inputCut } = (await client.read("task.item", {
+    const read = (await client.read("task.item", {
       taskId: key,
       turnId: held.turnId,
       itemId,
     })) as { item: WorkItem; cut: boolean; inputCut?: true };
+    const { inputCut } = read;
+    const item = shownItem(read.item, client.hideOwn);
     // The input the agent's program gave, when the engine kept it; else a command's arguments are
     // its command line, which the engine keeps, and no other kind's are kept.
     const line = item.kind === "command" ? commandArgs(item) : null;

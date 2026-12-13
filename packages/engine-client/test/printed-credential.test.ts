@@ -1,30 +1,46 @@
-// Where a credential a bot prints shows on the engine, against a real engine in this process with
-// its scripted agent (#1993). The client holds only its own credential for the engine, never one a
-// bot reads from its folder, so it has nothing to hide this one with: each place shows it as the
-// engine recorded it.
+// A bot that prints this device's own token for the engine, against a real engine in this process
+// with its scripted agent (#1993). The client holds that token to reconnect, so it hides it as
+// "•••" in what it hands the screens: an action's output, its Raw, the task's preview, a search
+// snippet and the message itself. Anything else that looks like a key stays as printed.
 import type { ScriptStep } from "@clawtrate/agents";
-import { describe, expect, it } from "vitest";
-import { bot, engine, peer, SECRET, until } from "./engine.ts";
+import { HELD_MARK } from "@clawtrate/core";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { WebSocket } from "ws";
+import { createEngineClient, type EngineSocket, type PairedDevice } from "../src/index.ts";
+import { bot, connected, engine, peer, until } from "./engine.ts";
 
-/** Made up: a key in a config file the bot prints. */
+/** Made up: a key in a config file, which this device doesn't hold. */
 const FAKE = "sk-test-FAKE0000000000000000";
 
-const TURN: ScriptStep[] = [
-  {
-    type: "work",
-    id: "w1",
-    kind: "command",
-    title: "cat config.toml",
-    input: { command: "cat config.toml" },
-    detail: `api_key = "${FAKE}"`,
-    status: "completed",
-  },
-  { type: "say", pieces: [`The key in config.toml is ${FAKE}.`] },
-];
-
+/** A task on a paired device whose bot printed the device's own token beside `FAKE`. */
 async function printed() {
-  const e = await engine([TURN]);
-  const me = await peer(e.address);
+  const turn: ScriptStep[] = [];
+  const e = await engine([turn]);
+  const owner = await peer(e.address);
+  await connected(owner.client);
+  const { code } = (await owner.client.call("device.code.create", {})) as { code: string };
+  const { token } = await new Promise<PairedDevice>((resolve) => {
+    const pairing = createEngineClient({
+      pair: { code, name: "Phone" },
+      onPaired: resolve,
+      open: (url) => new WebSocket(url) as unknown as EngineSocket,
+    });
+    onTestFinished(() => pairing.stop());
+    void pairing.connect({ url: e.address });
+  });
+  turn.push(
+    {
+      type: "work",
+      id: "w1",
+      kind: "command",
+      title: `cat config.toml # ${token}`,
+      input: { command: "cat config.toml" },
+      detail: `token = "${token}"\napi_key = "${FAKE}"`,
+      status: "completed",
+    },
+    { type: "say", pieces: [`Your token is ${token} and the key is ${FAKE}.`] },
+  );
+  const me = await peer(e.address, { credential: token });
   const botId = await bot(me);
   const { key } = await me.apply({ type: "newTask", botId, label: "Config" });
   await me.apply({ type: "openSession", key });
@@ -40,52 +56,50 @@ async function printed() {
       .flatMap((run) => run.steps)
       .find((each) => each.kind === "tool" && each.status === "done"),
   );
-  return { me, botId, key, step };
+  return { me, botId, key, step, token };
 }
 
-describe("a credential a bot prints, on the engine", () => {
-  it("the client holds only its own credential for the engine", async () => {
-    const { me } = await printed();
-    const sent = me.sockets.flatMap((socket) => socket.sent);
-    expect(JSON.stringify(sent)).toContain(SECRET);
-    expect(JSON.stringify(sent)).not.toContain(FAKE);
-  });
+const SAID = `Your token is ${HELD_MARK} and the key is ${FAKE}.`;
 
-  it("shows in an action's tool output as recorded", async () => {
+describe("F-689: a bot that prints this device's own token for the engine", () => {
+  it("F-689: shows it as ••• in the action's title and output, and an unrelated key as printed", async () => {
     const { step } = await printed();
-    expect(step.result?.text).toBe(`api_key = "${FAKE}"`);
+    expect(step.title).toBe(`cat config.toml # ${HELD_MARK}`);
+    expect(step.result?.text).toBe(`token = "${HELD_MARK}"\napi_key = "${FAKE}"`);
   });
 
-  it("shows in an action's raw view as recorded", async () => {
-    const { me, key, step } = await printed();
+  it("F-689: shows it as ••• in the action's Raw", async () => {
+    const { me, key, step, token } = await printed();
     const read = await me.apply({ type: "readStepRaw", key, stepId: step.id });
     expect(read?.status).toBe("available");
-    expect(JSON.stringify(read)).toContain(FAKE);
+    const raw = JSON.stringify(read);
+    expect(raw).not.toContain(token);
+    expect(raw).toContain(`token = \\"${HELD_MARK}\\"`);
+    expect(raw).toContain(FAKE);
   });
 
-  it("shows in the task's preview once the bot repeats it in a message", async () => {
+  it("F-689: shows it as ••• in the bot's message and the task's preview", async () => {
     const { me, botId, key } = await printed();
     const preview = await until(
       me.client,
       (state) =>
-        state.tasksByBot[botId]?.find((task) => task.key === key && task.preview?.includes(FAKE))
-          ?.preview,
+        state.tasksByBot[botId]?.find(
+          (task) => task.key === key && task.preview?.startsWith("Your token"),
+        )?.preview,
     );
-    expect(preview).toContain(FAKE);
+    expect(preview).toBe(SAID);
+    const said = me.client.state.transcripts[key]!.items.flatMap((item) =>
+      item.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])),
+    );
+    expect(said).toContain(SAID);
   });
 
-  it("shows in a search result for a message that repeats it; tool output is not searched", async () => {
-    const { me, key } = await printed();
-    await until(me.client, (state) =>
-      state.transcripts[key]?.items.some((item) =>
-        item.blocks.some((block) => block.kind === "text" && block.text.includes(FAKE)),
-      ),
-    );
-    const found = await me.apply({ type: "searchMessages", query: FAKE, botId: null });
-    expect(found.hits.map((hit) => hit.snippet)).toEqual([
-      expect.stringContaining(FAKE) as unknown as string,
-    ]);
-    const output = await me.apply({ type: "searchMessages", query: "api_key", botId: null });
-    expect(output.hits).toEqual([]);
+  it("F-689: shows it as ••• in a search snippet, also when the token is what was searched", async () => {
+    const { me, key, token } = await printed();
+    await until(me.client, (state) => state.transcripts[key]?.items.some((item) => item.runId));
+    for (const query of ["the key", token]) {
+      const found = await me.apply({ type: "searchMessages", query, botId: null });
+      expect(found.hits.map((hit) => hit.snippet)).toEqual([SAID]);
+    }
   });
 });

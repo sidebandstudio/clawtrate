@@ -149,7 +149,7 @@ export const TASK_LIST_COMMANDS = {
           botId: hit.botId,
           role,
           timestamp: hit.createdAt,
-          snippet: hit.excerpt,
+          snippet: client.hideOwn(hit.excerpt),
         });
         found.titles[hit.taskId] = titleOf(hit.title);
       }
