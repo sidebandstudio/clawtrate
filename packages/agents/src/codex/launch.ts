@@ -19,7 +19,7 @@ import { namePrompt, type ProgramCall } from "../name.ts";
 import { CODEX_STANDARD_TIER } from "./models.ts";
 import type { PlanType } from "./protocol/PlanType.ts";
 
-export type { FoundProgram, LaunchHost };
+export { THIS_HOST, type FoundProgram, type LaunchHost };
 
 /** The variable that carries the tool server's token to Codex, so it never sits on a command line. */
 export const TOOL_SERVER_TOKEN_VARIABLE = "CLAWTRATE_TOOL_SERVER_TOKEN";

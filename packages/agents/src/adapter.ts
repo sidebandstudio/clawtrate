@@ -290,6 +290,12 @@ export interface SessionEvent {
   /** The conversation asked to resume no longer exists, so a new one was started in its place. */
   readonly conversationGone?: true;
   /**
+   * The program was ended on purpose, as its state could no longer be known (a setting it did not
+   * answer). With `starting`, the same conversation is being opened again on a new process; with
+   * `ready`, it was; with `closed`, it could not be.
+   */
+  readonly retired?: true;
+  /**
    * With the agent's session id: the model, effort and speed tier the program said it started the
    * session on, as it said them; each left out when it said none.
    */
@@ -414,6 +420,11 @@ export type TurnFailure =
       readonly kind: "not_found" | "not_signed_in" | "process_ended" | "other";
       readonly message?: string;
     }
+  /**
+   * The program said this attempt needs a sign-in for the model it was made on, `choice`, the
+   * exact one confirmed when the prompt was sent: that attempt's, not a sign-out of the program.
+   */
+  | { readonly kind: "auth_required"; readonly choice?: string; readonly message?: string }
   /** The program would not run the turn's model, effort or speed; `message`, its own words. */
   | { readonly kind: "model_refused"; readonly message?: string }
   /** The agent did not answer this step of the protocol in time. */

@@ -59,6 +59,7 @@ import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { nameInLine } from "./make.ts";
 import type { FolderGone } from "./trash.ts";
+import { goneHandoffs, stopTurn } from "../turns/commands.ts";
 
 export type { BotFailure, BotStatus, ShellBot };
 
@@ -364,6 +365,31 @@ export function removal(row: BotRow | undefined, at: number, extra: Payload = {}
 }
 
 /**
+ * `removal`, with the bot's own queued and running turns stopped first, each as `stopTurn` stops
+ * one: never a run its `message_bot` calls started, which is another bot's. Their sessions close
+ * before the folder moves, as for any removal.
+ */
+export function stoppingRemoval(
+  state: StateView,
+  row: BotRow | undefined,
+  at: number,
+  extra: Payload = {},
+): Decision {
+  const removed = removal(row, at, extra);
+  if ("refused" in removed) return removed;
+  const events: NewEvent[] = [];
+  const effects: NewEffect[] = [];
+  for (const turnId of state.botActiveTurns(row!.id)) {
+    const turn = state.turn(turnId);
+    if (turn === undefined) continue;
+    const stopped = stopTurn(turn);
+    events.push(...stopped.events);
+    effects.push(...stopped.effects);
+  }
+  return { events: [...events, ...removed.events], effects: [...effects, ...removed.effects] };
+}
+
+/**
  * The count a bot's row takes when file work that settles now leaves it with `bot`'s picture: up
  * by one when it has one, nothing to change when it has none.
  */
@@ -480,7 +506,8 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     // Where its folder went: the person's Trash, or deleted. None for a bot that had no folder.
     const { folder } = command.payload as { folder?: FolderGone };
     const went = folder === "trash" || folder === "deleted" ? { folder } : {};
-    return { events: [{ kind: "bot.purged", payload: { botId, ...went } }], effects: [] };
+    const gone = goneHandoffs(state, state.pendingHandoffsTo(botId));
+    return { events: [...gone, { kind: "bot.purged", payload: { botId, ...went } }], effects: [] };
   }
   const patch: Payload = { botId, done: 1, failure: failed };
   // The command the work was for, so what waits on it knows its own report.
@@ -800,9 +827,16 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       }));
     }),
 
+  /**
+   * A bot at work is refused, as Import Undo counts on, unless `stopWork` asks for its own turns
+   * to be stopped first. An engine before `stopWork` ignores it and refuses.
+   */
   "bot.remove": (state, command) =>
     decide(() => {
       const botId = botIdOf(command);
+      if (command.payload.stopWork === true) {
+        return stoppingRemoval(state, state.bot(botId), command.at);
+      }
       if (state.botTurnRunning(botId)) return { refused: WORKING };
       return removal(state.bot(botId), command.at);
     }),
@@ -1077,6 +1111,8 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     for (const table of ["files", "task_changes", "requests", "items", "turns", "messages"]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id IN (${TASKS})`).run(id);
     }
+    // What its tasks' tools started goes with them, as a deleted task's does.
+    db.prepare(`DELETE FROM handoffs WHERE source_task_id IN (${TASKS})`).run(id);
     db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(id);
     // Kept, so a bot made later under its id counts on from it.
     db.prepare(

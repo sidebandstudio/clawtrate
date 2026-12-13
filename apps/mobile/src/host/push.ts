@@ -32,3 +32,21 @@ export function pushSender(built: string | undefined, device: SimulatorCheck): s
   const standIn = device.simulatorEnvironment(DEV_PUSH_URL);
   return typeof standIn === "string" && LOOPBACK_URL.test(standIn) ? standIn : null;
 }
+
+/** What a tapped notification names: the sender's custom keys (docs/design/push.md, 4.3). */
+export type Tap = { engineId: string; botId: string; taskId: string };
+
+/** The taps that open the app: the one that launched it, then each while it runs. */
+export type Taps = {
+  /** The tap that launched the app, once: a later call has none. */
+  launched(): Tap | null;
+  listen(listener: (tap: Tap) => void): () => void;
+};
+
+/** The ids a notification's payload carries, or null when it isn't the sender's. */
+export function tapOf(payload: unknown): Tap | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const { engineId, botId, taskId } = payload as Record<string, unknown>;
+  const id = (value: unknown): value is string => typeof value === "string" && value !== "";
+  return id(engineId) && id(botId) && id(taskId) ? { engineId, botId, taskId } : null;
+}

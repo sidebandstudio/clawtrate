@@ -1,13 +1,10 @@
-// The accounts instance, for accounts.spec.ts, machines.spec.ts, check-ins.spec.ts,
-// model-refresh.spec.ts, not-run.spec.ts, settings-models.spec.ts, settings-restart.spec.ts,
-// all-settings.spec.ts and task-model.spec.ts:
-// unseeded, with the scripted
-// provider accounts and sign-ins (docs/design/bots.md), so nothing they create reaches the
+// The accounts instance, for machines.spec.ts, its one remaining spec: unseeded, with the scripted
+// provider accounts and sign-ins (docs/design/bots.md), so nothing it creates reaches the
 // seeded instance's checks, and a paired machine (`--with-node`) for Settings, Machines and
 // "Where a bot runs".
 //
-// It is a worker fixture: the first of those specs a worker runs starts it, the others reuse it,
-// and it is reset when the worker ends. So only a runner whose list has one of them starts it. It
+// It is a worker fixture: the spec starts it in its worker, and it is reset when the worker
+// ends. So only a runner whose list has that spec starts it. It
 // is written to a run record of its own before it starts, so a killed worker's instance is reset
 // and removed by the next `pnpm e2e` (e2e/run-record.ts).
 import { expect, test as base } from "@playwright/test";
@@ -46,7 +43,6 @@ function start(): void {
       "--with-accounts",
       "--with-plugin",
       "clawtrate-dev-signin",
-      // Edit picture saves through the bots plugin (F-037).
       "--with-plugin",
       "clawtrate-bots",
       "--with-node",

@@ -45,7 +45,12 @@ async function openFake() {
         return child;
       }) as typeof spawn),
   });
-  const session = await adapter.openSession({ cwd: HERE, instructions: "", env });
+  const session = await adapter.openSession({
+    cwd: HERE,
+    instructions: "",
+    env,
+    model: "fake/one",
+  });
   return { session, heard: new Heard(session), pid: () => pid };
 }
 
@@ -53,7 +58,12 @@ describe("an ACP agent's program over a real child process", () => {
   it("is found on the path given, started in the session's folder, and answers a turn", async () => {
     chmodSync(FAKE, 0o755);
     const adapter = new AcpAdapter({ agent: OPENCODE, version: "1", programPath: FAKE });
-    const session = await adapter.openSession({ cwd: HERE, instructions: "", env });
+    const session = await adapter.openSession({
+      cwd: HERE,
+      instructions: "",
+      env,
+      model: "fake/one",
+    });
     const heard = new Heard(session);
     expect(heard.events[0]).toMatchObject({ status: "ready", agentSessionId: `fake in ${HERE}` });
     await session.startTurn({ turnId: "t1", text: "hi", files: [] });
@@ -198,7 +208,12 @@ describe("starting an ACP agent on Windows", () => {
       const args = ["acp", "a&b|c", "<in> (out)", 'say "hi"', "x^y", "C:\\dir\\"];
       const adapter = new AcpAdapter({ agent: { ...OPENCODE, args }, version: "1" });
       const onThis = { PATH: npm, PATHEXT: ".CMD", ComSpec: process.env.ComSpec ?? "" };
-      const session = await adapter.openSession({ cwd: HERE, instructions: "", env: onThis });
+      const session = await adapter.openSession({
+        cwd: HERE,
+        instructions: "",
+        env: onThis,
+        model: "fake/one",
+      });
       const heard = new Heard(session);
       expect(heard.events[0]).toMatchObject({ status: "ready", agentSessionId: `fake in ${HERE}` });
       await session.startTurn({ turnId: "t1", text: "hi", files: [] });

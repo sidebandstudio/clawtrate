@@ -736,6 +736,37 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 37,
+    // A task a bot's tool started, bound when it was made to the exact turn whose call made it,
+    // the tool, the bot it went to and that bot's first turn for it; and what a person's Stop of
+    // that turn did to that first turn, null until a Stop reached it. Tasks started before have
+    // no row: which turn started them was never kept.
+    sql: `
+      CREATE TABLE handoffs (
+        task_id TEXT PRIMARY KEY,
+        source_task_id TEXT NOT NULL,
+        source_turn_id TEXT NOT NULL,
+        tool TEXT NOT NULL CHECK (tool IN ('message_bot', 'start_task')),
+        bot_id TEXT NOT NULL,
+        turn_id TEXT,
+        stop TEXT CHECK (stop IN ('pending', 'cancelled', 'finished', 'refused', 'uncertain',
+          'stopped'))
+      );
+      CREATE INDEX handoffs_by_source_turn ON handoffs (source_turn_id);
+      CREATE INDEX handoffs_by_turn ON handoffs (turn_id);
+    `,
+  },
+  {
+    version: 38,
+    // When a work item started and ended, by the engine's clock as it recorded the item's events;
+    // null for one from before, `started_at` null for one first reported already done, and
+    // `ended_at` null while it runs. Never the agent's own times.
+    sql: `
+      ALTER TABLE items ADD COLUMN started_at INTEGER;
+      ALTER TABLE items ADD COLUMN ended_at INTEGER;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

@@ -5,18 +5,16 @@ import { createRequests, EngineRefusal, NOT_CONNECTED, type Went } from "../src/
 describe("a call that goes now or not at all", () => {
   it("fails at once when no socket is ready, and the next connection sends none of it", async () => {
     const requests = createRequests("client");
-    const waiting = requests.add("call", "agents.look", {}, () => false);
+    const look = requests.add("call", "agents.look", {}, () => false);
     const went: Went = { id: null, sends: 0 };
     const code = { code: "made-up" };
-    const now = requests.add("call", "agent.sign-in.code", code, () => false, went, true);
+    const now = requests.add("call", "agent.sign-in.code", code, () => false, went);
+    await expect(look).rejects.toThrow(NOT_CONNECTED);
     await expect(now).rejects.toThrow(NOT_CONNECTED);
     expect(went).toEqual({ id: "client:2", sends: 0 });
-    // What waits as before goes on the next connection; the one that had to go now does not.
     const resent: string[] = [];
     requests.resend((frame) => resent.push(frame.kind));
-    expect(resent).toEqual(["agents.look"]);
-    requests.fail();
-    await expect(waiting).rejects.toBeInstanceOf(OutcomeUnknownError);
+    expect(resent).toEqual([]);
   });
 
   it("goes on the socket ready now, and when that drops before its answer, is never sent again", async () => {
@@ -24,7 +22,7 @@ describe("a call that goes now or not at all", () => {
     let sent = 0;
     const went: Went = { id: null, sends: 0 };
     const send = () => ((sent += 1), true);
-    const now = requests.add("call", "agent.sign-in.away", {}, send, went, true);
+    const now = requests.add("call", "agent.sign-in.away", {}, send, went);
     expect(sent).toBe(1);
     requests.dropped();
     await expect(now).rejects.toBeInstanceOf(OutcomeUnknownError);

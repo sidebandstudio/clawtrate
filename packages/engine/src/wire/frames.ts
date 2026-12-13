@@ -451,6 +451,30 @@ export interface Turn {
    * removed with `message.delete`; with it true it cannot.
    */
   handed: boolean;
+  /**
+   * What a person's Stop of this turn did to each bot's run that this turn's `message_bot` calls
+   * started, in the order they were started; only those a Stop reached. Not there when none.
+   */
+  handoffs?: HandoffOutcome[];
+}
+
+/**
+ * What a person's Stop of a turn did to the first turn of a task its `message_bot` call started,
+ * as the engine's record keeps it: `pending` asked to stop and not ended yet; `cancelled` before
+ * it started; `finished` it had already ended; `refused` it ran on to its end; `uncertain` not
+ * known: its first turn was not in the record at the Stop (nothing was sent to it), or it was asked
+ * to stop and then ended failed, or went with its task or bot before it ended; `stopped` it ended
+ * stopped. Only `stopped` is a confirmed stop.
+ */
+export type HandoffStop =
+  "pending" | "cancelled" | "finished" | "refused" | "uncertain" | "stopped";
+
+export interface HandoffOutcome {
+  /** The task the call started. */
+  taskId: string;
+  /** The bot it went to. */
+  botId: string;
+  stop: HandoffStop;
 }
 
 /** A work item's `startedTaskId` is at most this long; a client drops a longer one. */
@@ -473,6 +497,13 @@ export interface WorkItem {
   ordinal: number;
   /** On a call of `message_bot` or `start_task` that started a task: that task's id. */
   startedTaskId?: string;
+  /**
+   * When the engine recorded the item's first event, running, by its own clock; none on an item
+   * first reported already done, or from an engine before it kept one.
+   */
+  startedAt?: number;
+  /** When the engine recorded the item no longer running; none while it runs, or from before. */
+  endedAt?: number;
 }
 
 export interface AgentRequest {
@@ -713,10 +744,27 @@ export interface SubscriptionLimits {
 export const SUBSCRIPTION_NAME_MAX_CHARS = 60;
 
 /**
- * What the shell carries of a subscription: an agent's program with a home of its own, or, with
- * `isDefault`, on its own default home.
+ * A subscription's own sign-in, as its program's last finished look of it found it: a default
+ * one's from its agent's looks, a named one's from looks on its own home, never another's. `state`
+ * is `unchecked` until one of its own looks has finished, so nothing is taken from another;
+ * `plan` only when its program reports one. `signingIn` and `lastSignIn` are of the sign-ins the
+ * engine started for it alone.
  */
-export interface ShellSubscription {
+export interface SubscriptionSignIn {
+  state: Exclude<AgentState, "looking">;
+  plan?: string;
+  /** As on an agent's row. */
+  signedOutBecause?: "unreachable";
+  signingIn: boolean;
+  lastSignIn: SignInEnd | null;
+}
+
+/**
+ * What the shell carries of a subscription: an agent's program with a home of its own, or, with
+ * `isDefault`, on its own default home; and its own sign-in (`SubscriptionSignIn`), which is not
+ * there when the engine looks at no agents.
+ */
+export interface ShellSubscription extends Partial<SubscriptionSignIn> {
   /** The agent kind for a default one. */
   id: string;
   agent: BotAgent;

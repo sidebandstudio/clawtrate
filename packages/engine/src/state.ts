@@ -202,7 +202,10 @@ function touchTask(db: DatabaseSync, event: StoredEvent): void {
   if (changed.changes !== 1) throw new Error(`${event.kind} names no task`);
 }
 
-/** Turn events only a person's command makes: the task they touch is read. */
+/**
+ * Turn events only a person's command makes: the task they touch is read. Not one a Stop of
+ * another task's turn made (`stoppedFrom`): that task is left read or unread as it was.
+ */
 const PERSON_TURN_EVENTS = [
   "turn.stopping",
   "turn.cancelled",
@@ -323,7 +326,7 @@ export const PROJECTORS: Record<string, Projector> = {
       kind,
       (db: DatabaseSync, event: StoredEvent) => {
         TURN_PROJECTORS[kind]?.(db, event);
-        markRead(db, event);
+        if (typeof event.payload.stoppedFrom !== "string") markRead(db, event);
       },
     ]),
   ),

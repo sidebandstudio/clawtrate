@@ -89,7 +89,13 @@ import { BotComputer } from "./setup/BotComputer.tsx";
 import { FirstRun } from "./setup/FirstRun.tsx";
 import { BringBotsOver, BringNotice, type View as BringView } from "./import/BringBotsOver.tsx";
 import { setBringOverHandler } from "./import/door.ts";
-import { connectedEngine, useBringOver, useFound, type ChosenNote } from "./import/run.ts";
+import {
+  connectedEngine,
+  runEnded,
+  useBringOver,
+  useFound,
+  type ChosenNote,
+} from "./import/run.ts";
 import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
 import {
   backToProviders,
@@ -129,6 +135,7 @@ import { DeviceRequestPrompt, DevicesAsking } from "./DeviceApproval.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { onQuotes } from "./quotes.ts";
 import { engineMachine } from "./format.ts";
+import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
 
 /**
  * Command for Try again on an open task: carries the failure text this view is retrying so the
@@ -204,6 +211,9 @@ export function Shell({
   const send = useCommand();
   // The view kept of a machine is there to read: its rows and chat act on nothing until it is live.
   const interactive = canWrite(state.connection, info) && state.connection.saved === undefined;
+  // Each task seen writable and in sync on the engine: kept here, past Settings and Routines, so a
+  // chat whose engine is coming back keeps its held composer when it is shown again.
+  const [confirmations, setConfirmations] = useState<Confirmations>(new Map());
 
   // The one-time offer of full control (setup-effortless.md §6): it opens once per gateway in
   // this window while it is unanswered, stays open while its request runs, and once closed
@@ -847,8 +857,7 @@ export function Shell({
   const brought = bringOver.run;
   const broughtOver =
     brought !== null &&
-    brought.current === null &&
-    brought.queue.length === 0 &&
+    runEnded(brought) &&
     brought.results.some((result) => result.bots.some((bot) => bot.botId !== null));
   useEffect(() => {
     if (broughtOver) gatewaySeen();
@@ -1179,6 +1188,14 @@ export function Shell({
 
   // One connection state drives the strip, the footer and the composer.
   const transcript = taskKey ? state.transcripts[taskKey] : undefined;
+  const confirmedNext = nextConfirmations(
+    confirmations,
+    state.connection,
+    interactive,
+    taskKey,
+    transcript,
+  );
+  if (confirmedNext !== confirmations) setConfirmations(confirmedNext);
 
   const openFromSearch = useCallback(
     (target: SearchTarget) => {
@@ -1726,6 +1743,7 @@ export function Shell({
                 <ThreadLinksContext.Provider value={threadLinks}>
                   <WorkLinksContext.Provider value={workLinks}>
                     <Conversation
+                      confirmations={confirmations}
                       task={task}
                       bot={bot}
                       taskCount={selection.tasks.length}
@@ -2000,6 +2018,13 @@ export function Shell({
             onShow={openBring}
             onRetry={bringOver.retry}
             onClose={bringOver.clear}
+            startUnsureOn={
+              bringOver.startUnsure ? (state.connection.computer ?? "this computer") : null
+            }
+            onCloseStartUnsure={bringOver.dismissStartUnsure}
+            where={state.connection.computer ?? "this computer"}
+            onCheckAgain={bringOver.checkAgain}
+            onDismiss={bringOver.dismissNotice}
           />
         )}
         {botComputer !== null && (

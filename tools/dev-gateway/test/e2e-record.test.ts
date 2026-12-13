@@ -304,7 +304,9 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
           /`e2e-\$\{(?:record\.run|run|RUN)\}(-[a-z]+)?`/g,
         ))
           named.add(suffix ?? "");
-    expect([...named].sort()).toEqual([...INSTANCE_SUFFIXES].sort());
+    // The list also keeps the suffixes of the specs since removed, so a run of theirs that was
+    // cut short is still recovered.
+    for (const suffix of named) expect(INSTANCE_SUFFIXES).toContain(suffix);
     const run = aRun(deadProcess());
     for (const suffix of named)
       run.record.instances.push({ name: `e2e-${run.record.run}${suffix}`, runId: newRunId() });

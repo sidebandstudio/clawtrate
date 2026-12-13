@@ -19,11 +19,15 @@ export const startTask = defineTool({
       .describe("A short name for the task; made from the message when left out."),
   },
   run({ message, title }, context) {
-    const events = startCounted(context, {
-      botId: context.botId,
-      text: message,
-      ...(title === undefined ? {} : { title }),
-    });
+    const events = startCounted(
+      context,
+      {
+        botId: context.botId,
+        text: message,
+        ...(title === undefined ? {} : { title }),
+      },
+      "start_task",
+    );
     const taskId = String(events[0]?.taskId);
     return { text: `Started task ${taskId}.`, startedTaskId: taskId };
   },

@@ -5,9 +5,6 @@ import type { AgentInstallEnd, AgentSignInStart } from "@clawtrate/core";
 import type { Handlers } from "../session.ts";
 import { heldTo } from "./bots.ts";
 
-/** A sign-in's start, stop or code goes on the connection open now, or not at all (`call`'s `now`). */
-const NOW = { now: true } as const;
-
 export const AGENT_COMMANDS = {
   async installAgent({ agent }, { client }) {
     return (await client.call("agent.install", { agent })) as AgentInstallEnd;
@@ -18,16 +15,15 @@ export const AGENT_COMMANDS = {
   async signInAgent({ agent, away, stamp }, { client }) {
     if (stamp !== undefined) heldTo(client, stamp);
     const kind = away === true ? "agent.sign-in.away" : "agent.sign-in";
-    return (await client.call(kind, { agent }, NOW)) as AgentSignInStart;
+    return (await client.call(kind, { agent })) as AgentSignInStart;
   },
   async stopAgentSignIn({ agent, away, stamp }, { client }) {
     if (stamp !== undefined) heldTo(client, stamp);
-    const kind = away === true ? "agent.sign-in.away.stop" : "agent.sign-in.stop";
-    await client.call(kind, { agent }, NOW);
+    await client.call(away === true ? "agent.sign-in.away.stop" : "agent.sign-in.stop", { agent });
   },
   // A call is never sent twice: the code goes in one frame, once.
   async sendAgentSignInCode({ agent, code, stamp }, { client }) {
     if (stamp !== undefined) heldTo(client, stamp);
-    await client.call("agent.sign-in.code", { agent, code }, NOW);
+    await client.call("agent.sign-in.code", { agent, code });
   },
 } satisfies Handlers;

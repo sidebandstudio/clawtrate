@@ -83,7 +83,6 @@ function computerSection(connection: ConnectionState, kind: HostInfo["kind"] = "
           connection,
           info: { kind, version: "1.0.0" } as HostInfo,
           accounts: { ...initialAccountsState, status: "ready" },
-          checkIns: undefined,
           bots: [],
           waitingMessages: "",
           initialSection: "gateway",
