@@ -10,7 +10,7 @@ import type {
   Task,
   WorkItem,
 } from "../types.ts";
-import { toItem } from "../turns/state.ts";
+import { ITEMS, toItem } from "../turns/state.ts";
 import { cutAtWord, graphemes } from "./commands.ts";
 
 /** A list row's preview of its last message is cut to this many characters. */
@@ -355,7 +355,7 @@ export const TASK_READERS: Record<string, Reader> = {
     const turn = db.prepare("SELECT 1 FROM turns WHERE id = ? AND task_id = ?").get(turnId, taskId);
     if (turn === undefined) return { refused: "That turn is not in the task." };
     const row = db
-      .prepare("SELECT * FROM items WHERE turn_id = ? AND id = ? AND task_id = ?")
+      .prepare(`${ITEMS} WHERE turn_id = ? AND id = ? AND task_id = ?`)
       .get(turnId, itemId, taskId);
     if (row === undefined) return { refused: "That step is not in the turn." };
     const answer = itemForWire(toItem(row));

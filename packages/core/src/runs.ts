@@ -201,9 +201,10 @@ export type Step = {
   cut?: string[];
   /**
    * On the engine, a `message_bot` call that started a task of another bot: that bot and that task,
-   * which draw the call as its Messaged card (`selectMessageCards`). `raw` stays the engine's record.
+   * which draw the call as its Messaged card (`selectMessageCards`), and that task's first turn, the
+   * recipient's run, when the engine named it. `raw` stays the engine's record.
    */
-  messaged?: { botId: string; taskId: string };
+  messaged?: { botId: string; taskId: string; turnId?: string };
   /**
    * The raw call and result as known so far, inline when its JSON form is at
    * most `RAW_INLINE_LIMIT` characters (set at the tool's start and again when
