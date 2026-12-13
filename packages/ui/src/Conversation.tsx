@@ -1573,7 +1573,8 @@ export function Conversation({
     task &&
     confirmation !== null &&
     (confirmed?.engineId !== confirmation.engineId ||
-      confirmed.connectedAt !== confirmation.connectedAt)
+      confirmed.target !== confirmation.target ||
+      confirmed.hello !== confirmation.hello)
   )
     setConfirmations(new Map(confirmations).set(task.key, confirmation));
   else if (

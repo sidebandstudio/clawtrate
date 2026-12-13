@@ -728,3 +728,41 @@ describe("the kept view over the live state", () => {
     expect(withSaved(live({ b: chat("b", turns(1)) }), view)).toBeNull();
   });
 });
+
+describe("a kept view as proof of whose an older build's draft was", () => {
+  const opening: ClawtrateState = {
+    ...initialState,
+    connection: { ...initialState.connection, status: "connecting" },
+  };
+
+  it("F-287 proves nothing when this build kept it: its sidebar is marked, its mark covers no task", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox(), { writeMs: 5 });
+    views.keep(PAIRING, live({ a: chat("a", turns(2)) }, ["a", "b"]), "a");
+    await views.flush();
+    expect(unsealed(join(folder(dir), "sidebar")).drafts).toBe("per-engine");
+    const view = (await savedViews(dir, testBox()).load(PAIRING))!;
+    expect(view.draftsPerEngine).toBe(true);
+    const saved = withSaved(opening, view)!.connection.saved!;
+    expect(saved.covers).toBeUndefined();
+    // Every other use of its address is as it was.
+    expect(saved.url).toBe("ws://127.0.0.1:4100/ws");
+  });
+
+  it("F-287 proves its tasks when an older build kept it: no mark on its sidebar", async () => {
+    const dir = tempDir("views-");
+    const views = savedViews(dir, testBox(), { writeMs: 5 });
+    views.keep(PAIRING, live({ a: chat("a", turns(2)) }, ["a", "b"]), "a");
+    await views.flush();
+    // The sidebar as a build before per-engine drafts wrote it: the same record, unmarked.
+    const path = join(folder(dir), "sidebar");
+    const { drafts: _drafts, ...older } = unsealed(path);
+    writeFileSync(
+      path,
+      Buffer.from(JSON.stringify(older), "utf8").map((byte) => byte ^ 0x5a),
+    );
+    const view = (await savedViews(dir, testBox()).load(PAIRING))!;
+    expect(view.draftsPerEngine).toBeUndefined();
+    expect(withSaved(opening, view)!.connection.saved!.covers).toEqual(["a", "b"]);
+  });
+});

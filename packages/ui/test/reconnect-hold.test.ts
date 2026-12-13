@@ -18,6 +18,8 @@ function connection(change: Partial<ConnectionState> = {}, gateway = false): Con
     status: "connected",
     gatewayId: ENGINE,
     connectedAt: 200,
+    target: 1,
+    hello: 2,
     canWrite: true,
     ...change,
   };
@@ -29,8 +31,8 @@ const ready = (change: Partial<Transcript> = {}) =>
     "status" | "loadedAt" | "behind"
   >;
 
-/** Confirmed on the connection before this one. */
-const before: Confirmed = { engineId: ENGINE, connectedAt: 100 };
+/** Confirmed on the connection before this one (its first hello). */
+const before: Confirmed = { engineId: ENGINE, target: 1, hello: 1 };
 
 const hold = (change: Partial<Parameters<typeof reconnectHold>[0]> = {}) =>
   reconnectHold({
@@ -46,7 +48,8 @@ describe("F-287: a task confirmed writable on the engine", () => {
   it("is confirmed only while writable and in sync there, by the engine's id and its connection", () => {
     expect(confirmedNow(connection(), true, ready())).toEqual({
       engineId: ENGINE,
-      connectedAt: 200,
+      target: 1,
+      hello: 2,
     });
     expect(confirmedNow(connection(), false, ready())).toBeNull();
     expect(confirmedNow(connection(), true, ready({ behind: true }))).toBeNull();
@@ -64,7 +67,6 @@ describe("F-287: Send while its engine connection comes back", () => {
   it("waits once back until this chat's catch-up has come, then lets go", () => {
     const back = { connection: connection(), interactive: true };
     expect(hold({ ...back, transcript: ready({ behind: true }) })).toBe(OTHER_WORDS.holding);
-    expect(hold({ ...back, transcript: ready({ loadedAt: 150 }) })).toBe(OTHER_WORDS.holding);
     expect(hold({ ...back, transcript: ready({ status: "loading" }) })).toBe(OTHER_WORDS.holding);
     expect(hold({ ...back, transcript: ready() })).toBeNull();
   });
@@ -79,17 +81,49 @@ describe("F-287: Send while its engine connection comes back", () => {
     expect(hold({ ...back, confirmed: before })).toBe(OTHER_WORDS.holding);
   });
 
-  it("asks nothing of a task first opened on this connection, nor of one never confirmed", () => {
+  it("asks nothing of a task never confirmed: a first open is as before", () => {
+    const back = {
+      connection: connection(),
+      interactive: true,
+      transcript: ready({ behind: true }),
+    };
+    expect(hold({ ...back, confirmed: undefined })).toBeNull();
+    expect(hold({ ...back, confirmed: null })).toBeNull();
+  });
+
+  it("waits by the follow's answer, whatever the clocks say", () => {
+    // The clock didn't move, or went back: time alone would call the old history in sync.
+    for (const connectedAt of [100, 90]) {
+      for (const back of [
+        connection({ connectedAt }),
+        // On another port, the host connected it again: a new target.
+        connection({ connectedAt, target: 2, hello: 1 }),
+      ]) {
+        const behind = ready({ loadedAt: 100, behind: true });
+        expect(hold({ connection: back, interactive: true, transcript: behind })).toBe(
+          OTHER_WORDS.holding,
+        );
+        // The answer came, though the clock says it loaded before the connection: let go.
+        expect(
+          hold({ connection: back, interactive: true, transcript: ready({ loadedAt: 80 }) }),
+        ).toBeNull();
+      }
+    }
+  });
+
+  it("waits while a task confirmed before is explicitly behind, even on the same connection", () => {
+    const same: Confirmed = { engineId: ENGINE, target: 1, hello: 2 };
     expect(
       hold({
         connection: connection(),
         interactive: true,
-        confirmed: { engineId: ENGINE, connectedAt: 200 },
+        confirmed: same,
         transcript: ready({ behind: true }),
       }),
+    ).toBe(OTHER_WORDS.holding);
+    expect(
+      hold({ connection: connection(), interactive: true, confirmed: same, transcript: ready() }),
     ).toBeNull();
-    expect(hold({ confirmed: undefined })).toBeNull();
-    expect(hold({ confirmed: null })).toBeNull();
   });
 
   it("is never a way to write where the connection can't", () => {

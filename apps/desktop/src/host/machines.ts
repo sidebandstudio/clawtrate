@@ -240,7 +240,12 @@ export function withSaved(
     tasks: waiting ? [key!] : [],
     url: view.url,
     engineId: view.engineId,
-    covers: Object.values(view.tasksByBot).flatMap((tasks) => tasks.map((task) => task.key)),
+    // Only a view an older build kept proves whose its drafts were: one this build kept, never.
+    ...(view.draftsPerEngine
+      ? {}
+      : {
+          covers: Object.values(view.tasksByBot).flatMap((tasks) => tasks.map((task) => task.key)),
+        }),
     ...(chat !== null && view.place !== null ? { place: view.place } : {}),
   };
   return { ...state, connection: { ...state.connection, saved } };
