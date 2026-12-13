@@ -79,7 +79,7 @@ const transcript = (task: Task): Transcript => ({
   loadedAt: 1,
 });
 
-describe("F-704: work across bots", () => {
+describe("F-707: work across bots", () => {
   it("counts approvals and targets each pending question by its own id", () => {
     expect(homeModel(state, {}, 100).rows.find((row) => row.bot.id === otto.id)?.state).toBe(
       "waiting",
@@ -150,14 +150,14 @@ describe("F-704: work across bots", () => {
   });
 });
 
-it("F-705: new tasks default to the last start, then a pin, then the first bot", () => {
+it("F-708: new tasks default to the last start, then a pin, then the first bot", () => {
   expect(newTaskBots(state, [otto], pip.id).preset).toBe(pip);
   expect(newTaskBots(state, [otto], "gone").preset).toBe(otto);
   expect(newTaskBots(state, [], null).preset).toBe(pip);
   expect(newTaskBots(state, [otto], null).bots).toEqual([otto, pip]);
 });
 
-it("F-705: moving a new draft preserves the words, linked tasks and edit time across a launch", async () => {
+it("F-708: moving a new draft preserves the words, linked tasks and edit time across a launch", async () => {
   const store = memoryStorage();
   const drafts = createDrafts(store, undefined, "paired");
   await drafts.ready;

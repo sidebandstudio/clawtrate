@@ -1,6 +1,6 @@
 // Home on iPhone on the engine (#53), rendered: Home over a real engine in this process
-// (fixtures/engine-chat.ts) whose bots Otto and Pip have a task each, Otto's answered. A bot's name
-// leads its preview and time; no bot is lifted as the Main Bot, whatever its ID; New bot shows on a
+// (fixtures/engine-chat.ts) whose bots Otto and Pip have a task each, Otto's answered. Recent shows
+// the task preview and Bots shows the time; no bot is lifted as the Main Bot, whatever its ID; New bot shows on a
 // connection that writes; and with every bot hidden on this phone, Home says Show hidden bots.
 // Hiding, moving and swiping on the engine, kept on this phone and with no bot pin, are in
 // engine-home-arrangement.test.ts. Every name and text is invented.
@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { bot } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { createArrangements, type Arrangements } from "../src/arrangements.ts";
+import { homeWork } from "../src/lists.ts";
 import { Home } from "../src/screens/Home.tsx";
 import { FONTS, S, themeFor } from "../src/theme/index.ts";
 import { drawOver, engineChat, type EngineChat } from "./fixtures/engine-chat.ts";
@@ -144,12 +145,24 @@ async function home(hidden: string[] = [], also?: string): Promise<Drawn> {
   const arrangements = createArrangements(settings());
   const gatewayId = chat.me.client.state.connection.gatewayId!;
   for (const id of hidden) arrangements.change(gatewayId, { op: "hide", botId: id, hidden: true });
+  const runtime = chat.runtime({
+    arrangements,
+    redactExcerpt: (text: string) => text,
+    work: chat.me.client,
+  } as never);
   const renderer = await drawOver(
     chat,
     (state) =>
       createElement(Home, {
         state,
         seen: {},
+        work: {
+          ...homeWork(state, {}, runtime.drafts.list(gatewayId)),
+          allTasks: false,
+          open: vi.fn(),
+          start: vi.fn(),
+          toggle: vi.fn(),
+        },
         now: Date.now(),
         kept: null,
         onOpenBot: () => {},
@@ -159,7 +172,7 @@ async function home(hidden: string[] = [], also?: string): Promise<Drawn> {
         onSettings: () => {},
         onSearch: () => {},
       }),
-    { runtime: chat.runtime({ arrangements } as never) },
+    { runtime },
   );
   return { renderer, chat, arrangements };
 }
@@ -198,13 +211,16 @@ const where = (drawn: Drawn) => {
   return { pinned: ids("pin"), rows: ids("bot") };
 };
 describe("Home on the engine", () => {
-  it("F-017: the bot name leads its preview and time on Home", async () => {
+  it("F-017 F-707: Recent shows the reply and the bot name leads its time on Home", async () => {
     const drawn = await home();
     const { c } = themeFor("light");
     expect(one(drawn, "bot-name-otto").props.style[0]).toMatchObject({
       fontFamily: FONTS.strong,
     });
-    expect(one(drawn, "bot-preview-otto").props.style[0]).toMatchObject({
+    expect(has(drawn, "bot-preview-otto")).toBe(false);
+    const preview = one(drawn, `recent-preview-${drawn.chat.key}`);
+    expect(textOf(preview)).toBe("The disk is 91% full.");
+    expect(preview.props.style[0]).toMatchObject({
       fontFamily: FONTS.regular,
       color: c["text-muted"],
     });

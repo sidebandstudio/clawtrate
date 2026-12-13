@@ -131,7 +131,7 @@ describe("before anything is typed", () => {
 });
 
 describe("the groups", () => {
-  it("F-705: shows a task draft in Search without treating it as a message", () => {
+  it("F-708: shows a task draft in Search without treating it as a message", () => {
     const shown = view({ drafts: new Map([[DISK.key, { text: "Save the plan", at: NOW }]]) });
     const row = rows(shown.groups[0]!)[0]!;
     expect(row.second).toBe("Otto · Draft Save the plan");

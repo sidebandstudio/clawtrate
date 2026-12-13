@@ -9523,6 +9523,17 @@ describe("the iOS app", () => {
           notSee({ text: lit("Water every bed") }),
           notSee({ id: "jump-to-latest" }),
         ]);
+        await steps("engine-task-recent", [
+          scrollTo({ text: lit("Water every bed") }, "UP", TRANSCRIPT_SCROLL_MS),
+          still,
+          tap({ id: "back" }),
+          ...backToBots(),
+          waitFor({ id: `recent-${task}` }),
+          tap({ id: `recent-${task}` }),
+          waitFor({ text: lit("Water every bed") }),
+          still,
+          notSee({ text: lit(ENGINE_LONG_END) }),
+        ]);
       } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
@@ -9939,15 +9950,17 @@ describe("the iOS app", () => {
   };
 
   it(
-    "on the engine: F-704 F-705 F-706 F-238: iPhone Home opens waiting work, starts tasks, keeps drafts and switches chats",
+    "on the engine: F-707 F-708 F-706 F-238: iPhone Home opens waiting work, starts tasks, keeps drafts and switches chats",
     { tags: ["engine"], timeout: 40 * 60_000 },
     async () => {
       const { url, credential } = ownEngine();
-      const names = ["Pip", "Otto", "Ada"];
+      const names = ["Pip", "Otto", "Ada", "Fern"];
       const [pip] = await engineBots(url, credential, ["Pip"], ENGINE_WORK_ASKER);
       const [otto] = await engineBots(url, credential, ["Otto"], ENGINE_APPROVER);
       const [ada] = await engineBots(url, credential, ["Ada"], ENGINE_NOTER);
       onTestFinished(() => engineRemoveBots(url, credential, names));
+      const [fern] = await engineBots(url, credential, ["Fern"]);
+      const working = await engineWorking(url, credential, fern!);
       const question = await engineTask(
         url,
         credential,
@@ -9976,8 +9989,15 @@ describe("the iOS app", () => {
         waitFor({ id: `need-${question}`, text: ".*Question.*" }, 60_000),
         waitFor({ id: `need-${approval}`, text: ".*Approval.*" }, 60_000),
         waitFor({ id: `recent-${recent}` }),
+        waitFor({ id: `recent-${working}`, text: ".*Working.*" }),
         see(start),
       ]);
+      const bottom = (await layout()).get("home")![0]!.y2;
+      const keyboard = () =>
+        until("the composer above the keyboard", async () => {
+          const composer = (await layout()).get("composer")?.[0];
+          return composer && composer.y2 < bottom * 0.8 ? true : null;
+        });
       await shoot("home-work", "dark");
       await steps("home-question", [
         tap({ id: `need-${question}` }),
@@ -10018,6 +10038,7 @@ describe("the iOS app", () => {
         tap(start),
         waitFor(field),
       ]);
+      await keyboard();
       await shoot("home-new", "dark");
       await steps("home-choose", [
         typeInto("composer-field", words),
@@ -10026,9 +10047,16 @@ describe("the iOS app", () => {
       ]);
       await shoot("home-bots", "dark");
       await steps("home-unsent", [
+        tap({ id: `choose-${pip}` }),
+        waitFor({ id: "new-task-bot", text: ".*Pip.*" }),
+        tap({ id: "new-task-bot" }),
+        waitFor({ id: `choose-${ada}` }),
         tap({ id: `choose-${ada}` }),
         waitFor({ id: "new-task-bot", text: ".*Ada.*" }),
         see({ id: "composer-field", text: `.*${words}.*` }),
+      ]);
+      await keyboard();
+      await steps("home-save", [
         tap(back),
         waitFor({ id: `recent-new:${ada}`, text: `.*Draft.*${words}.*` }),
       ]);

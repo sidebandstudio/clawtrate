@@ -92,6 +92,7 @@ import {
 import { chatPane, panes } from "./presentation/panes.ts";
 import { MACHINE_WORDS, phoneMachine } from "./presentation/gateway-state.ts";
 import { SEARCH_SCREEN_WORDS } from "./presentation/search.ts";
+import type { ReadingPlace } from "./presentation/reading-place.ts";
 import type { MenuActions } from "./presentation/chat-menu.ts";
 import {
   homeThreadList,
@@ -172,6 +173,7 @@ function Screens({
   const split = layout.kind === "split";
   const [route, setRoute] = useState<Route>(HOME);
   const workFirst = !!engine && !sample && !split;
+  const [places] = useState(() => new Map<string, ReadingPlace>());
   const [visits, setVisits] = useState<string[]>([]);
   const visiting = route.name === "task" || route.name === "new" ? route.key : null;
   if (engine && visiting && visits[0] !== visiting) setVisits(recentVisits(visits, visiting));
@@ -1005,6 +1007,8 @@ function Screens({
         // The message Search opened it at is that visit's only: the next opens at the end.
         onBack={onChatBack}
         backMenu={backMenu}
+        places={workFirst ? places : undefined}
+        resume={shown.from === "home" && !("question" in shown)}
         question={"question" in shown ? shown.question : undefined}
         backSwipe={backSwipe}
         onRead={onRead}
