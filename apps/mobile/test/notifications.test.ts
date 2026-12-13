@@ -16,7 +16,8 @@ import { pairLink } from "../../../packages/engine/src/serve.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { EngineSession } from "../src/host/engine-session.ts";
 import type { IosHost } from "../src/host/index.ts";
-import { pushSender, type Permission, type PushHost } from "../src/host/push.ts";
+import { pushSender, tapOf, type Permission, type PushHost } from "../src/host/push.ts";
+import { HOME, tappedRoute } from "../src/navigation.ts";
 import type { Runtime } from "../src/runtime.ts";
 
 /** What the app did through its host, and what iOS answers about notifications. */
@@ -50,6 +51,16 @@ const release = () => {
   for (const deliver of held) deliver();
 };
 
+vi.mock("expo", () => ({
+  requireNativeView: vi.fn(),
+  requireNativeModule: () => ({ isSimulator: () => false, sweep: async () => {} }),
+}));
+vi.mock("expo-application", () => ({}));
+vi.mock("expo-crypto", () => ({ randomUUID, getRandomBytes: randomBytes }));
+vi.mock("expo-document-picker", () => ({}));
+vi.mock("expo-file-system", () => ({ Directory: class {}, Paths: {} }));
+vi.mock("expo-image-picker", () => ({}));
+vi.mock("expo-secure-store", () => ({ WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1 }));
 vi.mock("react-native", () => ({ Settings: { get: () => undefined, set: () => {} } }));
 vi.mock("../src/host/index.ts", () => {
   const iosHost: Partial<IosHost> = {
@@ -524,6 +535,78 @@ describe("in the background", () => {
     runtime.away!(false);
     await connected(runtime);
     expect(host.opened).toHaveLength(opened + 1);
+  });
+});
+
+describe("F-207: a tapped notification", () => {
+  it("cannot replay a live tap on the next launch", async () => {
+    const payload = { engineId: "engine", botId: "ada", taskId: "garden" };
+    const response = { notification: { request: { trigger: { payload } } } };
+    let last: typeof response | null = response;
+    let deliver!: (value: typeof response) => void;
+    vi.doMock("expo-notifications", () => ({
+      addNotificationResponseReceivedListener: (listener: typeof deliver) => {
+        deliver = listener;
+        return { remove: vi.fn() };
+      },
+      getLastNotificationResponse: () => last,
+      clearLastNotificationResponse: () => (last = null),
+    }));
+    const { createIosHost } = await vi.importActual<{ createIosHost(): IosHost }>(
+      "../src/host/index.ts",
+    );
+    const listener = vi.fn();
+    const stop = createIosHost().taps.listen(listener);
+    deliver(response);
+    expect(listener).toHaveBeenCalledWith(payload);
+    stop();
+    expect(createIosHost().taps.launched()).toBeNull();
+  });
+
+  it("opens a task made while the phone was away on the first route after reconnecting", async () => {
+    host.push = { sender: sender.url, system };
+    host.permission = "granted";
+    const runtime = await pair();
+    const key = await botAndTask(runtime);
+    const botId = Object.keys(runtime.client.state.tasksByBot).find((bot) =>
+      runtime.client.state.tasksByBot[bot]!.some((task) => task.key === key),
+    );
+    await whenState(
+      runtime.client.store,
+      (state) => state.transcripts[key]?.runs[0]?.state === "completed",
+    );
+    await vi.waitFor(() =>
+      expect(pushCalls()).toEqual([["device.push.set", { address: "address-1" }]]),
+    );
+    runtime.away!(true);
+    await vi.waitFor(() => expect(runtime.client.state.connection.status).toBe("disconnected"));
+    await vi.waitFor(async () => {
+      const listed = (await asOwner((owner) => owner.read("devices.list", {}))) as {
+        connected: boolean;
+      }[];
+      expect(listed.some((device) => device.connected)).toBe(false);
+    });
+    const { made } = await asOwner((owner) =>
+      owner.command("task.create", { botId, text: "Check the roses" }),
+    );
+    const taskId = made[0]!;
+    await vi.waitFor(() => expect(sender.pushed).toHaveLength(1));
+    // The sender hands APNs these ids as they came (packages/push-sender).
+    const tap = tapOf(sender.pushed[0])!;
+    expect(tap).toEqual({ engineId: engine.engineId, botId, taskId });
+
+    // Tapped before the engine says welcome: nothing opens yet.
+    expect(tappedRoute(tap, runtime.client.state)).toBeNull();
+    const firstRoute = whenState(
+      runtime.client.store,
+      (now) => tappedRoute(tap, now) !== null && now,
+    );
+    runtime.away!(false);
+    const state = await firstRoute;
+    expect(tappedRoute(tap, state)).toEqual({ name: "task", botId, key: taskId });
+    expect(tappedRoute({ ...tap, engineId: "another-engine" }, state)).toBe(HOME);
+    expect(tappedRoute({ ...tap, taskId: "a-task-that-is-gone" }, state)).toBe(HOME);
+    expect(tappedRoute({ ...tap, botId: "a-bot-that-is-gone" }, state)).toBe(HOME);
   });
 });
 

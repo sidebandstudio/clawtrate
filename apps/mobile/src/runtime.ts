@@ -97,6 +97,8 @@ export type Runtime = {
   /** The system's pickers for "+" (`host/pickers.ts`). */
   pickers: Pickers;
   prepareScan: IosHost["prepareScan"];
+  /** Notifications tapped; absent where nothing can be tapped, such as a check's stand-in host. */
+  taps?: IosHost["taps"];
   /** Joining an engine by its code (`engine-join.ts`). */
   setupCodes?: SetupCodes;
   /** Files chosen for each draft and not sent yet, kept while the app runs (`attached.ts`). */
@@ -168,7 +170,7 @@ function createRuntime(
   const devEngine = on && "credential" in on ? on : null;
   const joined = on && "joined" in on ? on.joined : null;
   const engineAt = devEngine?.url ?? (joined && engineUrl(joined.host));
-  const { simulator, secrets, shareFile, previews, pickers, prepareScan } = ios;
+  const { simulator, secrets, shareFile, previews, pickers, prepareScan, taps } = ios;
   // Files a message is about to take, read into core's store as it is sent (`attached.ts`), to the
   // engine's limits and in its words.
   const attachments = new AttachmentStore({ newId: ios.randomId, ...ENGINE_ATTACHMENTS });
@@ -360,6 +362,7 @@ function createRuntime(
     drafts,
     pickers,
     prepareScan,
+    taps,
     // Codes join from the welcome screens and from Use another machine; the Simulator's own engine
     // takes none.
     ...(!devEngine && { setupCodes: engineCodes(join) }),

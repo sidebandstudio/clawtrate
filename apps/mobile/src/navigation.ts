@@ -8,6 +8,7 @@ import {
   type GatewayStamp,
   type Task,
 } from "@clawtrate/core";
+import type { Tap } from "./host/push.ts";
 import { COMPOSER_WORDS } from "./presentation/composer.ts";
 import { screenFor } from "../../../packages/ui/src/screen.ts";
 
@@ -86,6 +87,30 @@ export function conversationRoute(
   const { botId, key } = target;
   const main = key === botMainConversationKey(botId, state.tasksByBot[botId]);
   return { name: "task", botId, key, ...(from ? { from } : {}), ...(main ? { main: true } : {}) };
+}
+
+/**
+ * Where a tapped notification opens (docs/design/push.md, 4.3): its task, once the engine it names
+ * is the one connected and lists it; Home when another is connected or the task is gone; null until
+ * the connection and its task list can tell. The task opens only from that engine's own list, so a
+ * wrong id from the sender can't open another engine's task.
+ */
+export function tappedRoute(
+  tap: Tap,
+  state: Pick<ClawtrateState, "connection" | "discovery" | "tasksByBot">,
+): Route | null {
+  const { connection, discovery } = state;
+  if (connection.status !== "connected" || connection.gatewayId === null) return null;
+  if (connection.gatewayId !== tap.engineId) return HOME;
+  const read = discovery.tasksRead;
+  if (
+    read?.gatewayId !== connection.gatewayId ||
+    read.target !== connection.target ||
+    read.connectedAt !== connection.connectedAt
+  )
+    return null;
+  const listed = state.tasksByBot[tap.botId]?.some((task) => task.key === tap.taskId);
+  return listed ? conversationRoute(state, { botId: tap.botId, key: tap.taskId }) : HOME;
 }
 
 /** Keep the bot's main chat under its own Tasks list and the task the list opens. */

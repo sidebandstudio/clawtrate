@@ -85,6 +85,7 @@ import {
   settledUnder,
   sameRoutineGateway,
   taskFromList,
+  tappedRoute,
   type ProfileRoute,
   type Route,
   type WorkList,
@@ -154,6 +155,7 @@ function Screens({
     drafts,
     redactExcerpt,
     arrangements,
+    taps,
   } = useRuntime();
   const [adding, setAdding] = useState(false);
   const now = useMinuteClock();
@@ -291,6 +293,26 @@ function Screens({
     },
     [client, setRoute],
   );
+  // A tapped notification waits for the engine's welcome and its task list (`tappedRoute`).
+  const [tap, setTap] = useState(() => taps?.launched() ?? null);
+  useEffect(() => taps?.listen(setTap), [taps]);
+  // Each tap draws its chat afresh, so it opens at its waiting card even when it was open already.
+  const [tapped, setTapped] = useState(0);
+  const tappedTo = tap && tappedRoute(tap, state);
+  if (tappedTo) {
+    setTap(null);
+    setSettingsOpen(false);
+    setNewBotOpen(false);
+    if (tappedTo.name === "task") {
+      selectTask(tappedTo);
+      setTapped((count) => count + 1);
+    } else {
+      setSearching(false);
+      setPaneSearching(false);
+      setUnder(null);
+      setRoute(HOME);
+    }
+  }
   const threadLinks = useMemo(
     () => ({
       ...homeThreadList(state, keptBot),
@@ -773,7 +795,7 @@ function Screens({
   const covered =
     keptChatBot && keptChat && coveredKey ? (
       <Chat
-        key={keptChat.key}
+        key={`${keptChat.key}:${tapped}`}
         state={state}
         bot={keptChatBot}
         task={keptChat}
@@ -828,7 +850,7 @@ function Screens({
       // Keyed by task: another task beside the list opens at its own end, while
       // folding or unfolding with the same task keeps its view.
       <Chat
-        key={task.key}
+        key={`${task.key}:${tapped}`}
         state={state}
         bot={bot}
         task={task}
