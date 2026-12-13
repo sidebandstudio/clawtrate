@@ -1254,7 +1254,7 @@ test("F-021: a host opened again while its turn waits for an approval shows the 
 test("F-115 F-650: ask for a missing Word draft, then open and download the exact version delivered", async ({
   page,
 }) => {
-  const { botId, key } = await botWithTask(page, "Whimbrel", "Field notes");
+  const { botId, key } = await botWithTask(page, "Waterthrush", "Field notes");
   const first = annotatedDocx();
   own.write(botId, { "out/report.docx": first });
   await send(page, "Show the trail report");
@@ -1277,7 +1277,7 @@ test("F-115 F-650: ask for a missing Word draft, then open and download the exac
   await send(page, "Show the report again: clawtrate://file/" + link);
   const open = transcript(page).getByRole("button", { name: "report.docx", exact: true });
   await expect(open).toBeVisible();
-  await openTask(page, "Whimbrel", "Field notes");
+  await openTask(page, "Waterthrush", "Field notes");
   await open.click();
   const reader = page.getByTestId("artifact-reader");
   await expect(reader).toHaveAttribute("data-body", "docx");
