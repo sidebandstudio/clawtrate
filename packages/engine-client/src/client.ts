@@ -58,6 +58,8 @@ export type Shown = {
   text: string;
   attachments: OutgoingAttachmentInfo[];
   files: readonly ({ content: string } | { fileId: string })[];
+  /** The message it replies to, so its thread shows it while it goes. */
+  replyToId?: string;
 };
 
 /** The row a message on its way shows in, which the command that sends it names (`command`). */
@@ -688,6 +690,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         createdAt: clock.now(),
         error: null,
         attachments: shown.attachments,
+        ...(shown.replyToId && { replyToId: shown.replyToId }),
       };
       const went: Went = { id: null, sends: 0 };
       const going: Going = { taskId, shown, row, went, messageId: null, arrived: false };
