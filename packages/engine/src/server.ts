@@ -14,7 +14,8 @@ import type { Live } from "./turns/live.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
 import { olderEvent, olderTurns } from "./older-view.ts";
 import type { FollowResult, Payload, StoredEvent } from "./types.ts";
-import { LINK_NOT_YOURS } from "./wire/frames.ts";
+import { isSettleId, isStartId, LINK_NOT_YOURS, settleIdOf } from "./wire/frames.ts";
+import { NOT_SETTLEABLE } from "./import/started.ts";
 import { ENGINE_VERSION } from "./version.ts";
 import {
   decodeClientFrame,
@@ -396,9 +397,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { id, kind, payload } = frame;
     if (id.startsWith(REPORT_ID_PREFIX))
       return { t: "result", id, ok: false, reason: "reserved id" };
+    // A start's own id is for an import.start alone, and a settle's for its import.settle.
+    if ((isStartId(id) && kind !== "import.start") || (isSettleId(id) && kind !== "import.settle"))
+      return { t: "result", id, ok: false, reason: "reserved id" };
     const needs = commandScope(kind);
     if (needs === undefined) return { t: "result", id, ok: false, reason: "unknown command" };
     if (!scopes.includes(needs)) return { t: "result", id, ok: false, reason: "not allowed" };
+    // A settle goes under the one id made from its start's, checked before the record, so no other
+    // receipt kept under the id it came with is read out or given back: the same words for all.
+    if (
+      kind === "import.settle" &&
+      !(isStartId(payload.commandId) && id === settleIdOf(payload.commandId))
+    ) {
+      return { t: "result", id, ok: false, reason: NOT_SETTLEABLE };
+    }
     // A task a message links is one its bot may read from then on: only a caller that may read
     // it links it. The refusal is about every link at once, so it names none.
     const links = kind === "message.send" || kind === "task.create" ? payload.links : undefined;
