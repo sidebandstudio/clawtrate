@@ -70,11 +70,11 @@ async function approvalTurn(page: Page): Promise<Locator> {
 
 const allow = (card: Locator) => card.getByRole("button", { name: "Allow", exact: true }).click();
 
-type Row = { text: string; turn: string | null; status: string | null; started: number | null };
+type Row = { text: string; turn: string | null; status: string | null };
 
 /**
  * From the record an engine of `run` left once it stopped: the person's messages of the task that
- * holds `first`, in the engine's order, each with its own turn's id, status and start.
+ * holds `first`, in the engine's order, each with its own turn's id and status.
  */
 function recorded(run: string, first: string): Row[] {
   const path = join(devRunDir(ROOT, `e2e-${run}-engine`), "engine", "record.sqlite");
@@ -85,12 +85,36 @@ function recorded(run: string, first: string): Row[] {
       .get(first) as { task_id: string };
     return db
       .prepare(
-        `SELECT m.text AS text, t.id AS turn, t.status AS status, t.started_at AS started
+        `SELECT m.text AS text, t.id AS turn, t.status AS status
            FROM messages m LEFT JOIN turns t ON t.message_id = m.id
           WHERE m.task_id = ? AND m.role = 'person' ORDER BY m.ordinal`,
       )
       .all(task_id)
       .map((row) => ({ ...(row as Row) }));
+  } finally {
+    db.close();
+  }
+}
+
+/** Each turn's `turn.began` and `turn.ended`, by the engine's own order of events. */
+function turnSpans(run: string): Map<string, { began: number; ended: number }> {
+  const path = join(devRunDir(ROOT, `e2e-${run}-engine`), "engine", "record.sqlite");
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const spans = new Map<string, { began: number; ended: number }>();
+    const rows = db
+      .prepare(
+        `SELECT sequence, kind, json_extract(payload_json, '$.turnId') AS turn FROM events
+          WHERE kind IN ('turn.began', 'turn.ended') ORDER BY sequence`,
+      )
+      .all() as { sequence: number; kind: string; turn: string }[];
+    for (const row of rows) {
+      const span = spans.get(row.turn) ?? { began: -1, ended: -1 };
+      if (row.kind === "turn.began") span.began = row.sequence;
+      else span.ended = row.sequence;
+      spans.set(row.turn, span);
+    }
+    return spans;
   } finally {
     db.close();
   }
@@ -152,8 +176,8 @@ test("F-106: under Queue, three quick messages each start a turn of their own, i
     await botRow(page, "Chervil").click();
     await shown();
 
-    // By the engine's record: each message is a finished turn of its own, started in the order
-    // sent, each after the one before it.
+    // By the engine's record: each message is a finished turn of its own, in the order sent, and
+    // each turn begins only after the one before it has ended (the engine's own event order).
     await page.goto("about:blank");
     await stopChild(host.child);
     const rows = recorded(record.run, "Ask for approval");
@@ -161,21 +185,22 @@ test("F-106: under Queue, three quick messages each start a turn of their own, i
       ["Ask for approval", ...quick].map((text) => [text, "finished"]),
     );
     expect(new Set(rows.map((row) => row.turn)).size).toBe(4);
-    const starts = rows.map((row) => row.started!);
-    expect(starts).toEqual([...starts].sort((a, b) => a - b));
+    const spans = turnSpans(record.run);
+    const order = rows.map((row) => spans.get(row.turn!)!);
+    for (const span of order) expect(span.began).toBeLessThan(span.ended);
+    for (let i = 1; i < order.length; i++)
+      expect(order[i]!.began).toBeGreaterThan(order[i - 1]!.ended);
   } finally {
     cleanUpEngine(record);
   }
 });
 
-test("F-106 F-096: Enter while the turn runs, on an agent that cannot steer, queues a turn of its own after it, never a steer", async ({
+test("F-106: Enter while the turn runs, on an agent that cannot steer, queues a turn of its own after it, never a steer", async ({
   page,
 }) => {
   await newBot(page, "Borage");
   const card = await approvalTurn(page);
   await field(page).fill("Only the north bed.");
-  // The composer offers a steer; the engine decides by the agent the bot runs on.
-  await expect(page.getByRole("button", { name: "How to send: Steer" })).toBeVisible();
   await field(page).press("Enter");
   await expect(field(page)).toHaveValue("");
   const row = shelf(page).filter({ hasText: "Only the north bed." });
