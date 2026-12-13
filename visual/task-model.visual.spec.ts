@@ -3,6 +3,7 @@
 // a change the gateway refused, and the facts a read-only connection sees. Dark, at desktop and
 // phone width. Every name is invented.
 import { test, type Page } from "@playwright/test";
+import { onEngine } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const DETAILS = `scene=main&${OTTO_DISK}&panel=open&tab=details&access=write`;
@@ -68,6 +69,19 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
       await expect(page.getByTestId("task-effort-select")).toHaveAccessibleName("Effort: High");
       await settle(page);
       await expect(page).toHaveScreenshot(`task-model-held-dark-${size.name}.png`);
+    });
+
+    test(`F-045: on the engine a change during a turn is saved at once, ${size.name}`, async ({
+      page,
+    }) => {
+      await openFixture(page, `${RUNNING}&taskmodel=held`);
+      await onEngine(page);
+      await chooseEffort(page, "High");
+      // The running turn keeps the model it started on; nothing waits for it to end.
+      await expect(page.getByTestId("task-model-line")).toHaveText("Saving…");
+      await expect(page.getByTestId("announcer")).not.toContainText("Held until");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`task-model-engine-saving-dark-${size.name}.png`);
     });
 
     test(`F-045: a change the gateway refused says why, ${size.name}`, async ({ page }) => {
