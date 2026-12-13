@@ -1,0 +1,296 @@
+// How a message goes while a turn runs, on the engine: queued after the turn, held behind a
+// question, sent as a steer, or started as a task of its own, through the screens as they are. The
+// web host's scripted agent plays the script its message picks
+// (apps/desktop/src/engine/scripted-agents.ts), and it cannot steer: the engine gives a message sent
+// into its running turn a turn of its own, after it (packages/engine/src/turns/commands.ts,
+// "message.send"). Each check makes a bot of its own.
+
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { devRunDir } from "../apps/desktop/src/host/runtime.ts";
+import { stopChild } from "../e2e/global-setup.ts";
+import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
+import { seedBot } from "./seed.ts";
+
+const URL = process.env.CLAWTRATE_E2E_URL!;
+const ROOT = join(import.meta.dirname, "..");
+const transcript = (page: Page) => page.getByTestId("transcript");
+const field = (page: Page) => page.getByTestId("composer-input");
+const shelf = (page: Page) => page.getByTestId("shelf-row");
+const tasksOf = (page: Page, bot: string) => page.getByRole("list", { name: `${bot}'s tasks` });
+const botRow = (page: Page, bot: string) =>
+  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${bot}\\b`) });
+const said = (page: Page, text: string) => transcript(page).getByText(text, { exact: true });
+
+/** The scripted replies: to a message that asks for nothing, to an approval, to a question. */
+const HELLO = "Hello from the scripted bot.";
+const HOSE = "The hose is on.";
+const WATERED = "Watered the bed you chose.";
+
+/** A new bot's page, open on its main conversation, once its transcript has loaded. */
+async function newBot(page: Page, bot: string, url = URL): Promise<void> {
+  await seedBot(url, bot);
+  await page.goto(url);
+  await botRow(page, bot).click();
+  await expect(
+    transcript(page).getByRole("heading", {
+      level: 1,
+      name: /^(Send a message to start|Nothing here yet)$/,
+    }),
+  ).toBeVisible();
+}
+
+/** Words typed and sent with `keys`, once the composer has taken them. */
+async function send(page: Page, text: string, keys = "Enter"): Promise<void> {
+  await field(page).fill(text);
+  await field(page).press(keys);
+  await expect(field(page)).toHaveValue("");
+}
+
+/**
+ * Enter on the words in the composer until it takes them. The field empties as a send starts,
+ * before the host has taken it; an Enter in that moment is not taken and the words stay, and the
+ * person sends them again, as this does.
+ */
+async function enterUntilTaken(page: Page): Promise<void> {
+  await expect(async () => {
+    if ((await field(page).inputValue()) !== "") await field(page).press("Enter");
+    await expect(field(page)).toHaveValue("", { timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
+}
+
+/** A turn that waits on an approval card until it is answered; the card. */
+async function approvalTurn(page: Page): Promise<Locator> {
+  await send(page, "Ask for approval");
+  const card = page.getByTestId("approval-card");
+  await expect(card).toContainText("Turn on the hose?");
+  return card;
+}
+
+const allow = (card: Locator) => card.getByRole("button", { name: "Allow", exact: true }).click();
+
+type Row = { text: string; turn: string | null; status: string | null; started: number | null };
+
+/**
+ * From the record an engine of `run` left once it stopped: the person's messages of the task that
+ * holds `first`, in the engine's order, each with its own turn's id, status and start.
+ */
+function recorded(run: string, first: string): Row[] {
+  const path = join(devRunDir(ROOT, `e2e-${run}-engine`), "engine", "record.sqlite");
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const { task_id } = db
+      .prepare("SELECT task_id FROM messages WHERE role = 'person' AND text = ?")
+      .get(first) as { task_id: string };
+    return db
+      .prepare(
+        `SELECT m.text AS text, t.id AS turn, t.status AS status, t.started_at AS started
+           FROM messages m LEFT JOIN turns t ON t.message_id = m.id
+          WHERE m.task_id = ? AND m.role = 'person' ORDER BY m.ordinal`,
+      )
+      .all(task_id)
+      .map((row) => ({ ...(row as Row) }));
+  } finally {
+    db.close();
+  }
+}
+
+test("F-061: Queue after this turn holds a message on the shelf and runs it once the turn ends", async ({
+  page,
+}) => {
+  await newBot(page, "Lovage");
+  const card = await approvalTurn(page);
+  await send(page, "And then the roses", "Alt+Enter");
+  await expect(page.getByTestId("announcer")).toHaveText("Queued");
+  const row = shelf(page).filter({ hasText: "And then the roses" });
+  await expect(row).toContainText("Queued");
+  await expect(row.getByRole("button")).toHaveText(["Edit", "Send now", "Cancel"]);
+  // Not sent while the turn goes on: it is not in the conversation.
+  await expect(said(page, "And then the roses")).toHaveCount(0);
+
+  await allow(card);
+  await expect(row).toHaveCount(0);
+  await expect(said(page, HOSE)).toHaveCount(1);
+  await expect(said(page, "And then the roses")).toHaveCount(1);
+  await expect(said(page, HELLO)).toHaveCount(1);
+  await expect(page.getByRole("status").filter({ hasText: "Lovage finished" })).toBeVisible();
+});
+
+test("F-106: under Queue, three quick messages each start a turn of their own, in order, each with its own reply; again after a reload", async ({
+  page,
+}) => {
+  // A host of its own: the engine's record is read once it has stopped.
+  const record = engineRecord();
+  const quick = ["Also the photos folder.", "And the music folder.", "Then send me a summary."];
+  try {
+    const host = await startEngineHost(record, process.env.CLAWTRATE_E2E_STATIC!);
+    await newBot(page, "Chervil", host.url);
+    const card = await approvalTurn(page);
+    // The mode menu sets Queue for the rest of this run; Enter then queues.
+    await field(page).fill(quick[0]!);
+    await page.getByRole("button", { name: "How to send: Steer" }).click();
+    await page.getByRole("menuitemradio", { name: /Queue after this turn/ }).click();
+    await expect(page.getByRole("button", { name: "How to send: Queue" })).toBeVisible();
+    for (const text of quick) {
+      await field(page).fill(text);
+      await enterUntilTaken(page);
+    }
+    await expect(shelf(page)).toHaveCount(3);
+    for (const text of quick) await expect(shelf(page).filter({ hasText: text })).toHaveCount(1);
+
+    await allow(card);
+    await expect(shelf(page)).toHaveCount(0);
+    const shown = async () => {
+      for (const text of quick) await expect(said(page, text)).toHaveCount(1);
+      await expect(said(page, HELLO)).toHaveCount(3);
+      await expect(said(page, HOSE)).toHaveCount(1);
+    };
+    await shown();
+    await expect(botRow(page, "Chervil")).not.toHaveAccessibleName(/working/);
+    await page.reload();
+    await botRow(page, "Chervil").click();
+    await shown();
+
+    // By the engine's record: each message is a finished turn of its own, started in the order
+    // sent, each after the one before it.
+    await page.goto("about:blank");
+    await stopChild(host.child);
+    const rows = recorded(record.run, "Ask for approval");
+    expect(rows.map((row) => [row.text, row.status])).toEqual(
+      ["Ask for approval", ...quick].map((text) => [text, "finished"]),
+    );
+    expect(new Set(rows.map((row) => row.turn)).size).toBe(4);
+    const starts = rows.map((row) => row.started!);
+    expect(starts).toEqual([...starts].sort((a, b) => a - b));
+  } finally {
+    cleanUpEngine(record);
+  }
+});
+
+test("F-106 F-096: Enter while the turn runs, on an agent that cannot steer, queues a turn of its own after it, never a steer", async ({
+  page,
+}) => {
+  await newBot(page, "Borage");
+  const card = await approvalTurn(page);
+  await field(page).fill("Only the north bed.");
+  // The composer offers a steer; the engine decides by the agent the bot runs on.
+  await expect(page.getByRole("button", { name: "How to send: Steer" })).toBeVisible();
+  await field(page).press("Enter");
+  await expect(field(page)).toHaveValue("");
+  const row = shelf(page).filter({ hasText: "Only the north bed." });
+  await expect(row).toContainText("Queued");
+  // The approval it was sent beside is still waiting: the message closed nothing.
+  await expect(card.getByRole("button", { name: "Allow", exact: true })).toBeVisible();
+  await expect(said(page, "Only the north bed.")).toHaveCount(0);
+
+  await allow(card);
+  await expect(row).toHaveCount(0);
+  await expect(said(page, "Only the north bed.")).toHaveCount(1);
+  await expect(said(page, HELLO)).toHaveCount(1);
+  // Nothing says it joined the turn.
+  await expect(
+    transcript(page)
+      .locator(".msg-caption")
+      .filter({ hasText: /^Steer/ }),
+  ).toHaveCount(0);
+});
+
+test("F-468: a question holds a message typed while it is pending, and answering releases it", async ({
+  page,
+}) => {
+  await newBot(page, "Comfrey");
+  await send(page, "Ask me a question");
+  const card = page.getByTestId("question-card");
+  await expect(card).toHaveAttribute("data-state", "pending");
+  await field(page).fill("Also keep the seedlings warm.");
+  await expect(page.getByRole("button", { name: "How to send: Hold" })).toBeVisible();
+  await field(page).press("Enter");
+  await expect(field(page)).toHaveValue("");
+  await expect(page.getByTestId("announcer")).toHaveText("Held until you answer");
+  // On the engine it waits as a turn queued behind the question's, which can't be sent now.
+  const row = shelf(page).filter({ hasText: "Also keep the seedlings warm." });
+  await expect(row).toBeVisible();
+  await expect(row.getByRole("button", { name: "Send now" })).toHaveCount(0);
+  await expect(said(page, "Also keep the seedlings warm.")).toHaveCount(0);
+
+  await card.getByRole("radio", { name: "North bed" }).click();
+  await expect(row).toHaveCount(0);
+  await expect(said(page, WATERED)).toHaveCount(1);
+  await expect(said(page, "Also keep the seedlings warm.")).toHaveCount(1);
+  await expect(said(page, HELLO)).toHaveCount(1);
+});
+
+test("F-468 F-097: a message queued behind a turn that is stopped runs once the stop lands", async ({
+  page,
+}) => {
+  await newBot(page, "Mallow");
+  await send(page, "Please wait");
+  await expect(said(page, "Working on it.")).toBeVisible();
+  await send(page, "Then send me a summary.", "Alt+Enter");
+  const row = shelf(page).filter({ hasText: "Then send me a summary." });
+  await expect(row).toContainText("Queued");
+  await page.getByRole("button", { name: "Stop Mallow" }).click();
+  // The engine's way: the stopped turn ends with its note, and the queued one then runs. (The
+  // gateway left it on the shelf as Not sent.)
+  await expect(transcript(page).getByText(/^Stopped after/)).toHaveCount(1);
+  await expect(row).toHaveCount(0);
+  await expect(said(page, "Then send me a summary.")).toHaveCount(1);
+  await expect(said(page, HELLO)).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Stop Mallow" })).toHaveCount(0);
+});
+
+test("F-468: a queued message cancelled never runs", async ({ page }) => {
+  await newBot(page, "Burdock");
+  const card = await approvalTurn(page);
+  await send(page, "Water the tomatoes too.", "Alt+Enter");
+  const row = shelf(page).filter({ hasText: "Water the tomatoes too." });
+  await expect(row).toContainText("Queued");
+  await row.getByRole("button", { name: "Cancel" }).click();
+  await expect(row).toHaveCount(0);
+  await allow(card);
+  await expect(said(page, HOSE)).toHaveCount(1);
+  await expect(page.getByRole("status").filter({ hasText: "Burdock finished" })).toBeVisible();
+  await expect(said(page, "Water the tomatoes too.")).toHaveCount(0);
+  await expect(said(page, HELLO)).toHaveCount(0);
+});
+
+test("F-282: Start as new task runs the message in a new task under the same bot", async ({
+  page,
+}) => {
+  await newBot(page, "Vervain");
+  await field(page).fill("Plan the next restore test.");
+  await field(page).press("ControlOrMeta+Shift+Enter");
+  await expect(page.getByTestId("announcer")).toHaveText("Started as a new task");
+  await expect(field(page)).toHaveValue("");
+  // The conversation it was typed in stays open, and holds nothing of it.
+  await expect(page.getByRole("button", { name: "Vervain. Show details." })).toBeVisible();
+  await expect(said(page, "Plan the next restore test.")).toHaveCount(0);
+  // The new task is the bot's one listed task: it holds the message, and the bot ran it there.
+  const made = tasksOf(page, "Vervain").getByTestId("task");
+  await expect(made).toHaveCount(1);
+  await made.click();
+  await expect(made).toHaveAttribute("aria-current", "true");
+  await expect(said(page, "Plan the next restore test.")).toHaveCount(1);
+  await expect(said(page, HELLO)).toHaveCount(1);
+});
+
+test("F-058: two tasks of one bot run at the same time", async ({ page }) => {
+  await newBot(page, "Sedum");
+  await send(page, "Please wait");
+  await expect(said(page, "Working on it.")).toBeVisible();
+  await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("menuitem", { name: "New task for Sedum" }).click();
+  await expect(said(page, "Working on it.")).toHaveCount(0);
+  await send(page, "Second of two at once.");
+  // The second is answered and done while the first still runs.
+  await expect(said(page, HELLO)).toHaveCount(1);
+  await expect(
+    tasksOf(page, "Sedum").getByTestId("task").filter({ hasText: "Second of two" }),
+  ).toHaveAttribute("data-status", "done");
+  await expect(botRow(page, "Sedum")).toHaveAccessibleName(/^Sedum, working/);
+  // The first is stopped, so no other check waits on it.
+  await botRow(page, "Sedum").click();
+  await page.getByRole("button", { name: "Stop Sedum" }).click();
+  await expect(page.getByRole("button", { name: "Stop Sedum" })).toHaveCount(0);
+});
