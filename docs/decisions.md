@@ -1824,3 +1824,24 @@ Each command of an install attempt is watched by a keeper that holds a shared lo
 ## iPhone Home starts with the work
 
 **On the iPhone and folded Duo, Home lists what needs you, then recent tasks, then bots.** People come back to the phone to pick up a task. The desktop stays bots-first because people work beside one bot at a time.
+
+## A machine bots work on: what it lets the home do
+
+One machine holds every bot, and each bot works on a machine the person chooses ([machines.md](design/machines.md); #2529). **Turning this on, and granting the `work` scope it needs, is a separate decision that has not been made.** The rules below say what a working machine lets the home do once it is made.
+
+- **The whole agent program runs on the working machine,** with that machine's own sign-in. The split is at `AgentAdapter`/`AgentSession`: the home keeps the record and the runner, and the working machine runs the real adapters. Running only the tools there would replace the person's program's own tools and run the turn on the home's sign-in.
+- **Joining takes a work code, good once for 5 minutes, and consent on both machines.** A person with `manage` makes the code on the home; `control.sock` never makes one, because a bot's agent on the home can open it. The person on the joining machine redeems it and turns on "Let ‹home› run bots here". SSH access never grants it, and neither does pairing a phone or an app: a work code never pairs a device, and a device code never grants `work`.
+- **The session has the `work` scope alone.** `work` is in none of the scope tables, so the machine sees no shell, task or other bot. The home sends it only the sessions of bots whose Works on names it.
+- **The working machine enforces its own limits.** It runs a program only in a folder under its own bots folder, named by bot id. It uses its own environment and sign-in, and takes none from the home. It reads nothing outside that folder for the home. Its switch is checked before every session. Its permission ceiling caps the mode a session runs in, and the stricter of the ceiling and the bot's own setting wins.
+- **Either side ends it.** The working machine turns its switch off, there first, or leaves. The home removes it, or turns sharing off. Sign-ins never move.
+- **Identity, memory and skills stay at home; the working folder is on the working machine.** The home sends them for each turn and takes the bot's changes back as one batch, applied once and kept on the machine until the home confirms it. When the home's copy changed meanwhile, the home keeps both versions and says so.
+- **Machines that run bots and paired devices are kept apart** in codes, sessions, lists and removal.
+
+## A machine bots work on: while it is away
+
+The same separate decision applies: none of this runs until running bots on another machine is turned on.
+
+- **The home says only what it can know.** It sees a link as gone within about a minute, from the socket's ping. A disconnect can't tell sleep from a lost network, so the screens say "isn't connected" and when the home last heard from the machine, never "asleep".
+- **A message waits.** "Waiting for ‹machine›" shows once the home has accepted the message. The turn takes no running slot, can be cancelled, and stays bound to the machine and subscription it was sent for. It never moves to another on its own.
+- **A routine that comes due is skipped,** with the run status `skipped-away` and the reason "‹machine› wasn't connected".
+- **"Stopped" means a confirmed stop.** A turn whose machine dropped before its end was known ends as failed, kind `machine-away`, with the line "‹machine› disconnected. We couldn't confirm how this run ended." It never restarts by itself. The working machine ends its own sessions when it loses the home, so no program keeps working on a turn the home has ended.
