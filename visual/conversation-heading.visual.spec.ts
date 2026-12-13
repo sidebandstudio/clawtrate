@@ -6,6 +6,7 @@
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { spokenLines, watchLiveRegions } from "./live-regions.ts";
 
 const KEY = "agent:otto:disk-space";
 const TITLE = "Disk almost full on the media box";
@@ -70,40 +71,12 @@ const frames = (page: Page) =>
       ),
   );
 
-/**
- * Marks the conversation's heading, and from now on records what each live region says: its words
- * each time they change, and only then. A change elsewhere on the page records nothing; the same
- * words said again after the region was cleared are recorded again.
- */
+/** Marks the conversation's heading, and from now on records what each live region says. */
 async function watch(page: Page) {
-  await page.evaluate(() => {
-    document.querySelector(".conversation h1")?.setAttribute("data-watched", "");
-    const LIVE = '[aria-live], [role="status"], [role="alert"], [role="log"]';
-    const said: string[] = [];
-    const last = new WeakMap<Element, string>();
-    for (const region of document.querySelectorAll(LIVE))
-      last.set(region, region.textContent ?? "");
-    (window as unknown as { said: string[] }).said = said;
-    new MutationObserver((changes) => {
-      const touched = new Set<Element>();
-      for (const change of changes) {
-        const at = change.target instanceof Element ? change.target : change.target.parentElement;
-        const region = at?.closest(LIVE);
-        if (region) touched.add(region);
-        // A region drawn whole, with its words, at once.
-        for (const node of change.addedNodes)
-          if (node instanceof Element)
-            for (const each of [node, ...node.querySelectorAll(LIVE)])
-              if (each.matches(LIVE)) touched.add(each);
-      }
-      for (const region of touched) {
-        const words = region.textContent ?? "";
-        if (words === (last.get(region) ?? "")) continue;
-        last.set(region, words);
-        if (words.trim() !== "") said.push(words);
-      }
-    }).observe(document.body, { subtree: true, childList: true, characterData: true });
-  });
+  await page.evaluate(() =>
+    document.querySelector(".conversation h1")?.setAttribute("data-watched", ""),
+  );
+  await watchLiveRegions(page);
 }
 
 /** Whether every element `selector` finds (or only the last) is whole in the transcript's view. */
@@ -132,7 +105,7 @@ const fromEnd = (page: Page) =>
 
 const heading = (page: Page) =>
   page.getByRole("region", { name: "Conversation" }).getByRole("heading", { level: 1 });
-const spoken = (page: Page) => page.evaluate(() => (window as unknown as { said: string[] }).said);
+const spoken = spokenLines;
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`An open task's heading at ${size.name}`, () => {
