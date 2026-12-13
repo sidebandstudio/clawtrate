@@ -83,6 +83,7 @@ import {
 import { reactionBadges } from "../presentation/draft-card.ts";
 import { replyThreads, threadRowWords } from "../presentation/reply-thread.ts";
 import { ReplyThread } from "../screens/ReplyThread.tsx";
+import { VerticalBarHost } from "./VerticalBar.tsx";
 import { useRuntime } from "../runtime.ts";
 import { copyAndSay, SelectText } from "../screens/SelectText.tsx";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
@@ -953,11 +954,26 @@ function QuoteLine({ words, onPress }: { words: string; onPress: () => void }) {
 }
 
 /** Above the composer while a reply is written: the message it answers, and Clear. */
-export function ReplyBar({ target, onClear }: { target: ReplyTarget; onClear: () => void }) {
+export function ReplyBar({
+  target,
+  answer,
+  disabled = false,
+  onClear,
+}: (
+  | {
+      target: ReplyTarget;
+      answer?: never;
+    }
+  | { answer: { title: string; text: string }; target?: never }
+) & { onClear: () => void; disabled?: boolean }) {
+  const shape = useContext(VerticalBarHost)?.shape;
+  const folded = shape?.hasHinge && shape.sizeClass === "compact";
+  const title = answer ? answer.title : replyingTo(target);
+  const text = answer ? answer.text : target.text;
   const { c } = useTheme();
   return (
     <View
-      testID="reply-bar"
+      testID={answer ? "answer-bar-row" : "reply-bar"}
       style={{
         flexDirection: "row",
         alignItems: "center",
@@ -966,25 +982,33 @@ export function ReplyBar({ target, onClear }: { target: ReplyTarget; onClear: ()
     >
       <View
         accessible
-        accessibilityLabel={`${replyingTo(target)}: ${target.text}`}
+        testID={answer ? "answer-bar" : undefined}
+        accessibilityLabel={`${title}: ${text}`}
         style={{
           flex: 1,
-          borderLeftWidth: 2,
+          borderLeftWidth: answer ? 0 : 2,
           borderLeftColor: c["accent-line"],
-          paddingLeft: S["space-2"],
+          paddingLeft: answer ? 0 : S["space-2"],
         }}
       >
-        <Txt size={S["text-sm"]} weight="medium" color="text-muted">
-          {replyingTo(target)}
+        <Txt size={S["text-sm"]} weight="medium" color={answer ? "text" : "text-muted"}>
+          {title}
         </Txt>
-        <Txt testID="reply-bar-text" size={S["text-sm"]} color="text-faint" numberOfLines={2}>
-          {target.text}
+        <Txt
+          testID="reply-bar-text"
+          size={S["text-sm"]}
+          color={answer ? "text-muted" : "text-faint"}
+          numberOfLines={answer && folded ? 1 : 2}
+        >
+          {text}
         </Txt>
       </View>
       <Pressable
-        testID="reply-clear"
+        testID={answer ? "answer-clear" : "reply-clear"}
+        disabled={disabled}
+        accessibilityState={{ disabled }}
         accessibilityRole="button"
-        accessibilityLabel={W.clearReply}
+        accessibilityLabel={answer ? "Send a separate message" : W.clearReply}
         hitSlop={(TOUCH.taskRow - 32) / 2}
         onPress={() => onClear()}
         style={({ pressed }) => ({
@@ -996,7 +1020,7 @@ export function ReplyBar({ target, onClear }: { target: ReplyTarget; onClear: ()
           backgroundColor: pressed ? c["bg-selected"] : c["bg-bubble"],
         })}
       >
-        <CloseIcon color={c["text-muted"]} />
+        <CloseIcon color={c[disabled ? "text-faint" : "text-muted"]} />
       </Pressable>
     </View>
   );

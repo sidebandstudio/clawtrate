@@ -7,6 +7,8 @@
 // Code's sign-in by code is a stand-in that prints a made-up address and takes what is written to
 // it; Codex's device way answers a made-up page and code. Nothing here is real or reaches outside.
 // The engine holds its record alone while it runs: `record` reads it once `close` has stopped it.
+// A check can have a turn play a script of its own, by its text (`plays`), such as a call of one
+// of the engine's tools over the tool server it gave the session; every other turn says `REPLY`.
 
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -25,6 +27,7 @@ import {
   ScriptedAgent,
   SIGN_IN_BROWSER,
   type AgentAdapter,
+  type ScriptStep,
 } from "../packages/agents/src/index.ts";
 import {
   createEngineClient,
@@ -53,6 +56,12 @@ type Agent = "claude" | "codex";
 export type Opened = { agent: string; home: string | undefined };
 /** A sign-in the engine asked an agent for: which agent, on which folder, and whether by code. */
 export type SignInAsked = { agent: string; home: string | undefined; away: boolean };
+/** What a session was opened with: the folder it works in and the text its agent was told. */
+export type SessionGiven = { agent: string; cwd: string; instructions: string };
+/** A turn as the agent was given it: the person's words and the engine's note ahead of them. */
+export type TurnGiven = { agent: string; text: string; context: string | undefined };
+/** The script a turn plays instead of saying `REPLY`, by its text; undefined for the usual one. */
+export type Play = (text: string) => ScriptStep[] | undefined;
 
 export async function startAccountsEngine(signedIn: Record<Agent, boolean>) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "accounts-engine-")));
@@ -66,6 +75,9 @@ export async function startAccountsEngine(signedIn: Record<Agent, boolean>) {
   const signed = { ...signedIn };
   const opened: Opened[] = [];
   const asked: SignInAsked[] = [];
+  const sessions: SessionGiven[] = [];
+  const turns: TurnGiven[] = [];
+  const plays: Play[] = [];
   /** What was written to each of Claude Code's sign-ins by code, in order. */
   const written: string[] = [];
   /** Whether Claude Code's sign-in takes the code it is given, or refuses it. */
@@ -106,11 +118,16 @@ export async function startAccountsEngine(signedIn: Record<Agent, boolean>) {
       : {}),
     async openSession(input) {
       opened.push({ agent: kind, home: input.home });
-      const script = [[{ type: "say" as const, pieces: [REPLY] }]];
+      sessions.push({ agent: kind, cwd: input.cwd, instructions: input.instructions });
+      const script: ScriptStep[][] = [[{ type: "say" as const, pieces: [REPLY] }]];
       const session = await new ScriptedAgent({ turns: script }).openSession(input);
       return {
         subscribe: (listener) => session.subscribe(listener),
         startTurn(turn) {
+          turns.push({ agent: kind, text: turn.text, context: turn.context });
+          // The script this turn plays is the last one ready; a check's own takes its place.
+          const played = plays.map((play) => play(turn.text)).find((steps) => steps !== undefined);
+          if (played !== undefined) script[script.length - 1] = played;
           script.push([{ type: "say", pieces: [REPLY] }]);
           return session.startTurn(turn);
         },
@@ -212,6 +229,12 @@ export async function startAccountsEngine(signedIn: Record<Agent, boolean>) {
       signed,
       opened,
       asked,
+      /** Each session opened, as it was given, in order. */
+      sessions,
+      /** Each turn started, as it was given, in order. */
+      turns,
+      /** A check's own scripts, tried in order on each turn's text. */
+      plays,
       written,
       paste,
       /** Ends Codex's device-way sign-in as its program says it ended. */

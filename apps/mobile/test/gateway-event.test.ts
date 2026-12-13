@@ -20,9 +20,11 @@ import { helloOk, until } from "../../../packages/core/test/fake-gateway.ts";
 import { GatewayEvent } from "../src/components/GatewayEvent.tsx";
 import { Txt } from "../src/components/ui.tsx";
 import type * as StripModule from "../src/components/Strip.tsx";
+import { createDrafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import type * as ThemeModule from "../src/theme/index.ts";
 import { chatRows, type ChatRow } from "../src/transcript.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
 
 const LINE = "The gateway started a turn by itself";
 const RESUMED = "The gateway resumed an earlier turn by itself";
@@ -81,7 +83,11 @@ vi.mock("../src/gateway-read.ts", async () => ({
   useGatewayRead: () => {},
   useOpenedOn: (await import("@clawtrate/core")).gatewayStamp,
 }));
-vi.mock("../src/runtime.ts", () => ({ useRuntime: () => ({ readOn: () => null, redact }) }));
+const drafts = createDrafts(memoryStorage());
+const attached = { subscribe: () => () => {}, get: () => [] };
+vi.mock("../src/runtime.ts", () => ({
+  useRuntime: () => ({ drafts, attached, readOn: () => null, redact }),
+}));
 vi.mock("../src/theme/index.ts", async (load) => {
   const theme = await load<typeof ThemeModule>();
   return { ...theme, useTheme: () => theme.themeFor("light") };

@@ -9,9 +9,39 @@
 // across launches. Cleared once the question has settled, and a deleted task's all at once
 // (`drop`), which a late outcome of one of them doesn't bring back.
 
-import type { ConnectionState, LateChoice, QuestionAnswer } from "@clawtrate/core";
+import type { ConnectionState, LateChoice, QuestionAnswer, Transcript } from "@clawtrate/core";
+import { oldestPending } from "../../../packages/ui/src/cards/placement.ts";
 import type { Drafts as Choices } from "../../../packages/ui/src/cards/question-draft.ts";
 import { draftKey, gatewayOf } from "./drafts.ts";
+
+// A stopped turn can leave its question open indefinitely. Only the turn
+// waiting for this question can claim an empty composer without a press.
+export function answerTarget(
+  { questions, runs }: Pick<Transcript, "questions" | "runs">,
+  draft: string | null | undefined,
+  own: string | null,
+  separateFor: string | null,
+) {
+  const waiting = runs.find((run) => run.state === "waiting");
+  const live = questions.filter(
+    (card) =>
+      card.runId === waiting?.id &&
+      waiting?.pendingCards.some((item) => item.kind === "question" && item.id === card.id),
+  );
+  const pending = (cards: typeof questions) =>
+    oldestPending({ questions: cards, approvals: [] }, { canAnswer: true, canApprove: false });
+  const selected = questions.find(
+    (card) => card.id === (draft ?? own) && card.status === "pending",
+  );
+  const oldest = pending(live) ?? pending(questions);
+  const card = selected ?? questions.find((card) => card.id === oldest?.id);
+  if (!card?.ordinary || !card.questions[0]?.allowsOther) return null;
+  const active =
+    draft !== undefined
+      ? draft === card.id
+      : own === card.id || (separateFor !== card.id && live.includes(card));
+  return { card, active };
+}
 
 /** What a press sends, which Try again sends once more, as it was. */
 export type QuestionAttempt =

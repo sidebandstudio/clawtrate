@@ -24,6 +24,7 @@ import type * as ReactModule from "react";
 import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DETAIL_SHOWN_CHARS } from "../../../packages/ui/src/strip-detail.ts";
+import { createDrafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { homeModel } from "../src/lists.ts";
 import { panesFor, statusPane } from "../src/navigation.ts";
@@ -48,6 +49,7 @@ import {
 } from "../src/presentation/strip.ts";
 import type * as ThemeModule from "../src/theme/index.ts";
 import { SIZE_TOKENS } from "../src/theme/tokens.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
 
 // Every state and ref a component asks for, kept by the order it asks in, so a later draw shows
 // what a press or a layout set. `phase` is the strip's phase as the chat reads it. A layout effect
@@ -155,8 +157,12 @@ vi.mock("../src/gateway-read.ts", async () => ({
   useGatewayRead: () => {},
   useOpenedOn: (await import("@clawtrate/core")).gatewayStamp,
 }));
+const drafts = createDrafts(memoryStorage());
+const attached = { subscribe: () => () => {}, get: () => [] };
 vi.mock("../src/runtime.ts", () => ({
   useRuntime: () => ({
+    drafts,
+    attached,
     send,
     redact,
     readOn: () => null,
