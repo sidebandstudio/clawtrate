@@ -31,9 +31,9 @@ const box = (b: Bounds) => `[${b.x1},${b.y1}][${b.x2},${b.y2}]${b.enabled ? "" :
  * The confirm titled `title`, explaining `message`, with Forget and Cancel. Each label must be on
  * screen exactly once, counted with or without bounds, must have a box with area, and the
  * explanation and both choices must be inside the titled confirm. The viewport is the nearest view
- * between the confirm and its explanation, inside the confirm and shorter than it; views with the
- * same box agree, a looser one (such as the taller scrolling content) is not a conflict, but none,
- * or another that clips tighter than it, is a problem.
+ * between the confirm and its explanation, inside the confirm and shorter than it (so not the
+ * taller scrolling content); views with the same box agree, but none, or two with different boxes,
+ * is a problem.
  */
 export function readSheet(hierarchy: string, title: string, message: string): SheetReading {
   let tree: Node;
@@ -102,12 +102,14 @@ export function readSheet(hierarchy: string, title: string, message: string): Sh
   const viewport = clips[0];
   if (!viewport)
     return { problem: `no view clips the explanation inside the confirm ${box(dialog)}` };
-  const tighter = clips.filter(
-    (b) => b.x1 > viewport.x1 || b.y1 > viewport.y1 || b.x2 < viewport.x2 || b.y2 < viewport.y2,
+  // Every view that could be the viewport has the same box, or which one clips is ambiguous.
+  const others = clips.filter(
+    (b) =>
+      b.x1 !== viewport.x1 || b.y1 !== viewport.y1 || b.x2 !== viewport.x2 || b.y2 !== viewport.y2,
   );
-  if (tighter.length > 0)
+  if (others.length > 0)
     return {
-      problem: `a view clips tighter than the viewport ${box(viewport)}: ${tighter.map(box).join(", ")}`,
+      problem: `more than one view could be the viewport: ${[viewport, ...others].map(box).join(", ")}`,
     };
   return {
     geometry: {
