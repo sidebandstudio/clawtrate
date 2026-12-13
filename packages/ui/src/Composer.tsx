@@ -2076,7 +2076,10 @@ export function ShelfRow({
    * now, Edit and Cancel do nothing and say so; nothing pressed is kept to go later.
    */
   offline?: boolean;
-  /** On the engine a queued message offers Edit too. */
+  /**
+   * On the engine a queued message offers Edit too, but not a reply in a thread: the composer
+   * cannot hold the message it answers, so its words would go back without it.
+   */
   engine?: boolean;
   /** Runs an action whose control then goes away, keeping focus somewhere useful. */
   act: (action: () => unknown) => void;
@@ -2192,7 +2195,7 @@ export function ShelfRow({
       <span className="shelf-text">
         <b>{held ? "Held until you answer" : "Queued"}</b> <span>{message.text}</span>
       </span>
-      {(held || engine) && edit}
+      {(engine ? !message.replyToId : held) && edit}
       {!held && !stopping && !asking && (
         <button
           type="button"
