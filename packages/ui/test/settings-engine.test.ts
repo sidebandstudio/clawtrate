@@ -234,9 +234,10 @@ describe("Settings on the engine", () => {
     expect(html).not.toContain("isn't available yet");
     expect(html).not.toContain("Default model");
     expect(groups(html)).toEqual([]);
-    // Each subscription by its agent and its own name: the agent alone with no plan reported.
-    expect(html).toContain('<span class="b-choice-name">Codex</span>');
-    expect(html).toContain('aria-label="Codex, No bots yet. Open."');
+    // Each subscription by its agent and its own name: the agent's own with no plan reported is
+    // Default, with no-break spaces around the dot.
+    expect(html).toContain('<span class="b-choice-name">Codex\u00a0·\u00a0Default</span>');
+    expect(html).toContain('aria-label="Codex\u00a0·\u00a0Default, No bots yet. Open."');
 
     // With no subscriptions: no empty card.
     const none = draw("accounts", true, []);
