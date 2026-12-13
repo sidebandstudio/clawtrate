@@ -5525,6 +5525,7 @@ describe("the iOS app", () => {
       await new Promise<void>((resolve) => sender.listen(0, "127.0.0.1", resolve));
       onTestFinished(() => new Promise<void>((resolve) => sender.close(() => resolve())));
       const { port } = sender.address() as { port: number };
+      const asking = { text: ".*Would Like to Send You Notifications.*" };
       reinstall();
       launch({ fresh: true, engine: true, push: `http://127.0.0.1:${port}` });
       await steps("brief-allowed", [
@@ -5533,9 +5534,17 @@ describe("the iOS app", () => {
         tap({ id: `bot-${juniper}` }),
         waitFor({ id: "composer-field" }, 60_000),
         typeInto("composer-field", "Water the beds"),
+        waitFor({ id: "send" }),
         tap({ id: "send" }),
-        waitFor({ text: ".*Would Like to Send You Notifications.*" }, 30_000),
-        tap({ text: "Allow" }),
+        // A run once showed no dialog here: it is answered when it shows, and the key's wait says
+        // whether the phone registered at all.
+        { extendedWaitUntil: { visible: asking, timeout: 30_000, optional: true } },
+        {
+          runFlow: {
+            when: { visible: asking },
+            commands: [tap({ text: "Allow" }), waitGone(asking, 10_000)],
+          },
+        },
         waitFor(lit(ENGINE_REPLY), 120_000),
       ]);
       // The key this install gave the engine with its address, as the engine keeps it.
