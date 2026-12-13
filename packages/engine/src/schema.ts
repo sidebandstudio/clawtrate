@@ -758,8 +758,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     `,
   },
   {
-    // 38 is taken by the iPhone's sealed notifications, which come first.
-    version: 39,
+    version: 38,
     // The message of its task a person's message replies to, as it was when sent. Messages sent
     // before have none.
     sql: `ALTER TABLE messages ADD COLUMN reply_json TEXT;`,

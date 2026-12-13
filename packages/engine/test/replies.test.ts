@@ -77,7 +77,7 @@ describe("a reply in a thread", () => {
   });
 });
 
-describe("migration 39", () => {
+describe("migration 38", () => {
   it("adds the replies' references: a message sent before answers none, and one sent after keeps its own", () => {
     const path = recordPath();
     const before = testRecord(path);
@@ -101,7 +101,7 @@ describe("migration 39", () => {
     const raw = new DatabaseSync(path);
     onTestFinished(() => raw.close());
     expect(raw.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()).toEqual({
-      value: "39",
+      value: "38",
     });
   });
 });
