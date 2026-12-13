@@ -1,9 +1,9 @@
 // Send modes and waiting messages on iPhone (#56; F-061, F-096, F-280, F-281, F-282, F-421),
 // rendered: the real chat, its composer and its waiting rows over the real core client and bridge
-// session, against the in-memory gateway, as composer.test.ts and questions-with-actions.test.ts
-// draw them. The mode word and its sheet, touch and hold on Send, VoiceOver's actions, Queue after
-// this turn, Send now, Edit on a held message, Start as new task, where a choice acts, and the
-// composer's one row at the largest text size.
+// session, against the in-memory gateway, as composer.test.ts draws them. The mode word and its
+// sheet, touch and hold on Send, VoiceOver's actions, Queue after this turn, Send now, Edit on a
+// held message, Start as new task, where a choice acts, and the composer's one row at the largest
+// text size.
 
 import {
   AttachmentStore,
@@ -101,7 +101,7 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
 }));
-// The gateway's read mark has tests of its own (access.test.ts).
+// The chat's read of its task has tests of its own (engine-task-read.test.ts).
 vi.mock("../src/gateway-read.ts", async (load) => ({
   ...(await load<typeof GatewayReadModule>()),
   useGatewayRead: () => {},

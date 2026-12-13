@@ -1,7 +1,7 @@
 // A bot's task list beside a task's chat on iPhone Duo unfolded (#53, #54, #57), rendered: the
 // real list with its task actions and the real chat, with a bot's message and a question card,
 // over one core client and bridge session, against the in-memory gateway, as held-tasks.test.ts
-// and questions-with-actions.test.ts draw each. A confirmed delete closes the chat, puts its
+// and question-card.test.ts draw each. A confirmed delete closes the chat, puts its
 // message sheet away and takes the question's answer so far; one that isn't confirmed keeps them.
 // The two panes share the system's one sheet (`system-sheet.ts`): a newer sheet takes the older's
 // place, and putting one away never closes the other's.
@@ -125,7 +125,7 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
 }));
-// The gateway's read mark has tests of its own (access.test.ts, held-tasks.test.ts).
+// The chat's read of its task has tests of its own (engine-task-read.test.ts, held-tasks.test.ts).
 vi.mock("../src/gateway-read.ts", async (load) => ({
   ...(await load<typeof GatewayReadModule>()),
   useGatewayRead: () => {},

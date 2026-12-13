@@ -150,7 +150,7 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<object>()),
   StatusStrip: "StatusStrip",
 }));
-// Its reads on the gateway are checked in access.test.ts.
+// Its reads of a task are checked in engine-task-read.test.ts.
 vi.mock("../src/gateway-read.ts", async () => ({
   useGatewayRead: () => {},
   useOpenedOn: (await import("@clawtrate/core")).gatewayStamp,
