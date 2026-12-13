@@ -44,6 +44,8 @@ export const RUNS_ON_WORDS = {
   usedUp: (subscription: string, until: string) => `${subscription} is used up until ${until}.`,
   /** "Claude Code · Max is used up for now.": the agent gave no time it resets. */
   usedUpForNow: (subscription: string) => `${subscription} is used up for now.`,
+  /** On the used-up card: that subscription's own page under Providers. */
+  viewInProviders: "View in Providers",
   /** A usage-limited turn the used-up card doesn't take: the reason, which no account is named by. */
   turnUsageLimit: "This turn hit a usage limit.",
   /** "The reported reset time is 4:20 PM.": the time that turn reported, while still ahead. */

@@ -452,7 +452,7 @@ export function useProvidersSection({
         </div>
       ));
     const body = (
-      <div className="settings-cards" data-testid="subscription">
+      <div className="settings-cards" data-testid="subscription" data-account={account.id}>
         {account.homeChanged && (
           <div className="facts settings-card" data-testid="home-changed">
             <div className="settings-card-row">
