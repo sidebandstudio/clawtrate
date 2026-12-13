@@ -665,15 +665,12 @@ import { desktopSignIns, type DesktopRead, type DesktopSignIn } from "./desktop.
 import { readMachine, type MachineFacts } from "./machine.ts";
 import {
   gatewayWords,
-  HELD_MARK,
   HELP_READ_MS,
   HELP_RECONNECT_MS,
   helpChecks,
   repairOutcome,
   itemWithoutHeld,
-  rawWithoutHeld,
   scrubHeld,
-  tasksWithoutHeld,
   withoutHeld,
   type HelpOrigin,
   type HelpRead,
@@ -1904,8 +1901,8 @@ export class ClawtrateClient {
     ),
   );
   /**
-   * Every open task's messages and every task's preview with the credentials this client holds
-   * hidden (`withoutHeld`, `tasksWithoutHeld`), before the bounds can cut a text through one. The state written last is hidden already unless
+   * Every open task's messages with the credentials this client holds hidden (`withoutHeld`),
+   * before the bounds can cut a text through one. The state written last is hidden already unless
    * the held set changed since.
    */
   private withHeldHidden(next: ClawtrateState): ClawtrateState {
@@ -1919,14 +1916,7 @@ export class ClawtrateClient {
       const shown = withoutHeld(transcript, held, before);
       if (shown !== transcript) (transcripts ??= { ...next.transcripts })[key] = shown;
     }
-    const tasksByBot = tasksWithoutHeld(
-      next.tasksByBot,
-      held,
-      sameHeld && held.length > 0 ? this.store.get().tasksByBot : undefined,
-    );
-    return transcripts || tasksByBot !== next.tasksByBot
-      ? { ...next, tasksByBot, ...(transcripts ? { transcripts } : {}) }
-      : next;
+    return transcripts ? { ...next, transcripts } : next;
   }
   /** The names given to gateways on this device, from the host's storage (`gateway-names.ts`). */
   private gatewayNames: GatewayNames = [];
@@ -13196,8 +13186,7 @@ export class ClawtrateClient {
     if (!step) return null;
     // What the raw table keeps is whole unless a history row it came from was cut.
     const kept = this.raw.get(key, stepId);
-    if (kept && !step.truncated)
-      return { status: "available", raw: rawWithoutHeld(kept, this.secrets()) };
+    if (kept && !step.truncated) return { status: "available", raw: kept };
     // Ask for the length the step needs; one the gateway cut gives no length, so the most it gives.
     const known = Math.max(
       ...[step.argsText, step.output, step.result].map((text) => text?.totalChars ?? 0),
@@ -13250,14 +13239,14 @@ export class ClawtrateClient {
     if (read.truncated) {
       return {
         status: "cut-by-gateway",
-        raw: rawWithoutHeld(whole, this.secrets()),
+        raw: whole,
         receivedChars: Math.max(
           ...[read.argsText, read.output, read.result].map((text) => text?.totalChars ?? 0),
         ),
         reason: "The gateway's history holds this step's text only cut to a shorter length.",
       };
     }
-    return { status: "available", raw: rawWithoutHeld(whole, this.secrets()) };
+    return { status: "available", raw: whole };
   }
 
   // Activity ------------------------------------------------------------------------
@@ -18164,17 +18153,11 @@ export class ClawtrateClient {
         (!this.showOtherToolSessions && row !== null && isOtherToolSession(row))
       );
     };
-    const found = await this.search((request) =>
+    return this.search((request) =>
       searchMessages(request, query, botId, hidden, (key, row) =>
         this.firstMessageTitle(key, sessionOfRow(row)),
       ),
     );
-    const held = this.secrets();
-    const hits = found.hits.map((hit) => {
-      const snippet = scrubHeld(hit.snippet, held, HELD_MARK);
-      return snippet === hit.snippet ? hit : { ...hit, snippet };
-    });
-    return { ...found, hits };
   }
 
   /** One page of routines matching the query (`cron.list`). */

@@ -17,8 +17,7 @@ import {
   type HelpSubject,
 } from "./diagnostics-bot.ts";
 import { INSTALL_OPENCLAW_VERSIONS, TESTED_OPENCLAW_VERSION, type SetupState } from "./setup.ts";
-import type { Step, StepRaw, StepText } from "./runs.ts";
-import type { ConnectionState, Task, Transcript, TranscriptItem } from "./types.ts";
+import type { ConnectionState, Transcript, TranscriptItem } from "./types.ts";
 
 /**
  * The checks, in the order they are shown. The two `local-` ones only where the host looks here;
@@ -187,26 +186,11 @@ export function scrubHeld(
 /** What a credential this device holds shows as in a message, on every screen. */
 export const HELD_MARK = "•••";
 
-/**
- * `item` with each of `held` shown as `HELD_MARK` in its text, its tool calls' arguments and
- * results, and its reply quote (`scrubHeld`).
- */
+/** `item` with each of `held` shown as `HELD_MARK` in its text and reply quote (`scrubHeld`). */
 export function itemWithoutHeld(item: TranscriptItem, held: readonly string[]): TranscriptItem {
   let blocksChanged = false;
   const blocks = item.blocks.map((block) => {
-    if (block.kind === "reasoning") return block;
-    if (block.kind === "tool-call") {
-      const argumentsText = scrubHeld(block.argumentsText, held, HELD_MARK);
-      const resultText = block.result && scrubHeld(block.result.text, held, HELD_MARK);
-      if (argumentsText === block.argumentsText && resultText === (block.result?.text ?? null))
-        return block;
-      blocksChanged = true;
-      return {
-        ...block,
-        argumentsText,
-        result: block.result && { ...block.result, text: resultText! },
-      };
-    }
+    if (block.kind !== "text") return block;
     const text = scrubHeld(block.text, held, HELD_MARK);
     if (text === block.text) return block;
     blocksChanged = true;
@@ -242,84 +226,9 @@ function mapKept<T>(
   return changed ? out : (list as T[]);
 }
 
-/** `value` with each of `held` shown as `HELD_MARK` in every string it holds; itself when none does. */
-function jsonWithoutHeld(value: unknown, held: readonly string[]): unknown {
-  if (typeof value === "string") return scrubHeld(value, held, HELD_MARK);
-  if (Array.isArray(value))
-    return mapKept(value, undefined, (entry) => jsonWithoutHeld(entry, held));
-  if (value === null || typeof value !== "object") return value;
-  let changed = false;
-  const out = Object.fromEntries(
-    Object.entries(value).map(([key, entry]) => {
-      const next = jsonWithoutHeld(entry, held);
-      if (next !== entry) changed = true;
-      return [key, next];
-    }),
-  );
-  return changed ? out : value;
-}
-
-/** A tool step's raw call and result, under Show commands, with each of `held` shown as `HELD_MARK`. */
-export function rawWithoutHeld(raw: StepRaw, held: readonly string[]): StepRaw {
-  const call = jsonWithoutHeld(raw.call, held);
-  const result = jsonWithoutHeld(raw.result, held);
-  return call === raw.call && result === raw.result ? raw : { ...raw, call, result };
-}
-
-function stepTextWithoutHeld(shown: StepText | null, held: readonly string[]): StepText | null {
-  if (!shown) return shown;
-  const text = scrubHeld(shown.text, held, HELD_MARK);
-  const tail = shown.tail === undefined ? undefined : scrubHeld(shown.tail, held, HELD_MARK);
-  return text === shown.text && tail === shown.tail
-    ? shown
-    : { ...shown, text, ...(tail === undefined ? {} : { tail }) };
-}
-
-/**
- * A tool step's arguments, output, result, error, raw call and what its card reads of them, with
- * each of `held` shown as `HELD_MARK`. A reasoning step stays as it is: whether a history read is
- * the same step is told from its text (`sameStep`).
- */
-function stepWithoutHeld(step: Step, held: readonly string[]): Step {
-  if (step.kind !== "tool") return step;
-  const shown = {
-    argsText: stepTextWithoutHeld(step.argsText, held),
-    output: stepTextWithoutHeld(step.output, held),
-    result: stepTextWithoutHeld(step.result, held),
-    error: step.error && scrubHeld(step.error, held, HELD_MARK),
-    raw: step.raw && rawWithoutHeld(step.raw, held),
-    args: jsonWithoutHeld(step.args, held) as Step["args"],
-    details: jsonWithoutHeld(step.details, held) as Step["details"],
-  };
-  const changed = (Object.keys(shown) as (keyof typeof shown)[]).filter(
-    (field) => shown[field] !== step[field],
-  );
-  return changed.length === 0
-    ? step
-    : { ...step, ...Object.fromEntries(changed.map((field) => [field, shown[field]])) };
-}
-
-/** Each bot's tasks with each of `held` shown as `HELD_MARK` in their preview line. */
-export function tasksWithoutHeld(
-  tasksByBot: Record<string, Task[]>,
-  held: readonly string[],
-  before?: Record<string, Task[]>,
-): Record<string, Task[]> {
-  if (tasksByBot === before || held.length === 0) return tasksByBot;
-  let out: Record<string, Task[]> | null = null;
-  for (const [botId, tasks] of Object.entries(tasksByBot)) {
-    const shown = mapKept(tasks, before?.[botId], (task) => {
-      const preview = task.preview && scrubHeld(task.preview, held, HELD_MARK);
-      return preview === task.preview ? task : { ...task, preview };
-    });
-    if (shown !== tasks) (out ??= { ...tasksByBot })[botId] = shown;
-  }
-  return out ?? tasksByBot;
-}
-
 /**
  * `transcript` with each of `held` shown as `HELD_MARK` in its messages, reply quotes,
- * inter-session messages, runs' replies and tool steps, so a bot that repeats a token this device holds never
+ * inter-session messages and runs' replies, so a bot that repeats a token this device holds never
  * shows it, nor does Copy (#1955). Lists and entries `before` holds are so already and stay as
  * they are, so a streamed word scrubs one run.
  */
@@ -332,8 +241,7 @@ export function withoutHeld(
   const items = mapKept(transcript.items, before?.items, (item) => itemWithoutHeld(item, held));
   const runs = mapKept(transcript.runs, before?.runs, (run) => {
     const text = scrubHeld(run.text, held, HELD_MARK);
-    const steps = mapKept(run.steps, undefined, (step) => stepWithoutHeld(step, held));
-    return text === run.text && steps === run.steps ? run : { ...run, text, steps };
+    return text === run.text ? run : { ...run, text };
   });
   const interSession = mapKept(transcript.interSession, before?.interSession, (message) => {
     const text = scrubHeld(message.text, held, HELD_MARK);
