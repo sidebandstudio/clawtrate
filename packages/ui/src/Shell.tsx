@@ -277,6 +277,18 @@ export function Shell({
     }
     setRoutinesOwner(verifiedId);
   }
+  // The mount on screen now. What an older one calls when a reply it waited for comes back late
+  // (a delete, a save) does nothing: its place belongs to the machine before.
+  const routinesMountNow = useRef(routinesMount);
+  useLayoutEffect(() => {
+    routinesMountNow.current = routinesMount;
+  }, [routinesMount]);
+  const routinesNav = useCallback(
+    (next: RoutinesNav) => {
+      if (routinesMountNow.current === routinesMount) setRoutines(next);
+    },
+    [routinesMount],
+  );
   const routinesOpen = routines !== null;
   // A conversation that failed to draw shows none of the task: nothing is read while it does.
   const [conversationFailed, setConversationFailed] = useState(false);
@@ -1730,9 +1742,12 @@ export function Shell({
                 info={info}
                 owner={routinesOwner}
                 nav={routines}
-                onNav={setRoutines}
-                onClose={closeRoutines}
+                onNav={routinesNav}
+                onClose={() => {
+                  if (routinesMountNow.current === routinesMount) closeRoutines();
+                }}
                 onOpenTask={(botId, key) => {
+                  if (routinesMountNow.current !== routinesMount) return;
                   selection.selectTask(botId, key, mapSessionRow({ key, agentId: botId }));
                   openDetail();
                 }}
