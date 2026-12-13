@@ -1,7 +1,7 @@
 // A bot's question card in a task's chat on iPhone on the engine (#57, #54), rendered over a real
 // engine in this process whose agent answers your first message and asks in your second's turn
 // (fixtures/engine-chat.ts): the
-// composer's field and the card's own answer take the app's appearance and follow it; a hold on
+// composer takes the app's appearance and follows it; a hold on
 // the bot's message above the card offers that message's actions and leaves the card as it is;
 // and files sent while the question is open go with their message, which the engine keeps queued
 // behind the turn until the card is answered. Every name and text is invented.
@@ -141,8 +141,8 @@ function fakePickers() {
  * The bot answered your first message, and asks in the turn of your second; the chat is drawn
  * with its card open.
  */
-async function asked() {
-  const chat = await engineChat([ANSWERED, ASKING, AFTER]);
+async function asked(steps = ASKING) {
+  const chat = await engineChat([ANSWERED, steps, AFTER]);
   const transcript = () => chat.me.client.state.transcripts[chat.key]!;
   const send = (text: string) =>
     chat.session.apply({
@@ -155,7 +155,7 @@ async function asked() {
   await send(ASK);
   await until(() => transcript().runs[0]?.state === "completed");
   await send(PICK);
-  await until(() => transcript().questions[0]?.status === "pending");
+  await until(() => (transcript().questions[0] ?? transcript().approvals[0])?.status === "pending");
   const pickers = fakePickers();
   const runtime = chat.runtime({
     pickers: pickers as Pickers,
@@ -164,7 +164,7 @@ async function asked() {
   const drawn = await drawAppearing(chat, chatScreen(chat), { runtime, createNodeMock });
   // The bot's message drawn in its place, above the card.
   await settle(() => all(drawn.renderer, "turn-bot").length === 1);
-  return { chat, transcript, pickers, ...drawn };
+  return { chat, transcript, pickers, runtime, ...drawn };
 }
 
 const all = (renderer: ReactTestRenderer, id: string) =>
@@ -197,33 +197,88 @@ const order = (renderer: ReactTestRenderer) =>
         ["turn-user", "turn-bot", "question-card"].includes(node.props.testID as string),
     )
     .map((node) => node.props.testID as string);
-/** Each field's keyboard appearance, by its test id. */
-const keyboards = (renderer: ReactTestRenderer, ids: string[]) =>
-  Object.fromEntries(
-    ids.map((id) => {
-      const fields = renderer.root.findAll(
-        (node: ReactTestInstance) =>
-          (node.type as unknown) === "TextInput" && node.props.testID === id,
-      );
-      expect(fields, id).toHaveLength(1);
-      return [id, fields[0]!.props.keyboardAppearance as unknown];
-    }),
-  );
-
 describe("a bot's question card in a chat on the engine", () => {
-  it("the composer's field and a question card's own answer take the appearance, and follow it while open", async () => {
-    const { renderer, appearance } = await asked();
-    const ids = ["composer-field", "question-own"];
-    expect(keyboards(renderer, ids)).toEqual({
-      "composer-field": "light",
-      "question-own": "light",
-    });
+  it("F-704 F-303: Own answer and Answer focus the one composer, which sends to the question", async () => {
+    const { chat, renderer, appearance, runtime, transcript } = await asked();
+    const field = () => one(renderer, "composer-field").props;
+    expect(field().placeholder).toBe("Your answer");
+    expect(field().keyboardAppearance).toBe("light");
     await appearance("dark");
-    expect(keyboards(renderer, ids)).toEqual({
-      "composer-field": "dark",
-      "question-own": "dark",
-    });
+    expect(field().keyboardAppearance).toBe("dark");
+    expect(renderer.root.findAll((node) => node.type === ("TextInput" as never))).toHaveLength(1);
+    expect(one(renderer, "answer-bar").props.accessibilityLabel).toContain(ROUTE);
+    await press(one(renderer, "question-own"));
+    await act(async () => field().onChangeText("Coast weekend"));
+    const key = runtime.drafts.place(chat.me.client.state.connection, chat.key).key;
+    expect(runtime.drafts.questionId(key)).toBe(transcript().questions[0]!.id);
+    await press(one(renderer, "answer-clear"));
+    expect(field().placeholder).toBe(`Ask ${chat.bot().name}`);
+    expect(field().value).toBe("Coast weekend");
+    expect(runtime.drafts.questionId(key)).toBeNull();
+    await press(one(renderer, "answer-resume"));
+    expect(field().value).toBe("Coast weekend");
+    expect(all(renderer, "mode-word")).toHaveLength(0);
+    await press(one(renderer, "send"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    expect(chat.sent("request.answer")).toMatchObject([{ answer: { text: "Coast weekend" } }]);
+    expect(chat.sent("message.send")).toHaveLength(2);
+    expect(field().value).toBe("");
+    expect(all(renderer, "answer-bar")).toHaveLength(0);
   });
+
+  it("F-704: a card with only its own options leaves the composer for a message", async () => {
+    const { renderer, chat } = await asked([
+      {
+        type: "ask",
+        id: "route",
+        kind: "approval",
+        prompt: ROUTE,
+        options: [
+          { id: "lake", label: "Lake loop" },
+          { id: "ridge", label: "Ridge trail" },
+        ],
+      },
+    ]);
+    expect(all(renderer, "answer-bar")).toHaveLength(0);
+    expect(all(renderer, "question-own")).toHaveLength(0);
+    expect(one(renderer, "composer-field").props.placeholder).toBe(`Ask ${chat.bot().name}`);
+    await press(one(renderer, "question-option-B"));
+    expect(chat.sent("request.answer")).toMatchObject([{ answer: { optionId: "ridge" } }]);
+  });
+
+  it.each([
+    ["approve", "accept", "allowed"],
+    ["deny", "decline", "denied"],
+  ])(
+    "F-705 F-663: %s decides the card once, with activity closed",
+    async (decision, optionId, status) => {
+      const { renderer, chat, transcript } = await asked([
+        {
+          type: "ask",
+          id: "clear",
+          kind: "approval",
+          prompt: "Clear the build folder?",
+          options: [
+            { id: "accept", label: "Allow" },
+            { id: "decline", label: "Deny" },
+          ],
+        },
+      ]);
+      expect(all(renderer, "pending-approval")).toHaveLength(0);
+      expect(all(renderer, "approval-card")).toHaveLength(1);
+      expect(all(renderer, "answer-bar")).toHaveLength(0);
+      const decide = one(renderer, `approval-${decision}`).props.onPress;
+      await act(async () => {
+        decide();
+        decide();
+      });
+      await settle(() => transcript().approvals[0]?.status === status);
+      expect(chat.sent("request.answer")).toMatchObject([{ answer: { optionId } }]);
+      expect(all(renderer, "approval-approve")).toHaveLength(0);
+      expect(all(renderer, "approval-deny")).toHaveLength(0);
+      expect(all(renderer, "approval-folded")).toHaveLength(1);
+    },
+  );
 
   it("a hold on a message above the card offers the message's actions, no Reply, and leaves the card as it is", async () => {
     const { chat, renderer, transcript } = await asked();
@@ -249,6 +304,7 @@ describe("a bot's question card in a chat on the engine", () => {
 
   it("files sent while the question is open go with their message, which waits queued behind the turn until the card is answered, then runs", async () => {
     const { chat, renderer, transcript, pickers } = await asked();
+    await press(one(renderer, "answer-clear"));
     await act(async () => one(renderer, "composer-field").props.onChangeText("Take these too"));
     pickers.next = {
       status: "picked",

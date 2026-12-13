@@ -47,6 +47,7 @@ import {
   type ConnectionState,
   type GatewayStamp,
   type MenuRow,
+  type QuestionCard,
   type Run,
   type Transcript,
 } from "@clawtrate/core";
@@ -110,6 +111,7 @@ import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { Forgotten, type Chip } from "../attached.ts";
+import { questionKey } from "../question-drafts.ts";
 import { bodyOf, named } from "../drafts.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
 import type { ReplyTarget } from "../presentation/message-actions.ts";
@@ -197,6 +199,8 @@ export function Composer({
   wait,
   draft,
   answersHere = false,
+  answer = null,
+  onSeparate,
   autoFocus = false,
   replyToId = null,
   quote = null,
@@ -226,6 +230,8 @@ export function Composer({
   draft: string;
   /** The chat draws a question this phone can answer: a held message says to answer it there. */
   answersHere?: boolean;
+  answer?: QuestionCard | null;
+  onSeparate?: (() => void) | undefined;
   autoFocus?: boolean;
   /** The message the next one sent replies to (`MessageActions`); the field takes the focus. */
   replyToId?: string | null;
@@ -246,7 +252,7 @@ export function Composer({
   /** How many draft lines can fit before the field itself should scroll. */
   fieldLines?: number | undefined;
 }) {
-  const { client, send, redact, readOn, drafts, attached, sample } = useRuntime();
+  const { client, send, redact, readOn, drafts, attached, questions, sample } = useRuntime();
   const links = useContext(ThreadLinksContext);
   const { c, scheme } = useTheme();
   const { fontScale, height } = useWindowDimensions();
@@ -264,7 +270,12 @@ export function Composer({
   const skill = useComposerSkill(taskKey, draftKey, opened, connection);
   const visibleChip = chip ?? skill.pendingChip;
   const chipShown = visibleChip && scrubbedRow(visibleChip, redact);
-  const setText = (next: string) => drafts.set(draftKey, next);
+  const setText = (next: string) => drafts.set(draftKey, next, undefined, undefined, answer?.id);
+  const entryKey = questionKey(draftKey, answer?.id ?? "");
+  const answering = useSyncExternalStore(
+    answer ? questions.subscribe : drafts.subscribe,
+    () => answer && questions.get(entryKey).sending,
+  );
   const [focused, setFocused] = useState(false);
   const [notice, setNotice] = useState<{ title: string; reason: string } | null>(null);
   // One send at a time: while one is handed over, another press does nothing.
@@ -298,6 +309,11 @@ export function Composer({
   const [chosenMode, setChosenMode] = useState<Chosen | null>(null);
   const chosen = chosenMode && chosenMode.run === run?.id ? chosenMode : null;
   const view = composerView(transcript, bot.name, connected, answersHere, chosen?.mode ?? null);
+  const pending =
+    connection.engine &&
+    (transcript?.questions.some((card) => card.status === "pending") ||
+      transcript?.approvals.some((card) => card.status === "pending"));
+  const placeholder = answer ? "Your answer" : pending ? `Ask ${bot.name}` : view.placeholder;
   // What a press of Send now is for: it goes so, or is pressed again (`sendsAs`).
   const pressedAs: SendAs = { mode: view.mode, chosen, run: run?.id ?? null };
   // The task's history, as shown, was read from the gateway its messages go to.
@@ -369,6 +385,7 @@ export function Composer({
       : null;
   const typed =
     !sample &&
+    !answer &&
     focused &&
     !closed &&
     caret !== null &&
@@ -506,12 +523,49 @@ export function Composer({
     isStopNow(text);
   /** Send, as it says now, or as `as` says: an idle sheet's Send is a Send. */
   const commandRefusal = tasksRefusal(chip ? [chip] : [], taskKeys.length, text, slashRows);
-  const sendReason = skill.pendingChip
-    ? `Waiting for ${engineMachine(connection) ?? "the gateway"} to confirm the skill change.`
-    : (commandRefusal ?? attach.view.sendReason);
+  const sendReason = answer
+    ? answering || answer.submitting
+      ? "Sending…"
+      : wait || !connected
+        ? waitWords(wait ?? "waiting", connection)
+        : null
+    : skill.pendingChip
+      ? `Waiting for ${engineMachine(connection) ?? "the gateway"} to confirm the skill change.`
+      : (commandRefusal ?? attach.view.sendReason);
+  const sendAnswer = async (card: QuestionCard) => {
+    if (!taskKey || questions.get(entryKey).sending || drafts.questionId(draftKey) !== card.id)
+      return;
+    const words = drafts.get(draftKey);
+    if (!words.trim()) return;
+    questions.update(entryKey, (now) => ({
+      ...now,
+      sending: true,
+      waiting: false,
+      attempt: null,
+      refused: null,
+    }));
+    setNotice(null);
+    try {
+      await send({
+        type: "answerQuestion",
+        key: taskKey,
+        stamp: opened,
+        questionId: card.id,
+        answers: { [card.questions[0]!.id]: [words.trim()] },
+      });
+      if (drafts.questionId(draftKey) === card.id && drafts.get(draftKey) === words)
+        drafts.set(draftKey, "");
+    } catch (error) {
+      setNotice({ title: "Couldn't send your answer.", reason: refusalWords(error, redact) });
+    } finally {
+      if (questions.get(entryKey).sending)
+        questions.update(entryKey, (now) => ({ ...now, sending: false }));
+    }
+  };
   const submit = (as: SendAs = pressedAs) => {
     if (!hasContent || sending.current || sendReason !== null) return;
     setClosed(true);
+    if (answer) return void sendAnswer(answer);
     if (wait !== null) {
       setAsked({
         key: draftKey,
@@ -698,6 +752,7 @@ export function Composer({
     if (released === null || sentFor.current === released) return;
     sentFor.current = released;
     if (
+      !answer &&
       released.key === draftKey &&
       released.text === text &&
       released.replyTo === replyTo &&
@@ -822,7 +877,7 @@ export function Composer({
 
   // The send menu (conversation.md, section 15): a task's alone, since a new task's first message
   // is what makes it. Its sheet is this composer's own, and goes with it.
-  const items = !sample && taskKey !== null ? sendMenu(view, attach.count > 0) : [];
+  const items = !answer && !sample && taskKey !== null ? sendMenu(view, attach.count > 0) : [];
   const [owner] = useState(() => ({}));
   const mounted = useRef(false);
   useEffect(() => {
@@ -1056,6 +1111,7 @@ export function Composer({
             <AttachButton
               onPress={() => {
                 setClosed(true);
+                onSeparate?.();
                 attach.open();
               }}
             />
@@ -1065,7 +1121,7 @@ export function Composer({
           ref={field}
           testID="composer-field"
           // VoiceOver names the empty field by its placeholder; a label too would say it twice.
-          placeholder={redact(view.placeholder)}
+          placeholder={redact(placeholder)}
           placeholderTextColor={c["text-faint"]}
           value={text}
           onChangeText={(next) => {
@@ -1154,7 +1210,7 @@ export function Composer({
         {hasContent && (
           <Round
             testID="send"
-            label={sendName(view.mode)}
+            label={answer ? "Send answer" : sendName(view.mode)}
             fill="bg-inverse"
             disabled={sendReason}
             onPress={() => submit()}

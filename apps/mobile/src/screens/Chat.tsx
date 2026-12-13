@@ -196,7 +196,10 @@ import {
   type OutgoingRow,
   type ShownRow,
 } from "../presentation/outbox.ts";
-import { answersHere, cardToShow, withQuestions } from "../presentation/questions.ts";
+import { oldestPending } from "../../../../packages/ui/src/cards/placement.ts";
+import { ApprovalCard } from "../components/ApprovalCard.tsx";
+import { answerTarget } from "../question-drafts.ts";
+import { answersHere, withQuestions } from "../presentation/questions.ts";
 
 /** A row's words with any credential this host holds scrubbed out. */
 function redactRow(
@@ -911,7 +914,11 @@ export function Chat({
       }
     : undefined;
   const online = state.connection.status === "connected";
-  const link = { connected: online, closed: state.connection.status === "disconnected" };
+  const link = {
+    connected: online,
+    closed: state.connection.status === "disconnected",
+    canApprove: state.connection.engine === true && state.connection.canApprove,
+  };
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const writes = canWrite(state.connection);
   const hasComposer = writes || runtime.sample !== undefined;
@@ -1090,6 +1097,32 @@ export function Chat({
   const [onOpen] = useState(() => (target: OpenTarget) => openTask.current?.(target));
   // A waiting message's buttons; Edit puts it back in the field, with its reply, and the focus.
   const [edited, setEdited] = useState(0);
+  const { drafts, attached } = runtime;
+  const draftKey = drafts.place(state.connection, task.key).key;
+  const [choice, setChoice] = useState<{ draftKey: string; id: string; active: boolean } | null>(
+    null,
+  );
+  const draft = useSyncExternalStore(drafts.subscribe, () =>
+    drafts.get(draftKey) ? drafts.questionId(draftKey) : undefined,
+  );
+  const extras = useSyncExternalStore(
+    drafts.subscribe,
+    () => !!drafts.chip(draftKey) || drafts.taskKeys(draftKey).length > 0,
+  );
+  const filesAttached = useSyncExternalStore(
+    attached.subscribe,
+    () => attached.get(draftKey).length > 0,
+  );
+  const answerMode =
+    state.connection.engine && transcript && !elsewhere(opened, gatewayStamp(state.connection))
+      ? answerTarget(transcript.questions, draft, choice?.draftKey === draftKey ? choice : null)
+      : null;
+  const answering = answerMode?.active && !extras && !filesAttached ? answerMode.card : null;
+  const switchAnswer = (id: string, active: boolean) => {
+    setChoice({ draftKey, id, active });
+    drafts.set(draftKey, drafts.get(draftKey), undefined, undefined, active ? id : null);
+    if (active) setEdited((count) => count + 1);
+  };
   const shelf = useShelf({
     taskKey: task.key,
     transcript,
@@ -1166,17 +1199,24 @@ export function Chat({
         expanded,
       )
     : shownRows;
-  // The question opening brings into view: only when the task waited for an answer as it opened.
+  const pendingCard = transcript
+    ? oldestPending(transcript, { canApprove: state.connection.engine === true, canAnswer: true })
+    : null;
   const bringCard = useRef(
-    (task.status === "waiting" && task.waitingFor === "question") ||
-      (transcript !== undefined && cardToShow(transcript) !== null),
+    (task.status === "waiting" &&
+      (task.waitingFor === "question" ||
+        (state.connection.engine && task.waitingFor === "approval"))) ||
+      pendingCard !== null,
   );
-  const pendingCard = transcript ? cardToShow(transcript) : null;
   const lateCard = shownRows.find(
     (row) => row.kind === "late-question" && row.card.state === "open",
   );
   const shownCard =
-    pendingCard !== null ? `question:${pendingCard}` : lateCard ? rowKey(lateCard) : null;
+    pendingCard !== null
+      ? `${pendingCard.kind === "approval" ? "approval-card" : "question"}:${pendingCard.id}`
+      : lateCard
+        ? rowKey(lateCard)
+        : null;
   // The reader's drags: one after the move to the card was queued cancels it.
   const drags = useRef(0);
   // A message opened from Search (search.md §9), or the card a Messaged card opened this chat at,
@@ -1198,7 +1238,7 @@ export function Chat({
   const hasConversation =
     items > 0 ||
     rows.some((row) =>
-      ["bot", "outgoing", "question", "late-question", "asked"].includes(row.kind),
+      ["bot", "outgoing", "question", "approval-card", "late-question", "asked"].includes(row.kind),
     );
   const hasMessages =
     items > 0 || shownRows.some((row) => row.kind === "bot" || row.kind === "outgoing");
@@ -1606,10 +1646,12 @@ export function Chat({
           // 16 points when the sender changes or a card comes or ends, 4 within one sender.
           const changes =
             (previous !== undefined && previous.kind !== "stamp" && mine(previous) !== mine(row)) ||
+            row.kind === "approval-card" ||
             row.kind === "question" ||
             row.kind === "late-question" ||
             row.kind === "asked" ||
             row.kind === "turn-error" ||
+            previous?.kind === "approval-card" ||
             previous?.kind === "question" ||
             previous?.kind === "late-question" ||
             previous?.kind === "asked" ||
@@ -1638,6 +1680,8 @@ export function Chat({
                   opened={opened}
                   wait={wait}
                   run={transcript?.runs.find((run) => run.id === row.card.runId)}
+                  onOwn={state.connection.engine ? () => switchAnswer(row.id, true) : undefined}
+                  messageOnly={extras || filesAttached}
                   onFieldFocus={fieldFocused}
                 />
               ) : row.kind === "late-question" ? (
@@ -1653,6 +1697,14 @@ export function Chat({
                 />
               ) : row.kind === "asked" ? (
                 <AskedLine row={row} connection={state.connection} />
+              ) : row.kind === "approval-card" ? (
+                <ApprovalCard
+                  card={row.card}
+                  bot={bot}
+                  taskKey={task.key}
+                  opened={opened}
+                  enabled={sends && link.canApprove && fresh.current}
+                />
               ) : row.kind === "approval" ? (
                 draw(rowKey(row), row, [], () => (
                   <Txt
@@ -2148,14 +2200,33 @@ export function Chat({
             wait={wait}
             draft={task.key}
             answersHere={here}
+            answer={answering}
+            onSeparate={answering ? () => switchAnswer(answering.id, false) : undefined}
             autoFocus={autoFocus}
             replyToId={actions.replying?.messageId ?? null}
             quote={actions.replying}
             focusAt={edited}
             outside={outside}
             replyPreview={
-              actions.replying && (
-                <ReplyBar target={actions.replying} onClear={() => actions.clearReply()} />
+              answering ? (
+                <ReplyBar
+                  answer={{
+                    name: redact(bot.name),
+                    text: redact(answering.questions[0]!.question),
+                  }}
+                  onClear={() => switchAnswer(answering.id, false)}
+                />
+              ) : answerMode && !extras && !filesAttached ? (
+                <Button
+                  testID="answer-resume"
+                  small
+                  label="Answer"
+                  onPress={() => switchAnswer(answerMode.card.id, true)}
+                />
+              ) : (
+                actions.replying && (
+                  <ReplyBar target={actions.replying} onClear={() => actions.clearReply()} />
+                )
               )
             }
             fieldLines={tightChat ? 1 : undefined}

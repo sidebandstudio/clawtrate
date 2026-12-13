@@ -19,6 +19,7 @@ import {
   lineOf,
   readingContextOf,
   selectLateQuestions,
+  type ApprovalCard,
   type ConnectionState,
   type GatewayStamp,
   type LateQuestion,
@@ -58,7 +59,8 @@ export type AskedRow = {
   question: string;
 };
 
-type RequestRow = QuestionRow | LateQuestionRow | AskedRow;
+type ApprovalRow = { kind: "approval-card"; id: string; card: ApprovalCard };
+type RequestRow = ApprovalRow | QuestionRow | LateQuestionRow | AskedRow;
 export type ChatShownRow = ShownRow | RequestRow;
 
 export const ASKED_WORDS = {
@@ -123,8 +125,9 @@ export function askedRows(
 export function withQuestions(
   rows: readonly ShownRow[],
   transcript: Transcript,
-  connection: Pick<ConnectionState, "canAnswer">,
+  connection: Pick<ConnectionState, "canAnswer" | "engine">,
 ): ChatShownRow[] {
+  const approvals = connection.engine ? transcript.approvals : [];
   const lateQuestions = selectLateQuestions(transcript);
   const pending = transcript.questions.filter((card) => card.status === "pending");
   const lateCards = lateQuestions.filter(
@@ -136,7 +139,8 @@ export function withQuestions(
   const asks = askedRows(transcript, connection).filter(
     (ask) => !lateCards.some((late) => late.toolCallId === ask.id),
   );
-  if (cards.length === 0 && asks.length === 0 && lateCards.length === 0) return [...rows];
+  if (approvals.length === 0 && cards.length === 0 && asks.length === 0 && lateCards.length === 0)
+    return [...rows];
   const row = (card: QuestionCard): QuestionRow => ({ kind: "question", id: card.id, card });
   const lateRow = (card: LateQuestion): LateQuestionRow => ({
     kind: "late-question",
@@ -164,7 +168,7 @@ export function withQuestions(
   const placement = placeCards(
     {
       runs: transcript.runs,
-      approvals: [],
+      approvals,
       questions: rest,
       items: transcript.items,
       interSession: [],
@@ -174,6 +178,7 @@ export function withQuestions(
     lateRest,
   );
   const byId = new Map<string, RequestRow>([
+    ...approvals.map((card) => [card.id, { kind: "approval-card", id: card.id, card }] as const),
     ...rest.map((card) => [card.id, row(card)] as const),
     ...lateRest.map((card) => [card.id, lateRow(card)] as const),
   ]);

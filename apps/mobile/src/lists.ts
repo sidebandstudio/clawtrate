@@ -70,9 +70,8 @@ export const TASKS_FAILED = "Couldn't load tasks";
 
 /**
  * A task as a row on this phone may say it: a run counts as present only while
- * connected with discovery ready. A task that waits for an answer to a bot's
- * question waits for you, as the card in its chat does (F-292); one that waits
- * for an approval doesn't say so, since this phone shows no approval card.
+ * connected with discovery ready. This list counts waiting questions (F-292).
+ * The chat also shows the engine's approval cards (F-705).
  */
 function rowTask(task: Task, current: boolean): Task {
   if (task.status === "waiting" && current && task.waitingFor === "question") return task;

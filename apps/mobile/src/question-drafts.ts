@@ -9,9 +9,30 @@
 // across launches. Cleared once the question has settled, and a deleted task's all at once
 // (`drop`), which a late outcome of one of them doesn't bring back.
 
-import type { ConnectionState, LateChoice, QuestionAnswer } from "@clawtrate/core";
+import type { ConnectionState, LateChoice, QuestionAnswer, QuestionCard } from "@clawtrate/core";
+import { oldestPending } from "../../../packages/ui/src/cards/placement.ts";
 import type { Drafts as Choices } from "../../../packages/ui/src/cards/question-draft.ts";
 import { draftKey, gatewayOf } from "./drafts.ts";
+
+// Only an empty composer defaults to the oldest question. A draft for a settled
+// question must never become an answer to the next one.
+export function answerTarget(
+  cards: QuestionCard[],
+  draft: string | null | undefined,
+  choice: { id: string; active: boolean } | null,
+) {
+  const selected = cards.find(
+    (card) => card.id === (draft ?? choice?.id) && card.status === "pending",
+  );
+  const oldest = oldestPending(
+    { questions: cards, approvals: [] },
+    { canAnswer: true, canApprove: false },
+  );
+  const card = selected ?? cards.find((card) => card.id === oldest?.id);
+  if (!card?.ordinary || !card.questions[0]?.allowsOther) return null;
+  const active = draft !== undefined ? draft === card.id : choice?.id !== card.id || choice.active;
+  return { card, active };
+}
 
 /** What a press sends, which Try again sends once more, as it was. */
 export type QuestionAttempt =

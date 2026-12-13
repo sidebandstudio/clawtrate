@@ -18,6 +18,7 @@ import {
   type TranscriptBlock,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { answerTarget } from "../src/question-drafts.ts";
 import { homeModel, taskRows } from "../src/lists.ts";
 import { accessWords, phoneAccess, shownCommand } from "../src/presentation/access.ts";
 import { composerView } from "../src/presentation/composer.ts";
@@ -568,4 +569,17 @@ describe("the chat's running line while a question waits (F-292)", () => {
     expect(line?.text).not.toBe("Waiting for you");
     expect(line?.warn).toBeUndefined();
   });
+});
+
+it("F-704: the oldest question comes first and another question never takes a draft", () => {
+  const first = card({ id: "first", createdAt: 1 });
+  const second = card({ id: "second", createdAt: 2 });
+  const both = [second, first];
+  expect(answerTarget(both, undefined, null)).toEqual({ card: first, active: true });
+  expect(answerTarget(both, "second", null)).toEqual({ card: second, active: true });
+  expect(answerTarget(both, null, null)?.active).toBe(false);
+  expect(answerTarget(both, undefined, { id: "first", active: false })?.active).toBe(false);
+  const remaining = [second, { ...first, status: "answered" as const }];
+  expect(answerTarget(remaining, undefined, null)).toEqual({ card: second, active: true });
+  expect(answerTarget(remaining, "first", null)).toEqual({ card: second, active: false });
 });
