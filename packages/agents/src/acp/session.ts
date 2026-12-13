@@ -11,6 +11,7 @@
 // so its last updates land in the stopped turn and a next prompt is not sent before.
 
 import type {
+  AgentChoices,
   AgentEvent,
   AgentSession,
   OpenSessionInput,
@@ -30,7 +31,13 @@ import { guardMarks, mark } from "../marks.ts";
 import { OpenWork } from "../settle.ts";
 import type { ProgramExit } from "../transport.ts";
 import { elicitationAsk, OpenAsks, permissionAsk, type AcpAsk } from "./asks.ts";
-import { readSettings, settingRequest, type SessionSettings, type SettingName } from "./config.ts";
+import {
+  choicesOf,
+  readSettings,
+  settingRequest,
+  type SessionSettings,
+  type SettingName,
+} from "./config.ts";
 import type { AcpAgent } from "./launch.ts";
 import {
   ACP_ERRORS,
@@ -109,6 +116,10 @@ export class AcpSession implements AgentSession {
   #settings: SessionSettings = {};
   /** The bot's instructions, still to go with this process's first prompt. */
   #instructions: string | undefined;
+  /** The agent's settings as it last said them all, for what can be chosen. */
+  #said: SessionSetup = {};
+  /** The instructions the conversation holds, as they were given: given again only if they change. */
+  #given: string | undefined;
   #turn: Turn | null = null;
   #unheard: AgentEvent[] = [];
   /** The settings being written, one after another: a later write waits for those before it. */
@@ -158,20 +169,26 @@ export class AcpSession implements AgentSession {
     return this.#settings;
   }
 
+  /** What can be chosen, with what the agent says is current, as it last said them all. */
+  get choices(): AgentChoices {
+    return choicesOf(this.#said);
+  }
+
   /** The handshake, then a new, loaded or resumed conversation. */
   async open(version: string): Promise<void> {
     this.#version = version;
     try {
       await this.#handshake();
       const { setup, gone } = await this.#startConversation();
-      this.#settings = readSettings(setup);
-      const model = this.#settings.model?.current;
+      const resumed = this.#input.resumeSessionId !== undefined && !gone;
+      this.#given = resumed ? this.#input.instructionsGiven : undefined;
+      this.#takeSetup(setup);
       this.#emit({
         type: "session",
         status: "ready",
         agentSessionId: this.#sessionId!,
         ...(gone ? { conversationGone: true as const } : {}),
-        ...(model === undefined ? {} : { model }),
+        ...this.#readyFacts(),
       });
     } catch (error) {
       await this.close();
@@ -256,14 +273,14 @@ export class AcpSession implements AgentSession {
       const params = { cwd, mcpServers: this.#toolServers(), ...this.#systemPrompt(), sessionId };
       const setup = await this.#rpc.request<SessionSetup>(method, params);
       if (this.#isClosed()) throw new Error("the session was closed");
-      this.#settings = readSettings(setup);
-      const model = this.#settings.model?.current;
+      // The same conversation: what it was given, it still holds.
+      this.#takeSetup(setup);
       this.#emit({
         type: "session",
         status: "ready",
         agentSessionId: sessionId,
         retired: true,
-        ...(model === undefined ? {} : { model }),
+        ...this.#readyFacts(),
       });
     } catch {
       this.#rpc.detach();
@@ -338,7 +355,7 @@ export class AcpSession implements AgentSession {
     if (refused !== undefined) return this.#end(turn, { failure: refused });
     const prompt: TextBlock[] = [];
     const instructions = this.#instructions;
-    if (instructions) {
+    if (instructions !== undefined) {
       const words = guardMarks(instructions);
       prompt.push({ type: "text", text: `${INSTRUCTIONS.open}${words}${INSTRUCTIONS.close}` });
       this.#instructions = undefined;
@@ -347,7 +364,14 @@ export class AcpSession implements AgentSession {
     prompt.push({ type: "text", text: turnText(input, input.files) });
     turn.dispatched = true;
     this.#rpc.request<unknown>("session/prompt", { sessionId: this.#sessionId, prompt }).then(
-      (answer) => this.#end(turn, this.#ending(answer)),
+      (answer) => {
+        // The program took the prompt that carried them: the conversation holds them now.
+        if (instructions !== undefined) {
+          this.#given = this.#input.instructions;
+          this.#emit({ ...this.#state, instructionsGiven: true });
+        }
+        this.#end(turn, this.#ending(answer));
+      },
       (error: unknown) => {
         // A prompt the agent refused may not be in its history: the next one carries them again.
         this.#instructions ??= instructions;
@@ -451,18 +475,64 @@ export class AcpSession implements AgentSession {
   }
 
   /**
-   * The bot's instructions with the session, when the agent takes them; otherwise they go ahead
-   * of this process's first prompt, as the protocol has no other way to give them.
+   * The bot's instructions as the program may get them, with no secret in them; none for a
+   * process with no model chosen.
    */
-  #systemPrompt(): { systemPrompt?: { mode: "append"; content: TextBlock[] } } {
+  #givable(): string | undefined {
     const { instructions } = this.#input;
-    // A process with no model chosen gets no instructions either.
-    if (!instructions || this.#heldTo === null) return {};
-    if (this.#capabilities.sessionCapabilities?.systemPrompt == null) {
-      this.#instructions = instructions;
-      return {};
-    }
+    if (!instructions || this.#heldTo === null) return undefined;
+    return this.#secrets.text(instructions);
+  }
+
+  #withSession(): boolean {
+    return this.#capabilities.sessionCapabilities?.systemPrompt != null;
+  }
+
+  /** The bot's instructions with the session, when the agent takes them that way. */
+  #systemPrompt(): { systemPrompt?: { mode: "append"; content: TextBlock[] } } {
+    const instructions = this.#givable();
+    if (instructions === undefined || !this.#withSession()) return {};
     return { systemPrompt: { mode: "append", content: [{ type: "text", text: instructions }] } };
+  }
+
+  /**
+   * What a started conversation's answer says: its settings, when it names any (settings the
+   * program sent as updates while it loaded stay otherwise), and whether the instructions still
+   * have to go ahead of a prompt: once a conversation, and again only when they change.
+   */
+  #takeSetup(setup: SessionSetup | undefined) {
+    if (Array.isArray(setup?.configOptions) || isRecord(setup?.models)) {
+      this.#said = { configOptions: setup.configOptions, models: setup.models };
+      this.#take(readSettings(setup));
+    }
+    const givable = this.#givable();
+    if (givable !== undefined && this.#withSession()) this.#given = this.#input.instructions;
+    const changed = givable !== undefined && this.#given !== this.#input.instructions;
+    this.#instructions = changed && !this.#withSession() ? givable : undefined;
+  }
+
+  /** What a ready session says of itself: its model, what it can do, and its instructions. */
+  #readyFacts(): Pick<SessionEvent, "model" | "capabilities" | "instructionsGiven"> {
+    const caps = this.#capabilities;
+    const model = this.#settings.model?.current;
+    const given = this.#given !== undefined && this.#given === this.#input.instructions;
+    return {
+      ...(model === undefined ? {} : { model }),
+      capabilities: {
+        resume:
+          caps.loadSession === true
+            ? "load"
+            : caps.sessionCapabilities?.resume != null
+              ? "resume"
+              : "none",
+        toolServer: caps.mcpCapabilities?.http === true && this.#heldTo !== null ? "http" : "none",
+        instructions: this.#withSession() ? "with_session" : "first_prompt",
+        permissionModes: [],
+        reportsLimits: false,
+        canSteer: false,
+      },
+      ...(given ? { instructionsGiven: true as const } : {}),
+    };
   }
 
   /**
@@ -663,6 +733,8 @@ export class AcpSession implements AgentSession {
     if (!isRecord(update)) return;
     if (update.sessionUpdate === "config_option_update") {
       this.#configUpdates += 1;
+      if (Array.isArray(update.configOptions))
+        this.#said = { ...this.#said, configOptions: update.configOptions };
       this.#take(readSettings(update));
     }
     const turn = this.#turn;

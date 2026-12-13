@@ -224,7 +224,8 @@ describe("a resumed conversation", () => {
       params: { sessionId: "ses_old", cwd: "/work", mcpServers: [] },
     });
     expect(acp.sentOf("session/new")).toEqual([]);
-    expect(heard.events).toEqual([
+    expect(heard.events).toHaveLength(2);
+    expect(heard.events).toMatchObject([
       { type: "session", status: "starting" },
       { type: "session", status: "ready", agentSessionId: "ses_old", model: "local/small" },
     ]);

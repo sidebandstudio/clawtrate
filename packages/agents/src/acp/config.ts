@@ -2,6 +2,8 @@
 // "model", "mode" or "thought_level" in its config options. An older agent sends a model list instead of a model setting;
 // one that sends neither has no model to choose, and none is guessed for it.
 
+import type { AgentChoice, AgentChoices } from "../adapter.ts";
+import { cleanText } from "../text.ts";
 import { isRecord, text, type SessionSetup } from "./protocol.ts";
 
 /** One of the session's settings that takes a value from a list. */
@@ -84,4 +86,59 @@ export function settingRequest(
   value: string,
 ): { readonly method: string; readonly params: unknown } {
   return { method: "session/set_config_option", params: { sessionId, configId, value } };
+}
+
+/** The longest name of a choice kept for showing. */
+export const CHOICE_NAME_MAX_CHARS = 120;
+
+const choice = (id: unknown, name: unknown): AgentChoice[] => {
+  const value = text(id);
+  if (value === undefined || value === "") return [];
+  const shown = typeof name === "string" ? cleanText(name, CHOICE_NAME_MAX_CHARS) : "";
+  return [{ id: value, ...(shown === "" ? {} : { name: shown }) }];
+};
+
+/** A `select` option's values, its groups' included, each with its name. */
+const listedChoices = (options: unknown): AgentChoice[] =>
+  (Array.isArray(options) ? options : []).flatMap((entry: unknown) => {
+    if (!isRecord(entry)) return [];
+    if (Array.isArray(entry.options))
+      return (entry.options as unknown[]).flatMap((each) =>
+        isRecord(each) ? choice(each.value, each.name) : [],
+      );
+    return choice(entry.value, entry.name);
+  });
+
+/**
+ * What a started conversation offers to choose: from its config options first, its model list
+ * second. What it says is current is reported as such, to show; it is not a choice.
+ */
+export function choicesOf(setup: SessionSetup | undefined): AgentChoices {
+  const options = Array.isArray(setup?.configOptions) ? (setup.configOptions as unknown[]) : [];
+  const of = (category: string) =>
+    options.find(
+      (option): option is Record<string, unknown> =>
+        isRecord(option) && option.category === category && option.type === "select",
+    );
+  const reported = (option: Record<string, unknown> | undefined) => text(option?.currentValue);
+  const model = of("model");
+  const mode = of("mode");
+  const effort = of("thought_level");
+  const listed = isRecord(setup?.models) ? setup.models : undefined;
+  const models = model
+    ? listedChoices(model.options)
+    : (Array.isArray(listed?.availableModels) ? (listed.availableModels as unknown[]) : []).flatMap(
+        (each) => (isRecord(each) ? choice(each.modelId, each.name) : []),
+      );
+  const reportedModel = model ? reported(model) : text(listed?.currentModelId);
+  const reportedMode = reported(mode);
+  const reportedEffort = reported(effort);
+  return {
+    models,
+    ...(reportedModel === undefined ? {} : { reportedModel }),
+    modes: listedChoices(mode?.options),
+    ...(reportedMode === undefined ? {} : { reportedMode }),
+    efforts: listedChoices(effort?.options),
+    ...(reportedEffort === undefined ? {} : { reportedEffort }),
+  };
 }

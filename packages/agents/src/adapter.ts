@@ -41,6 +41,11 @@ export interface OpenSessionInput {
    * and confirmed before each prompt, so a restored conversation runs in it too.
    */
   readonly mode?: string;
+  /**
+   * The instructions the conversation to resume already holds, as an earlier session reported it
+   * gave them (`instructionsGiven`); not given when none were or it is not known.
+   */
+  readonly instructionsGiven?: string;
   /** Only true runs the program in its faster, costlier mode; otherwise it is told standard. */
   readonly fast?: boolean;
   readonly permissionMode?: PermissionMode;
@@ -111,6 +116,48 @@ export interface AgentAdapter {
    * would start: a short code and a page's address to hand over, and nothing comes back.
    */
   deviceSignIn?(input: LookInput): Promise<DeviceSignInStart>;
+  /**
+   * What can be chosen for a session, read from a new, empty conversation of the program's: no
+   * prompt, no tools, no instructions, in an empty folder of its own. The program's own current
+   * values are there to show and are never a choice made.
+   */
+  discover?(input: DiscoverInput): Promise<AgentChoices>;
+}
+
+export interface DiscoverInput {
+  readonly env: Readonly<Record<string, string>>;
+  /** A subscription's home, passed as a session is given it; the program's own when not given. */
+  readonly home?: string;
+}
+
+/** A value of a session setting, in the program's own words: data to show, never instructions. */
+export interface AgentChoice {
+  readonly id: string;
+  readonly name?: string;
+}
+
+export interface AgentChoices {
+  readonly models: readonly AgentChoice[];
+  /** The model the program says it would run on: to show, never taken as chosen. */
+  readonly reportedModel?: string;
+  readonly modes: readonly AgentChoice[];
+  readonly reportedMode?: string;
+  readonly efforts: readonly AgentChoice[];
+  readonly reportedEffort?: string;
+}
+
+/** What one session of the agent can do, as its program said when the session started. */
+export interface SessionCapabilities {
+  /** How a later session continues this conversation. */
+  readonly resume: "load" | "resume" | "none";
+  /** How the engine's tool server reaches the program. */
+  readonly toolServer: "http" | "none";
+  /** How the bot's instructions reach the program: with the session, or ahead of a prompt. */
+  readonly instructions: "with_session" | "first_prompt";
+  readonly permissionModes: readonly PermissionMode[];
+  /** The program reports usage limits. */
+  readonly reportsLimits: boolean;
+  readonly canSteer: boolean;
 }
 
 export interface SignInInput extends LookInput {
@@ -291,6 +338,13 @@ export interface SessionEvent {
    * `ready`, it was; with `closed`, it could not be.
    */
   readonly retired?: true;
+  /** With `ready`: what this session can do, as its program said at its start. */
+  readonly capabilities?: SessionCapabilities;
+  /**
+   * The conversation holds this session's instructions: given with it, or with a prompt the
+   * program took. Kept, and passed back as `instructionsGiven` when it is resumed.
+   */
+  readonly instructionsGiven?: true;
   /**
    * With the agent's session id: the model, effort and speed tier the program said it started the
    * session on, as it said them; each left out when it said none.

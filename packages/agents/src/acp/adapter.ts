@@ -1,10 +1,15 @@
 // An agent that speaks ACP, driven through its own program. Not in the engine's list of agents:
 // it is reached only by constructing it.
 
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type {
   AgentAdapter,
   AgentCapabilities,
+  AgentChoices,
   AgentSession,
+  DiscoverInput,
   OpenSessionInput,
 } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
@@ -50,6 +55,30 @@ export class AcpAdapter implements AgentAdapter {
       permissionModes: [],
       hasSpeedOption: false,
     };
+  }
+
+  /**
+   * What can be chosen, from a new and empty conversation: in a folder of its own that holds
+   * nothing, with no model held to, so no tools, no instructions and no prompt. The program and
+   * its folder are gone when it answers.
+   */
+  async discover(input: DiscoverInput): Promise<AgentChoices> {
+    const folder = await mkdtemp(join(tmpdir(), "clawtrate-choices-"));
+    try {
+      const session = (await this.openSession({
+        cwd: folder,
+        instructions: "",
+        env: input.env,
+        ...(input.home === undefined ? {} : { home: input.home }),
+      })) as AcpSession;
+      try {
+        return session.choices;
+      } finally {
+        await session.close();
+      }
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
   }
 
   /**

@@ -152,6 +152,11 @@ class ScriptedTools {
               description: "Rename the bot",
               inputSchema: { type: "object", properties: { name: { type: "string" } } },
             },
+            {
+              name: "ask_question",
+              description: "Ask the person a question and wait for the answer",
+              inputSchema: { type: "object", properties: { question: { type: "string" } } },
+            },
           ],
         });
       if (message.method === "tools/call") {
@@ -159,7 +164,10 @@ class ScriptedTools {
           tool: message.params?.name ?? "",
           authorization: req.headers.authorization,
         });
-        return answer({ content: [{ type: "text", text: "renamed" }] });
+        // The engine holds a question until the person answers; here the answer is scripted.
+        const said =
+          message.params?.name === "ask_question" ? "The person answered: Blue" : "renamed";
+        return answer({ content: [{ type: "text", text: said }] });
       }
       res.writeHead(202).end();
     });
@@ -369,6 +377,28 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
       { tool: "rename_yourself", authorization: "Bearer test-token-not-real" },
     ]);
     expect(JSON.stringify(heard.events)).not.toContain("test-token-not-real");
+    expect(routes().filter((request) => request.route !== CHOSEN)).toEqual([]);
+    await session.close();
+  }, 60_000);
+
+  // The engine's own question tool is how a bot asks the person, with OpenCode's own question
+  // tool left off (as the adapter leaves it): OpenCode calls it over HTTP, asks no permission for
+  // it, and the person's answer reaches the model.
+  it("asks the person through the engine's own question tool, with OpenCode's left off", async () => {
+    providers.replies.push(
+      { call: "clawtrate_ask_question", args: { question: "Which color?" } },
+      { say: ["Blue it is."] },
+    );
+    const { session, heard } = await start();
+    await session.startTurn({ turnId: "t1", text: words("Ask me a color"), files: [] });
+    expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
+    expect(tools.calls.at(-1)).toEqual({
+      tool: "ask_question",
+      authorization: "Bearer test-token-not-real",
+    });
+    expect(heard.of("request")).toEqual([]);
+    expect(providers.seen.at(-1)).toContain("The person answered: Blue");
+    expect(base.env).not.toHaveProperty("OPENCODE_ENABLE_QUESTION_TOOL");
     expect(routes().filter((request) => request.route !== CHOSEN)).toEqual([]);
     await session.close();
   }, 60_000);
