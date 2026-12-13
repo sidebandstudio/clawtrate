@@ -5,6 +5,7 @@ import { ITEM_INPUT_MAX_BYTES, type WorkItem } from "@clawtrate/engine/wire";
 import { commandArgs } from "../fold/runs.ts";
 import type { Handlers } from "../session.ts";
 import { heldTo } from "./bots.ts";
+import { folderRead, holdHere } from "./work-files.ts";
 
 export const EXTRA_COMMANDS = {
   /** The engine keeps the limit and stops a turn at it itself: nothing here times a turn. */
@@ -23,10 +24,14 @@ export const EXTRA_COMMANDS = {
     const { messageId, emoji, remove } = command;
     await client.command("message.react", { messageId, emoji, ...(remove ? { remove } : {}) });
   },
-  /** File paths in the bot's folder whose names hold the query. */
+  /**
+   * File paths in the bot's folder whose names hold the query. The engine reads one folder at a
+   * time a connection, so the search waits its turn behind the Files tab's reads and other searches,
+   * and goes only to the connection it was asked on.
+   */
   async searchFiles(command, { client }): Promise<FileSearch> {
     const { botId, query } = command;
-    const found = (await client.read("bot.workspace.search", {
+    const found = (await folderRead(client, holdHere(client), "bot.workspace.search", {
       botId,
       query,
       limit: MAX_FILE_HITS,
