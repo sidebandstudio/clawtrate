@@ -2784,6 +2784,10 @@ describe("what the bring-over panel reads", () => {
     });
   });
 
+  // A terminal escapes a space as `\ ` where `/` separates a path's parts. On Windows a typed path
+  // with `/` is refused as not resolved, so the three tests below that type one don't run there.
+  const onWindows = process.platform === "win32";
+
   /** A home in `My Bots`, and the path to it as a terminal completes it, `My\ Bots`. */
   const escapedHome = () => {
     const made = makeHome();
@@ -2804,71 +2808,86 @@ describe("what the bring-over panel reads", () => {
     expect(unescapedSpaces("C:\\srv\\Bots\\ old", "\\")).toBeUndefined();
   });
 
-  it("takes a typed path whose spaces a terminal escaped, and brings its bots over", async () => {
-    const { real, typed } = escapedHome();
-    const e = await findsNone();
-    const { homes } = (await ask(e.peer, "read", "import.homes", { path: typed })) as Homes;
-    expect(homes).toEqual([expect.objectContaining({ product: "openclaw", name: ".openclaw" })]);
-    const plain = join(real, "My Bots/.openclaw");
-    expect(await ask(e.peer, "read", "import.homes", { path: plain })).toEqual({ homes });
-    const home = homes[0]?.id as string;
-    const preview = (await ask(e.peer, "read", "import.preview", { home, path: typed })) as Preview;
-    const bots = preview.bots.map((bot) => bot.source);
-    expect(bots).toHaveLength(2);
-    const started = (await ask(e.peer, "command", "import.start", {
-      home,
-      path: typed,
-      bots,
-      agent: "codex",
-    })) as string[];
-    await e.worker.drain();
-    expect(e.record.view((state) => state.importRow(started[0] as string))?.status).toBe("done");
-    // Only `\ ` is undone.
-    write(join(real, "Bots (old)/config.yaml"), "");
-    expect(await ask(e.peer, "read", "import.homes", { path: `${real}/Bots\\ (old)` })).toEqual({
-      homes: [expect.objectContaining({ product: "hermes", name: "Bots (old)" })],
-    });
-    expect(await ask(e.peer, "read", "import.homes", { path: `${real}/Bots\\ \\(old\\)` })).toEqual(
-      { refused: CHOSEN_MISSING },
-    );
-  });
+  it.skipIf(onWindows)(
+    "takes a typed path whose spaces a terminal escaped, and brings its bots over",
+    async () => {
+      const { real, typed } = escapedHome();
+      const e = await findsNone();
+      const { homes } = (await ask(e.peer, "read", "import.homes", { path: typed })) as Homes;
+      expect(homes).toEqual([expect.objectContaining({ product: "openclaw", name: ".openclaw" })]);
+      const plain = join(real, "My Bots/.openclaw");
+      expect(await ask(e.peer, "read", "import.homes", { path: plain })).toEqual({ homes });
+      const home = homes[0]?.id as string;
+      const preview = (await ask(e.peer, "read", "import.preview", {
+        home,
+        path: typed,
+      })) as Preview;
+      const bots = preview.bots.map((bot) => bot.source);
+      expect(bots).toHaveLength(2);
+      const started = (await ask(e.peer, "command", "import.start", {
+        home,
+        path: typed,
+        bots,
+        agent: "codex",
+      })) as string[];
+      await e.worker.drain();
+      expect(e.record.view((state) => state.importRow(started[0] as string))?.status).toBe("done");
+      // Only `\ ` is undone.
+      write(join(real, "Bots (old)/config.yaml"), "");
+      expect(await ask(e.peer, "read", "import.homes", { path: `${real}/Bots\\ (old)` })).toEqual({
+        homes: [expect.objectContaining({ product: "hermes", name: "Bots (old)" })],
+      });
+      expect(
+        await ask(e.peer, "read", "import.homes", { path: `${real}/Bots\\ \\(old\\)` }),
+      ).toEqual({ refused: CHOSEN_MISSING });
+    },
+  );
 
-  it("takes a folder named with the backslash as typed first, and its refusal is the answer", async () => {
-    const { real, typed, literal } = escapedHome();
-    const e = await findsNone();
-    const homes = () => ask(e.peer, "read", "import.homes", { path: typed });
-    // A backslash may be part of a folder's name: one named so is the folder typed.
-    write(join(literal, "config.yaml"), "");
-    expect(await homes()).toEqual({ homes: [expect.objectContaining({ product: "hermes" })] });
-    // Something there that isn't a home, or a link, is refused, though `My Bots` holds one.
-    rmSync(join(literal, "config.yaml"));
-    expect(await homes()).toEqual({ refused: CHOSEN_REFUSED });
-    rmSync(literal, { recursive: true });
-    symlinkSync(join(real, "My Bots/.openclaw"), literal);
-    expect(await homes()).toEqual({ refused: CHOSEN_LINK });
-  });
+  it.skipIf(onWindows)(
+    "takes a folder named with the backslash as typed first, and its refusal is the answer",
+    async () => {
+      const { real, typed, literal } = escapedHome();
+      const e = await findsNone();
+      const homes = () => ask(e.peer, "read", "import.homes", { path: typed });
+      // A backslash may be part of a folder's name: one named so is the folder typed.
+      write(join(literal, "config.yaml"), "");
+      expect(await homes()).toEqual({ homes: [expect.objectContaining({ product: "hermes" })] });
+      // Something there that isn't a home, or a link, is refused, though `My Bots` holds one.
+      rmSync(join(literal, "config.yaml"));
+      expect(await homes()).toEqual({ refused: CHOSEN_REFUSED });
+      rmSync(literal, { recursive: true });
+      symlinkSync(join(real, "My Bots/.openclaw"), literal);
+      expect(await homes()).toEqual({ refused: CHOSEN_LINK });
+    },
+  );
 
-  it("checks a typed path's home again when the import runs: a folder named as typed put there since ends it", async () => {
-    const { typed, literal } = escapedHome();
-    const e = await findsNone();
-    const { homes } = (await ask(e.peer, "read", "import.homes", { path: typed })) as Homes;
-    const home = homes[0]?.id as string;
-    const preview = (await ask(e.peer, "read", "import.preview", { home, path: typed })) as Preview;
-    // The path as typed now names another home, whose id isn't the one the import was given.
-    write(join(literal, "openclaw.json"), "{}");
-    const started = (await ask(e.peer, "command", "import.start", {
-      home,
-      path: typed,
-      bots: preview.bots.map((bot) => bot.source),
-      agent: "codex",
-    })) as string[];
-    await e.worker.drain();
-    expect(e.record.view((state) => state.importRow(started[0] as string))).toMatchObject({
-      status: "failed",
-      failure: "homeNotFound",
-    });
-    expect(e.record.shell().bots).toEqual([]);
-  });
+  it.skipIf(onWindows)(
+    "checks a typed path's home again when the import runs: a folder named as typed put there since ends it",
+    async () => {
+      const { typed, literal } = escapedHome();
+      const e = await findsNone();
+      const { homes } = (await ask(e.peer, "read", "import.homes", { path: typed })) as Homes;
+      const home = homes[0]?.id as string;
+      const preview = (await ask(e.peer, "read", "import.preview", {
+        home,
+        path: typed,
+      })) as Preview;
+      // The path as typed now names another home, whose id isn't the one the import was given.
+      write(join(literal, "openclaw.json"), "{}");
+      const started = (await ask(e.peer, "command", "import.start", {
+        home,
+        path: typed,
+        bots: preview.bots.map((bot) => bot.source),
+        agent: "codex",
+      })) as string[];
+      await e.worker.drain();
+      expect(e.record.view((state) => state.importRow(started[0] as string))).toMatchObject({
+        status: "failed",
+        failure: "homeNotFound",
+      });
+      expect(e.record.shell().bots).toEqual([]);
+    },
+  );
 
   it("checks a chosen folder on the disk again when the import runs: a link put on the way ends it", async () => {
     const made = makeHome();
