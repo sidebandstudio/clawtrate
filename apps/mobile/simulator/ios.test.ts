@@ -9965,7 +9965,11 @@ describe("the iOS app", () => {
       const [pip] = await engineBots(url, credential, ["Pip"], ENGINE_WORK_ASKER);
       const [otto] = await engineBots(url, credential, ["Otto"], ENGINE_APPROVER);
       const [ada] = await engineBots(url, credential, ["Ada"], ENGINE_NOTER);
-      onTestFinished(() => engineRemoveBots(url, credential, names));
+      onTestFinished(async () => {
+        // Stopping a turn leaves its question open, so Pip would still be waiting.
+        await engineLeave(url, credential, pip!);
+        await engineRemoveBots(url, credential, names);
+      });
       const [fern] = await engineBots(url, credential, ["Fern"]);
       const working = await engineWorking(url, credential, fern!);
       const question = await engineTask(
