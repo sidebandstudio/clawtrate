@@ -209,10 +209,11 @@ function incomingOf(
 type Listed = Readonly<Record<string, readonly { key: string }[]>>;
 
 /**
- * The bot a call of this task's bot messaged (`message_bot`), and the task the call started: a
- * call that ended well and names the task it started (`startedTaskId`), when the state lists that
- * task under another bot it lists. `start_task` starts a task of the bot's own, so its call is
- * never one; a task or bot the state does not list draws nothing.
+ * The bot a call of this task's bot messaged (`message_bot`), the task the call started and that
+ * task's first turn when the engine named it: a call that ended well and names the task it started
+ * (`startedTaskId`), when the state lists that task under another bot it lists. `start_task` starts
+ * a task of the bot's own, so its call is never one; a task or bot the state does not list draws
+ * nothing.
  */
 function messagedOf(
   item: WorkItem,
@@ -225,7 +226,8 @@ function messagedOf(
   const botId = Object.keys(tasks).find((id) => tasks[id]!.some((each) => each.key === taskId));
   if (botId === undefined || task === null || botId === task.botId) return null;
   const name = bots.find((bot) => bot.id === botId)?.name;
-  return name === undefined ? null : { botId, name, taskId };
+  if (name === undefined) return null;
+  return { botId, name, taskId, ...(item.startedTurnId ? { turnId: item.startedTurnId } : {}) };
 }
 
 /**

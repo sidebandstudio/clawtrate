@@ -1212,7 +1212,7 @@ describe("a sign-in", () => {
     await work.lookAll();
     expect(entry("claude")).toMatchObject({ state: "unknown", canSignIn: true });
     expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
-      value: { result: "started" },
+      value: { result: "started", id: expect.any(String) },
     });
     expect(stand.launches).toEqual([{ command: claudePath, args: ["auth", "login"], cwd, env }]);
   });
@@ -1222,14 +1222,14 @@ describe("a sign-in", () => {
     const claudePath = placeProgram(folder, "claude");
     const codexPath = placeProgram(folder, "codex");
     expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
-      value: { result: "started" },
+      value: { result: "started", id: expect.any(String) },
     });
     expect(await call("agent.sign-in", { agent: "codex" })).toEqual({
-      value: { result: "started" },
+      value: { result: "started", id: expect.any(String) },
     });
     const work = addSubscription("claude");
     expect(await call("agent.sign-in", { subscription: work.id })).toEqual({
-      value: { result: "started" },
+      value: { result: "started", id: expect.any(String) },
     });
     expect(stand.launches).toEqual([
       { command: claudePath, args: ["auth", "login"], cwd, env },
@@ -1280,7 +1280,7 @@ describe("a sign-in", () => {
     expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
       value: { result: "failed", reason: "signing-in" },
     });
-    expect(await first).toEqual({ value: { result: "started" } });
+    expect(await first).toEqual({ value: { result: "started", id: expect.any(String) } });
     await call("agent.sign-in.stop", { agent: "claude" });
     claude.state.signed = "yes";
     expect(await call("agent.sign-in", { agent: "claude" })).toEqual({

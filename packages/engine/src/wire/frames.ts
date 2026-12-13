@@ -535,7 +535,7 @@ export interface HandoffOutcome {
   stop: HandoffStop;
 }
 
-/** A work item's `startedTaskId` is at most this long; a client drops a longer one. */
+/** A work item's started task and turn ids are at most this long; a client drops a longer one. */
 export const MAX_STARTED_TASK_ID_CHARS = 128;
 
 export interface WorkItem {
@@ -555,6 +555,11 @@ export interface WorkItem {
   ordinal: number;
   /** On a call of `message_bot` or `start_task` that started a task: that task's id. */
   startedTaskId?: string;
+  /**
+   * And that task's first turn, the one the call's message started, when the record bound it:
+   * none for a task started before it kept one (schema 37), or from an engine before this field.
+   */
+  startedTurnId?: string;
   /**
    * When the engine recorded the item's first event, running, by its own clock; none on an item
    * first reported already done, or from an engine before it kept one.
@@ -605,6 +610,12 @@ export const isKnown = (value: unknown): value is KnownAgent =>
 
 /** Why a request naming a known agent this engine does not offer yet is refused. */
 export const NOT_OFFERED_LINE = "This version of Clawtrate can't run that agent.";
+
+/** Why Undo of an import leaves a chat it added: something was written in it since. */
+export const CHAT_WRITTEN_IN = "That chat has new messages since it was brought over.";
+
+/** Why Undo of an import leaves a chat it added: the person changed it, or put a file in it. */
+export const CHAT_CHANGED = "That chat changed after it was brought over.";
 
 /**
  * Whether a kind's turns need a model the person chose: one the bot keeps for the subscription it
@@ -959,6 +970,11 @@ export interface ShellAgent {
   signingIn: boolean;
   /** How the last sign-in the engine started for it ended; null before one has. */
   lastSignIn: SignInEnd | null;
+  /**
+   * That sign-in's own mark, as its start gave it (`agent.sign-in`); null before one has ended.
+   * Absent from an engine from before it.
+   */
+  lastSignInId?: string | null;
   /**
    * Why the last look did not finish, while it is the last one: cut by its deadline or the
    * engine's close (`timed-out`), it failed (`failed`), or the program was there but could not be

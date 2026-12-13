@@ -19,9 +19,6 @@
     - button "studio-mac Last seen Sat, Nov 14 5:40 PM"
     - status: Seeing a machine's approvals needs admin access.
     - button "Paired devices"
-    - region "Access":
-      - text: Device access needed.
-      - button "Request access"
   - status
 - navigation "Bots":
   - button "Routines"
@@ -150,8 +147,6 @@
     - switch "Ask before changes" [disabled]
     - button "Memory"
     - 'button "Usage: 1.64M of 2.5M tokens this week. Open."': Usage 1.64M of 2.5M tokens this week
-    - heading "Runs on" [level=3]
-    - 'button "Where Otto runs: Command setting: media-box. Open."': "Where Otto runs Command setting: media-box"
     - heading "Manage" [level=3]
     - button "Duplicate…" [disabled]
     - button "About Duplicate"

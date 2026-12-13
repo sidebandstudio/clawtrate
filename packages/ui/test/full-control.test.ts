@@ -1,5 +1,6 @@
 // The consent line on the address form (docs/design/setup-effortless.md §2, "Consent before
-// Connect"), and what a full pairing granted less says it is missing (§8).
+// Connect"), what a full pairing granted less says it is missing (§8), and the conversation's
+// access bar when the connection stops.
 import {
   initialState,
   type ClawtrateBridge,
@@ -11,10 +12,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { AccessBar } from "../src/AccessBar.tsx";
-import { AdminBar } from "../src/bots/parts.tsx";
 import { ConnectScreen } from "../src/ConnectScreen.tsx";
 import { CONSENT_LINE, notGranted, WHAT_IT_MEANS } from "../src/FullControl.tsx";
-import { DeviceBar } from "../src/machines/Machines.tsx";
 
 const base: HostInfo = { kind: "desktop", version: "test", devGateway: null };
 
@@ -136,59 +135,8 @@ describe("what a full pairing granted less is missing", () => {
   });
 });
 
-describe("the admin and device bars of a full pairing", () => {
-  const six = [
-    "operator.read",
-    "operator.write",
-    "operator.approvals",
-    "operator.questions",
-    "operator.admin",
-    "operator.pairing",
-  ];
-  const LESS = "OpenClaw granted less than full control.";
-  const bars = (connection: ConnectionState) =>
-    [
-      createElement(AdminBar, { connection, info: base, need: "Changing a bot needs it." }),
-      createElement(DeviceBar, { connection, info: base }),
-    ].map((bar) =>
-      renderToStaticMarkup(
-        createElement(BridgeProvider, {
-          bridge: { info: base } as ClawtrateBridge,
-          children: bar,
-        }),
-      ),
-    );
-
-  it("F-522: granted less, each says so and offers no request", () => {
-    const narrowed: ConnectionState = {
-      ...initialState.connection,
-      status: "connected",
-      scopes: ["operator.read"],
-      fullPairing: true,
-    };
-    for (const html of bars(narrowed)) {
-      expect(html).toContain(LESS);
-      expect(html).not.toContain("<button");
-    }
-  });
-
-  it("while a pairing that holds all six reconnects, neither says it was granted less", () => {
-    // A drop clears what the connection may do until the next hello; the pairing is still a full one.
-    const reconnecting: ConnectionState = {
-      ...initialState.connection,
-      status: "reconnecting",
-      scopes: six,
-      canWrite: false,
-      canAdmin: false,
-      fullPairing: true,
-    };
-    for (const html of bars(reconnecting)) {
-      expect(html).not.toContain(LESS);
-      expect(html).not.toContain("<button");
-    }
-  });
-
-  it("when the connection stops during an upgrade, every access bar stops waiting and says why", () => {
+describe("the conversation's access bar when the connection stops", () => {
+  it("when the connection stops during an upgrade, the access bar stops waiting and says why", () => {
     const stopped = (scopes: string[]): ConnectionState => ({
       ...initialState.connection,
       status: "error",
@@ -203,37 +151,22 @@ describe("the admin and device bars of a full pairing", () => {
         stopped: true,
       },
     });
-    const rendered = [
-      createElement(AccessBar, {
-        bot: "Otto",
-        connection: stopped(["operator.read", "operator.write"]),
-        info: base,
-      }),
-      createElement(AdminBar, {
-        connection: stopped(["operator.read", "operator.write", "operator.admin"]),
-        info: base,
-        need: "Changing a bot needs it.",
-      }),
-      createElement(DeviceBar, {
-        connection: stopped(["operator.read", "operator.pairing"]),
-        info: base,
-      }),
-    ].map((bar) =>
-      renderToStaticMarkup(
-        createElement(BridgeProvider, {
-          bridge: { info: base } as ClawtrateBridge,
-          children: bar,
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: { info: base } as ClawtrateBridge,
+        children: createElement(AccessBar, {
+          bot: "Otto",
+          connection: stopped(["operator.read", "operator.write"]),
+          info: base,
         }),
-      ),
+      }),
     );
-    for (const html of rendered) {
-      expect(html).toContain("The connection stopped before an answer came.");
-      expect(html).toContain("Pair this device again.");
-      expect(html).not.toContain("Waiting for the gateway");
-      expect(html).not.toContain("Couldn&#x27;t send the request.");
-      expect(html).not.toContain("Try again");
-      expect(html).not.toContain("Request again");
-      expect(html).not.toContain("<button");
-    }
+    expect(html).toContain("The connection stopped before an answer came.");
+    expect(html).toContain("Pair this device again.");
+    expect(html).not.toContain("Waiting for the gateway");
+    expect(html).not.toContain("Couldn&#x27;t send the request.");
+    expect(html).not.toContain("Try again");
+    expect(html).not.toContain("Request again");
+    expect(html).not.toContain("<button");
   });
 });
