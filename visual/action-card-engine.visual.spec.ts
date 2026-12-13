@@ -156,6 +156,8 @@ async function opened(page: Page) {
 async function gapToReply(page: Page, card: Locator) {
   const reply = transcript(page).locator(".bubble", { hasText: REPLY });
   await expect(reply).toHaveCount(1);
+  // A new card rises 4 px into place: measured where it comes to rest.
+  await card.evaluate((node) => Promise.all(node.getAnimations().map((each) => each.finished)));
   const end = await card.evaluate((node) => node.getBoundingClientRect().bottom);
   const start = await reply.evaluate((node) => node.getBoundingClientRect().top);
   return { end, start };
