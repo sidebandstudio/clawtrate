@@ -234,9 +234,11 @@ export function WorkPanel({
       }
     } catch (failure) {
       const now = bridge.getState().bots.find((each) => each.id === open.botId);
+      // Only the edit that failed moves on: an earlier one's refusal landing late leaves a newer
+      // edit as it is.
       if (now)
         setHeroEdit((current) =>
-          current?.botId === open.botId && current.field === open.field
+          current === open
             ? { ...current, seen: open.field === "name" ? now.name : now.theme }
             : current,
         );
@@ -248,11 +250,21 @@ export function WorkPanel({
       throw failure;
     }
   };
-  const endHeroEdit = (field: HeroEdit["field"]) => {
+  // A save ends only its own field: one that lands after the other field opened leaves that field,
+  // its text and its focus as they are (#2678).
+  const heroOpen = useRef<HeroEdit | null>(null);
+  useEffect(() => {
+    heroOpen.current = heroEdit;
+  }, [heroEdit]);
+  const endHeroEdit = (ended: HeroEdit) => {
+    if (heroOpen.current !== ended) return;
     setHeroEdit(null);
-    requestAnimationFrame(() =>
-      heroRef.current?.querySelector<HTMLElement>(`[data-hero="${field}"]`)?.focus(),
-    );
+    requestAnimationFrame(() => {
+      // Focus taken since, by a newer field or any other control, stays where it is.
+      const at = document.activeElement;
+      if (at !== null && at !== document.body) return;
+      heroRef.current?.querySelector<HTMLElement>(`[data-hero="${ended.field}"]`)?.focus();
+    });
   };
   const editing =
     pictureSession !== null &&
@@ -351,7 +363,7 @@ export function WorkPanel({
               seen={heroEditing ? heroEdit.seen : null}
               onOpen={openHeroEdit}
               onSave={(text) => (heroEditing ? saveHero(heroEdit, text) : Promise.resolve())}
-              onDone={endHeroEdit}
+              onDone={() => heroEditing && endHeroEdit(heroEdit)}
             />
           </div>
         )}
