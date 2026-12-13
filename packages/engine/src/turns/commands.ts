@@ -36,6 +36,7 @@ import type {
   Handoff,
   HandoffStop,
   LinkState,
+  Message,
   NewEffect,
   NewEvent,
   Payload,
@@ -486,23 +487,33 @@ const NOT_YOURS_TO_CHANGE = "That message is not yours to change.";
 export const NOT_IN_TASK = "That message is not in this task.";
 
 /**
- * The message of `taskId` a reply answers, as the reply keeps it: undefined when it answers none,
+ * The bot that wrote a message of `task`, by id, or null for the person's own: a bot's message is
+ * its task's bot's; a routine's is no bot's, though it names its own bot in `fromBot`; another
+ * bot's message names it in `fromBot`. A bot's brief for a task it started with `start_task` is
+ * stored in the person's place: it is the message whose first turn the task's handoff is bound
+ * to, written by the bot that started the task. A task started before handoffs were kept has none.
+ */
+function writerOf(state: StateView, task: Task, message: Message): string | null {
+  if (message.role === "bot") return task.botId;
+  if (message.checkInId !== null) return null;
+  if (message.fromBot !== null) return message.fromBot;
+  const turn = state.turnOfMessage(message.id);
+  const handoff = turn === undefined ? undefined : state.handoffTo(turn.id);
+  return handoff?.taskId === task.id ? (task.startedBy?.botId ?? null) : null;
+}
+
+/**
+ * The message of `task` a reply answers, as the reply keeps it: undefined when it answers none,
  * null when `id` names no message of that task.
  */
-function repliedTo(state: StateView, taskId: string, id: unknown): MessageReply | null | undefined {
+function repliedTo(state: StateView, task: Task, id: unknown): MessageReply | null | undefined {
   if (id === undefined) return undefined;
   const message = typeof id === "string" ? state.message(id) : undefined;
-  if (message === undefined || message.taskId !== taskId) return null;
+  if (message === undefined || message.taskId !== task.id) return null;
   const files = message.file === null ? message.files : [message.file];
   const words = message.text.trim() || files.map((file) => file.name).join(", ");
-  // A routine names its own bot in `fromBot`: it is not that bot's words.
-  const by =
-    message.role === "bot"
-      ? state.task(taskId)?.botId
-      : message.checkInId === null
-        ? message.fromBot
-        : null;
-  const from = by == null ? null : (state.bot(by)?.name ?? null);
+  const by = writerOf(state, task, message);
+  const from = by === null ? null : (state.bot(by)?.name ?? null);
   return { messageId: message.id, text: cleanText(words, REPLY_PREVIEW_CHARS), from };
 }
 
@@ -526,7 +537,7 @@ const PERSON: Record<string, Decider> = {
     const checked = checkedMessage(state, taskId, command.payload, true);
     if ("refused" in checked) return checked;
     const { body } = checked;
-    const replyTo = repliedTo(state, taskId, command.payload.replyTo);
+    const replyTo = repliedTo(state, task, command.payload.replyTo);
     if (replyTo === null) return { refused: NOT_IN_TASK };
     // Sent by a client: the one kind of message that can run one of the agent's commands.
     const carries = { byClient: true as const, ...checked.carries, ...(replyTo && { replyTo }) };

@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { EngineRecord } from "../src/index.ts";
+import { SCHEMA_VERSION } from "../src/schema.ts";
 import { NOT_IN_TASK } from "../src/turns/commands.ts";
 import { REPLY_PREVIEW_CHARS } from "../src/wire/frames.ts";
 import {
@@ -63,6 +64,67 @@ describe("a reply in a thread", () => {
     expect(long.startsWith(kept!.text)).toBe(true);
   });
 
+  it("names the bot that started its task on a reply to the task's brief, and no bot on the person's later message there", () => {
+    const record = testRecord();
+    const parent = taskIdOf(createTask(record));
+    const turnId = String(sendMessage(record, parent, "send-1").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId });
+    const startedBy = { botId: "bot-1", taskId: parent, turnId, tool: "start_task" };
+    const started = run(record, "task.start", {
+      botId: "bot-1",
+      text: "Water the beds",
+      startedBy,
+    });
+    const taskId = String(started.events[0]?.taskId);
+    // The brief is kept in the person's place, with no `fromBot`.
+    const brief = record.snapshot(taskId).messages[0]!;
+    expect(brief).toMatchObject({ role: "person", fromBot: null, checkInId: null });
+    const later = String(
+      run(record, "message.send", { taskId, text: "Also the roses" }).events[0]?.payload.messageId,
+    );
+    expect(reply(record, taskId, brief.id).events[0]?.payload.replyTo).toEqual({
+      messageId: brief.id,
+      text: "Water the beds",
+      from: "Bot",
+    });
+    expect(reply(record, taskId, later).events[0]?.payload.replyTo).toEqual({
+      messageId: later,
+      text: "Also the roses",
+      from: null,
+    });
+  });
+
+  it("names no bot on a reply to a routine's message, though the bot made the routine and its task", () => {
+    const record = testRecord();
+    const parent = taskIdOf(createTask(record));
+    const schedule = { kind: "once", at: 5000 };
+    const made = run(record, "checkin.schedule", {
+      botId: "bot-1",
+      taskId: parent,
+      text: "Check the beds",
+      target: "new-task",
+      schedule,
+    });
+    expect(made.receipt.error).toBeNull();
+    const checkInId = String((made.events[0]?.payload.checkIn as { id: string }).id);
+    const fired = record.commit({
+      id: "fire-1",
+      kind: "checkin.fire",
+      payload: { checkInId, slot: 5000 },
+      at: 5000,
+    });
+    const sent = fired.events.find((event) => event.kind === "message.sent")!;
+    const taskId = sent.taskId!;
+    const routine = record.snapshot(taskId).messages[0]!;
+    expect(routine).toMatchObject({ role: "person", fromBot: "bot-1", checkInId });
+    expect(record.snapshot(taskId).task?.startedBy).toMatchObject({ botId: "bot-1" });
+    expect(reply(record, taskId, routine.id).events[0]?.payload.replyTo).toEqual({
+      messageId: routine.id,
+      text: "Check the beds",
+      from: null,
+    });
+  });
+
   it("is refused, and nothing is written, for a message of another task, one that does not exist or no id", () => {
     const record = testRecord();
     const { taskId } = answered(record);
@@ -77,7 +139,7 @@ describe("a reply in a thread", () => {
   });
 });
 
-describe("migration 40", () => {
+describe("the replies' migration", () => {
   it("adds the replies' references: a message sent before answers none, and one sent after keeps its own", () => {
     const path = recordPath();
     const before = testRecord(path);
@@ -101,7 +163,7 @@ describe("migration 40", () => {
     const raw = new DatabaseSync(path);
     onTestFinished(() => raw.close());
     expect(raw.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()).toEqual({
-      value: "40",
+      value: String(SCHEMA_VERSION),
     });
   });
 });
