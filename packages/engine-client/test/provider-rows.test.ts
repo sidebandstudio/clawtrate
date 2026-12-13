@@ -221,7 +221,7 @@ describe("Refresh on the engine", () => {
 });
 
 describe("Providers' looks at added subscriptions", () => {
-  /** A client with `count` added subscriptions, whose looks `call` answers. */
+  /** A client with `count` added subscriptions, `s0` on, whose looks `call` answers. */
   function client(count: number, call: (payload: { subscription: string }) => Promise<unknown>) {
     const accounts = [
       { id: "codex:codex", provider: "codex", kind: "subscription", subscription: "codex" },
@@ -233,7 +233,7 @@ describe("Providers' looks at added subscriptions", () => {
       })),
     ];
     const state = {
-      connection: { gatewayId: "engine", target: 1, connectedAt: 9 },
+      connection: { gatewayId: "engine", target: 1, connectedAt: 9, hello: 1 },
       accounts: { accounts },
     };
     const calls: string[] = [];
@@ -249,45 +249,106 @@ describe("Providers' looks at added subscriptions", () => {
       ACCOUNT_COMMANDS.refreshAccounts({ type: "refreshAccounts", named: true }, {
         client: fake,
       } as unknown as Parameters<typeof ACCOUNT_COMMANDS.refreshAccounts>[1]);
-    return { state, calls, refresh };
+    /** Another welcome: the same engine and target, the same millisecond. */
+    const welcome = () => {
+      state.connection = { ...state.connection, hello: state.connection.hello + 1 };
+    };
+    return { state, calls, refresh, welcome };
   }
+  const ids = (from: number, to: number) =>
+    Array.from({ length: to - from }, (_, n) => `s${from + n}`);
+  const answered = async () => {
+    await new Promise((done) => setTimeout(done, 1));
+  };
 
-  it("run two at a time, and at most the first 24 of many", async () => {
+  it("run two at a time, and at most 24 in a pass", async () => {
     let running = 0;
     let most = 0;
     const { calls, refresh } = client(40, async () => {
       running += 1;
       most = Math.max(most, running);
-      await new Promise((done) => setTimeout(done, 1));
+      await answered();
       running -= 1;
     });
     await refresh();
     expect(most).toBe(NAMED_LOOKS_AT_ONCE);
     expect(NAMED_LOOKS_AT_ONCE).toBe(2);
-    expect(calls).toHaveLength(NAMED_LOOKS_MAX);
     expect(NAMED_LOOKS_MAX).toBe(24);
-    expect(new Set(calls).size).toBe(24);
+    expect(calls).toEqual(ids(0, 24));
   });
 
-  it("once the connection is replaced, none left is sent on the new one", async () => {
+  it("two passes over 40 reach all 40, the 16 not yet looked at first on the second", async () => {
+    const { calls, refresh } = client(40, answered);
+    await refresh();
+    const first = calls.splice(0);
+    await refresh();
+    expect(first).toEqual(ids(0, 24));
+    expect(calls.slice(0, 16)).toEqual(ids(24, 40));
+    expect(calls).toEqual([...ids(24, 40), ...ids(0, 8)]);
+    expect(new Set([...first, ...calls]).size).toBe(40);
+  });
+
+  it("a welcome in the same millisecond stops the pass: nothing more is sent, and what wasn't sent comes first next", async () => {
     const held: (() => void)[] = [];
-    const { state, calls, refresh } = client(6, () => new Promise<void>((done) => held.push(done)));
+    const { calls, refresh, welcome } = client(
+      6,
+      () => new Promise<void>((done) => held.push(done)),
+    );
     const done = refresh();
     await Promise.resolve();
     expect(calls).toEqual(["s0", "s1"]);
-    // A reconnect: the same engine, a new hello.
-    state.connection = { ...state.connection, connectedAt: 10 };
+    welcome();
+    // The two in flight finish; they start nothing.
     for (const answer of held.splice(0)) answer();
     await done;
     expect(calls).toEqual(["s0", "s1"]);
+    // The next pass, on the new welcome, starts with what the cut-off one never sent.
+    calls.splice(0);
+    const next = refresh();
+    await Promise.resolve();
+    for (let n = 0; n < 6 && held.length > 0; n++) {
+      for (const answer of held.splice(0)) answer();
+      await answered();
+    }
+    await next;
+    expect(calls).toEqual(["s2", "s3", "s4", "s5", "s0", "s1"]);
   });
 
-  it("a refused look holds up none of the rest", async () => {
-    const { calls, refresh } = client(4, async ({ subscription }) => {
+  it("a refused look counts as its turn and starves none after it", async () => {
+    const { calls, refresh } = client(30, async ({ subscription }) => {
       if (subscription === "s0")
         throw new Error("That subscription's folder has moved or changed.");
     });
     await expect(refresh()).resolves.toBeUndefined();
-    expect(calls).toEqual(["s0", "s1", "s2", "s3"]);
+    expect(calls).toEqual(ids(0, 24));
+    calls.splice(0);
+    await refresh();
+    expect(calls.slice(0, 6)).toEqual(ids(24, 30));
+    expect(calls).toEqual([...ids(24, 30), ...ids(0, 18)]);
+  });
+
+  it("a second Refresh while a pass runs on the same connection starts none", async () => {
+    const held: (() => void)[] = [];
+    const { calls, refresh } = client(30, () => new Promise<void>((done) => held.push(done)));
+    const one = refresh();
+    const two = refresh();
+    await Promise.resolve();
+    expect(calls).toEqual(["s0", "s1"]);
+    while (held.length > 0) {
+      for (const answer of held.splice(0)) answer();
+      await answered();
+    }
+    await Promise.all([one, two]);
+    expect(calls).toEqual(ids(0, 24));
+  });
+
+  it("a subscription no longer listed is never sent and leaves the turns", async () => {
+    const { state, calls, refresh } = client(30, answered);
+    await refresh();
+    calls.splice(0);
+    state.accounts.accounts = state.accounts.accounts.filter((each) => each.id !== "codex:s25");
+    await refresh();
+    expect(calls).not.toContain("s25");
+    expect(calls.slice(0, 5)).toEqual(["s24", "s26", "s27", "s28", "s29"]);
   });
 });

@@ -47,46 +47,93 @@ async function folderAfter(client: EngineClient, subscriptionId: string): Promis
 }
 
 /**
- * How many added subscriptions' looks Providers' Refresh runs at once, and at most in all. Each
- * look starts the agent's program on the engine's computer, so two at a time keeps that computer
- * responsive while a long list still moves; past the first 24, a row keeps what it last said until
- * the next Refresh.
+ * How many added subscriptions' looks Providers' Refresh runs at once, and at most in one pass.
+ * Each look starts the agent's program on the engine's computer, so two at a time keeps that
+ * computer responsive while a long list still moves. Past 24, the passes take turns: each starts
+ * with the subscriptions looked at least recently, never-looked-at first, so every one is reached.
  */
 export const NAMED_LOOKS_AT_ONCE = 2;
 export const NAMED_LOOKS_MAX = 24;
 
-/** The connection as it is now: another engine, another target or a new hello is another one. */
+/** The connection as it is now: another engine, another target or another welcome is another. */
 const connectionNow = (client: EngineClient) => {
-  const { gatewayId, target, connectedAt } = client.state.connection;
-  return `${gatewayId}:${target}:${connectedAt}`;
+  const { gatewayId, target, hello } = client.state.connection;
+  return `${gatewayId}:${target}:${hello}`;
 };
+
+/** The engine as it is now, whatever connection reaches it. */
+const engineNow = (client: EngineClient) => {
+  const { gatewayId, target } = client.state.connection;
+  return `${gatewayId}:${target}`;
+};
+
+/**
+ * What a client remembers of its passes, in memory only, by engine: when each added subscription
+ * was last sent a look (a count, not a time), and the pass running on each connection. It outlasts
+ * a reconnect, so frequent reconnects never keep looking at the same first rows; nothing is kept
+ * past the app's run, when each row says what the engine last found, or "Not checked yet".
+ */
+const passes = new WeakMap<
+  EngineClient,
+  Map<
+    string,
+    {
+      sent: Map<string, number>;
+      count: number;
+      running: { on: string; pass: Promise<void> } | null;
+    }
+  >
+>();
 
 /**
  * Each added subscription looked at on its own folder, so its row on Providers says its own
  * sign-in: an agent's own is looked at with the agents. Only Providers asks (`named`), so no other
- * screen starts a look of every folder. Bound by `NAMED_LOOKS_AT_ONCE` and `NAMED_LOOKS_MAX`, and
- * to the connection it began on: once that is replaced, no look left is sent on the new one. One
- * refused, as one whose folder moved is, holds up none of the others. Nothing is written, and an
- * answer changes nothing here: each row follows the engine's shell.
+ * screen starts a look of every folder.
+ * - A pass takes `NAMED_LOOKS_MAX` at most, `NAMED_LOOKS_AT_ONCE` at a time, least recently sent
+ *   first. A look counts once sent, refused or not: a refusal holds up none of the rest.
+ * - A pass is bound to the connection it began on: once another welcome comes, nothing left is
+ *   sent, and what wasn't sent stays first for the next pass.
+ * - A second Refresh while a pass runs on the same connection starts none.
+ * - A subscription no longer listed leaves the turns.
+ * Nothing is written, and an answer changes nothing here: each row follows the engine's shell.
  */
-async function lookAtNamed(client: EngineClient): Promise<void> {
-  const began = connectionNow(client);
-  const left = client.state.accounts.accounts
+function lookAtNamed(client: EngineClient): Promise<void> {
+  let byEngine = passes.get(client);
+  if (byEngine === undefined) passes.set(client, (byEngine = new Map()));
+  const engine = engineNow(client);
+  let known = byEngine.get(engine);
+  if (known === undefined)
+    byEngine.set(engine, (known = { sent: new Map(), count: 0, running: null }));
+  const memory = known;
+  const on = connectionNow(client);
+  if (memory.running?.on === on) return memory.running.pass;
+  const listed = client.state.accounts.accounts
     .filter(
       (account) =>
         account.kind === "subscription" &&
         account.subscription !== undefined &&
         account.subscription !== account.provider,
     )
-    .slice(0, NAMED_LOOKS_MAX)
     .map((account) => account.subscription!);
+  for (const id of memory.sent.keys()) if (!listed.includes(id)) memory.sent.delete(id);
+  const last = (id: string) => memory.sent.get(id) ?? -1;
+  const left = listed
+    .map((id, n) => ({ id, n }))
+    .sort((a, b) => last(a.id) - last(b.id) || a.n - b.n)
+    .slice(0, NAMED_LOOKS_MAX)
+    .map(({ id }) => id);
   const lane = async (): Promise<void> => {
     for (let next = left.shift(); next !== undefined; next = left.shift()) {
-      if (connectionNow(client) !== began) return;
+      if (connectionNow(client) !== on) return;
+      memory.sent.set(next, ++memory.count);
       await client.call("agents.look", { subscription: next }).catch(() => undefined);
     }
   };
-  await Promise.all(Array.from({ length: NAMED_LOOKS_AT_ONCE }, lane));
+  const pass = Promise.all(Array.from({ length: NAMED_LOOKS_AT_ONCE }, lane)).then(() => {
+    if (memory.running?.pass === pass) memory.running = null;
+  });
+  memory.running = { on, pass };
+  return pass;
 }
 
 export const ACCOUNT_COMMANDS = {

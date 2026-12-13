@@ -10,30 +10,37 @@ import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from 
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 const HOUR = 60 * 60_000;
 
+/** An account's changes: a field given as `undefined` is taken away, as an engine that doesn't say. */
+type RowChange = { [K in keyof GatewayAccount]?: GatewayAccount[K] | undefined };
+
 /**
  * Otto on Claude Code's own (Max), Marlow on an added Claude Code "Work" (Team), Pip on Codex's
  * own (Plus); an added Codex "Side project" with no bot. `rows` changes each account by id.
  */
-async function providers(page: Page, rows: Record<string, Partial<GatewayAccount>>) {
+async function providers(page: Page, rows: Record<string, RowChange>) {
   await page.evaluate((rows) => {
     const { clawtrateFixture } = window as unknown as {
       clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
     };
-    const account = (id: string, more: Partial<GatewayAccount>): GatewayAccount => ({
-      id,
-      provider: id.split(":")[0]!,
-      label: "Default",
-      type: null,
-      status: "ok",
-      expiresAt: null,
-      kind: "subscription",
-      made: null,
-      keptBy: null,
-      logoutSupported: false,
-      subscription: id.split(":")[1]!,
-      ...more,
-      ...rows[id],
-    });
+    const account = (id: string, more: Partial<GatewayAccount>): GatewayAccount => {
+      const made: Record<string, unknown> = {
+        id,
+        provider: id.split(":")[0]!,
+        label: "Default",
+        type: null,
+        status: "ok",
+        expiresAt: null,
+        kind: "subscription",
+        made: null,
+        keptBy: null,
+        logoutSupported: false,
+        subscription: id.split(":")[1]!,
+        ...more,
+        ...rows[id],
+      };
+      for (const key of Object.keys(made)) if (made[key] === undefined) delete made[key];
+      return made as GatewayAccount;
+    };
     const accounts = [
       account("claude:claude", { plan: "max", startsHere: true }),
       account("codex:codex", { plan: "plus" }),
@@ -86,7 +93,7 @@ async function providers(page: Page, rows: Record<string, Partial<GatewayAccount
 /** Settings › Providers, with the rows as `rows` changes them; `before` runs as Settings opens. */
 async function openProviders(
   page: Page,
-  rows: Record<string, Partial<GatewayAccount>>,
+  rows: Record<string, RowChange>,
   before?: () => Promise<void>,
 ) {
   await openFixture(page, ADMIN);
@@ -170,6 +177,33 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await providers(page, { "claude:work": { ownSignIn: "not-found" } });
       await expect(line(page, "claude:work")).toHaveText("Not on this Mac");
       await expect(row(page, "claude:work")).toHaveAttribute("data-sign-in", "not-found");
+    });
+
+    test("from an engine that doesn't say, an added row makes no sign-in claim: no hook, no warning, no action", async ({
+      page,
+    }) => {
+      // Its agent's own is signed out; the engine sends nothing of the added ones' own.
+      const settings = await openProviders(page, {
+        "claude:claude": { status: "missing" },
+        "claude:work": { ownSignIn: undefined, status: "missing" },
+      });
+      const work = settings.locator("li", { has: row(page, "claude:work") });
+      await expect(line(page, "claude:work")).toHaveText("Team · 1 bot");
+      await expect(row(page, "claude:work")).not.toHaveAttribute("data-sign-in", /.*/);
+      await expect(work.locator("[data-tone]")).toHaveCount(0);
+      await expect(work.getByRole("button")).toHaveCount(1);
+      // Its agent's own row says what its agent's says.
+      await expect(line(page, "claude:claude")).toHaveText("Signed out. Its bot waits.");
+      await expect(row(page, "claude:claude")).toHaveAttribute("data-sign-in", "missing");
+
+      // Its program positively missing from this Mac is said, still with no sign-in hook or action.
+      await providers(page, {
+        "claude:claude": { status: "not-found" },
+        "claude:work": { ownSignIn: undefined, status: "not-found" },
+      });
+      await expect(line(page, "claude:work")).toHaveText("Not on this Mac");
+      await expect(row(page, "claude:work")).not.toHaveAttribute("data-sign-in", /.*/);
+      await expect(work.getByRole("button")).toHaveCount(1);
     });
 
     test("only Providers asks for the added subscriptions' own looks, once as it opens", async ({
