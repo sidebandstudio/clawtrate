@@ -1,12 +1,12 @@
-// Changing routines in the fixture (docs/design/automation.md sections 9 to
-// 13): the editor and every way a save ends, the switch, Run now, delete, the
-// row's menu, a bot's routines' time zone, the gateway's hook address, and
-// what a connection without admin access sees. The same writes are checked
-// against a real gateway in e2e/routines-edit.spec.ts. The fixture's routines
+// Changing routines in the fixture on the engine (docs/design/automation.md sections 9 to
+// 13): the editor and every way a save ends, the switch, Run now, delete, the row's menu, a
+// bot's routines' time zone, and what a connection without admin access sees. The same writes
+// are checked against a real engine in e2e-engine/routines-edit.spec.ts. The fixture's routines
 // are made up (apps/desktop/src/fixture/routines.ts).
 import type { ClawtrateState, ConnectionState } from "../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { contextFor, moveTarget, NOW, openFixture, sentStamp, SIZES } from "./fixture.ts";
+import { onEngine } from "./routines-helpers.ts";
 
 const ADMIN = "scene=main&routines=on&access=admin";
 const READ = "scene=main&routines=on";
@@ -18,6 +18,7 @@ const row = (page: Page, name: string) =>
 
 async function open(page: Page, query = ADMIN) {
   await openFixture(page, query, "light");
+  await onEngine(page);
   const back = page.getByRole("button", { name: "Back to bots" });
   if (await back.isVisible().catch(() => false)) await back.click();
   await page.getByRole("button", { name: "Routines", exact: true }).click();
@@ -114,8 +115,8 @@ test.describe("1440", () => {
     await editor(page).getByRole("radio", { name: "Some days of the week" }).click();
     await editor(page).getByRole("button", { name: "Fri" }).click();
     await expect(editor(page).getByTestId("preview")).toContainText(
-      // Pip's routines run on London time, so a new one starts there.
-      "Runs on Mondays and Fridays at 8:00 AM, London time. Next: Fri Nov 20, 8:00 AM (3:00 AM your time)",
+      // A new routine runs in this device's zone.
+      "Runs on Mondays and Fridays at 8:00 AM, New York time. Next: Fri Nov 20, 8:00 AM, then Mon Nov 23, Fri Nov 27.",
     );
     await save(page).click();
     await expect(editor(page)).toHaveCount(0);
@@ -145,7 +146,7 @@ test.describe("1440", () => {
     await editor(page).getByLabel("Cron expression").fill("*/5 * * * *");
     await expect(editor(page)).not.toContainText("at least 5 minutes apart");
     await editor(page).getByLabel("Cron expression").fill("99 * * * *");
-    await expect(editor(page)).toContainText("The gateway can't read this");
+    await expect(editor(page)).toContainText("This Mac can't read this");
   });
 
   test("F-195: Save explains a one-shot time that passed while the editor was open", async ({
@@ -195,7 +196,7 @@ test.describe("1440", () => {
     await fillNew(page, "Kept name");
     await save(page).click();
     await expect(editor(page).getByTestId("editor-refused")).toContainText(
-      "The gateway didn't save this. invalid cron.add params: CronPattern",
+      "This Mac didn't save this. invalid cron.add params: CronPattern",
     );
     await expect(editor(page).getByLabel("Name")).toHaveValue("Kept name");
     await expect(save(page)).toBeEnabled();
@@ -312,7 +313,7 @@ test.describe("1440", () => {
     const note = editor(page).getByTestId("editor-unknown");
     await expect(note).toContainText("No answer in 30 seconds.");
     await note.getByRole("button", { name: "Check now" }).click();
-    await expect(note).toContainText("The gateway still has this routine as it was.");
+    await expect(note).toContainText("This Mac still has this routine as it was.");
     await expect(editor(page).getByTestId("editor-changed")).toHaveCount(0);
     await page.evaluate(() => (window as unknown as { releaseSave(): void }).releaseSave());
     await expect(editor(page)).toHaveCount(0);
@@ -346,7 +347,7 @@ test.describe("1440", () => {
     const note = editor(page).getByTestId("editor-unknown");
     await expect(note).toContainText("No answer in 30 seconds.");
     await note.getByRole("button", { name: "Check now" }).click();
-    await expect(note).toContainText("The gateway still has this routine as it was.");
+    await expect(note).toContainText("This Mac still has this routine as it was.");
     await expect(conflict).toHaveCount(0);
     await page.evaluate(() => (window as unknown as { releaseSave(): void }).releaseSave());
     await expect(editor(page)).toHaveCount(0);
@@ -406,22 +407,12 @@ test.describe("1440", () => {
     await expect(view(page).getByRole("heading", { name: "Morning digest, short" })).toBeVisible();
   });
 
-  test("F-189: a schedule the form doesn't write is shown as written, and a reminder's text is shown, not edited", async ({
-    page,
-  }) => {
+  test("F-189: a schedule the form doesn't write is shown as written", async ({ page }) => {
     await openPage(page, "Certificate renewal");
     await view(page).getByRole("button", { name: "Edit", exact: true }).click();
     await expect(editor(page).getByTestId("locked")).toContainText(
-      "This schedule was set on the gateway.",
+      "This schedule can't be changed in this editor.",
     );
-    await editor(page).getByRole("button", { name: "Cancel" }).click();
-    await view(page).getByRole("button", { name: "Back to routines" }).click();
-    await row(page, "Stretch break").locator(".r-row-main").click();
-    await view(page).getByRole("button", { name: "Edit", exact: true }).click();
-    // A reminder's text is shown, not edited: a save never sends its payload.
-    await expect(editor(page).getByRole("textbox", { name: "Reminder" })).toHaveCount(0);
-    await expect(editor(page)).toContainText("Time to stand up and stretch.");
-    await expect(editor(page)).toContainText("This reminder's text was set on the gateway.");
   });
 
   test("F-189: losing admin while editing keeps what was typed, and the next save after it is granted works", async ({
@@ -430,7 +421,6 @@ test.describe("1440", () => {
     await open(page);
     await fillNew(page, "Survives");
     await setAdmin(page, false);
-    await expect(editor(page).getByTestId("admin-bar")).toContainText("Admin access needed.");
     await expect(save(page)).toHaveCount(0);
     await expect(editor(page).getByLabel("Name")).toHaveValue("Survives");
     await setAdmin(page, true);
@@ -438,7 +428,7 @@ test.describe("1440", () => {
     await expect(view(page).getByRole("heading", { name: "Survives" })).toBeVisible();
   });
 
-  test("F-189: a save before the gateway confirms its identity is refused, and the same draft saves once it is", async ({
+  test("F-189: a save before the engine confirms its identity is refused, and the same draft saves once it is", async ({
     page,
   }) => {
     await open(page);
@@ -446,15 +436,17 @@ test.describe("1440", () => {
     await setConnection(page, { gatewayId: null });
     await fillNew(page);
     await save(page).click();
-    await expect(editor(page)).toContainText("The gateway hasn't confirmed its identity yet");
-    // The gateway this draft belongs to confirms: the editor binds to it and saves.
+    await expect(editor(page)).toContainText(
+      "This changed while you were editing, so nothing was sent.",
+    );
+    // The engine this draft belongs to confirms: the editor binds to it and saves.
     await setConnection(page, { gatewayId });
     await save(page).click();
     await expect(editor(page)).toHaveCount(0);
     await expect(view(page).getByRole("heading", { name: "Weekly reading list" })).toBeVisible();
   });
 
-  test("F-189: an editor that opened while the identity was loading closes when another gateway confirms", async ({
+  test("F-189: an editor that opened while the identity was loading closes when another engine confirms", async ({
     page,
   }) => {
     await open(page);
@@ -470,7 +462,9 @@ test.describe("1440", () => {
     // (an unbound one would have closed at the new hello, before this click is handled),
     // and its save is refused rather than sent.
     await save(page).click();
-    await expect(editor(page)).toContainText("The gateway hasn't confirmed its identity yet");
+    await expect(editor(page)).toContainText(
+      "This changed while you were editing, so nothing was sent.",
+    );
     await setConnection(page, { gatewayId: "another gateway" });
     await expect(editor(page)).toHaveCount(0);
   });
@@ -833,7 +827,7 @@ test.describe("1440", () => {
     await dialog.getByLabel("Time zone").selectOption("Europe/Berlin");
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect(dialog.getByTestId("zone-failed")).toHaveText(
-      "The gateway has 3 more of Otto's routines than Clawtrate can list, so nothing was changed.",
+      "This Mac has 3 more of Otto's routines than Clawtrate can list, so nothing was changed.",
     );
     await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
     await expect(page.getByTestId("b-announcer")).not.toHaveText(/Changed the time zone/u);
@@ -849,42 +843,12 @@ test.describe("1440", () => {
     );
   });
 
-  test("F-349 F-358: with admin and the gateway's hooks on, the page shows their address to copy; a routine has none of its own", async ({
-    page,
-    context,
-  }) => {
-    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-    await openPage(page, "Morning digest", `${ADMIN}&hooks=on`);
-    const facts = view(page).getByTestId("routine-facts");
-    await expect(facts).toContainText(
-      "This gateway's webhooks start a bot directly, not a routine.",
-    );
-    const hooks = view(page).getByTestId("gateway-hooks");
-    await hooks.getByText("Gateway webhooks").click();
-    await expect(hooks).toContainText("POST to http://127.0.0.1:18789/hooks/agent");
-    await expect(hooks).toContainText("Key: kept on the gateway.");
-    await hooks.getByRole("button", { name: "Copy the webhook address" }).click();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
-      "http://127.0.0.1:18789/hooks/agent",
-    );
-    await openPage(page, "Morning digest");
-    await expect(view(page).getByTestId("gateway-hooks")).toHaveCount(0);
-    await openPage(page, "Morning digest", `${READ}&hooks=on`);
-    await expect(view(page).getByTestId("gateway-hooks")).toHaveCount(0);
-  });
-
-  test("without admin nothing that writes is offered anywhere, and the foot says how to ask for admin", async ({
-    page,
-  }) => {
+  test("without admin nothing that writes is offered anywhere", async ({ page }) => {
     await open(page, READ);
     await expect(view(page).getByRole("switch")).toHaveCount(0);
     await expect(view(page).getByTestId("new-routine")).toHaveCount(0);
-    await expect(view(page).getByTestId("admin-bar")).toContainText(
-      "Read-only. Creating and changing routines needs admin access.",
-    );
-    await expect(
-      view(page).getByTestId("admin-bar").getByRole("button", { name: "Request admin access" }),
-    ).toBeVisible();
+    // The engine gives a device its access when it is let in: there is nothing to ask for.
+    await expect(view(page).getByTestId("admin-bar")).toHaveCount(0);
     await row(page, "Morning digest").locator(".r-row-main").click({ button: "right" });
     await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText(["Open"]);
     await page.keyboard.press("Escape");
@@ -894,20 +858,6 @@ test.describe("1440", () => {
     await view(page).getByRole("button", { name: "Back to routines" }).click();
     await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Otto" });
     await expect(view(page).getByTestId("routines-zone")).not.toContainText("Change");
-  });
-
-  test("admin is asked for only by its button, and once granted the controls appear", async ({
-    page,
-  }) => {
-    await open(page, `${READ}&admin=grant`);
-    await expect(view(page).getByTestId("admin-bar")).toContainText("Read-only.");
-    await view(page)
-      .getByTestId("admin-bar")
-      .getByRole("button", { name: "Request admin access" })
-      .click();
-    await expect(view(page).getByTestId("admin-bar")).toContainText("Admin access granted.");
-    await expect(view(page).getByRole("switch")).toHaveCount(8);
-    await expect(view(page).getByTestId("new-routine")).toBeVisible();
   });
 
   test("deleting a routine elsewhere while its page is open leaves no controls that change it", async ({

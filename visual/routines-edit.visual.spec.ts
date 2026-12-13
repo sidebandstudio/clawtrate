@@ -1,4 +1,4 @@
-// Changing routines (docs/design/automation.md sections 9 to 11) against
+// Changing routines on the engine (docs/design/automation.md sections 9 to 11) against
 // approved baselines, in light and dark at 1440, 1100 and 800 px and at phone
 // width: the list and a page with admin access, the editor empty, filled, with
 // a validation error, refused, in doubt, changed elsewhere and with a
@@ -7,6 +7,7 @@
 // fixture's routines are made up (apps/desktop/src/fixture/routines.ts).
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, settle, SIZES, THEMES } from "./fixture.ts";
+import { onEngine } from "./routines-helpers.ts";
 
 type Scene = { name: string; query?: string; ready: (page: Page, phone: boolean) => Promise<void> };
 
@@ -155,6 +156,7 @@ for (const size of SIZES) {
       for (const scene of SCENES) {
         test(`routines: ${scene.name}`, async ({ page }) => {
           await openFixture(page, scene.query ?? ADMIN, theme);
+          await onEngine(page);
           await scene.ready(page, size.phone === true);
           await settle(page);
           await expect(page).toHaveScreenshot(`routines-${scene.name}-${theme}-${size.name}.png`);
@@ -167,6 +169,7 @@ for (const size of SIZES) {
       test.use(contextFor(size, "light"));
       test("routines: row-menu", async ({ page }) => {
         await openFixture(page, ADMIN, "light");
+        await onEngine(page);
         await routines(page, false);
         await row(page, "Morning digest").locator(".r-row-main").click({ button: "right" });
         await expect(page.getByRole("menu")).toBeVisible();
