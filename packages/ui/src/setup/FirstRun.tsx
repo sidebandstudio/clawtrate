@@ -6,6 +6,7 @@
 import {
   defaultAvatar,
   type AgentInstallEnd,
+  type ClawtrateBridge,
   type EngineAgent,
   type EngineAgentKind,
   type GatewayAccount,
@@ -40,6 +41,8 @@ interface Done {
   /** The engine showed this install's installer running while it was pending. */
   installerRan?: true | undefined;
   signIn?: "pending" | "started" | "running" | "failed" | undefined;
+  /** The sign-in's own mark, from its start's answer, where the engine gives one. */
+  attempt?: string | undefined;
   command?: boolean;
   /** Presses of Sign in on another computer: each starts the sign-in by code. */
   awayPress?: number;
@@ -125,6 +128,28 @@ function httpsPage(url: string): string | null {
 }
 
 /** An away sign-in under way, as its one answer gave it: held by this step alone, never kept. */
+/** How a sign-in's end reads on the page: none for one that finished. */
+const endOf = (ended: EngineAgent["lastSignIn"]): "refused" | "expired" | "failed" | null =>
+  ended === "code-refused"
+    ? "refused"
+    : ended === "expired"
+      ? "expired"
+      : ended === "finished"
+        ? null
+        : "failed";
+
+/**
+ * Whether the row says the sign-in `id` started has ended, and how: by its own mark, which its end
+ * carries, so an earlier sign-in's end is never taken for it, whichever came first, its end or the
+ * answer that started it. Undefined while it hasn't, or where the engine gives no mark.
+ */
+const endedOf = (row: EngineAgent | undefined, id: string | undefined) =>
+  id !== undefined && row?.lastSignInId === id ? { end: endOf(row.lastSignIn) } : undefined;
+
+/** The agent's row as the bridge has it now, which can be ahead of the page's own. */
+const engineAgentOf = (bridge: ClawtrateBridge, agent: EngineAgentKind) =>
+  bridge.getState().engineAgents?.find((each) => each.agent === agent);
+
 type Held =
   | { way: "paste"; url: string; expiresAt: number; hello: number; opened: boolean; sent: boolean }
   | { way: "device"; url: string; code: string; expiresAt: number; hello: number };
@@ -155,13 +180,15 @@ function AwaySignIn({
   const bridge = useBridge();
   const { agent } = row;
   const facts = AGENT_FACTS[agent];
-  const [held, setHeld] = useState<(Held & { running?: boolean }) | null>(null);
+  const [held, setHeld] = useState<(Held & { running?: boolean; id?: string }) | null>(null);
   const [end, setEnd] = useState<"refused" | "expired" | "failed" | null>(null);
   const [code, setCode] = useState("");
   /** Whether a sign-in this step started may still run there. */
   const live = useRef(false);
   /** Set the moment a code goes: a second submit in the same frame sends nothing. */
   const sending = useRef(false);
+  /** Each start's count: an answer to one started before the last does nothing. */
+  const tries = useRef(0);
   const stop = () => {
     live.current = false;
     return bridge.invoke({ type: "stopAgentSignIn", agent, away: true }).catch(() => {});
@@ -176,8 +203,10 @@ function AwaySignIn({
     drop();
     sending.current = false;
     live.current = true;
+    const attempt = ++tries.current;
     bridge.invoke({ type: "signInAgent", agent, away: true }).then(
       (answer) => {
+        if (tries.current !== attempt) return;
         if (answer.result === "started" && "way" in answer) {
           // Only an https page is opened or linked; any other address ends it here.
           const url = httpsPage(answer.url);
@@ -186,13 +215,22 @@ function AwaySignIn({
             void stop();
             return;
           }
+          // Ended before its answer came: its page and code are never shown.
+          const { id } = answer;
+          const ended = endedOf(engineAgentOf(bridge, agent), id);
+          if (ended !== undefined) {
+            live.current = false;
+            setEnd(ended.end);
+            return;
+          }
+          const mark = id === undefined ? {} : { id };
           if (answer.way === "paste") {
             if (open) window.open(url, "_blank", "noopener,noreferrer");
             const { expiresAt } = answer;
-            setHeld({ way: "paste", url, expiresAt, hello, opened: open, sent: false });
+            setHeld({ way: "paste", url, expiresAt, hello, opened: open, sent: false, ...mark });
           } else {
             const { code, expiresAt } = answer;
-            setHeld({ way: "device", url, code, expiresAt, hello });
+            setHeld({ way: "device", url, code, expiresAt, hello, ...mark });
           }
           return;
         }
@@ -200,6 +238,7 @@ function AwaySignIn({
         if (answer.result === "failed") setEnd("failed");
       },
       () => {
+        if (tries.current !== attempt) return;
         live.current = false;
         setEnd("failed");
       },
@@ -242,21 +281,18 @@ function AwaySignIn({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on leaving
   }, []);
-  // The engine's record says how it ended, once it ran.
-  if (held !== null && row.signingIn && held.running !== true) setHeld({ ...held, running: true });
-  else if (held?.running === true && !row.signingIn) {
-    // Ended there; a stop on leaving finds none, which is all it says.
+  // The engine's record says how it ended: by the sign-in's own mark where the engine gives one,
+  // seen running or not; else once it was seen running. Ended there; a stop on leaving finds none,
+  // which is all it says.
+  const ended = endedOf(row, held?.id);
+  if (ended !== undefined) {
     drop();
-    const ended = row.lastSignIn;
-    setEnd(
-      ended === "code-refused"
-        ? "refused"
-        : ended === "expired"
-          ? "expired"
-          : ended === "finished"
-            ? null
-            : "failed",
-    );
+    setEnd(ended.end);
+  } else if (held !== null && held.id === undefined && row.signingIn && held.running !== true)
+    setHeld({ ...held, running: true });
+  else if (held?.running === true && !row.signingIn) {
+    drop();
+    setEnd(endOf(row.lastSignIn));
   }
   const send = (event: FormEvent) => {
     event.preventDefault();
@@ -473,12 +509,18 @@ export function FirstRun({
   const [done, setDone] = useState<Partial<Record<EngineAgentKind, Done>>>({});
   const mark = (agent: EngineAgentKind, change: Done) =>
     setDone((was) => ({ ...was, [agent]: { ...was[agent], ...change } }));
+  /** Each row's sign-in presses, counted: an answer to one before the last, or cancelled, does nothing. */
+  const signIns = useRef<Partial<Record<EngineAgentKind, number>>>({});
   const find = (agent: EngineAgentKind) => agents.find((each) => each.agent === agent);
 
-  // A sign-in the page started shows as waiting until the engine says it runs, then until it ends.
+  // A sign-in the page started shows as waiting until the engine says it runs, then until it ends:
+  // by its own mark where the engine gives one, seen running or not; else once it was seen running.
   for (const each of agents) {
     const was = done[each.agent]?.signIn;
-    if (each.signingIn && (was === "pending" || was === "started"))
+    const waiting = was === "pending" || was === "started" || was === "running";
+    if (waiting && endedOf(each, done[each.agent]?.attempt) !== undefined)
+      mark(each.agent, { signIn: undefined, attempt: undefined });
+    else if (each.signingIn && (was === "pending" || was === "started"))
       mark(each.agent, { signIn: "running" });
     else if (was === "running" && !each.signingIn) mark(each.agent, { signIn: undefined });
     const press = done[each.agent];
@@ -516,9 +558,16 @@ export function FirstRun({
     // Where the engine starts no sign-in, the open row says to sign in inside the program.
     if (!find(agent)?.canSignIn) return;
     if (byCode(agent)) return mark(agent, { awayPress: (done[agent]?.awayPress ?? 0) + 1 });
-    mark(agent, { signIn: "pending" });
+    mark(agent, { signIn: "pending", attempt: undefined });
+    const press = (signIns.current[agent] = (signIns.current[agent] ?? 0) + 1);
     bridge.invoke({ type: "signInAgent", agent }).then(
-      (start) =>
+      (start) => {
+        // An answer to a press before the last, or one cancelled, does nothing.
+        if (signIns.current[agent] !== press) return;
+        const id = start.result === "started" ? start.id : undefined;
+        // Ended before its answer came: nothing waits for it.
+        if (endedOf(engineAgentOf(bridge, agent), id) !== undefined)
+          return mark(agent, { signIn: undefined, attempt: undefined });
         mark(agent, {
           signIn:
             start.result === "already"
@@ -526,12 +575,17 @@ export function FirstRun({
               : start.result === "failed"
                 ? "failed"
                 : "started",
-        }),
-      () => mark(agent, { signIn: "failed" }),
+          attempt: id,
+        });
+      },
+      () => {
+        if (signIns.current[agent] === press) mark(agent, { signIn: "failed" });
+      },
     );
   };
   const cancel = (agent: EngineAgentKind) => {
-    mark(agent, { signIn: undefined });
+    signIns.current[agent] = (signIns.current[agent] ?? 0) + 1;
+    mark(agent, { signIn: undefined, attempt: undefined });
     void bridge.invoke({ type: "stopAgentSignIn", agent }).catch(() => {});
   };
   const checkAgain = (agent: EngineAgentKind) => {
