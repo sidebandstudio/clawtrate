@@ -45,7 +45,7 @@ export const messageBot = defineTool({
     if (target.id === context.botId) return refuse("You cannot message yourself.");
     if (target.status !== "ready")
       return refuse(`${target.name} is not ready: it is ${target.status}.`);
-    const events = startCounted(context, { botId: target.id, text: message });
+    const events = startCounted(context, { botId: target.id, text: message }, "message_bot");
     const taskId = String(events[0]?.taskId);
     const started = `Started task ${taskId} of ${target.name}.`;
     const naming = (text: string) => ({ text, startedTaskId: taskId });

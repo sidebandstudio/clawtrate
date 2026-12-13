@@ -451,6 +451,28 @@ export interface Turn {
    * removed with `message.delete`; with it true it cannot.
    */
   handed: boolean;
+  /**
+   * What a person's Stop of this turn did to each bot's run that this turn's `message_bot` calls
+   * started, in the order they were started; only those a Stop reached. Not there when none.
+   */
+  handoffs?: HandoffOutcome[];
+}
+
+/**
+ * What a person's Stop of a turn did to the first turn of a task its `message_bot` call started,
+ * as the engine's record keeps it: `pending` asked to stop and not ended yet; `cancelled` before
+ * it started; `finished` it had already ended; `refused` it ran on to its end; `uncertain` not
+ * known, so nothing was sent to it; `stopped` it ended stopped. Only `stopped` is a confirmed stop.
+ */
+export type HandoffStop =
+  "pending" | "cancelled" | "finished" | "refused" | "uncertain" | "stopped";
+
+export interface HandoffOutcome {
+  /** The task the call started. */
+  taskId: string;
+  /** The bot it went to. */
+  botId: string;
+  stop: HandoffStop;
 }
 
 /** A work item's `startedTaskId` is at most this long; a client drops a longer one. */

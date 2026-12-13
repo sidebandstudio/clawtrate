@@ -3,6 +3,9 @@ import { ITEM_CHANGES_MAX, recordChanges } from "./changes.ts";
 import type {
   AgentRequest,
   FailureKind,
+  Handoff,
+  HandoffOutcome,
+  HandoffStop,
   Projector,
   StateView,
   StoredEvent,
@@ -25,8 +28,13 @@ const HANDED = `(EXISTS (SELECT 1 FROM messages
   OR EXISTS (SELECT 1 FROM items WHERE items.turn_id = turns.id)
   OR EXISTS (SELECT 1 FROM requests WHERE requests.turn_id = turns.id))`;
 
-/** The turns' rows as `toTurn` reads them, each with its `handed`. */
-export const TURNS = `SELECT turns.*, ${HANDED} AS handed FROM turns`;
+/** What a Stop of the turn did to each run its `message_bot` calls started, in the order made. */
+const HANDOFFS = `(SELECT json_group_array(json_object('taskId', task_id, 'botId', bot_id,
+    'stop', stop)) FROM (SELECT task_id, bot_id, stop FROM handoffs
+    WHERE handoffs.source_turn_id = turns.id AND stop IS NOT NULL ORDER BY rowid))`;
+
+/** The turns' rows as `toTurn` reads them, each with its `handed` and its handoffs a Stop reached. */
+export const TURNS = `SELECT turns.*, ${HANDED} AS handed, ${HANDOFFS} AS handoffs_json FROM turns`;
 
 /** A row of `TURNS`. */
 export const toTurn = (row: Row): Turn => ({
@@ -47,6 +55,24 @@ export const toTurn = (row: Row): Turn => ({
   ...(row.subscription_id == null ? {} : { subscriptionId: String(row.subscription_id) }),
   stopReason: row.stop_reason === "limit" ? "limit" : null,
   handed: row.handed === 1,
+  ...handoffsOfRow(row),
+});
+
+/** A row's handoffs a Stop reached; nothing when none. */
+function handoffsOfRow(row: Row): { handoffs?: HandoffOutcome[] } {
+  const handoffs = JSON.parse(String(row.handoffs_json ?? "[]")) as HandoffOutcome[];
+  return handoffs.length === 0 ? {} : { handoffs };
+}
+
+/** A row of the `handoffs` table. */
+const toHandoff = (row: Row): Handoff => ({
+  taskId: String(row.task_id),
+  sourceTaskId: String(row.source_task_id),
+  sourceTurnId: String(row.source_turn_id),
+  tool: row.tool === "start_task" ? "start_task" : "message_bot",
+  botId: String(row.bot_id),
+  turnId: orNull(row.turn_id, String),
+  stop: orNull(row.stop, String) as HandoffStop | null,
 });
 
 export const toItem = (row: Row): WorkItem => ({
@@ -88,6 +114,8 @@ type TurnView = Pick<
   | "runningTurn"
   | "activeTurns"
   | "turnOfMessage"
+  | "handoffsOf"
+  | "handoffTo"
   | "request"
   | "openRequests"
   | "unfinishedTurns"
@@ -108,6 +136,15 @@ export function turnView(db: DatabaseSync): TurnView {
         .all(taskId)
         .map(toTurn),
     turnOfMessage: (messageId) => turn(`${TURNS} WHERE message_id = ?`, messageId),
+    handoffsOf: (turnId) =>
+      db
+        .prepare("SELECT * FROM handoffs WHERE source_turn_id = ? ORDER BY rowid")
+        .all(turnId)
+        .map(toHandoff),
+    handoffTo(turnId) {
+      const row = db.prepare("SELECT * FROM handoffs WHERE turn_id = ?").get(turnId);
+      return row === undefined ? undefined : toHandoff(row);
+    },
     request(turnId, id) {
       const row = db.prepare("SELECT * FROM requests WHERE turn_id = ? AND id = ?").get(turnId, id);
       return row === undefined ? undefined : toRequest(row);
@@ -405,6 +442,13 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       `UPDATE requests SET status = 'closed'
        WHERE turn_id = ? AND id = ? AND status IN ('open', 'answered')`,
     ).run(value(event, "turnId"), value(event, "requestId"));
+  },
+  /** What a Stop did to a started task's first turn, on the task of the turn that started it. */
+  "handoff.stop"(db, event) {
+    const changed = db
+      .prepare("UPDATE handoffs SET stop = ? WHERE task_id = ? AND source_task_id = ?")
+      .run(value(event, "stop"), value(event, "taskId"), event.taskId);
+    if (changed.changes !== 1) throw new Error(`${event.kind} names no started task`);
   },
   "request.skipped"(db, event) {
     db.prepare("UPDATE requests SET status = 'skipped' WHERE turn_id = ? AND id = ?").run(
