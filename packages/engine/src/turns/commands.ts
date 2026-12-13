@@ -1,4 +1,5 @@
 import { cleanText } from "@clawtrate/agents";
+import { cancelRetriesForMessage, deleteAttempts, folderHolds } from "./retry.ts";
 import { isId as isModelId } from "../agents/models.ts";
 import { TITLE_MAX_CHARS, titleEvents, UNTITLED } from "../tasks/commands.ts";
 import { MAX_UNSENT_FILE_BYTES, messageFiles, type NamedFile, ownFiles } from "../tools/put.ts";
@@ -159,7 +160,7 @@ const startOf = (taskId: string, turnId: string, messageId: string): NewEffect =
  * A turn for the message, waiting in its task's lane. `handed`: whether the message was given to
  * the agent's program already, which a new turn with no item or request has from its message.
  */
-function queueTurn(
+export function queueTurn(
   taskId: string,
   messageId: string,
   newId: () => string,
@@ -212,8 +213,10 @@ export function sendToTask(
   // call cut short by a restart is not asked again.
   const naming =
     named.length === 0 ? [] : [{ kind: "task.name", payload: { taskId }, diesWithAgent: true }];
+  // A new message: a retry not run in the task is not run.
+  const retries = cancelRetriesForMessage(state, taskId);
   return {
-    events: [{ kind: "message.sent", taskId, payload: sent }, ...named],
+    events: [...retries, { kind: "message.sent", taskId, payload: sent }, ...named],
     effects: [...effects, ...naming],
   };
 }
@@ -385,6 +388,11 @@ export function firstMessage(
  */
 export function stopTurn(turn: Turn, reason?: StopReason): Decided {
   const { id: turnId, taskId } = turn;
+  // A retry's turn not begun: only that retry is cancelled, never the message it is of.
+  if (turn.status === "queued" && turn.retryOf !== undefined) {
+    const payload = { turnId: turn.retryOf, why: "stop", retryTurnId: turnId };
+    return { events: [{ kind: "turn.retry.cancelled", taskId, payload }], effects: [] };
+  }
   if (turn.status === "queued") {
     const payload = { turnId, messageId: turn.messageId };
     return { events: [{ kind: "turn.cancelled", taskId, payload }], effects: [] };
@@ -541,6 +549,22 @@ const PERSON: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn === undefined) return { refused: "That turn does not exist." };
     const stopped = stopTurn(turn);
+    // A Stop of a failed turn whose retry has not run: that retry is not run.
+    const retry = state.retryOf(turn.id);
+    if (
+      retry !== undefined &&
+      state.pendingRetries({ taskId: turn.taskId }).some((each) => each.turnId === turn.id)
+    ) {
+      const payload = {
+        turnId: turn.id,
+        why: "stop",
+        ...(retry.retryTurnId === null ? {} : { retryTurnId: retry.retryTurnId }),
+      };
+      return {
+        events: [{ kind: "turn.retry.cancelled", taskId: turn.taskId, payload }],
+        effects: [],
+      };
+    }
     // Only a person's Stop of a turn still running, and asked once, reaches what it started.
     if (turn.status !== "running" || turn.stopRequested) return stopped;
     const reached = stopHandoffs(state, turn);
@@ -570,6 +594,9 @@ const PERSON: Record<string, Decider> = {
     if (turn === undefined || turn.status === "running" || turn.handed) {
       return { refused: ALREADY_READ };
     }
+    // Tried again: every attempt of it weighed, the whole chain, in the same commit.
+    const chain = deleteAttempts(state, message.id);
+    if (chain !== undefined) return "refused" in chain ? chain : { ...chain, effects: [] };
     return { events: [removed(turn)], effects: [] };
   },
 
@@ -746,7 +773,10 @@ export function whyNotRunnable(
 }
 
 /** `whyNotRunnable` for the task something is in, with that task's own model. */
-const whyTaskNotRunnable = (state: StateView, of: { taskId: string }): string | undefined => {
+export const whyTaskNotRunnable = (
+  state: StateView,
+  of: { taskId: string },
+): string | undefined => {
   const task = state.task(of.taskId);
   return task === undefined ? undefined : whyNotRunnable(state, task);
 };
@@ -761,6 +791,24 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "queued") return NOTHING;
     const subscriptionId = text(command, "subscriptionId");
+    // A retry runs on the subscription it was asked for, never one its bot was moved to since, and
+    // only in the folder it may run in.
+    const retry = turn.retryOf === undefined ? undefined : state.retryOf(turn.retryOf);
+    if (retry !== undefined) {
+      const why =
+        subscriptionId !== retry.subscriptionId
+          ? "moved"
+          : !folderHolds(state, retry)
+            ? "folder"
+            : undefined;
+      if (why !== undefined) {
+        const payload = { turnId: retry.turnId, why, retryTurnId: turn.id };
+        return {
+          events: [{ kind: "turn.retry.cancelled", taskId: turn.taskId, payload }],
+          effects: [],
+        };
+      }
+    }
     const payload = {
       turnId: turn.id,
       canSteer: command.payload.canSteer === true,

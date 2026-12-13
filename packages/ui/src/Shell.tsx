@@ -261,6 +261,39 @@ export function Shell({
   }, []);
 
   const [routines, setRoutines] = useState<RoutinesNav | null>(null);
+  // The engine or gateway last verified, by its id: kept while Routines is closed and while the
+  // connection is away, so Routines opened from a kept list still belongs to it. On a confirmed
+  // change of that id Routines is the new one's home, mounted anew: no page, filter, run, editor,
+  // menu, confirmation or read of the one before reaches it, even where the ids are the same on
+  // both. A reconnect, or the same identity at another address, keeps it.
+  const [lastVerified, setLastVerified] = useState<string | null>(state.connection.gatewayId);
+  const [routinesMount, setRoutinesMount] = useState(0);
+  const verifiedId = state.connection.status === "connected" ? state.connection.gatewayId : null;
+  if (verifiedId !== null && verifiedId !== lastVerified) {
+    if (lastVerified !== null) {
+      setRoutinesMount((n) => n + 1);
+      if (routines !== null) setRoutines(ROUTINES_HOME);
+    }
+    setLastVerified(verifiedId);
+  }
+  // Closing Routines lets the view's late replies go as well: one opened again is a new mount.
+  const [routinesWasOpen, setRoutinesWasOpen] = useState(false);
+  if ((routines !== null) !== routinesWasOpen) {
+    setRoutinesWasOpen(routines !== null);
+    if (routines === null) setRoutinesMount((n) => n + 1);
+  }
+  // The mount on screen now. What an older one calls when a reply it waited for comes back late
+  // (a delete, a save) does nothing: its place belongs to the machine before.
+  const routinesMountNow = useRef(routinesMount);
+  useLayoutEffect(() => {
+    routinesMountNow.current = routinesMount;
+  }, [routinesMount]);
+  const routinesNav = useCallback(
+    (next: RoutinesNav) => {
+      if (routinesMountNow.current === routinesMount) setRoutines(next);
+    },
+    [routinesMount],
+  );
   const routinesOpen = routines !== null;
   // A conversation that failed to draw shows none of the task: nothing is read while it does.
   const [conversationFailed, setConversationFailed] = useState(false);
@@ -1706,16 +1739,20 @@ export function Shell({
             cover
           ) : routines ? (
             <PanelBoundary
-              key="routines"
+              key={`routines:${routinesMount}`}
               back={{ label: "Close Routines", onClick: closeRoutines }}
             >
               <RoutinesView
                 state={state}
                 info={info}
+                owner={lastVerified}
                 nav={routines}
-                onNav={setRoutines}
-                onClose={closeRoutines}
+                onNav={routinesNav}
+                onClose={() => {
+                  if (routinesMountNow.current === routinesMount) closeRoutines();
+                }}
                 onOpenTask={(botId, key) => {
+                  if (routinesMountNow.current !== routinesMount) return;
                   selection.selectTask(botId, key, mapSessionRow({ key, agentId: botId }));
                   openDetail();
                 }}

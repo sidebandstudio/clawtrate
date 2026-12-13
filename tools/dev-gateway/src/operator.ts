@@ -1,7 +1,7 @@
 // A paired operator connection to a development gateway, through the official
 // `@openclaw/gateway-client`. The seed uses it to play the user (answer a
-// question, resolve an approval) and the scenario check uses it to drive and
-// watch every scenario.
+// question, resolve an approval), and end-to-end specs use it to drive and
+// watch scenarios.
 //
 // Each connection has its own new device key, kept in memory. The gateway
 // requires pairing even on loopback (`autoApproveLocal: false`), so the first
