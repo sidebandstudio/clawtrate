@@ -5,7 +5,13 @@
 import { initialState, type ConnectionState, type Transcript } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { OTHER_WORDS } from "../src/OtherComputer.tsx";
-import { confirmedNow, reconnectHold, type Confirmed } from "../src/reconnect-hold.ts";
+import {
+  confirmedNow,
+  nextConfirmations,
+  reconnectHold,
+  type Confirmations,
+  type Confirmed,
+} from "../src/reconnect-hold.ts";
 
 const ENGINE = "engine-1";
 
@@ -69,16 +75,6 @@ describe("F-287: Send while its engine connection comes back", () => {
     expect(hold({ ...back, transcript: ready({ behind: true }) })).toBe(OTHER_WORDS.holding);
     expect(hold({ ...back, transcript: ready({ status: "loading" }) })).toBe(OTHER_WORDS.holding);
     expect(hold({ ...back, transcript: ready() })).toBeNull();
-  });
-
-  it("keeps waiting for a task whose catch-up hasn't come, whatever other task was opened since", () => {
-    // Its confirmation is from before this connection: switching tasks doesn't change that.
-    const back = {
-      connection: connection(),
-      interactive: true,
-      transcript: ready({ behind: true }),
-    };
-    expect(hold({ ...back, confirmed: before })).toBe(OTHER_WORDS.holding);
   });
 
   it("asks nothing of a task never confirmed: a first open is as before", () => {
@@ -162,5 +158,75 @@ describe("F-287: Send while its engine connection comes back", () => {
       }),
     ).toBeNull();
     expect(hold({ connection: connection({ status: "reconnecting" }, true) })).toBeNull();
+  });
+});
+
+describe("F-287: the window's confirmations, task by task", () => {
+  const none: Confirmations = new Map();
+  /** The window drawn with `taskKey` open on `on`, its history ready unless `transcript` says. */
+  const draw = (
+    map: Confirmations,
+    on: ConnectionState,
+    taskKey: string | null,
+    transcript = ready(),
+    interactive = true,
+  ) => nextConfirmations(map, on, interactive, taskKey, transcript);
+
+  it("keeps each task's own, through switching A to B to A and a reconnect", () => {
+    const first = connection({ hello: 1 });
+    let map = draw(none, first, "a");
+    map = draw(map, first, "b");
+    // Back to A, and an unconfirmed C opened too: neither takes A's or B's away.
+    map = draw(map, first, "c", ready({ status: "loading" }));
+    expect([...map.keys()].sort()).toEqual(["a", "b"]);
+    // Offline: kept as they were.
+    map = draw(map, connection({ status: "reconnecting", hello: 1 }), "a");
+    expect(map.get("a")).toEqual({ engineId: ENGINE, target: 1, hello: 1 });
+    // Back, A behind: A is held by its own confirmation from before.
+    const back = connection({ hello: 2 });
+    map = draw(map, back, "a", ready({ behind: true }));
+    expect(map.get("a")).toEqual({ engineId: ENGINE, target: 1, hello: 1 });
+    expect(
+      reconnectHold({
+        connection: back,
+        readOnly: false,
+        interactive: true,
+        confirmed: map.get("a"),
+        transcript: ready({ behind: true }),
+      }),
+    ).toBe(OTHER_WORDS.holding);
+    // B's own catch-up comes first: B is confirmed anew, A still waits.
+    map = draw(map, back, "b");
+    expect(map.get("b")).toEqual({ engineId: ENGINE, target: 1, hello: 2 });
+    expect(map.get("a")).toEqual({ engineId: ENGINE, target: 1, hello: 1 });
+  });
+
+  it("is the same map when nothing changed", () => {
+    const map = draw(none, connection(), "a");
+    expect(draw(map, connection(), "a")).toBe(map);
+    expect(draw(map, connection({ status: "reconnecting" }), "a")).toBe(map);
+  });
+
+  it("takes them all back when the engine comes back read-only", () => {
+    const map = draw(none, connection(), "a");
+    expect(draw(map, connection({ hello: 3 }), "a", ready(), false).size).toBe(0);
+  });
+
+  it("takes back another engine's when a different engine is connected", () => {
+    const map = draw(none, connection(), "a");
+    const other = draw(map, connection({ gatewayId: "engine-2" }), "b");
+    expect([...other.keys()]).toEqual(["b"]);
+    expect(other.get("b")?.engineId).toBe("engine-2");
+  });
+
+  it("takes them all back when access ends there or the engine is forgotten here", () => {
+    const map = draw(none, connection(), "a");
+    const ended = {
+      code: "DEVICE_SESSION_ENDED",
+      message: "This device was removed on that machine.",
+      hint: null,
+    };
+    expect(draw(map, connection({ status: "error", error: ended }), "a").size).toBe(0);
+    expect(draw(map, connection({ status: "disconnected", gatewayId: null }), "a").size).toBe(0);
   });
 });

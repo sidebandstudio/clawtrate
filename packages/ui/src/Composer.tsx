@@ -147,6 +147,10 @@ function writeDraft(key: string, text: string): void {
   }
 }
 
+// A draft's files, while its composer is away: one entry per draft with files in this window, gone
+// once they are sent or removed. Never written anywhere.
+const keptFiles = new Map<string, Attached[]>();
+
 // Beside a draft's words, the keys of the tasks added to it, in order, and nothing else about them:
 // kept the same way and as long as the words.
 const draftTasks = new Map<string, string[]>();
@@ -357,7 +361,13 @@ export function Composer({
     Readonly<Record<string, { reason: string; state: RefusedLinkState | null }>>
   >({});
   useEffect(() => setRefusedLinks({}), [draftKey]);
-  const [files, setFiles] = useState<Attached[]>([]);
+  // A draft's files stay with it while this composer is away (Settings, Routines, another task,
+  // a reconnect), until they are sent or removed: in this window's memory only.
+  const [files, setFiles] = useState<Attached[]>(() => keptFiles.get(draftKey) ?? []);
+  useEffect(() => {
+    if (files.length > 0) keptFiles.set(draftKey, files);
+    else keptFiles.delete(draftKey);
+  }, [draftKey, files]);
   // Files live only in this window: a restart asks first while any wait here.
   useEffect(() => {
     holdFiles(draftKey, files.length);
@@ -1519,7 +1529,14 @@ export function Composer({
           <b>{notice.title}</b> {notice.reason && <span>{notice.reason}</span>}
         </span>
         {notice.retry && (
-          <button type="button" className="button" data-size="sm" onClick={notice.retry}>
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            // Nothing is written while the connection is away or this chat not caught up.
+            {...(connected ? {} : { "aria-disabled": true as const })}
+            onClick={() => connected && notice.retry?.()}
+          >
             Try again
           </button>
         )}

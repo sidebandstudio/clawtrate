@@ -11,7 +11,7 @@ import type {
   TranscriptItem,
 } from "@clawtrate/core";
 import { OTHER_WORDS, SavedWait, syncHold, WayInRow } from "./OtherComputer.tsx";
-import { confirmedNow, reconnectHold, type Confirmed } from "./reconnect-hold.ts";
+import { confirmedNow, reconnectHold, type Confirmations } from "./reconnect-hold.ts";
 import { adoptLegacyDraft, perEngineSince, provenLegacyScope } from "./legacy-drafts.ts";
 import {
   browserUse,
@@ -127,6 +127,9 @@ import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
+
+/** No task confirmed: a conversation drawn without the shell's confirmations. */
+const NO_CONFIRMATIONS: Confirmations = new Map();
 
 /** When drafts were first kept per engine on this device; never, when storage can't say. */
 let perEngine: number | null = null;
@@ -1424,7 +1427,10 @@ export function Conversation({
   onFirstBot,
   firstConversation = false,
   setupAsk = null,
+  confirmations = NO_CONFIRMATIONS,
 }: {
+  /** Each task the window saw writable and in sync on the engine (the shell's). */
+  confirmations?: Confirmations;
   task: Task | null;
   bot: Bot | undefined;
   taskCount: number;
@@ -1563,27 +1569,11 @@ export function Conversation({
   // The bot's main conversation is the bot: its name alone. A task adds its title.
   // The view kept of the machine, shown while it answers: Send waits until this task's own read.
   const { saved } = connection;
-  // Each task this window saw writable and in sync on the engine, by the engine's id and the
-  // connection: such a chat keeps its composer while its connection comes back, and Send waits
-  // (`reconnectHold`). An engine that comes back read-only takes them all back.
-  const [confirmations, setConfirmations] = useState<ReadonlyMap<string, Confirmed>>(new Map());
+  // Each task this window saw writable and in sync on the engine, kept by the shell
+  // (`nextConfirmations`): such a chat keeps its composer while its connection comes back, and Send
+  // waits (`reconnectHold`), also after Settings or Routines covered it meanwhile.
   const confirmation = task ? confirmedNow(connection, interactive, transcript) : null;
   const confirmed = task ? confirmations.get(task.key) : undefined;
-  if (
-    task &&
-    confirmation !== null &&
-    (confirmed?.engineId !== confirmation.engineId ||
-      confirmed.target !== confirmation.target ||
-      confirmed.hello !== confirmation.hello)
-  )
-    setConfirmations(new Map(confirmations).set(task.key, confirmation));
-  else if (
-    connection.engine === true &&
-    connection.status === "connected" &&
-    !interactive &&
-    confirmations.size > 0
-  )
-    setConfirmations(new Map());
   const reconnecting = task
     ? reconnectHold({
         connection,

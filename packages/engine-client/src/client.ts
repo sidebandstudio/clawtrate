@@ -88,8 +88,9 @@ export type EngineClientOptions = {
   clock?: EngineClock;
   /**
    * False when the host reconnects it: after a drop nothing is dialled until the host calls
-   * `connect` or `retry`, and `connect` keeps what waits for an answer and sends it again once on
-   * the next welcome, as a reconnect of the client's own does.
+   * `connect` or `retry`, and `connect` keeps a command that went and waits for its answer, and
+   * sends it again once on the next welcome to the same engine, as a reconnect of the client's own
+   * does. A write that never went is never kept: it is refused at once.
    */
   reconnect?: boolean;
   /**
@@ -119,8 +120,8 @@ export interface EngineClient extends HostClient {
   suspend(): void;
   /**
    * Lets go of the socket as a drop does, but dials nothing until `retry`: a command that went
-   * once is sent again once on the next welcome, under its own id, and one that never went goes
-   * then.
+   * once is sent again once on the next welcome to the same engine, under its own id. Nothing
+   * that never went is kept: a write asked while paused is refused at once.
    */
   pause(): void;
   /**

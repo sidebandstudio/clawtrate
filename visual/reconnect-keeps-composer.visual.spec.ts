@@ -33,8 +33,15 @@ const commands = (page: Page) =>
     ),
   );
 
-/** What the window sent since `from` commands: while held, nothing at all. */
-const sentSince = async (page: Page, from: number) => (await commands(page)).slice(from);
+/**
+ * What keeps the window's own view, never a press of the chat: opening and closing a task, marking
+ * it read, reading accounts as Settings opens, keeping the reader's place.
+ */
+const VIEW = new Set(["openSession", "closeSession", "markTask", "refreshAccounts", "keepPlace"]);
+
+/** What the window sent since `from` commands, the view's own aside: while held, nothing at all. */
+const sentSince = async (page: Page, from: number) =>
+  (await commands(page)).slice(from).filter((type) => !VIEW.has(type));
 
 /** Otto's chat on this Mac's engine, writable, with the panel closed. */
 async function onEngine(page: Page, scene = "main") {
@@ -203,7 +210,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     const sent = await heldPress(page, "run-queued", async () => {
       for (const name of ["Send now", "Edit", "Cancel"]) {
         const button = row(page).getByRole("button", { name });
-        if ((await button.count()) === 0) continue;
+        await expect(button).toHaveCount(1);
         await expect(button).toHaveAttribute("aria-disabled", "true");
         await button.click({ force: true });
       }
@@ -238,11 +245,36 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     expect(sent).toEqual([]);
   });
 
-  test("F-287: Stop by its button, ⌘. and Escape writes nothing while held", async ({ page }) => {
+  test("F-287: a stop notice's Try again is disabled while held, and writes nothing", async ({
+    page,
+  }) => {
+    const sent = await heldPress(page, "stop-failed", async () => {
+      const notice = page.getByRole("alert").filter({ hasText: "Couldn't stop Otto." });
+      const retry = notice.getByRole("button", { name: "Try again" });
+      await expect(retry).toHaveAttribute("aria-disabled", "true");
+      await retry.click({ force: true });
+    });
+    expect(sent).toEqual([]);
+  });
+
+  test("F-287: Stop's button isn't offered while held", async ({ page }) => {
     const sent = await heldPress(page, "run-working", async () => {
       await expect(page.getByTestId("stop")).toHaveCount(0);
+    });
+    expect(sent).toEqual([]);
+  });
+
+  test("F-287: ⌘. stops nothing while held", async ({ page }) => {
+    const sent = await heldPress(page, "run-working", async () => {
       await field(page).focus();
       await page.keyboard.press("ControlOrMeta+.");
+    });
+    expect(sent).toEqual([]);
+  });
+
+  test("F-287: Escape stops nothing while held", async ({ page }) => {
+    const sent = await heldPress(page, "run-working", async () => {
+      await field(page).focus();
       await page.keyboard.press("Escape");
     });
     expect(sent).toEqual([]);
@@ -259,6 +291,112 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
       .click();
     await expect(page.getByText(READ_ONLY)).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Request access" })).toHaveCount(0);
+  });
+
+  /** A draft with words, a linked task and an attached file, as a person leaves one. */
+  async function fullDraft(page: Page) {
+    await page
+      .locator('.composer input[type="file"]')
+      .setInputFiles([
+        { name: "disk-notes.txt", mimeType: "text/plain", buffer: Buffer.from("du") },
+      ]);
+    await expect(page.locator(".composer .attachments")).toContainText("disk-notes.txt");
+    await field(page).fill("@Weekly");
+    await page
+      .getByRole("option", { name: /Weekly backup check/ })
+      .first()
+      .click();
+    await expect(page.locator(".composer").getByTestId("thread-chip")).toHaveCount(1);
+    await field(page).fill(DRAFT);
+  }
+
+  /** The held composer as it was left: words, linked task, file, Send waiting. */
+  async function heldAsLeft(page: Page) {
+    await expect(field(page)).toHaveValue(DRAFT);
+    await expect(page.locator(".composer").getByTestId("thread-chip")).toHaveCount(1);
+    await expect(page.locator(".composer .attachments")).toContainText("disk-notes.txt");
+    await expect(page.getByText(READ_ONLY)).toHaveCount(0);
+    await expect(send(page)).toBeDisabled();
+    await expect(send(page)).toHaveAccessibleDescription(HOLD);
+  }
+
+  /** Back and caught up: nothing went since `from`, and one press sends once. */
+  async function thenOnePress(page: Page, from: number) {
+    await welcomeBack(page);
+    await expect(send(page)).toBeDisabled();
+    await caughtUp(page);
+    await expect(send(page)).toBeEnabled();
+    expect(await sentSince(page, from)).toEqual([]);
+    await send(page).click();
+    // One message, sent once with the task linked in it.
+    await expect.poll(() => sentSince(page, from)).toEqual(["linkTasks", "sendMessage"]);
+  }
+
+  test("F-287: Settings opened and closed while it reconnects keeps the held draft whole", async ({
+    page,
+  }) => {
+    await onEngine(page);
+    await fullDraft(page);
+    const from = (await commands(page)).length;
+    await drop(page);
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+    await page.getByRole("button", { name: "Close settings" }).click();
+    await heldAsLeft(page);
+    await thenOnePress(page, from);
+  });
+
+  test("F-287: Routines opened and left while it reconnects keeps the held draft whole", async ({
+    page,
+  }) => {
+    await onEngine(page);
+    await fullDraft(page);
+    const from = (await commands(page)).length;
+    await drop(page);
+    await page.locator(".rail-top").getByRole("button", { name: "Routines" }).click();
+    await expect(page.getByTestId("routines-view")).toBeVisible();
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: /^Disk almost full/ })
+      .click();
+    await heldAsLeft(page);
+    await thenOnePress(page, from);
+  });
+
+  test("F-287: going to another task and back while it reconnects keeps the held draft whole", async ({
+    page,
+  }) => {
+    await onEngine(page);
+    await fullDraft(page);
+    const from = (await commands(page)).length;
+    await drop(page);
+    const rail = page.getByTestId("bot-list");
+    await rail.getByRole("button", { name: /^Weekly backup check/ }).click();
+    await expect(page.getByText(READ_ONLY)).toHaveCount(0);
+    await rail.getByRole("button", { name: /^Disk almost full/ }).click();
+    await heldAsLeft(page);
+    await thenOnePress(page, from);
+  });
+
+  test("F-287: a read-only chat is read-only again after Settings while it reconnects", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&access=read&panel=closed`);
+    await fixture(page, (state) => ({
+      ...state,
+      connection: {
+        ...state.connection,
+        engine: true as const,
+        computer: "this Mac",
+        requestedScopes: [],
+      },
+    }));
+    await expect(page.getByText(READ_ONLY)).toBeVisible();
+    await drop(page);
+    await page.keyboard.press("ControlOrMeta+,");
+    await page.getByRole("button", { name: "Close settings" }).click();
+    await expect(page.getByText(READ_ONLY)).toBeVisible();
+    await expect(field(page)).toHaveCount(0);
   });
 
   test("F-287: a read-only host keeps its read-only bar, reconnecting or not", async ({ page }) => {

@@ -193,7 +193,7 @@ describe("a followed task after the engine connection comes back", () => {
     expect(it.inSync()).toBe(false);
   });
 
-  it("sends nothing but reads while it comes back", async () => {
+  it("asks the engine nothing but reads of its own while it comes back and catches up", async () => {
     const it = setUp();
     await it.openThenDrop();
     it.at(200);

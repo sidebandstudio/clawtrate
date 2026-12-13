@@ -68,3 +68,44 @@ export function reconnectHold(at: {
   if (at.transcript?.status !== "ready") return same ? null : OTHER_WORDS.holding;
   return null;
 }
+
+/** Each task this window saw writable and in sync on the engine, by task key. */
+export type Confirmations = ReadonlyMap<string, Confirmed>;
+
+/**
+ * The confirmations after this draw, the same map when nothing changed. The open task is confirmed
+ * while it is writable and in sync; every other task keeps its own. A connected engine that isn't
+ * writable takes them all back, another engine connected takes back the ones of the engine before,
+ * and an ended session or a forgotten engine takes them all. Kept by the shell, in this window's
+ * memory only, so a chat left for Settings or Routines finds its own on return.
+ */
+export function nextConfirmations(
+  confirmations: Confirmations,
+  connection: Pick<
+    ConnectionState,
+    "engine" | "status" | "gatewayId" | "connectedAt" | "target" | "hello" | "error"
+  >,
+  interactive: boolean,
+  taskKey: string | null,
+  transcript: Pick<Transcript, "status" | "loadedAt" | "behind"> | undefined,
+): Confirmations {
+  // Access ended there, or the engine forgotten here: nothing confirmed stays.
+  const gone =
+    connection.error?.code === "DEVICE_SESSION_ENDED" ||
+    (connection.status === "disconnected" && connection.gatewayId === null);
+  if (gone) return confirmations.size > 0 ? new Map() : confirmations;
+  if (connection.engine !== true || connection.status !== "connected") return confirmations;
+  if (!interactive) return confirmations.size > 0 ? new Map() : confirmations;
+  let next: Map<string, Confirmed> | null = null;
+  for (const [key, each] of confirmations)
+    if (each.engineId !== connection.gatewayId) (next ??= new Map(confirmations)).delete(key);
+  const now = taskKey ? confirmedNow(connection, interactive, transcript) : null;
+  const held = taskKey ? (next ?? confirmations).get(taskKey) : undefined;
+  if (
+    taskKey &&
+    now !== null &&
+    (held?.engineId !== now.engineId || held.target !== now.target || held.hello !== now.hello)
+  )
+    (next ??= new Map(confirmations)).set(taskKey, now);
+  return next ?? confirmations;
+}
