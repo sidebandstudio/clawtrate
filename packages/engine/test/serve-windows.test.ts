@@ -1,0 +1,551 @@
+// `serve` and the commands that reach it, on Windows, in this process: homes in a temporary folder
+// of the test's own, a scripted agent and stand-ins for Tailscale and the local network that run
+// nothing. Each engine stops by its signal, which Ctrl+C, Ctrl+Break and the console's closing
+// abort; an engine ended from outside is played by putting back the control file it leaves.
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { Writable } from "node:stream";
+import { ScriptedAgent } from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import type { AgentSetUp } from "../src/agents/setup.ts";
+import { CONTROL_WAIT_MS } from "../src/control.ts";
+import {
+  CONTROL_FILE,
+  CONTROL_FILE_NEW,
+  controlFileText,
+  controlKeys,
+  helloLine,
+  parseControlFile,
+  sealAnswer,
+} from "../src/control-windows.ts";
+import type * as HomeWindows from "../src/home-windows.ts";
+import { LAN_NOT_ON_WINDOWS } from "../src/lan/key.ts";
+import type { LanSetUp } from "../src/lan/lan.ts";
+import { Refusal, refusalOf } from "../src/refusal.ts";
+import {
+  runPair,
+  runServe,
+  runSharingOff,
+  runStatus,
+  runTunnelOff,
+  runTunnelOn,
+  runLanOn,
+  type ControlCommandOptions,
+} from "../src/serve.ts";
+import { TUNNEL_RECORD, type TunnelStarter } from "../src/tunnel/tunnel.ts";
+import { ENGINE_VERSION } from "../src/version.ts";
+
+const RUN_SECRET = "serve-windows-run-secret-3b8e-41d0-9c62-7a5f";
+const HOST = "box.tailnet.example";
+
+/**
+ * When `gives` is set, what the home check gives in place of Windows PowerShell's look, and each
+ * home it was asked about; else the check is the real one.
+ */
+const homeCheck = vi.hoisted(() => ({
+  gives: undefined as
+    undefined | ((use: "serve" | "reach") => { home: string; found: "missing" | "ready" }),
+  asked: [] as string[],
+}));
+vi.mock("../src/home-windows.ts", async (importOriginal) => {
+  const real = await importOriginal<typeof HomeWindows>();
+  const checkWindowsHome: typeof real.checkWindowsHome = async (home, use, read) => {
+    if (homeCheck.gives === undefined) return real.checkWindowsHome(home, use, read);
+    homeCheck.asked.push(home);
+    return homeCheck.gives(use);
+  };
+  return { ...real, checkWindowsHome };
+});
+
+/** Text written to it, kept. */
+function output() {
+  const out = { text: "" };
+  const stream = new Writable({
+    write(chunk: Buffer, _encoding, done) {
+      out.text += String(chunk);
+      done();
+    },
+  });
+  return Object.assign(out, { stream });
+}
+
+/** A person's home and an engine's home, not made yet, inside a folder this test owns. */
+function homes() {
+  const root = tempDir("serve-windows-");
+  const personHome = join(root, "person");
+  mkdirSync(personHome);
+  return { root, personHome, home: join(root, "home") };
+}
+
+/** A stand-in for what starts a program: it starts nothing. */
+const setUp = (personHome: string): AgentSetUp => ({
+  home: personHome,
+  platform: "win32",
+  start: () => {
+    throw new Error("nothing is started in a test");
+  },
+  fetch: () => Promise.reject(new Error("nothing is fetched in a test")),
+  canRun: () => false,
+});
+
+/** Tailscale and the local network as Windows has them for the engine: nothing is ever run. */
+const tunnel: TunnelStarter = {
+  platform: "win32",
+  run: () => Promise.reject(new Error("nothing is run in a test")),
+};
+const lan: LanSetUp = {
+  platform: "win32",
+  openssl: () => undefined,
+  bonjour: {
+    publish: () => Promise.reject(new Error("nothing is published in a test")),
+    close: async () => {},
+  },
+};
+
+async function serveIn(personHome: string, argv: string[]) {
+  const out = output();
+  const stop = new AbortController();
+  const serving = await runServe({
+    argv,
+    agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
+    env: { ENGINE_TEST: "yes" },
+    personHome,
+    platform: "win32",
+    setUp: setUp(personHome),
+    tunnel,
+    lan,
+    stdout: out.stream,
+    stop: stop.signal,
+    makeSecret: () => RUN_SECRET,
+  });
+  onTestFinished(async () => {
+    stop.abort();
+    await serving.closed;
+  });
+  const stopped = async () => {
+    stop.abort();
+    await serving.closed;
+  };
+  return { ...serving, out, stop: stopped };
+}
+
+/** A port nothing listens on just now. */
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as { port: number };
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+/** Runs `command` with `argv` in `personHome`, and what it printed. */
+async function command(
+  run: (options: ControlCommandOptions) => Promise<unknown>,
+  personHome: string,
+  argv: string[],
+) {
+  const out = output();
+  const returned = await run({ argv, personHome, platform: "win32", stdout: out.stream });
+  return { returned, text: out.text };
+}
+
+const reasonOf = (promise: Promise<unknown>) =>
+  promise.then(
+    () => "none",
+    (error: unknown) => refusalOf(error),
+  );
+
+/** What `promise` is refused with; one that is not refused fails the test. */
+const refusedBy = (promise: Promise<unknown>): Promise<Refusal> =>
+  promise.then(
+    () => {
+      throw new Error("It was not refused.");
+    },
+    (error: unknown) => error as Refusal,
+  );
+
+/**
+ * The words Windows PowerShell 5.1 reads in the command at the end of `line`, as a person who
+ * pasted it would run it; it throws when PowerShell can't read it.
+ */
+function wordsOf(line: string): string[] {
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$tokens = $null",
+    "$errors = $null",
+    "$ast = [Management.Automation.Language.Parser]::ParseInput($env:CLAWTRATE_LINE, [ref]$tokens, [ref]$errors)",
+    "if ($errors.Count -gt 0) { exit 3 }",
+    "foreach ($word in $ast.EndBlock.Statements[0].PipelineElements[0].CommandElements) {",
+    "  if ($word -is [Management.Automation.Language.StringConstantExpressionAst]) { $text = $word.Value }",
+    "  else { $text = $word.Extent.Text }",
+    "  [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text))",
+    "}",
+  ].join("\n");
+  const printed = execFileSync(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-EncodedCommand",
+      Buffer.from(script, "utf16le").toString("base64"),
+    ],
+    {
+      encoding: "utf8",
+      env: {
+        ...Object.fromEntries(
+          Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "PSMODULEPATH"),
+        ),
+        CLAWTRATE_LINE: line.slice(line.indexOf("clawtrate-engine ")),
+      },
+    },
+  );
+  return printed
+    .split(/\r?\n/)
+    .filter((word) => word !== "")
+    .map((word) => Buffer.from(word, "base64").toString("utf8"));
+}
+
+describe.runIf(process.platform === "win32")("serve on Windows", () => {
+  it("serves in a home it makes, answers status, pair and sharing off, and leaves no control file once stopped", async () => {
+    const { personHome, home } = homes();
+    const port = await freePort();
+    const serving = await serveIn(personHome, ["--home", home, "--port", String(port)]);
+    expect(serving.out.text).toBe(
+      [
+        `The engine is running in ${home}.`,
+        `It listens on 127.0.0.1:${port}.`,
+        // With no tunnel of its own on Windows, the engine needs the address one serves it at.
+        `To let a device in, give the address a tunnel serves port ${port} at, with: clawtrate-engine pair --home '${home}' --host <name>`,
+        "",
+      ].join("\n"),
+    );
+    expect(readdirSync(home)).toContain(CONTROL_FILE);
+    const { engineId } = serving.engine;
+
+    const status = await command(runStatus, personHome, ["--home", home]);
+    expect(status).toEqual({
+      returned: 0,
+      text: `The engine ${engineId} listens on 127.0.0.1:${port}.\nSharing is off.\n`,
+    });
+    const json = await command(runStatus, personHome, ["--home", home, "--json"]);
+    expect(json.returned).toBe(0);
+    expect(JSON.parse(json.text)).toEqual({
+      running: true,
+      home,
+      port,
+      engineId,
+      version: ENGINE_VERSION,
+      sharing: false,
+      devices: 0,
+      tunnel: expect.objectContaining({ available: false, on: false }),
+      lan: expect.objectContaining({ on: false, listening: false }),
+    });
+
+    // The code's shape alone is looked at; nothing of it is printed.
+    const paired = await command(runPair, personHome, ["--home", home, "--host", HOST, "--json"]);
+    expect(JSON.parse(paired.text)).toEqual({
+      code: expect.stringMatching(/^[A-Z2-7]{20}$/),
+      codeId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      host: HOST,
+      expiresAt: expect.any(String),
+    });
+    const pair = await command(runPair, personHome, ["--home", home, "--host", HOST]);
+    expect(pair.text).toMatch(
+      /^Code: [A-Z2-7]{20}\nGood once, until .+\.\nAddress: box\.tailnet\.example\nLink: clawtrate:\/\/pair\?/,
+    );
+    const here = await command(runPair, personHome, ["--home", home, "--here", "--json"]);
+    expect(JSON.parse(here.text)).toMatchObject({ port, engineId });
+    expect((await command(runStatus, personHome, ["--home", home])).text).toContain(
+      "Sharing is on, with 0 devices.",
+    );
+    expect(await command(runSharingOff, personHome, ["--home", home])).toEqual({
+      returned: undefined,
+      text: "Sharing is off. Every device has to pair again.\n",
+    });
+
+    await serving.stop();
+    expect(existsSync(join(home, CONTROL_FILE))).toBe(false);
+    expect(existsSync(join(home, CONTROL_FILE_NEW))).toBe(false);
+    await expect(command(runStatus, personHome, ["--home", home])).rejects.toThrow(
+      new Refusal(
+        `No engine is running in ${home}; start one with: clawtrate-engine serve --home '${home}'`,
+        "no-engine",
+      ),
+    );
+    expect(await command(runStatus, personHome, ["--home", home, "--json"])).toEqual({
+      returned: 1,
+      text: `${JSON.stringify({ running: false, home })}\n`,
+    });
+    // The run's owner secret was never written.
+    for (const name of readdirSync(home, { recursive: true, withFileTypes: true })) {
+      if (!name.isFile()) continue;
+      expect(readFileSync(join(name.parentPath, name.name)).includes(RUN_SECRET)).toBe(false);
+    }
+  });
+
+  it("uses the full path it checked for a home given as a drive alone or from the current folder", async () => {
+    const { root, personHome } = homes();
+    // Where a home given from the current folder would be, were it used as given.
+    const work = join(root, "work");
+    mkdirSync(work);
+    const before = process.cwd();
+    process.chdir(work);
+    onTestFinished(() => process.chdir(before));
+    // The check gives the full path, a folder of the test's here; `Q:` is a drive this computer
+    // has none of, so nothing is ever opened through the home as given.
+    const home = join(root, "checked");
+    let found: "missing" | "ready" = "ready";
+    homeCheck.gives = (use) => {
+      if (use === "serve") mkdirSync(home, { recursive: true });
+      return { home, found };
+    };
+    onTestFinished(() => {
+      homeCheck.gives = undefined;
+      homeCheck.asked.length = 0;
+    });
+    const port = await freePort();
+    const serving = await serveIn(personHome, ["--home", "Q:", "--port", String(port)]);
+    expect(serving.out.text).toBe(
+      [
+        `The engine is running in ${home}.`,
+        `It listens on 127.0.0.1:${port}.`,
+        `To let a device in, give the address a tunnel serves port ${port} at, with: clawtrate-engine pair --home '${home}' --host <name>`,
+        "",
+      ].join("\n"),
+    );
+    expect(readdirSync(home)).toContain(CONTROL_FILE);
+    for (const given of ["Q:", "eng", "Q:eng"]) {
+      const status = await command(runStatus, personHome, ["--home", given, "--json"]);
+      expect(JSON.parse(status.text)).toMatchObject({ running: true, home, port });
+    }
+    const paired = await command(runPair, personHome, ["--home", "eng", "--host", HOST, "--json"]);
+    expect(JSON.parse(paired.text)).toMatchObject({ host: HOST });
+    expect(JSON.parse(readFileSync(join(home, "serve.json"), "utf8"))).toEqual({ host: HOST });
+    expect((await command(runSharingOff, personHome, ["--home", "Q:"])).text).toBe(
+      "Sharing is off. Every device has to pair again.\n",
+    );
+    await serving.stop();
+    const noEngine = `No engine is running in ${home}; start one with: clawtrate-engine serve --home '${home}'`;
+    await expect(command(runStatus, personHome, ["--home", "eng"])).rejects.toThrow(noEngine);
+    // A home the check finds missing is said by its full path too.
+    found = "missing";
+    expect(await command(runStatus, personHome, ["--home", "Q:", "--json"])).toEqual({
+      returned: 1,
+      text: `${JSON.stringify({ running: false, home })}\n`,
+    });
+    await expect(command(runSharingOff, personHome, ["--home", "eng"])).rejects.toThrow(noEngine);
+    // Each was checked as given, and nothing was made or read in the current folder.
+    expect(new Set(homeCheck.asked)).toEqual(new Set(["Q:", "eng", "Q:eng"]));
+    expect(readdirSync(work)).toEqual([]);
+  });
+
+  it("after an engine ended from outside, finds none even with another program on its port, and starts again", async () => {
+    const { personHome, home } = homes();
+    const first = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+    const left = parseControlFile(readFileSync(join(home, CONTROL_FILE), "utf8"))!;
+    await first.stop();
+
+    // Its file, left as Task Manager's End task leaves it, now names a port another program
+    // holds: it sends a challenge and an answer of its own, which nothing shows.
+    const forged = sealAnswer(controlKeys(randomBytes(32)), randomBytes(32), "", '{"ok":true}');
+    const squatter = createServer((socket) => {
+      socket.on("error", () => {});
+      socket.write(`${helloLine(randomBytes(32))}\n`);
+      socket.once("data", () => socket.end(`${forged}\n`));
+    });
+    await new Promise<void>((resolve) => squatter.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => void squatter.close());
+    const held = (squatter.address() as { port: number }).port;
+    writeFileSync(join(home, CONTROL_FILE), controlFileText({ port: held, key: left.key }));
+    const noEngine = `No engine is running in ${home}; start one with: clawtrate-engine serve --home '${home}'`;
+    await expect(command(runStatus, personHome, ["--home", home])).rejects.toThrow(noEngine);
+    expect(await command(runStatus, personHome, ["--home", home, "--json"])).toEqual({
+      returned: 1,
+      text: `${JSON.stringify({ running: false, home })}\n`,
+    });
+    expect(
+      await reasonOf(command(runPair, personHome, ["--home", home, "--host", HOST, "--json"])),
+    ).toBe("no-engine");
+    await expect(command(runSharingOff, personHome, ["--home", home])).rejects.toThrow(noEngine);
+    // One that sends a challenge, reads the request and never answers: none either, once the
+    // command's wait is over.
+    let asked = 0;
+    const silent = createServer((socket) => {
+      socket.on("error", () => {});
+      socket.write(`${helloLine(randomBytes(32))}\n`);
+      socket.on("data", () => (asked += 1));
+    });
+    await new Promise<void>((resolve) => silent.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => void silent.close());
+    const quiet = (silent.address() as { port: number }).port;
+    writeFileSync(join(home, CONTROL_FILE), controlFileText({ port: quiet, key: left.key }));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const json = command(runStatus, personHome, ["--home", home, "--json"]);
+    await expect.poll(() => asked, { timeout: 30_000 }).toBeGreaterThan(0);
+    vi.advanceTimersByTime(CONTROL_WAIT_MS.status);
+    expect(await json).toEqual({
+      returned: 1,
+      text: `${JSON.stringify({ running: false, home })}\n`,
+    });
+    vi.useRealTimers();
+
+    // The next start replaces the file and serves.
+    const second = await serveIn(personHome, ["--home", home]);
+    const now = parseControlFile(readFileSync(join(home, CONTROL_FILE), "utf8"))!;
+    expect(now.port).not.toBe(held);
+    expect(now.key.equals(left.key)).toBe(false);
+    expect((await command(runStatus, personHome, ["--home", home])).text).toContain(
+      `The engine ${second.engine.engineId} listens on`,
+    );
+    await second.stop();
+    expect(existsSync(join(home, CONTROL_FILE))).toBe(false);
+  });
+
+  it("refuses a home reached through a junction, and a command never makes a home", async () => {
+    const { root, personHome } = homes();
+    const target = join(root, "target");
+    mkdirSync(target);
+    const home = join(root, "through");
+    symlinkSync(target, home, "junction");
+    await expect(
+      serveIn(personHome, ["--home", home, "--port", String(await freePort())]),
+    ).rejects.toThrow(`${home} is a link; the engine reads nothing through one.`);
+    expect(readdirSync(target)).toEqual([]);
+
+    const missing = join(root, "missing");
+    expect(await command(runStatus, personHome, ["--home", missing, "--json"])).toEqual({
+      returned: 1,
+      text: `${JSON.stringify({ running: false, home: missing })}\n`,
+    });
+    expect(await reasonOf(command(runPair, personHome, ["--home", missing, "--here"]))).toBe(
+      "no-engine",
+    );
+    expect(await reasonOf(command(runSharingOff, personHome, ["--home", missing]))).toBe(
+      "no-engine",
+    );
+    expect(existsSync(missing)).toBe(false);
+  });
+
+  it("refuses a folder it keeps or sweeps files in that is a junction, and touches nothing at its target", async () => {
+    const { root, personHome, home } = homes();
+    await (await serveIn(personHome, ["--home", home, "--port", String(await freePort())])).stop();
+    // What a start's sweeps would remove: a folder no task has, a stored file's name and a part.
+    const left = [".part.tmp", "a".repeat(64), "no-such-task"];
+    for (const name of ["task-files", "files", "uploads"]) {
+      const target = join(root, `target-${name}`);
+      mkdirSync(join(target, "no-such-task"), { recursive: true });
+      writeFileSync(join(target, "a".repeat(64)), "kept");
+      writeFileSync(join(target, ".part.tmp"), "kept");
+      const link = join(home, name);
+      symlinkSync(target, link, "junction");
+      const started = await serveIn(personHome, [
+        "--home",
+        home,
+        "--port",
+        String(await freePort()),
+      ]).then(
+        () => "started",
+        (error: unknown) => (error as Error).message,
+      );
+      expect(readdirSync(target).sort()).toEqual(left);
+      expect(lstatSync(link).isSymbolicLink()).toBe(true);
+      expect(started).toBe(`${link} is a link; the engine reads nothing through one.`);
+      // The junction alone goes; its target stays.
+      rmSync(link, { recursive: true });
+    }
+  });
+
+  it("prints commands a person can paste into PowerShell, for a home whose name holds quote marks", async () => {
+    const { root, personHome } = homes();
+    // Each mark PowerShell ends a quoted word at, a variable, its escape character and spaces.
+    const home = join(root, "it's \u2018one\u2019 \u201atwo\u201b $three `four");
+    const quoted = `'${join(root, "it''s \u2018\u2018one\u2019\u2019 \u201a\u201atwo\u201b\u201b $three `four")}'`;
+    const port = await freePort();
+    const serving = await serveIn(personHome, ["--home", home, "--port", String(port)]);
+    const fresh = serving.out.text.split("\n")[2]!;
+    expect(fresh).toBe(
+      `To let a device in, give the address a tunnel serves port ${port} at, with: clawtrate-engine pair --home ${quoted} --host <name>`,
+    );
+    // With no host, the way out names --host alone: Windows has no Tailscale for the engine.
+    const noAddress = await refusedBy(command(runPair, personHome, ["--home", home]));
+    expect(noAddress).toEqual(
+      new Refusal(
+        `This engine can only be reached from this computer. Give the address a tunnel serves port ${port} at, with: clawtrate-engine pair --home ${quoted} --host <name>`,
+        "no-address",
+      ),
+    );
+    expect(refusalOf(noAddress)).toBe("no-address");
+    // Once a host is kept, pair needs none.
+    await command(runPair, personHome, ["--home", home, "--host", HOST]);
+    await serving.stop();
+    const noEngine = await refusedBy(command(runStatus, personHome, ["--home", home]));
+    expect(noEngine).toEqual(
+      new Refusal(
+        `No engine is running in ${home}; start one with: clawtrate-engine serve --home ${quoted}`,
+        "no-engine",
+      ),
+    );
+    const again = await serveIn(personHome, ["--home", home, "--port", String(await freePort())]);
+    const kept = again.out.text.split("\n")[2]!;
+    expect(kept).toBe(`To let a device in, run: clawtrate-engine pair --home ${quoted}`);
+
+    // Read by Windows PowerShell as pasted, each gives the home back as it is.
+    const pair = ["clawtrate-engine", "pair", "--home", home];
+    expect(wordsOf(fresh.replace("<name>", HOST))).toEqual([...pair, "--host", HOST]);
+    expect(wordsOf(noAddress.message.replace("<name>", HOST))).toEqual([...pair, "--host", HOST]);
+    expect(wordsOf(kept)).toEqual(pair);
+    expect(wordsOf(noEngine.message)).toEqual(["clawtrate-engine", "serve", "--home", home]);
+  });
+
+  it("refuses Tailscale and the local network plainly, as Windows does not have them yet", async () => {
+    const { personHome, home } = homes();
+    const port = await freePort();
+    await serveIn(personHome, ["--home", home, "--port", String(port)]);
+    // A record of an entry on Tailscale, as an engine elsewhere keeps one: never read here.
+    const added = {
+      httpsPort: 443,
+      target: "http://127.0.0.1:47000",
+      confirmed: true,
+      writtenAt: 0,
+    };
+    writeFileSync(join(home, TUNNEL_RECORD), `${JSON.stringify({ added: [added] })}\n`);
+    const cases: [typeof runPair, string[]][] = [
+      [runTunnelOn, []],
+      [runTunnelOn, ["--json"]],
+      [runTunnelOff, []],
+      [runPair, ["--tailscale"]],
+      [runPair, ["--tailscale", "--json"]],
+    ];
+    for (const [run, argv] of cases) {
+      const refused = command(run, personHome, ["--home", home, ...argv]);
+      await expect(refused).rejects.toThrow(
+        new Refusal("The engine does not use Tailscale on this system.", "tunnel"),
+      );
+      expect(await reasonOf(refused)).toBe("tunnel");
+    }
+    // None of them reached the engine, so its tunnel has not been looked at.
+    const status = await command(runStatus, personHome, ["--home", home, "--json"]);
+    expect(JSON.parse(status.text).tunnel).toEqual({
+      available: false,
+      on: false,
+      command: `tailscale serve --bg --https=443 http://127.0.0.1:${port}`,
+    });
+    const lanOn = command(runLanOn, personHome, ["--home", home]);
+    await expect(lanOn).rejects.toThrow(new Refusal(LAN_NOT_ON_WINDOWS, "lan"));
+    expect(await reasonOf(lanOn)).toBe("lan");
+  });
+});

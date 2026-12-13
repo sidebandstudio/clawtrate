@@ -21,7 +21,6 @@ import { SCHEMA_VERSION } from "./schema.ts";
 import { realEngineOptions } from "./real.ts";
 import { Refusal, refusalJson } from "./refusal.ts";
 import {
-  personCommandUnavailable,
   runLanOff,
   runLanOn,
   runPair,
@@ -197,17 +196,24 @@ const realLan = (platform: NodeJS.Platform): LanSetUp => ({
 /** `serve`, `pair`, `status` or `sharing off`, run for the person at this computer. */
 async function personCommand(command: string, argv: readonly string[]): Promise<void> {
   const { platform } = process;
-  const unavailable = personCommandUnavailable(command, platform);
   const json =
     command === "pair" || command === "status" || (command === "tunnel" && argv[0] === "on");
   const fail = failFor(json ? argv : []);
-  if (unavailable !== undefined) return fail(new Refusal(unavailable, "platform"));
   const personHome = homedir();
   const { stdout } = process;
   if (command === "serve") {
     const stop = new AbortController();
     process.once("SIGTERM", () => stop.abort());
     process.once("SIGINT", () => stop.abort());
+    // A Windows console gives Ctrl+C (SIGINT), Ctrl+Break and its window's closing, after which
+    // Windows ends the process within seconds: the control file goes first when the engine closes.
+    // Ending the process from outside, as Task Manager's End task does, gives nothing: the file
+    // stays, a command finds nothing behind it and says no engine runs, and the next start
+    // replaces it.
+    if (platform === "win32") {
+      process.once("SIGBREAK", () => stop.abort());
+      process.once("SIGHUP", () => stop.abort());
+    }
     const real = realEngineOptions(process.env);
     const { closed } = await runServe({
       argv,

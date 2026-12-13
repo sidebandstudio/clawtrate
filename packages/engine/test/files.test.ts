@@ -1,12 +1,18 @@
+import { createHash } from "node:crypto";
 import {
   existsSync,
+  linkSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
+  type PathLike,
 } from "node:fs";
+import type * as NodeFs from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import {
@@ -19,6 +25,7 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { createFileStore } from "../src/tools/files.ts";
 import { FILE_NOT_HERE } from "../src/tools/put.ts";
 import { servedType } from "../src/tools/send-file.ts";
 import {
@@ -68,12 +75,16 @@ interface Given {
   files: (TurnFile & { bytes: string | null })[];
 }
 
-/** An engine in a new home with the scripted agent as `codex`. */
+/**
+ * An engine in a new home with the scripted agent as `codex`; with `windows`, as `serve` starts
+ * one on Windows, whose store and task copies refuse links.
+ */
 async function engine(
   options: {
     home?: string;
     turns?: ScriptStep[][];
     capabilities?: Partial<AgentCapabilities>;
+    windows?: boolean;
   } = {},
 ) {
   const home = options.home ?? join(tempDir("engine-files-"), "home");
@@ -123,6 +134,7 @@ async function engine(
     agents: new Map([["codex", adapter]]),
     env: {},
     clock,
+    ...(options.windows && { control: { platform: "win32" as const } }),
   });
   onTestFinished(() => started.close());
   const release = () => {
@@ -986,6 +998,178 @@ describe("the agent's files", () => {
       expect(text).not.toContain("made-up line");
       expect(text).not.toContain(unique.toString("base64").slice(0, 24));
     }
+  });
+});
+
+/** `node:fs` as a module object: a function set on it reaches the engine's own imports. */
+const fs = createRequire(import.meta.url)("node:fs") as typeof NodeFs;
+
+const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
+
+/** A link to the folder `target` at `at`: a junction on Windows, which needs no privilege there. */
+const folderLink = (target: string, at: string) =>
+  symlinkSync(target, at, process.platform === "win32" ? "junction" : "dir");
+
+/** Runs `run` while the first opening of `path` finds another name of `other` put there first. */
+function swappedAtOpen(path: string, other: string, run: () => void): void {
+  const { openSync } = fs;
+  let swapped = false;
+  fs.openSync = ((opened: PathLike, ...rest: unknown[]) => {
+    if (opened === path && !swapped) {
+      swapped = true;
+      rmSync(path);
+      linkSync(other, path);
+    }
+    return (openSync as (...given: unknown[]) => number)(opened, ...rest);
+  }) as typeof openSync;
+  syncBuiltinESMExports();
+  try {
+    run();
+  } finally {
+    fs.openSync = openSync;
+    syncBuiltinESMExports();
+  }
+  expect(swapped).toBe(true);
+}
+
+describe("the files of an engine serve runs on Windows, where links are refused", () => {
+  it("reads and copies a stored file only as the file of one name it looked at", () => {
+    const home = join(tempDir("engine-files-"), "home");
+    const store = createFileStore(home, { linksRefused: true });
+    const hash = store.hold(TEXT);
+    expect(Buffer.from(store.read(hash, 0, TEXT.length))).toEqual(TEXT);
+    const outside = tempDir("engine-outside-");
+    const copy = join(outside, "copy.txt");
+    store.copy(hash, copy);
+    expect(readFileSync(copy)).toEqual(TEXT);
+    // A copy goes only to a new file: one already there is left as it is.
+    writeFileSync(copy, "kept\n");
+    expect(() => store.copy(hash, copy)).toThrow();
+    expect(readFileSync(copy, "utf8")).toBe("kept\n");
+
+    // A file of the same size elsewhere, given the stored file's name too.
+    const other = join(outside, "other.txt");
+    writeFileSync(other, Buffer.alloc(TEXT.length, 0x78));
+    const stored = store.path(hash);
+    const fresh = join(outside, "fresh.txt");
+    for (const put of [
+      () => linkSync(other, stored),
+      () => folderLink(outside, stored),
+      () => mkdirSync(stored),
+    ]) {
+      rmSync(stored, { recursive: true });
+      put();
+      expect(() => store.read(hash, 0, TEXT.length)).toThrow("Not a stored file.");
+      expect(() => store.copy(hash, fresh)).toThrow("Not a stored file.");
+      expect(existsSync(fresh)).toBe(false);
+    }
+    // Put in its place between the look and the opening: what opened is refused unread.
+    rmSync(stored, { recursive: true });
+    expect(store.hold(TEXT)).toBe(hash);
+    swappedAtOpen(stored, other, () =>
+      expect(() => store.read(hash, 0, TEXT.length)).toThrow("Not a stored file."),
+    );
+    rmSync(stored);
+    expect(store.hold(TEXT)).toBe(hash);
+    swappedAtOpen(stored, other, () =>
+      expect(() => store.copy(hash, fresh)).toThrow("Not a stored file."),
+    );
+    expect(existsSync(fresh)).toBe(false);
+    expect(readFileSync(other)).toEqual(Buffer.alloc(TEXT.length, 0x78));
+  });
+
+  it("stores bytes anew in the place of a link of the same size, never through it", () => {
+    const home = join(tempDir("engine-files-"), "home");
+    const store = createFileStore(home, { linksRefused: true });
+    const hash = sha256(TEXT);
+    mkdirSync(join(home, "files"), { recursive: true });
+    const other = join(tempDir("engine-outside-"), "other.txt");
+    writeFileSync(other, Buffer.alloc(TEXT.length, 0x78));
+    linkSync(other, store.path(hash));
+    expect(store.hold(TEXT)).toBe(hash);
+    expect(lstatSync(store.path(hash)).nlink).toBe(1);
+    expect(Buffer.from(store.read(hash, 0, TEXT.length))).toEqual(TEXT);
+    expect(readFileSync(other)).toEqual(Buffer.alloc(TEXT.length, 0x78));
+  });
+
+  it("hands a turn no file through a link, and reads none through one", async () => {
+    const { home, port, given } = await started({ windows: true });
+    const peer = await owner(port);
+    const { botId, taskId } = await botAndTask(peer);
+    const notes = await putFile(peer, taskId, "notes.txt", TEXT);
+    await command(peer, "message.send", { taskId, text: "Read", files: [notes] });
+    await ended(peer, taskId, 1);
+    expect(given[0]?.files.map((file) => file.bytes)).toEqual([TEXT.toString("base64")]);
+    expect(await readAll(peer, taskId, notes)).toMatchObject({ bytes: TEXT.toString("base64") });
+
+    const outside = tempDir("engine-outside-");
+    const kept = join(outside, "kept.txt");
+    writeFileSync(kept, "kept\n");
+    const theirs = Buffer.alloc(TEXT.length, 0x78);
+    const other = join(outside, "other.txt");
+    writeFileSync(other, theirs);
+    // The stored file's name, now another name of a file elsewhere.
+    const stored = join(home, "files", sha256(TEXT));
+    rmSync(stored);
+    linkSync(other, stored);
+    expect(await readAll(peer, taskId, notes)).toMatchObject({ ok: false });
+
+    /** A task with a file put and not sent yet; `trap` lays something in the way of its copy. */
+    const refused = async (bytes: Buffer, trap: (own: string, copy: string) => void) => {
+      const task = await newTask(peer, botId);
+      const fileId = await putFile(peer, task, "notes.txt", bytes);
+      const own = join(home, "task-files", task, fileId);
+      trap(own, join(own, "notes.txt"));
+      await command(peer, "message.send", { taskId: task, text: "Read", files: [fileId] });
+      await vi.waitFor(async () => {
+        const turns = (await snapshot(peer, task)).turns as Frame[];
+        expect(turns.map((turn) => [turn.status, turn.failureMessage])).toEqual([
+          ["failed", "The files sent with this message could not be made ready for the bot."],
+        ]);
+      });
+    };
+    // A file whose copy is not made yet, stored as another name of a file elsewhere.
+    const later = Buffer.from("a later file's bytes\n");
+    await refused(later, () => {
+      rmSync(join(home, "files", sha256(later)));
+      linkSync(other, join(home, "files", sha256(later)));
+    });
+    // The task's folder, or the file's own, a link to a folder elsewhere.
+    await refused(TEXT, (own) => {
+      mkdirSync(join(home, "task-files"), { recursive: true });
+      folderLink(outside, join(own, ".."));
+    });
+    await refused(TEXT, (own) => {
+      mkdirSync(join(own, ".."), { recursive: true });
+      folderLink(outside, own);
+    });
+    // The copy, or a copy cut short, another name of a file elsewhere; a folder in the copy's place.
+    await refused(TEXT, (own, copy) => {
+      mkdirSync(own, { recursive: true });
+      linkSync(kept, copy);
+    });
+    await refused(TEXT, (own, copy) => {
+      mkdirSync(own, { recursive: true });
+      linkSync(kept, `${copy}.part`);
+    });
+    await refused(TEXT, (_own, copy) => mkdirSync(copy, { recursive: true }));
+    expect(readdirSync(outside).sort()).toEqual(["kept.txt", "other.txt"]);
+    expect(readFileSync(kept, "utf8")).toBe("kept\n");
+    expect(readFileSync(other)).toEqual(theirs);
+    expect(given).toHaveLength(1);
+
+    // A copy cut short, as a stopped engine leaves one, is made again whole.
+    const task = await newTask(peer, botId);
+    const fileId = await putFile(peer, task, "notes.txt", PICTURE);
+    const own = join(home, "task-files", task, fileId);
+    mkdirSync(own, { recursive: true });
+    writeFileSync(join(own, "notes.txt.part"), "cut");
+    await command(peer, "message.send", { taskId: task, text: "Read", files: [fileId] });
+    await ended(peer, task, 1);
+    expect(given[1]?.files).toMatchObject([
+      { path: join(own, "notes.txt"), bytes: PICTURE.toString("base64") },
+    ]);
+    expect(readdirSync(own)).toEqual(["notes.txt"]);
   });
 });
 

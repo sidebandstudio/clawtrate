@@ -14,6 +14,7 @@ import {
 import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
 import { pushUrlAllowed, PUSH_URL_UNUSABLE_LINE } from "./devices/push.ts";
 import { startControlSocket, type ControlSocket } from "./control.ts";
+import { startWindowsControl } from "./control-windows.ts";
 import { openHomeRecord, prepareHome } from "./home.ts";
 import {
   checkImports,
@@ -86,7 +87,8 @@ export interface StartEngineOptions {
   setUp?: AgentSetUp;
   /**
    * Listens on `<home>/control.sock` as well, where the person at this computer may make a code,
-   * read the status and turn sharing off, as the owner. Only `serve` asks for it.
+   * read the status and turn sharing off, as the owner; on Windows, on a port of 127.0.0.1 named
+   * with its key in `<home>/control.json` (`control-windows.ts`). Only `serve` asks for it.
    */
   control?: { platform: NodeJS.Platform };
   /**
@@ -250,8 +252,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const resolveBot = createBotResolver({ record, botsRoot, rules });
     namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
     // The agents' tools, on the socket's listener; handed-over files and a person's are kept in
-    // one store in the home.
-    const files = createFileStore(folder);
+    // one store in the home. `serve`'s home on Windows is checked folder by folder, not each file
+    // in them: there the store and the task's copies refuse a link, a folder or a file with another
+    // name where a file of theirs should be, and read only the file they looked at.
+    const linksRefused = options.control?.platform === "win32";
+    const files = createFileStore(folder, { linksRefused });
     tools = createToolEndpoint({ record, botsRoot, home: folder, files, clock });
     const held = record;
     uploads = createUploads({
@@ -284,7 +289,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       try {
         if (server === undefined || record === undefined) return;
         const needed =
-          fixedPort !== undefined || record.deviceRows().all().length > 0 || tunnelHolds(folder);
+          fixedPort !== undefined ||
+          record.deviceRows().all().length > 0 ||
+          tunnelHolds(folder, options.tunnel?.platform ?? process.platform);
         if (needed) record.rememberPort(server.port);
         else record.forgetPort();
       } catch {
@@ -356,11 +363,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     if (options.control !== undefined) {
       const { port, owner } = server;
       const { platform } = options.control;
-      control = await startControlSocket(
-        folder,
-        { port, engineId: record.engineId, owner },
-        { clock, platform },
-      );
+      const engine = { port, engineId: record.engineId, owner };
+      control =
+        platform === "win32"
+          ? await startWindowsControl(folder, engine, { clock })
+          : await startControlSocket(folder, engine, { clock, platform });
     }
     // Last, once nothing else can fail: what changes the record and starts agents.
     checkBots({ record, botsRoot, at: clock.now() });
@@ -378,7 +385,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       env: { ...env },
       situation,
       tools,
-      files: (taskFiles = createTaskFiles(folder, record, files)),
+      files: (taskFiles = createTaskFiles(folder, record, files, { linksRefused })),
       skills: { link: (botId) => linkBotSkills(botsRoot, botId) },
     });
     const turns = runner;

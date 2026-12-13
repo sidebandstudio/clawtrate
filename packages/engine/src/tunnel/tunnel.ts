@@ -217,14 +217,22 @@ export function readTunnelRecord(path: string): Added[] {
   }
 }
 
-/** Whether the engine in `home` holds an entry or a leftover on record. */
-export const tunnelHolds = (home: string): boolean =>
-  readTunnelRecord(join(home, TUNNEL_RECORD)).length > 0;
+/**
+ * Whether the engine keeps a record on `platform`. On Windows it adds no entry, so a record found
+ * there is not its own, and is never read: Node has no `O_NOFOLLOW` there, so a link at its path
+ * would be followed.
+ */
+const keepsRecord = (platform: NodeJS.Platform): boolean => platform !== "win32";
+
+/** Whether the engine in `home` on `platform` holds an entry or a leftover on record. */
+export const tunnelHolds = (home: string, platform: NodeJS.Platform): boolean =>
+  keepsRecord(platform) && readTunnelRecord(join(home, TUNNEL_RECORD)).length > 0;
 
 export function createTunnel(options: TunnelOptions): Tunnel {
   const { starter, home, clock, keepPort, released } = options;
   const platform = starter.platform ?? process.platform;
   const recordPath = join(home, TUNNEL_RECORD);
+  const recorded = keepsRecord(platform);
   const closing = new AbortController();
   const closed = (): boolean => closing.signal.aborted;
   const listeners = new Set<() => void>();
@@ -243,7 +251,7 @@ export function createTunnel(options: TunnelOptions): Tunnel {
   const target = (): string => `http://127.0.0.1:${port ?? 0}`;
   const ours = (added: Added): boolean =>
     (TUNNEL_PORTS as readonly number[]).includes(added.httpsPort) && added.target === target();
-  const read = (): Added[] => readTunnelRecord(recordPath);
+  const read = (): Added[] => (recorded ? readTunnelRecord(recordPath) : []);
   const ownRecord = (): Added | undefined => read().find(ours);
   const leftovers = (): Added[] => read().filter((added) => !ours(added));
 

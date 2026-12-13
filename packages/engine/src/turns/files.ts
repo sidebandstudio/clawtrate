@@ -6,15 +6,16 @@
 // goes when the task is deleted or its bot purged, and at start when it belongs to no task. No
 // error of this module says a path or the system's own words.
 import {
-  constants,
-  copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   renameSync,
   rmSync,
+  unlinkSync,
+  type Stats,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { TurnFile } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
 import type { FileStore } from "../tools/files.ts";
@@ -57,11 +58,60 @@ export interface TaskFiles {
   close(): void;
 }
 
-export function createTaskFiles(home: string, record: EngineRecord, store: FileStore): TaskFiles {
+/** What is at `path`, without following a link; undefined for nothing. */
+function foundAt(path: string): Stats | undefined {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/** A file of one name, as the engine makes a copy; anything else is refused. */
+const ownFile = (found: Stats): boolean => found.isFile() && found.nlink === 1;
+
+export function createTaskFiles(
+  home: string,
+  record: EngineRecord,
+  store: FileStore,
+  /**
+   * With links refused, for `serve` on Windows: each folder on the way to a copy is made one at a
+   * time and must be a folder, never a link; a copy already there is handed over only when it is a
+   * file of one name; and a copy cut short is removed only as such a file. The new copy goes to a
+   * file made new (`FileStore.copy`), then is renamed in place, which never writes through a link.
+   */
+  { linksRefused = false }: { linksRefused?: boolean } = {},
+): TaskFiles {
   const folder = join(home, "task-files");
   const taskFolder = (taskId: string): string => {
     if (!ID.test(taskId)) throw new Error(FILES_NOT_READY);
     return join(folder, taskId);
+  };
+  /** Makes `path`, the copy of the stored file `hash`, unless it is there, with links refused. */
+  const copyChecked = (own: string, path: string, hash: string): void => {
+    for (const each of [folder, dirname(own), own]) {
+      try {
+        mkdirSync(each, { mode: 0o700 });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+      if (!lstatSync(each).isDirectory()) throw new Error(FILES_NOT_READY);
+    }
+    const kept = foundAt(path);
+    if (kept !== undefined) {
+      if (!ownFile(kept)) throw new Error(FILES_NOT_READY);
+      return;
+    }
+    // Whole or not at all: a copy cut short is never handed over later.
+    const part = `${path}.part`;
+    const cut = foundAt(part);
+    if (cut !== undefined) {
+      if (!ownFile(cut)) throw new Error(FILES_NOT_READY);
+      unlinkSync(part);
+    }
+    store.copy(hash, part);
+    renameSync(part, path);
   };
   /** Removes, without following a link, each task's folder whose task is gone. */
   const sweep = (): void => {
@@ -97,11 +147,13 @@ export function createTaskFiles(home: string, record: EngineRecord, store: FileS
           if (!ID.test(fileId)) throw new Error("Not a file's id.");
           const own = join(taskFolder(taskId), fileId);
           const path = join(own, safeName(name));
-          if (!existsSync(path)) {
+          if (linksRefused) {
+            copyChecked(own, path, String(row.hash));
+          } else if (!existsSync(path)) {
             mkdirSync(own, { recursive: true, mode: 0o700 });
             // Whole or not at all: a copy cut short is never handed over later.
             const part = `${path}.part`;
-            copyFileSync(store.path(String(row.hash)), part, constants.COPYFILE_FICLONE);
+            store.copy(String(row.hash), part);
             renameSync(part, path);
           }
           files.push({ path, name, mimeType: String(row.type) });

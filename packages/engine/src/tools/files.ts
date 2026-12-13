@@ -3,7 +3,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
+  constants,
+  copyFileSync,
+  fstatSync,
   fsyncSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -23,6 +27,9 @@ export const TASK_FILE_CHUNK_BYTES = 512 * 1024;
 
 const STORED = /^[0-9a-f]{64}$/;
 
+/** A copy is read and written this many bytes at a time. */
+const COPY_CHUNK_BYTES = 1024 * 1024;
+
 export interface FileStore {
   /** Stores the bytes, kept from `sweep` until `release`; returns their hash. */
   hold(bytes: Uint8Array): string;
@@ -33,13 +40,53 @@ export interface FileStore {
   holdFile(from: string, hash: string): void;
   /** Where a stored file is on disk. */
   path(hash: string): string;
+  /** Copies a stored file's bytes to a new file at `to`. */
+  copy(hash: string, to: string): void;
   release(hash: string): void;
   /** Removes each stored file `used` says no task holds, and what a stopped write left. */
   sweep(used: (hash: string) => boolean): void;
   read(hash: string, offset: number, length: number): Uint8Array;
 }
 
-export function createFileStore(home: string): FileStore {
+export interface FileStoreOptions {
+  /**
+   * A stored file that is a link, a folder or a file with another name besides is refused, and only
+   * the file looked at is read or copied: for `serve` on Windows, whose home check
+   * (`home-windows.ts`) judges the `files` folder but not each file in it. A copy then goes to a
+   * file it makes new, and fails when anything is at `to`.
+   */
+  linksRefused?: boolean;
+}
+
+const NOT_STORED = "Not a stored file.";
+
+/**
+ * Opens `path` to read only when it is a file with no other name, and only the file looked at:
+ * one put in its place since, a link followed included, is refused before any of it is read.
+ */
+function openOwnFile(path: string): number {
+  const looked = lstatSync(path, { bigint: true });
+  if (!looked.isFile() || looked.nlink !== 1n) throw new Error(NOT_STORED);
+  const fd = openSync(path, "r");
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    const same =
+      opened.isFile() &&
+      opened.nlink === 1n &&
+      opened.dev === looked.dev &&
+      opened.ino === looked.ino;
+    if (!same) throw new Error(NOT_STORED);
+    return fd;
+  } catch (error) {
+    closeSync(fd);
+    throw error;
+  }
+}
+
+export function createFileStore(
+  home: string,
+  { linksRefused = false }: FileStoreOptions = {},
+): FileStore {
   const folder = join(home, "files");
   const held = new Map<string, number>();
   const path = (hash: string): string => {
@@ -72,7 +119,11 @@ export function createFileStore(home: string): FileStore {
       try {
         mkdirSync(folder, { recursive: true });
         try {
-          if (statSync(path(hash)).size === bytes.byteLength) return hash;
+          // With links refused, only a file of one name is taken as stored. The rename below puts
+          // a new one in the place of any other, and never writes through a link.
+          const found = linksRefused ? lstatSync(path(hash)) : statSync(path(hash));
+          const own = !linksRefused || (found.isFile() && found.nlink === 1);
+          if (own && found.size === bytes.byteLength) return hash;
         } catch {
           // Not stored yet.
         }
@@ -105,8 +156,28 @@ export function createFileStore(home: string): FileStore {
         }
       }
     },
+    copy(hash, to) {
+      if (!linksRefused) return copyFileSync(path(hash), to, constants.COPYFILE_FICLONE);
+      const from = openOwnFile(path(hash));
+      try {
+        const out = openSync(to, "wx", 0o600);
+        try {
+          const chunk = Buffer.alloc(COPY_CHUNK_BYTES);
+          for (let at = 0; ;) {
+            const read = readSync(from, chunk, 0, chunk.length, at);
+            if (read === 0) break;
+            writeFileSync(out, chunk.subarray(0, read));
+            at += read;
+          }
+        } finally {
+          closeSync(out);
+        }
+      } finally {
+        closeSync(from);
+      }
+    },
     read(hash, offset, length) {
-      const fd = openSync(path(hash), "r");
+      const fd = linksRefused ? openOwnFile(path(hash)) : openSync(path(hash), "r");
       try {
         const bytes = new Uint8Array(length);
         let done = 0;
