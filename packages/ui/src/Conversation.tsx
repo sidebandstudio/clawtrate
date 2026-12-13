@@ -1778,9 +1778,15 @@ export function Conversation({
   // The conversation's one polite live region. It speaks a run's lifecycle,
   // the connection and access, and the result of what the person did; not
   // each phrase. A repeated message is spoken again.
-  // A removed bot's status, still the line, is not left to be read.
+  // A removed bot's status, still the line, is not left to be read; the bot shown with the same
+  // status owns the line instead.
   const { bots } = useClawtrateState();
-  const announcer = useAnnouncer(discovery.status === "ready" ? bots : null);
+  const lastRun = transcript?.runs.filter((run) => run.state !== "queued").at(-1);
+  const lifecycle = bot ? lifecycleWords(bot, active, lastRun) : null;
+  const announcer = useAnnouncer(
+    discovery.status === "ready" ? bots : null,
+    bot ? { botId: bot.id, words: lifecycle } : null,
+  );
   const announcement = announcer.text;
   // Nothing said on another machine is left to be read, or said late (#2652).
   const stillOn = useMachineChange(machine, announcer.clear);
@@ -1788,9 +1794,8 @@ export function Conversation({
     if (!stillOn()) return;
     announcer.say(text);
   };
-  const lastRun = transcript?.runs.filter((run) => run.state !== "queued").at(-1);
   const heard = [
-    bot ? lifecycleWords(bot, active, lastRun) : null,
+    lifecycle,
     connection.status === "reconnecting"
       ? (updatingWords ?? "Reconnecting")
       : connection.status === "connected"

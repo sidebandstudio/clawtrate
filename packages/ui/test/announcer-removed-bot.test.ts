@@ -16,7 +16,12 @@ import {
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 
-type Instance = { findAllByProps(props: Record<string, unknown>): { children: unknown[] }[] };
+type Instance = {
+  findAllByProps(props: Record<string, unknown>): { children: unknown[] }[];
+  findAll(test: (node: { props: Record<string, unknown> }) => boolean): {
+    props: Record<string, unknown>;
+  }[];
+};
 type Renderer = { root: Instance; update(element: unknown): void; unmount(): void };
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
@@ -95,8 +100,11 @@ const taskOf = (bot: Bot): Task =>
     status: "idle",
   }) as unknown as Task;
 
-/** A transcript of the bot's task: idle, or with its run under way. */
-function transcript(bot: Bot, working: boolean): Transcript {
+/** A run's moment: none started, under way, being stopped, or stopped. */
+type Run = boolean | "stopping" | "stopped";
+
+/** A transcript of the bot's task: idle, or with its run at `working`. */
+function transcript(bot: Bot, working: Run): Transcript {
   const taskId = `t-${bot.id}`;
   const event = (sequence: number, kind: string, payload: Record<string, unknown>) => ({
     taskId,
@@ -124,6 +132,12 @@ function transcript(bot: Bot, working: boolean): Transcript {
       startsTurn: "a",
     }),
     ...(working ? [event(2, "turn.began", { turnId: "a", subscriptionId: "codex" })] : []),
+    ...(working === "stopping" || working === "stopped"
+      ? [event(3, "turn.stopping", { turnId: "a", handed: true })]
+      : []),
+    ...(working === "stopped"
+      ? [event(4, "turn.ended", { turnId: "a", status: "stopped", handed: true })]
+      : []),
   ];
   return transcriptOf(taskId, applyEvents(empty, events as never), 1002);
 }
@@ -138,7 +152,7 @@ const bridge = {
 } as unknown as ClawtrateBridge;
 
 /** The window's state with `bots`, and the conversation open on `bot`'s task. */
-function view(bots: Bot[], bot: Bot | undefined, working: boolean, connected = true) {
+function view(bots: Bot[], bot: Bot | undefined, working: Run, connected = true) {
   const task = bot === undefined ? null : taskOf(bot);
   const tr = bot === undefined ? undefined : transcript(bot, working);
   const connection = {
@@ -197,6 +211,13 @@ const show = async (element: unknown) => {
   const now = region();
   if (now !== heard.at(-1)) heard.push(now);
 };
+/** A press's result, said by the conversation's own `onAnnounce`, as a control under it says one. */
+const press = async (text: string) => {
+  const [control] = tree!.root.findAll((node) => typeof node.props.onAnnounce === "function");
+  await act(() => (control!.props.onAnnounce as (text: string) => void)(text));
+  const now = region();
+  if (now !== heard.at(-1)) heard.push(now);
+};
 afterEach(async () => {
   if (tree) await act(() => tree!.unmount());
   tree = undefined;
@@ -236,5 +257,44 @@ describe("the conversation's live region when a bot is deleted", () => {
     await show(view([juniper, otto], juniper, true));
     await show(view([juniper, otto], otto, false));
     expect(region()).toBe("Juniper is working");
+  });
+});
+
+describe("two bots with the same status", () => {
+  for (const status of ["stopping", "stopped"] as const) {
+    const words = status === "stopping" ? "Stopping" : "Stopped";
+    it(`the line moves to the bot shown with it, saying nothing, and stays when the first is removed (${words})`, async () => {
+      await show(view([juniper, otto], juniper, true));
+      await show(view([juniper, otto], juniper, status));
+      expect(region()).toBe(words);
+      const before = [...heard];
+      // Otto shown, with the same status: no news, and nothing said.
+      await show(view([juniper, otto], otto, status));
+      expect(heard).toEqual(before);
+      await show(view([otto], otto, status));
+      expect(region()).toBe(words);
+      expect(heard).toEqual(before);
+    });
+  }
+
+  it("the line is the shown bot's: removing it and returning to an idle first bot empties it", async () => {
+    await show(view([juniper, otto], juniper, true));
+    await show(view([juniper, otto], juniper, "stopping"));
+    await show(view([juniper, otto], otto, "stopping"));
+    expect(region()).toBe("Stopping");
+    await show(view([juniper], juniper, false));
+    expect(region()).toBe("");
+  });
+
+  it("a press that says the same words is not a status: it is never moved to a bot, nor emptied", async () => {
+    await show(view([juniper, otto], juniper, true));
+    await show(view([juniper, otto], juniper, "stopping"));
+    await press("Stopping");
+    expect(region()).toBe("Stopping\u00a0");
+    await show(view([juniper, otto], otto, "stopping"));
+    await show(view([otto], otto, "stopping"));
+    expect(region()).toBe("Stopping\u00a0");
+    await show(view([juniper], juniper, false));
+    expect(region()).toBe("Stopping\u00a0");
   });
 });
