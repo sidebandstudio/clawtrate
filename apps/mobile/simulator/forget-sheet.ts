@@ -22,9 +22,18 @@ function boundsOf(node: Node): Bounds | null {
   return { x1, y1, x2, y2, enabled: node.attributes?.enabled === "true" };
 }
 
+const positive = (b: Bounds | null): b is Bounds => b !== null && b.x2 > b.x1 && b.y2 > b.y1;
+const inside = (b: Bounds, outer: Bounds) =>
+  b.x1 >= outer.x1 && b.y1 >= outer.y1 && b.x2 <= outer.x2 && b.y2 <= outer.y2;
+const box = (b: Bounds) => `[${b.x1},${b.y1}][${b.x2},${b.y2}]${b.enabled ? "" : " disabled"}`;
+
 /**
- * The confirm titled `title`, explaining `message`, with Forget and Cancel. Each must be on screen
- * exactly once, with bounds, as must the viewport; anything missing or found twice is a problem.
+ * The confirm titled `title`, explaining `message`, with Forget and Cancel. Each label must be on
+ * screen exactly once, counted with or without bounds, must have a box with area, and the
+ * explanation and both choices must be inside the titled confirm. The viewport is the nearest view
+ * between the confirm and its explanation, inside the confirm and shorter than it; views with the
+ * same box agree, a looser one (such as the taller scrolling content) is not a conflict, but none,
+ * or another that clips tighter than it, is a problem.
  */
 export function readSheet(hierarchy: string, title: string, message: string): SheetReading {
   let tree: Node;
@@ -33,40 +42,79 @@ export function readSheet(hierarchy: string, title: string, message: string): Sh
   } catch {
     return { problem: "the hierarchy could not be read" };
   }
-  const titles: Bounds[] = [];
-  const texts: { bounds: Bounds; path: Node[] }[] = [];
-  const choices: Record<"Forget" | "Cancel", Bounds[]> = { Forget: [], Cancel: [] };
+  const found: Record<"title" | "text" | "Forget" | "Cancel", { node: Node; path: Node[] }[]> = {
+    title: [],
+    text: [],
+    Forget: [],
+    Cancel: [],
+  };
   const walk = (node: Node, path: Node[]) => {
     const label = node.attributes?.accessibilityText;
-    const at = boundsOf(node);
-    if (at && label === title) titles.push(at);
-    if (at && label === message) texts.push({ bounds: at, path });
-    if (at && (label === "Forget" || label === "Cancel")) choices[label].push(at);
+    if (label === title) found.title.push({ node, path });
+    if (label === message) found.text.push({ node, path });
+    if (label === "Forget" || label === "Cancel") found[label].push({ node, path });
     for (const child of node.children ?? []) walk(child, [...path, node]);
   };
   walk(tree, []);
-  const counts = `title ${titles.length}, explanation ${texts.length}, Forget ${choices.Forget.length}, Cancel ${choices.Cancel.length}`;
-  if (
-    titles.length !== 1 ||
-    texts.length !== 1 ||
-    choices.Forget.length !== 1 ||
-    choices.Cancel.length !== 1
-  )
+  const counts = `title ${found.title.length}, explanation ${found.text.length}, Forget ${found.Forget.length}, Cancel ${found.Cancel.length}`;
+  if (Object.values(found).some((each) => each.length !== 1))
     return { problem: `not exactly one of each: ${counts}` };
-  const dialog = titles[0]!;
-  const text = texts[0]!;
-  const height = dialog.y2 - dialog.y1;
-  const viewport = [...text.path]
-    .reverse()
+  const [dialogNode, text, forget, cancel] = [
+    found.title[0]!.node,
+    found.text[0]!,
+    found.Forget[0]!,
+    found.Cancel[0]!,
+  ];
+  const boxes = {
+    title: boundsOf(dialogNode),
+    explanation: boundsOf(text.node),
+    Forget: boundsOf(forget.node),
+    Cancel: boundsOf(cancel.node),
+  };
+  const empty = Object.entries(boxes)
+    .filter(([, b]) => !positive(b))
+    .map(([name, b]) => `${name} ${b ? box(b) : "none"}`);
+  if (empty.length > 0) return { problem: `no box with area: ${empty.join(", ")}` };
+  const dialog = boxes.title!;
+  // The explanation and both choices are the titled confirm's own; the choices are inside its box.
+  // The explanation scrolls, so its box may run past the confirm's: its end is checked against its
+  // viewport.
+  const strays = [
+    ["explanation", text, boxes.explanation!, false],
+    ["Forget", forget, boxes.Forget!, true],
+    ["Cancel", cancel, boxes.Cancel!, true],
+  ] as const;
+  const outside = strays
+    .filter(
+      ([, each, b, boxed]) => !each.path.includes(dialogNode) || (boxed && !inside(b, dialog)),
+    )
+    .map(([name, , b]) => `${name} ${box(b)}`);
+  if (outside.length > 0)
+    return { problem: `not the confirm's own ${box(dialog)}: ${outside.join(", ")}` };
+  // The views from the confirm down to the explanation that clip it, nearest first.
+  const clips = text.path
+    .slice(text.path.indexOf(dialogNode) + 1)
     .map(boundsOf)
-    .find((each) => each !== null && each.y2 - each.y1 < height);
-  if (!viewport) return { problem: "no view shorter than the confirm holds the explanation" };
+    .filter(
+      (b): b is Bounds => positive(b) && inside(b, dialog) && b.y2 - b.y1 < dialog.y2 - dialog.y1,
+    )
+    .reverse();
+  const viewport = clips[0];
+  if (!viewport)
+    return { problem: `no view clips the explanation inside the confirm ${box(dialog)}` };
+  const tighter = clips.filter(
+    (b) => b.x1 > viewport.x1 || b.y1 > viewport.y1 || b.x2 < viewport.x2 || b.y2 < viewport.y2,
+  );
+  if (tighter.length > 0)
+    return {
+      problem: `a view clips tighter than the viewport ${box(viewport)}: ${tighter.map(box).join(", ")}`,
+    };
   return {
     geometry: {
-      text: text.bounds,
+      text: boxes.explanation!,
       viewport,
-      forget: choices.Forget[0]!,
-      cancel: choices.Cancel[0]!,
+      forget: boxes.Forget!,
+      cancel: boxes.Cancel!,
     },
   };
 }
@@ -79,8 +127,6 @@ export function endInView({ text, viewport, forget, cancel }: SheetGeometry): bo
     [forget, cancel].every((choice) => choice.enabled && choice.y1 >= viewport.y2)
   );
 }
-
-const box = (b: Bounds) => `[${b.x1},${b.y1}][${b.x2},${b.y2}]${b.enabled ? "" : " disabled"}`;
 
 /** What a check logs of a reading: numbers and the problem's own words, nothing of the screen. */
 export function sheetNumbers(reading: SheetReading): string {
