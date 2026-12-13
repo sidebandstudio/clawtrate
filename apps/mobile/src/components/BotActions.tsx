@@ -59,7 +59,6 @@ import { BotOrderEditor, type OrderGroup } from "./BotOrderEditor.tsx";
 import { BotSectionSheet, type SectionChoice } from "./BotSectionSheet.tsx";
 import { HOLD_MS, TaskNotice, type HeldRow } from "./TaskActions.tsx";
 
-/** Where a bot is shown on Home. */
 export type HeldBot = HeldRow & { context?: MenuActions };
 const symbols: Record<BotAction, string> = {
   new: "square.and.pencil",
@@ -73,6 +72,7 @@ const symbols: Record<BotAction, string> = {
   hide: "eye.slash",
   unhide: "eye",
 };
+/** Where a bot is shown on Home. */
 type BotPlace = { pinned: boolean; hidden: boolean; moves?: MoveAction[] };
 /** Where a choice was offered: the gateway, and whether its arrangement was the gateway's. */
 type Offer = { at: GatewayStamp; synced: boolean; pinned?: boolean };

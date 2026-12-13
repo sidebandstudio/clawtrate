@@ -176,7 +176,7 @@ function Row({
               <PriorityRow
                 name={name}
                 nameKey={nameText}
-                pinned={pinned}
+                pin={pinned ? <PinIcon color={c["text-muted"]} /> : null}
                 time={time}
                 {...(labelText && label
                   ? { tag: { text: labelText, node: label, padding: 8, style: pill, whole: true } }
