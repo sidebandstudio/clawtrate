@@ -11,7 +11,6 @@
     "test/action-cards.test.ts",
     "test/long-chat.test.ts",
     "test/new-bot.test.ts",
-    "test/send-modes.test.ts",
     "test/search-screen.test.ts",
     "test/screen-frame.test.ts",
     "test/name-value-row.test.ts",

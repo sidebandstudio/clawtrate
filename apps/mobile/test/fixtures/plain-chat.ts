@@ -1,6 +1,6 @@
 // Core's state with no client behind it, for the phone's tests that draw a chat from it: a
-// connection that can write, and the tasks' transcripts as the test writes them, in a store the
-// screens read and the test changes as core would (fixtures/run-model.ts builds what goes in it).
+// connection that can write, and the tasks' transcripts as the test writes them or the engine
+// client's fold makes them, in a store the screens read and the test changes as the client would.
 // Nothing here reads a gateway or an engine.
 
 import { createStore, initialState, type ClawtrateState, type Transcript } from "@clawtrate/core";
@@ -17,9 +17,12 @@ const read = (connection: ClawtrateState["connection"]): ClawtrateState["discove
 
 /**
  * Connected, able to write, answer and approve, its bots and tasks read, with what else `fields`
- * gives.
+ * gives. `on` changes the connection: `{ engine: true, computer, gatewayId }` is an engine's.
  */
-export function connected(fields: Partial<ClawtrateState> = {}): ClawtrateState {
+export function connected(
+  fields: Partial<ClawtrateState> = {},
+  on: Partial<ClawtrateState["connection"]> = {},
+): ClawtrateState {
   const connection: ClawtrateState["connection"] = {
     ...initialState.connection,
     status: "connected",
@@ -31,6 +34,7 @@ export function connected(fields: Partial<ClawtrateState> = {}): ClawtrateState 
     connectedAt: 1,
     hello: 1,
     paired: true,
+    ...on,
   };
   return { ...initialState, connection, discovery: read(connection), ...fields };
 }
@@ -55,8 +59,8 @@ export function plainClient(state: ClawtrateState) {
       }));
     },
     /**
-     * The connection dropped and back, as core goes through it: not connected, then connected on
-     * the next hello, with `gatewayId` the gateway that answers now, its bots and tasks read
+     * The connection dropped and back, as the client goes through it: not connected, then
+     * connected on the next hello, with `gatewayId` the one that answers now, its bots and tasks read
      * again on it, and every transcript read again, the same as it was, into new objects.
      */
     reconnect(gatewayId = store.get().connection.gatewayId) {

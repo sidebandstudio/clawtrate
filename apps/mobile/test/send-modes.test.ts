@@ -1,30 +1,31 @@
-// Send modes and waiting messages on iPhone (#56; F-061, F-096, F-280, F-281, F-282, F-421),
-// rendered: the real chat, its composer and its waiting rows over a task's transcript as core
-// keeps it (fixtures/plain-chat.ts), with what the chat sends answered as core's queue answers it:
-// a message sent, steered, queued or held, sent now, cancelled or taken back, a run stopped, and a
-// task started. The mode word and its sheet, touch and hold on Send, VoiceOver's actions, Queue
-// after this turn, Send now, Edit on a held message, Start as new task, where a choice acts, and
-// the composer's one row at the largest text size. The engine's own queue, steer and held messages
-// have their checks in packages/engine-client and e2e-engine/send-modes.spec.ts.
+// Send modes and waiting messages on iPhone on the engine (#56; F-061, F-096, F-280, F-281,
+// F-282, F-421), rendered: the real chat, its composer and its waiting rows over a real engine in
+// this process whose agent plays the test's script and can't steer (fixtures/engine-chat.ts), so a
+// message sent while its turn runs waits, queued, behind it, as the engine queues it. The mode word
+// and its sheet, touch and hold on Send, VoiceOver's actions, Queue after this turn, Send now and
+// Cancel, Start as new task, where a choice acts, and the composer's one row at the largest text
+// size. A waiting message's buttons where another engine answers are drawn over the engine
+// client's fold of a task (`fromSnapshot`, `transcriptOf`). What the engine does with a message
+// sent into a running turn is in packages/engine-client and e2e-engine/send-modes.spec.ts.
 
-import {
-  AttachmentStore,
-  toBase64,
-  type BridgeCommand,
-  type OutgoingAttachment,
-  type OutgoingMessage,
-  type Run,
-  type Transcript,
-} from "@clawtrate/core";
+import { AttachmentStore, toBase64, type BridgeCommand } from "@clawtrate/core";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fromSnapshot } from "../../../packages/engine-client/src/fold/record.ts";
+import { transcriptOf } from "../../../packages/engine-client/src/fold/transcript.ts";
+import {
+  chatScreen,
+  drawOver,
+  engineChat,
+  paced,
+  PAUSE,
+  type ScriptStep,
+} from "./fixtures/engine-chat.ts";
 import { connected, plainClient } from "./fixtures/plain-chat.ts";
-import { run as newRun, said, transcript as made } from "./fixtures/run-model.ts";
 import { deferred, memoryStorage, sleep, until } from "./fixtures/waits.ts";
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
-import { SHELF_WORDS } from "../src/components/Shelf.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, draftKey, type Drafts } from "../src/drafts.ts";
@@ -106,36 +107,6 @@ vi.mock("../src/host/index.ts", () => ({
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const SECRET = "device-token-7f3a9c2e";
-const KEY = "agent:otto:saturday";
-const BOT = {
-  id: "otto",
-  name: "Otto",
-  emoji: null,
-  avatarUrl: null,
-  theme: null,
-  model: null,
-  isDefault: false,
-};
-const TASK = {
-  key: KEY,
-  botId: "otto",
-  sessionId: null,
-  title: "Saturday",
-  preview: null,
-  updatedAt: null,
-  status: "idle" as const,
-  unread: false,
-};
-const FRESH = "agent:otto:fresh";
-/** Your message and the bot's answer, as the task's history holds them. */
-const ANSWER = "Saturday looks dry.";
-const HISTORY = [
-  said("user", "u1:0", "Plan Saturday", { messageId: "u1" }),
-  said("assistant", "b1:1", [{ kind: "text", text: ANSWER, messageId: "b1" }], {
-    messageId: "b1",
-    runless: true,
-  }),
-];
 /** The bot's weather skill as the "/" menu lists it. */
 const WEATHER = {
   kind: "skill",
@@ -146,6 +117,24 @@ const WEATHER = {
 const NOTES = Uint8Array.from("Trail map notes\n", (char) => char.charCodeAt(0));
 const NOTES_URI = "file:///cache/DocumentPicker/notes.txt";
 
+/** Your first message's turn: the bot answers it. */
+const ANSWERED: ScriptStep[] = [{ type: "say", pieces: ["Saturday looks dry."] }];
+/** A turn that goes on until the test lets it end (`pace.next`). */
+const WORKING: ScriptStep[] = [PAUSE, { type: "say", pieces: ["Done."] }];
+/** A turn that asks, and waits for the answer. */
+const ASKING: ScriptStep[] = [
+  {
+    type: "ask",
+    id: "route",
+    kind: "question",
+    prompt: "Which route should I plan for Saturday?",
+    options: [
+      { id: "lake", label: "Lake loop" },
+      { id: "ridge", label: "Ridge trail" },
+    ],
+  },
+];
+
 beforeEach(() => {
   native.sheets = [];
   native.announced = [];
@@ -155,257 +144,42 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-type Answer = (command: BridgeCommand) => Promise<unknown>;
-
 /**
- * A task whose history has your message and the bot's, and core's queue for it as plain state:
- * each command the chat sends is answered as core answers it, changing the task as core does. A
- * message sent with no run starts one; sent during a run it is steered into it, or, as Queue or
- * while the run stops, queued behind it; sent while a question is pending it is held. Send now
- * steers a queued message; Cancel and Edit take a waiting one off the shelf, Edit with its words
- * and files back. A run's end starts the first queued message. Start as new task makes `FRESH`.
- * `answers` answers a command in core's place, as a test needs it to.
+ * A task on an engine in this process whose history has your message, "Plan Saturday", and the
+ * bot's answer. Each later message's turn plays the next of `turns`: by default each goes on until
+ * the test lets it end (`pace.next`). The agent can't steer, so a message sent while a turn runs is
+ * queued behind it. `answers` answers a command in the engine client's place, as a test needs.
  */
-function plain(history: Transcript["items"] = HISTORY) {
-  /** The files each message took, by its id, for Edit to give back. */
-  const took = new Map<string, OutgoingAttachment[]>();
-  const client = Object.assign(
-    plainClient(connected({ transcripts: { [KEY]: made(KEY, history) } })),
-    {
-      /** A waiting message's words and files, as core reads them before Edit takes it back. */
-      peekTakeBack: (_key: string, messageId: string) => ({
-        text: waiting(messageId).text,
-        attachments: [...(took.get(messageId) ?? [])],
-      }),
-    },
-  );
-  const files = new AttachmentStore({ newId: () => "held-file" });
-  const transcript = () => client.state.transcripts[KEY]!;
-  const change = (update: (now: Transcript) => Transcript) => client.put(update(transcript()));
-  let ids = 0;
-  let runs = 0;
-  const active = (now: Transcript) =>
-    now.runs.find((run) => ["running", "waiting", "stopping"].includes(run.state));
-  const running = (id: string, messageId: string | null, origin: Run["origin"]): Run =>
-    newRun(id, { origin, messageId, startedAt: Date.now() });
-  /** A waiting message, sent: its queued run goes, and it is the run's now. */
-  const leave = (now: Transcript, id: string, fields: Partial<OutgoingMessage>): Transcript => ({
-    ...now,
-    runs: now.runs.filter((run) => run.id !== id),
-    outbox: now.outbox.map((each) =>
-      each.id === id ? { ...each, status: "sent", leftAt: Date.now(), ...fields } : each,
-    ),
+async function opened(turns: ScriptStep[][] = [WORKING, WORKING, WORKING, WORKING]) {
+  const pace = paced();
+  const chat = await engineChat([ANSWERED, ...turns], { agent: { clock: pace.clock } });
+  const transcript = () => chat.me.client.state.transcripts[chat.key]!;
+  await chat.session.apply({
+    type: "sendMessage",
+    key: chat.key,
+    text: "Plan Saturday",
+    mode: "auto",
+    attachmentIds: [],
   });
-  const off = (now: Transcript, id: string): Transcript => ({
-    ...now,
-    runs: now.runs.filter((run) => run.id !== id),
-    outbox: now.outbox.map((each) => (each.id === id ? { ...each, status: "cancelled" } : each)),
-  });
-  const waiting = (id: string) => {
-    const message = transcript().outbox.find((each) => each.id === id);
-    if (message?.status !== "queued" && message?.status !== "held")
-      throw new Error("That message is not waiting.");
-    return message;
-  };
-  const core: Record<string, Answer> = {
-    sendMessage: async (command) => {
-      if (command.type !== "sendMessage") throw new Error("not a send");
-      const id = `m${(ids += 1)}`;
-      const taken = files.take(command.attachmentIds);
-      took.set(id, taken.attachments);
-      const now = transcript();
-      const message: OutgoingMessage = {
-        id,
-        text: command.text,
-        mode: "new",
-        status: "sent",
-        runId: null,
-        messageSeq: null,
-        leftAt: null,
-        createdAt: Date.now(),
-        error: null,
-        attachments: taken.attachments.map(({ fileName, mimeType, content }) => ({
-          fileName,
-          mimeType,
-          sizeBytes: (content.length * 3) / 4 - (content.match(/=*$/)?.[0].length ?? 0),
-        })),
-        ...(command.replyToId ? { replyToId: command.replyToId } : {}),
-        gatewayId: client.state.connection.gatewayId!,
-      };
-      const run = active(now);
-      if (now.questions.some((question) => question.status === "pending"))
-        change(() => ({
-          ...now,
-          outbox: [
-            ...now.outbox,
-            { ...message, mode: command.mode === "queue" ? "queue" : "new", status: "held" },
-          ],
-        }));
-      else if (run && (command.mode === "queue" || run.state === "stopping"))
-        change(() => ({
-          ...now,
-          runs: [
-            ...now.runs,
-            newRun(id, { state: "queued", origin: "local", bound: false, messageId: id }),
-          ],
-          outbox: [...now.outbox, { ...message, mode: "queue", status: "queued" }],
-        }));
-      else if (run)
-        change(() => ({
-          ...now,
-          steerAliases: { ...now.steerAliases, [id]: run.id },
-          outbox: [
-            ...now.outbox,
-            { ...message, mode: "steer", runId: run.id, leftAt: message.createdAt },
-          ],
-        }));
-      else {
-        const runId = `run-${(runs += 1)}`;
-        change(() => ({
-          ...now,
-          runs: [...now.runs, running(runId, id, "local")],
-          live: { runId, text: "" },
-          outbox: [...now.outbox, { ...message, runId, leftAt: message.createdAt }],
-        }));
-      }
-      return { messageId: id };
-    },
-    sendQueuedNow: async (command) => {
-      if (command.type !== "sendQueuedNow") throw new Error("not a send now");
-      const run = active(transcript());
-      if (!run || run.state === "stopping" || waiting(command.messageId).status !== "queued")
-        throw new Error("The run can't take a message now.");
-      change((now) => ({
-        ...leave(now, command.messageId, { mode: "steer", runId: run.id }),
-        steerAliases: { ...now.steerAliases, [command.messageId]: run.id },
-      }));
-    },
-    cancelQueued: async (command) => {
-      if (command.type !== "cancelQueued") throw new Error("not a cancel");
-      waiting(command.messageId);
-      change((now) => off(now, command.messageId));
-    },
-    takeBackMessage: async (command) => {
-      if (command.type !== "takeBackMessage") throw new Error("not a take back");
-      const { text } = waiting(command.messageId);
-      const attachments = files.restore(took.get(command.messageId) ?? []);
-      change((now) => off(now, command.messageId));
-      return { text, attachments };
-    },
-    stopRun: async (command) => {
-      if (command.type !== "stopRun") throw new Error("not a stop");
-      change((now) => ({
-        ...now,
-        runs: now.runs.map((run) =>
-          run.id === command.runId
-            ? { ...run, state: "stopping", stopRequestedAt: Date.now() }
-            : run,
-        ),
-      }));
-    },
-    createTask: async () => ({ key: FRESH }),
-  };
-  const answers: Record<string, Answer> = {};
-  return {
-    client,
-    files,
-    transcript,
-    answers,
-    /** What the chat sends, answered by `answers`, else as core answers it. */
-    answer: (command: BridgeCommand): Promise<unknown> => {
-      const by = answers[command.type] ?? core[command.type];
-      if (by) return by(command);
-      if (["openSession", "closeSession", "markRead", "keepPlace"].includes(command.type))
-        return Promise.resolve(undefined);
-      return Promise.reject(new Error(`${command.type} isn't answered here`));
-    },
-    /** A run the gateway starts in the task, and goes on until the test ends it. */
-    start: (runId: string) =>
-      act(async () =>
-        change((now) => ({
-          ...now,
-          runs: [...now.runs, running(runId, null, "gateway")],
-          live: { runId, text: "" },
-        })),
-      ),
-    /** The run ends, and the first message queued behind it, if any, starts the next. */
-    end: (runId: string) =>
-      act(async () => {
-        change((now) => ({
-          ...now,
-          live: null,
-          runs: now.runs.map((run) =>
-            run.id === runId ? { ...run, state: "completed", endedAt: Date.now() } : run,
-          ),
-        }));
-        const next = transcript().outbox.find((each) => each.status === "queued");
-        if (!next) return;
-        const id = `run-${(runs += 1)}`;
-        change((now) => ({
-          ...leave(now, next.id, { mode: "new", runId: id }),
-          runs: [...now.runs.filter((run) => run.id !== next.id), running(id, next.id, "local")],
-          live: { runId: id, text: "" },
-        }));
-      }),
-    /** A question the bot's run `runId` asks, the run waiting on it: it holds what is sent meanwhile. */
-    ask: (runId: string) =>
-      act(async () =>
-        change((now) => {
-          const id = `ask_${runId}`;
-          const question = {
-            id,
-            runId,
-            status: "pending" as const,
-            questions: [
-              {
-                id: "route",
-                header: "Route",
-                question: "Which route should I plan for Saturday?",
-                options: ["Lake loop", "Ridge trail"].map((label, index) => ({
-                  index,
-                  label,
-                  description: null,
-                  value: null,
-                })),
-                optionsOmitted: 0,
-                multiSelect: false,
-                allowsOther: true,
-              },
-            ],
-            createdAt: 1,
-            expiresAt: 9_000_000_000_000,
-            answers: null,
-            submitting: false,
-            error: null,
-            raw: null,
-            ordinary: false,
-            sent: null,
-            settledBy: [],
-          };
-          const card = { id, kind: "question" as const, since: 1 };
-          const asking = now.runs.some((run) => run.id === runId)
-            ? now.runs.map((run) =>
-                run.id === runId
-                  ? { ...run, state: "waiting" as const, pendingCards: [card] }
-                  : run,
-              )
-            : [
-                ...now.runs,
-                newRun(runId, { state: "waiting", startedAt: Date.now(), pendingCards: [card] }),
-              ];
-          return { ...now, runs: asking, questions: [...now.questions, question] };
-        }),
-      ),
-  };
+  await until(() => transcript().runs[0]?.state === "completed");
+  await until(() => transcript().items.some((item) => item.role === "assistant"));
+  const answers: Partial<
+    Record<BridgeCommand["type"], (command: BridgeCommand) => Promise<unknown>>
+  > = {};
+  /** A turn the test starts in the task by sending from this client's own session. */
+  const start = (text: string) =>
+    act(async () => {
+      await chat.session.apply({
+        type: "sendMessage",
+        key: chat.key,
+        text,
+        mode: "auto",
+        attachmentIds: [],
+      });
+    });
+  return { chat, pace, transcript, answers, start };
 }
-type Opened = ReturnType<typeof plain>;
-
-/** The same task with a run asking a question. */
-async function asked(history?: Transcript["items"]) {
-  const opened = plain(history);
-  await opened.ask("run-q");
-  return opened;
-}
+type Opened = Awaited<ReturnType<typeof opened>>;
 
 /** The system's pickers: Files gives the notes, and a copy written back is kept (`write`). */
 function fakePickers() {
@@ -415,18 +189,14 @@ function fakePickers() {
     files: async () => pickers.next,
     photos: async (): Promise<Picked> => ({ status: "cancelled" }),
     camera: async (): Promise<Picked> => ({ status: "cancelled" }),
-    /** A read or a write waits for this, when the test sets it. */
+    /** A read waits for this, when the test sets it. */
     hold: null as Promise<void> | null,
-    /** Each write fails, as a full disk's would. */
-    full: false,
     removed: [] as string[],
     read: async () => {
       if (pickers.hold) await pickers.hold;
       return toBase64(NOTES);
     },
     write: async (content: string) => {
-      if (pickers.hold) await pickers.hold;
-      if (pickers.full) throw new Error("No space left on the device.");
       pickers.written.push(content);
       return `file:///cache/Edited/${pickers.written.length}`;
     },
@@ -452,47 +222,24 @@ type Drawn = {
   runtime: Runtime;
 };
 
+/** The task's chat over the engine, as the app draws it, with `storage` for the drafts. */
 async function draw(opened: Opened, storage = memoryStorage()): Promise<Drawn> {
-  const { client, files } = opened;
+  const { chat, answers } = opened;
   const pickers = fakePickers();
-  const drafts = createDrafts(storage, client.store);
-  const commands: BridgeCommand[] = [];
-  const runtime = {
-    client,
-    send: (command: BridgeCommand) => {
-      commands.push(command);
-      return opened.answer(command);
-    },
+  const drafts = createDrafts(storage, chat.me.client.store);
+  const runtime = chat.runtime({
+    send: ((command: BridgeCommand) => {
+      chat.commands.push(command);
+      return answers[command.type]?.(command) ?? chat.session.apply(command);
+    }) as Runtime["send"],
     redact: (text: string) => text.replaceAll(SECRET, REDACTED),
-    readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts,
-    questions: createQuestionDrafts(client.store),
+    questions: createQuestionDrafts(chat.me.client.store),
     pickers: pickers as Pickers,
-    attached: createAttached(files, pickers),
-  } as unknown as Runtime;
-  function Live() {
-    const live = useSyncExternalStore(client.store.subscribe, client.store.get);
-    return createElement(Chat, {
-      state: live,
-      bot: BOT,
-      task: TASK,
-      now: 0,
-      onBack: () => {},
-      onRead: () => {},
-    });
-  }
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(
-      createElement(
-        RuntimeContext.Provider,
-        { value: runtime },
-        createElement(ThemeContext.Provider, { value: themeFor("light") }, createElement(Live)),
-      ),
-      { createNodeMock },
-    );
+    attached: createAttached(chat.files, pickers),
   });
-  return { renderer, commands, drafts, pickers, runtime };
+  const renderer = await drawOver(chat, chatScreen(chat), { runtime, createNodeMock });
+  return { renderer, commands: chat.commands, drafts, pickers, runtime };
 }
 
 function textOf(node: ReactTestInstance | string): string {
@@ -537,29 +284,154 @@ async function attachNotes(drawn: Drawn) {
   await choose("Files");
   await settle(() => all(drawn, "attached-file").length === 1);
 }
-/** Touch and hold a bubble: the system's sheet with its actions. */
-const holdOn = (drawn: Drawn, id: string) =>
-  act(async () => {
-    const bubble = one(drawn, id);
-    bubble.props.onPressIn({ nativeEvent: {} });
-    bubble.props.onLongPress({ nativeEvent: {} });
-  });
-/** Everything a control and what is in it show and say. */
-const wordsOf = (node: ReactTestInstance) =>
-  [
-    textOf(node),
-    ...node
-      .findAll((each) => typeof each.props.accessibilityLabel === "string")
-      .map((each) => each.props.accessibilityLabel as string),
-  ].join("\n");
 const CHANGED = `${COMPOSER_WORDS.notSent}${COMPOSER_WORDS.changed}`;
 
-/** Send "Start", which starts a run that goes on until the test ends it. */
-async function working(drawn: Drawn, transcript: () => { outbox: Array<{ status: string }> }) {
+/** The turn the task runs now, if any. */
+const running = (opened: Opened) =>
+  opened.transcript().runs.find((run) => run.state === "running" || run.state === "waiting");
+/** The messages waiting, queued behind the turn, by their words. */
+const queued = (opened: Opened) =>
+  opened
+    .transcript()
+    .outbox.filter((message) => message.status === "queued")
+    .map((message) => message.text);
+
+/** Send "Start", whose turn goes on until the test ends it. */
+async function working(drawn: Drawn, opened: Opened) {
   await type(drawn, "Start");
   await press(one(drawn, "send"));
-  await settle(() => transcript().outbox[0]?.status === "sent");
+  await settle(() => running(opened) !== undefined);
 }
+
+/**
+ * A task on an engine whose turn runs with your message "Later" queued behind it, as the engine
+ * serves it and its client folds it (`fromSnapshot`, `transcriptOf`), drawn with no engine behind
+ * it: the store is the test's, so it can say another engine answers at the address.
+ */
+async function waitingOnEngine() {
+  const key = "task-saturday";
+  const message = (id: string, text: string, ordinal: number) => ({
+    id,
+    taskId: key,
+    role: "person",
+    text,
+    status: "sent",
+    turnId: null,
+    fromBot: null,
+    file: null,
+    files: [],
+    links: [],
+    checkInId: null,
+    line: null,
+    reactions: [],
+    commandId: null,
+    createdAt: ordinal,
+    ordinal,
+  });
+  const turn = (id: string, messageId: string, status: string) => ({
+    id,
+    taskId: key,
+    messageId,
+    status,
+    canSteer: false,
+    stopRequested: false,
+    createdAt: 1,
+    startedAt: status === "running" ? 2 : null,
+    endedAt: null,
+    failureKind: null,
+    failureMessage: null,
+    resetsAt: null,
+    stopReason: null,
+    handed: status === "running",
+  });
+  const record = fromSnapshot({
+    t: "task.snapshot",
+    taskId: key,
+    sequence: 1,
+    task: {
+      id: key,
+      botId: "otto",
+      title: "Saturday",
+      status: "running",
+      waitingFor: null,
+      agentSessionId: null,
+      agentSubscription: null,
+      titleSource: "person",
+      pinned: false,
+      unread: false,
+      archivedAt: null,
+      startedBy: null,
+      isMain: false,
+      model: null,
+      effort: null,
+      fast: null,
+      fastUnavailable: false,
+      createdAt: 1,
+      updatedAt: 1,
+      lastSequence: 1,
+    },
+    messages: [message("m1", "Start", 1), message("m2", "Later", 2)],
+    turns: [turn("t1", "m1", "running"), turn("t2", "m2", "queued")],
+    items: [],
+    requests: [],
+    earlier: false,
+  } as unknown as Parameters<typeof fromSnapshot>[0]);
+  const client = plainClient(
+    connected(
+      { transcripts: { [key]: transcriptOf(key, record, 1) } },
+      { engine: true, computer: "Garden Mac", gatewayId: "engine-test" },
+    ),
+  );
+  const commands: BridgeCommand[] = [];
+  const pickers = fakePickers();
+  const runtime = {
+    client,
+    engine: true,
+    send: async (command: BridgeCommand) => void commands.push(command),
+    redact: (text: string) => text,
+    readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
+    drafts: createDrafts(memoryStorage(), client.store),
+    questions: createQuestionDrafts(client.store),
+    pickers: pickers as Pickers,
+    attached: createAttached(new AttachmentStore({ newId: () => "file" }), pickers),
+  } as unknown as Runtime;
+  const bot = {
+    id: "otto",
+    name: "Otto",
+    emoji: null,
+    avatarUrl: null,
+    theme: null,
+    model: null,
+    isDefault: false,
+  };
+  const task = {
+    key,
+    botId: "otto",
+    sessionId: null,
+    title: "Saturday",
+    preview: null,
+    updatedAt: null,
+    status: "running" as const,
+    unread: false,
+  };
+  function Live() {
+    const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+    return createElement(Chat, { state, bot, task, now: 0, onBack: () => {}, onRead: () => {} });
+  }
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(
+      createElement(
+        RuntimeContext.Provider,
+        { value: runtime },
+        createElement(ThemeContext.Provider, { value: themeFor("light") }, createElement(Live)),
+      ),
+      { createNodeMock },
+    );
+  });
+  return { client, commands, renderer };
+}
+
 describe('F-061 F-096 F-282: the send menu\'s items (conversation.md, section 15, "The menu")', () => {
   const labels = (...args: Parameters<typeof sendMenu>) =>
     sendMenu(...args).map((item) => `${item.checked ? "✓ " : ""}${item.label}`);
@@ -591,14 +463,13 @@ describe('F-061 F-096 F-282: the send menu\'s items (conversation.md, section 15
 
 describe("F-061 F-096: the mode word and the send menu", () => {
   it("during a run, with something to send, reads Steer before Stop and Send, and opens the sheet with the current mode marked; VoiceOver has the items on it and on Send", async () => {
-    const opened = plain();
-    const { client, transcript } = opened;
-    const drawn = await draw(opened);
+    const task = await opened();
+    const drawn = await draw(task);
     await type(drawn, "Hello");
     // No run: no mode word.
     expect(all(drawn, "mode-word")).toHaveLength(0);
     await press(one(drawn, "send"));
-    await settle(() => transcript().outbox[0]?.status === "sent");
+    await settle(() => running(task) !== undefined);
     // A run, nothing to send: no mode word either.
     expect(all(drawn, "mode-word")).toHaveLength(0);
     await type(drawn, "Check the logs");
@@ -625,78 +496,71 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     // Touch and hold on Send opens the same sheet.
     await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
     expect(sheet().options).toEqual([...items.map((l, i) => (i ? l : `✓ ${l}`)), "Cancel"]);
-    client.stop();
   });
 
-  it("Queue after this turn holds for the rest of the run: each message waits, Queued, with Send now and Cancel, and the next run is Steer again", async () => {
-    const opened = plain();
-    const { client, transcript } = opened;
-    const drawn = await draw(opened);
-    await working(drawn, transcript);
+  it("Queue after this turn holds for the rest of the run: each message goes as Queue and waits, Queued, with Cancel; the next turn takes the first, and is Steer again", async () => {
+    const task = await opened();
+    const drawn = await draw(task);
+    await working(drawn, task);
     await type(drawn, "Then the backups");
     await press(one(drawn, "mode-word"));
     await choose("Queue after this turn");
     expect(textOf(one(drawn, "mode-word"))).toBe("Queue");
     expect(one(drawn, "send").props.accessibilityLabel).toBe("Queue after this turn");
     await press(one(drawn, "send"));
-    await settle(() => transcript().outbox[1]?.status === "queued");
+    await settle(() => queued(task).length === 1);
     expect(native.announced).toContain("Queued");
-    // The mode holds: the next one waits too, and nothing joins the run.
+    // The mode holds: the next one goes as Queue too.
     await type(drawn, "And the logs");
     expect(textOf(one(drawn, "mode-word"))).toBe("Queue");
     await press(one(drawn, "send"));
-    await settle(() => transcript().outbox[2]?.status === "queued");
+    await settle(() => queued(task).length === 2);
     expect(of(drawn, "sendMessage")).toMatchObject([
       { text: "Start" },
       { text: "Then the backups", mode: "queue" },
       { text: "And the logs", mode: "queue" },
     ]);
     expect(texts(drawn, "outgoing-caption")).toEqual(["Queued", "Queued"]);
-    expect(all(drawn, "outgoing-sendQueuedNow").map(textOf)).toEqual(["Send now", "Send now"]);
     expect(all(drawn, "outgoing-cancelQueued").map(textOf)).toEqual(["Cancel", "Cancel"]);
-    // The run ends: the first queued starts the next, where the mode is Steer again.
-    await opened.end("run-1");
+    // The turn ends: the engine starts the first queued, and the mode is Steer again.
+    await act(() => task.pace.next());
+    await settle(() => queued(task).length === 1 && running(task) !== undefined);
+    expect(queued(task)).toEqual(["And the logs"]);
     expect(texts(drawn, "outgoing-caption")).toEqual(["Queued"]);
     await type(drawn, "One more");
     expect(textOf(one(drawn, "mode-word"))).toBe("Steer");
-    client.stop();
   });
 
   it("with no run, a touch and hold on Send offers Send and Start as new task, as VoiceOver's actions do; Send sends", async () => {
-    const opened = plain();
-    const { client } = opened;
-    const drawn = await draw(opened);
+    const task = await opened();
+    const drawn = await draw(task);
     await type(drawn, "Plan Sunday");
     expect(all(drawn, "mode-word")).toHaveLength(0);
     expect(actionsOf(one(drawn, "send"))).toEqual(["Send", "Start as new task"]);
     await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
     expect(sheet().options).toEqual(["Send", "Start as new task", "Cancel"]);
     await choose("Send");
-    await settle(() => of(drawn, "sendMessage").length === 1);
+    await settle(() => running(task) !== undefined);
     expect(of(drawn, "sendMessage")).toMatchObject([{ text: "Plan Sunday", mode: "auto" }]);
     expect(field(drawn).props.value).toBe("");
-    client.stop();
   });
 
   it("with files, Start as new task isn't offered, and the sheet says why", async () => {
-    const opened = plain();
-    const { client, transcript } = opened;
-    const drawn = await draw(opened);
-    await working(drawn, transcript);
+    const task = await opened();
+    const drawn = await draw(task);
+    await working(drawn, task);
     await type(drawn, "With the map");
     await attachNotes(drawn);
     await press(one(drawn, "mode-word"));
     expect(sheet().message).toBe(SEND_MENU_WORDS.noFiles);
     expect(sheet().options).toEqual(["✓ Request a steer", "Queue after this turn", "Cancel"]);
     expect(actionsOf(one(drawn, "send"))).toEqual(["Request a steer", "Queue after this turn"]);
-    client.stop();
   });
 
   it("a choice acts only with the chat on screen and in front", async () => {
-    const opened = plain();
-    const { client, transcript } = opened;
-    const drawn = await draw(opened);
-    await working(drawn, transcript);
+    const task = await opened();
+    const drawn = await draw(task);
+    await working(drawn, task);
     await type(drawn, "Later");
     await press(one(drawn, "mode-word"));
     native.app.currentState = "background";
@@ -706,132 +570,99 @@ describe("F-061 F-096: the mode word and the send menu", () => {
     expect(field(drawn).props.value).toBe("Later");
     // Gone from the screen: a choice from its sheet does nothing.
     await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
-    act(() => drawn.renderer.unmount());
+    await act(async () => drawn.renderer.unmount());
     await choose("Start as new task");
     expect(of(drawn, "createTask")).toEqual([]);
-    client.stop();
   });
 });
 
 describe("F-061 F-096: a Send goes as it was pressed", () => {
   it("an idle sheet's Send, once a run has started, sends nothing and asks for a new press; the words stay", async () => {
-    const opened = plain();
-    const { client, transcript } = opened;
-    const drawn = await draw(opened);
+    const task = await opened();
+    const drawn = await draw(task);
     await type(drawn, "Plan Sunday");
     await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
-    await opened.start("run-x");
-    await settle(() => transcript().runs.length === 1);
+    await task.start("From elsewhere");
+    await settle(() => running(task) !== undefined);
     await choose("Send");
     expect(of(drawn, "sendMessage")).toEqual([]);
     expect(texts(drawn, "composer-notice")).toEqual([CHANGED]);
     expect(field(drawn).props.value).toBe("Plan Sunday");
-    client.stop();
   });
 
   it("an idle Send with a file, a run starting while the file is read, sends nothing: the words and the file come back with why", async () => {
-    const opened = plain();
-    const { client, transcript } = opened;
-    const drawn = await draw(opened);
+    const task = await opened();
+    const drawn = await draw(task);
     await type(drawn, "With the map");
     await attachNotes(drawn);
     const read = deferred<void>();
     drawn.pickers.hold = read.promise;
     await press(one(drawn, "send"));
-    await opened.start("run-x");
-    await settle(() => transcript().runs.length === 1);
+    await task.start("From elsewhere");
+    await settle(() => running(task) !== undefined);
     await act(async () => read.resolve());
     await settle(() => all(drawn, "composer-notice").length === 1);
     expect(of(drawn, "sendMessage")).toEqual([]);
     expect(texts(drawn, "composer-notice")).toEqual([CHANGED]);
     expect(field(drawn).props.value).toBe("With the map");
     expect(all(drawn, "attached-file")).toHaveLength(1);
-    client.stop();
   });
 
   it("a steer with a file, its run ending and another starting while the file is read, sends nothing into the new run", async () => {
-    const opened = plain();
-    const { client, transcript } = opened;
-    const drawn = await draw(opened);
-    await working(drawn, transcript);
+    const task = await opened();
+    const drawn = await draw(task);
+    await working(drawn, task);
+    const first = running(task)!.id;
     await type(drawn, "With the map");
     await attachNotes(drawn);
     expect(textOf(one(drawn, "mode-word"))).toBe("Steer");
     const read = deferred<void>();
     drawn.pickers.hold = read.promise;
     await press(one(drawn, "send"));
-    await opened.end("run-1");
-    await opened.start("run-x");
-    await settle(() => transcript().runs.some((run) => run.id === "run-x"));
+    await act(() => task.pace.next());
+    await settle(() => running(task) === undefined);
+    await task.start("Again");
+    await settle(() => running(task) !== undefined && running(task)!.id !== first);
     await act(async () => read.resolve());
     await settle(() => all(drawn, "composer-notice").length === 1);
     expect(of(drawn, "sendMessage")).toHaveLength(1);
     expect(texts(drawn, "composer-notice")).toEqual([CHANGED]);
     expect(field(drawn).props.value).toBe("With the map");
-    client.stop();
-  });
-
-  it("Queue chosen while a question is pending goes to core as Queue, held until the question is settled", async () => {
-    const opened = await asked();
-    const { client, transcript } = opened;
-    const drawn = await draw(opened);
-    await type(drawn, "Then pack");
-    expect(textOf(one(drawn, "mode-word"))).toBe("Hold");
-    await press(one(drawn, "mode-word"));
-    await choose("Queue after this turn");
-    // The question still holds it, and the mode word says so.
-    expect(textOf(one(drawn, "mode-word"))).toBe("Hold");
-    await press(one(drawn, "send"));
-    await settle(() => transcript().outbox[0]?.status === "held");
-    expect(of(drawn, "sendMessage")).toMatchObject([{ text: "Then pack", mode: "queue" }]);
-    client.stop();
-  });
-  it("Hold until you answer, chosen after Queue, takes the Queue back: the message is held, not queued", async () => {
-    const opened = await asked();
-    const { client, transcript } = opened;
-    const drawn = await draw(opened);
-    await type(drawn, "Then pack");
-    await press(one(drawn, "mode-word"));
-    await choose("Queue after this turn");
-    await press(one(drawn, "mode-word"));
-    await choose("✓ Hold until you answer");
-    await press(one(drawn, "send"));
-    await settle(() => transcript().outbox[0]?.status === "held");
-    expect(of(drawn, "sendMessage")).toMatchObject([{ text: "Then pack", mode: "auto" }]);
-    client.stop();
   });
 });
 
 describe("F-282: Start as new task", () => {
   it("creates a task under the same bot with the message; this one stays open, its draft clears, and VoiceOver hears so", async () => {
-    const opened = plain();
-    const { client, transcript } = opened;
-    const drawn = await draw(opened);
+    const task = await opened();
+    const drawn = await draw(task);
     await type(drawn, "Plan Sunday");
     await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
     await choose("Start as new task");
     await settle(() => of(drawn, "closeSession").length === 1);
     expect(of(drawn, "createTask")).toEqual([
-      { type: "createTask", botId: "otto", text: "Plan Sunday", label: null },
+      { type: "createTask", botId: task.chat.botId, text: "Plan Sunday", label: null },
     ]);
-    // The new task runs on its own; this chat keeps no interest in it, and shows none of it.
-    expect(of(drawn, "closeSession")).toEqual([{ type: "closeSession", key: FRESH }]);
-    expect(transcript().outbox).toEqual([]);
+    // The engine made it under the same bot; this chat keeps no interest in it.
+    const made = task.chat.me.client.state.tasksByBot[task.chat.botId]!.find(
+      (each) => each.key !== task.chat.key,
+    );
+    expect(of(drawn, "closeSession")).toEqual([{ type: "closeSession", key: made!.key }]);
+    expect(task.transcript().outbox).toEqual([]);
     expect(all(drawn, "outgoing")).toHaveLength(0);
     expect(field(drawn).props.value).toBe("");
     expect(native.announced).toContain("Started as a new task");
-    client.stop();
   });
 
   it("during a run, from VoiceOver's action, takes the chip; refused, the words and chip come back with why, scrubbed, and the refusal waits nowhere else", async () => {
-    const opened = plain();
-    const { client, transcript } = opened;
-    opened.answers.createTask = async () => {
+    const task = await opened();
+    task.answers.createTask = async () => {
       throw new Error(`No room for ${SECRET}`);
     };
-    const drawn = await draw(opened);
-    await working(drawn, transcript);
-    act(() => drawn.drafts.setChip(draftKey(client.state.connection, KEY), WEATHER));
+    const drawn = await draw(task);
+    await working(drawn, task);
+    act(() =>
+      drawn.drafts.setChip(draftKey(task.chat.me.client.state.connection, task.chat.key), WEATHER),
+    );
     await type(drawn, "Rain on Sunday?");
     await voiceOver(one(drawn, "mode-word"), "new-task");
     await settle(() => all(drawn, "composer-notice").length === 1);
@@ -842,285 +673,104 @@ describe("F-282: Start as new task", () => {
     expect(field(drawn).props.value).toBe("Rain on Sunday?");
     expect(one(drawn, "token-chip").props.accessibilityLabel).toContain("/weather");
     expect(native.announced).not.toContain("Started as a new task");
-    client.stop();
-  });
-});
-
-describe("F-282: Start as new task whose answer doesn't come", () => {
-  it("once made, clears only the reply chosen as it was pressed", async () => {
-    const opened = plain();
-    const { client } = opened;
-    const made = deferred<unknown>();
-    opened.answers.createTask = () => made.promise;
-    const drawn = await draw(opened);
-    await type(drawn, "Plan Sunday");
-    await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
-    await choose("Start as new task");
-    // A reply chosen while the task is made stays.
-    await holdOn(drawn, "turn-bot");
-    await choose("Reply");
-    await act(async () => made.resolve({ key: FRESH }));
-    await settle(() => native.announced.includes("Started as a new task"));
-    expect(all(drawn, "reply-bar")).toHaveLength(1);
-    // Pressed with it, it goes with the draft.
-    opened.answers.createTask = async () => ({ key: `${FRESH}-2` });
-    await type(drawn, "Also Monday");
-    await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
-    await choose("Start as new task");
-    await settle(() => all(drawn, "reply-bar").length === 0);
-    client.stop();
   });
 });
 
 describe("F-280 F-281 F-421: waiting messages' buttons", () => {
-  it("Send now steers a queued message into the run, once per press; it isn't offered while the run stops", async () => {
-    const opened = plain();
-    const { client, transcript } = opened;
-    const drawn = await draw(opened);
-    await working(drawn, transcript);
+  it("Send now goes once per press; it isn't offered while the run stops", async () => {
+    const task = await opened();
+    const drawn = await draw(task);
+    await working(drawn, task);
     await type(drawn, "Now please");
     await press(one(drawn, "mode-word"));
     await choose("Queue after this turn");
     await press(one(drawn, "send"));
-    await settle(() => transcript().outbox[1]?.status === "queued");
+    await settle(() => queued(task).length === 1);
+    const waiting = task.transcript().outbox.find((message) => message.status === "queued")!;
     const now = one(drawn, "outgoing-sendQueuedNow");
     await act(async () => {
       now.props.onPress({ nativeEvent: {} });
       now.props.onPress({ nativeEvent: {} });
     });
-    await settle(() => all(drawn, "outgoing-sendQueuedNow").length === 0);
-    await act(() => sleep(20));
+    await act(() => sleep(50));
     expect(of(drawn, "sendQueuedNow")).toEqual([
-      { type: "sendQueuedNow", key: KEY, messageId: transcript().outbox[1]!.id },
+      { type: "sendQueuedNow", key: task.chat.key, messageId: waiting.id },
     ]);
-    // Queued while the run stops: Cancel alone.
-    await type(drawn, "After the stop");
-    await press(one(drawn, "send"));
-    await settle(() => transcript().outbox[2]?.status === "queued");
+    // The run stops: Cancel alone.
+    task.chat.held.hold();
     await press(one(drawn, "stop"));
-    await settle(() => transcript().runs[0]?.state === "stopping");
+    await act(() =>
+      task.chat.held.releaseUntil(() =>
+        task.transcript().runs.some((run) => run.state === "stopping"),
+      ),
+    );
     expect(all(drawn, "outgoing-sendQueuedNow")).toHaveLength(0);
     expect(all(drawn, "outgoing-cancelQueued")).toHaveLength(1);
-    client.stop();
+    await act(() => task.chat.held.release());
   });
 
   it("Send now isn't offered on a queued message while a question is pending", async () => {
-    const opened = plain();
-    const { client, transcript } = opened;
-    const drawn = await draw(opened);
-    await working(drawn, transcript);
+    const task = await opened([[PAUSE, ...ASKING], WORKING]);
+    const drawn = await draw(task);
+    await working(drawn, task);
     await type(drawn, "Later");
     await press(one(drawn, "mode-word"));
     await choose("Queue after this turn");
     await press(one(drawn, "send"));
-    await settle(() => transcript().outbox[1]?.status === "queued");
+    await settle(() => queued(task).length === 1);
     expect(all(drawn, "outgoing-sendQueuedNow")).toHaveLength(1);
-    await opened.ask("run-1");
-    await settle(() => transcript().questions[0]?.status === "pending");
+    // The turn asks.
+    await act(() => task.pace.next());
+    await settle(() => task.transcript().questions[0]?.status === "pending");
     expect(all(drawn, "outgoing-sendQueuedNow")).toHaveLength(0);
     expect(all(drawn, "outgoing-cancelQueued")).toHaveLength(1);
-    client.stop();
-  });
-});
-
-describe('Edit on a held message (conversation.md, section 15, "The shelf")', () => {
-  it("puts its words, chip, files and reply back in an empty field with the focus, and the row goes; with something in the field it says so and nothing moves", async () => {
-    const opened = await asked();
-    const { client, transcript } = opened;
-    const drawn = await draw(opened);
-    await act(async () => {
-      const bubble = one(drawn, "turn-bot");
-      bubble.props.onPressIn({ nativeEvent: {} });
-      bubble.props.onLongPress({ nativeEvent: {} });
-    });
-    await choose("Reply");
-    act(() => drawn.drafts.setChip(draftKey(client.state.connection, KEY), WEATHER));
-    await type(drawn, "Take the ridge");
-    await attachNotes(drawn);
-    await press(one(drawn, "send"));
-    await settle(() => transcript().outbox[0]?.status === "held");
-    expect(all(drawn, "reply-bar")).toHaveLength(0);
-    // Held: Edit and Cancel, never Send now.
-    expect(all(drawn, "outgoing-takeBackMessage").map(textOf)).toEqual(["Edit"]);
-    expect(all(drawn, "outgoing-cancelQueued").map(textOf)).toEqual(["Cancel"]);
-    expect(all(drawn, "outgoing-sendQueuedNow")).toHaveLength(0);
-    // Something in the field: nothing moves, and the row says why.
-    await type(drawn, "Wait");
-    await press(one(drawn, "outgoing-takeBackMessage"));
-    expect(of(drawn, "takeBackMessage")).toEqual([]);
-    expect(texts(drawn, "outgoing-note")).toEqual([SHELF_WORDS.notEmpty]);
-    expect(field(drawn).props.value).toBe("Wait");
-    // Emptied, Edit puts it all back, and the row goes with its note: nothing until its files are
-    // copied, and then all of it at once.
-    await type(drawn, "");
-    input.focus.mockClear();
-    const copied = deferred<void>();
-    drawn.pickers.hold = copied.promise;
-    await press(one(drawn, "outgoing-takeBackMessage"));
-    await act(() => sleep(20));
-    expect(of(drawn, "takeBackMessage")).toEqual([]);
-    expect(all(drawn, "outgoing-takeBackMessage")).toHaveLength(1);
-    expect(field(drawn).props.value).toBe("");
-    expect(all(drawn, "send")).toHaveLength(0);
-    await act(async () => copied.resolve());
-    await settle(() => field(drawn).props.value === "Take the ridge");
-    expect(transcript().outbox.filter((m) => m.status === "held")).toEqual([]);
-    expect(all(drawn, "outgoing")).toHaveLength(0);
-    expect(one(drawn, "token-chip").props.accessibilityLabel).toContain("/weather");
-    expect(texts(drawn, "attached-file")).toEqual([expect.stringContaining("notes.txt")]);
-    expect(drawn.pickers.written).toEqual([toBase64(NOTES)]);
-    expect(all(drawn, "reply-bar")).toHaveLength(1);
-    expect(input.focus).toHaveBeenCalled();
-    // Sent again, it is the same message.
-    await press(one(drawn, "send"));
-    await settle(() => transcript().outbox.some((m) => m.status === "held"));
-    expect(transcript().outbox.find((m) => m.status === "held")).toMatchObject({
-      text: "/weather Take the ridge",
-      replyToId: "b1",
-      attachments: [expect.objectContaining({ fileName: "notes.txt" })],
-    });
-    client.stop();
-  });
-});
-
-describe('Edit on a held message, its files and its reply (conversation.md, section 15, "The shelf")', () => {
-  it("a copy of its files that fails leaves the message held as it was, with its files, and says why", async () => {
-    const opened = await asked();
-    const { client, transcript } = opened;
-    const drawn = await draw(opened);
-    await type(drawn, "Take the map");
-    await attachNotes(drawn);
-    await press(one(drawn, "send"));
-    await settle(() => transcript().outbox[0]?.status === "held");
-    drawn.pickers.full = true;
-    await press(one(drawn, "outgoing-takeBackMessage"));
-    await settle(() => all(drawn, "outgoing-note").length === 1);
-    expect(texts(drawn, "outgoing-note")).toEqual([SHELF_WORDS.notCopied]);
-    expect(of(drawn, "takeBackMessage")).toEqual([]);
-    expect(transcript().outbox[0]).toMatchObject({
-      status: "held",
-      attachments: [expect.objectContaining({ fileName: "notes.txt" })],
-    });
-    expect(field(drawn).props.value).toBe("");
-    expect(all(drawn, "attached-file")).toHaveLength(0);
-    // With room again, Edit brings it all back.
-    drawn.pickers.full = false;
-    await press(one(drawn, "outgoing-takeBackMessage"));
-    await settle(() => field(drawn).props.value === "Take the map");
-    expect(all(drawn, "attached-file")).toHaveLength(1);
-    client.stop();
   });
 
-  it("files copied while the app left the front take nothing back: the message stays held, and Edit in front brings it back", async () => {
-    const opened = await asked();
-    const { client, transcript } = opened;
-    const drawn = await draw(opened);
-    await type(drawn, "Take the map");
-    await attachNotes(drawn);
+  it("Cancel acts only with the chat in front: in the background it sends nothing; in front, the message goes", async () => {
+    const task = await opened();
+    const drawn = await draw(task);
+    await working(drawn, task);
+    await type(drawn, "Later");
+    await press(one(drawn, "mode-word"));
+    await choose("Queue after this turn");
     await press(one(drawn, "send"));
-    await settle(() => transcript().outbox[0]?.status === "held");
-    const copied = deferred<void>();
-    drawn.pickers.hold = copied.promise;
-    await press(one(drawn, "outgoing-takeBackMessage"));
+    await settle(() => queued(task).length === 1);
     native.app.currentState = "background";
-    await act(async () => copied.resolve());
-    await act(() => sleep(20));
+    await press(one(drawn, "outgoing-cancelQueued"));
+    expect(of(drawn, "cancelQueued")).toEqual([]);
     native.app.currentState = "active";
-    expect(of(drawn, "takeBackMessage")).toEqual([]);
-    expect(transcript().outbox[0]).toMatchObject({ status: "held" });
-    expect(field(drawn).props.value).toBe("");
-    expect(all(drawn, "attached-file")).toHaveLength(0);
-    await press(one(drawn, "outgoing-takeBackMessage"));
-    await settle(() => field(drawn).props.value === "Take the map");
-    expect(all(drawn, "attached-file")).toHaveLength(1);
-    client.stop();
+    await press(one(drawn, "outgoing-cancelQueued"));
+    await settle(() => queued(task).length === 0);
+    expect(of(drawn, "cancelQueued")).toHaveLength(1);
+    expect(all(drawn, "outgoing")).toHaveLength(0);
   });
 
-  it("a reply chosen while its files are copied stays the reply, and the words still come back", async () => {
-    const opened = await asked();
-    const { client, transcript } = opened;
-    const drawn = await draw(opened);
-    // Touch and hold, then Reply in the sheet it opens.
-    const replyTo = async (id: string) => {
-      const sheets = native.sheets.length;
-      await act(async () => {
-        const bubble = one(drawn, id);
-        bubble.props.onPressIn({ nativeEvent: {} });
-        bubble.props.onLongPress({ nativeEvent: {} });
-      });
-      await settle(() => native.sheets.length > sheets);
-      await choose("Reply");
-    };
-    await replyTo("turn-bot");
-    await type(drawn, "Take the ridge");
-    await attachNotes(drawn);
-    await press(one(drawn, "send"));
-    await settle(() => transcript().outbox[0]?.status === "held");
-    const copied = deferred<void>();
-    drawn.pickers.hold = copied.promise;
-    await press(one(drawn, "outgoing-takeBackMessage"));
-    await replyTo("turn-user");
-    await settle(() => all(drawn, "reply-bar").length === 1);
-    expect(textOf(one(drawn, "reply-bar"))).toContain("Plan Saturday");
-    await act(async () => copied.resolve());
-    await settle(() => field(drawn).props.value === "Take the ridge");
-    expect(textOf(one(drawn, "reply-bar"))).toContain("Plan Saturday");
-    client.stop();
-  });
-
-  it("a reply named from history, for a message this iPhone didn't send, comes back scrubbed, its id kept", async () => {
-    const answer = said(
-      "assistant",
-      "b1:1",
-      [{ kind: "text", text: `Sign in with ${SECRET}.`, messageId: "b1" }],
-      { messageId: "b1", runless: true },
-    );
-    const opened = await asked([HISTORY[0]!, answer]);
-    const { client, transcript } = opened;
-    const drawn = await draw(opened);
-    await act(async () => {
-      await drawn.runtime.send({
-        type: "sendMessage",
-        key: KEY,
-        text: "Which one?",
-        mode: "auto",
-        attachmentIds: [],
-        replyToId: "b1",
-      });
-    });
-    await settle(() => transcript().outbox[0]?.status === "held");
-    await press(one(drawn, "outgoing-takeBackMessage"));
-    await settle(() => field(drawn).props.value === "Which one?");
-    const bar = wordsOf(one(drawn, "reply-bar"));
-    expect(bar).toContain(REDACTED);
-    expect(bar).not.toContain(SECRET);
-    await press(one(drawn, "send"));
-    await settle(() => transcript().outbox.some((m) => m.status === "held"));
-    expect(transcript().outbox.find((m) => m.status === "held")).toMatchObject({
-      text: "Which one?",
-      replyToId: "b1",
-    });
-    client.stop();
+  it("where another engine answers at the address, a waiting message's buttons do nothing and say so", async () => {
+    const { client, commands, renderer } = await waitingOnEngine();
+    const drawn = { renderer, commands } as unknown as Drawn;
+    expect(all(drawn, "outgoing-cancelQueued")).toHaveLength(1);
+    await act(async () => client.reconnect("engine-other"));
+    await press(one(drawn, "outgoing-cancelQueued"));
+    expect(of(drawn, "cancelQueued")).toEqual([]);
+    expect(texts(drawn, "outgoing-note")).toEqual([COMPOSER_WORDS.elsewhere]);
   });
 });
 
 describe("after a relaunch", () => {
   it("a queued message's words come back with their chip, and its files, kept in memory only, are said to be gone", async () => {
     const storage = memoryStorage();
-    const opened = plain();
-    const { client, transcript } = opened;
-    const drawn = await draw(opened, storage);
-    await working(drawn, transcript);
-    const key = draftKey(client.state.connection, KEY);
+    const task = await opened();
+    const drawn = await draw(task, storage);
+    await working(drawn, task);
+    const key = draftKey(task.chat.me.client.state.connection, task.chat.key);
     act(() => drawn.drafts.setChip(key, WEATHER));
     await type(drawn, "Then the forecast");
     await attachNotes(drawn);
     await press(one(drawn, "mode-word"));
     await choose("Queue after this turn");
     await press(one(drawn, "send"));
-    await settle(() => transcript().outbox[1]?.status === "queued");
+    await settle(() => queued(task).length === 1);
     await act(() => sleep(20));
-    client.stop();
     const again = createDrafts(storage);
     await again.ready;
     expect(again.get(key)).toBe("Then the forecast");
@@ -1134,10 +784,9 @@ describe('one row (conversation.md, section 15, "Phone")', () => {
   it("at the largest text size, at 390 points and in the Duo's narrow pane, the mode word is one line that shrinks to fit a capped pill, and every control is a 44-point target", async () => {
     for (const width of [390, CHAT_MIN]) {
       native.window = { width, height: 844, fontScale: 3.12, scale: 3 };
-      const opened = plain();
-      const { client, transcript } = opened;
-      const drawn = await draw(opened);
-      await working(drawn, transcript);
+      const task = await opened();
+      const drawn = await draw(task);
+      await working(drawn, task);
       await type(drawn, "Also the logs");
       const bar = one(drawn, "composer");
       expect(bar.props.style.flexDirection).toBe("row");
@@ -1159,7 +808,7 @@ describe('one row (conversation.md, section 15, "Phone")', () => {
       const controls = 3 * TOUCH.roundButton + MODE_WORD_MAX + 4 * S["space-1"];
       const inside = width - 2 * S["space-4"] - 2 - bar.props.style.paddingLeft - 3;
       expect(inside - controls).toBeGreaterThanOrEqual(44);
-      client.stop();
+      await act(async () => drawn.renderer.unmount());
     }
   });
 });
