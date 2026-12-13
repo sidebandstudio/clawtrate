@@ -71,15 +71,23 @@ async function open(page: Page, reads: unknown[], changes: unknown[] = [], chang
       const sent: { type: string }[] = [];
       (window as unknown as { pdSent: typeof sent }).pdSent = sent;
       const invoke = fixture.invoke.bind(fixture);
+      // An answer given as `{ held: answer }` waits for `pdRelease()`.
+      const held = (answer: unknown) =>
+        answer !== null && typeof answer === "object" && "held" in answer
+          ? new Promise((resolve) => {
+              (window as unknown as { pdRelease: () => void }).pdRelease = () =>
+                resolve((answer as { held: unknown }).held);
+            })
+          : Promise.resolve(answer);
       fixture.invoke = (command) => {
         if (command.type === "machinesFound") return Promise.resolve([]);
         if (command.type === "pairedDevices") {
           sent.push(command);
-          return Promise.resolve(reads.length > 1 ? reads.shift() : reads[0]);
+          return held(reads.length > 1 ? reads.shift() : reads[0]);
         }
         if (command.type === "pairedDeviceRename" || command.type === "pairedDeviceRemove") {
           sent.push(command);
-          return Promise.resolve(changes.shift());
+          return held(changes.shift());
         }
         return invoke(command);
       };
@@ -115,6 +123,10 @@ const sentOf = (page: Page, type: string) =>
 
 const row = (section: Locator, id: string) =>
   section.locator(`[data-testid="paired-device"][data-device-id="${id}"]`);
+
+/** Lets the held answer through. */
+const releaseHeld = (page: Page) =>
+  page.evaluate(() => (window as unknown as { pdRelease: () => void }).pdRelease());
 
 /** Remove, confirmed, on `id`'s row. */
 async function removeConfirmed(page: Page, section: Locator, id: string) {
@@ -250,6 +262,68 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await row(section, PHONE_NEW.id).getByRole("button", { name: "Cancel" }).click();
       await expect(row(section, PHONE_NEW.id)).toContainText("iPhone");
       expect(await sentOf(page, "pairedDeviceRename")).toHaveLength(1);
+    });
+
+    for (const held of ["its reply", "the list read after it"] as const)
+      test(`a rename with ${held} held: no other Remove or Rename starts; once in, Remove asks first`, async ({
+        page,
+      }) => {
+        const renamed = listed([OWN, PHONE_OLD, PHONE_NEW, { ...IPAD, name: "Kitchen iPad" }]);
+        const { section } = await open(
+          page,
+          held === "its reply" ? [ALL, renamed] : [ALL, { held: renamed }],
+          held === "its reply" ? [{ held: { kind: "done" } }] : [{ kind: "done" }],
+        );
+        await row(section, IPAD.id).getByTestId("device-rename").click();
+        await row(section, IPAD.id).getByTestId("device-rename-input").fill("Kitchen iPad");
+        await row(section, IPAD.id).getByRole("button", { name: "Save" }).click();
+        await expect(row(section, IPAD.id).getByTestId("device-rename-input")).toHaveValue(
+          "Kitchen iPad",
+        );
+        await expect(row(section, IPAD.id).getByTestId("device-rename-input")).not.toBeEditable();
+        const remove = row(section, PHONE_OLD.id).getByTestId("device-remove");
+        const rename = row(section, PHONE_OLD.id).getByTestId("device-rename");
+        await expect(remove).toHaveAttribute("aria-disabled", "true");
+        await expect(rename).toHaveAttribute("aria-disabled", "true");
+        // Pressed anyway: nothing starts.
+        await remove.click({ force: true });
+        await rename.click({ force: true });
+        await expect(page.getByTestId("device-remove-confirm")).toHaveCount(0);
+        await expect(row(section, PHONE_OLD.id).getByTestId("device-rename-input")).toHaveCount(0);
+        expect(await sentOf(page, "pairedDeviceRemove")).toEqual([]);
+        expect(await sentOf(page, "pairedDeviceRename")).toHaveLength(1);
+        await releaseHeld(page);
+        await expect(row(section, IPAD.id)).toContainText("Kitchen iPad");
+        await expect(remove).not.toHaveAttribute("aria-disabled");
+        await remove.click();
+        const confirm = page.getByTestId("device-remove-confirm");
+        await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
+        await expect(confirm.getByRole("button", { name: "Remove", exact: true })).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(confirm).toHaveCount(0);
+        expect(await sentOf(page, "pairedDeviceRemove")).toEqual([]);
+        expect(await sentOf(page, "pairedDeviceRename")).toHaveLength(1);
+      });
+
+    test("a removal with its reply held: Removing… only once confirmed, and no Rename starts", async ({
+      page,
+    }) => {
+      const { section } = await open(
+        page,
+        [ALL, listed([OWN, PHONE_NEW, IPAD])],
+        [{ held: { kind: "done" } }],
+      );
+      await row(section, PHONE_OLD.id).getByTestId("device-remove").click();
+      const confirm = page.getByTestId("device-remove-confirm");
+      await expect(confirm.getByRole("button", { name: "Remove", exact: true })).toBeVisible();
+      await confirm.getByRole("button", { name: "Remove", exact: true }).click();
+      await expect(confirm.getByRole("button", { name: "Removing…" })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(confirm).toBeVisible();
+      await releaseHeld(page);
+      await expect(confirm).toHaveCount(0);
+      expect(await sentOf(page, "pairedDeviceRemove")).toHaveLength(1);
+      expect(await sentOf(page, "pairedDeviceRename")).toEqual([]);
     });
 
     test("stale: nothing was sent, and the list as it is now", async ({ page }) => {

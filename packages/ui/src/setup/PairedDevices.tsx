@@ -135,7 +135,10 @@ export function PairedDevices({
   const [note, setNote] = useState<Note | null>(null);
   const [editing, setEditing] = useState<(Pressed & { draft: string }) | null>(null);
   const [asking, setAsking] = useState<Pressed | null>(null);
-  const [busy, setBusy] = useState(false);
+  // A rename or remove under way, until the list read after it is in: no other one starts, and
+  // nothing typed or pressed meanwhile is taken, so nothing is queued and nothing is lost.
+  const [pending, setPending] = useState<Action | null>(null);
+  const busy = pending !== null;
   const heading = useRef<HTMLHeadingElement>(null);
   // Another connection or grant: nothing open on the last one stays.
   const [shownFor, setShownFor] = useState(boundTo);
@@ -145,7 +148,7 @@ export function PairedDevices({
     setNote(null);
     setEditing(null);
     setAsking(null);
-    setBusy(false);
+    setPending(null);
   }
   // The view's own lifetime, counted on: a step after an await goes on only while it is the same.
   const life = useRef(0);
@@ -195,14 +198,15 @@ export function PairedDevices({
     lived: number,
   ) => {
     if (lived !== life.current) return;
-    // A refused name keeps the field open to change it; anything else closes it.
-    if (!(answer.kind === "failed" && answer.reason === "name")) setEditing(null);
     if (answer.kind === "done")
       announce?.(action === "remove" ? W.removed(pressed.device.name) : W.renamed(name));
     // Refused for anything but a device that is gone: the row is left as it was, unread.
     const again =
       answer.kind === "failed" && answer.reason !== "gone" ? undefined : (await load()).kind;
     if (lived !== life.current) return;
+    // Once the list is in: a refused name keeps the field open to change it; anything else closes
+    // it, so what was sent stays on screen until then.
+    if (!(answer.kind === "failed" && answer.reason === "name")) setEditing(null);
     setNote(outcomeNote(answer, action, pressed.device.name, machine, again));
     // Its row gone, the keyboard goes to the list's heading, whatever the list now holds.
     if (action === "remove" && answer.kind !== "failed") heading.current?.focus();
@@ -218,7 +222,7 @@ export function PairedDevices({
       return;
     }
     const lived = life.current;
-    setBusy(true);
+    setPending("rename");
     bridge
       .invoke({
         type: "pairedDeviceRename",
@@ -232,7 +236,7 @@ export function PairedDevices({
         () => settle({ kind: "unknown" }, "rename", pressed, name, lived),
       )
       .finally(() => {
-        if (lived === life.current) setBusy(false);
+        if (lived === life.current) setPending(null);
       });
   };
 
@@ -240,7 +244,7 @@ export function PairedDevices({
     if (busy || asking === null) return;
     const pressed = asking;
     const lived = life.current;
-    setBusy(true);
+    setPending("remove");
     bridge
       .invoke({ type: "pairedDeviceRemove", stamp: pressed.stamp, deviceId: pressed.device.id })
       .then(
@@ -249,7 +253,7 @@ export function PairedDevices({
       )
       .finally(() => {
         if (lived !== life.current) return;
-        setBusy(false);
+        setPending(null);
         setAsking(null);
       });
   };
@@ -348,13 +352,18 @@ export function PairedDevices({
                       // Focus goes where the person just pressed Rename.
                       autoFocus
                       value={editing.draft}
-                      onChange={(event) => setEditing({ ...editing, draft: event.target.value })}
+                      // While a write is under way the name stays as it is: what was sent, or what
+                      // was typed before another row's write began.
+                      readOnly={busy}
+                      onChange={(event) => {
+                        if (!busy) setEditing({ ...editing, draft: event.target.value });
+                      }}
                       onKeyDown={(event) => {
                         if (event.key !== "Escape") return;
-                        // Escape closes the field, not Settings.
+                        // Escape closes the field, not Settings; not while its name is being saved.
                         event.preventDefault();
                         event.stopPropagation();
-                        setEditing(null);
+                        if (pending !== "rename") setEditing(null);
                       }}
                     />
                     <span className="pd-acts">
@@ -364,9 +373,16 @@ export function PairedDevices({
                         data-variant="primary"
                         aria-disabled={busy || undefined}
                       >
-                        {busy ? W.saving : W.save}
+                        {pending === "rename" ? W.saving : W.save}
                       </button>
-                      <button type="button" className="button" onClick={() => setEditing(null)}>
+                      <button
+                        type="button"
+                        className="button"
+                        aria-disabled={pending === "rename" || undefined}
+                        onClick={() => {
+                          if (pending !== "rename") setEditing(null);
+                        }}
+                      >
                         {W.cancel}
                       </button>
                     </span>
@@ -391,7 +407,9 @@ export function PairedDevices({
                         className="button"
                         data-testid="device-rename"
                         aria-label={`${W.rename} ${which}`}
+                        aria-disabled={busy || undefined}
                         onClick={() => {
+                          if (busy) return;
                           setNote(null);
                           setEditing({ ...pressedOn(device), draft: device.name });
                         }}
@@ -405,7 +423,9 @@ export function PairedDevices({
                           data-tone="danger"
                           data-testid="device-remove"
                           aria-label={`${W.remove} ${which}`}
+                          aria-disabled={busy || undefined}
                           onClick={() => {
+                            if (busy) return;
                             setNote(null);
                             setAsking(pressedOn(device));
                           }}
@@ -428,7 +448,7 @@ export function PairedDevices({
           describedBy="device-remove-line"
           fallbackFocus={heading}
           onClose={() => {
-            if (!busy) setAsking(null);
+            if (pending !== "remove") setAsking(null);
           }}
           testId="device-remove-confirm"
         >
@@ -442,7 +462,7 @@ export function PairedDevices({
                 type="button"
                 className="button"
                 data-b-focus
-                disabled={busy}
+                disabled={pending === "remove"}
                 onClick={() => setAsking(null)}
               >
                 {W.cancel}
@@ -454,7 +474,7 @@ export function PairedDevices({
                 aria-disabled={busy || undefined}
                 onClick={remove}
               >
-                {busy ? W.removing : W.remove}
+                {pending === "remove" ? W.removing : W.remove}
               </button>
             </div>
           </div>

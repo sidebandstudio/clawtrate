@@ -42,7 +42,7 @@ export const PAIRED_WORDS = {
       : refusal === "name"
         ? `That name can't be used. Use one line of up to ${MAX_DEVICE_NAME_CHARS} characters.`
         : refusal === "not-allowed"
-          ? `This device can't change paired devices on ${machine}. Nothing changed.`
+          ? `This device doesn't have permission to rename or remove paired devices on ${machine}. Nothing changed.`
           : action === "remove"
             ? `Clawtrate couldn't remove ${name}. Nothing changed.`
             : `Clawtrate couldn't rename ${name}. Nothing changed.`,

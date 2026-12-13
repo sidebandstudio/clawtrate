@@ -61,10 +61,16 @@ function engine() {
   const said: string[] = [];
   let hold = false;
   let release: () => void = () => {};
+  let holdRead = false;
+  let releaseRead: () => void = () => {};
   const client = {
     state: { connection },
     read: async () => {
       log.push(`list@${connection.hello}`);
+      if (holdRead) {
+        holdRead = false;
+        await new Promise<void>((resolve) => (releaseRead = resolve));
+      }
       return [
         {
           id: "phone-1",
@@ -98,6 +104,8 @@ function engine() {
     said,
     holdWrites: () => (hold = true),
     release: () => release(),
+    holdNextRead: () => (holdRead = true),
+    releaseRead: () => releaseRead(),
     writes: () => log.filter((each) => typeof each !== "string"),
     reads: () => log.filter((each) => typeof each === "string"),
   };
@@ -347,5 +355,86 @@ describe("devices of the same name in the confirmation", () => {
     );
     await confirmRemove();
     expect(at.writes()).toEqual([["device.revoke@1", { deviceId: "tablet-1" }]]);
+  });
+});
+
+describe("one write at a time, through the list read after it", () => {
+  const disabled = (instance: Instance) => instance.props["aria-disabled"] === true;
+  const removes = (at: Engine) =>
+    at.writes().filter(([kind]) => String(kind).startsWith("device.revoke"));
+  const renames = (at: Engine) =>
+    at.writes().filter(([kind]) => String(kind).startsWith("device.rename"));
+
+  for (const held of ["its reply", "the list read after it"] as const)
+    it(`a rename with ${held} held: no other Rename or Remove starts, its name stays as sent, then all comes back`, async () => {
+      const at = engine();
+      await mount(at);
+      await typeName("tablet-1", "Kitchen tablet");
+      if (held === "its reply") at.holdWrites();
+      else at.holdNextRead();
+      await save("tablet-1");
+      // The name being saved stays as it was sent: nothing typed now is taken.
+      const field = within(row("tablet-1"), "device-rename-input")[0]!;
+      expect(field.props.readOnly).toBe(true);
+      await act(async () =>
+        (field.props.onChange as (event: unknown) => void)({ target: { value: "Something else" } }),
+      );
+      expect(within(row("tablet-1"), "device-rename-input")[0]!.props.value).toBe("Kitchen tablet");
+      // Another row's Remove and Rename say they can't be pressed, and pressing them starts nothing.
+      const remove = within(row("phone-1"), "device-remove")[0]!;
+      const rename = within(row("phone-1"), "device-rename")[0]!;
+      expect([disabled(remove), disabled(rename)]).toEqual([true, true]);
+      await press(remove);
+      await press(rename);
+      expect(all("device-remove-confirm")).toHaveLength(0);
+      expect(within(row("phone-1"), "device-rename-input")).toHaveLength(0);
+      expect(renames(at)).toHaveLength(1);
+      expect(removes(at)).toEqual([]);
+      // Released: the list is in, the buttons come back, and Remove asks first, sending nothing.
+      await act(async () => (held === "its reply" ? at.release() : at.releaseRead()));
+      const back = within(row("phone-1"), "device-remove")[0]!;
+      expect(disabled(back)).toBe(false);
+      await press(back);
+      const confirm = one("device-remove-confirm");
+      expect(textOf(confirm.findAllByType("button")[1]!)).toBe("Remove");
+      expect(confirm.findAllByType("button")[0]!.props.disabled).toBe(false);
+      expect(removes(at)).toEqual([]);
+      expect(renames(at)).toHaveLength(1);
+      await confirmRemove();
+      expect(removes(at)).toEqual([["device.revoke@1", { deviceId: "phone-1" }]]);
+    });
+
+  it("a removal with its reply held: only the confirmed one says Removing…, and no Rename starts", async () => {
+    const at = engine();
+    await mount(at);
+    at.holdWrites();
+    await openRemove("phone-1");
+    // Not yet confirmed: no progress shown.
+    expect(textOf(one("device-remove-confirm").findAllByType("button")[1]!)).toBe("Remove");
+    await confirmRemove();
+    expect(textOf(one("device-remove-confirm").findAllByType("button")[1]!)).toBe("Removing…");
+    const rename = within(row("tablet-1"), "device-rename")[0]!;
+    expect(disabled(rename)).toBe(true);
+    await press(rename);
+    expect(within(row("tablet-1"), "device-rename-input")).toHaveLength(0);
+    await act(async () => at.release());
+    expect(removes(at)).toEqual([["device.revoke@1", { deviceId: "phone-1" }]]);
+    expect(renames(at)).toEqual([]);
+  });
+
+  it("a name being typed on another row while a removal goes: held as it is, Save does nothing, then closed with nothing sent", async () => {
+    const at = engine();
+    await mount(at);
+    await typeName("tablet-1", "Typed before");
+    at.holdWrites();
+    await openRemove("phone-1");
+    await confirmRemove();
+    const field = within(row("tablet-1"), "device-rename-input")[0]!;
+    expect(field.props.readOnly).toBe(true);
+    await save("tablet-1");
+    expect(renames(at)).toEqual([]);
+    await act(async () => at.release());
+    expect(within(row("tablet-1"), "device-rename-input")).toHaveLength(0);
+    expect(at.writes()).toEqual([["device.revoke@1", { deviceId: "phone-1" }]]);
   });
 });

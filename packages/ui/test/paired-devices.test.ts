@@ -57,7 +57,7 @@ describe("what a press's outcome says", () => {
       "That name can't be used. Use one line of up to 60 characters.",
     );
     expect(refused("not-allowed", "remove")).toBe(
-      "This device can't change paired devices on homelab. Nothing changed.",
+      "This device doesn't have permission to rename or remove paired devices on homelab. Nothing changed.",
     );
     expect(refused("other", "remove")).toBe("Clawtrate couldn't remove iPhone. Nothing changed.");
     expect(refused("other", "rename")).toBe("Clawtrate couldn't rename iPhone. Nothing changed.");
