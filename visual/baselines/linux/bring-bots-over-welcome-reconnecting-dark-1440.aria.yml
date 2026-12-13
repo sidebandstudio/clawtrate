@@ -34,10 +34,11 @@
     - listitem:
       - paragraph: Codex
       - paragraph: Not on this Mac.
-      - button "Set up"
+      - button "Set up" [disabled]
+  - status: Reconnecting. This carries on by itself.
   - heading "Bring your bots over" [level=3]
   - paragraph: Found 4 in OpenClaw and 2 in Hermes
   - paragraph: Copies them here. Nothing changes where they are now.
-  - button "Bring them over"
+  - button "Bring them over" [disabled]
   - button "Make a new bot"
 - status
