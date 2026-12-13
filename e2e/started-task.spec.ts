@@ -5,9 +5,7 @@
 // an answer. Then Otto, asked in the conversation, starts one, and the conversation shows it as a
 // card (F-587) that reaches Done, opens that task, and says Otto reported back, and keeps that
 // report as the task's later runs bring reports of their own. The brief is checked on both
-// OpenClaw versions: 2026.11.10 also marks it as sent from the task it came from. The scenario check
-// starts its `#hand-off` tasks under Pip and Marlow, and a label is unique among a bot's tasks, so
-// this spec uses Juniper and Otto.
+// OpenClaw versions: 2026.11.10 also marks it as sent from the task it came from.
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";

@@ -119,8 +119,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await sheet.getByRole("textbox", { name: "Setup code" }).fill(LINK);
       await sheet.getByRole("button", { name: "Connect" }).click();
       await expect(sheet).toHaveCount(0);
-      await page.getByTestId("add-machine").getByRole("button", { name: "Close" }).click();
+      // Add a machine closes with it, as a finished setup over SSH does (#2627), and the keyboard
+      // goes back to Add a machine, where it came from.
+      await expect(page.getByTestId("add-machine")).toHaveCount(0);
       await expect(settings.locator('[data-machine="code"]')).toContainText("studioYour bots");
+      await expect(settings.getByRole("button", { name: /^Add a machine/ })).toBeFocused();
     });
 
     test("4: its page, connected, with a phone's code there", async ({ page }) => {
