@@ -238,6 +238,41 @@ describe("a process retired for a setting it left unanswered", () => {
   });
 });
 
+describe("a session shut down while Stop reads what has arrived", () => {
+  it.each([
+    ["closed", "close"],
+    ["whose program exits", "exit"],
+  ])("when %s, ends the stopped turn once, and starts none from its end", async (_, how) => {
+    const { session, heard, agents } = await restartable({ model: "local/large" }, (agent, n) => {
+      if (n === 0) agent.on(SET, undefined);
+    });
+    const refused: string[] = [];
+    session.subscribe((event: AgentEvent) => {
+      if (event.type === "turn_ended")
+        session.startTurn({ turnId: "t2", text: "again", files: [] }).catch((error: Error) => {
+          refused.push(error.message);
+        });
+    });
+    const first = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await agents[0]!.next(SET);
+    const stopping = session.interruptTurn();
+    // Within Stop's one turn of the event loop.
+    if (how === "close") void session.close();
+    else agents[0]!.exit({ status: "error", error: { code: 1 } });
+    await stopping;
+    await first;
+    await flush();
+    expect(heard.of("turn_started").map((event) => event.turnId)).toEqual(["t1"]);
+    expect(heard.of("turn_ended")).toEqual([
+      { type: "turn_ended", turnId: "t1", outcome: "stopped" },
+    ]);
+    expect(refused).toEqual(["the session is not ready"]);
+    expect(agents).toHaveLength(1);
+    expect(prompts(agents[0])).toBe(0);
+    expect(heard.events.at(-1)).toMatchObject({ type: "session", status: "closed" });
+  });
+});
+
 describe("a session whose conversation cannot be opened again", () => {
   it("ends every turn it started, and starts none from a turn's end", async () => {
     const { session, heard, agents, clock } = await restartable(

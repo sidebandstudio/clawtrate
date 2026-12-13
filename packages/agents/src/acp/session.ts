@@ -119,7 +119,7 @@ export class AcpSession implements AgentSession {
   #inFlight = 0;
   /** Settings written and not answered yet. */
   #writes = 0;
-  /** A restore failed: no turn starts while the session closes. */
+  /** The session is closing, or a restore failed: no turn starts from here. */
   #notReady = false;
   /** How many `config_option_update`s arrived: an answer to a set they overtook is older. */
   #configUpdates = 0;
@@ -437,8 +437,10 @@ export class AcpSession implements AgentSession {
   }
 
   async close(): Promise<void> {
-    if (this.#state.status === "closed") return;
-    // A restore under way finds the session closed and ends its new process.
+    if (this.#state.status === "closed" || this.#notReady) return;
+    // Before anything a listener hears: no turn starts from here, and a restore under way finds
+    // the session closed and ends its new process.
+    this.#notReady = true;
     const turn = this.#turn;
     if (turn) {
       if (turn.dispatched) this.#rpc.notify("session/cancel", { sessionId: this.#sessionId });
@@ -747,12 +749,19 @@ export class AcpSession implements AgentSession {
 
   #onExit(exit: ProgramExit) {
     if (this.#state.status === "closed") return;
-    if (this.#turn) {
+    // Before anything a listener hears: no turn starts from here.
+    this.#notReady = true;
+    const turn = this.#turn;
+    if (turn) {
       const message =
         exit.status === "success" ? undefined : `${this.#agent.name} stopped unexpectedly`;
-      this.#end(this.#turn, {
-        failure: { kind: "process_ended", ...(message ? { message } : {}) },
-      });
+      // A turn the person stopped before its prompt went out ends as stopped, as asked.
+      this.#end(
+        turn,
+        turn.stopWanted && !turn.dispatched
+          ? { outcome: "stopped" }
+          : { failure: { kind: "process_ended", ...(message ? { message } : {}) } },
+      );
     }
     this.#rpc.detach();
     this.#emit({ ...this.#state, status: "closed" });
