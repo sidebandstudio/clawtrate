@@ -1,6 +1,7 @@
 // A live region's place on the machine it speaks for (#2652), mounted: a confirmed change of
 // machine empties it as the render happens, the first machine verified and a reconnect to the same
-// one change nothing, and a write from a render of the machine before says nothing after.
+// one change nothing, and a write from a render before a confirmed change says nothing after it,
+// even once the machine it was made on is chosen again.
 import { createRequire } from "node:module";
 import { createElement, useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -89,5 +90,23 @@ describe("a live region across a change of machine", () => {
     expect(now().words).toBe("");
     await say(onB, "Queued");
     expect(now().words).toBe("");
+  });
+
+  it("a write from the first A, answered after A to B to A, says nothing: the second A's own line stays", async () => {
+    await mount("engine-a");
+    const firstA = now().say;
+    await to("engine-b");
+    await to("engine-a");
+    await say(now().say, "Queued");
+    await say(firstA, "Started as a new task");
+    expect(now().words).toBe("Queued");
+  });
+
+  it("a write made before the first machine is verified is said once it is", async () => {
+    await mount(null);
+    const before = now().say;
+    await to("engine-a");
+    await say(before, "Started as a new task");
+    expect(now().words).toBe("Started as a new task");
   });
 });
