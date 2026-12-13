@@ -487,6 +487,10 @@ A message removed by either of them, or by `queued.cancel`, leaves its `message.
 
 `read_task` shows a bot only what its program was given: a message with the person role that was not imported and has no mark (still waiting, or one that could not be started; a check-in's run and another bot's message included) is left out, in a bot's own tasks, those it started and linked ones alike. The messages it gives, up to 20, and `left_out` count only the others.
 
+### Replies
+
+`message.send` takes `replyTo`: the id of a message of the same task, which the new message replies to. Any other value (a message of another task, an id that does not exist, not a string) refuses the whole message with "That message is not in this task.", and nothing is written. The reply keeps `replyTo` as it was when sent, on its row (migration 40, `messages.reply_json`) and in its `message.sent` event: `{ messageId, text, from }`, where `text` is the answered message's words, or its files' names when it has none, cut to `REPLY_PREVIEW_CHARS` (512), and `from` is the name of the bot that wrote it, null for the person's own and a routine's. A bot's brief for a task it started with `start_task` is the bot's: the message its handoff's first turn answers, or, for a task a bot started for itself before handoffs were kept, the message of the exact accepted `task.start` receipt that made the task, that message and its first turn (`made_json`, read through migration 40's partial index). Anything less names no bot. The snapshot and `task.history` carry it on the message; a message that replies to none has no `replyTo`. A steered reply keeps it too. The bot is not told which message a reply answers.
+
 ### Linked tasks
 
 `message.send` and `task.create` take `links`: the ids of up to `MAX_MESSAGE_LINKS` (8) tasks. Only these ids link a task; the engine never reads a message's words for a link. Each link is refused, and the whole message with it, when it is not an id, is named twice, is the message's own task, is gone (`LINK_GONE`) or is archived (`LINK_ARCHIVED`). When the refusal is about one id (named twice, the message's own task, gone, archived), the `result` carries that `taskId` beside the `reason`, and a repeat of the command answers the same. A refusal of the list as a whole (not ids, more than 8) names none, and neither does `LINK_NOT_YOURS`, which a caller without `read` gets for any link.
@@ -633,7 +637,7 @@ What stays behind is counted in each bot's `left`, beside the reasons a file has
 
 - Not read this time, brought by the next import: `chatsCutShort`, a chat whose database was still mid-write or busy part way through its read, an archive kept in the database included (what was read is kept, it gets no closing line, and the next import reads it again from its start and adds only the messages its task lacks), and `messagesNotReadYet`, messages archived or removed between the reader's two passes over a chat or written while it read it.
 - Over the budget: `eventsOverLimit`, a chat's oldest events past 100,000 (`MAX_CHAT_EVENTS`). The newest are kept: the chat's windows are taken newest first.
-- Files not found: `workspacesNotFound`, a bot whose workspace is not on this computer or can't be read. The bot still comes, with its chats and the skills outside its workspace.
+- Files not found: `workspacesNotFound`, a bot whose workspace is not on this computer or can't be read. It is counted for every bot read, one that doesn't come over included; a bot that does come still brings its chats and the skills outside its workspace.
 
 A chat whose read fails part way for good (its database gone, a link or not a database; a transcript line over the length limit, a linked file, one with a second name) is counted under `unreadableChats`, the reason a transcript that can't be read already has, and ends with what was read and its closing line: reading it again would fail the same way.
 

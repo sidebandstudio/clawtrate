@@ -95,25 +95,26 @@ function Head({
 }
 
 /**
- * A bot's face: the creature it is listed and brought over as, then its own once it is here and its
+ * A bot's face. One already here (`listed.before`) is drawn as the bots list draws it. One this
+ * bringing over makes is the creature it is listed and brought over as, then its own once its
  * picture is read, so it never shows another creature in between.
  */
 function Face({
-  source,
+  listed,
   bot,
   landed,
 }: {
-  source: string;
+  listed: ImportBotPreview;
   bot?: Bot | undefined;
   landed?: boolean;
 }) {
   return (
     <span className="bring-face" data-landed={landed ? "" : undefined}>
-      {bot?.avatarUrl ? (
+      {bot !== undefined && (bot.avatarUrl || listed.before) ? (
         <Avatar bot={bot} className="bring-avatar" />
       ) : (
         <span className="avatar bring-avatar" aria-hidden="true">
-          <Creature choice={listedCreature(source)} />
+          <Creature choice={listedCreature(listed.source)} />
         </span>
       )}
     </span>
@@ -340,11 +341,14 @@ export function FolderNote({ note, typed = false }: { note: ChosenNote | null; t
 function Choose({
   home,
   ready,
+  bots,
   where,
   onBring,
 }: {
   home: FoundHome & { bots: ImportBotPreview[] };
   ready: readonly EngineAgentKind[];
+  /** The bots here: one a source was brought over to before is drawn as itself. */
+  bots: readonly Bot[];
   where: string;
   onBring: (bots: BringRun["bots"]) => void;
 }) {
@@ -383,7 +387,7 @@ function Choose({
                 aria-label={bot.name}
                 onChange={() => toggle(bot.source)}
               />
-              <Face source={bot.source} />
+              <Face listed={bot} bot={bots.find((each) => each.id === bot.botId)} />
               <div className="fr-grow">
                 <p className="fr-name">{bot.name}</p>
                 <p className="fr-line">{chooseLine(bot, anyBefore)}</p>
@@ -469,6 +473,10 @@ function Bringing({
 }) {
   const states = botStates(run, running);
   const ids = botIds(run);
+  // For its face alone, until its result names it: a bot brought over before, by the preview's id.
+  // Whether it is here, and everything said or done about it, waits for the result.
+  const faceId = (bot: ImportBotPreview) =>
+    ids.get(bot.source) ?? (bot.before ? bot.botId : undefined);
   // Its end not known: only a bot a read confirmed is said to be here; nothing is next.
   const unknown = run.unsettled !== undefined;
   return (
@@ -484,11 +492,7 @@ function Bringing({
               data-next={state === "next" && !unknown ? "" : undefined}
               data-testid="bring-landing"
             >
-              <Face
-                source={bot.source}
-                bot={bots.find((each) => each.id === ids.get(bot.source))}
-                landed={here}
-              />
+              <Face listed={bot} bot={bots.find((each) => each.id === faceId(bot))} landed={here} />
               <div className="fr-grow">
                 <p className="fr-name">{bot.name}</p>
                 {unknown && !here ? null : typeof state === "object" ? (
@@ -602,7 +606,7 @@ function StartUnsure({ run, bots, where }: { run: BringRun; bots: readonly Bot[]
           {here.map((bot) => (
             <li key={bot.source} className="fr-row bring-row" data-testid="bring-here">
               <Face
-                source={bot.source}
+                listed={bot}
                 bot={bots.find((each) => each.id === ids.get(bot.source))}
                 landed
               />
@@ -656,7 +660,7 @@ function Landed({
             const openable = !unconfirmed;
             return (
               <li key={bot.source} className="fr-row bring-row" data-testid="bring-here">
-                <Face source={bot.source} bot={bots.find((each) => each.id === botId)} landed />
+                <Face listed={bot} bot={bots.find((each) => each.id === botId)} landed />
                 <div className="fr-grow">
                   <p className="fr-name">{bot.name}</p>
                   <p className="fr-line">
@@ -876,6 +880,7 @@ export function BringBotsOver({
       <Choose
         home={{ ...choosing, bots: choosing.bots }}
         ready={ready}
+        bots={bots}
         where={where}
         onBring={(chosen) => over.start(choosing.id, choosing.product, chosen, choosing.path)}
       />

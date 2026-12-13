@@ -781,7 +781,7 @@ test("#1257: a reply of about 10,000 characters is whole after its turn ends and
   await expect(transcript(page).getByTestId("incomplete")).toHaveCount(0);
 });
 
-test("F-066 F-283: on a turn of a progress bubble and a final one, each bubble's actions name its own message: a reaction is set and taken back on the engine, and Copy message ID copies the final one's", async ({
+test("F-066 F-067 F-283: on a turn of a progress bubble and a final one, each bubble's actions name its own message: a reaction is set and taken back on the engine, Copy message ID copies the final one's, and a reply in a thread names the progress one", async ({
   page,
 }) => {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -824,6 +824,25 @@ test("F-066 F-283: on a turn of a progress bubble and a final one, each bubble's
     await final.getByTestId("message-actions").getByRole("button", { name: "More" }).click();
     await page.getByRole("menuitem", { name: "Copy message ID" }).click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(finalId);
+    // F-067: a reply in the progress bubble's thread names it, kept by the engine with its words.
+    await progress.locator(".msg > .bubble").hover();
+    await progress
+      .getByTestId("message-actions")
+      .getByRole("button", { name: "Reply in a thread" })
+      .click();
+    const thread = page.getByRole("dialog", { name: "Thread" });
+    await thread.getByTestId("thread-input").fill("Which part?");
+    await page.keyboard.press("Enter");
+    await expect(thread.getByTestId("thread-count")).toHaveText("1 reply");
+    const replied = () =>
+      viewer.state().transcripts[key]?.items.find((item) => item.replyTo !== undefined)?.replyTo;
+    const quoted = { id: progressId, text: SAID.progress, sender: "Treecreeper" };
+    await expect.poll(replied).toEqual(quoted);
+    await page.reload();
+    const quote = transcript(page).getByTestId("reply-quote");
+    await expect(quote).toHaveText(`Treecreeper: ${SAID.progress}`);
+    await quote.click();
+    await expect(thread.getByTestId("thread-count")).toHaveText("1 reply");
   } finally {
     viewer.close();
   }

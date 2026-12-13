@@ -1292,6 +1292,17 @@ describe("bringing bots over again after Undo", () => {
     }
   });
 
+  it("names in the preview the bot here that holds each source brought over before", async () => {
+    const { e, home } = await openclawEngine();
+    const first = await importAll(e);
+    const preview = (await ask(e.peer, "read", "import.preview", { home })) as {
+      bots: { source: string; before: boolean; botId?: string }[];
+    };
+    expect(preview.bots.map((bot) => [bot.source, bot.before, bot.botId])).toEqual(
+      first.bots.map((bot) => [bot.source, true, bot.botId]),
+    );
+  });
+
   it("makes fresh bots with their chats and routines again, and the preview counts them as new", async () => {
     const { e, home } = await openclawEngine();
     const first = await importAll(e);
@@ -1310,6 +1321,7 @@ describe("bringing bots over again after Undo", () => {
     for (const bot of preview.bots) {
       expect(bot.before).toBe(false);
       expect(bot.new).toBeUndefined();
+      expect(bot).not.toHaveProperty("botId");
     }
     expect(preview.bots[0]?.left.schedulesRemoved).toBe(1);
 

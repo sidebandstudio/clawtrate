@@ -1067,8 +1067,22 @@ export function Composer({
     !queryTooLong &&
     (menuLoading || (menuRows !== null && menuRows.error !== null) || shownRows.length > 0);
   const watchCaret = (value: string, caret: number) => {
+    // An "@" query goes on past a space only while it continues the open "@" menu and the list may
+    // still hold a match: before it is read, while it may hold more than was read, or while a row
+    // read matches. A read that completed with nothing matching closes the menu, the words kept. A
+    // read of these words that failed keeps saying so, as no title can be told missing from it;
+    // typing on closes it, the words kept.
+    const continues = (phrase: string, start: number) =>
+      picker?.trigger === "@" &&
+      picker.start === start &&
+      menuRows?.trigger === "@" &&
+      (menuRows.error !== null
+        ? menuRows.query === phrase
+        : menuRows.rows === null ||
+          !menuRows.complete ||
+          menuRows.rows.some((row) => matches(row, phrase)));
     // "/" only at the start, and only while no skill or command is chosen (`menuAt`).
-    const at = menuAt(value.slice(0, caret), tokens.length > 0);
+    const at = menuAt(value.slice(0, caret), tokens.length > 0, continues);
     if (!at) {
       setPicker(null);
       return;
@@ -1201,6 +1215,8 @@ export function Composer({
     );
   };
 
+  // An "@" query that went on past a space (`menuAt`): a single word or a "/" never holds one.
+  const continuedPhrase = picker?.trigger === "@" && /\s/.test(picker.query);
   const onFieldKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (pickerOpen && !event.nativeEvent.isComposing) {
       if (event.key === "Escape") {
@@ -1224,9 +1240,10 @@ export function Composer({
           choose(shownRows[Math.min(active, shownRows.length - 1)]!);
           return;
         }
-      } else if (choosing && menuRereading && !isTypedStop(text)) {
+      } else if (choosing && menuRereading && !isTypedStop(text) && !continuedPhrase) {
         // Reading again over an earlier answer with no matching row yet: Enter and Tab wait for
-        // the rows, and never send the typed query as words. A typed stop never waits on a list.
+        // the rows, and never send the typed query as words. A typed stop never waits on a list,
+        // nor do words an "@" query went on with past a space: those are the field's own.
         event.preventDefault();
         return;
       }
@@ -2076,7 +2093,10 @@ export function ShelfRow({
    * now, Edit and Cancel do nothing and say so; nothing pressed is kept to go later.
    */
   offline?: boolean;
-  /** On the engine a queued message offers Edit too. */
+  /**
+   * On the engine a queued message offers Edit too, but not a reply in a thread: the composer
+   * cannot hold the message it answers, so its words would go back without it.
+   */
   engine?: boolean;
   /** Runs an action whose control then goes away, keeping focus somewhere useful. */
   act: (action: () => unknown) => void;
@@ -2192,7 +2212,7 @@ export function ShelfRow({
       <span className="shelf-text">
         <b>{held ? "Held until you answer" : "Queued"}</b> <span>{message.text}</span>
       </span>
-      {(held || engine) && edit}
+      {(engine ? !message.replyToId : held) && edit}
       {!held && !stopping && !asking && (
         <button
           type="button"
