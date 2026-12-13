@@ -3,7 +3,7 @@
 // of the field; each file saved on its own, held to the version read, and said from its own
 // read-back; a file changed elsewhere shown, not overwritten; text left unsaved kept; a file too
 // long to edit only shown; below admin, text and the reason. The pictures are dark at 1440 and
-// phone width. The live checks are in e2e/bot-instructions.spec.ts.
+// phone width. The live checks, on the engine, are in e2e-engine/bot-instructions.spec.ts.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 

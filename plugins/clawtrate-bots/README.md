@@ -110,8 +110,4 @@ In `before_tool_call`, for every bot the plugin serves (`lib/holds.js`; design s
 ```sh
 pnpm exec vitest run plugins/clawtrate-bots
 node plugins/clawtrate-bots/test/gateway-check.ts   # starts and resets its own development instances
-pnpm dev-gateway start --instance bots --with-plugin clawtrate-bots
-node tools/dev-gateway/src/bots-checks.ts --instance bots
 ```
-
-The checks leave behind the tasks and routines they make, and some use fixed labels a gateway accepts once, so run them on a fresh instance, or `pnpm dev-gateway reset --instance bots` before running them again. `pnpm scenarios` runs the same checks (`tools/dev-gateway/src/bots-checks.ts`) on an instance of their own. "The owner in a chat app" there is a stand-in: the gateway's command line with `--channel discord`, whose run carries a chat app's channel name and an owner the gateway resolved itself. It proves the plugin's rule for such a run, not what a real chat app's message carries, whether the plugin's own line reaches its chat, or whether OpenClaw's approval reaches it. The check-in's notes, `conversations_send` and `conversations_turn`, `personal_instructions`, `file_write` and the tools that change OpenClaw are denied to every bot on a development gateway, or offered only in runs it can't script, so their holds are proven in the unit tests only.
