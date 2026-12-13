@@ -1,4 +1,5 @@
 import {
+  atMenuRows,
   isPersonsOwn,
   isStopNow,
   jsonTextLength,
@@ -8,7 +9,6 @@ import {
   UNTITLED_THREAD,
   THREAD_DRAG_TYPE,
   threadChip,
-  threadMentionRows,
   withThreadLinks,
   MAX_MESSAGE_CHARS,
   MAX_MESSAGE_JSON_CHARS,
@@ -928,8 +928,8 @@ export function Composer({
         error: null,
         loading: true,
       }));
-      // "@" lists the tasks the list holds too, after the gateway's bots and routines: those the
-      // client would link.
+      // "@" lists the tasks the list holds too, those the client would link: this bot's before the
+      // gateway's bots and routines, the others after (`atMenuRows`).
       const tasks =
         trigger === "@" && threadLinks
           ? threadLinks.tasks.filter((task) => task.key !== taskKey)
@@ -952,15 +952,14 @@ export function Composer({
         ([gatewayRows, links]) => {
           if (asked !== menuRead.current) return;
           const keys = new Set(links.map(({ link }) => link.key));
-          const rows = [
-            ...gatewayRows,
-            ...threadMentionRows(
-              tasks.filter((task) => keys.has(task.key)),
-              gatewayNow,
-              taskKey,
-              (id) => threadLinks?.bot(id)?.name ?? null,
-            ),
-          ];
+          const rows = atMenuRows(
+            gatewayRows,
+            bot.id,
+            tasks.filter((task) => keys.has(task.key)),
+            gatewayNow,
+            taskKey,
+            (id) => threadLinks?.bot(id)?.name ?? null,
+          );
           const settled: MenuState = {
             trigger,
             query,
@@ -1003,7 +1002,7 @@ export function Composer({
         },
       );
     },
-    [bridge, taskKey, threadLinks, gatewayNow],
+    [bridge, bot.id, taskKey, threadLinks, gatewayNow],
   );
   // An attach or Undo changed the task's "/" list, and a read from before may still list it as it
   // was. An open "/" menu reads again, which drops that read. A menu that opens later reads anyway,

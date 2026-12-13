@@ -24,8 +24,9 @@
 // "@" lists the gateway's bots (`agents.list`, already in the state) and its
 // routines (`cron.list`). OpenClaw's structured `chat.send` `mentions` are
 // human profiles only, so a bot or routine is inserted as text ("@Marlow").
-// Then the threads the list holds (`threadMentionRows`): one chosen is linked, as
-// a thread dragged onto the composer is.
+// The threads the list holds go with them (`atMenuRows`): the task's own bot's
+// first, the others last. One chosen is linked, as a thread dragged onto the
+// composer is.
 //
 // What a row shows is scrubbed of the credentials the client holds (`scrub`) before it is cut to
 // its bound, so no part of one is left; a row whose inserted text carries one is left out.
@@ -294,4 +295,30 @@ export function threadMentionRows(
         },
       ];
     });
+}
+
+/**
+ * The "@" menu the composer shows: the tasks of the bot the message is for (`botId`), then the
+ * menu's answer (its bots, routines and files), then the other bots' tasks, each as
+ * `threadMentionRows` lists them. The bot's own tasks go first so a list of more bots than the
+ * menu shows can't push them out of it.
+ */
+export function atMenuRows(
+  answer: readonly MenuRow[],
+  botId: string,
+  tasks: readonly Pick<Task, "key" | "botId" | "title" | "updatedAt">[],
+  gatewayId: string | null,
+  current: string,
+  botName: (botId: string) => string | null,
+  scrub: Scrub = none,
+): MenuRow[] {
+  const taskRows = (own: boolean) =>
+    threadMentionRows(
+      tasks.filter((task) => (task.botId === botId) === own),
+      gatewayId,
+      current,
+      botName,
+      scrub,
+    );
+  return [...taskRows(true), ...answer, ...taskRows(false)];
 }

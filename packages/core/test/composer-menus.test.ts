@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  atMenuRows,
   attachedCommand,
   detached,
   MAX_MENU_QUERY_CHARS,
@@ -351,6 +352,32 @@ describe("the composer's menus", () => {
     expect(mentionRows([{ id: "otto", name: "Otto" }], cron, undefined, "zebra audit")).toEqual([
       { kind: "routine", name: "Zebra audit", description: null, insert: "@Zebra audit" },
     ]);
+  });
+
+  it("F-070: a bare @ lists the bot's own tasks before 60 bots, so a composer's first 50 rows hold them", () => {
+    const GW = "a".repeat(64);
+    const bots = [
+      ...Array.from({ length: 59 }, (_, n) => ({ id: `bot-${n}`, name: `Bot ${n}` })),
+      { id: "ada", name: "Ada" },
+    ];
+    const tasks = [
+      { key: "agent:ada:main", botId: "ada", title: "Here", updatedAt: 9 },
+      { key: "agent:ada:trip", botId: "ada", title: "Trip", updatedAt: 1 },
+      { key: "agent:ada:budget", botId: "ada", title: "Budget", updatedAt: 2 },
+      { key: "agent:ada:garden", botId: "ada", title: "Garden", updatedAt: 3 },
+      { key: "agent:bot-0:main", botId: "bot-0", title: "Elsewhere", updatedAt: 8 },
+    ];
+    const rows = atMenuRows(
+      mentionRows(bots, null),
+      "ada",
+      tasks,
+      GW,
+      "agent:ada:main",
+      () => null,
+    );
+    expect(rows.map((row) => row.name).slice(0, 4)).toEqual(["Garden", "Budget", "Trip", "Bot 0"]);
+    expect(rows.slice(3, 63).every((row) => row.kind === "bot")).toBe(true);
+    expect(rows.slice(63).map((row) => row.name)).toEqual(["Elsewhere"]);
   });
 });
 
