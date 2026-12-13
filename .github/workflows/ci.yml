@@ -309,8 +309,7 @@ jobs:
 
   # `pnpm scenarios` on the development gateway's own pinned OpenClaw, the version
   # docs/decisions.md names (#693). On a pull request it runs only when the changes job says the
-  # check's files changed; every push runs it. openclaw-latest.yml runs the same check
-  # against npm's newest OpenClaw.
+  # check's files changed; every push runs it.
   scenario-check:
     needs: changes
     if: needs.changes.outputs.scenarios == 'true'

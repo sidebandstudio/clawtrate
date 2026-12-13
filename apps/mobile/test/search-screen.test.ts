@@ -1,6 +1,6 @@
-// Search on iPhone, rendered (docs/design/search.md, sections 9, 11 and 12): the screen over the
-// real core client and bridge session, against the in-memory gateway core's own tests use, and a
-// task's chat opened at the message a result names. React Native's components are host elements
+// Search on iPhone, rendered (docs/design/search.md, sections 9, 11 and 12): the screen drawn
+// from core's state (fixtures/plain-state.ts), its search and its reads of a task answered as
+// core answers them, and a task's chat opened at the message a result names. React Native's components are host elements
 // that keep their props, as in held-bots.test.ts; a control is found as VoiceOver finds it, by
 // its role and name, or by its test id as the Simulator checks do. The screen's field, groups,
 // spoken counts, matched words, Bots scope and scrubbing are in engine-search.test.ts, on the
@@ -8,17 +8,18 @@
 
 import {
   AttachmentStore,
-  createBridgeSession,
   type BridgeCommand,
-  type ClawtrateClient,
+  type BridgeResultFor,
   type ConnectionState,
   type Task,
+  type TranscriptItem,
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { grantingGateway, openTask } from "../../../packages/core/test/client-harness.ts";
-import { deferred, memoryStorage, sleep, until } from "../../../packages/core/test/fake-gateway.ts";
+import { connected, plainBot, plainClient, type PlainClient } from "./fixtures/plain-state.ts";
+import { said, task, transcript } from "./fixtures/run-model.ts";
+import { deferred, memoryStorage, sleep, until } from "./fixtures/waits.ts";
 import { PAUSE_MS, SAY_AFTER_MS } from "../../../packages/ui/src/search/rules.ts";
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
@@ -105,18 +106,20 @@ const DISK = "agent:otto:disk";
 const PLAN = "agent:pip:plan";
 const AT = Date.UTC(2026, 10, 16, 14, 0);
 const DISK_HISTORY = [
-  { role: "user", content: "Is the disk full?", timestamp: AT, __openclaw: { id: "u1", seq: 1 } },
-  {
-    role: "assistant",
-    content: [{ type: "text", text: "Yes. Clear the transcode cache." }],
-    timestamp: AT + 60_000,
-    __openclaw: { id: "b1", seq: 2 },
-  },
+  said("user", "u1:0", "Is the disk full?", { timestamp: AT, messageId: "u1" }),
+  said(
+    "assistant",
+    "b1:1",
+    [{ kind: "text", text: "Yes. Clear the transcode cache.", messageId: "b1" }],
+    {
+      timestamp: AT + 60_000,
+      messageId: "b1",
+      runless: true,
+    },
+  ),
 ];
 
-const PLAN_HISTORY = [
-  { role: "user", content: "Plan the week", timestamp: AT, __openclaw: { id: "p1", seq: 1 } },
-];
+const PLAN_HISTORY = [said("user", "p1:0", "Plan the week", { timestamp: AT, messageId: "p1" })];
 
 beforeEach(() => {
   native.announced = [];
@@ -127,7 +130,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 const shown: ReactTestRenderer[] = [];
-const clients: ClawtrateClient[] = [];
+const clients: PlainClient[] = [];
 afterEach(async () => {
   try {
     await act(async () => {
@@ -139,56 +142,88 @@ afterEach(async () => {
 });
 
 /**
- * A gateway with Otto and Pip, a task each, and its own bot, which F-562 leaves out; and a message
- * search that answers `hits`, or `answer` once it is given. `history` answers a task's history
- * read in place of the usual, by its key.
+ * Otto and Pip, a task each, and the connection's own bot, which F-562 leaves out; a message
+ * search that answers `hits`, or `answer` once it is given; and a task's history read as core
+ * reads it once the task is opened, `history` in place of the usual, by its key, once it settles.
+ * Pip's task is the one already open: Otto's is not loaded on the phone yet.
  */
 async function phone(
   hits: unknown[] = [],
-  { answer, history = {} }: { answer?: Promise<unknown>; history?: Record<string, unknown> } = {},
+  {
+    answer,
+    history = {},
+  }: { answer?: Promise<unknown>; history?: Record<string, Promise<TranscriptItem[]>> } = {},
 ) {
-  const gateway = grantingGateway();
-  gateway.handlers["agents.list"] = () => ({
-    defaultId: "main",
-    agents: [
-      { id: "main", identity: { name: "Juniper" } },
-      { id: "otto", identity: { name: "Otto" } },
-      { id: "pip", identity: { name: "Pip" } },
-    ],
-  });
-  const sessions = [
-    { key: DISK, agentId: "otto", sessionId: "s-disk", label: "Disk almost full", updatedAt: 20 },
-    { key: PLAN, agentId: "pip", sessionId: "s-plan", label: "Plan the week", updatedAt: 10 },
-  ];
-  gateway.handlers["sessions.subscribe"] = () => ({
-    subscribed: true,
-    list: { sessions, hasMore: false },
-  });
-  gateway.handlers["sessions.list"] = () => ({ sessions, hasMore: false });
-  gateway.handlers["chat.history"] = (params) => {
-    const key = (params as { sessionKey: string }).sessionKey;
-    if (key in history) return history[key];
-    return { messages: key === DISK ? DISK_HISTORY : PLAN_HISTORY, hasMore: false };
-  };
-  gateway.handlers["sessions.search"] = () => answer ?? { results: hits };
-  // Pip's task is the one the harness opens: Otto's is not loaded on the phone yet.
-  const { client } = await openTask({ gateway, key: PLAN });
+  const client = plainClient(
+    connected({
+      bots: [
+        plainBot("main", "Juniper", { isDefault: true }),
+        plainBot("otto", "Otto"),
+        plainBot("pip", "Pip"),
+      ],
+      tasksByBot: {
+        otto: [
+          task({
+            key: DISK,
+            botId: "otto",
+            sessionId: "s-disk",
+            title: "Disk almost full",
+            updatedAt: 20,
+          }),
+        ],
+        pip: [
+          task({
+            key: PLAN,
+            botId: "pip",
+            sessionId: "s-plan",
+            title: "Plan the week",
+            updatedAt: 10,
+          }),
+        ],
+      },
+      transcripts: { [PLAN]: transcript(PLAN, PLAN_HISTORY) },
+    }),
+  );
   clients.push(client);
-  await until(() => client.state.bots.length === 3);
-  return { client, gateway };
+  /** Opens `key`: its history is read, and is ready once it comes. */
+  const open = (key: string) => {
+    if (client.state.transcripts[key]?.status === "ready") return;
+    client.store.update((now) => ({
+      ...now,
+      transcripts: { ...now.transcripts, [key]: transcript(key, [], { status: "loading" }) },
+    }));
+    void Promise.resolve(history[key] ?? (key === DISK ? DISK_HISTORY : PLAN_HISTORY)).then(
+      (items) => client.transcript(key, (now) => ({ ...now, status: "ready", items })),
+    );
+  };
+  const session = async (command: BridgeCommand): Promise<unknown> => {
+    if (command.type === "searchMessages")
+      return (
+        answer ?? {
+          hits,
+          titles: {},
+          truncated: false,
+          indexing: false,
+          archivedExcluded: 0,
+        }
+      );
+    if (command.type === "openSession") open(command.key);
+    return undefined;
+  };
+  return { client: Object.assign(client, { session }) };
 }
+type SearchClient = Awaited<ReturnType<typeof phone>>["client"];
 
 /**
  * The app's runtime over the client: its counted holds, and its scrubbing with SECRET known.
- * `commands` is what the screens sent, `bridge` what reached the bridge session past the holds.
+ * `commands` is what the screens sent, `bridge` what reached the session past the holds.
  */
-function runtimeOf(client: ClawtrateClient) {
-  const session = createBridgeSession(client);
+function runtimeOf(client: SearchClient) {
   const commands: BridgeCommand[] = [];
   const bridge: BridgeCommand[] = [];
-  const holds = countedHolds((command) => {
+  const holds = countedHolds(<C extends BridgeCommand>(command: C) => {
     bridge.push(command);
-    return session.apply(command);
+    return client.session(command) as Promise<BridgeResultFor<C>>;
   });
   const secrets = createSecrets();
   secrets.learn("deviceToken:wss://test", JSON.stringify({ token: SECRET }));
@@ -237,7 +272,7 @@ async function mount(runtime: Runtime, tree: ReactElement) {
  * Search over Home, drawn from the client's state; `cover` puts a place over it or takes it
  * away (Back). `ahead` moves core's connection, as a press reads it, before the screen has heard.
  */
-async function searchOn(client: ClawtrateClient) {
+async function searchOn(client: SearchClient) {
   const made = runtimeOf(client);
   const ahead: { connection: ConnectionState | null } = { connection: null };
   const store = {
@@ -293,6 +328,7 @@ const option = (renderer: ReactTestRenderer, key: string) => one(renderer, `sear
 const hit = (over: Record<string, unknown> = {}) => ({
   sessionKey: DISK,
   sessionId: "s-disk",
+  botId: "otto",
   messageId: "b1",
   role: "assistant",
   timestamp: AT + 60_000,
@@ -331,13 +367,9 @@ describe("opening a message result", () => {
       timestamp: AT,
       snippet: "Is the disk full?",
     });
-    const { client, gateway } = await phone([hit(), asked]);
-    const read = gateway.handlers["chat.history"]!;
-    let release = () => {};
-    gateway.handlers["chat.history"] = (params) =>
-      (params as { sessionKey: string }).sessionKey === DISK
-        ? new Promise((resolve) => (release = () => resolve(read(params))))
-        : read(params);
+    const history = deferred<TranscriptItem[]>();
+    const { client } = await phone([hit(), asked], { history: { [DISK]: history.promise } });
+    const release = () => history.resolve(DISK_HISTORY);
     const { renderer, opened, bridge } = await searchOn(client);
     await type(renderer, "cache");
     await act(() => sleep(PAUSE_MS + 50));
@@ -410,7 +442,7 @@ describe("opening a message result", () => {
   });
 });
 
-/** Search with `hits` found for `text`, once the gateway's answer is drawn. */
+/** Search with `hits` found for `text`, once the answer is drawn. */
 async function found(text: string, hits: unknown[], more: Parameters<typeof phone>[1] = {}) {
   const made = await phone(hits, more);
   const drawn = await searchOn(made.client);
@@ -475,7 +507,7 @@ describe("Search's hold on the task it reads", () => {
   });
 
   it("goes when another result takes the screen, and the message being read never opens", async () => {
-    const history = deferred<unknown>();
+    const history = deferred<TranscriptItem[]>();
     const { renderer, bridge, opened } = await found("ott", [hit()], {
       history: { [DISK]: history.promise },
     });
@@ -483,20 +515,20 @@ describe("Search's hold on the task it reads", () => {
     expect(textOf(one(renderer, "search-row-note"))).toBe("Opening…");
     await press(option(renderer, "bot:otto"));
     expect(bridge).toContainEqual({ type: "closeSession", key: DISK });
-    await act(async () => history.resolve({ messages: DISK_HISTORY, hasMore: false }));
+    await act(async () => history.resolve(DISK_HISTORY));
     await act(() => sleep(50));
     expect(opened).toEqual([{ kind: "bot", botId: "otto" }]);
   });
 
   it("goes when the text changes, and the message being read never opens", async () => {
-    const history = deferred<unknown>();
+    const history = deferred<TranscriptItem[]>();
     const { renderer, bridge, opened } = await found("cache", [hit()], {
       history: { [DISK]: history.promise },
     });
     await press(option(renderer, MESSAGE));
     await type(renderer, "cache full");
     expect(bridge).toContainEqual({ type: "closeSession", key: DISK });
-    await act(async () => history.resolve({ messages: DISK_HISTORY, hasMore: false }));
+    await act(async () => history.resolve(DISK_HISTORY));
     await act(() => sleep(50));
     expect(opened).toEqual([]);
   });
@@ -504,27 +536,30 @@ describe("Search's hold on the task it reads", () => {
 
 describe("a message still being read", () => {
   it("never opens once core's connection is another, and its task is let go", async () => {
-    const history = deferred<unknown>();
+    const history = deferred<TranscriptItem[]>();
     const { client, renderer, bridge, opened, ahead } = await found("cache", [hit()], {
       history: { [DISK]: history.promise },
     });
     await press(option(renderer, MESSAGE));
     const now = client.state.connection;
     ahead.connection = { ...now, gatewayUrl: "wss://cabin.example", target: now.target + 1 };
-    await act(async () => history.resolve({ messages: DISK_HISTORY, hasMore: false }));
+    await act(async () => history.resolve(DISK_HISTORY));
     await act(() => sleep(50));
     expect(opened).toEqual([]);
     expect(bridge).toContainEqual({ type: "closeSession", key: DISK });
   });
 
   it("whose task leaves the list meanwhile says so in the list's words", async () => {
-    const history = deferred<unknown>();
-    const { gateway, renderer, opened } = await found("cache", [hit()], {
+    const history = deferred<TranscriptItem[]>();
+    const { client, renderer, opened } = await found("cache", [hit()], {
       history: { [DISK]: history.promise },
     });
     await press(option(renderer, MESSAGE));
-    gateway.emit("sessions.changed", { sessionKey: DISK, agentId: "otto", reason: "deleted" });
-    await act(async () => history.resolve({ messages: DISK_HISTORY, hasMore: false }));
+    // The task is deleted elsewhere.
+    await act(async () =>
+      client.store.update((now) => ({ ...now, tasksByBot: { ...now.tasksByBot, otto: [] } })),
+    );
+    await act(async () => history.resolve(DISK_HISTORY));
     await settle(() => textOf(one(renderer, "search-row-note")) !== "Opening…");
     expect(textOf(one(renderer, "search-row-note"))).toBe(
       "This task is no longer in this device's task list.",
@@ -535,13 +570,13 @@ describe("a message still being read", () => {
 
 describe("where a result opens", () => {
   it("Open the task at its latest opens no conversation that replaced the one searched", async () => {
-    const { client, gateway, renderer, opened } = await found("cache", [
-      hit({ messageId: "gone-1" }),
-    ]);
+    const { client, renderer, opened } = await found("cache", [hit({ messageId: "gone-1" })]);
     await press(option(renderer, `message:${DISK}:gone-1`));
     await settle(() => all(renderer, `search-option-message:${DISK}:gone-1:latest`).length === 1);
-    const row = { key: DISK, agentId: "otto", sessionId: "s-new", label: "Disk almost full" };
-    gateway.emit("sessions.changed", { ...row, sessionKey: DISK, updatedAt: 30 });
+    // Another conversation replaces the task's.
+    await act(async () =>
+      client.task("otto", DISK, (task) => ({ ...task, sessionId: "s-new", updatedAt: 30 })),
+    );
     await settle(() => client.state.tasksByBot.otto?.[0]?.sessionId === "s-new");
     await press(option(renderer, `message:${DISK}:gone-1:latest`));
     expect(textOf(one(renderer, "search-row-note"))).toBe(
@@ -552,17 +587,18 @@ describe("where a result opens", () => {
 
   it("a task not in this device's task list says so in the list's words, and isn't read", async () => {
     const other = "agent:otto:other";
-    const history = {
-      messages: [
+    const history = Promise.resolve([
+      said(
+        "assistant",
+        "o1:0",
+        [{ kind: "text", text: "Clear the transcode cache.", messageId: "o1" }],
         {
-          role: "assistant",
-          content: [{ type: "text", text: "Clear the transcode cache." }],
           timestamp: AT,
-          __openclaw: { id: "o1", seq: 1 },
+          messageId: "o1",
+          runless: true,
         },
-      ],
-      hasMore: false,
-    };
+      ),
+    ]);
     const { renderer, commands, opened } = await found(
       "cache",
       [hit({ sessionKey: other, sessionId: "s-other", messageId: "o1" })],

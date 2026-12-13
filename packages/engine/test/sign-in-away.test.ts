@@ -411,6 +411,29 @@ describe("the away starter", () => {
 });
 
 describe("Claude Code's sign-in from another computer", () => {
+  it("starts from unknown, as from signed out, when its look says nothing of the sign-in", async () => {
+    const engine = await awayEngine();
+    claudeScript(engine.folder, [
+      "Opening the sign-in page…",
+      ADDRESS,
+      "Paste code here if prompted >",
+    ]);
+    // Its own look, with its answer on the sign-in left out.
+    const look = engine.claude.adapter.look.bind(engine.claude.adapter);
+    Object.assign(engine.claude.adapter, {
+      look: async (input: Parameters<typeof look>[0]) => {
+        const { signedIn: _, ...rest } = (await look(input)) as { signedIn?: boolean };
+        return rest as Awaited<ReturnType<typeof look>>;
+      },
+    });
+    await engine.work.lookAll();
+    expect(engine.entry("claude")).toMatchObject({ state: "unknown", canSignIn: true });
+    const phone = await engine.device();
+    expect(await ask(phone.peer, "agent.sign-in.away", { agent: "claude" })).toEqual({
+      value: { result: "started", way: "paste", url: ADDRESS, expiresAt: AWAY_SIGN_IN_LIMIT_MS },
+    });
+  });
+
   it("hands its address to the device that asked, takes its code once, and ends signed in", async () => {
     const engine = await awayEngine();
     const script = claudeScript(engine.folder, [

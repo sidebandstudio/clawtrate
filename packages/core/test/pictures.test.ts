@@ -6,7 +6,8 @@
 import { describe, expect, it } from "vitest";
 import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
 import { toBase64 } from "../src/bytes.ts";
-import { ClawtrateClient, CONNECTION_CHANGED } from "../src/client.ts";
+import { ClawtrateClient } from "../src/client.ts";
+import { CONNECTION_CHANGED } from "../src/failure-words.ts";
 import { FileTransfers } from "../src/files.ts";
 import type { HttpFetch, HttpResponseLike } from "../src/host.ts";
 import { mapHistory } from "../src/mapping.ts";

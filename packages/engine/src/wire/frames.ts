@@ -384,6 +384,15 @@ export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed
  * `home-changed`: the folder of the subscription the turn was to run on has moved or changed since
  * it was added, so the program was not started (`homeChangedLine`).
  */
+/**
+ * `choice-needed`: the bot's agent needs a model the person chose for the subscription it runs on,
+ * and the turn had none (`CHOICE_NEEDED_LINE`); its program was not started.
+ */
+/**
+ * `auth-required`: the agent said the model choice the turn tried needs signing in to its
+ * provider (`failureChoice`). It is about that choice alone: no subscription or agent is taken to be
+ * signed out by it.
+ */
 export type FailureKind =
   | "usage-limit"
   | "not-found"
@@ -392,6 +401,8 @@ export type FailureKind =
   | "engine-restarted"
   | "model-refused"
   | "home-changed"
+  | "auth-required"
+  | "choice-needed"
   | "other";
 
 /** Why the engine stopped a turn: `limit`, it ran for the engine's `turnLimitMinutes`. */
@@ -416,6 +427,11 @@ export interface Turn {
    * when it gave none.
    */
   failureDetail?: string;
+  /**
+   * For `auth-required`, the model choice the agent said needs signing in, as the turn named it
+   * (an agent's own model id, which may name its provider). Not there for any other failure.
+   */
+  failureChoice?: string;
   /** When a usage limit resets, in milliseconds since the epoch. */
   resetsAt: number | null;
   /**
@@ -472,8 +488,48 @@ export interface AgentRequest {
   createdAt: number;
 }
 
+/**
+ * The agents this engine offers: the only ones it lists, gives a default subscription, makes a
+ * bot, a subscription, an install or a sign-in for, and runs.
+ */
 export const AGENTS = ["codex", "claude"] as const;
+/** An agent this engine offers. */
 export type BotAgent = (typeof AGENTS)[number];
+
+/**
+ * Every agent kind this engine knows: the offered ones, then those it knows but does not offer
+ * yet. A kind known and not offered has its own install line and sign-in command, so no other
+ * program's can stand in for it, and is otherwise refused (`NOT_OFFERED_LINE`): nothing lists,
+ * makes or runs it.
+ */
+export const KNOWN_AGENTS = [...AGENTS, "opencode"] as const;
+/** An agent kind this engine knows, offered or not. */
+export type KnownAgent = (typeof KNOWN_AGENTS)[number];
+
+/** Whether `value` names an agent this engine offers. */
+export const isOffered = (value: unknown): value is BotAgent =>
+  typeof value === "string" && (AGENTS as readonly string[]).includes(value);
+
+/** Whether `value` names an agent kind this engine knows, offered or not. */
+export const isKnown = (value: unknown): value is KnownAgent =>
+  typeof value === "string" && (KNOWN_AGENTS as readonly string[]).includes(value);
+
+/** Why a request naming a known agent this engine does not offer yet is refused. */
+export const NOT_OFFERED_LINE = "This version of Clawtrate can't run that agent.";
+
+/**
+ * Whether a kind's turns need a model the person chose: one the bot keeps for the subscription it
+ * runs on, or the task's own. The agent's own default is never taken for one. Without it, nothing
+ * is sent (`CHOICE_NEEDED_LINE`).
+ */
+export const CHOICE_REQUIRED: Readonly<Record<KnownAgent, boolean>> = {
+  codex: false,
+  claude: false,
+  opencode: true,
+};
+
+/** Why a message to a bot whose agent needs a chosen model, and has none, is not sent. */
+export const CHOICE_NEEDED_LINE = "Choose a model for this bot first.";
 /** Each agent's program as a person knows it: what a line in a task names it. */
 export const AGENT_NAMES: Readonly<Record<BotAgent, string>> = {
   codex: "Codex",
@@ -553,6 +609,12 @@ export interface ShellBot {
   agent: BotAgent;
   /** Null is the agent's own default. */
   model: string | null;
+  /**
+   * The subscription `model` was chosen under, kept with it; not there when none is kept (no model,
+   * or one chosen before this was kept). A choice is the bot's on this subscription only: moved to
+   * another, an agent that needs one chosen (`CHOICE_REQUIRED`) asks again.
+   */
+  modelSubscription?: string;
   effort: string | null;
   /** Its turns run in the agent's faster, costlier mode only when true. */
   fast: boolean;
@@ -697,9 +759,13 @@ export interface ShellSubscription {
  * out only when something shown changes; `lookedAt` moving alone sends none. A look that does not
  * finish (cut by its deadline, or failed in a way that says nothing of the sign-in) keeps the state
  * the last finished look gave; with none, the row is `unchecked`, and offers neither an install nor
- * a sign-in: `agents.look` is what a person asks next.
+ * a sign-in: `agents.look` is what a person asks next, and `checkFailed` says why it did not finish.
+ * `unknown`: the program is there and the look finished, but nothing it gave says whether it is
+ * signed in. A listed sign-in method, a model list, an answer to a handshake or a model that runs
+ * without one never counts as signed in; `not-found` says only that the program was not found.
  */
-export type AgentState = "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked";
+export type AgentState =
+  "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked" | "unknown";
 
 /**
  * How the last sign-in the engine started ended: signed in, or not by its end (stopped, or
@@ -783,7 +849,17 @@ export interface ShellAgent {
   signingIn: boolean;
   /** How the last sign-in the engine started for it ended; null before one has. */
   lastSignIn: SignInEnd | null;
+  /**
+   * Why the last look did not finish, while it is the last one: cut by its deadline or the
+   * engine's close (`timed-out`), it failed (`failed`), or the program was there but could not be
+   * looked at (`could-not-look`). None of them says anything of the sign-in or the program; the
+   * row keeps the last finished look's state. Not there once a look finishes.
+   */
+  checkFailed?: CheckFailure;
 }
+
+/** Why a look at an agent's program did not finish: see `ShellAgent.checkFailed`. */
+export type CheckFailure = "timed-out" | "failed" | "could-not-look";
 
 /** A turn runs at most this many minutes, as `settings.set` takes it: whole minutes, 1 to 1,440. */
 export const TURN_LIMIT_MIN_MINUTES = 1;

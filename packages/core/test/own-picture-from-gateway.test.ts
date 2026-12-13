@@ -15,8 +15,8 @@ import {
   MAX_PICTURE_READS,
   MAX_READ_BACK_PICTURES,
   MAX_RETAINED_ATTACHMENT_BYTES,
-  type OutgoingAttachment,
 } from "../src/client.ts";
+import { type OutgoingAttachment } from "../src/attachments.ts";
 import type { HttpFetch, HttpResponseLike, KeyValueStore } from "../src/host.ts";
 import { reviewOf } from "../src/bot-delete.ts";
 import { inboundRef, MAX_SENT_SOURCES, sentSources } from "../src/mapping.ts";

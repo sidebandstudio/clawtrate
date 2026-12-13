@@ -38,7 +38,7 @@ import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule
 import { titleFrom } from "../tasks/commands.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import type { EngineRecord } from "../record.ts";
-import { MODEL_TEXT_MAX_CHARS } from "../wire/frames.ts";
+import { isOffered, MODEL_TEXT_MAX_CHARS } from "../wire/frames.ts";
 import type { CommitResult, Decider, Payload } from "../types.ts";
 import {
   EngineClosingError,
@@ -826,6 +826,10 @@ export function importEffectHandlers(options: {
       ) => {
         const holder = () => record.view((state) => state.botOfSource(source));
         let botId = holder();
+        // Brought over before by a newer build, on an agent this one doesn't offer: nothing more is
+        // written for it, not its files, skills, schedules or chats.
+        const offered = (id: string) => record.view((state) => isOffered(state.bot(id)?.agent));
+        if (botId !== undefined && !offered(botId)) return add(result.left, "botNotOffered");
         // A bot still being removed or put back is waited for: one that left has freed its source.
         if (botId !== undefined && (await settled(botId))?.status !== "ready") botId = holder();
         if (botId === undefined) {
@@ -848,6 +852,8 @@ export function importEffectHandlers(options: {
         result.botId = botId;
         if (row?.status !== "ready")
           return add(result.left, `bot${upper(row?.status ?? "missing")}`);
+        // Checked again as it is now, after the waits: nothing is copied into such a bot.
+        if (!offered(botId)) return add(result.left, "botNotOffered");
         await copyFiles(bot, botId, result);
         await copySkills(bot, botId, result);
         copySchedules(schedules.made, botId, result);

@@ -11,7 +11,13 @@ import type {
   TaskFast,
   TaskStatus,
 } from "@clawtrate/core";
-import type { Shell, ShellAgent, ShellBot, ShellTask } from "@clawtrate/engine/wire";
+import {
+  isOffered,
+  type Shell,
+  type ShellAgent,
+  type ShellBot,
+  type ShellTask,
+} from "@clawtrate/engine/wire";
 import { DEFAULT_MODEL } from "./accounts.ts";
 
 const TASK_STATUS: Record<string, TaskStatus> = {
@@ -124,6 +130,7 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   ...(agent.version === undefined ? {} : { version: agent.version }),
   signingIn: agent.signingIn,
   lastSignIn: agent.lastSignIn,
+  ...(agent.checkFailed === undefined ? {} : { checkFailed: agent.checkFailed }),
 });
 
 /** The running import's counts, as the shell carries them; none while none runs. */
@@ -183,7 +190,8 @@ export function foldShell(
   // The engine's turn limit, which the engine keeps and enforces: Settings reads it here.
   const minutes = shell.settings?.turnLimitMinutes;
   const sameLimit = minutes === undefined || minutes === state.turnLimitMinutes;
-  const agents = shell.agents?.map(agentOf);
+  // Only the agents this app offers: a row a newer engine sends for another is never listed here.
+  const agents = shell.agents?.filter((agent) => isOffered(agent.agent)).map(agentOf);
   const sameAgents =
     agents === undefined || JSON.stringify(agents) === JSON.stringify(state.engineAgents);
   const running = importOf(shell);

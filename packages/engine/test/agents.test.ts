@@ -1222,6 +1222,29 @@ describe("an install", () => {
 });
 
 describe("a sign-in", () => {
+  it("starts the program's own sign-in from unknown, as from signed out, when pressed", async () => {
+    // Claude Code's own adapter, but its look says nothing of the sign-in.
+    const claude = claudeChecks();
+    const real = new ClaudeAdapter({ ...claude, startProgram: claude.start });
+    const quiet: AgentAdapter = {
+      kind: "claude",
+      capabilities: () => real.capabilities(),
+      openSession: (input) => real.openSession(input),
+      look: async () => ({ found: true }) as unknown as AgentLook,
+      signInLaunch: (input) => real.signInLaunch(input),
+    };
+    const { folder, cwd, env, stand, call, entry, work } = setUpWork({
+      agents: new Map([["claude", quiet]]),
+    });
+    const claudePath = placeProgram(folder, "claude");
+    await work.lookAll();
+    expect(entry("claude")).toMatchObject({ state: "unknown", canSignIn: true });
+    expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
+      value: { result: "started" },
+    });
+    expect(stand.launches).toEqual([{ command: claudePath, args: ["auth", "login"], cwd, env }]);
+  });
+
   it("starts each program's own sign-in with no flags, on a named subscription's home", async () => {
     const { folder, cwd, env, stand, call, addSubscription } = setUpWork();
     const claudePath = placeProgram(folder, "claude");
@@ -1640,13 +1663,18 @@ describe("a look cut short", () => {
     const looked = work.lookAll();
     clock.advance(LOOK_DEADLINE_MS);
     await looked;
-    expect(entry("claude")).toEqual({ ...ready, lookedAt: clock.now() });
+    // Each says why it didn't finish, and nothing else changes.
+    expect(entry("claude")).toEqual({ ...ready, lookedAt: clock.now(), checkFailed: "timed-out" });
     look.next = failing;
     await work.lookAll();
-    expect(entry("claude")).toEqual({ ...ready, lookedAt: clock.now() });
+    expect(entry("claude")).toEqual({ ...ready, lookedAt: clock.now(), checkFailed: "failed" });
     look.next = async () => COULD_NOT_LOOK;
     await work.lookAll();
-    expect(entry("claude")).toEqual({ ...ready, lookedAt: clock.now() });
+    expect(entry("claude")).toEqual({
+      ...ready,
+      lookedAt: clock.now(),
+      checkFailed: "could-not-look",
+    });
   });
 
   it("keeps not signed in, or not found, through a look that does not finish", async () => {
@@ -1663,10 +1691,10 @@ describe("a look cut short", () => {
       const looked = work.lookAll();
       clock.advance(LOOK_DEADLINE_MS);
       await looked;
-      expect(entry("claude")).toEqual({ ...kept, lookedAt: clock.now() });
+      expect(entry("claude")).toEqual({ ...kept, lookedAt: clock.now(), checkFailed: "timed-out" });
       look.next = failing;
       await work.lookAll();
-      expect(entry("claude")).toEqual({ ...kept, lookedAt: clock.now() });
+      expect(entry("claude")).toEqual({ ...kept, lookedAt: clock.now(), checkFailed: "failed" });
     }
   });
 
@@ -1706,9 +1734,12 @@ describe("a look cut short", () => {
     look.next = never;
     const cut = call("agents.look", { subscription: named.id });
     clock.advance(LOOK_DEADLINE_MS);
-    expect(await cut).toEqual(ready);
+    const keptWith = (checkFailed: string) => ({
+      value: { ...(ready as { value: object }).value, checkFailed },
+    });
+    expect(await cut).toEqual(keptWith("timed-out"));
     look.next = failing;
-    expect(await call("agents.look", { subscription: named.id })).toEqual(ready);
+    expect(await call("agents.look", { subscription: named.id })).toEqual(keptWith("failed"));
   });
 
   it("finds nothing and clears no start record, at its deadline or at the close", async () => {

@@ -84,6 +84,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.commands": "read",
   // A skill of the bot's own folder: its instruction file.
   "bot.skill": "read",
+  // What became of a removed subscription's folder, and where it is on the engine's computer.
+  "subscription.removal": "manage",
 };
 
 /**
