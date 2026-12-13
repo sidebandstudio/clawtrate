@@ -6,8 +6,10 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
   type PathLike,
 } from "node:fs";
@@ -1170,6 +1172,130 @@ describe("the files of an engine serve runs on Windows, where links are refused"
       { path: join(own, "notes.txt"), bytes: PICTURE.toString("base64") },
     ]);
     expect(readdirSync(own)).toEqual(["notes.txt"]);
+  });
+
+  it("reads, copies, stores and sweeps only in the files folder it kept, not one put in its place", () => {
+    const home = join(tempDir("engine-files-"), "home");
+    const store = createFileStore(home, { linksRefused: true });
+    const hash = store.hold(TEXT);
+    const files = join(home, "files");
+    const kept = join(home, "files-kept");
+    // A folder elsewhere holding a file of the stored file's name, and one of a file no task holds.
+    const outside = tempDir("engine-outside-");
+    const theirs = Buffer.alloc(TEXT.length, 0x78);
+    writeFileSync(join(outside, hash), theirs);
+    writeFileSync(join(outside, sha256(PICTURE)), PICTURE);
+    const before = readdirSync(outside).sort();
+    const copy = join(tempDir("engine-copy-"), "copy.txt");
+    const upload = join(tempDir("engine-upload-"), "upload");
+    // A junction to that folder, and a folder that is not a link, holding the same names.
+    const other = join(tempDir("engine-other-"), "files");
+    mkdirSync(other);
+    writeFileSync(join(other, hash), theirs);
+    writeFileSync(join(other, sha256(PICTURE)), PICTURE);
+    for (const [put, target] of [
+      [() => folderLink(outside, files), outside],
+      [() => renameSync(other, files), other],
+    ] as const) {
+      renameSync(files, kept);
+      put();
+      const refused = "The engine's folder is not the one it checked.";
+      expect(() => store.read(hash, 0, TEXT.length)).toThrow(refused);
+      expect(() => store.copy(hash, copy)).toThrow(refused);
+      expect(existsSync(copy)).toBe(false);
+      expect(() => store.hold(PICTURE)).toThrow(refused);
+      writeFileSync(upload, PICTURE);
+      expect(() => store.holdFile(upload, sha256(PICTURE))).toThrow(refused);
+      store.release(hash);
+      store.sweep(() => false);
+      const there = target === outside ? outside : files;
+      expect(readdirSync(there).sort()).toEqual(before);
+      expect(readFileSync(join(there, hash))).toEqual(theirs);
+      expect(readFileSync(join(there, sha256(PICTURE)))).toEqual(PICTURE);
+      // The kept folder back in its place: the store works again.
+      if (target === outside) unlinkSync(files);
+      else renameSync(files, other);
+      renameSync(kept, files);
+      expect(store.hold(TEXT)).toBe(hash);
+      expect(Buffer.from(store.read(hash, 0, TEXT.length))).toEqual(TEXT);
+    }
+    store.release(hash);
+    store.sweep(() => false);
+    expect(readdirSync(files)).toEqual([]);
+  });
+
+  it("tells two folders apart whose file numbers differ past 2^53, which plain numbers round together", () => {
+    const home = join(tempDir("engine-files-"), "home");
+    const files = join(home, "files");
+    // Two folders on one disk whose numbers are equal once rounded to a JavaScript number.
+    expect(Number(2n ** 53n)).toBe(Number(2n ** 53n + 1n));
+    let ino = 2n ** 53n;
+    const { lstatSync: lstat } = fs;
+    fs.lstatSync = ((path: PathLike, options?: { bigint?: boolean }) => {
+      const found = lstat(path, options as never) as unknown as NodeFs.BigIntStats | undefined;
+      if (path !== files || options?.bigint !== true || found === undefined) return found;
+      return Object.assign(Object.create(Object.getPrototypeOf(found) as object), found, { ino });
+    }) as typeof lstat;
+    syncBuiltinESMExports();
+    onTestFinished(() => {
+      fs.lstatSync = lstat;
+      syncBuiltinESMExports();
+    });
+    const store = createFileStore(home, { linksRefused: true });
+    const hash = store.hold(TEXT);
+    expect(Buffer.from(store.read(hash, 0, TEXT.length))).toEqual(TEXT);
+    ino = 2n ** 53n + 1n;
+    expect(() => store.read(hash, 0, TEXT.length)).toThrow(
+      "The engine's folder is not the one it checked.",
+    );
+  });
+
+  it("copies into and sweeps only the task-files folder it kept, never one put in its place", async () => {
+    const { home, port, given } = await started({ windows: true });
+    const peer = await owner(port);
+    const { botId, taskId } = await botAndTask(peer);
+    const notes = await putFile(peer, taskId, "notes.txt", TEXT);
+    await command(peer, "message.send", { taskId, text: "Read", files: [notes] });
+    await ended(peer, taskId, 1);
+    const folder = join(home, "task-files");
+    expect(readdirSync(folder)).toEqual([taskId]);
+    const kept = join(home, "task-files-kept");
+    // A folder elsewhere with a folder of a task that is not there, which a sweep would remove.
+    const outside = tempDir("engine-outside-");
+    mkdirSync(join(outside, "no-such-task"));
+    writeFileSync(join(outside, "no-such-task", "kept.txt"), "kept\n");
+    const other = join(tempDir("engine-other-"), "task-files");
+    mkdirSync(join(other, "no-such-task"), { recursive: true });
+    writeFileSync(join(other, "no-such-task", "kept.txt"), "kept\n");
+    for (const [put, there] of [
+      [() => folderLink(outside, folder), outside],
+      [() => renameSync(other, folder), folder],
+    ] as const) {
+      renameSync(folder, kept);
+      put();
+      // A new task's file: its copy is refused, and nothing is made in the folder put there.
+      const task = await newTask(peer, botId);
+      const fileId = await putFile(peer, task, "notes.txt", TEXT);
+      await command(peer, "message.send", { taskId: task, text: "Read", files: [fileId] });
+      await vi.waitFor(async () => {
+        const turns = (await snapshot(peer, task)).turns as Frame[];
+        expect(turns.map((turn) => [turn.status, turn.failureMessage])).toEqual([
+          ["failed", "The files sent with this message could not be made ready for the bot."],
+        ]);
+      });
+      // Deleting it sweeps: nothing in the folder put there goes.
+      expect(await command(peer, "task.delete", { taskId: task })).toMatchObject({ ok: true });
+      expect(readdirSync(there)).toEqual(["no-such-task"]);
+      expect(readFileSync(join(there, "no-such-task", "kept.txt"), "utf8")).toBe("kept\n");
+      if (there === outside) unlinkSync(folder);
+      else renameSync(folder, other);
+      renameSync(kept, folder);
+    }
+    expect(given).toHaveLength(1);
+    // The kept folder back in its place: a turn gets its copy again.
+    await command(peer, "message.send", { taskId, text: "Again", files: [notes] });
+    await ended(peer, taskId, 2);
+    expect(given[1]?.files.map((file) => file.bytes)).toEqual([TEXT.toString("base64")]);
   });
 });
 

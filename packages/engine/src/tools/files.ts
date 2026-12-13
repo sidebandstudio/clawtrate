@@ -53,12 +53,32 @@ export interface FileStoreOptions {
    * A stored file that is a link, a folder or a file with another name besides is refused, and only
    * the file looked at is read or copied: for `serve` on Windows, whose home check
    * (`home-windows.ts`) judges the `files` folder but not each file in it. A copy then goes to a
-   * file it makes new, and fails when anything is at `to`.
+   * file it makes new, and fails when anything is at `to`. The `files` folder itself is the one
+   * there as the store starts (`keptFolder`), for every read, copy, store and sweep after.
    */
   linksRefused?: boolean;
 }
 
 const NOT_STORED = "Not a stored file.";
+const NOT_KEPT = "The engine's folder is not the one it checked.";
+
+/**
+ * Keeps which folder is at `path` now, by its device and file numbers in full: as bigints, which
+ * round none past 2^53, where two folders' numbers can differ by one. The check it gives throws
+ * unless that same folder is still there, itself and not a link, so a junction or another folder
+ * put in its place since is never read, written or swept through.
+ */
+export function keptFolder(path: string): () => void {
+  const kept = lstatSync(path, { bigint: true });
+  const check = (): void => {
+    const found = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (!found?.isDirectory() || found.dev !== kept.dev || found.ino !== kept.ino) {
+      throw new Error(NOT_KEPT);
+    }
+  };
+  check();
+  return check;
+}
 
 /**
  * Opens `path` to read only when it is a file with no other name, and only the file looked at:
@@ -88,6 +108,17 @@ export function createFileStore(
   { linksRefused = false }: FileStoreOptions = {},
 ): FileStore {
   const folder = join(home, "files");
+  /** With links refused, throws unless `files` is the folder kept as the store started. */
+  let inFolder: (() => void) | undefined;
+  if (linksRefused) {
+    mkdirSync(folder, { recursive: true });
+    inFolder = keptFolder(folder);
+  }
+  /** The folder, made when missing; with links refused, the kept one or none. */
+  const ready = (): void => {
+    if (inFolder === undefined) mkdirSync(folder, { recursive: true });
+    else inFolder();
+  };
   const held = new Map<string, number>();
   const path = (hash: string): string => {
     if (!STORED.test(hash)) throw new Error("Not a stored file.");
@@ -98,6 +129,18 @@ export function createFileStore(
     if (count > 0) held.set(hash, count);
     else held.delete(hash);
   };
+  /** With links refused, the stored file opened as `openOwnFile` does, in the kept folder alone. */
+  const openStored = (hash: string): number => {
+    inFolder?.();
+    const fd = openOwnFile(path(hash));
+    try {
+      inFolder?.();
+      return fd;
+    } catch (error) {
+      closeSync(fd);
+      throw error;
+    }
+  };
   return {
     release,
     path,
@@ -105,7 +148,7 @@ export function createFileStore(
       const to = path(hash);
       held.set(hash, (held.get(hash) ?? 0) + 1);
       try {
-        mkdirSync(folder, { recursive: true });
+        ready();
         renameSync(from, to);
       } catch (error) {
         release(hash);
@@ -117,7 +160,7 @@ export function createFileStore(
       const hash = createHash("sha256").update(bytes).digest("hex");
       held.set(hash, (held.get(hash) ?? 0) + 1);
       try {
-        mkdirSync(folder, { recursive: true });
+        ready();
         try {
           // With links refused, only a file of one name is taken as stored. The rename below puts
           // a new one in the place of any other, and never writes through a link.
@@ -135,6 +178,7 @@ export function createFileStore(
         } finally {
           closeSync(fd);
         }
+        inFolder?.();
         renameSync(temp, path(hash));
         return hash;
       } catch (error) {
@@ -145,20 +189,29 @@ export function createFileStore(
     sweep(used) {
       let names: string[];
       try {
+        // Listed and then each removed only in the kept folder: one put in its place since is
+        // left as it is, and so is what it holds.
+        inFolder?.();
         names = readdirSync(folder);
+        inFolder?.();
       } catch {
         return; // Nothing was ever stored.
       }
       for (const name of names) {
         const stray = name.endsWith(".tmp") && held.size === 0;
         if (stray || (STORED.test(name) && !held.has(name) && !used(name))) {
+          try {
+            inFolder?.();
+          } catch {
+            return;
+          }
           rmSync(join(folder, name), { force: true });
         }
       }
     },
     copy(hash, to) {
       if (!linksRefused) return copyFileSync(path(hash), to, constants.COPYFILE_FICLONE);
-      const from = openOwnFile(path(hash));
+      const from = openStored(hash);
       try {
         const out = openSync(to, "wx", 0o600);
         try {
@@ -177,7 +230,7 @@ export function createFileStore(
       }
     },
     read(hash, offset, length) {
-      const fd = linksRefused ? openOwnFile(path(hash)) : openSync(path(hash), "r");
+      const fd = linksRefused ? openStored(hash) : openSync(path(hash), "r");
       try {
         const bytes = new Uint8Array(length);
         let done = 0;

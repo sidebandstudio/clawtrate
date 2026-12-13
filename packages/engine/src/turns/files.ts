@@ -18,7 +18,7 @@ import {
 import { dirname, join } from "node:path";
 import type { TurnFile } from "@clawtrate/agents";
 import type { EngineRecord } from "../record.ts";
-import type { FileStore } from "../tools/files.ts";
+import { keptFolder, type FileStore } from "../tools/files.ts";
 
 /** Why a turn could not start with its files. */
 export const FILES_NOT_READY =
@@ -76,28 +76,43 @@ export function createTaskFiles(
   record: EngineRecord,
   store: FileStore,
   /**
-   * With links refused, for `serve` on Windows: each folder on the way to a copy is made one at a
-   * time and must be a folder, never a link; a copy already there is handed over only when it is a
-   * file of one name; and a copy cut short is removed only as such a file. The new copy goes to a
-   * file made new (`FileStore.copy`), then is renamed in place, which never writes through a link.
+   * With links refused, for `serve` on Windows: `task-files` is the folder there as this starts
+   * (`keptFolder`), for every copy and sweep after; each folder on the way to a copy is made one at
+   * a time and must be a folder, never a link, and the same folders again before a file in them is
+   * removed or renamed; a copy already there is handed over only when it is a file of one name; and
+   * a copy cut short is removed only as such a file. The new copy goes to a file made new
+   * (`FileStore.copy`), then is renamed in place, which never writes through a link.
    */
   { linksRefused = false }: { linksRefused?: boolean } = {},
 ): TaskFiles {
   const folder = join(home, "task-files");
+  /** With links refused, throws unless `task-files` is the folder kept as this started. */
+  let inFolder: (() => void) | undefined;
+  if (linksRefused) {
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    inFolder = keptFolder(folder);
+  }
   const taskFolder = (taskId: string): string => {
     if (!ID.test(taskId)) throw new Error(FILES_NOT_READY);
     return join(folder, taskId);
   };
   /** Makes `path`, the copy of the stored file `hash`, unless it is there, with links refused. */
   const copyChecked = (own: string, path: string, hash: string): void => {
-    for (const each of [folder, dirname(own), own]) {
+    inFolder?.();
+    const levels = [dirname(own), own].map((each) => {
       try {
         mkdirSync(each, { mode: 0o700 });
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       }
-      if (!lstatSync(each).isDirectory()) throw new Error(FILES_NOT_READY);
-    }
+      return keptFolder(each);
+    });
+    /** The kept folders are all still where they were, so the next step stays inside them. */
+    const inside = (): void => {
+      inFolder?.();
+      for (const level of levels) level();
+    };
+    inside();
     const kept = foundAt(path);
     if (kept !== undefined) {
       if (!ownFile(kept)) throw new Error(FILES_NOT_READY);
@@ -108,22 +123,29 @@ export function createTaskFiles(
     const cut = foundAt(part);
     if (cut !== undefined) {
       if (!ownFile(cut)) throw new Error(FILES_NOT_READY);
+      inside();
       unlinkSync(part);
     }
     store.copy(hash, part);
+    inside();
     renameSync(part, path);
   };
   /** Removes, without following a link, each task's folder whose task is gone. */
   const sweep = (): void => {
     let names: string[];
     try {
+      // Listed and then each removed only in the kept folder: one put in its place since is left
+      // as it is, and so is what it holds.
+      inFolder?.();
       names = readdirSync(folder);
+      inFolder?.();
     } catch {
       return; // Nothing was ever copied.
     }
     for (const name of names) {
       if (record.view((state) => state.task(name)) !== undefined) continue;
       try {
+        inFolder?.();
         rmSync(join(folder, name), { recursive: true, force: true });
       } catch {
         // Tried again at the next start.
