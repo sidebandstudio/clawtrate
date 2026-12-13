@@ -12,7 +12,7 @@
 
 import type { Bot, ClawtrateState } from "@clawtrate/core";
 import { useState } from "react";
-import { ScrollView, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
@@ -23,6 +23,10 @@ import { useOutside } from "../components/ComposerMenu.tsx";
 import { Outgoing } from "../components/Outgoing.tsx";
 import { barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
+import { ChatMenuButton } from "../components/ChatMenuButton.tsx";
+import type { MenuActions } from "../presentation/chat-menu.ts";
+import { ChevronIcon } from "../components/icons.tsx";
+import { StatusStrip } from "../components/Strip.tsx";
 import { BackButton, Top } from "../components/Top.tsx";
 import { Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
@@ -38,16 +42,25 @@ export function NewTask({
   bot,
   onBack,
   onCreated,
+  backMenu,
+  backLabel,
+  choices,
+  onSwitch,
 }: {
   state: ClawtrateState;
   bot: Bot;
   onBack: () => void;
   onCreated: (key: string) => void;
+  backMenu?: MenuActions | undefined;
+  backLabel?: string | undefined;
+  choices?: Bot[] | undefined;
+  onSwitch?: (botId: string) => void;
 }) {
   const { c } = useTheme();
   const vertical = useVerticalBar();
-  const { send, redact } = useRuntime();
-  const back = redact(`Back to ${bot.name}'s tasks`);
+  const { send, redact, drafts } = useRuntime();
+  const [choosing, setChoosing] = useState(false);
+  const back = backLabel ?? redact(`Back to ${bot.name}'s tasks`);
   const writes = canWrite(state.connection);
   const connected = state.connection.status === "connected";
   // The gateway this screen was opened on: its bot's new task goes only there.
@@ -66,29 +79,98 @@ export function NewTask({
   return (
     <ScreenFrame rail={vertical} style={{ flex: 1, backgroundColor: c.bg }}>
       <View style={{ flex: 1 }} onTouchStart={outside.tap}>
-        {vertical && <VerticalBar actions={[barBack(back, onBack)]} />}
-        <Top
-          vertical={vertical}
-          state={state}
-          bot={bot}
-          left={!vertical && <BackButton label={back} onPress={onBack} />}
-        />
+        {vertical && <VerticalBar actions={[barBack(back, onBack, "back", backMenu)]} />}
+        {choices ? (
+          <>
+            <View
+              style={{
+                alignItems: "center",
+                paddingVertical: S["space-2"],
+                gap: S["space-1"],
+                paddingHorizontal: 56,
+              }}
+            >
+              {!vertical && backMenu && (
+                <ChatMenuButton
+                  back
+                  buttonLabel={back}
+                  tint={c.text}
+                  focus={false}
+                  menu={backMenu.menu}
+                  onChoose={({ nativeEvent }) =>
+                    nativeEvent.id === "back" ? onBack() : backMenu.choose(nativeEvent)
+                  }
+                  style={{
+                    position: "absolute",
+                    left: S["space-3"],
+                    top: S["space-2"],
+                    width: 44,
+                    height: 44,
+                    borderRadius: 22,
+                    backgroundColor: c["button-fill"],
+                  }}
+                />
+              )}
+              <Txt weight="strong" accessibilityRole="header">
+                New task
+              </Txt>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={redact(`Choose bot, ${bot.name}`)}
+                accessibilityState={{ expanded: choosing }}
+                testID="new-task-bot"
+                onPress={() => setChoosing(!choosing)}
+                hitSlop={6}
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: S["space-1"],
+                  paddingHorizontal: S["space-2"],
+                  paddingVertical: S["space-1"],
+                  backgroundColor: c["button-fill"],
+                  borderRadius: 999,
+                }}
+              >
+                <Avatar bot={bot} size={S["avatar-pill"]} />
+                <Txt weight="medium" numberOfLines={1} style={{ flexShrink: 1 }}>
+                  {redact(bot.name)}
+                </Txt>
+                <View style={{ transform: [{ rotate: choosing ? "-90deg" : "90deg" }] }}>
+                  <ChevronIcon color={c["text-muted"]} />
+                </View>
+              </Pressable>
+            </View>
+            <StatusStrip state={state} taskKey={null} />
+          </>
+        ) : (
+          <Top
+            vertical={vertical}
+            state={state}
+            bot={bot}
+            left={!vertical && <BackButton label={back} onPress={onBack} />}
+          />
+        )}
         <ScrollView
           testID="new-task"
           // A drag puts the keyboard away; a tap on a creation's button acts at once.
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
+            ...(choices && { flexGrow: 1, justifyContent: "center" }),
             paddingHorizontal: S["space-4"],
             paddingBottom: S["space-6"],
             gap: S["space-4"],
           }}
         >
           <View style={{ alignItems: "center", gap: S["space-2"], paddingTop: S["space-6"] }}>
-            <Avatar bot={bot} size={S["avatar-hero"]} primary={bot.isDefault} centred />
-            <Txt weight="medium" accessibilityRole="header">
-              {CONVERSATION_WORDS.emptyTitle}
-            </Txt>
+            {!choices && (
+              <>
+                <Avatar bot={bot} size={S["avatar-hero"]} primary={bot.isDefault} centred />
+                <Txt weight="medium" accessibilityRole="header">
+                  {CONVERSATION_WORDS.emptyTitle}
+                </Txt>
+              </>
+            )}
             <Txt size={S["text-sm"]} color="text-faint" style={{ textAlign: "center" }}>
               {redact(newTaskBody(bot.name))}
             </Txt>
@@ -163,6 +245,49 @@ export function NewTask({
             testID="read-only"
             style={{ marginHorizontal: S["space-4"], marginBottom: S["space-2"] }}
           />
+        )}
+        {choices && choosing && (
+          <ScrollView
+            horizontal
+            keyboardShouldPersistTaps="always"
+            showsHorizontalScrollIndicator={false}
+            testID="choose-bot"
+            style={{ flexGrow: 0 }}
+            contentContainerStyle={{
+              paddingHorizontal: S["space-3"],
+              paddingBottom: S["space-2"],
+              gap: S["space-2"],
+            }}
+          >
+            {choices.map((other) => (
+              <Pressable
+                key={other.id}
+                testID={`choose-${redact(other.id)}`}
+                accessibilityRole="button"
+                accessibilityState={{ selected: other.id === bot.id }}
+                accessibilityLabel={redact(other.name)}
+                onPress={() => {
+                  setChoosing(false);
+                  if (other.id === bot.id) return;
+                  const where = (id: string) => drafts.place(state.connection, `new:${id}`).key;
+                  drafts.moveNew(where(bot.id), where(other.id));
+                  onSwitch?.(other.id);
+                }}
+                style={{
+                  alignItems: "center",
+                  padding: S["space-1"],
+                  minWidth: 52,
+                  borderRadius: S["radius-md"],
+                  backgroundColor: other.id === bot.id ? c["bg-selected"] : "transparent",
+                }}
+              >
+                <Avatar bot={other} size={32} />
+                <Txt size={S["text-xs"]} color={other.id === bot.id ? "text" : "text-muted"}>
+                  {redact(other.name)}
+                </Txt>
+              </Pressable>
+            ))}
+          </ScrollView>
         )}
       </KeyboardPadding>
     </ScreenFrame>

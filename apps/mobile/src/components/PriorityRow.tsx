@@ -2,6 +2,8 @@ import { cloneElement, useState, type ComponentProps, type ReactElement } from "
 import { View, useWindowDimensions, type LayoutChangeEvent, type ViewStyle } from "react-native";
 import { graphemeSegments } from "unicode-segmenter/grapheme";
 import { rowWidths } from "../presentation/row-widths.ts";
+import { PinIcon } from "./icons.tsx";
+import { useTheme } from "../theme/index.ts";
 import type { Txt } from "./ui.tsx";
 
 type RowText = ReactElement<ComponentProps<typeof Txt>>;
@@ -11,6 +13,7 @@ type Widths = Partial<Record<"name" | "time" | "tag" | "shortTag", number>>;
 export function PriorityRow({
   name,
   nameKey,
+  pinned,
   time,
   tag,
   gap,
@@ -18,6 +21,7 @@ export function PriorityRow({
 }: {
   name: RowText;
   nameKey: string;
+  pinned?: boolean;
   time: RowText | null;
   /** `whole`: the tag shows in full or not at all, never shortened. */
   tag?: {
@@ -31,6 +35,7 @@ export function PriorityRow({
   gap: number;
   alignTimeRight?: boolean;
 }) {
+  const { c } = useTheme();
   const { fontScale, scale } = useWindowDimensions();
   const [width, setWidth] = useState(0);
   const [measured, setMeasured] = useState<{ key: string; widths: Widths }>();
@@ -42,7 +47,7 @@ export function PriorityRow({
     (!time || widths.time !== undefined) &&
     (!tag || (widths.tag !== undefined && (tag.whole || widths.shortTag !== undefined)))
       ? rowWidths(
-          width,
+          width - (pinned ? 16 + gap : 0),
           widths.name,
           widths.time ?? 0,
           (widths.tag ?? 0) + padding,
@@ -73,6 +78,7 @@ export function PriorityRow({
       style={{ flexDirection: "row", alignItems: "center", gap }}
     >
       {cloneElement(name, { style: [name.props.style, { flexShrink: 1 }] })}
+      {pinned && <PinIcon color={c["text-muted"]} />}
       {tag && fit && fit.tag > 0 && (
         <View style={[tag.style, { width: fit.tag, paddingHorizontal: tag.padding }]}>
           {tag.node}

@@ -136,7 +136,7 @@ import { StatusStrip, useTaskRetry } from "../components/Strip.tsx";
 import { chatBarActions } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { HEADER_FONT_SCALE_LIMIT } from "../components/Top.tsx";
-import { chatMenuRows, type ChatMenuChoice } from "../presentation/chat-menu.ts";
+import { chatMenuRows, type MenuActions, type ChatMenuChoice } from "../presentation/chat-menu.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
 import { RunRecord, StopNote, TurnError, type EndingEnv } from "../components/RunEnd.tsx";
@@ -853,6 +853,8 @@ export function Chat({
   autoFocus = false,
   at = null,
   backLabel,
+  backMenu,
+  question,
   onOpenTask,
   onTasks,
   onProfile,
@@ -877,6 +879,8 @@ export function Chat({
   at?: { messageId: string; said: string } | null;
   /** Where Back goes, in words, when not to the bot's tasks: Search, for a task it opened. */
   backLabel?: string;
+  backMenu?: MenuActions | undefined;
+  question?: string | null | undefined;
   /** "Open in <bot>" on a card: the task it names. */
   onOpenTask?: (target: OpenTarget) => void;
   onTasks?: (() => void) | undefined;
@@ -917,7 +921,7 @@ export function Chat({
   const hasComposer = writes || runtime.sample !== undefined;
   // A touch on the chat above the composer closes its "/" or "@" menu.
   const outside = useOutside();
-  const [startAtEnd] = useState(() => opensAtLatest(at, arrive));
+  const [startAtEnd] = useState(() => !question && opensAtLatest(at, arrive));
   const following = useRef(startAtEnd);
   /** Where the reader was when the following last held at the end, or on its way there. */
   const followedAt = useRef(0);
@@ -1168,10 +1172,12 @@ export function Chat({
     : shownRows;
   // The question opening brings into view: only when the task waited for an answer as it opened.
   const bringCard = useRef(
-    (task.status === "waiting" && task.waitingFor === "question") ||
-      (transcript !== undefined && cardToShow(transcript) !== null),
+    question !== undefined
+      ? question !== null
+      : (task.status === "waiting" && task.waitingFor === "question") ||
+          (transcript !== undefined && cardToShow(transcript) !== null),
   );
-  const pendingCard = transcript ? cardToShow(transcript) : null;
+  const pendingCard = question ?? (transcript ? cardToShow(transcript) : null);
   const lateCard = shownRows.find(
     (row) => row.kind === "late-question" && row.card.state === "open",
   );
@@ -1907,6 +1913,7 @@ export function Chat({
             duo={duo}
             compact={compactHeader}
             back={back}
+            backMenu={backMenu}
             onBack={onBack}
             onProfile={canShowInfo ? onProfile : undefined}
             more={{
@@ -2192,7 +2199,7 @@ export function Chat({
       {vertical && !showingInfo && (
         <VerticalBar
           focusItem={focusMore ? "chat-more" : undefined}
-          actions={chatBarActions(back, onBack, moreLabel, menu, chooseMore)}
+          actions={chatBarActions(back, onBack, moreLabel, menu, chooseMore, backMenu)}
         />
       )}
       {backSwipe ? (

@@ -50,6 +50,7 @@ import {
 } from "../presentation/bot-actions.ts";
 import { refusalWords, sendWait } from "../presentation/composer.ts";
 import { stillOn, TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
+import type { MenuActions } from "../presentation/chat-menu.ts";
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
 import { useTheme } from "../theme/index.ts";
@@ -59,6 +60,19 @@ import { BotSectionSheet, type SectionChoice } from "./BotSectionSheet.tsx";
 import { HOLD_MS, TaskNotice, type HeldRow } from "./TaskActions.tsx";
 
 /** Where a bot is shown on Home. */
+export type HeldBot = HeldRow & { context?: MenuActions };
+const symbols: Record<BotAction, string> = {
+  new: "square.and.pencil",
+  profile: "person.crop.circle",
+  copy: "link",
+  pin: "pin",
+  unpin: "pin.slash",
+  section: "folder",
+  "move-up": "arrow.up",
+  "move-down": "arrow.down",
+  hide: "eye.slash",
+  unhide: "eye",
+};
 type BotPlace = { pinned: boolean; hidden: boolean; moves?: MoveAction[] };
 /** Where a choice was offered: the gateway, and whether its arrangement was the gateway's. */
 type Offer = { at: GatewayStamp; synced: boolean; pinned?: boolean };
@@ -391,7 +405,7 @@ export function useBotActions({
   };
 
   /** A bot's row or tile, held: its sheet; with VoiceOver, the same choices as actions. */
-  const held = (bot: Bot, shown: BotPlace): HeldRow => {
+  const held = (bot: Bot, shown: BotPlace): HeldBot => {
     if (stamp.gatewayId === null) return {};
     const main =
       sendWait(stamp, state) === null
@@ -404,6 +418,25 @@ export function useBotActions({
       else if (action && action !== "copy") act(bot, action, offer);
     };
     return {
+      ...(state.connection.engine && {
+        context: {
+          menu: {
+            offer: stamp.target,
+            rows: actions.map((action) => ({
+              id: `bot:${action}` as const,
+              title: redact(botActionWords(action)),
+              symbol: symbols[action],
+              ...(!place.synced &&
+                action !== "new" &&
+                action !== "profile" &&
+                action !== "copy" && { subtitle: W.deviceOnly }),
+            })),
+          },
+          choose: ({ id, offer }) => {
+            if (offer === stamp.target) choose(actions.find((action) => id === `bot:${action}`));
+          },
+        },
+      }),
       delayLongPress: HOLD_MS,
       onPressIn: () => {
         heldAt.current = scrolls.current;
@@ -439,14 +472,14 @@ export function useBotActions({
   };
 
   /**
-   * A listed row's swipe: Pin and Hide (a pinned bot is a tile, not a row); none where the
+   * A listed row's swipe: Pin or Unpin and Hide; none where the
    * arrangement can't change. `done` closes the row.
    */
-  const swipe = (bot: Bot, done: () => void): SwipeAction[] => {
+  const swipe = (bot: Bot, done: () => void, pinned = false): SwipeAction[] => {
     if (stamp.gatewayId === null) return [];
     const offer: Offer = { at: stamp, synced: place.synced };
     return swipeActions(
-      botActions({ writes, editable: place.editable, pinned: false, hidden: false }),
+      botActions({ writes, editable: place.editable, pinned, hidden: false }),
     ).map((action) => ({
       testID: `swipe-${action}-${redact(bot.id)}`,
       label: action === "hide" ? W.swipeHide : botActionWords(action),
