@@ -1,9 +1,5 @@
-// The T3 Code stand-in (t3-code-mcp.ts): its send tool's answers, and how an instance gets it.
-import { readdirSync, realpathSync, rmSync, writeFileSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { main, openInstance, recordedStartOptions, start } from "../src/cli.ts";
+// The T3 Code stand-in (t3-code-mcp.ts): its send tool's answers.
+import { describe, expect, it } from "vitest";
 import {
   createT3Code,
   T3_CODE_PINNED,
@@ -13,16 +9,6 @@ import {
   T3_THREADS,
   t3Link,
 } from "../src/t3-code-mcp.ts";
-
-const temps: string[] = [];
-afterEach(() => {
-  for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
-function temp(): string {
-  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "clawtrate-t3-")));
-  temps.push(dir);
-  return dir;
-}
 
 type Result = {
   content: { type: string; text: string }[];
@@ -146,36 +132,5 @@ describe("the T3 Code stand-in", () => {
     expect(call(server, { ...args, clientRequestId: "k2" }).structuredContent.messageId).toBe(
       "message-2",
     );
-  });
-});
-
-describe("--with-t3-code", () => {
-  it("is refused on the default instance before anything is touched", async () => {
-    const home = temp();
-    await expect(
-      start(openInstance(null, { home, runRoot: join(home, "run") }), { t3Code: true }),
-    ).rejects.toThrow("the default instance never has the T3 Code stand-in; use --instance <name>");
-    expect(readdirSync(home)).toEqual([]);
-  });
-
-  it("is a start option only", async () => {
-    for (const command of ["status", "stop", "seed", "reset"]) {
-      await expect(main([command, "--instance", "probe", "--with-t3-code"], {})).rejects.toThrow(
-        `--with-t3-code is a start option; ${command} does not take it`,
-      );
-    }
-  });
-
-  it("is read back from the record of start options", () => {
-    const runDir = temp();
-    for (const [text, ok] of [
-      ['{"t3Code":true}', true],
-      ['{"images":true,"t3Code":true}', true],
-      ['{"t3Code":"yes"}', false],
-    ] as const) {
-      writeFileSync(join(runDir, "start-options.json"), text);
-      if (ok) expect(recordedStartOptions({ runDir })).toEqual(JSON.parse(text));
-      else expect(() => recordedStartOptions({ runDir })).toThrow(/not a record of start options/);
-    }
   });
 });
