@@ -22,10 +22,20 @@ import type { EngineClient } from "../client.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
 
-/** Holds a read to the connection it began on: after each wait, it goes on only if that is still it. */
-function holdHere(client: EngineClient): () => void {
-  const stamp = gatewayStamp(client.state.connection);
-  return () => heldTo(client, stamp);
+/**
+ * Holds a read to the connection it began on: after each wait, it goes on only if that is still it.
+ * One begun before its engine answered is held to the engine that answers that same connect.
+ */
+export function holdHere(client: EngineClient): () => void {
+  let stamp = gatewayStamp(client.state.connection);
+  return () => {
+    const now = gatewayStamp(client.state.connection);
+    if (stamp.gatewayId === null && now.target === stamp.target) {
+      stamp = now;
+      if (now.gatewayId === null) return;
+    }
+    heldTo(client, stamp);
+  };
 }
 
 /** A name as the engine shows one: each control or format character as U+FFFD. */
@@ -68,10 +78,33 @@ const entryOf = (entry: FolderEntry): WorkspaceEntry => ({
 });
 
 /**
- * The folder read under way on each client: the engine reads one folder at a time a connection,
- * so each read waits for the one before it.
+ * The folder read under way on each client: the engine reads one folder at a time a connection
+ * (a page of a folder, or a search of one), so each read waits for the one before it.
  */
 const reading = new WeakMap<EngineClient, Promise<unknown>>();
+
+/**
+ * `kind` read once the folder read before it on this client is done. A read that waited its turn
+ * goes only to `hold`'s connection, and so does what it answers.
+ */
+export async function folderRead(
+  client: EngineClient,
+  hold: () => void,
+  kind: "bot.workspace" | "bot.workspace.search",
+  payload: Record<string, unknown>,
+): Promise<unknown> {
+  const read = (reading.get(client) ?? Promise.resolve()).then(() => {
+    hold();
+    return client.read(kind, payload);
+  });
+  reading.set(
+    client,
+    read.catch(() => {}),
+  );
+  const answer = await read;
+  hold();
+  return answer;
+}
 
 /** The viewer's marks, on its connection now: another connection's are forgotten. */
 function marksOf(viewer: Viewer): Map<string, string> {
@@ -96,29 +129,18 @@ async function taskFilesPage(
   return page;
 }
 
-/**
- * A page of one folder of the bot's folder, once the folder read before it on this client is done.
- * A read that waited its turn goes only to `hold`'s connection, and so does what it answers.
- */
-async function folderPage(
+/** A page of one folder of the bot's folder, in its turn (`folderRead`). */
+const folderPage = async (
   client: EngineClient,
   hold: () => void,
   botId: string,
   path: string,
   after: string | null,
-) {
-  const read = (reading.get(client) ?? Promise.resolve()).then(() => {
-    hold();
-    return client.read("bot.workspace", { botId, path, after });
-  });
-  reading.set(
-    client,
-    read.catch(() => {}),
-  );
-  const page = (await read) as { entries: FolderEntry[]; next: string | null };
-  hold();
-  return page;
-}
+) =>
+  (await folderRead(client, hold, "bot.workspace", { botId, path, after })) as {
+    entries: FolderEntry[];
+    next: string | null;
+  };
 
 const pageKey = (botId: string, path: string, offset: number) =>
   JSON.stringify([botId, path, offset]);

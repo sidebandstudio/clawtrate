@@ -848,7 +848,7 @@ describe.each(VERSIONS)("on OpenClaw %s", (version) => {
     });
 
     it("installs on 2026.11.12 only when the pin records that version's source digest", async () => {
-      // The carried list records 2026.11.12 (apps/desktop/packaging/carried-plugins.json).
+      // A carried list that records 2026.11.12.
       const recorded = {
         ...PIN,
         sourceDigests: { ...PIN.sourceDigests, "2026.11.12": PIN_DIGEST },

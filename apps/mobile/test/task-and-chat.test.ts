@@ -1,7 +1,7 @@
 // A bot's task list beside a task's chat on iPhone Duo unfolded (#53, #54, #57), rendered: the
 // real list with its task actions and the real chat, with a bot's message and a question card,
 // over one core client and bridge session, against the in-memory gateway, as held-tasks.test.ts
-// and questions-with-actions.test.ts draw each. A confirmed delete closes the chat, puts its
+// and question-card.test.ts draw each. A confirmed delete closes the chat, puts its
 // message sheet away and takes the question's answer so far; one that isn't confirmed keeps them.
 // The two panes share the system's one sheet (`system-sheet.ts`): a newer sheet takes the older's
 // place, and putting one away never closes the other's.
@@ -125,7 +125,7 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
 }));
-// The gateway's read mark has tests of its own (access.test.ts, held-tasks.test.ts).
+// The chat's read of its task has tests of its own (engine-task-read.test.ts, held-tasks.test.ts).
 vi.mock("../src/gateway-read.ts", async (load) => ({
   ...(await load<typeof GatewayReadModule>()),
   useGatewayRead: () => {},
@@ -544,6 +544,25 @@ it.each([true, false])(
         });
       });
       expect(all(drawn, "jump-to-latest")).toHaveLength(empty ? 0 : 1);
+    } finally {
+      client.stop();
+    }
+  },
+);
+
+it.each([true, false])(
+  "F-646: an empty task shows its creature large, and a task with messages a compact header (empty=%s)",
+  async (empty) => {
+    const { client } = await phone({ empty });
+    try {
+      const drawn = await draw(client);
+      expect(all(drawn, "chat-header-overlay")).toHaveLength(empty ? 1 : 0);
+      expect(all(drawn, "chat-header-compact")).toHaveLength(empty ? 0 : 1);
+      const face = one(drawn, "chat-face").find((node) => String(node.type) === "Avatar");
+      expect(face.props.size).toBe(empty ? 76 : 20);
+      expect(one(drawn, "task-line").props.numberOfLines).toBe(empty ? 2 : 1);
+      // The compact header's own padding parts it from the transcript.
+      expect(one(drawn, "transcript").props.contentContainerStyle.paddingTop).toBe(empty ? 8 : 0);
     } finally {
       client.stop();
     }
