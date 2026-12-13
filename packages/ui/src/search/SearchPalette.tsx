@@ -11,6 +11,7 @@ import {
   type Bot,
   type ClawtrateState,
   type FileSearch,
+  type HelloStamp,
   type MessageHit,
   type MessageSearch,
   type RoutineHit,
@@ -208,6 +209,12 @@ export function settingEntries(
   );
 }
 
+/** The connection as a read's stamp, once an engine has welcomed it; else null. */
+const stampOf = (connection: ClawtrateState["connection"]): HelloStamp | null =>
+  connection.status === "connected" && connection.gatewayId !== null
+    ? { gatewayId: connection.gatewayId, target: connection.target, hello: connection.hello }
+    : null;
+
 export function SearchPalette({
   state,
   kept = null,
@@ -273,11 +280,35 @@ export function SearchPalette({
   const pool = useRef<{ busy: number; queue: Array<() => void> }>({ busy: 0, queue: [] });
   /** The pause after typing before a query is asked: one at a time, cleared by every restart. */
   const debounce = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  /** The engine this palette asked last, once one welcomed it: a return to it asks afresh. */
-  const engineAsked = useRef<string | null>(null);
+  /**
+   * The engine this palette belongs to: the one it opened on, or the first to welcome it. Kept
+   * across a drop; another engine in its place closes the palette.
+   */
+  const bound = useRef<string | null>(stampOf(state.connection)?.gatewayId ?? null);
+  /** The connection each generation was started on: every read of it carries this, and only this. */
+  const genStamp = useRef<{ gen: number; stamp: HelloStamp | null }>({ gen: 0, stamp: null });
   /** On the engine: before its first welcome too, when the host runs on it. */
   const onEngine = () =>
     latest.current.state.connection.engine === true || bridge.info?.engine === true;
+  /**
+   * What a read of `gen` carries, checked as it is dispatched, after any wait: on the engine, the
+   * stamp of the connection `gen` was started on, which the host checks again before each read;
+   * null when nothing may go (`gen` is over, or the connection drawn now is no longer that one).
+   */
+  const stampFor = useCallback(
+    (gen: number): { stamp?: HelloStamp } | null => {
+      const engine =
+        latest.current.state.connection.engine === true || bridge.info?.engine === true;
+      if (!engine) return {};
+      const held = genStamp.current;
+      if (held.gen !== gen || held.stamp === null) return null;
+      const now = stampOf(latest.current.state.connection);
+      if (now === null || now.gatewayId !== held.stamp.gatewayId || now.hello !== held.stamp.hello)
+        return null;
+      return { stamp: held.stamp };
+    },
+    [bridge],
+  );
   /** What a timer or a connection's change calls: the latest of each, never one of an older render. */
   const callLatest = useRef({ ask: (_gen: number) => {}, close: () => {} });
   const opened = useRef<string | null>(null);
@@ -327,8 +358,10 @@ export function SearchPalette({
       setMessages({ status: "searching" });
       await lanes.current.messages;
       if (gen !== generation.current) return;
+      const stamped = stampFor(gen);
+      if (stamped === null) return;
       const asked = withDeadline(
-        bridge.invoke({ type: "searchMessages", query: q, botId: null }),
+        bridge.invoke({ type: "searchMessages", query: q, botId: null, ...stamped }),
         where,
       );
       lanes.current.messages = asked.then(
@@ -348,7 +381,7 @@ export function SearchPalette({
         if (gen === generation.current) setMessages({ status: "failed", error: reason(error) });
       }
     },
-    [bridge, where],
+    [bridge, stampFor, where],
   );
 
   const routinePage = useCallback(
@@ -420,6 +453,9 @@ export function SearchPalette({
       for (const botId of botIds) {
         void pooled(gen, engine ? 1 : POOL, async () => {
           let settled: FileBot;
+          // Checked as it goes, after its turn in the pool: nothing of `gen` reaches another engine.
+          const stamped = stampFor(gen);
+          if (stamped === null) return;
           if (stuck) settled = { botId, state: "failed", unsent: true };
           else
             try {
@@ -428,6 +464,7 @@ export function SearchPalette({
                 query: q,
                 botId,
                 ...(engine ? { search: gen } : {}),
+                ...stamped,
               });
               const result = engine ? await asked : await withDeadline(asked, where);
               // No longer wanted before it went: the query changed or the palette closed.
@@ -458,7 +495,7 @@ export function SearchPalette({
         });
       }
     },
-    [bridge, pooled, where],
+    [bridge, pooled, stampFor, where],
   );
 
   /** Ask every gateway source for the latest text, once: only for the generation in use now. */
@@ -473,7 +510,6 @@ export function SearchPalette({
         setFiles({ status: "offline" });
         return;
       }
-      engineAsked.current = now.connection.gatewayId;
       void searchMessages(gen, q);
       if (asksRoutines(now.connection)) void routinePage(gen, q, 0);
       // Files only of the bots the sidebar lists (F-562).
@@ -503,6 +539,10 @@ export function SearchPalette({
       if (generation.current > 0 && engine)
         void bridge.invoke({ type: "endFileSearches" }).catch(() => {});
       generation.current += 1;
+      genStamp.current = {
+        gen: generation.current,
+        stamp: stampOf(latest.current.state.connection),
+      };
       // Another connection reads on its own: a search still out on the old one holds nothing here.
       if (moved) pool.current = { busy: 0, queue: [] };
       else pool.current.queue = [];
@@ -543,21 +583,30 @@ export function SearchPalette({
       );
   }, [files.status, listedBotsNow, searchFileBots]);
 
-  const connectionKey = `${state.connection.status}\n${state.connection.gatewayUrl}\n${state.connection.scopes.join(",")}`;
+  // The engine and the connection's hello are in it: connected to another engine, or welcomed again
+  // by the same one, is a change even when nothing was drawn in between.
+  const connectionKey = [
+    state.connection.status,
+    state.connection.gatewayUrl,
+    state.connection.scopes.join(","),
+    state.connection.gatewayId,
+    state.connection.hello,
+  ].join("\n");
   const lastConnection = useRef(connectionKey);
-  // The connection changed: what was asked of it is dropped. Connected again, to the engine asked
-  // last or at a first welcome, the palette asks once, afresh, for the text, access and bots it has
-  // now. Another engine in its place is asked nothing: the palette closes.
+  // The connection changed: what was asked of it is dropped. Connected again to the palette's own
+  // engine, or at its first welcome, the palette asks once, afresh, for the text, access and bots
+  // it has now. Another engine in its place is asked nothing: the palette closes.
   useEffect(() => {
     if (lastConnection.current === connectionKey) return;
     lastConnection.current = connectionKey;
     const gen = restart(latest.current.query, latest.current.connected, true);
     if (!latest.current.connected) return;
     const now = latest.current.state.connection.gatewayId;
-    if (engineAsked.current !== null && now !== engineAsked.current) {
+    if (bound.current !== null && now !== bound.current) {
       callLatest.current.close();
       return;
     }
+    bound.current = now;
     callLatest.current.ask(gen);
   }, [connectionKey, restart]);
 
@@ -595,10 +644,12 @@ export function SearchPalette({
         while (next < asked.length) {
           const botId = asked[next++]!;
           if (gen !== generation.current) return;
+          const stamped = stampFor(gen);
+          if (stamped === null) return;
           set(botId, { state: "pending" });
           try {
             const reply = await withDeadline(
-              bridge.invoke({ type: "searchMessages", query: q, botId }),
+              bridge.invoke({ type: "searchMessages", query: q, botId, ...stamped }),
               where,
             );
             if (gen === generation.current) set(botId, { state: "done", reply });
@@ -609,7 +660,7 @@ export function SearchPalette({
       };
       for (let i = 0; i < POOL; i += 1) void lane();
     },
-    [bridge, where],
+    [bridge, stampFor, where],
   );
 
   const retryEachBot = useCallback(
@@ -628,14 +679,19 @@ export function SearchPalette({
               }
             : now,
         );
+      const stamped = stampFor(gen);
+      if (stamped === null) return;
       set({ state: "pending" });
-      withDeadline(bridge.invoke({ type: "searchMessages", query: q, botId }), where).then(
+      withDeadline(
+        bridge.invoke({ type: "searchMessages", query: q, botId, ...stamped }),
+        where,
+      ).then(
         (reply) => gen === generation.current && set({ state: "done", reply }),
         (error: unknown) =>
           gen === generation.current && set({ state: "failed", error: reason(error) }),
       );
     },
-    [bridge, where],
+    [bridge, stampFor, where],
   );
 
   /** The place a result names, checked against what the app keeps now (`goneLineIn`). */

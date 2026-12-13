@@ -9,7 +9,7 @@ import {
 import { ITEM_INPUT_MAX_BYTES, type WorkItem } from "@clawtrate/engine/wire";
 import { commandArgs } from "../fold/runs.ts";
 import type { Handlers, Viewer } from "../session.ts";
-import { heldTo } from "./bots.ts";
+import { heldTo, heldToHello } from "./bots.ts";
 import { ReadCutOff } from "../errors.ts";
 import { Dropped, folderRead, holdHere, NotSentOffline, Unanswered, Unsent } from "./work-files.ts";
 
@@ -55,9 +55,14 @@ export const EXTRA_COMMANDS = {
    * said apart: not sent behind another folder read (`unsent`) or for lack of a connection
    * (`not-connected`), sent and not answered in time (`timed-out`), or sent and cut off by its
    * connection ending (`cut-off`), never sent again. A refusal is the engine's, and is thrown.
+   * With the palette's `stamp`, it is held to the connection the palette asked on, not the one it
+   * arrived on: refused at once, and before it goes, on any other engine or connection.
    */
   async searchFiles(command, viewer): Promise<FileSearch> {
-    const { botId, query, search } = command;
+    const { botId, query, search, stamp } = command;
+    const hold =
+      stamp === undefined ? holdHere(viewer.client) : () => heldToHello(viewer.client, stamp);
+    hold();
     const waiting = waitingSearches(viewer);
     // A search of another number from this viewer: the ones not gone yet are no longer wanted.
     for (const each of [...waiting]) if (each.search !== search) each.cancel.abort();
@@ -70,7 +75,7 @@ export const EXTRA_COMMANDS = {
     try {
       found = (await folderRead(
         viewer.client,
-        holdHere(viewer.client),
+        hold,
         "bot.workspace.search",
         { botId, query, limit: MAX_FILE_HITS },
         { signal: own.cancel.signal, bound: { clock: viewer.clock, ms: FILE_SEARCH_WAIT_MS } },

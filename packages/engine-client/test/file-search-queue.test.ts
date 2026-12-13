@@ -163,6 +163,9 @@ describe("a file search waiting its turn on the engine (F-033, #2570)", () => {
     const tab = me.apply({ type: "listWorkspace", botId, path: "", offset: 0 });
     await settle();
     const search = me.apply({ type: "searchFiles", query: "garden", botId, search: 1 });
+    // The search is in the line, its 8 s to go counted from now, before any time passes.
+    await settle();
+    expect(queries(me)).toEqual([]);
     me.clock.advance(7_000);
     // The Files read answers: the search goes, and its own answer is held for 2 s.
     me.hold.frames.splice(0).forEach((each) => each.deliver());
@@ -419,5 +422,101 @@ describe("a file search and its connection (F-033, #2570)", () => {
     // Its read goes on and the menu settles, as it does when its connection ends under it.
     expect(menu).toBe("refused");
     expect(allSearches(me)).toEqual([]);
+  });
+});
+
+describe("a palette's stamp on its searches (F-033, #2570)", () => {
+  const stampOf = (me: Peer) => {
+    const { gatewayId, target, hello } = me.client.state.connection;
+    return { gatewayId, target, hello };
+  };
+  const readsWith = (socket: Peer["sockets"][number], text: string) =>
+    socket.sent
+      .filter((frame) => frame.t === "read" && JSON.stringify(frame.payload).includes(text))
+      .map((frame) => frame.kind);
+
+  it("F-033: a search stamped on A, waiting at the front for a socket, is never sent to B at the same address", async () => {
+    const a = await engine([]);
+    const me = await peer(a.address);
+    const botId = await bot(me);
+    const stamp = stampOf(me);
+    await a.close();
+    await until(me.client, ({ connection }) => connection.status === "reconnecting");
+    const asked = me
+      .apply({ type: "searchFiles", query: "garden", botId, search: 1, stamp })
+      .catch((error: unknown) => error);
+    await settle();
+    const b = await engine([], { port: a.port });
+    const owner = await peer(b.address);
+    for (const name of ["Fern", "Pond"]) await bot(owner, name);
+    // Ready is never said while A's state is still being cleared for B.
+    const readyAs: string[] = [];
+    const stop = me.client.store.subscribe(() => {
+      const { gatewayId, status } = me.client.state.connection;
+      if (me.client.sendsNow()) readyAs.push(`${gatewayId === b.engineId ? "B" : "A"} ${status}`);
+    });
+    me.clock.advance(RETRY_FIRST_MS);
+    await until(
+      me.client,
+      (state) => state.connection.gatewayId === b.engineId && state.bots.length === 2,
+    );
+    await settle();
+    stop();
+    expect(readyAs.every((each) => each === "B connected")).toBe(true);
+    expect(await asked).toMatchObject({ message: CHANGED_WHILE_CHOOSING });
+    expect(readsWith(me.sockets.at(-1)!, "garden")).toEqual([]);
+  });
+
+  it("F-033: a stamped message search out when the same engine welcomes again is never sent again", async () => {
+    const a = await engine([]);
+    const me = await peer(a.address);
+    await bot(me);
+    const stamp = stampOf(me);
+    me.hold.when = (frame) =>
+      frame.t === "answer" &&
+      me.sockets[0]!.sent.some((each) => each.id === frame.id && each.kind === "messages.search");
+    const asked = me
+      .apply({ type: "searchMessages", query: "garden", botId: null, stamp })
+      .catch((error: unknown) => error);
+    await settle();
+    expect(me.hold.frames).toHaveLength(1);
+    me.sockets[0]!.socket.close();
+    await until(me.client, ({ connection }) => connection.status === "reconnecting");
+    me.hold.when = null;
+    me.clock.advance(RETRY_FIRST_MS);
+    await until(
+      me.client,
+      ({ connection }) => connection.gatewayId === a.engineId && connection.hello > stamp.hello,
+    );
+    await settle();
+    expect(me.sockets.map((socket) => readsWith(socket, "garden").length)).toEqual([1, 0]);
+    expect(await asked).toBeInstanceOf(Error);
+  });
+
+  it("F-033: a stamp of an earlier connection is refused on arrival, both searches, and nothing goes", async () => {
+    const a = await engine([]);
+    const me = await peer(a.address);
+    const botId = await bot(me);
+    const old = stampOf(me);
+    const hello = old.hello;
+    me.sockets[0]!.socket.close();
+    await until(me.client, ({ connection }) => connection.status === "reconnecting");
+    me.clock.advance(RETRY_FIRST_MS);
+    await until(me.client, ({ connection }) => connection.hello > hello);
+    await expect(
+      me.apply({ type: "searchFiles", query: "garden", botId, search: 1, stamp: old }),
+    ).rejects.toThrow(CHANGED_WHILE_CHOOSING);
+    await expect(
+      me.apply({ type: "searchMessages", query: "garden", botId: null, stamp: old }),
+    ).rejects.toThrow(CHANGED_WHILE_CHOOSING);
+    // The connection now: both go, once.
+    const now = stampOf(me);
+    await me.apply({ type: "searchMessages", query: "garden", botId: null, stamp: now });
+    await me.apply({ type: "searchFiles", query: "garden", botId, search: 2, stamp: now });
+    expect(readsWith(me.sockets[0]!, "garden")).toEqual([]);
+    expect(readsWith(me.sockets[1]!, "garden").sort()).toEqual([
+      "bot.workspace.search",
+      "messages.search",
+    ]);
   });
 });
