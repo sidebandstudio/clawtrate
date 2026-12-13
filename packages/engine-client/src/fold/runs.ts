@@ -94,8 +94,8 @@ export function stepOf(
     toolName: reasoning ? null : toolName,
     toolCallId: reasoning ? null : item.id,
     status,
-    startedAt: null,
-    endedAt: null,
+    startedAt: item.startedAt ?? null,
+    endedAt: item.endedAt ?? null,
     // The title is enough for Readable, but the engine does not keep the call's input for Raw.
     argsText: null,
     // While it runs, what it has written so far; once done, its output (a command's tail).
@@ -207,6 +207,9 @@ export function runOf(
     lastSeq: null,
     ending: null,
     outcomeKnown: true,
+    // The engine records a turn's messages and items only while it runs, so the record of an
+    // ended turn holds every row of it.
+    ...(ENDED[turn.status] === undefined ? {} : { endReadWhole: true as const }),
     attemptErrors: [],
     omittedSteps: 0,
     reasoningAnchor: null,

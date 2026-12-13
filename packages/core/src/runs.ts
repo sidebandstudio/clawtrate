@@ -672,6 +672,13 @@ export type Run = {
    */
   answeredInHistory?: true;
   /**
+   * On the engine, the run gave the person something no message of its own holds after the last
+   * message sent into it: a task it started, also one it started by messaging another bot, or a
+   * question it asked. Also when where it stands against that message is not known. Absent
+   * otherwise.
+   */
+  gaveBack?: true;
+  /**
    * The anchor the run's next reasoning block is numbered from: `t.<toolCallId>`
    * of the latest tool call, `c` when a history window began inside the run
    * so its start is not visible, or null for the run's start.
