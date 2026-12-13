@@ -2218,9 +2218,9 @@ describe("what the bring-over panel reads", () => {
     expect(await ask(e.peer, "read", "import.homes", { path: `${real}/Bots\\ (old)` })).toEqual({
       homes: [expect.objectContaining({ product: "hermes", name: "Bots (old)" })],
     });
-    expect(
-      await ask(e.peer, "read", "import.homes", { path: `${real}/Bots\\ \\(old\\)` }),
-    ).toEqual({ refused: CHOSEN_MISSING });
+    expect(await ask(e.peer, "read", "import.homes", { path: `${real}/Bots\\ \\(old\\)` })).toEqual(
+      { refused: CHOSEN_MISSING },
+    );
   });
 
   it("checks a chosen folder on the disk again when the import runs: a link put on the way ends it", async () => {

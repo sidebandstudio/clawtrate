@@ -140,7 +140,9 @@ describe("choosing a folder", () => {
     const bridge = {
       getState: () => ({ connection }),
       invoke: () =>
-        Promise.reject(new Error(`Error invoking remote method 'clawtrate:command': Error: ${said}`)),
+        Promise.reject(
+          new Error(`Error invoking remote method 'clawtrate:command': Error: ${said}`),
+        ),
     } as unknown as ClawtrateBridge;
     let found!: ReturnType<typeof useFound>;
     harness.run(() => {
