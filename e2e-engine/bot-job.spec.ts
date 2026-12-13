@@ -180,3 +180,25 @@ test("F-627: a job saved over a Personality changed since the field opened keeps
   await expect.poll(() => botFile(botId, "SOUL.md")).toBe(`${JOB}\n`);
   await expect(mine(page)).toHaveCount(0);
 });
+
+test("F-627: a job field left open on one bot stays with that bot", async ({ page }) => {
+  await seedBot(URL, "Sorrel");
+  const other = await seedBot(URL, "Tansy");
+  await saveSoul(other, "Waters the herbs.\n");
+  await page.goto(URL);
+  await botRow(page, "Sorrel").click();
+  await openSettings(page);
+  const jobRow = page.getByTestId("bot-job");
+  await jobRow.getByRole("button", { name: /^What it's for: .*Change$/ }).click();
+  // A refused save keeps the field open when the pointer leaves it.
+  const field = page.getByRole("textbox", { name: "What Sorrel is for" });
+  await field.fill("");
+  await field.press("Enter");
+  await expect(jobRow.getByRole("alert")).toBeVisible();
+
+  await botRow(page, "Tansy").click();
+  await expect(jobRow.getByRole("textbox")).toHaveCount(0);
+  await expect(
+    jobRow.getByRole("button", { name: "What it's for: Waters the herbs.. Change" }),
+  ).toBeVisible();
+});

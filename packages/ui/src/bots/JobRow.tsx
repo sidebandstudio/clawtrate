@@ -71,6 +71,7 @@ export function JobRow({
   }, [bridge, bot.id, at, visible, online, reads]);
   // A read counts for the bot and the connection it was made on.
   const shown = read?.botId === bot.id && read.at === at ? read : null;
+  const open = editing?.botId === bot.id && editing.at === at ? editing : null;
   const canEdit = canChangeJob(connection, info.readOnly) && shown !== null;
   const value = shown?.job ?? null;
   const scope = offerScope(shown?.stamp);
@@ -81,9 +82,9 @@ export function JobRow({
         <dt>{JOB_ROW}</dt>
         {/* A job longer than the row goes under its name, left-aligned (rule 6). */}
         <dd className="b-wrap-value">
-          {editing && shown ? (
+          {open && shown ? (
             <InPlaceField
-              value={editing.job ?? ""}
+              value={open.job ?? ""}
               label={`What ${bot.name} is for`}
               maxLength={MAX_BOT_JOB_CHARS}
               emptyWords={NEEDS_A_JOB}
@@ -95,17 +96,17 @@ export function JobRow({
                     type: "setBotJob",
                     botId: bot.id,
                     job: text,
-                    stamp: editing.stamp,
-                    expected: jobDigest(editing.job),
+                    stamp: open.stamp,
+                    expected: jobDigest(open.job),
                   })
                   .catch((error: unknown) => {
                     // The other edit stays: read it, so the field opens on it next time.
                     if (error instanceof Error && error.message === JOB_CHANGED)
-                      setReads(reads + 1);
+                      setReads((n) => n + 1);
                     throw error;
                   });
                 // A first job is offered; an offer still standing follows the job's new text.
-                if (scope && offeredAfterSave(editing.job, offer)) offerSetup(scope, bot, job);
+                if (scope && offeredAfterSave(open.job, offer)) offerSetup(scope, bot, job);
                 setRead({ ...shown, job });
                 noteJobSaved(scope, bot.id, job);
                 announce("Saved");
@@ -137,7 +138,7 @@ export function JobRow({
           )}
         </dd>
         {/* Its own line under the job, so Ask and Not now sit side by side. */}
-        {offer && scope && shown && value !== null && !editing && (
+        {offer && scope && shown && value !== null && !open && (
           <dd className="b-job-offer-row">
             <SetupOffer
               bot={bot}
