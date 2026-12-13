@@ -1,13 +1,25 @@
 // Real OpenCode, scripted model, no account. The installed `opencode acp` runs in a throwaway
-// profile (its own home and XDG folders, its settings written here naming a model server on
-// loopback), under a macOS sandbox that lets it reach loopback and nothing else. The model is a
-// script in this file. No account, no sign-in, nothing read from the person's own files.
+// profile (its own home and XDG folders), under a macOS sandbox that lets it reach loopback and
+// nothing else. Two scripted providers, alpha and bravo, each with a small and a large model,
+// answer on loopback; every request is kept with the provider and model it reached, what it was
+// for, and whether it carried the person's words. The profile's own settings, standing in for a
+// person's, send OpenCode's title, summary, compaction and an agent of its own elsewhere; the
+// session is held to bravo/small, and every request must reach bravo/small. No account, no
+// sign-in, nothing read from the person's own files.
 //
 // Off by default and in CI: it needs the program installed. Run it with
-// `CLAWTRATE_REAL_OPENCODE=1 pnpm exec vitest run packages/agents/test/acp/opencode-real.test.ts`.
+// `CLAWTRATE_REAL_OPENCODE=1 pnpm exec vitest run packages/agents/test/acp/opencode-real.test.ts`;
+// `CLAWTRATE_REAL_OPENCODE_LOG=<file>` also writes every request kept, as JSON lines.
 
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +36,9 @@ const ENABLED =
   process.env.CLAWTRATE_REAL_OPENCODE === "1" &&
   process.platform === "darwin" &&
   PROGRAM !== undefined;
+const LOG = process.env.CLAWTRATE_REAL_OPENCODE_LOG;
+
+const CHOSEN = "bravo/small";
 
 /** One reply of the scripted model: words, a tool call, or words then a hold until released. */
 type Reply =
@@ -31,29 +46,61 @@ type Reply =
   | { readonly call: string; readonly args: Record<string, unknown> }
   | { readonly hold: string; readonly released: Promise<void> };
 
-const chunk = (delta: unknown, finish: string | null = null) =>
-  `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "small", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+/** One request a provider got. */
+interface Request {
+  readonly route: string;
+  /** What the request was for, by the start of its system prompt. */
+  readonly purpose: string;
+  /** It held the words of a person's prompt in this run. */
+  readonly carriesPrompt: boolean;
+}
 
-/** An OpenAI-style model server on loopback that plays `replies` in order; a title gets "Title". */
-class ScriptedModel {
+const chunk = (delta: unknown, finish: string | null = null) =>
+  `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "m", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+
+/** What a request was for, read from the start of its system prompt. */
+function purposeOf(body: { messages?: { role?: string; content?: unknown }[] }): string {
+  const system = body.messages?.find((message) => message.role === "system")?.content;
+  const words = typeof system === "string" ? system : JSON.stringify(system ?? "");
+  if (words.includes("You are a title generator")) return "title";
+  if (words.startsWith("You are opencode")) return "response";
+  return `other: ${words.slice(0, 80)}`;
+}
+
+/**
+ * Two OpenAI-style providers on one loopback server, at /alpha/v1 and /bravo/v1. A request for a
+ * person's turn plays the next reply; anything else (a title, a summary) gets a fixed one.
+ */
+class ScriptedProviders {
   readonly replies: Reply[] = [];
-  /** Each conversation the agent sent, as JSON text. */
+  readonly requests: Request[] = [];
+  /** Each conversation sent for a person's turn, as JSON text. */
   readonly seen: string[] = [];
-  readonly server: Server;
-  constructor() {
-    this.server = createServer((req, res) => void this.#handle(req, res));
-  }
+  /** Words that mark a person's prompt in this run. */
+  readonly prompts = new Set<string>();
+  readonly server: Server = createServer((req, res) => void this.#handle(req, res));
+
   async #handle(req: IncomingMessage, res: ServerResponse) {
-    let body = "";
-    for await (const piece of req) body += String(piece);
-    if (!req.url?.endsWith("/chat/completions")) return void res.writeHead(404).end();
+    let raw = "";
+    for await (const piece of req) raw += String(piece);
+    const provider = /^\/(alpha|bravo)\/v1\/chat\/completions$/.exec(req.url ?? "")?.[1];
+    if (provider === undefined) return void res.writeHead(404).end();
+    const body = JSON.parse(raw) as { model?: string; messages?: [] };
+    const purpose = purposeOf(body);
+    const request = {
+      route: `${provider}/${body.model}`,
+      purpose,
+      carriesPrompt: [...this.prompts].some((words) => raw.includes(words)),
+    };
+    this.requests.push(request);
+    if (LOG) appendFileSync(LOG, `${JSON.stringify(request)}\n`);
     res.writeHead(200, { "content-type": "text/event-stream" });
     const end = (finish: string) => res.end(`${chunk({}, finish)}data: [DONE]\n\n`);
-    if (body.includes("You are a title generator")) {
-      res.write(chunk({ role: "assistant", content: "Title" }));
+    if (purpose !== "response") {
+      res.write(chunk({ role: "assistant", content: "Scripted" }));
       return end("stop");
     }
-    this.seen.push(body);
+    this.seen.push(raw);
     const reply = this.replies.shift() ?? { say: ["(no script)"] };
     if ("say" in reply) {
       for (const piece of reply.say) res.write(chunk({ content: piece }));
@@ -62,7 +109,7 @@ class ScriptedModel {
     if ("call" in reply) {
       const call = {
         index: 0,
-        id: `call_${this.seen.length}`,
+        id: `call_${this.requests.length}`,
         type: "function",
         function: { name: reply.call, arguments: JSON.stringify(reply.args) },
       };
@@ -124,38 +171,65 @@ const listen = (server: Server) =>
     server.listen(0, "127.0.0.1", () => resolve((server.address() as { port: number }).port)),
   );
 
+/** A provider of the scripted server, with its two models. */
+const provider = (name: string, port: number) => ({
+  npm: "@ai-sdk/openai-compatible",
+  name,
+  options: { baseURL: `http://127.0.0.1:${port}/${name}/v1`, apiKey: "none" },
+  models: { small: { name: "Small" }, large: { name: "Large" } },
+});
+
 describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
-  const model = new ScriptedModel();
+  const providers = new ScriptedProviders();
   const tools = new ScriptedTools();
   let root = "";
   let base: OpenSessionInput;
   let adapter: AcpAdapter;
   const open: AgentSession[] = [];
+  let from = 0;
+  /** The profile's own settings, as a person's could be. */
+  let profile: Record<string, unknown> = {};
+  let profiles = 0;
+
+  /** The environment of a profile whose settings are the suite's with `extra` over them. */
+  const profileWith = (extra: Record<string, unknown>): Record<string, string> => {
+    const folder = join(root, `config-${++profiles}`);
+    mkdirSync(join(folder, "opencode"), { recursive: true });
+    writeFileSync(join(folder, "opencode/opencode.json"), JSON.stringify({ ...profile, ...extra }));
+    return { ...base.env, XDG_CONFIG_HOME: folder };
+  };
 
   beforeAll(async () => {
     root = realpathSync(mkdtempSync(join(tmpdir(), "clawtrate-opencode-")));
     for (const name of ["home", "work", "cache", "config/opencode", "data", "state", "tmp"])
       mkdirSync(join(root, name), { recursive: true });
-    const modelPort = await listen(model.server);
+    const port = await listen(providers.server);
     const toolsPort = await listen(tools.server);
-    writeFileSync(
-      join(root, "config/opencode/opencode.json"),
-      JSON.stringify({
-        provider: {
-          scripted: {
-            npm: "@ai-sdk/openai-compatible",
-            name: "Scripted",
-            options: { baseURL: `http://127.0.0.1:${modelPort}/v1`, apiKey: "none" },
-            models: { small: { name: "Small" } },
-          },
+    // The profile's own settings, as a person's could be: every helper sent somewhere else.
+    profile = {
+      provider: { alpha: provider("alpha", port), bravo: provider("bravo", port) },
+      model: "alpha/small",
+      small_model: "alpha/large",
+      agent: {
+        title: { model: "alpha/small" },
+        summary: { model: "alpha/large" },
+        compaction: { model: "alpha/small" },
+        reviewer: {
+          description: "Reviews a change",
+          mode: "subagent",
+          model: "bravo/large",
+          prompt: "You review changes.",
         },
-        model: "scripted/small",
-        small_model: "scripted/small",
-        autoupdate: false,
-        share: "disabled",
-        // The profile's own setting, so a command asks: the person's settings are never read.
-        permission: { bash: "ask" },
-      }),
+      },
+      autoupdate: false,
+      share: "disabled",
+      permission: { bash: "ask" },
+    };
+    writeFileSync(join(root, "config/opencode/opencode.json"), JSON.stringify(profile));
+    // And the project's own, read as well: its title on the other provider.
+    writeFileSync(
+      join(root, "work/opencode.json"),
+      JSON.stringify({ agent: { title: { model: "alpha/large" } } }),
     );
     const env: Record<string, string> = {
       HOME: join(root, "home"),
@@ -164,7 +238,6 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
       OPENCODE_DISABLE_AUTOUPDATE: "1",
       OPENCODE_DISABLE_MODELS_FETCH: "1",
       OPENCODE_DISABLE_DEFAULT_PLUGINS: "1",
-      OPENCODE_DISABLE_PROJECT_CONFIG: "1",
       LANG: "en_US.UTF-8",
     };
     for (const name of ["cache", "config", "data", "state"])
@@ -189,20 +262,22 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
       cwd: join(root, "work"),
       instructions: "You are Pip, a scripted test bot.",
       env,
+      model: CHOSEN,
       toolServer: { url: `http://127.0.0.1:${toolsPort}/mcp`, bearerToken: "test-token-not-real" },
     };
   });
 
   afterAll(async () => {
     for (const session of open) await session.close();
-    model.server.close();
+    providers.server.close();
     tools.server.close();
     if (root) rmSync(root, { recursive: true, force: true });
   });
 
-  // Each case plays only its own replies, whatever an earlier one left unasked.
+  // Each case plays only its own replies, and its requests are its own.
   beforeEach(() => {
-    model.replies.length = 0;
+    providers.replies.length = 0;
+    from = providers.requests.length;
   });
 
   const start = async (input: Partial<OpenSessionInput> = {}) => {
@@ -211,15 +286,25 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
     return { session, heard: new Heard(session) };
   };
 
+  /** A turn's words, marked as a person's prompt for the request log. */
+  const words = (text: string) => {
+    const marked = `${text} [prompt ${providers.prompts.size + 1}]`;
+    providers.prompts.add(marked);
+    return marked;
+  };
+
+  /** Every request since the case began, each where it went and what for. */
+  const routes = () => providers.requests.slice(from);
+
   let firstSession = "";
 
-  it("streams a turn's answer once, with the instructions ahead of the prompt and the engine's tools offered", async () => {
-    model.replies.push({ say: ["Hello ", "from the scripted model"] });
+  it("streams a turn's answer once, every request on the chosen model, the title included", async () => {
+    providers.replies.push({ say: ["Hello ", "from the scripted model"] });
     const { session, heard } = await start();
     const ready = heard.events[0] as { agentSessionId: string; model?: string };
-    expect(ready).toMatchObject({ type: "session", status: "ready", model: "scripted/small" });
+    expect(ready).toMatchObject({ type: "session", status: "ready", model: CHOSEN });
     firstSession = ready.agentSessionId;
-    await session.startTurn({ turnId: "t1", text: "Say hello", files: [] });
+    await session.startTurn({ turnId: "t1", text: words("Say hello"), files: [] });
     expect(await heard.ended("t1")).toEqual({
       type: "turn_ended",
       turnId: "t1",
@@ -230,35 +315,111 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
       "Hello from the scripted model",
     ]);
     expect(new Set(messages.map((event) => event.id)).size).toBe(1);
-    const sent = model.seen.at(-1)!;
+    const sent = providers.seen.at(-1)!;
     expect(sent).toContain(
       "<bot-instructions>You are Pip, a scripted test bot.</bot-instructions>",
     );
     expect(sent).toContain("rename_yourself");
+    expect(routes()).toEqual(
+      expect.arrayContaining([
+        { route: CHOSEN, purpose: "title", carriesPrompt: true },
+        { route: CHOSEN, purpose: "response", carriesPrompt: true },
+      ]),
+    );
+    expect(routes().every((request) => request.route === CHOSEN)).toBe(true);
     await session.close();
   }, 60_000);
 
+  // The binding leaves only the chosen model: an agent of the profile's own named on another one
+  // finds no model, and its task fails with no call made for it.
+  it("sends an agent of the profile's own, named on another model, nowhere: its task fails", async () => {
+    providers.replies.push(
+      {
+        call: "task",
+        args: {
+          description: "Review",
+          prompt: words("Review the change"),
+          subagent_type: "reviewer",
+        },
+      },
+      { say: ["Reviewed."] },
+      { say: ["Done."] },
+    );
+    const { session, heard } = await start();
+    await session.startTurn({ turnId: "t1", text: words("Get a review"), files: [] });
+    await heard.ended("t1");
+    expect(heard.of("work_item").at(-1)).toMatchObject({ title: "task", status: "failed" });
+    expect(routes().some((request) => request.purpose.includes("You review changes"))).toBe(false);
+    expect(routes().length).toBeGreaterThan(0);
+    expect(routes().filter((request) => request.route !== CHOSEN)).toEqual([]);
+    await session.close();
+  }, 60_000);
+
+  it("compacts the conversation on the chosen model", async () => {
+    providers.replies.push({ say: ["First."] });
+    const { session, heard } = await start();
+    await session.startTurn({ turnId: "t1", text: words("Something to compact"), files: [] });
+    await heard.ended("t1");
+    // Only what /compact asks for counts: the first turn's requests are left behind.
+    const before = routes().length;
+    await session.startTurn({ turnId: "t2", text: "/compact", files: [], command: true });
+    expect(await heard.ended("t2")).toMatchObject({ outcome: "finished" });
+    const compaction = routes().slice(before);
+    expect(compaction.length).toBeGreaterThan(0);
+    expect(compaction.filter((request) => request.route !== CHOSEN)).toEqual([]);
+    expect(routes().filter((request) => request.route !== CHOSEN)).toEqual([]);
+    await session.close();
+  }, 60_000);
+
+  // OpenCode merges an older `mode` table into its agents after the binding; the binding names
+  // its own primary agents there too, and keeps to one provider and one model of it.
+  it.each([
+    ["on the other provider", { build: "alpha/large", plan: "alpha/small", title: "alpha/large" }],
+    ["on the chosen provider's other model", { build: "bravo/large", title: "bravo/large" }],
+  ])(
+    "holds a profile's older mode entries %s to the chosen model, title included",
+    async (_, modes) => {
+      providers.replies.push({ say: ["Held."] });
+      const mode = Object.fromEntries(
+        Object.entries(modes).map(([name, model]) => [name, { model }]),
+      );
+      const { session, heard } = await start({ env: profileWith({ mode }) });
+      await session.startTurn({ turnId: "t1", text: words("Hello under older modes"), files: [] });
+      expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
+      expect(routes()).toEqual(
+        expect.arrayContaining([
+          { route: CHOSEN, purpose: "title", carriesPrompt: true },
+          { route: CHOSEN, purpose: "response", carriesPrompt: true },
+        ]),
+      );
+      expect(routes().filter((request) => request.route !== CHOSEN)).toEqual([]);
+      await session.close();
+    },
+    60_000,
+  );
+
   it("calls the engine's tool over HTTP with its token", async () => {
-    model.replies.push(
+    providers.replies.push(
       { call: "clawtrate_rename_yourself", args: { name: "Pip" } },
       { say: ["Renamed."] },
     );
     const { session, heard } = await start();
-    await session.startTurn({ turnId: "t1", text: "Rename yourself", files: [] });
+    await session.startTurn({ turnId: "t1", text: words("Rename yourself"), files: [] });
     expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
     expect(tools.calls).toEqual([
       { tool: "rename_yourself", authorization: "Bearer test-token-not-real" },
     ]);
     expect(JSON.stringify(heard.events)).not.toContain("test-token-not-real");
+    expect(routes().filter((request) => request.route !== CHOSEN)).toEqual([]);
     await session.close();
   }, 60_000);
 
   it("resumes a conversation with no copy of the earlier answer, and the next turn has only its own", async () => {
-    model.replies.push({ say: ["Second answer"] });
+    providers.replies.push({ say: ["Second answer"] });
     const { session, heard } = await start({ resumeSessionId: firstSession });
     expect(heard.events[0]).toMatchObject({ status: "ready", agentSessionId: firstSession });
     expect(heard.of("message")).toEqual([]);
-    await session.startTurn({ turnId: "t2", text: "Again", files: [] });
+    await session.startTurn({ turnId: "t2", text: words("Again"), files: [] });
     expect(await heard.ended("t2")).toMatchObject({ outcome: "finished" });
     expect(
       heard
@@ -266,8 +427,8 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
         .filter((event) => !event.streaming)
         .map((event) => event.text),
     ).toEqual(["Second answer"]);
-    // The model was given the whole conversation, the first answer in it once.
-    expect(model.seen.at(-1)!.split("from the scripted model").length - 1).toBe(1);
+    expect(providers.seen.at(-1)!.split("from the scripted model").length - 1).toBe(1);
+    expect(routes().filter((request) => request.route !== CHOSEN)).toEqual([]);
     await session.close();
   }, 60_000);
 
@@ -281,27 +442,28 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
 
   it("stops a turn, and its late words never land in the next turn", async () => {
     let release = () => {};
-    model.replies.push(
+    providers.replies.push(
       { hold: "Partial", released: new Promise((resolve) => (release = resolve)) },
       { say: ["After stop"] },
     );
     const { session, heard } = await start();
-    await session.startTurn({ turnId: "t1", text: "Long one", files: [] });
+    await session.startTurn({ turnId: "t1", text: words("Long one"), files: [] });
     await heard.next((event) => event.type === "message" && event.text.includes("Partial"));
     await session.interruptTurn();
     expect(heard.of("turn_ended")[0]).toMatchObject({ turnId: "t1", outcome: "stopped" });
     release();
-    await session.startTurn({ turnId: "t2", text: "Next", files: [] });
+    await session.startTurn({ turnId: "t2", text: words("Next"), files: [] });
     expect(await heard.ended("t2")).toMatchObject({ outcome: "finished" });
     const second = heard.of("message").filter((event) => event.turnId === "t2" && !event.streaming);
     expect(second.map((event) => event.text)).toEqual(["After stop"]);
+    expect(routes().filter((request) => request.route !== CHOSEN)).toEqual([]);
     await session.close();
   }, 60_000);
 
   it("shows a command's permission request, and the person's refusal fails the call", async () => {
-    model.replies.push({ call: "bash", args: { command: "echo hi", description: "Say hi" } });
+    providers.replies.push({ call: "bash", args: { command: "echo hi", description: "Say hi" } });
     const { session, heard } = await start();
-    await session.startTurn({ turnId: "t1", text: "Run echo", files: [] });
+    await session.startTurn({ turnId: "t1", text: words("Run echo"), files: [] });
     const asked = await heard.nextOf("request");
     const reject = asked.options.find((option) => /reject|deny/i.test(option.id + option.label));
     expect(reject).toBeDefined();
@@ -316,7 +478,7 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
   // does). With OPENCODE_ENABLE_QUESTION_TOOL set it runs the tool but sends no elicitation, and the
   // turn waits for ever; the adapter sets nothing. This fails, and says so, once a version offers it.
   it("does not offer its own question tool to an ACP client", async () => {
-    model.replies.push(
+    providers.replies.push(
       {
         call: "question",
         args: {
@@ -332,10 +494,41 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
       { say: ["No question tool."] },
     );
     const { session, heard } = await start();
-    await session.startTurn({ turnId: "t1", text: "Ask me", files: [] });
+    await session.startTurn({ turnId: "t1", text: words("Ask me"), files: [] });
     expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
     expect(heard.of("request")).toEqual([]);
-    expect(model.seen.at(-1)).toContain("unavailable tool 'question'");
+    expect(providers.seen.at(-1)).toContain("unavailable tool 'question'");
     await session.close();
   }, 60_000);
+
+  it("sends nothing for a turn on another provider, and a new session is held to it alone", async () => {
+    providers.replies.push({ say: ["From alpha"] });
+    const held = await start();
+    await held.session.startTurn({
+      turnId: "t1",
+      text: words("On alpha"),
+      files: [],
+      choice: { model: "alpha/small", fast: false },
+    });
+    expect(await held.heard.ended("t1")).toMatchObject({
+      outcome: "failed",
+      failure: { kind: "model_refused" },
+    });
+    expect(routes()).toEqual([]);
+    await held.session.close();
+    const moved = await start({ model: "alpha/small" });
+    await moved.session.startTurn({ turnId: "t1", text: words("On alpha"), files: [] });
+    expect(await moved.heard.ended("t1")).toMatchObject({ outcome: "finished" });
+    expect(routes().length).toBeGreaterThan(0);
+    expect(routes().filter((request) => request.route !== "alpha/small")).toEqual([]);
+    await moved.session.close();
+  }, 60_000);
+
+  it("sent no request in the run to the other provider or to the chosen provider's other model", () => {
+    const elsewhere = providers.requests.filter(
+      (request) => request.route !== CHOSEN && request.route !== "alpha/small",
+    );
+    expect(elsewhere).toEqual([]);
+    expect(providers.requests.some((request) => request.route === "bravo/large")).toBe(false);
+  });
 });

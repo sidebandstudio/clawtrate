@@ -235,13 +235,14 @@ export function withRunActivity(
     positions.set(row.id, at);
     if (row.kind === "event" || row.kind === "received" || (row.kind === "user" && !row.steered))
       turn = row.id;
+    if (row.kind === "approval-card" && row.card.runId) approvalCards.add(row.card.runId);
     if (row.kind === "asked" || row.kind === "question") questions.add(row.id);
     if (row.kind === "late-question") {
       questions.add(row.card.toolCallId);
       positions.set(row.card.toolCallId, at);
     }
     const time =
-      row.kind === "question"
+      row.kind === "question" || row.kind === "approval-card"
         ? row.card.createdAt
         : row.kind === "user" && row.steered
           ? timestamps.get(row.id)
