@@ -1194,6 +1194,29 @@ describe("an install", () => {
 });
 
 describe("a sign-in", () => {
+  it("starts the program's own sign-in from unknown, as from signed out, when pressed", async () => {
+    // Claude Code's own adapter, but its look says nothing of the sign-in.
+    const claude = claudeChecks();
+    const real = new ClaudeAdapter({ ...claude, startProgram: claude.start });
+    const quiet: AgentAdapter = {
+      kind: "claude",
+      capabilities: () => real.capabilities(),
+      openSession: (input) => real.openSession(input),
+      look: async () => ({ found: true }) as unknown as AgentLook,
+      signInLaunch: (input) => real.signInLaunch(input),
+    };
+    const { folder, cwd, env, stand, call, entry, work } = setUpWork({
+      agents: new Map([["claude", quiet]]),
+    });
+    const claudePath = placeProgram(folder, "claude");
+    await work.lookAll();
+    expect(entry("claude")).toMatchObject({ state: "unknown", canSignIn: true });
+    expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
+      value: { result: "started" },
+    });
+    expect(stand.launches).toEqual([{ command: claudePath, args: ["auth", "login"], cwd, env }]);
+  });
+
   it("starts each program's own sign-in with no flags, on a named subscription's home", async () => {
     const { folder, cwd, env, stand, call, addSubscription } = setUpWork();
     const claudePath = placeProgram(folder, "claude");

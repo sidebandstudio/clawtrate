@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { foldAccounts } from "../src/fold/accounts.ts";
 import { applyEvents, fromSnapshot } from "../src/fold/record.ts";
 import { foldShell } from "../src/fold/shell.ts";
+import { foldUsage, limitsOf } from "../src/fold/usage.ts";
 import { transcriptOf } from "../src/fold/transcript.ts";
 
 const READ = { gatewayId: "gw", target: 1, connectedAt: 9 };
@@ -103,6 +104,17 @@ describe("an engine that knows an agent this app doesn't offer", () => {
     expect(state.bots.map((each) => each.id)).toEqual(["ada", "otto"]);
     const binding = state.accounts.bindings.find((each) => each.botId === "otto");
     expect(binding).toMatchObject({ provider: "opencode", accountMissing: true });
+  });
+});
+
+describe("Usage, on an engine that knows an agent this app doesn't offer", () => {
+  it("lists only the offered agents' subscriptions, each by its own name", () => {
+    const limits = limitsOf(SHELL.subscriptions);
+    expect(limits.providers.map((each) => each.provider)).toEqual(["codex", "claude"]);
+    const state = foldUsage(folded(), SHELL.subscriptions);
+    const providers = state.usage?.limits?.providers ?? [];
+    expect(providers.map((each) => each.provider)).toEqual(["codex", "claude"]);
+    expect(providers.every((each) => typeof each.displayName === "string")).toBe(true);
   });
 });
 

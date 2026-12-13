@@ -17,10 +17,12 @@ import {
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { installedBy, installLine, signInCommand } from "../src/agents/installers.ts";
+import { seenOf } from "../src/agents/models.ts";
 import { createAgentWork, LOOK_DEADLINE_MS, SIGN_INS } from "../src/agents/setup.ts";
 import {
   botEffectHandlers,
   createBotResolver,
+  createNamer,
   createTurnRunner,
   Live,
   subscriptionDeciders,
@@ -214,6 +216,27 @@ describe("what a look says of a sign-in", () => {
     // Neither ready nor signed out: the program's own sign-in is offered, as for a signed-out one.
     expect(row("codex")).toMatchObject({ state: "unknown", canSignIn: true });
     expect(row("codex")).not.toHaveProperty("checkFailed");
+  });
+
+  it("keeps the models a look gave with no answer on its sign-in, and stays unknown", async () => {
+    const model = { id: "m-1", name: "M one", isDefault: true, efforts: [], fast: false };
+    const { work, row } = agentWork(
+      new Map([
+        [
+          "codex",
+          codexLooking(async () => ({ found: true, models: [model] }) as unknown as AgentLook),
+        ],
+      ]),
+    );
+    await work.lookAll();
+    expect(row("codex")).toMatchObject({
+      state: "unknown",
+      modelsListed: true,
+      models: [{ id: "m-1" }],
+    });
+    // What is kept with the list says nothing of the sign-in either.
+    expect(seenOf({ version: "1.0" })).toEqual({ version: "1.0", signedIn: null, plan: null });
+    expect(seenOf({ signedIn: false })).toMatchObject({ signedIn: false });
   });
 
   it("keeps why a look didn't finish apart from every sign-in state, and drops it once one does", async () => {
@@ -428,9 +451,20 @@ describe("migration 35", () => {
           ('u1', 't1', 'm1', 'failed', 1, 'home-changed', 'Moved.', NULL, 'codex'),
           ('u2', 't1', 'm2', 'running', 2, NULL, NULL, NULL, 'codex'),
           ('u3', 't1', 'm3', 'queued', 3, NULL, NULL, NULL, NULL);
+      INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal, turn_id)
+        VALUES ('m1', 't1', 'person', 'Hi', 'sent', 1, 1, 'u1');
+      INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, ordinal)
+        VALUES ('u2', 'w', 't1', 'action', 'running', 'Read', '{}', 1);
+      INSERT INTO requests (turn_id, id, task_id, kind, prompt, options_json, status, created_at)
+        VALUES ('u2', 'q', 't1', 'question', 'Which?', '[]', 'open', 1);
       UPDATE meta SET value = '34' WHERE key = 'schema_version';
     `);
     const before = db.prepare("SELECT * FROM turns ORDER BY id").all();
+    const kept = (on: DatabaseSync) =>
+      ["messages", "items", "requests"].map((table) =>
+        on.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all(),
+      );
+    const others = kept(db);
     db.close();
 
     testRecord(path).close();
@@ -439,6 +473,9 @@ describe("migration 35", () => {
     expect(after.prepare("SELECT * FROM turns ORDER BY id").all()).toEqual(
       before.map((row) => ({ ...row, failure_choice: null })),
     );
+    expect(kept(after)).toEqual(others);
+    expect(after.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
+    expect(after.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     // A model chosen before is kept, the subscription it was chosen under unknown.
     expect(
       after.prepare("SELECT model, model_subscription FROM bots WHERE id = 'bot-1'").get(),
@@ -615,5 +652,123 @@ describe("work already queued for a bot that can't run now", () => {
       { status: "failed", failureKind: "other", failureMessage: NOT_OFFERED_LINE },
     ]);
     expect(e.scripted.started).toEqual([]);
+  });
+});
+
+describe("a bot a newer build made on an agent this one doesn't offer, kept as it is", () => {
+  /** A record with Codex's `bot-1` and that bot, `oc`, each with a task. */
+  function record() {
+    const path = recordPath();
+    const made = testRecord(path, { newId: randomUUID });
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    db.prepare(
+      `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription,
+         model, model_subscription)
+       VALUES ('oc', 'Otto', 'null', 'opencode', 'full', 1, 'ready', 'opencode', 'm', 'opencode')`,
+    ).run();
+    const rowOf = (id: string) => ({ ...db.prepare("SELECT * FROM bots WHERE id = ?").get(id) });
+    return { record: made, db, rowOf };
+  }
+
+  it("is never copied, edited, renamed or given a picture: nothing kept, its row as it was", () => {
+    const { record: r, rowOf } = record();
+    const before = rowOf("oc");
+    const picture = { creature: "owl", colour: "teal" };
+    for (const [kind, payload] of [
+      ["bot.duplicate", { botId: "oc", name: "Otto copy" }],
+      ["bot.rename", { botId: "oc", name: "Ottilie" }],
+      ["bot.rename", { botId: "oc", name: "Ottilie", by: "bot" }],
+      ["bot.update", { botId: "oc", label: "Work" }],
+      ["bot.update", { botId: "oc", model: "other" }],
+      ["bot.update", { botId: "oc", closedTo: [] }],
+      ["bot.update", { botId: "oc", agent: "codex" }],
+      ["bot.picture", { botId: "oc", picture }],
+    ] as const) {
+      const result = commit(r, kind, payload);
+      expect(refusal(result), `${kind} ${JSON.stringify(payload)}`).toContain(
+        kind === "bot.update" && "agent" in payload ? "" : NOT_OFFERED_LINE,
+      );
+      expect(result.events, kind).toEqual([]);
+    }
+    expect(rowOf("oc")).toEqual(before);
+    expect(r.shell().bots.map((bot) => bot.id)).toContain("oc");
+  });
+
+  it("refuses an Undo of its rename, and a message waiting to be sent now or again", () => {
+    const { record: r, db, rowOf } = record();
+    db.prepare(
+      "UPDATE bots SET previous_name = 'Old', rename_id = 'r1', name_by = 'person' WHERE id = 'oc'",
+    ).run();
+    const before = rowOf("oc");
+    expect(refusal(commit(r, "bot.rename.undo", { botId: "oc", renameId: "r1" }))).toBe(
+      NOT_OFFERED_LINE,
+    );
+    expect(rowOf("oc")).toEqual(before);
+    const taskId = madeId(commit(r, "task.create", { botId: "oc", title: "Plan" }));
+    db.prepare(
+      `INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal)
+       VALUES ('m1', ?, 'person', 'Hi', 'steered', 1, 1)`,
+    ).run(taskId);
+    db.prepare(
+      `INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal)
+       VALUES ('m2', ?, 'person', 'Hi', 'sent', 1, 2)`,
+    ).run(taskId);
+    db.prepare(
+      "INSERT INTO turns (id, task_id, message_id, status, created_at) VALUES ('q', ?, 'm2', 'queued', 1)",
+    ).run(taskId);
+    const requeue = commit(r, "message.requeue", { messageId: "m1" });
+    expect(refusal(requeue)).toBe(NOT_OFFERED_LINE);
+    const sendNow = commit(r, "queued.send-now", { messageId: "m2" });
+    expect(refusal(sendNow)).toBe(NOT_OFFERED_LINE);
+    expect(r.snapshot(taskId).turns.map((turn) => turn.id)).toEqual(["q"]);
+  });
+
+  it("is never asked to name a task, whatever adapter there is for it", async () => {
+    const { record: r, db } = record();
+    const taskId = madeId(commit(r, "task.create", { botId: "oc", title: "Plan" }));
+    db.prepare(
+      `INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal)
+       VALUES ('m1', ?, 'person', 'Plan the garden', 'whole', 1, 1)`,
+    ).run(taskId);
+    let asked = 0;
+    const opencode = {
+      ...opencodeReady,
+      nameTask: async () => (asked++, "A name"),
+    };
+    const namer = createNamer({
+      record: r,
+      agents: new Map([["opencode", opencode]]),
+      resolveBot: async () => ({ folder: "/nowhere", agent: "opencode", instructions: "" }),
+    });
+    onTestFinished(() => namer.close());
+    const answer = await namer.callers["task.name.again"]!(
+      { taskId },
+      new AbortController().signal,
+    );
+    expect(answer).toMatchObject({ value: { status: "failed" } });
+    expect(asked).toBe(0);
+  });
+
+  it("leaves a Codex bot's copy, edit and picture as they were", () => {
+    const { record: r } = record();
+    for (const [kind, payload] of [
+      ["bot.duplicate", { botId: "bot-1", name: "Bot copy" }],
+      ["bot.update", { botId: "bot-1", label: "Work" }],
+    ] as const) {
+      expect(refusal(commit(r, kind, payload)), kind).toBeNull();
+    }
+  });
+
+  it("gives a copy its source's model choice as kept, not one made now", () => {
+    const { record: r, db } = record();
+    // Codex's bot chose its model on Work, then moved to its default: no choice counts there.
+    db.prepare(
+      "UPDATE bots SET model = 'm1', model_subscription = 'work', subscription = 'codex' WHERE id = 'bot-1'",
+    ).run();
+    const copy = madeId(commit(r, "bot.duplicate", { botId: "bot-1", name: "Bot copy" }));
+    expect(
+      db.prepare("SELECT model, model_subscription, subscription FROM bots WHERE id = ?").get(copy),
+    ).toEqual({ model: "m1", model_subscription: "work", subscription: "codex" });
   });
 });

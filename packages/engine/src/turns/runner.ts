@@ -96,22 +96,19 @@ export const SETTINGS_CHANGED_LINE =
   "This bot's settings changed as this was starting. Send it again.";
 
 /**
- * Whether the bot as resolved is the bot as the record has it now: the same agent, model, effort
- * and speed, and the same subscription as `resolveBot` takes it (its agent's default when the one
- * it names is not of its agent).
+ * What a turn runs on as the record has it now, for a task: its bot's agent, subscription (its
+ * agent's default when the one it names is not of its agent, as `resolveBot` takes it), model,
+ * effort, speed and model choice, and the task's own model. Compared before and after a bot is
+ * resolved, to tell whether any of them changed meanwhile.
  */
-function sameSetup(resolved: BotSetup, state: StateView, botId: string): boolean {
+function settingsOf(state: StateView, taskId: string, botId: string): string {
   const row = state.bot(botId);
-  if (row === undefined) return false;
+  const task = state.task(taskId);
+  if (row === undefined || task === undefined) return "";
   const named = state.subscription(row.subscription);
   const subscription = named?.agent === row.agent ? row.subscription : row.agent;
-  return (
-    resolved.agent === row.agent &&
-    (resolved.subscription ?? resolved.agent) === subscription &&
-    (resolved.model ?? null) === row.model &&
-    (resolved.effort ?? null) === row.effort &&
-    (resolved.fast ?? false) === row.fast
-  );
+  const { agent, model, effort, fast, modelSubscription } = row;
+  return JSON.stringify([agent, subscription, model, effort, fast, modelSubscription, task.model]);
 }
 
 /** How a bot runs: what `resolveBot` answers. */
@@ -936,21 +933,22 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const message = messages.find((each) => each.id === queued?.messageId);
     // Stopped or cancelled while it waited.
     if (queuedTask === undefined || message === undefined) return;
-    // The bot as resolved, held to the record as it is once resolving ends: its agent, subscription,
-    // model, effort and speed all as the record has them, and the task as it is now. Resolved again
-    // when any of them changed meanwhile, at most `RESOLVE_TRIES` times; then the turn fails and
-    // nothing starts. From here to its begin nothing waits, so the turn runs on one set of values.
+    // The bot as resolved, and the record as it was when resolving began: when any setting it runs
+    // on changed meanwhile, it is resolved again, at most `RESOLVE_TRIES` times, then the turn fails
+    // and nothing starts. From here to its begin nothing waits, so the turn runs on one set of
+    // values: the record's as they are now, the task's included.
     let task: Task = queuedTask;
     let bot: BotSetup | undefined;
     for (let tries = 1; ; tries++) {
-      bot = await resolveBot(task.botId);
+      const botId = task.botId;
+      const before = record.view((state) => settingsOf(state, task.id, botId));
+      bot = await resolveBot(botId);
       if (bot === undefined) {
         return finish(turn, "failed", { kind: "other", message: "This bot no longer exists." });
       }
-      const resolved = bot;
       const fresh = record.view((state) => ({
         task: state.task(task.id),
-        same: sameSetup(resolved, state, task.botId),
+        same: settingsOf(state, task.id, botId) === before,
       }));
       if (fresh.task === undefined) return;
       task = fresh.task;

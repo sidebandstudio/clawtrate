@@ -144,9 +144,9 @@ export function createNamer(options: NamerOptions): Namer {
     try {
       const bot = await unlessStopped(resolveBot(found.task.botId), signal);
       if (bot === "stopped") return NOT_SAVED;
-      // Never an agent this engine doesn't offer, whatever adapter there is for it.
-      const adapter =
-        bot === undefined || !isOffered(bot.agent) ? undefined : agents.get(bot.agent);
+      // Never a bot the record has on an agent this engine doesn't offer, whatever adapter there is.
+      const offered = record.view((state) => isOffered(state.bot(found.task.botId)?.agent));
+      const adapter = bot === undefined || !offered ? undefined : agents.get(bot.agent);
       if (bot === undefined || adapter?.nameTask === undefined) {
         return { status: "failed", reason: "noModel" };
       }

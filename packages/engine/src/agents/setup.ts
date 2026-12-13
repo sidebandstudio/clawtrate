@@ -732,7 +732,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const looked = stateOf(answer);
         if (records !== undefined && looked.state !== "not-found")
           quietly(() => records.remove(before));
-        const models = answer.found && answer.signedIn ? shellModels(answer.models) : null;
+        // A list is kept unless the program said it is signed out; it never says it is signed in.
+        const models =
+          answer.found && answer.signedIn !== false ? shellModels(answer.models) : null;
         const facts = seenThen ?? seenOf(answer.found ? answer : { signedIn: false });
         const chosen = seenThen !== undefined;
         // The version is what the program told the look before its models were read, if it did.
