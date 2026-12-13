@@ -131,7 +131,7 @@ test("F-099: a run stuck on a tool call that never returns reaches stopped withi
   expect(JSON.stringify(run.steps)).toContain("watch_build");
 });
 
-test("F-672: a question the bot can't go on without stays open past its wait, keeps its task waiting, takes one late answer from two windows, and a dismissed one no longer waits", async ({
+test("F-672: a question the bot can't go on without stays open past its wait, keeps its task waiting, keeps waiting after a message that doesn't answer it, takes one late answer from two windows, and a dismissed one no longer waits", async ({
   page,
 }) => {
   const { botId, key } = await botWithTask(page, "Greenshank", "Needs me");
@@ -160,6 +160,29 @@ test("F-672: a question the bot can't go on without stays open past its wait, ke
   await botRow(page, "Greenshank").click();
   await taskRow(page, "Greenshank", "Needs me").click();
   await expect(card).toHaveAttribute("data-state", "pending");
+  await expect(taskRow(page, "Greenshank", "Needs me")).toHaveAccessibleName(/, needs you$/);
+  // A message of the person's that doesn't answer it runs as a turn of its own: while it works the
+  // task shows that turn, and once it has finished the question is still open and the task needs
+  // you again. Only an answer or Dismiss settles the question.
+  await send(page, "Make a slow call");
+  await expect.poll(() => own.pausing()).toBe(1);
+  await expect(taskRow(page, "Greenshank", "Needs me")).toHaveAccessibleName(/, (working|queued)$/);
+  expect(await status(key)).toMatch(/^(running|queued)$/);
+  await expect(card).toHaveAttribute("data-state", "pending");
+  own.release();
+  await expect(said(page, "The checks passed.")).toBeVisible();
+  await expect
+    .poll(() => recorded(key, (state) => state.transcripts[key]?.runs.at(-1)?.state))
+    .toBe("completed");
+  await expect(taskRow(page, "Greenshank", "Needs me")).toHaveAccessibleName(/, needs you$/);
+  await expect.poll(() => status(key)).toBe("waiting");
+  await expect(card).toHaveAttribute("data-state", "pending");
+  await expect(card.getByRole("radio", { name: /Lake loop/ })).toBeEnabled();
+  await page.reload();
+  await botRow(page, "Greenshank").click();
+  await taskRow(page, "Greenshank", "Needs me").click();
+  await expect(card).toHaveAttribute("data-state", "pending");
+  await expect(card.getByRole("radio", { name: /Lake loop/ })).toBeEnabled();
   await expect(taskRow(page, "Greenshank", "Needs me")).toHaveAccessibleName(/, needs you$/);
   // A second window shows the same open card. Both press at once: one answer is taken.
   const other = await page.context().newPage();
@@ -199,8 +222,8 @@ test("F-672: a question the bot can't go on without stays open past its wait, ke
   await expect(taskRow(other, "Greenshank", "Needs me")).not.toHaveAccessibleName(/, needs you$/);
   await other.close();
 
-  // Another task waits the same way past its wait. The engine has no session to reset; dismissed,
-  // its question is closed, the task no longer waits, and nothing goes to the bot.
+  // Another task waits the same way past its wait. Dismissed, its question is settled: the task no
+  // longer waits, and nothing goes to the bot.
   const againKey = await seedTask(own.url, botId, "Needs me again");
   await openTask(page, "Greenshank", "Needs me again");
   await send(page, "Another needed question for you");
