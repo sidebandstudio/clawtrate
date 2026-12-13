@@ -853,7 +853,7 @@ describe("a bot whose subscription is used up", () => {
   /** Juniper's failed run, as the record has it, on the ordinary failure card at `now`. */
   const ordinaryCard = (
     state: ClawtrateState,
-    error: { kind: string; resetsAt?: number; subscription?: string },
+    error: { kind: string; resetsAt?: number; subscription?: string; message?: string },
     now = NOW,
   ) => {
     const run = {
@@ -918,7 +918,7 @@ describe("a bot whose subscription is used up", () => {
     expect(none).not.toContain(RESET);
   });
 
-  it("a turn with no reset time, once its subscription's later mark has passed: the ordinary card with Try again", () => {
+  it("a turn with no reset time, once its subscription's later mark has passed: the ordinary card says it hit a usage limit, with Try again", () => {
     // It ran out with no time given; a later turn marked Work until UNTIL, which has passed, and
     // the record held here hasn't been read since.
     const state = recordWith({ work: UNTIL });
@@ -927,22 +927,47 @@ describe("a bot whose subscription is used up", () => {
     expect(usedUpOf({ error: forNow }, state.accounts.accounts, UNTIL)).toBeNull();
     const html = ordinaryCard(state, forNow, UNTIL + MIN);
     expect(html).not.toContain('data-testid="used-up"');
-    expect(html).toContain("The reason is under Details.");
+    expect(times(html, LIMIT)).toBe(1);
+    expect(html).not.toContain("The reason is under Details.");
     expect(times(html, ">Try again<")).toBe(1);
-    expect(html).not.toContain(LIMIT);
     expect(html).not.toContain(RESET);
   });
 
-  it("a turn that names its subscription, past its reset or no longer used up: the card as it was", () => {
+  it("a turn that names its subscription, at or past its reset or no longer used up: it hit a usage limit, once, no time", () => {
     const named = { kind: "usage-limit", resetsAt: UNTIL, subscription: "work" };
     for (const html of [
+      ordinaryCard(recordWith({ work: UNTIL }), named, UNTIL),
       ordinaryCard(recordWith({ work: UNTIL }), named, UNTIL + MIN),
       ordinaryCard(recordWith({}), named),
     ]) {
       expect(html).toContain('data-testid="turn-error"');
-      expect(html).toContain("The reason is under Details.");
-      expect(html).not.toContain(LIMIT);
+      expect(html).not.toContain('data-testid="used-up"');
+      expect(times(html, LIMIT)).toBe(1);
+      expect(html).not.toContain("The reason is under Details.");
       expect(html).not.toContain(RESET);
+      expect(html).not.toMatch(/used up|Move to/);
+      expect(times(html, ">Try again<")).toBe(1);
+    }
+  });
+
+  it("past the used-up card, with or without the provider's words, its subscription gone or moved: the same reason", () => {
+    const named = { kind: "usage-limit", resetsAt: UNTIL, subscription: "work" };
+    const cases = [
+      // Its provider's words kept, or none given.
+      ordinaryCard(recordWith({ work: UNTIL }), named, UNTIL + MIN),
+      ordinaryCard(recordWith({ work: UNTIL }), { ...named, message: "" }, UNTIL + MIN),
+      // The subscription it ran on is gone, with its reset still ahead: no time either.
+      ordinaryCard(recordWith({ work: UNTIL }), { ...named, subscription: "gone" }),
+      // Out with no time, the bot since moved off it and its mark passed.
+      ordinaryCard(recordWith({ work: NOW - MIN }), { kind: "usage-limit", subscription: "work" }),
+    ];
+    // The provider's own words stay under Details, which the card still offers.
+    expect(cases[0]).toContain(">Details<");
+    for (const html of cases) {
+      expect(times(html, LIMIT)).toBe(1);
+      expect(html).not.toContain(RESET);
+      expect(html).not.toContain("The model's provider refused the request.");
+      expect(html).not.toContain('data-testid="used-up"');
     }
   });
 
