@@ -96,7 +96,7 @@ test.describe("1440", () => {
     const row = (name: string) => view(page).getByTestId("routine-row").filter({ hasText: name });
     await expect(view(page).getByTestId("routine-row")).toHaveCount(8);
     await expect(row("Morning digest")).toContainText(
-      "Weekdays at 8:00 AM, New York · Next tomorrow 8:00 AM · Last today, started",
+      "Weekdays at 8:00 AM, New York · Next tomorrow 8:00 AM · Last today, done",
     );
     await expect(row("Nightly backup check")).toContainText("Last today, failed");
     await expect(row("Inbox tidy-up")).toContainText("Paused · Fridays at 4:00 PM, New York");
@@ -238,7 +238,7 @@ test.describe("1440", () => {
     const runs = view(page).getByTestId("run-row");
     await expect(runs).toHaveCount(6);
     // A run says how it went and why; the engine keeps no duration, usage or model for it.
-    await expect(runs.nth(0)).toHaveText(/Started$/u);
+    await expect(runs.nth(0)).toHaveText(/Done$/u);
     await expect(runs.nth(2)).toContainText("Failed: That bot is not ready.");
     await expect(runs.nth(3)).toContainText("Skipped: Its last run has not finished.");
     await expect(view(page).getByTestId("run-list")).not.toContainText("tokens");
