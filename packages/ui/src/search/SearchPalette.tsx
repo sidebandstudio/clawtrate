@@ -36,6 +36,7 @@ import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { findIn, indexLinks } from "./match.ts";
 import {
   announcement,
+  asksRoutines,
   botRowName,
   Deadline,
   FIRST_ROWS,
@@ -233,6 +234,7 @@ export function SearchPalette({
   const gatewayName = gatewayLabel(state.connection.gatewayUrl);
   // On the engine, the machine searched, as its lines name it.
   const where = state.connection.engine ? machineName(state.connection) : undefined;
+  const routinesAsked = asksRoutines(state.connection);
   const botsById = useMemo(() => new Map(state.bots.map((bot) => [bot.id, bot])), [state.bots]);
   const taskByKey = useMemo(
     () => new Map(Object.values(state.tasksByBot).flatMap((list) => list.map((t) => [t.key, t]))),
@@ -411,7 +413,7 @@ export function SearchPalette({
         return;
       }
       void searchMessages(gen, q);
-      void routinePage(gen, q, 0);
+      if (asksRoutines(now.connection)) void routinePage(gen, q, 0);
       // Files only of the bots the sidebar lists (F-562).
       const fileBots = listedBots(now, latest.current.kept);
       if (q.length < 2) setFiles({ status: "short" });
@@ -807,7 +809,7 @@ export function SearchPalette({
       searching: false,
     });
 
-    out.push(routinesGroup());
+    if (routinesAsked) out.push(routinesGroup());
 
     const settingRows: Row[] = settingEntries(state.connection.engine === true)
       .filter(
@@ -1087,6 +1089,7 @@ export function SearchPalette({
     state.discovery,
     state.connection.engine,
     where,
+    routinesAsked,
     tasks,
     taskByKey,
     botsById,
@@ -1327,7 +1330,9 @@ export function SearchPalette({
             aria-controls="s-results"
             aria-autocomplete="list"
             aria-activedescendant={query ? activeId : undefined}
-            placeholder="Search bots, tasks, messages, files, links, routines and settings"
+            placeholder={
+              routinesAsked ? SEARCH_WORDS.placeholder : SEARCH_WORDS.placeholderOnEngine
+            }
             maxLength={MAX_SEARCH_QUERY_CHARS}
             autoComplete="off"
             spellCheck={false}
