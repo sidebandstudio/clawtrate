@@ -27,7 +27,14 @@ export type ImportStarted =
 
 /** The refusal a start settled before it came is given, under its id. */
 export const SETTLED_LINE = "That import was settled before it arrived, so it didn't start.";
-/** For every target `import.settle` can't settle: the same words whatever is kept under it. */
+/**
+ * For every target `import.settle` can't settle, the same words whatever is kept under it: another
+ * format, malformed, an `effect:` id, its own id, a settle not under the id made from its target
+ * (all refused at the server, before the record), or a target held by another kind's receipt
+ * (refused here). Apart from "reserved id", which the server gives first, before scopes, to any
+ * command sent under a start's or a settle's id for the wrong kind. Neither gives back or changes
+ * anything kept.
+ */
 export const NOT_SETTLEABLE = "That isn't a start that can be settled.";
 
 export const IMPORT_STARTED_READERS: Record<string, Reader> = {
