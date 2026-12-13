@@ -126,6 +126,8 @@ function view(state: ClawtrateState, nav: Partial<RoutinesNav> = {}): string {
     createElement(RoutinesView, {
       state,
       info,
+      // The fixture's verified engine.
+      owner: state.connection.gatewayId,
       nav: { ...ROUTINES_HOME, ...nav },
       onNav: () => {},
       onClose: () => {},

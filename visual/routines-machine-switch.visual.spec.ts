@@ -120,6 +120,46 @@ const without = (page: Page, id: string) =>
     }));
   }, id);
 
+/** The host takes a delete at once; its reply to this window waits for `releaseDelete()`. */
+const holdDeleteReply = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as {
+      clawtrateFixture: { invoke: (command: { type: string }) => Promise<unknown> };
+      releaseDelete?: () => void;
+    };
+    const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+    w.clawtrateFixture.invoke = (command) => {
+      if (command.type !== "removeRoutine") return invoke(command);
+      const answer = invoke(command);
+      return new Promise((resolve, reject) => {
+        w.releaseDelete = () => void answer.then(resolve, reject);
+      });
+    };
+  });
+
+/** Deletes the routine whose page is open, from its More menu. */
+async function deleteOpen(page: Page) {
+  await view(page).getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "Delete…" }).click();
+  await page
+    .getByTestId("routine-delete")
+    .getByRole("button", { name: "Delete", exact: true })
+    .click();
+}
+
+/** Routines left for the conversation, from its page or its home. */
+async function closeRoutines(page: Page) {
+  const toList = view(page).getByRole("button", { name: "Back to routines" });
+  if (await toList.count()) await toList.first().click();
+  await view(page).getByRole("button", { name: "Back to conversation" }).click();
+  await expect(view(page)).toHaveCount(0);
+}
+
+const openRoutines = async (page: Page) => {
+  await page.getByRole("button", { name: "Routines", exact: true }).click();
+  await expect(view(page)).toBeVisible();
+};
+
 /** The new machine's Routines home: the list, with nothing of the page that was open. */
 async function expectHomeWithout(page: Page, gone: string) {
   await expect(view(page)).toBeVisible();
@@ -218,6 +258,86 @@ test.describe("Routines across a change of machine", () => {
     await expect(view(page).getByTestId("routine-deleted")).toHaveCount(0);
     expect(await writes(page)).toEqual([]);
   });
+
+  /**
+   * Ways Routines leaves the screen while A's delete is out and its confirmation waits (a person
+   * can't close it then), B confirming meanwhile: a notification opening a conversation, and
+   * Settings opened with its shortcut.
+   */
+  const LEAVES = {
+    "left for a conversation a notification opened": async (
+      page: Page,
+      routines: "missing" | "same",
+    ) => {
+      await page.evaluate(() => {
+        const w = window as unknown as {
+          clawtrateFixture: Fixture;
+          clawtrateNotifications: { choose(target: unknown): void };
+        };
+        const state = w.clawtrateFixture.getState();
+        const task = state.tasksByBot["otto"]![0]!;
+        w.clawtrateNotifications.choose({
+          gatewayId: state.connection.gatewayId,
+          botId: "otto",
+          taskKey: task.key,
+          sessionId: task.sessionId ?? "",
+          card: null,
+        });
+      });
+      await expect(view(page)).toHaveCount(0);
+      await toMachineB(page, routines);
+      await openRoutines(page);
+    },
+    "covered by Settings while B confirms": async (page: Page, routines: "missing" | "same") => {
+      await page.keyboard.press("ControlOrMeta+,");
+      await expect(page.getByTestId("settings")).toBeVisible();
+      await toMachineB(page, routines);
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("settings")).toHaveCount(0);
+      if (!(await view(page).count())) await openRoutines(page);
+    },
+  };
+  for (const [leave, away] of Object.entries(LEAVES)) {
+    for (const routines of ["missing", "same"] as const) {
+      test(`a delete's reply from A after Routines was ${leave}, a routine on B opened: one delete, nothing on B (B ${routines === "same" ? "with" : "missing"} the id)`, async ({
+        page,
+      }) => {
+        await openPage(page, "Plan the week", `${ADMIN}&notify=on`);
+        await holdDeleteReply(page);
+        await deleteOpen(page);
+        await expect.poll(() => writes(page)).toEqual(["removeRoutine"]);
+        await away(page, routines);
+        await row(page, "Water the orchard").locator(".r-row-main").click();
+        await expect(heading(page, "Water the orchard")).toBeVisible();
+        // A's reply comes back now.
+        await page.evaluate(() => (window as unknown as { releaseDelete(): void }).releaseDelete());
+        await page.waitForTimeout(300);
+        await expect(heading(page, "Water the orchard")).toBeVisible();
+        // Nothing says it anywhere, live regions included.
+        await expect(page.getByText("Deleted Plan the week")).toHaveCount(0);
+        expect(await writes(page)).toEqual(["removeRoutine"]);
+      });
+    }
+  }
+
+  for (const routines of ["missing", "same"] as const) {
+    test(`Routines opened while A reconnects, one of A's routines chosen, then B confirms: B's own home (B ${routines === "same" ? "with" : "missing"} the id)`, async ({
+      page,
+    }) => {
+      await openPage(page, "Plan the week");
+      await closeRoutines(page);
+      // A is away at the same target, its list kept; Routines is opened from it.
+      await setConnection(page, { status: "reconnecting" });
+      await openRoutines(page);
+      await row(page, "Plan the week").locator(".r-row-main").click();
+      await expect(heading(page, "Plan the week")).toBeVisible();
+      await toMachineB(page, routines);
+      await expectHomeWithout(page, "Plan the week");
+      await expect(heading(page, "Water the orchard")).toHaveCount(0);
+      await expect(row(page, "Water the orchard")).toHaveCount(1);
+      expect(await writes(page)).toEqual([]);
+    });
+  }
 
   test("a genuine removal on the routine's own engine says deleted", async ({ page }) => {
     await openPage(page, "Plan the week");

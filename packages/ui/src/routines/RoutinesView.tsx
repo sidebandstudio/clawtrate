@@ -986,6 +986,13 @@ export function RoutinesView({
     shownStamp(state.connection),
   );
   const [editor, setEditor] = useState<EditorTarget | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [deleting, setDeleting] = useState<Routine | null>(null);
   const [menu, setMenu] = useState<{ routine: Routine; x: number; y: number } | null>(null);
   const edit = (target: EditorTarget) => admin && setEditor(target);
@@ -1299,6 +1306,9 @@ export function RoutinesView({
           shown={shownStamp(state.connection)}
           onCancel={() => setDeleting(null)}
           onDeleted={() => {
+            // A reply that comes back once this view is gone (closed, covered, another machine)
+            // is said, focused and followed nowhere.
+            if (!mounted.current) return;
             announce(`Deleted ${deleting.name}`);
             setDeleting(null);
             onNav({ ...nav, routine: null, run: null });
