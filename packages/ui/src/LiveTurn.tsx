@@ -5,8 +5,8 @@
 // messages between bots are the cards' own (./cards).
 
 import { requestProvidersPage } from "./bots/providers-page.ts";
-import { ranOn, usedUpOf } from "./bots/runs-on-words.ts";
-import { UsedUp } from "./bots/UsedUp.tsx";
+import { ranOn, RUNS_ON_WORDS, usedUpOf } from "./bots/runs-on-words.ts";
+import { untilWords, UsedUp } from "./bots/UsedUp.tsx";
 import { useNow } from "./usage/parts.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
@@ -412,6 +412,14 @@ export function RunEnding({
   const { notRun, repeated, cause, title, reason, details, resentAway, ...planned } = refused
     ? { ...error, reason: run.error?.message ?? error.reason, details: null }
     : error;
+  // On the engine, a usage-limited turn the used-up card doesn't take (one that names no
+  // subscription, or whose subscription is no longer used up): the reason the record types, and
+  // the reset time it reported while that is still ahead. Nothing is named, moved or run from it.
+  const limited = connection?.engine === true && run.error?.kind === "usage-limit";
+  const limitResets =
+    limited && run.error?.resetsAt !== undefined && run.error.resetsAt > now
+      ? run.error.resetsAt
+      : null;
   // On the engine, Try again sends the run's own message again, with its links and files, from
   // what the engine holds: what this device still holds of it doesn't matter there.
   const again = connection?.engine === true && run.anchorItemId ? run.anchorItemId : null;
@@ -651,7 +659,12 @@ export function RunEnding({
           </button>
         </p>
       ) : (
-        <p className="turn-error-reason">{reason}</p>
+        <p className="turn-error-reason">{limited ? RUNS_ON_WORDS.turnUsageLimit : reason}</p>
+      )}
+      {limitResets !== null && (
+        <p className="turn-error-reason">
+          {RUNS_ON_WORDS.reportedReset(untilWords(limitResets, now))}
+        </p>
       )}
       {repeated && !computerUseOff && (
         <p className="turn-error-reason">

@@ -24,6 +24,10 @@ export const RUNS_ON_WORDS = {
   usedUp: (subscription: string, until: string) => `${subscription} is used up until ${until}.`,
   /** "Claude Code · Max is used up for now.": the agent gave no time it resets. */
   usedUpForNow: (subscription: string) => `${subscription} is used up for now.`,
+  /** A usage-limited turn the used-up card doesn't take: the reason, which no account is named by. */
+  turnUsageLimit: "This turn hit a usage limit.",
+  /** "The reported reset time is 4:20 PM.": the time that turn reported, while still ahead. */
+  reportedReset: (time: string) => `The reported reset time is ${time}.`,
   /** "Move to Codex · Plus" */
   moveTo: (subscription: string) => `Move to ${subscription}`,
   /** "Otto now runs on Codex · Plus." */
