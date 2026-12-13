@@ -746,6 +746,13 @@ describe("a bot a newer build made on an agent this one doesn't offer, kept as i
     const sendNow = commit(r, "queued.send-now", { messageId: "m2" });
     expect(refusal(sendNow)).toBe(NOT_OFFERED_LINE);
     expect(r.snapshot(taskId).turns.map((turn) => turn.status)).toEqual(["queued", "failed"]);
+    // Replayed, by its own id or by another command: no second turn, and still nothing starts.
+    const id = "requeue-once";
+    r.commit({ id, kind: "message.requeue", payload: { messageId: "m1" }, at: 5000 });
+    r.commit({ id, kind: "message.requeue", payload: { messageId: "m1" }, at: 5000 });
+    commit(r, "message.requeue", { messageId: "m1" });
+    expect(r.snapshot(taskId).turns.map((turn) => turn.status)).toEqual(["queued", "failed"]);
+    expect(starts()).toBe(startsBefore);
   });
 
   it("is never asked to name a task, whatever adapter there is for it", async () => {
