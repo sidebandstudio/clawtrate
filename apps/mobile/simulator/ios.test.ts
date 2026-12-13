@@ -7535,7 +7535,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: hidden controls: a task has no Computer row, Settings no Home and chats, Usage only the limits, the composer no skill to attach, and a held message no Reply",
+    "on the engine: hidden controls: a task has no Computer row, Settings no Home and chats, Usage only the limits, and the composer no skill to attach; a held message still offers Reply",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -7559,7 +7559,7 @@ describe("the iOS app", () => {
             notSee({ id: "token-chip" }),
           ]);
           await shoot(`engine-hidden-composer-${tag}`, "dark");
-          // Held, the bot's reply offers React and Copy but no Reply: the engine keeps no reply's
+          // Held, the bot's sent reply offers Reply, React and Copy: the engine keeps a reply's
           // reference. Sent once: Ada's second turn holds until it is stopped.
           if (tag === "default")
             await steps("engine-hidden-reply", [
@@ -7568,9 +7568,9 @@ describe("the iOS app", () => {
               waitGone({ id: "stop" }, 60_000),
               { longPressOn: { text: lit(ENGINE_REPLY) } },
               waitFor("Select Text", 10_000),
+              see("Reply"),
               see("React"),
               see("Copy"),
-              notSee("Reply"),
               tap("Cancel"),
               waitGone("Select Text", 10_000),
             ]);
