@@ -195,8 +195,6 @@ The client packages from 2026.11.x also report protocol 4. The gateway research 
   - `MAX_SETTING_VALUE_CHARS` 2,000: one of OpenClaw's settings' values, waiting, written or read back
   - `MAX_SETUP_CODE_HOST_CHARS` 253: the host name a pasted setup code's screen keeps, as read from the code
   - `MAX_STEP_BODY_CHARS` 2,048: step texts
-  - `MAX_T3_ADDRESS_CHARS` 2,048: the address a person gives to connect T3 Code to the gateway (`t3-code.ts`; refused when longer, never kept in the state)
-  - `MAX_T3_HASH_CHARS` 256: the settings' hash Clawtrate's T3 Code receipt holds in the person's gateway preferences (`t3-code.ts`; a longer one is no receipt, never kept in the state)
   - `MAX_TASK_LINE_CHARS` 1,024: task lines
   - `MAX_TEXT_BLOCK_CHARS` 16,384: a history item's text blocks, the words of a person's message or a bot's reply, as much as the live reply keeps, so a reply does not lose its end when history's row takes the live one's place, and the history page asks `chat.history` for that much text a row (`maxChars`, with a tool's plain-text result at the gateway's default 8,000, `toolResultMaxChars`) (#1257)
   - `MAX_TITLE_CHARS` 256: step titles
@@ -901,11 +899,10 @@ After a sign-in or a key save, Clawtrate reads the bot it was for, then one othe
 - **The read that shows the new account confirms it.** The target bot's own read, the first of the two, sent once the gateway has answered the save, confirms the sign-in when it lists an account that wasn't there before the press (a profile id not among the accounts read before it). The other bot's read only says where the account landed, so from the target's answer it gets 3 seconds in all: its first try and the retry 1 second later. When it hasn't answered by then, the read is let go (a late answer reaches nothing) and the screen is the confirmed one ("Key saved" or "Connected to …") without the line that says where. The account list's own reads are not used to guess it. After an auth change meets a refreshing read, OpenClaw 2026.11.11 and 2026.11.12 refuse every bot but the one saved to for more than five minutes (#1292), so waiting longer would not bring the line. "Signed in, not confirmed" stays for a target read that can't be had, or one that shows nothing new (a key saved over an account already listed); the target's own read keeps the whole bound. The lock checks after it are made as before; a bot whose read is refused is said unchecked.
 - **Every other status read reads as before.** The accounts load (four at a time), Check now and the machines page are not asked again; since #1631 the load and Check now ask again OpenClaw 2026.12.1's refusal while it rebuilds its catalogue, which passes in a moment, and that one only ("An account read refused as superseded is asked again"). A save's answer waits while refreshing status reads are under way (OpenClaw refreshes its accounts one refresh at a time), so Clawtrate adds no reads beside one.
 
-| Owner                  | What it limits                                                                    | Milliseconds |
-| ---------------------- | --------------------------------------------------------------------------------- | ------------ |
-| Sign-in confirmation   | The two reads that confirm a sign-in, their attempts and waits together           | 20,000       |
-| Unlock's newer read    | A read of the bot sent after Unlock's own and still out, before the press decides | 2,000        |
-| Where a sign-in landed | The other bot's read once the target's read has shown the account                 | 3,000        |
+| Owner                  | What it limits                                                          | Milliseconds |
+| ---------------------- | ----------------------------------------------------------------------- | ------------ |
+| Sign-in confirmation   | The two reads that confirm a sign-in, their attempts and waits together | 20,000       |
+| Where a sign-in landed | The other bot's read once the target's read has shown the account       | 3,000        |
 
 ## Development gateway
 

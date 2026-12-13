@@ -81,9 +81,6 @@
 //                             host's reply to it was lost with the link
 //   modelsave=hold            a Models save is never answered, as while OpenClaw restarts;
 //                             fail: it fails before it is sent, and the change stays held
-//   clear=<status>            how Unlock or Clear order ends (default cleared): refused, unanswered,
-//                             kept, unread, moved (the order is Home's alone), unsent, or hold
-//                             (sending until releaseClear(), then cleared)
 
 import { isUpdateRunScene, type UpdateRunScene } from "./openclaw-update.ts";
 import { GATEWAY_ID } from "./bridge-fixture.ts";
@@ -224,8 +221,6 @@ export type AccountParams = {
   openclawRun: UpdateRunScene | null;
   /** The OpenClaw version the gateway runs, when the address names one. */
   version: string | null;
-  /** How Unlock or Clear order ends, when the address names it. */
-  clear: string | null;
   /** Settings › Models' last change, when the address names one: held or since. */
   models: "held" | "since" | "refused" | "long" | "cut" | "indirect" | "indirectlong" | null;
   /** A Models save is never answered. */
@@ -326,7 +321,6 @@ export function accountParams(params: URLSearchParams): AccountParams {
     version: /^\d{4}\.\d{1,2}\.\d{1,3}$/.test(params.get("version") ?? "")
       ? params.get("version")
       : null,
-    clear: params.get("clear"),
     models: ["held", "since", "refused", "long", "cut", "indirect", "indirectlong"].includes(
       params.get("models") ?? "",
     )
@@ -412,7 +406,6 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   allowlist: false,
   openclawRun: null,
   version: null,
-  clear: null,
   models: null,
   modelsHold: false,
   modelsFail: false,
@@ -420,15 +413,6 @@ export const NO_ACCOUNT_PARAMS: AccountParams = {
   claudeCode: null,
   modellist: null,
   undo: null,
-};
-
-/** The fixture's endings of an Unlock or Clear that keep the order, with the words each carries. */
-const CLEAR_WORDS: Partial<Record<NonNullable<AccountsState["clear"]>["status"], string | null>> = {
-  refused: "auth profile order is temporarily unavailable",
-  unanswered: "gateway request timeout for models.authOrderSet",
-  kept: null,
-  unread: null,
-  unsent: "The gateway says its account status is unavailable.",
 };
 
 const MINUTE = 60_000;
@@ -2590,81 +2574,6 @@ export function accountCommand(
           );
         });
       return Promise.resolve(save());
-    }
-    case "clearBotOrder": {
-      // As the engine ends a press (`clearOrder`): the state from the read after it.
-      // As the host does (`requireSameGateway`): a press confirmed for another gateway sends nothing.
-      if (!sameStamp(command.stamp, gatewayStamp(get().connection)))
-        return Promise.reject(
-          new Error("This change was made for another gateway, so nothing was sent."),
-        );
-      const end = params.clear ?? "cleared";
-      // The gateway it was pressed for: a held press released on another writes nothing.
-      const asked = get().connection.gatewayId;
-      const outcome = (status: NonNullable<AccountsState["clear"]>["status"]) => {
-        const now = Date.now();
-        put((a) => ({
-          ...a,
-          clear: {
-            id: command.press,
-            gatewayId: asked,
-            botId: command.botId,
-            provider: command.provider,
-            kind: command.kind,
-            account: command.account,
-            status,
-            error: CLEAR_WORDS[status] ?? null,
-            at: now,
-            sentSeq: status === "sending" ? null : 1,
-            checkedSeq: status === "cleared" ? 2 : null,
-            checkedAt: status === "cleared" ? now : null,
-          },
-        }));
-      };
-      const order = (ids: string[] | null) =>
-        put((a) => ({
-          ...a,
-          bindings: a.bindings.map((b) =>
-            b.botId === command.botId
-              ? {
-                  ...b,
-                  order: ids ? { ids, stored: true, configured: null } : null,
-                  evidence: {
-                    ...b.evidence,
-                    status: ids ? "other" : "none",
-                    checkedAt: Date.now(),
-                    lostAt: null,
-                    // The press's own read, as the engine numbers it (`clearShown`).
-                    readSeq: 2,
-                    attemptSeq: 2,
-                    startedSeq: 2,
-                    readGateway: asked,
-                    providerRead: true,
-                  },
-                }
-              : b,
-          ),
-        }));
-      outcome("sending");
-      if (end === "hold")
-        return new Promise<void>((resolve) => {
-          (globalThis as unknown as { releaseClear: () => void }).releaseClear = () => {
-            if (get().connection.gatewayId === asked) {
-              order(null);
-              outcome("cleared");
-            }
-            resolve();
-          };
-        });
-      if (end === "moved") {
-        order(["openai:home"]);
-        outcome("moved");
-      } else if (end in CLEAR_WORDS) outcome(end as keyof typeof CLEAR_WORDS);
-      else {
-        order(null);
-        outcome("cleared");
-      }
-      return Promise.resolve();
     }
     case "setModelDefaults": {
       // As the host does when another gateway is here (`requireSameGateway`): nothing is sent.
