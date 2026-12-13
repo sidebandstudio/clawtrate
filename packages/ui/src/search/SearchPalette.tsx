@@ -281,10 +281,11 @@ export function SearchPalette({
   /** The pause after typing before a query is asked: one at a time, cleared by every restart. */
   const debounce = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   /**
-   * The engine this palette belongs to: the one it opened on, or the first to welcome it. Kept
-   * across a drop; another engine in its place closes the palette.
+   * The engine this palette belongs to: the last one to welcome this client when it opened (its
+   * id stays while the client reconnects, so a palette opened in a drop belongs to it too), or,
+   * opened before any welcome, the first to welcome it. Another engine in its place closes it.
    */
-  const bound = useRef<string | null>(stampOf(state.connection)?.gatewayId ?? null);
+  const bound = useRef<string | null>(state.connection.gatewayId);
   /** The connection each generation was started on: every read of it carries this, and only this. */
   const genStamp = useRef<{ gen: number; stamp: HelloStamp | null }>({ gen: 0, stamp: null });
   /** On the engine: before its first welcome too, when the host runs on it. */

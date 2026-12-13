@@ -563,4 +563,35 @@ describe("the palette over the engine client's queue: another engine takes the a
     expect(messages).toBe(1);
     at.viewer.dispose();
   });
+
+  // Opened while the client reconnects to A: the palette belongs to A, though no search can go.
+  for (const opening of ["first opened", "closed and opened again"] as const)
+    it(`F-033: ${opening} while reconnecting from A, the text typed, B welcomes: B gets none of it, the palette closes and holds no text when reopened`, async () => {
+      const a = await engine([]);
+      const me = await peer(a.address);
+      for (const name of ["Clover", "Daisy"]) await bot(me, name);
+      const before = opening === "closed and opened again" ? await mount(me) : null;
+      const b = await replace(me, a);
+      expect(me.client.state.connection).toMatchObject({
+        status: "reconnecting",
+        gatewayId: a.engineId,
+      });
+      if (before !== null) {
+        await before.refresh();
+        await act(async () => tree?.unmount());
+        tree = null;
+        before.viewer.dispose();
+      }
+      const at = await mount(me);
+      await at.type("garden");
+      await PAUSE();
+      await b.welcome();
+      await at.refresh();
+      await PAUSE();
+      await settle();
+      expect(readsWith(me, "garden")).toEqual([]);
+      expect(at.closes()).toBe(1);
+      await reopenedHoldsNothing(me);
+      at.viewer.dispose();
+    });
 });
