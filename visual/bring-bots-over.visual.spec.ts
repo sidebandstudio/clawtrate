@@ -711,6 +711,50 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("after-undo"));
       });
 
+      test("after Undo of a run again later: its chats went, one written in since stayed", async ({
+        page,
+      }) => {
+        const opened = await choose(page, theme, AGAIN);
+        await opened.getByRole("button", { name: "Bring over what's new" }).click();
+        await running(page, { ...RUNNING, bots: { done: 0, total: 2 } });
+        await answers(page, {
+          importResult: {
+            id: "i1",
+            status: "done",
+            bots: [
+              {
+                source: AGAIN[0]!.source,
+                botId: "otto",
+                came: { chats: 6 },
+                left: {},
+                paused: 0,
+                added: 6,
+              },
+              {
+                source: AGAIN[2]!.source,
+                botId: "wren",
+                came: { chats: 3, skills: 1 },
+                left: {},
+                paused: 0,
+              },
+            ],
+          },
+          importUndo: {
+            each: [
+              { removed: 1, notRemoved: 0, unsure: 0, kept: 1 },
+              { removed: 1, notRemoved: 0, unsure: 0 },
+            ],
+          },
+        });
+        await running(page, null);
+        await expect(opened.getByRole("heading", { name: "2 bots are here" })).toBeVisible();
+        await opened.getByRole("button", { name: "Undo" }).click();
+        await expect(opened.getByTestId("bring-removed")).toHaveText(
+          "Removed the 1 bot and 5 chats brought over, and kept 1 chat that has new messages. Nothing changed in OpenClaw.",
+        );
+        await picture(page, name("after-undo-chats"));
+      });
+
       test("the notice when it ended with the sheet closed, and Show", async ({ page }) => {
         const opened = await bringing(page, theme);
         await opened.getByRole("button", { name: "Close" }).click();
