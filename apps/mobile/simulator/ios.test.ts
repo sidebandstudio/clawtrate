@@ -5546,10 +5546,11 @@ describe("the iOS app", () => {
         simctlOnce(["push", env.device, env.bundle, file]);
         const banner = { text: `.*${lit(words)}.*` };
         // Its banner is gone before Maestro starts looking; Notification Center keeps it.
+        // A tap while Notification Center still slides in doesn't take: tapped again until it goes.
         await steps(`${name}-tap`, [
           { swipe: { start: "15%,1%", end: "15%,70%", duration: 600 } },
           waitFor(banner, 30_000),
-          tap(banner),
+          ...tapUntilGone(banner, banner, `Notification ${delivered}`),
         ]);
       };
       const asking = { text: ".*Would Like to Send You Notifications.*" };
@@ -5570,10 +5571,16 @@ describe("the iOS app", () => {
         typeInto("composer-field", "Water the beds"),
         waitFor({ id: "send" }),
         tap({ id: "send" }),
-        waitFor(asking, 30_000),
-        tap({ text: "Allow" }),
-        waitGone(asking, 10_000),
+        // The Duo's run showed no dialog here: it is answered when it shows.
+        { extendedWaitUntil: { visible: asking, timeout: 30_000, optional: true } },
+        {
+          runFlow: {
+            when: { visible: asking },
+            commands: [tap({ text: "Allow" }), waitGone(asking, 10_000)],
+          },
+        },
         waitFor(lit(ENGINE_REPLY), 120_000),
+        notSee(asking),
       ]);
 
       await deliverAway("notification-tap-approval", "approval", {
