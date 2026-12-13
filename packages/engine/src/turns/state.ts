@@ -48,6 +48,14 @@ const RETRY_OF = `(SELECT retries.turn_id FROM retries WHERE retries.retry_turn_
 export const TURNS = `SELECT turns.*, ${HANDED} AS handed, ${HANDOFFS} AS handoffs_json,
   ${RETRY} AS retry_json, ${RETRY_OF} AS retry_of FROM turns`;
 
+/**
+ * The items' rows as `toItem` reads them, each a call that started a task with that task's first
+ * turn, as the handoff made by this very turn's call bound it.
+ */
+export const ITEMS = `SELECT items.*, (SELECT turn_id FROM handoffs
+    WHERE handoffs.task_id = items.started_task_id AND handoffs.source_turn_id = items.turn_id)
+  AS started_turn_id FROM items`;
+
 /** A row of `TURNS`. */
 export const toTurn = (row: Row): Turn => ({
   id: String(row.id),
@@ -110,6 +118,7 @@ const toHandoff = (row: Row): Handoff => ({
   stop: orNull(row.stop, String) as HandoffStop | null,
 });
 
+/** A row of `ITEMS`. */
 export const toItem = (row: Row): WorkItem => ({
   id: String(row.id),
   turnId: String(row.turn_id),
@@ -120,6 +129,7 @@ export const toItem = (row: Row): WorkItem => ({
   detail: JSON.parse(String(row.detail_json)) as unknown,
   ordinal: Number(row.ordinal),
   ...(row.started_task_id == null ? {} : { startedTaskId: String(row.started_task_id) }),
+  ...(row.started_turn_id == null ? {} : { startedTurnId: String(row.started_turn_id) }),
   ...(row.started_at == null ? {} : { startedAt: Number(row.started_at) }),
   ...(row.ended_at == null ? {} : { endedAt: Number(row.ended_at) }),
 });
@@ -140,7 +150,7 @@ export const turnsOf = (db: DatabaseSync, taskId: string): Turn[] =>
   db.prepare(`${TURNS} WHERE task_id = ? ORDER BY rowid`).all(taskId).map(toTurn);
 
 export const itemsOf = (db: DatabaseSync, taskId: string): WorkItem[] =>
-  db.prepare("SELECT * FROM items WHERE task_id = ? ORDER BY rowid").all(taskId).map(toItem);
+  db.prepare(`${ITEMS} WHERE task_id = ? ORDER BY rowid`).all(taskId).map(toItem);
 
 export const requestsOf = (db: DatabaseSync, taskId: string): AgentRequest[] =>
   db.prepare("SELECT * FROM requests WHERE task_id = ? ORDER BY rowid").all(taskId).map(toRequest);

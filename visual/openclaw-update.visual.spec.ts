@@ -173,16 +173,23 @@ test.describe("update openclaw behaviour", () => {
     expect(await sent(page)).toEqual([]);
   });
 
-  test("F-589: without admin access the confirmation asks for it, and Update waits", async ({
+  test("F-589: without admin access, Update stays disabled in the confirmation and Clawtrate sends no update.run", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}&openclaw=behind`, "dark");
     const dialog = await updatesPane(page);
     await dialog.getByRole("button", { name: "Update OpenClaw to 2026.11.6" }).click();
     const confirm = page.getByRole("alertdialog", { name: "Update OpenClaw?" });
-    await expect(confirm).toContainText("Updating OpenClaw needs admin access.");
     await expect(confirm.getByRole("button", { name: "Update", exact: true })).toBeDisabled();
     expect(await sent(page)).toEqual([]);
+    // This gateway path has no access request: nothing at all asks for access.
+    const requests = await page.evaluate(
+      () =>
+        (window as unknown as Fixture).clawtrateFixture.sent.filter(
+          (command) => command.type === "requestAccess",
+        ).length,
+    );
+    expect(requests).toBe(0);
   });
 
   test("F-589: a held press offers Check again and Stop waiting, and Stop waiting is the only thing sent", async ({

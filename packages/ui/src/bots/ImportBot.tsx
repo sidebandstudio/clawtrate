@@ -30,7 +30,6 @@ import { copyOffer, refusedLine, unconfirmedLine } from "./copy-words.ts";
 import { copyResultView, CopyResultFoot } from "./CopyResult.tsx";
 import { Dialog } from "./Dialog.tsx";
 import {
-  ADD_NEEDS_ADMIN,
   DROP_LIMIT,
   ENGINE_DROP_LIMIT,
   LABEL_CUT,
@@ -62,7 +61,7 @@ import {
   WITHOUT_MODEL,
 } from "./file-words.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { AdminBar, JobField, Note, Wait } from "./parts.tsx";
+import { JobField, Note, Wait } from "./parts.tsx";
 import { JOB_PROMPT, jobGiven } from "./setup-ask.ts";
 import { engineMachine } from "../format.ts";
 
@@ -588,9 +587,6 @@ export function ImportBot({
     );
     foot = (
       <>
-        {!adding && offer === "needs-admin" && (
-          <AdminBar connection={connection} info={info} need={ADD_NEEDS_ADMIN} />
-        )}
         {!adding && offer === "offline" && (
           <Note tone="warn">
             <p>Not connected to {on ?? "the gateway"}. Adding a bot needs the connection.</p>

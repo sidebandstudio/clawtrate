@@ -117,6 +117,13 @@ function senderOf(message: Message): NonNullable<TranscriptItem["sender"]> | nul
   return message.fromBot !== null ? "bot" : null;
 }
 
+/** What a reply answers, as the engine kept it when the reply was sent. */
+const answered = ({ messageId, text, from }: NonNullable<Message["replyTo"]>) => ({
+  id: messageId,
+  text: text === "" ? null : text,
+  sender: from,
+});
+
 /**
  * In a task its own bot started (`start_task`), the message that started it: the bot's brief,
  * which the engine stores in the person's place without `fromBot`. Only the task's first message,
@@ -179,6 +186,7 @@ function itemOf(message: Message, brief: boolean, followsCall: string | undefine
     ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
+    ...(message.replyTo === undefined ? {} : { replyTo: answered(message.replyTo) }),
     ...handedOf(message),
     // A line is drawn from its fields alone, never its fallback text.
     ...(line === null ? {} : { blocks: [], engineLine: line }),
@@ -220,10 +228,11 @@ function incomingOf(
 type Listed = Readonly<Record<string, readonly { key: string }[]>>;
 
 /**
- * The bot a call of this task's bot messaged (`message_bot`), and the task the call started: a
- * call that ended well and names the task it started (`startedTaskId`), when the state lists that
- * task under another bot it lists. `start_task` starts a task of the bot's own, so its call is
- * never one; a task or bot the state does not list draws nothing.
+ * The bot a call of this task's bot messaged (`message_bot`), the task the call started and that
+ * task's first turn when the engine named it: a call that ended well and names the task it started
+ * (`startedTaskId`), when the state lists that task under another bot it lists. `start_task` starts
+ * a task of the bot's own, so its call is never one; a task or bot the state does not list draws
+ * nothing.
  */
 function messagedOf(
   item: WorkItem,
@@ -236,7 +245,8 @@ function messagedOf(
   const botId = Object.keys(tasks).find((id) => tasks[id]!.some((each) => each.key === taskId));
   if (botId === undefined || task === null || botId === task.botId) return null;
   const name = bots.find((bot) => bot.id === botId)?.name;
-  return name === undefined ? null : { botId, name, taskId };
+  if (name === undefined) return null;
+  return { botId, name, taskId, ...(item.startedTurnId ? { turnId: item.startedTurnId } : {}) };
 }
 
 /**
@@ -280,6 +290,7 @@ function outgoing(message: Message, turn: Turn): OutgoingMessage {
     createdAt: message.createdAt,
     error: null,
     attachments: attachmentsOf(message),
+    ...(message.replyTo && { replyToId: message.replyTo.messageId }),
   };
 }
 

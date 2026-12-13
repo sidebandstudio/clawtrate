@@ -41,6 +41,7 @@ Every document in the repository, by what you want to do.
 - [A bot's main conversation](design/bot-opens-main.md): a bot's row opens its main conversation, with its other tasks under it.
 - [Bots](design/bots.md): creating a bot on an account, a bot's settings and its account.
 - [Controls](design/controls.md): what each bot may do, what it remembers, where it runs and what it uses.
+- [Machines](design/machines.md): one home for every bot, each working on a machine the person chooses, and what happens while that machine is away.
 - [Routines](design/automation.md): a bot's scheduled messages, their runs, the calendar and the editor.
 - [Search](design/search.md): the Cmd/Ctrl+K palette, what each source covers, opening a result in its place, and the iPhone's scopes.
 - [Links into a bot's chat](design/links.md): a Clawtrate link that opens a bot's chat with text ready to send.

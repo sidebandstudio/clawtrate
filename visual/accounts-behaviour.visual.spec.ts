@@ -1,7 +1,7 @@
 // How the account screens behave (docs/design/bots.md, sections 2 to 11 and
 // 19): the "+" menu and ⌘N, focus in and out of the dialogs, the radio groups'
 // one tab stop and arrows, the selects, Escape that belongs to the innermost
-// thing, the access bar for admin, and what a read-only connection shows. New bot's Create and a
+// thing, and what a read-only connection shows. New bot's Create and a
 // typed model id run on the fixture made the engine's (visual/bots-helpers.ts); the gateway's
 // Connect, sign-ins, lock, Clear order and View more are no longer in New bot or a bot's settings.
 import type { ClawtrateBridge, ClawtrateState } from "../packages/core/src/index.ts";
@@ -249,7 +249,6 @@ test("F-476: below admin there are no labels: accounts are told apart by their i
   await expect(settings.getByRole("button", { name: /^OpenAI · work, / })).toBeVisible();
   await expect(settings.getByRole("button", { name: /^OpenAI · home, / })).toBeVisible();
   await expect(settings.getByRole("button", { name: "Connect an account" })).toHaveCount(0);
-  await expect(settings.getByTestId("admin-bar")).toContainText("Read-only.");
   await settings.getByRole("button", { name: /^OpenAI · work, / }).click();
   await expect(settings.getByRole("button", { name: "Disconnect…" })).toHaveCount(0);
   await expect(settings.getByRole("button", { name: "Edit label" })).toHaveCount(0);

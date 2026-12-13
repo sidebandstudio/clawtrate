@@ -2114,7 +2114,7 @@ describe("migration 37", () => {
   });
 });
 
-describe("migration 40", () => {
+describe("migration 42", () => {
   it("adds where a message came into its turn, unknown for every message from before", () => {
     const path = recordPath();
     const record = testRecord(path);
@@ -2124,7 +2124,7 @@ describe("migration 40", () => {
     const db = new DatabaseSync(path);
     db.exec(`
       ${BEFORE_MESSAGE_PLACE}
-      UPDATE meta SET value = '39' WHERE key = 'schema_version';
+      UPDATE meta SET value = '41' WHERE key = 'schema_version';
     `);
     db.close();
     testRecord(path).close();

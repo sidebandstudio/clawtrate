@@ -42,7 +42,7 @@ import {
   resultView,
 } from "./delete-words.ts";
 import { Dialog } from "./Dialog.tsx";
-import { AdminBar, Note, Wait } from "./parts.tsx";
+import { Note, Wait } from "./parts.tsx";
 
 type Phase =
   | { at: "reading" }
@@ -510,14 +510,6 @@ export function DeleteBot({
     );
     foot = (
       <>
-        {/* Not while a delete is under way: the offer then reads another connection. */}
-        {!blocked && !busy && offer === "needs-admin" && (
-          <AdminBar
-            connection={connection}
-            info={info}
-            need={`Deleting ${name} needs admin access.`}
-          />
-        )}
         {!blocked && offer === "offline" && (
           <Note tone="warn">
             <p>

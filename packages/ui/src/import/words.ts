@@ -78,25 +78,46 @@ export const BRING_WORDS = {
       return `${name}'s settings file on ${where} couldn't be read. Check that ${name} starts there, then press Try again.`;
     return `Couldn't read ${name} on ${where}. Press Try again.`;
   },
-  /** After Undo, under the sources' title until the sheet closes. */
-  removed: (n: number, product: ImportProduct) =>
-    `Removed the ${many(n, "bot")} brought over. Nothing changed in ${PRODUCT_NAMES[product]}.`,
+  /**
+   * After Undo, under the sources' title until the sheet closes: the bots and chats it removed, and
+   * the chats it kept because they were written in, or changed, since they came.
+   */
+  removed: (bots: number, chats: number, kept: number, changed: number, product: ImportProduct) => {
+    const went = [bots > 0 ? many(bots, "bot") : "", chats > 0 ? many(chats, "chat") : ""]
+      .filter((part) => part !== "")
+      .join(" and ");
+    return [
+      went === "" ? "" : `Removed the ${went} brought over.`,
+      kept === 0
+        ? ""
+        : `Kept ${many(kept, "chat")} that ${kept === 1 ? "has" : "have"} new messages.`,
+      changed === 0
+        ? ""
+        : `Kept ${many(changed, "chat")} that changed after ${changed === 1 ? "it was" : "they were"} brought over.`,
+      `Nothing changed in ${PRODUCT_NAMES[product]}.`,
+    ]
+      .filter((line) => line !== "")
+      .join(" ");
+  },
   /**
    * An Undo that stopped before it finished, on its panel: how many of the bots went, never that
    * all did. Undo can be pressed again for the rest.
    */
   undoStopped: (removed: number, total: number) =>
     removed === 0
-      ? "Undo didn't finish, and no bots were removed. Press Undo to try again."
+      ? `Undo didn't finish${total === 0 ? "" : ", and no bots were removed"}. Press Undo to try again.`
       : `Undo stopped after removing ${removed} of ${many(total, "bot")}. Press Undo to remove the rest.`,
   /**
    * A removal Undo sent that the engine never confirmed: by the bot's name when there is one bot,
-   * else all of them. A later press never sends it again.
+   * else all of them, and as chats when one was a chat brought to a bot already here. A later
+   * press never sends it again.
    */
-  removalUnsure: (name: string | null) =>
+  removalUnsure: (name: string | null, chats: boolean) =>
     name === null
-      ? "We couldn't confirm which bots were removed. Check the bot list before trying Undo again."
-      : `We couldn't confirm whether ${name} was removed. Check the bot list before trying Undo again.`,
+      ? `We couldn't confirm which ${chats ? "bots and chats" : "bots"} were removed. Check the bot list before trying Undo again.`
+      : chats
+        ? `We couldn't confirm whether the chats brought over to ${name} were removed. Check ${name} before trying Undo again.`
+        : `We couldn't confirm whether ${name} was removed. Check the bot list before trying Undo again.`,
   /** A start the engine never confirmed, on the machine it went to, until the notice is closed. */
   startUnsure: (where: string) =>
     `We couldn't confirm whether the import started on ${where}. It may still be running.`,
@@ -111,6 +132,8 @@ export const BRING_WORDS = {
   undoing: "Undoing…",
   /** A bot's line when Undo sent its removal and never heard whether it went. */
   removalUnconfirmed: "Removal unconfirmed",
+  /** A bot already here's line when Undo sent a removal of a chat brought to it, never confirmed. */
+  chatRemovalUnconfirmed: "Chat removal unconfirmed",
   /** A Stop the engine didn't take, while the import still runs. */
   stopStillRunning: "The import is still running. Try Stop again.",
   /** A Stop the engine didn't take, when what became of the import can't be read. */
@@ -152,6 +175,10 @@ export const BRING_WORDS = {
   checkingFolder: "Checking…",
   folderRefused: "That folder can't be used. Choose an OpenClaw or Hermes folder your user owns.",
   folderRefusedTyped: "That folder isn't an OpenClaw or Hermes folder your user owns.",
+  /** The engine takes no folder through a link: the one it points to is. */
+  folderLink: "A linked folder can't be used. Choose the folder it points to.",
+  folderLinkTyped: "A linked folder can't be used. Type the folder it points to.",
+  folderMissing: "There's no folder at that path.",
   /** The check itself failed, a dropped link or no answer: nothing is known of the folder. */
   folderFailed: "That folder couldn't be checked. Try again.",
   /** The app moved to another engine, or this one reconnected, before the chosen folder was read. */
@@ -212,7 +239,7 @@ export const LEFT_GROUPS: readonly { title: string; line: string | null; codes: 
   },
   {
     title: "Files not found",
-    line: "Not where OpenClaw said they were. The bot and its chats came over.",
+    line: "Clawtrate couldn't find or read the workspace folder.",
     codes: ["workspacesNotFound"],
   },
 ];

@@ -207,17 +207,11 @@ test("F-522: a full pairing granted read, write, approvals and questions is offe
   ).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  // Nor do Accounts' admin bar and Machines' device bar, which say why.
+  // Nor do Accounts and Machines.
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
-  await expect(settings.getByTestId("admin-bar")).toContainText(
-    "OpenClaw granted less than full control.",
-  );
   await expect(settings.getByRole("button", { name: /Request/ })).toHaveCount(0);
   await settings.getByRole("button", { name: "Computer", exact: true }).click();
   await expect(settings.getByRole("heading", { name: "Computer", level: 3 })).toBeVisible();
-  await expect(settings.getByTestId("device-bar")).toHaveText(
-    "OpenClaw granted less than full control.",
-  );
   await expect(settings.getByRole("button", { name: /Request/ })).toHaveCount(0);
 });
 
