@@ -131,6 +131,7 @@ import type {
   ClawtrateState,
   GatewayStamp,
   PhoneStamp,
+  HelloStamp,
   ReadStamp,
   TranscriptItem,
 } from "./types.ts";
@@ -1122,12 +1123,21 @@ export type BridgeCommand =
   /** The routines a budget can be set for, read now. */
   | { type: "listRoutines" }
   // Search (search.md). Read now, never kept; the query is never logged.
-  /** `sessions.search` across bots, or one bot's with `botId`. */
-  | { type: "searchMessages"; query: string; botId: string | null }
+  /**
+   * `sessions.search` across bots, or one bot's with `botId`. On the engine, `stamp` is the
+   * connection the palette asked on: refused on any other, and each page goes once.
+   */
+  | { type: "searchMessages"; query: string; botId: string | null; stamp?: HelloStamp }
   /** One page of `cron.list` matching the query. */
   | { type: "searchRoutines"; query: string; offset: number }
   /** One bot's file names, through its newest listed task. */
-  | { type: "searchFiles"; query: string; botId: string }
+  /**
+   * `search`: the palette's own number for the query it asks for. On the engine, a search of
+   * another number still waiting its turn is no longer wanted and is not sent.
+   */
+  | { type: "searchFiles"; query: string; botId: string; search?: number; stamp?: HelloStamp }
+  /** The palette closed: on the engine, its searches still waiting their turn are not sent. */
+  | { type: "endFileSearches" }
   // Where a bot runs and Machines (controls.md sections 14 and 15). Read now, never kept;
   // writes are read back before they answer, and need admin (or pairing for names and removals).
   /** One part of where a bot runs; the parts are read apart, so one that hangs holds back only itself. */
@@ -1527,6 +1537,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   searchMessages: MessageSearch;
   searchRoutines: RoutineSearch;
   searchFiles: FileSearch;
+  endFileSearches: void;
   /** The part the command names. */
   readPlacement: C extends { type: "readPlacement"; part: infer P extends PlacementPart }
     ? PlacementParts[P]
@@ -3938,6 +3949,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "searchMessages",
         query: searchQuery(command.query),
         botId: command.botId === null ? null : botId(command.botId),
+        ...(command.stamp === undefined ? {} : { stamp: phoneStampOf(command.stamp) }),
       };
     case "searchRoutines":
       return {
@@ -3950,7 +3962,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "searchFiles",
         query: searchQuery(command.query),
         botId: botId(command.botId),
+        ...(command.search === undefined
+          ? {}
+          : { search: count(command.search, Number.MAX_SAFE_INTEGER, "search") }),
+        ...(command.stamp === undefined ? {} : { stamp: phoneStampOf(command.stamp) }),
       };
+    case "endFileSearches":
+      return { type: "endFileSearches" };
     case "readPlacement":
       return {
         type: "readPlacement",
@@ -5121,6 +5139,9 @@ class ViewerSession implements BridgeSession {
         return client.searchRoutines(command.query, command.offset);
       case "searchFiles":
         return client.searchFiles(command.query, command.botId);
+      // The gateway reads each search at once: none waits to be dropped.
+      case "endFileSearches":
+        return;
       case "readPlacement":
         return client.readPlacement(command.botId, command.part);
       case "readMachines":

@@ -100,7 +100,35 @@ export type FileSearch =
   /** The bot has no listed task whose root is established as its workspace. */
   | { status: "unverified"; botId: string }
   /** The gateway returned no root for the task, so nothing was searched. */
-  | { status: "no-root"; botId: string };
+  | { status: "no-root"; botId: string }
+  /**
+   * On the engine, not searched: before it went the palette had moved to another query, ended its
+   * searches or closed. Nothing to show.
+   */
+  | { status: "dropped"; botId: string }
+  /**
+   * On the engine, not searched: another folder read on the connection didn't finish in time for
+   * this one to go (`FILE_SEARCH_WAIT_MS`). It may be tried again.
+   */
+  | { status: "unsent"; botId: string }
+  /**
+   * On the engine, not searched: there was no connection to send it on within
+   * `FILE_SEARCH_WAIT_MS`. Said as the palette's offline line, never as another folder's wait.
+   */
+  | { status: "not-connected"; botId: string }
+  /** On the engine, sent, and not answered within `FILE_SEARCH_WAIT_MS` of going. */
+  | { status: "timed-out"; botId: string }
+  /**
+   * On the engine, sent, and its connection ended before the answer: never sent again. Said as the
+   * palette's offline line, never as a refusal or a timeout.
+   */
+  | { status: "cut-off"; botId: string };
+
+/**
+ * On the engine, how long a file search may wait for its turn to go, and then, once it has gone,
+ * for its answer: each counted on its own.
+ */
+export const FILE_SEARCH_WAIT_MS = 8_000;
 
 const str = (value: unknown): string | null =>
   typeof value === "string" && value.length > 0 ? value : null;

@@ -247,7 +247,7 @@ describe("each changed line, on the engine and on a gateway", () => {
     expect(unconfirmedLine("Otto", true, "this Mac")).toBe(
       "Couldn't confirm creation. This Mac lists a bot called Otto. Open it to review it.",
     );
-    expect(elsewhereLine("gateway", true)).toMatch(/another machine/);
+    expect(elsewhereLine("gateway")).toMatch(/another machine/);
   });
 
   it("a bot's instructions name its agent", () => {

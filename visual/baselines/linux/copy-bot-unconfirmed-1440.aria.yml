@@ -32,7 +32,7 @@
     - listitem:
       - button "Pip copy, planning": Pip copy planning
   - status
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
@@ -55,7 +55,6 @@
   - tablist "Work":
     - tab "Details"
     - tab "Files"
-    - tab "Computer"
     - tab "Settings" [selected]
   - tabpanel "Settings":
     - heading "About" [level=3]
@@ -64,16 +63,11 @@
     - definition:
       - 'button "What it''s for: Plans my week and reminds me of what''s coming up.. Change"': Plans my week and reminds me of what's coming up.
     - heading "Model" [level=3]
-    - 'button "Account: OpenAI · Home, Bound. Open."': Account OpenAI · Home Bound
-    - 'button "Model: gpt-5.5-mini"': Model gpt-5.5-mini
-    - 'button "Effort: Low"': Effort Low
-    - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision.
-    - text: "Fast mode Quicker and costs more: it uses your limit faster, or you pay extra."
-    - switch "Fast mode"
+    - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
+    - 'button "Model: Codex''s default"': Model Codex's default
+    - text: Ask before changes Pip asks you before it changes anything or runs a command that changes something.
+    - switch "Ask before changes"
     - button "Memory"
-    - 'button "Usage: 379,000 tokens this week. Open."': Usage 379,000 tokens this week
-    - heading "Runs on" [level=3]
-    - 'button "Where Pip runs: Command setting: not set. Open."': "Where Pip runs Command setting: not set"
     - heading "Manage" [level=3]
     - button "Duplicate…"
     - button "Export…"
@@ -83,7 +77,7 @@
   - banner:
     - heading "Duplicate Pip" [level=2]
     - button "Close"
-  - paragraph: Couldn't confirm creation. The gateway lists a bot called Pip copy. Open it to review it.
+  - paragraph: Couldn't confirm creation. This Mac lists a bot called Pip copy. Open it to review it.
   - contentinfo:
     - button "Close"
     - button "Open"

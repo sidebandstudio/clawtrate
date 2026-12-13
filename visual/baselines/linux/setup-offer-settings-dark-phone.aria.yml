@@ -39,12 +39,11 @@
       - button "Ask Marlow to set up"
       - button "Not now"
     - heading "Model" [level=3]
-    - 'button "Account: OpenAI · Work, Bound. Open."': Account OpenAI · Work Bound
+    - button "Runs on, openai · Work. Open.": Runs on openai · Work
     - 'button "Model: gpt-5.5"': Model gpt-5.5
     - 'button "Effort: Low"': Effort Low
-    - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision.
-    - text: "Fast mode Quicker and costs more: it uses your limit faster, or you pay extra."
-    - switch "Fast mode"
+    - text: Ask before changes Marlow asks you before it changes anything or runs a command that changes something.
+    - switch "Ask before changes"
     - button "Memory"
     - 'button "Usage: 562,000 tokens this week. Open."': Usage 562,000 tokens this week
     - heading "Runs on" [level=3]

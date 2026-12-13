@@ -60,7 +60,7 @@ const EVERY: Record<Kind, 0> = {
   computerCheck: 0, computerDismiss: 0, computerStopTask: 0, desktopRetry: 0, desktopSetUp: 0,
   desktopSignIn: 0, desktopControl: 0, desktopRead: 0, desktopWrite: 0, readMachine: 0,
   readUsage: 0, readUsageLimits: 0, changeBudget: 0, refreshUsage: 0, listRoutines: 0,
-  searchMessages: 0, searchRoutines: 0, searchFiles: 0, readPlacement: 0, readMachines: 0,
+  searchMessages: 0, searchRoutines: 0, searchFiles: 0, endFileSearches: 0, readPlacement: 0, readMachines: 0,
   setCommandMachine: 0, setBotWorkspace: 0, setMachineDefaults: 0, renameMachine: 0,
   removeMachine: 0, renameDevice: 0, removeDevice: 0, makePhoneCode: 0, readPhoneCodeUse: 0,
   removePhoneCodeDevice: 0, readDeviceRequests: 0, takeDevicePrompt: 0, approveDevice: 0,

@@ -25,7 +25,7 @@
       - listitem:
         - text: Sol Ask it for a morning brief and regular check-ins Not added
         - alert:
-          - text: Couldn’t add Sol. The gateway didn't answer in time.
+          - text: Couldn’t add Sol. The engine didn't confirm it.
           - button "Try again to add Sol": Try again
       - listitem:
         - text: Keeper Ask it about its machine’s disks, logs and backups

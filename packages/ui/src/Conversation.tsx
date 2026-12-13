@@ -32,6 +32,7 @@ import {
   userMessageAfter,
 } from "@clawtrate/core";
 import { refreshNoteWords } from "./StatusStrip.tsx";
+import { useMachineChange } from "./machine-change.ts";
 import {
   changesHere,
   recordedRunEffort,
@@ -68,6 +69,7 @@ import {
   useSavedJob,
   type SetupAsk,
 } from "./bots/setup-ask.ts";
+import { useAnnouncer } from "./announcer.ts";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
 import { Avatar, Presence } from "./Avatar.tsx";
 import {
@@ -1527,9 +1529,12 @@ export function Conversation({
   firstConversation = false,
   setupAsk = null,
   confirmations = NO_CONFIRMATIONS,
+  machine = null,
 }: {
   /** Each task the window saw writable and in sync on the engine (the shell's). */
   confirmations?: Confirmations;
+  /** The engine or gateway last verified, by its id (the shell's): another is another machine. */
+  machine?: string | null;
   task: Task | null;
   bot: Bot | undefined;
   taskCount: number;
@@ -1773,12 +1778,24 @@ export function Conversation({
   // The conversation's one polite live region. It speaks a run's lifecycle,
   // the connection and access, and the result of what the person did; not
   // each phrase. A repeated message is spoken again.
-  const [announcement, setAnnouncement] = useState("");
-  const onAnnounce = (text: string) =>
-    setAnnouncement((current) => (current === text ? `${text}\u00a0` : text));
+  // A removed bot's status, still the line, is not left to be read; the bot shown with the same
+  // status owns the line instead.
+  const { bots } = useClawtrateState();
   const lastRun = transcript?.runs.filter((run) => run.state !== "queued").at(-1);
+  const lifecycle = bot ? lifecycleWords(bot, active, lastRun) : null;
+  const announcer = useAnnouncer(
+    discovery.status === "ready" ? bots : null,
+    bot ? { botId: bot.id, words: lifecycle } : null,
+  );
+  const announcement = announcer.text;
+  // Nothing said on another machine is left to be read, or said late (#2652).
+  const stillOn = useMachineChange(machine, announcer.clear);
+  const onAnnounce = (text: string) => {
+    if (!stillOn()) return;
+    announcer.say(text);
+  };
   const heard = [
-    bot ? lifecycleWords(bot, active, lastRun) : null,
+    lifecycle,
     connection.status === "reconnecting"
       ? (updatingWords ?? "Reconnecting")
       : connection.status === "connected"
@@ -1798,7 +1815,8 @@ export function Conversation({
     const news = changed.filter(
       (words) => words !== "Connected" || (spoken[1] !== null && spoken[1] !== "Connected"),
     );
-    if (news.length > 0) setAnnouncement(news.at(-1)!);
+    const said = news.at(-1);
+    if (said) announcer.status(said, said === heard[0] && bot ? bot.id : null);
   }
 
   // A control that held focus and has gone (a failed message's Resend or

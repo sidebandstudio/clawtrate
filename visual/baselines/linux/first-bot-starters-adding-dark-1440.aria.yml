@@ -11,7 +11,7 @@
     - listitem:
       - button "Sol"
   - status
-  - button "New gateway, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":

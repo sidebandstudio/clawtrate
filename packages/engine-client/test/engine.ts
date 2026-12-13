@@ -208,7 +208,7 @@ export async function peer(
     },
   });
   onTestFinished(() => client.stop());
-  const session = createEngineSession(client);
+  const session = createEngineSession(client, {}, clock);
   await client.connect({ url: address });
   return {
     client,

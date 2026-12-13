@@ -399,3 +399,136 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
   });
 }
+
+// Where the keyboard goes once a device's name field closes (#2700), with the page's own focus.
+test.describe("Settings › Machines › Paired devices: focus after a rename", () => {
+  test.use(
+    contextFor(
+      SIZES.find(({ name }) => name === "1440")!,
+      "dark",
+    ),
+  );
+
+  test("#2700: a confirmed Save, then Escape, then Cancel each put the keyboard on that device's own Rename", async ({
+    page,
+  }) => {
+    const renamed = listed([OWN, PHONE_OLD, PHONE_NEW, { ...IPAD, name: "Kitchen iPad" }]);
+    const { settings, section } = await open(page, [ALL, renamed], [{ kind: "done" }]);
+    await row(section, IPAD.id).getByTestId("device-rename").click();
+    await row(section, IPAD.id).getByTestId("device-rename-input").fill("Kitchen iPad");
+    await page.keyboard.press("Enter");
+    await expect(settings.getByTestId("b-announcer")).toHaveText("Renamed to Kitchen iPad");
+    await expect(row(section, IPAD.id).getByTestId("device-rename")).toBeFocused();
+    for (const close of ["Escape", "Cancel"] as const) {
+      await row(section, PHONE_NEW.id).getByTestId("device-rename").click();
+      await row(section, PHONE_NEW.id).getByTestId("device-rename-input").fill("Nope");
+      if (close === "Escape") await page.keyboard.press("Escape");
+      else await row(section, PHONE_NEW.id).getByRole("button", { name: "Cancel" }).click();
+      await expect(row(section, PHONE_NEW.id).getByTestId("device-rename")).toBeFocused();
+      await expect(settings).toBeVisible();
+    }
+    expect(await sentOf(page, "pairedDeviceRename")).toHaveLength(1);
+  });
+
+  test("#2700: another Settings section shown while the Save is answered: nothing in Paired devices takes the keyboard", async ({
+    page,
+  }) => {
+    const renamed = listed([OWN, PHONE_OLD, PHONE_NEW, { ...IPAD, name: "Kitchen iPad" }]);
+    const { settings, section } = await open(page, [ALL, renamed], [{ held: { kind: "done" } }]);
+    await row(section, IPAD.id).getByTestId("device-rename").click();
+    await row(section, IPAD.id).getByTestId("device-rename-input").fill("Kitchen iPad");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => sentOf(page, "pairedDeviceRename")).toHaveLength(1);
+    await settings
+      .getByRole("button", { name: /^General/ })
+      .first()
+      .click();
+    await expect(settings.getByTestId("paired-devices")).toBeHidden();
+    const before = await page.evaluate(
+      () => document.activeElement?.outerHTML.slice(0, 80) ?? null,
+    );
+    await releaseHeld(page);
+    await page.waitForTimeout(500);
+    const after = await page.evaluate(() => ({
+      html: document.activeElement?.outerHTML.slice(0, 80) ?? null,
+      inPaired: document.activeElement?.closest('[data-testid="paired-devices"]') !== null,
+    }));
+    expect(after.inPaired).toBe(false);
+    expect(after.html).toBe(before);
+  });
+});
+
+// The list read after a Save answers; before the close is drawn, the connection or the grant may
+// change. Every element that takes focus is recorded (`focusin`): on the same connection and grant,
+// the device's Rename, or the heading once its row is gone; on another, nothing at all.
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+  test.describe(`Settings › Machines › Paired devices: focus after a rename, at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+    const frames = (page: Page) =>
+      page.evaluate(
+        () =>
+          new Promise<void>((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          ),
+      );
+
+    for (const change of ["none", "row gone", "another connection", "grant lost"] as const)
+      test(`#2700: the list read after a Save answers, then ${change === "none" ? "nothing changes" : change} before the close is drawn`, async ({
+        page,
+      }) => {
+        const reread =
+          change === "row gone"
+            ? listed([OWN, PHONE_OLD, PHONE_NEW])
+            : listed([OWN, PHONE_OLD, PHONE_NEW, { ...IPAD, name: "Kitchen iPad" }]);
+        const { section } = await open(page, [ALL, { held: reread }, ALL], [{ kind: "done" }]);
+        const field = row(section, IPAD.id).getByTestId("device-rename-input");
+        await row(section, IPAD.id).getByTestId("device-rename").click();
+        await field.fill("Kitchen iPad");
+        await field.press("Enter");
+        await expect.poll(() => sentOf(page, "pairedDevices")).toHaveLength(2);
+        await expect(field).toBeFocused();
+        await page.evaluate(async (change) => {
+          const seen: string[] = [];
+          (window as unknown as { pdFocused: string[] }).pdFocused = seen;
+          document.addEventListener("focusin", (event) => {
+            const target = event.target as HTMLElement;
+            seen.push(`${target.tagName} ${target.getAttribute("data-testid") ?? target.id}`);
+          });
+          (window as unknown as { pdRelease: () => void }).pdRelease();
+          for (let n = 0; n < 6; n += 1) await Promise.resolve();
+          if (change === "another connection" || change === "grant lost")
+            (
+              window as unknown as {
+                clawtrateFixture: {
+                  setState(change: (state: ClawtrateState) => ClawtrateState): void;
+                };
+              }
+            ).clawtrateFixture.setState((state) => ({
+              ...state,
+              connection: {
+                ...state.connection,
+                ...(change === "grant lost"
+                  ? { canAdmin: false }
+                  : { hello: state.connection.hello + 1 }),
+              },
+            }));
+        }, change);
+        await expect(field).toHaveCount(0);
+        if (change === "grant lost")
+          await expect(section.getByTestId("paired-devices-not-allowed")).toBeVisible();
+        if (change === "another connection")
+          await expect.poll(() => sentOf(page, "pairedDevices")).toHaveLength(3);
+        await frames(page);
+        await frames(page);
+        const focused = await page.evaluate(
+          () => (window as unknown as { pdFocused: string[] }).pdFocused,
+        );
+        expect(focused).toEqual(
+          change === "none"
+            ? ["BUTTON device-rename"]
+            : change === "row gone"
+              ? ["H4 paired-devices-title"]
+              : [],
+        );
+      });
+  });
