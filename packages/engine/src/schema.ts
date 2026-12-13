@@ -757,6 +757,26 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX handoffs_by_turn ON handoffs (turn_id);
     `,
   },
+  {
+    version: 38,
+    // A failed turn's retry, which only a person asks for: when it is queued, the subscription it
+    // runs on, whether it waits, was queued (with its own turn) or was cancelled, and why.
+    sql: `
+      CREATE TABLE retries (
+        turn_id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        subscription_id TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('scheduled', 'queued', 'cancelled')),
+        why TEXT CHECK (why IN ('message', 'stop', 'moved', 'cancelled', 'not-latest',
+          'not-runnable', 'gone')),
+        retry_turn_id TEXT
+      );
+      CREATE INDEX retries_by_task ON retries (task_id, state);
+      CREATE INDEX retries_by_retry_turn ON retries (retry_turn_id);
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

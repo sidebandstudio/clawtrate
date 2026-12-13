@@ -3,6 +3,7 @@
 // it never signs anything in and never reads inside one. Each agent kind also has its default
 // subscription, the program on its own default home, which is not a row and is always listed.
 import { realpathSync, statSync, type BigIntStats } from "node:fs";
+import { cancelRetriesForMove } from "../turns/retry.ts";
 import { cleanText } from "@clawtrate/agents";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -554,10 +555,11 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         if (to.agent !== found.agent) {
           throw new Refusal("Its bots can move only to another subscription of the same agent.");
         }
-        const moved = bots.map((bot) => ({
-          kind: "bot.subscribed",
-          payload: { botId: bot.id, subscription: to.id },
-        }));
+        // Each bot's retry not run on the subscription removed is not run on the one it moves to.
+        const moved = bots.flatMap((bot) => [
+          ...cancelRetriesForMove(state, bot.id, to.id),
+          { kind: "bot.subscribed", payload: { botId: bot.id, subscription: to.id } },
+        ]);
         return { events: [...moved, removed], effects };
       }),
 

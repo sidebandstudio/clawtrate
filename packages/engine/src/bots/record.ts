@@ -60,6 +60,7 @@ import { REPORT_ID_PREFIX } from "../worker.ts";
 import { nameInLine } from "./make.ts";
 import type { FolderGone } from "./trash.ts";
 import { goneHandoffs } from "../turns/commands.ts";
+import { cancelRetriesForMove } from "../turns/retry.ts";
 
 export type { BotFailure, BotStatus, ShellBot };
 
@@ -774,7 +775,11 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         if (subscription === undefined) return { refused: "Nothing to change." };
         if (row.status !== "ready") return { refused: `That bot is ${row.status}.` };
         const subscribed = { kind: "bot.subscribed", payload: { botId: row.id, subscription } };
-        return { events: [subscribed], effects: [] };
+        // A retry not run on the subscription it left is not run on this one.
+        return {
+          events: [...cancelRetriesForMove(state, row.id, subscription), subscribed],
+          effects: [],
+        };
       }
       // The settings are the record's from this commit, whatever the file says or whether it can
       // be written; the write that follows catches the file up. With a new agent, the
@@ -787,6 +792,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const events = [...decided.events];
       if (Object.keys(change).length > 0 || subscription !== undefined) {
         const set = { ...change, ...(subscription === undefined ? {} : { subscription }) };
+        if (subscription !== undefined)
+          events.push(...cancelRetriesForMove(state, row.id, subscription));
         events.push({ kind: "bot.set", payload: { botId: row.id, set } });
       }
       if (closing) events.push({ kind: "bot.closed", payload: { botId: row.id, closedTo } });
@@ -1081,6 +1088,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     }
     // What its tasks' tools started goes with them, as a deleted task's does.
     db.prepare(`DELETE FROM handoffs WHERE source_task_id IN (${TASKS})`).run(id);
+    db.prepare(`DELETE FROM retries WHERE task_id IN (${TASKS})`).run(id);
     db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(id);
     // Kept, so a bot made later under its id counts on from it.
     db.prepare(
