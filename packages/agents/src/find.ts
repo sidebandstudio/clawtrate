@@ -439,11 +439,11 @@ export function windowsFind(
  * The program `found` is when it is one (`directProgram`); when it is a launcher, the program of
  * `pkg` it leads to, with who wrote the launcher and its package's real folder; otherwise none. A
  * launcher is a file in its own folder, not a link elsewhere or to a program, before its text is
- * read. Its script or program is a file in its own package, that package is `pkg`'s
- * (`isPackage`), and it, any other package `pkg` reads a file of, and the program it leads to are
- * inside its fences (`launcherFences`); each is compared where the file system resolves it. The
- * program starts as one does (`isProgramImage`), so a package whose program was never put in
- * place, or was cut short, does not hide a later one; nothing is run.
+ * read. Its script or program is a file in its own package, where that package keeps it (`isAt`),
+ * that package is `pkg`'s (`isPackage`), and it, any other package `pkg` reads a file of, and the
+ * program it leads to are inside its fences (`launcherFences`); each is compared where the file
+ * system resolves it. The program starts as one does (`isProgramImage`), so a package whose
+ * program was never put in place, or was cut short, does not hide a later one; nothing is run.
  */
 function programAt(found: string, host: LaunchHost, pkg: WindowsPackage): FoundProgram | undefined {
   if (PROGRAM.test(found)) {
@@ -465,6 +465,7 @@ function programAt(found: string, host: LaunchHost, pkg: WindowsPackage): FoundP
   if (!host.exists(entry) || !inFences(root) || !isWithin(root, entry, host)) return undefined;
   const packageRoot = host.real?.(root);
   if (packageRoot === undefined || !isPackage(root, pkg.entry.slice(0, -2), host)) return undefined;
+  if (!isAt(root, pkg.entry.slice(-2), entry, host)) return undefined;
   const real = host.real?.(entry);
   const program = real === undefined ? undefined : pkg.program(real, host, inFences);
   if (program === undefined || !inFences(program)) return undefined;
@@ -498,6 +499,21 @@ export function isWithin(folder: string, path: string, host: LaunchHost): boolea
   const real = host.real?.(path);
   if (root === undefined || real === undefined) return false;
   return real.startsWith(root.endsWith("\\") ? root : `${root}\\`);
+}
+
+/**
+ * Whether `path`, as the file system resolves it, is `folder`'s `names`, exactly as spelled, below
+ * where the file system resolves `folder`: in that very place, not another file in `folder` that a
+ * link there leads to.
+ */
+export function isAt(
+  folder: string,
+  names: readonly string[],
+  path: string,
+  host: LaunchHost,
+): boolean {
+  const root = host.real?.(folder);
+  return root !== undefined && host.real?.(path) === win32.join(root, ...names);
 }
 
 /**

@@ -278,6 +278,30 @@ describe("Claude Code on Windows, with the platform passed in", () => {
     }
   });
 
+  it("is not found when its program, or its bin folder, is a link to another program in its own package", async () => {
+    const pkg = `${NPM}\\node_modules\\@anthropic-ai\\claude-code`;
+    // Other programs the package carries, as Claude Code's carries ripgrep's, one of them of its name.
+    const tools = `${pkg}\\vendor\\ripgrep\\x64-win32`;
+    const files = {
+      ...npmClaude(),
+      [`${tools}\\rg.exe`]: PROGRAM,
+      [`${tools}\\claude.exe`]: PROGRAM,
+    };
+    for (const links of [
+      { [`${NPM}\\${CLAUDE_ENTRY}`]: `${tools}\\rg.exe` },
+      { [`${pkg}\\bin`]: tools },
+    ]) {
+      const host = windowsHost(files, links);
+      await notFound(findClaude(pathOf(NPM), undefined, host));
+      await notFound(findClaude({}, `${NPM}\\claude.cmd`, host));
+    }
+    // With no such link it is found, through the PATH's folder in another case or by its short name.
+    const short = "C:\\Users\\PERSON~1\\AppData\\Roaming\\npm";
+    const plain = windowsHost(files, { "C:\\Users\\PERSON~1": "C:\\Users\\person" });
+    for (const folder of [NPM, NPM.toUpperCase(), short])
+      expect(await findClaude(pathOf(folder), undefined, plain)).toBe(`${NPM}\\${CLAUDE_ENTRY}`);
+  });
+
   it("never takes a PowerShell launcher, a shell script or a Node script for its program", async () => {
     const files = {
       [`${NPM}\\claude`]: "#!/bin/sh\n",
@@ -544,6 +568,36 @@ describe("pnpm 11's global install on Windows, with the platform passed in", () 
       );
       expect(await findCodex(pathOf(BIN), undefined, platform)).toBeUndefined();
     }
+  });
+
+  it("takes no other program in Claude Code's or Codex's package in the store that a link there leads to", async () => {
+    const claudeTool = `${CLAUDE_STORE}\\vendor\\ripgrep\\x64-win32\\rg.exe`;
+    const claudeLink = { [`${CLAUDE_STORE}\\bin\\claude.exe`]: claudeTool };
+    await notFound(
+      findClaude(
+        pathOf(BIN),
+        undefined,
+        pnpm11Claude(undefined, claudeLink, { [claudeTool]: PROGRAM }),
+      ),
+    );
+    const triple = `${CODEX_PLATFORM}\\vendor\\x86_64-pc-windows-msvc`;
+    const files = { [`${triple}\\path\\rg.exe`]: PROGRAM, [`${triple}\\path\\codex.exe`]: PROGRAM };
+    for (const links of [
+      { [`${CODEX_PLATFORM}\\${CODEX_X64}`]: `${triple}\\path\\rg.exe` },
+      { [`${triple}\\bin`]: `${triple}\\path` },
+    ]) {
+      const host = pnpm11Codex(undefined, links, files);
+      expect(await findCodex(pathOf(BIN), undefined, host)).toBeUndefined();
+      expect(await findCodex({}, `${BIN}\\codex.CMD`, host)).toBeUndefined();
+    }
+    // The same stores with no such link: each program where its package keeps it.
+    const plainClaude = pnpm11Claude(undefined, {}, { [claudeTool]: PROGRAM });
+    expect(await findClaude(pathOf(BIN), undefined, plainClaude)).toBe(
+      `${CLAUDE_STORE}\\bin\\claude.exe`,
+    );
+    expect(await findCodex(pathOf(BIN), undefined, pnpm11Codex(undefined, {}, files))).toBe(
+      `${CODEX_PLATFORM}\\${CODEX_X64}`,
+    );
   });
 
   it("takes a processor's package of Codex's own name only as Codex declares it: at its version, for Windows on this processor", async () => {
@@ -1514,6 +1568,52 @@ describe("Codex on Windows, with the platform passed in", () => {
       expect(await findCodex(pathOf(NPM), undefined, each)).toBeUndefined();
   });
 
+  it("is not found when its program, its vendor folder or its script is a link to another file in its own package", async () => {
+    const platform = `${CODEX_PLATFORMS}\\codex-win32-x64`;
+    const triple = `${platform}\\vendor\\x86_64-pc-windows-msvc`;
+    const own = `${NPM}\\node_modules\\@openai\\codex`;
+    const files = {
+      ...npmCodex(),
+      [`${triple}\\path\\rg.exe`]: PROGRAM,
+      [`${triple}\\path\\codex.exe`]: PROGRAM,
+      [`${own}\\lib\\codex.js`]: "a script",
+    };
+    // Codex's own copy alone, with no processor's package, and another program it carries.
+    const alone = {
+      [`${NPM}\\codex.cmd`]: npmScriptLauncher(CODEX_ENTRY),
+      [`${NPM}\\${CODEX_ENTRY}`]: "a script",
+      [`${own}\\${CODEX_X64}`]: PROGRAM,
+      [`${own}\\vendor\\x86_64-pc-windows-msvc\\path\\rg.exe`]: PROGRAM,
+    };
+    const refused: LaunchHost[] = [
+      windowsHost(files, { [`${platform}\\${CODEX_X64}`]: `${triple}\\path\\rg.exe` }),
+      windowsHost(files, { [`${triple}\\bin`]: `${triple}\\path` }),
+      windowsHost(files, { [`${NPM}\\${CODEX_ENTRY}`]: `${own}\\lib\\codex.js` }),
+      windowsHost(alone, {
+        [`${own}\\${CODEX_X64}`]: `${own}\\vendor\\x86_64-pc-windows-msvc\\path\\rg.exe`,
+      }),
+    ];
+    for (const host of refused) {
+      expect(await findCodex(pathOf(NPM), undefined, host)).toBeUndefined();
+      expect(await findCodex({}, `${NPM}\\codex.cmd`, host)).toBeUndefined();
+    }
+    // With no such link, each is found, through the PATH's folder in another case or by its short
+    // name, and on Arm too.
+    const short = "C:\\Users\\PERSON~1\\AppData\\Roaming\\npm";
+    const person = { "C:\\Users\\PERSON~1": "C:\\Users\\person" };
+    for (const folder of [NPM, NPM.toUpperCase(), short]) {
+      expect(await findCodex(pathOf(folder), undefined, windowsHost(files, person))).toBe(
+        `${platform}\\${CODEX_X64}`,
+      );
+      expect(await findCodex(pathOf(folder), undefined, windowsHost(alone, person))).toBe(
+        `${own}\\${CODEX_X64}`,
+      );
+    }
+    expect(await findCodex(pathOf(NPM), undefined, windowsHost(files, {}, "arm64"))).toBe(
+      `${CODEX_PLATFORMS}\\codex-win32-arm64\\vendor\\aarch64-pc-windows-msvc\\bin\\codex.exe`,
+    );
+  });
+
   it("is not found when its script is a link out of its package, or its launcher's text is not npm's or pnpm's", async () => {
     const files = npmCodex();
     const withoutScript = Object.fromEntries(
@@ -2257,6 +2357,28 @@ describe.runIf(process.platform === "win32")("on this Windows computer", () => {
       otherPackage(links(home, ["other"])),
     );
     await notFound(findClaude(pathOf(join(home, "bin"))));
+  });
+
+  it("finds none that a junction inside Claude Code's or Codex's own package leads to, where its program would be", async () => {
+    const [name, triple] =
+      process.arch === "arm64"
+        ? ["codex-win32-arm64", "aarch64-pc-windows-msvc"]
+        : ["codex-win32-x64", "x86_64-pc-windows-msvc"];
+    const npm = join(realpathSync.native(tempDir("windows-find-")), "npm");
+    place(join(npm, "claude.cmd"), npmProgramLauncher(CLAUDE_ENTRY));
+    place(join(npm, "codex.cmd"), npmScriptLauncher(CODEX_ENTRY));
+    place(join(npm, CODEX_ENTRY), "a script");
+    // Claude Code's bin folder a junction to another folder of its package, a program there.
+    const claude = join(npm, "node_modules", "@anthropic-ai", "claude-code");
+    place(join(claude, "vendor", "ripgrep", "claude.exe"));
+    symlinkSync(join(claude, "vendor", "ripgrep"), join(claude, "bin"), "junction");
+    // The processor's package's program folder a junction to another folder of that package.
+    const vendor = join(npm, "node_modules\\@openai\\codex\\node_modules\\@openai", name, "vendor");
+    place(join(vendor, "..", "package.json"), "{}");
+    place(join(vendor, triple, "path", "codex.exe"));
+    symlinkSync(join(vendor, triple, "path"), join(vendor, triple, "bin"), "junction");
+    await notFound(findClaude(pathOf(npm)));
+    expect(await findCodex(pathOf(npm))).toBeUndefined();
   });
 
   it("passes npm's launchers whose programs are text an install left in their place, but not for a path given", async () => {

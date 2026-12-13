@@ -3,6 +3,7 @@
 import { win32 } from "node:path";
 import type { NameTaskInput, OpenSessionInput } from "../adapter.ts";
 import {
+  isAt,
   isPackage,
   isProgram,
   isWithin,
@@ -92,7 +93,8 @@ function isCodexPlatform(
  * its own `vendor` folder. Either package is the one Codex's names where the file system resolves
  * it (`isCodexPlatform`, `isPackage`), never another a link leads to, and the processor's is inside
  * the launcher's fences before its manifest, or Codex's, is read. The program is in one of
- * `CODEX_PROGRAM_FOLDERS` there, and is none when both hold one, as no install lays out.
+ * `CODEX_PROGRAM_FOLDERS` there, in that very place (`isAt`), and is none when both hold one, as
+ * no install lays out.
  */
 const CODEX_PACKAGE: WindowsPackage = {
   entry: [...CODEX_NAME, "bin", "codex.js"],
@@ -103,10 +105,13 @@ const CODEX_PACKAGE: WindowsPackage = {
     if (target === undefined) return undefined;
     const [tag, triple] = target;
     const programIn = (folder: string): string | undefined => {
-      const found = CODEX_PROGRAM_FOLDERS.map((each) =>
-        win32.join(folder, "vendor", triple, each, "codex.exe"),
-      ).filter((program) => host.exists(program));
-      return found.length === 1 && isWithin(folder, found[0]!, host) ? found[0] : undefined;
+      const places = CODEX_PROGRAM_FOLDERS.map((each) => ["vendor", triple, each, "codex.exe"]);
+      const found = places.filter((names) => host.exists(win32.join(folder, ...names)));
+      if (found.length !== 1) return undefined;
+      const program = win32.join(folder, ...found[0]!);
+      return isWithin(folder, program, host) && isAt(folder, found[0]!, program, host)
+        ? program
+        : undefined;
     };
     const scripts = win32.dirname(entry);
     const codex = win32.dirname(scripts);
