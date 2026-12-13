@@ -83,8 +83,6 @@ export const INSTANCE_SUFFIXES = [
   "",
   "-other",
   "-acct",
-  "-computer",
-  "-voice",
   "-setup",
   "-skills",
   "-firstrun",

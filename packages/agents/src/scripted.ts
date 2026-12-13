@@ -67,6 +67,12 @@ export type ScriptStep =
       readonly tool: string;
       readonly input?: Readonly<Record<string, unknown>>;
     }
+  /**
+   * Waits for the turn to be steered, unless a steer came that no earlier `heed` took, then says
+   * `saying` and the steer's words: what the agent did with the steer, shown. Only an agent that
+   * can steer plays one.
+   */
+  | { readonly type: "heed"; readonly saying: string; readonly id?: string }
   | { readonly type: "end"; readonly outcome: "finished" | "stopped" }
   | { readonly type: "end"; readonly outcome: "failed"; readonly failure: TurnFailure };
 
@@ -75,7 +81,10 @@ export interface ScriptedAgentOptions {
   readonly turns: readonly (readonly ScriptStep[])[];
   /** Needed only by a script that pauses. */
   readonly clock?: Clock;
-  /** What it says it can do. Steering a turn only keeps the text, in `steered`. */
+  /**
+   * What it says it can do. Steering a turn keeps the text, in `steered`, and gives it to the
+   * turn's next `heed` step.
+   */
   readonly capabilities?: Partial<AgentCapabilities>;
   /** The agent's session id it reports, unless it is asked to resume another. */
   readonly sessionId?: string;
@@ -129,6 +138,10 @@ interface Turn {
   wake: (() => void) | null;
   /** The engine tool call in flight, ended with the turn. */
   calling: AbortController | null;
+  /** The words of each steer no `heed` step has taken yet, in order. */
+  steers: string[];
+  /** Resumes a `heed` step waiting for a steer. */
+  heeding: (() => void) | null;
 }
 
 type Ending = Extract<ScriptStep, { type: "end" }>;
@@ -175,6 +188,9 @@ class ScriptedSession implements AgentSession {
     if (!this.#options.clock && script.some((step) => step.type === "pause")) {
       throw new Error("a script that pauses needs a clock");
     }
+    if (!this.#steered && script.some((step) => step.type === "heed")) {
+      throw new Error("a script that heeds a steer needs an agent that can steer");
+    }
     this.#turnsStarted += 1;
     this.#started.push(input);
     const turn: Turn = {
@@ -183,6 +199,8 @@ class ScriptedSession implements AgentSession {
       asking: null,
       wake: null,
       calling: null,
+      steers: [],
+      heeding: null,
     };
     this.#turn = turn;
     this.#emit({ type: "turn_started", turnId: turn.id });
@@ -191,8 +209,11 @@ class ScriptedSession implements AgentSession {
 
   async steerTurn(input: { readonly text: string }): Promise<void> {
     if (!this.#steered) throw new Error("the scripted agent cannot steer");
-    if (!this.#turn) throw new Error("no turn is running");
+    const turn = this.#turn;
+    if (!turn) throw new Error("no turn is running");
     this.#steered.push(input.text);
+    turn.steers.push(input.text);
+    turn.heeding?.();
   }
 
   async interruptTurn(): Promise<void> {
@@ -222,6 +243,7 @@ class ScriptedSession implements AgentSession {
     if (!turn) return;
     this.#end(turn, { type: "end", outcome: "stopped" });
     turn.wake?.();
+    turn.heeding?.();
     turn.calling?.abort();
   }
 
@@ -278,6 +300,15 @@ class ScriptedSession implements AgentSession {
         this.#emit({ type: "notice", notice: step.notice });
       } else if (step.type === "tool") {
         await this.#call(turn, step);
+      } else if (step.type === "heed") {
+        if (turn.steers.length === 0) {
+          await new Promise<void>((resolve) => (turn.heeding = resolve));
+          turn.heeding = null;
+          if (this.#turn !== turn) return;
+        }
+        const words = turn.steers.shift()!;
+        const id = step.id === undefined ? {} : { id: step.id };
+        this.#say(turn, { type: "say", pieces: [`${step.saying}${words}`], ...id });
       } else {
         await this.#options.clock!.sleep(step.ms);
       }

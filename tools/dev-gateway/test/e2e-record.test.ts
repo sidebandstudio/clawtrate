@@ -292,17 +292,6 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
     );
   });
 
-  it("recovers the bot voice check's own instance, and resets it with the rest", () => {
-    const run = aRun(deadProcess());
-    run.record.instances.push({ name: `e2e-${run.record.run}-voice`, runId: newRunId() });
-    saveRecord(run.records, run.record);
-    expect(readRecord(recordPath(run.records, run.record.run))?.instances).toContainEqual(
-      expect.objectContaining({ name: `e2e-${run.record.run}-voice` }),
-    );
-    recoverDeadRuns(run.records, run.reset, run.log);
-    expect(run.resets).toContainEqual(expect.stringContaining(`e2e-${run.record.run}-voice`));
-  });
-
   it("recovers the skill notes check's own instance: stops its host, removes its folders and record, and resets it", () => {
     const host = liveProcess();
     const run = aRun(deadProcess(), host);

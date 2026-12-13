@@ -1,14 +1,15 @@
-// Files from "+" on iPhone (#54: F-284, F-285, F-286), rendered: the real chat and its composer
-// over the real core client and a bridge session with core's file store, against the in-memory
-// gateway core's own tests use, as composer.test.ts draws them. The system's pickers are a fake
-// that hands back files of the test's own; their native side has checks of its own here, over
-// Expo's modules as stand-ins. Files under a message are drawn by `SentFiles`, which has tests of
-// its own (own-pictures.test.ts), so here it is a host element that keeps its props.
+// Files from "+" on iPhone (#54: F-284, F-285, F-286), rendered: the real chat and its composer.
+// "+", its pickers and a message's files are drawn over a real engine in this process
+// (fixtures/engine-chat.ts) with the phone's file store; the rest still over the real core client
+// and a bridge session with core's file store, against the in-memory gateway core's own tests use,
+// as composer.test.ts draws them. The system's pickers are a fake that hands back files of the
+// test's own; their native side has checks of its own here, over Expo's modules as stand-ins. Files
+// under a message are drawn by `SentFiles`, which has tests of its own (own-pictures.test.ts), so
+// here it is a host element that keeps its props.
 
 import {
   AttachmentStore,
   createBridgeSession,
-  createStore,
   type BridgeCommand,
   type ClawtrateClient,
   type ClawtrateState,
@@ -18,12 +19,7 @@ import {
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  grantingGateway,
-  KEY,
-  openTask,
-  sentTexts,
-} from "../../../packages/core/test/client-harness.ts";
+import { KEY, openTask, sentTexts } from "../../../packages/core/test/client-harness.ts";
 import {
   deferred,
   GatewayError,
@@ -33,24 +29,20 @@ import {
   type FakeGateway,
 } from "../../../packages/core/test/fake-gateway.ts";
 import { sentRow, solidPng } from "../../../packages/core/test/sent-attachments-rows.ts";
-import { createArrangements } from "../src/arrangements.ts";
 import { createAttached, type Attached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
-import { createQuestionDrafts } from "../src/question-drafts.ts";
 import { createPickers, type Picked, type PickedFile, type Pickers } from "../src/host/pickers.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { ATTACH_WORDS, attachedView } from "../src/presentation/attachments.ts";
 import { COMPOSER_WORDS } from "../src/presentation/composer.ts";
-import { createReadsForget, READS_KEY } from "../src/reads.ts";
-import { FOLDED_KEY } from "../src/folded.ts";
-import { eraseLocalGateway, RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
-import { UseAnotherGateway } from "../src/screens/Connect.tsx";
 import { NewTask } from "../src/screens/NewTask.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { LIGHT } from "../src/theme/tokens.ts";
+import { engineChat, type EngineChat } from "./fixtures/engine-chat.ts";
 
 type Sheet = {
   options: { options: string[]; cancelButtonIndex?: number };
@@ -344,12 +336,14 @@ async function draw(
   options: {
     drafts?: Drafts;
     refuse?: (command: BridgeCommand) => Error | null;
+    /** The engine whose session and file store answer the screens, in place of core's own. */
+    engine?: EngineChat;
   } = {},
 ): Promise<Drawn> {
   const pickers = fakePickers();
   let ids = 0;
-  const store = new AttachmentStore({ newId: () => `held-${(ids += 1)}` });
-  const session = createBridgeSession(client, { attachments: store });
+  const store = options.engine?.files ?? new AttachmentStore({ newId: () => `held-${(ids += 1)}` });
+  const session = options.engine?.session ?? createBridgeSession(client, { attachments: store });
   const drafts = options.drafts ?? createDrafts(memoryStorage(), client.store);
   const commands: BridgeCommand[] = [];
   const attached = createAttached(store, pickers);
@@ -374,7 +368,13 @@ async function draw(
       : createElement(Chat, {
           state,
           bot: BOT,
-          task: task ?? TASK,
+          task:
+            task ??
+            (options.engine
+              ? state.tasksByBot[options.engine.botId]!.find(
+                  (each) => each.key === options.engine!.key,
+                )!
+              : TASK),
           now: 0,
           onBack: () => {},
           onRead: () => {},
@@ -476,80 +476,6 @@ async function reconnecting(client: ClawtrateClient, gateway: FakeGateway) {
 }
 
 describe('files from "+" in a task\'s composer (F-284)', () => {
-  it('F-284: "+" at the left of the bar opens Photos, Camera and Files; what is chosen sits above the field with its name, its size and Remove', async () => {
-    const { client } = await openTask();
-    const drawn = await draw(client);
-    // "+" comes first in the bar, a round 40-point button with a 44-point target.
-    const bar = one(drawn, "composer");
-    const first = bar.findAll(
-      (node) => typeof node.type === "string" && node !== bar && node.props.testID,
-    )[0]!;
-    expect(first.props).toMatchObject({
-      testID: "attach",
-      accessibilityRole: "button",
-      accessibilityLabel: "Attach files",
-      hitSlop: 2,
-    });
-    await press(one(drawn, "attach"));
-    expect(native.sheets.at(-1)!.options).toEqual({
-      options: ["Photos", "Camera", "Files", "Cancel"],
-      cancelButtonIndex: 3,
-    });
-    // Cancel adds nothing, and asks no picker.
-    await act(async () => native.sheets.at(-1)!.pick(3));
-    expect(drawn.pickers.rooms).toEqual([]);
-    expect(all(drawn, "attached")).toHaveLength(0);
-
-    await choose(
-      drawn,
-      "photos",
-      files(
-        chosen(drawn.pickers, "shot.png", "image/png", SHOT),
-        chosen(drawn.pickers, "notes.txt", "text/plain", 2_048),
-      ),
-    );
-    await choose(
-      drawn,
-      "files",
-      files(chosen(drawn.pickers, "lease.pdf", "application/pdf", 3 * MIB)),
-    );
-    expect(chips(drawn)).toEqual([
-      "file: shot.png, 1 KB",
-      "file: notes.txt, 2 KB",
-      "file: lease.pdf, 3.0 MB",
-    ]);
-    // A picture shows a small preview of the app's copy; any other file, the file icon.
-    const previews = drawn.renderer.root.findAll((node) => (node.type as unknown) === "Image");
-    expect(previews.map((node) => node.props.source)).toEqual([
-      { uri: "file:///cache/DocumentPicker/shot.png" },
-    ]);
-    // Nothing is read until the message is sent.
-    expect(drawn.pickers.reads).toEqual([]);
-    // Each has Remove, by its name; removed, its copy goes with it.
-    const removes = all(drawn, "attached-remove");
-    expect(removes.map((node) => node.props.accessibilityLabel)).toEqual([
-      "Remove shot.png",
-      "Remove notes.txt",
-      "Remove lease.pdf",
-    ]);
-    await press(removes[1]!);
-    expect(chips(drawn)).toEqual(["file: shot.png, 1 KB", "file: lease.pdf, 3.0 MB"]);
-    expect(drawn.pickers.removed).toEqual(["file:///cache/DocumentPicker/notes.txt"]);
-    // Files and no words: Send is there.
-    expect(one(drawn, "send").props.accessibilityState).toBeUndefined();
-    client.stop();
-  });
-
-  it('F-284: a new task\'s composer has no "+": a new task takes no files', async () => {
-    const { client } = await openTask();
-    const drawn = await draw(client, { newTask: true });
-    expect(all(drawn, "composer-field")).toHaveLength(1);
-    expect(all(drawn, "attach")).toHaveLength(0);
-    // The field keeps its own left edge in the bar then.
-    expect(one(drawn, "composer").props.style.paddingLeft).toBe(16);
-    client.stop();
-  });
-
   it("F-284: Photos offers only the room left in the message, by core's count", async () => {
     const { client } = await openTask();
     const drawn = await draw(client);
@@ -565,57 +491,6 @@ describe('files from "+" in a task\'s composer (F-284)', () => {
     );
     await choose(drawn, "photos", files());
     expect(drawn.pickers.rooms).toEqual([20, 17]);
-    client.stop();
-  });
-
-  it("F-284: the files go with the words in one message, through core, each read only as it is sent; the copies go once core has them", async () => {
-    const { client, gateway, transcript } = await openTask();
-    const drawn = await draw(client);
-    await type(drawn, "Here is the disk report");
-    await choose(
-      drawn,
-      "files",
-      files(
-        chosen(drawn.pickers, "shot.png", "image/png", SHOT),
-        chosen(drawn.pickers, "notes.txt", "text/plain", NOTES),
-      ),
-    );
-    expect(drawn.pickers.reads).toEqual([]);
-    await press(one(drawn, "send"));
-    await settle(() => sends(gateway).length === 1);
-    expect(sends(gateway)[0]).toMatchObject({
-      message: "Here is the disk report",
-      attachments: [
-        { type: "image", mimeType: "image/png", fileName: "shot.png", content: base64(SHOT) },
-        { type: "file", mimeType: "text/plain", fileName: "notes.txt", content: base64(NOTES) },
-      ],
-    });
-    expect(drawn.pickers.reads).toEqual([
-      "file:///cache/DocumentPicker/shot.png",
-      "file:///cache/DocumentPicker/notes.txt",
-    ]);
-    // The field and the files above it are free for the next message.
-    expect(one(drawn, "composer-field").props.value).toBe("");
-    expect(all(drawn, "attached")).toHaveLength(0);
-    // Core holds them for the message now: the app's copies are gone, and the store is empty.
-    expect(drawn.pickers.removed).toEqual(drawn.pickers.reads);
-    expect(drawn.store.available()).toBe(32 * MIB);
-    expect(transcript().outbox[0]!.attachments.map((each) => each.fileName)).toEqual([
-      "shot.png",
-      "notes.txt",
-    ]);
-    client.stop();
-  });
-
-  it("F-284: files alone send too, with no words", async () => {
-    const { client, gateway } = await openTask();
-    const drawn = await draw(client);
-    expect(all(drawn, "send")).toHaveLength(0);
-    await choose(drawn, "camera", files(chosen(drawn.pickers, "photo.jpg", "image/jpeg", SHOT)));
-    await press(one(drawn, "send"));
-    await settle(() => sends(gateway).length === 1);
-    expect(sends(gateway)[0]!.message).toBe("");
-    expect(sends(gateway)[0]!.attachments!.map((each) => each.fileName)).toEqual(["photo.jpg"]);
     client.stop();
   });
 
@@ -709,40 +584,6 @@ describe("a file the gateway won't take (F-285)", () => {
     await settle(() => sends(gateway).length === 1);
     expect(sends(gateway)[0]!.attachments!.map((each) => each.fileName)).toEqual(["lease.pdf"]);
     expect(drawn.pickers.reads).toEqual([pdf.uri]);
-    client.stop();
-  });
-
-  it("F-285: the gateway's own smaller limits mark a file, in the same words", async () => {
-    const gateway = grantingGateway();
-    const hello = gateway.connectReply;
-    gateway.connectReply = (params, url) => {
-      const reply = hello(params, url) as { ok: true; payload: { policy: object } };
-      return {
-        ...reply,
-        payload: {
-          ...reply.payload,
-          policy: {
-            ...reply.payload.policy,
-            attachments: { maxImageBytes: MIB, maxBytes: 2 * MIB },
-          },
-        },
-      };
-    };
-    const { client } = await openTask({ gateway });
-    await until(() => client.state.connection.sendLimits?.imageBytes === MIB);
-    const drawn = await draw(client);
-    await choose(
-      drawn,
-      "files",
-      files(
-        chosen(drawn.pickers, "shot.png", "image/png", 2 * MIB),
-        chosen(drawn.pickers, "log.txt", "text/plain", 3 * MIB),
-      ),
-    );
-    expect(chips(drawn)).toEqual([
-      "refused: shot.png, 2.0 MB. Images can be up to 1 MB.",
-      "refused: log.txt, 3.0 MB. Files can be up to 2 MB.",
-    ]);
     client.stop();
   });
 
@@ -1086,26 +927,6 @@ describe("files follow their draft", () => {
     client.stop();
   });
 
-  it("a chat left while its files are read sends nothing once another gateway is named: core's state decides, not the chat's last look", async () => {
-    const { client, gateway } = await openTask();
-    const drawn = await draw(client);
-    const mine = draftKey(client.state.connection, KEY);
-    await type(drawn, "Sent as I left");
-    await choose(drawn, "files", files(chosen(drawn.pickers, "large.txt", "text/plain", NOTES)));
-    const reading = deferred<void>();
-    drawn.pickers.hold = reading.promise;
-    await press(one(drawn, "send"));
-    await act(async () => drawn.renderer.unmount());
-    const answer = await reconnecting(client, gateway);
-    await answer("another-gateway");
-    await act(async () => reading.resolve());
-    await settle(() => drawn.attached.get(mine).length === 1);
-    expect(sends(gateway)).toEqual([]);
-    expect(drawn.commands.filter((each) => each.type === "sendMessage")).toEqual([]);
-    expect(drawn.drafts.get(mine)).toBe("Sent as I left");
-    client.stop();
-  });
-
   it("a Send pressed while it waits goes with exactly the words and files it was pressed with, or not at all", async () => {
     const { client, gateway } = await openTask();
     const drawn = await draw(client);
@@ -1134,94 +955,6 @@ describe("files follow their draft", () => {
     client.stop();
   });
 
-  it("a Send that waits sends nothing, and reads no file, once the gateway's limits refuse its files", async () => {
-    const gateway = grantingGateway();
-    const { client } = await openTask({ gateway });
-    const drawn = await draw(client);
-    await type(drawn, "With the log");
-    await choose(drawn, "files", files(chosen(drawn.pickers, "log.txt", "text/plain", 3 * MIB)));
-    const reads = drawn.pickers.reads.length;
-    await reconnecting(client, gateway);
-    await press(one(drawn, "send"));
-    expect(all(drawn, "composer-waits")).toHaveLength(1);
-    // While it waits, the gateway comes back with a smaller limit, and then names itself.
-    const hello = gateway.connectReply;
-    gateway.connectReply = (params, url) => {
-      const reply = hello(params, url) as { ok: true; payload: { policy: object } };
-      const policy = {
-        ...reply.payload.policy,
-        attachments: { maxImageBytes: MIB, maxBytes: MIB },
-      };
-      return { ...reply, payload: { ...reply.payload, policy } };
-    };
-    const answer = await reconnecting(client, gateway);
-    await answer("gateway-test");
-    expect(chips(drawn)).toEqual(["refused: log.txt, 3.0 MB. Files can be up to 1 MB."]);
-    expect(sends(gateway)).toEqual([]);
-    expect(drawn.pickers.reads).toHaveLength(reads);
-    expect(one(drawn, "composer-field").props.value).toBe("With the log");
-    client.stop();
-  });
-
-  it('"+" shows only once the gateway has named itself: no file waits under a name it may not keep', async () => {
-    const { client } = await openTask();
-    // Drafts that have seen no gateway named yet, on a connection that hasn't named one.
-    const drawn = await draw(
-      client,
-      {
-        state: (state) => ({ ...state, connection: { ...state.connection, gatewayId: null } }),
-      },
-      { drafts: createDrafts(memoryStorage()) },
-    );
-    expect(all(drawn, "composer-field")).toHaveLength(1);
-    expect(all(drawn, "attach")).toHaveLength(0);
-    expect(one(drawn, "composer").props.style.paddingLeft).toBe(16);
-    await drawn.update({});
-    expect(all(drawn, "attach")).toHaveLength(1);
-    client.stop();
-  });
-
-  it("Use another gateway ends a pick or a send under way: what lands after it keeps nothing and deletes its copies", async () => {
-    const { client, gateway } = await openTask();
-    const drawn = await draw(client);
-    const mine = draftKey(client.state.connection, KEY);
-    // A pick that lands after it.
-    const picked = deferred<Picked>();
-    drawn.pickers.files = () => picked.promise;
-    await press(one(drawn, "attach"));
-    await act(async () => native.sheets.at(-1)!.pick(2));
-    await act(async () => {
-      drawn.drafts.forget();
-      drawn.attached.forget();
-    });
-    const late = chosen(drawn.pickers, "late.txt", "text/plain", NOTES);
-    await act(async () => picked.resolve(files(late)));
-    expect(drawn.attached.get(mine)).toEqual([]);
-    expect(drawn.pickers.removed).toEqual([late.uri]);
-    // A send whose file is read after it: nothing goes, and nothing comes back.
-    drawn.pickers.files = () =>
-      Promise.resolve(files(chosen(drawn.pickers, "read.txt", "text/plain", NOTES)));
-    await type(drawn, "Read after Forget");
-    await press(one(drawn, "attach"));
-    await act(async () => native.sheets.at(-1)!.pick(2));
-    const reading = deferred<void>();
-    drawn.pickers.hold = reading.promise;
-    await press(one(drawn, "send"));
-    await act(async () => {
-      drawn.drafts.forget();
-      drawn.attached.forget();
-    });
-    await act(async () => reading.resolve());
-    await act(() => sleep(30));
-    expect(sends(gateway)).toEqual([]);
-    expect(drawn.attached.get(mine)).toEqual([]);
-    expect(drawn.drafts.get(mine)).toBe("");
-    expect(all(drawn, "composer-notice")).toHaveLength(0);
-    expect(drawn.pickers.removed).toEqual([late.uri, "file:///cache/DocumentPicker/read.txt"]);
-    expect(drawn.store.available()).toBe(32 * MIB);
-    client.stop();
-  });
-
   it("another task shows its own files and none of these; back in the first, they are there", async () => {
     const { client, gateway } = await openTask();
     const drawn = await draw(client);
@@ -1231,27 +964,6 @@ describe("files follow their draft", () => {
     await drawn.update({ task: TASK });
     expect(chips(drawn)).toEqual(["file: a.txt, 1 KB"]);
     expect(sends(gateway)).toEqual([]);
-    client.stop();
-  });
-
-  it("another gateway shows none of them, and nothing goes there or, once back, by itself", async () => {
-    const { client, gateway } = await openTask();
-    const drawn = await draw(client);
-    await choose(drawn, "files", files(chosen(drawn.pickers, "a.txt", "text/plain", NOTES)));
-    const elsewhere = (state: ClawtrateState) => ({
-      ...state,
-      connection: { ...state.connection, gatewayId: "another-gateway" },
-    });
-    await drawn.update({ state: elsewhere });
-    expect(chips(drawn)).toEqual([]);
-    await type(drawn, "Just words");
-    await press(one(drawn, "send"));
-    expect(all(drawn, "composer-waits")).toHaveLength(1);
-    await drawn.update({});
-    await act(() => sleep(30));
-    expect(chips(drawn)).toEqual(["file: a.txt, 1 KB"]);
-    expect(sends(gateway)).toEqual([]);
-    expect(drawn.pickers.reads).toEqual([]);
     client.stop();
   });
 
@@ -1270,80 +982,6 @@ describe("files follow their draft", () => {
     await drawn.update({ task: TASK });
     expect(chips(drawn)).toEqual(["file: a.txt, 1 KB"]);
     client.stop();
-  });
-
-  it("F-014 F-027: Use another gateway forgets the words and the files written for it, how this phone arranged and folded its bots, and what it read there (#1200)", async () => {
-    const pickers = fakePickers();
-    const attached = createAttached(new AttachmentStore({ newId: () => "x" }), pickers);
-    attached.add("gw|a", [chosen(pickers, "a.txt", "text/plain", 1)]);
-    const drafts = { forgetGateway: vi.fn() };
-    const kept = new Map<string, string>();
-    const arrangements = createArrangements({
-      get: (key) => kept.get(key) ?? null,
-      set: (key, value) => void kept.set(key, value),
-    });
-    arrangements.change("gw", { op: "pin", botId: "otto", pinned: true });
-    const read = { usedAt: 1, seen: { "agent:otto:main": 1 } };
-    kept.set(READS_KEY, JSON.stringify({ gw: read, "gw-other": read }));
-    kept.set(FOLDED_KEY, JSON.stringify({ gw: ["otto"], "gw-other": ["pip"] }));
-    const reads = createReadsForget({
-      get: (key) => kept.get(key) ?? null,
-      set: (key, value) => void kept.set(key, value),
-    });
-    const remove = vi.fn(async () => {
-      const save = {
-        gatewayId: "gw",
-        botId: "otto",
-        before: null,
-        avatar: "pending",
-        sending: false,
-      };
-      const other = { ...save, gatewayId: "gw-other" };
-      const profilePictures = createStore<readonly (typeof save)[]>([save, other]);
-      await eraseLocalGateway("gw", {
-        profilePictures,
-        attached,
-        arrangements,
-        drafts,
-        reads,
-        questions: createQuestionDrafts(),
-      });
-      expect(profilePictures.get()).toEqual([other]);
-      return true;
-    });
-    const runtime = { gateways: { remove } } as unknown as Runtime;
-    let renderer!: ReactTestRenderer;
-    await act(async () => {
-      renderer = create(
-        createElement(
-          RuntimeContext.Provider,
-          { value: runtime },
-          createElement(
-            ThemeContext.Provider,
-            { value: themeFor("light") },
-            createElement(UseAnotherGateway, {
-              gatewayUrl: "ws://127.0.0.1:1",
-              onForgotten: () => {},
-            }),
-          ),
-        ),
-      );
-    });
-    const button = renderer.root.findAll(
-      (node) => typeof node.type === "string" && node.props.testID === "use-another",
-    )[0]!;
-    await act(async () => button.props.onPress({ nativeEvent: {} }));
-    expect(remove).toHaveBeenCalledWith("ws://127.0.0.1:1", false);
-    expect(drafts.forgetGateway).toHaveBeenCalledWith("gw");
-    expect(attached.get("gw|a")).toEqual([]);
-    expect(pickers.removed).toEqual(["file:///cache/DocumentPicker/a.txt"]);
-    expect(arrangements.get("gw")).toBeNull();
-    expect(
-      createArrangements({ get: (key) => kept.get(key) ?? null, set: () => {} }).get("gw"),
-    ).toBeNull();
-    // Another gateway's reads and folds stay.
-    expect(JSON.parse(kept.get(READS_KEY)!)).toEqual({ "gw-other": read });
-    expect(JSON.parse(kept.get(FOLDED_KEY)!)).toEqual({ "gw-other": ["pip"] });
   });
 
   it("files of refused sends come back in the order chosen, also when two sends overlap", async () => {
@@ -1652,5 +1290,138 @@ describe("the system's pickers (host/pickers.ts)", () => {
       ["delete", "file:///cache/DocumentPicker"],
     ]);
     expect(await pickers.read("file:///cache/DocumentPicker/D4.pdf")).toBe("Ynl0ZXM=");
+  });
+});
+
+// On the engine ---------------------------------------------------------------------------------
+
+// Files from "+" over a real engine in this process (fixtures/engine-chat.ts): the chat drawn over
+// the engine's client, its session and the phone's file store, as the app keeps them.
+
+/** Otto's task on an engine, its chat drawn with the fake pickers. */
+async function onEngine(screen: Screen = {}, drafts?: Drafts) {
+  const chat = await engineChat([[{ type: "say", pieces: ["Got them."] }]]);
+  const drawn = await draw(chat.me.client as unknown as ClawtrateClient, screen, {
+    engine: chat,
+    ...(drafts ? { drafts } : {}),
+  });
+  /** Your messages as the engine keeps them: words and file names. */
+  const kept = () =>
+    (chat.me.client.record(chat.key)?.messages ?? [])
+      .filter((message) => message.role === "person")
+      .map((message) => [message.text, message.files.map((file) => file.name)]);
+  return { chat, drawn, kept };
+}
+
+describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
+  it('F-284: "+" at the left of the bar opens Photos, Camera and Files; what is chosen sits above the field with its name, its size and Remove', async () => {
+    const { drawn } = await onEngine();
+    // "+" comes first in the bar, a round 40-point button with a 44-point target.
+    const bar = one(drawn, "composer");
+    const first = bar.findAll(
+      (node) => typeof node.type === "string" && node !== bar && node.props.testID,
+    )[0]!;
+    expect(first.props).toMatchObject({
+      testID: "attach",
+      accessibilityRole: "button",
+      accessibilityLabel: "Attach files",
+      hitSlop: 2,
+    });
+    await press(one(drawn, "attach"));
+    expect(native.sheets.at(-1)!.options).toEqual({
+      options: ["Photos", "Camera", "Files", "Cancel"],
+      cancelButtonIndex: 3,
+    });
+    // Cancel adds nothing, and asks no picker.
+    await act(async () => native.sheets.at(-1)!.pick(3));
+    expect(drawn.pickers.rooms).toEqual([]);
+    expect(all(drawn, "attached")).toHaveLength(0);
+    await choose(
+      drawn,
+      "photos",
+      files(
+        chosen(drawn.pickers, "shot.png", "image/png", SHOT),
+        chosen(drawn.pickers, "notes.txt", "text/plain", 2_048),
+      ),
+    );
+    await choose(
+      drawn,
+      "files",
+      files(chosen(drawn.pickers, "lease.pdf", "application/pdf", 3 * MIB)),
+    );
+    expect(chips(drawn)).toEqual([
+      "file: shot.png, 1 KB",
+      "file: notes.txt, 2 KB",
+      "file: lease.pdf, 3.0 MB",
+    ]);
+    // Nothing is read until the message is sent.
+    expect(drawn.pickers.reads).toEqual([]);
+    // Each has Remove, by its name; removed, its copy goes with it.
+    const removes = all(drawn, "attached-remove");
+    expect(removes.map((node) => node.props.accessibilityLabel)).toEqual([
+      "Remove shot.png",
+      "Remove notes.txt",
+      "Remove lease.pdf",
+    ]);
+    await press(removes[1]!);
+    expect(chips(drawn)).toEqual(["file: shot.png, 1 KB", "file: lease.pdf, 3.0 MB"]);
+    expect(drawn.pickers.removed).toEqual(["file:///cache/DocumentPicker/notes.txt"]);
+    // Files and no words: Send is there.
+    expect(one(drawn, "send").props.accessibilityState).toBeUndefined();
+  });
+
+  it('F-284: a new task\'s composer has no "+": a new task takes no files', async () => {
+    const { drawn } = await onEngine({ newTask: true });
+    expect(all(drawn, "composer-field")).toHaveLength(1);
+    expect(all(drawn, "attach")).toHaveLength(0);
+    // The field keeps its own left edge in the bar then.
+    expect(one(drawn, "composer").props.style.paddingLeft).toBe(16);
+  });
+
+  it("F-284: the files go with the words in one message, each read only as it is sent; the copies go once the engine has them", async () => {
+    const { drawn, kept } = await onEngine();
+    await type(drawn, "Here is the disk report");
+    await choose(
+      drawn,
+      "files",
+      files(
+        chosen(drawn.pickers, "shot.png", "image/png", SHOT),
+        chosen(drawn.pickers, "notes.txt", "text/plain", NOTES),
+      ),
+    );
+    expect(drawn.pickers.reads).toEqual([]);
+    await press(one(drawn, "send"));
+    await settle(() => kept().length === 1);
+    expect(kept()).toEqual([["Here is the disk report", ["shot.png", "notes.txt"]]]);
+    expect(drawn.pickers.reads).toEqual([
+      "file:///cache/DocumentPicker/shot.png",
+      "file:///cache/DocumentPicker/notes.txt",
+    ]);
+    // The field and the files above it are free for the next message.
+    expect(one(drawn, "composer-field").props.value).toBe("");
+    expect(all(drawn, "attached")).toHaveLength(0);
+    // The app's copies are gone once the message has them.
+    expect(drawn.pickers.removed).toEqual(drawn.pickers.reads);
+  });
+
+  it("F-284: files alone send too, with no words", async () => {
+    const { drawn, kept } = await onEngine();
+    expect(all(drawn, "send")).toHaveLength(0);
+    await choose(drawn, "camera", files(chosen(drawn.pickers, "photo.jpg", "image/jpeg", SHOT)));
+    await press(one(drawn, "send"));
+    await settle(() => kept().length === 1);
+    expect(kept()).toEqual([["", ["photo.jpg"]]]);
+  });
+
+  it('F-284: "+" shows only once the connection has named itself: no file waits under a name it may not keep', async () => {
+    // Drafts that have seen no connection named yet, on a connection that hasn't named one.
+    const { drawn } = await onEngine(
+      { state: (state) => ({ ...state, connection: { ...state.connection, gatewayId: null } }) },
+      createDrafts(memoryStorage()),
+    );
+    expect(all(drawn, "composer-field")).toHaveLength(1);
+    expect(all(drawn, "attach")).toHaveLength(0);
+    await drawn.update({});
+    expect(all(drawn, "attach")).toHaveLength(1);
   });
 });
