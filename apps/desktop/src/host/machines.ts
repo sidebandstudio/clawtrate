@@ -239,6 +239,7 @@ export function withSaved(
     at: view.at,
     tasks: waiting ? [key!] : [],
     url: view.url,
+    engineId: view.engineId,
     ...(chat !== null && view.place !== null ? { place: view.place } : {}),
   };
   return { ...state, connection: { ...state.connection, saved } };

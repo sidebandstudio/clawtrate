@@ -986,6 +986,7 @@ export const TRANSCRIPT: Bound = flagged<Transcript>()({
   startTasks: object<StartTasks>()({ can: FLAG, reason: text(MAX_START_TASKS_REASON_CHARS) }),
   reactions: map(MAX_REACTED_MESSAGES, MAX_ID_CHARS, list(MAX_REACTIONS_PER_MESSAGE, reaction)),
   loadedAt: NUMBER,
+  behind: FLAG,
 });
 
 const pairing = object<PairingRequest>()({
@@ -1073,6 +1074,7 @@ const connection = object<ConnectionState>()({
     at: NUMBER,
     tasks: list(1, ID),
     url: text(MAX_GATEWAY_URL_CHARS),
+    engineId: ID,
     place: object<ReadingPlace>()({ item: ID, offset: NUMBER }),
   }),
 });

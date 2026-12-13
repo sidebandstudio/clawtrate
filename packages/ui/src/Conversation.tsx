@@ -11,6 +11,7 @@ import type {
   TranscriptItem,
 } from "@clawtrate/core";
 import { OTHER_WORDS, SavedWait, syncHold, WayInRow } from "./OtherComputer.tsx";
+import { reconnectHold, writableOwner } from "./reconnect-hold.ts";
 import {
   browserUse,
   cutRow,
@@ -1548,7 +1549,36 @@ export function Conversation({
   // The bot's main conversation is the bot: its name alone. A task adds its title.
   // The view kept of the machine, shown while it answers: Send waits until this task's own read.
   const { saved } = connection;
-  const held = task ? syncHold(connection, task.key, transcript) : null;
+  // The engine this chat was last writable on, and whether a reconnect's hold is under way: the
+  // composer stays while the connection comes back, and Send waits (`reconnectHold`).
+  const [owner, setOwner] = useState<string | null>(null);
+  const [holding, setHolding] = useState(false);
+  const nowOwner = writableOwner(connection, interactive);
+  if (nowOwner !== null && nowOwner !== owner) setOwner(nowOwner);
+  const reconnecting = task
+    ? reconnectHold({
+        connection,
+        readOnly: info.readOnly === true,
+        interactive,
+        owner: nowOwner ?? owner,
+        holding,
+        transcript,
+      })
+    : null;
+  // Held while offline; the hold ends only once it lets Send go.
+  const nextHolding =
+    reconnecting === null ? false : connection.status !== "connected" ? true : holding;
+  if (nextHolding !== holding) setHolding(nextHolding);
+  const held = task ? (syncHold(connection, task.key, transcript) ?? reconnecting) : null;
+  // Drafts belong to the engine by its verified id, never to its address alone: another engine at
+  // the same address never sees them, and the same engine on another port still does.
+  const engineId = connection.engine === true ? (connection.gatewayId ?? saved?.engineId) : null;
+  const draftScope =
+    connection.engine === true
+      ? engineId
+        ? `engine:${engineId}`
+        : null
+      : (connection.gatewayUrl ?? saved?.url ?? null);
   const pillName = bot
     ? task && !firstRun
       ? task.isMain === true
@@ -1981,15 +2011,15 @@ export function Conversation({
       )}
       {task?.isMain === true && !firstRun && bot && <NewBotLines bot={bot} />}
       {task && !firstRun && bot && saved && <SavedWait connection={connection} />}
-      {task && !firstRun && bot && (interactive || saved) && (
+      {task && !firstRun && bot && (interactive || saved || reconnecting !== null) && (
         <>
           {/* Where the composer stands in the conversation, when the reading view hasn't it. */}
           <div className="composer-place" ref={composerPlace} />
           {createPortal(
             <Composer
-              key={`composer:${connection.gatewayUrl ?? saved?.url ?? ""}:${task.key}`}
+              key={`composer:${draftScope ?? ""}:${task.key}`}
               bot={bot}
-              gateway={connection.gatewayUrl ?? saved?.url ?? null}
+              gateway={draftScope}
               gatewayId={connection.gatewayId}
               taskKey={task.key}
               transcript={transcript}
@@ -2031,7 +2061,7 @@ export function Conversation({
           )}
         </>
       )}
-      {task && !firstRun && bot && !interactive && !saved && (
+      {task && !firstRun && bot && !interactive && !saved && reconnecting === null && (
         <AccessBar bot={bot.name} connection={connection} info={info} />
       )}
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">

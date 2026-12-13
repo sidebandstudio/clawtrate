@@ -671,7 +671,13 @@ describe("the kept view over the live state", () => {
     expect(shown.transcripts.a).toBe(view.chat);
     expect(shown.connection).toEqual({
       ...opening.connection,
-      saved: { at: view.at, tasks: ["a"], url: view.url, place: view.place },
+      saved: {
+        at: view.at,
+        tasks: ["a"],
+        url: view.url,
+        engineId: view.engineId,
+        place: view.place,
+      },
     });
     expect(shown.discovery).toEqual(opening.discovery);
     expect(shown.transcripts.a!.approvals).toEqual(emptyActivity.approvals);

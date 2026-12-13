@@ -211,6 +211,8 @@ export type SavedMark = {
   at: number;
   tasks: string[];
   url: string | null;
+  /** The engine the view was kept of: the owner of what it shows, drafts included. */
+  engineId?: string | null;
   /** In the kept chat, where the reader was: the message at the reading line and its offset. */
   place?: ReadingPlace;
 };
@@ -888,6 +890,11 @@ export type Transcript = TaskActivity & {
   cut?: string[];
   /** Epoch ms of the latest successful history load. */
   loadedAt: number | null;
+  /**
+   * On the engine, followed on this connection and its follow not answered yet: what it holds is
+   * from before the connection came back. Absent once answered, and on a gateway.
+   */
+  behind?: true;
   /**
    * The task's row as the list held it when this history was asked for: the history holds
    * whatever made that row (`historyHoldsRow`). Absent until the first read.

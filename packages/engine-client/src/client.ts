@@ -303,6 +303,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       ...(going.length > 0 && { outbox }),
       // A command an agent's program ran names no host: it ran on the engine's computer.
       ...(connection.computer && { runsOn: connection.computer }),
+      // Followed on this connection and not yet answered: what it holds is from before.
+      ...(unanswered.has(taskId) && { behind: true as const }),
     });
   };
   /**
@@ -326,8 +328,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     }
     return any;
   };
-  const setRecord = (taskId: string, record: TaskRecord) => {
-    if (!arrived(taskId, record) && records.get(taskId) === record) return;
+  /**
+   * The task's record, shown when it changed or a message on its way arrived in it. `caughtUp`, the
+   * answer to a follow on this connection, is shown even when it changed nothing: it is what says
+   * the task is in sync again (`behind`).
+   */
+  const setRecord = (taskId: string, record: TaskRecord, caughtUp = false) => {
+    const came = arrived(taskId, record);
+    if (!caughtUp && !came && records.get(taskId) === record) return;
     records.set(taskId, record);
     show(taskId);
   };
@@ -373,6 +381,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         unanswered.clear();
         send({ t: "follow", stream: "shell" });
         for (const taskId of follows.keys()) send(followFrame(taskId));
+        // Each task followed shows itself behind until its follow on this connection is answered.
+        for (const taskId of follows.keys()) show(taskId);
         return requests.resend(send);
       }
       case "refused": {
@@ -410,11 +420,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         for (const listener of [...shellListeners]) listener();
         return;
       }
-      case "task.snapshot":
-        answered(frame.taskId);
+      case "task.snapshot": {
+        const caughtUp = answered(frame.taskId);
         if (follows.has(frame.taskId))
-          setRecord(frame.taskId, fromSnapshot(frame, records.get(frame.taskId)));
+          setRecord(frame.taskId, fromSnapshot(frame, records.get(frame.taskId)), caughtUp);
         return;
+      }
       case "task.events":
       case "task.live": {
         // A follow's answer is the catch-up; every other is news.
@@ -425,6 +436,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           setRecord(
             frame.taskId,
             frame.t === "task.live" ? applyLive(held, frame) : applyEvents(held, frame.events),
+            catchUp,
           );
         if (catchUp) fold();
         else asNews(fold);
