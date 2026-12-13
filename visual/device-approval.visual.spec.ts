@@ -141,9 +141,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(settings.getByRole("heading", { name: "Gateway", level: 3 })).toBeVisible();
       await expect(settings.getByRole("heading", { name: "Devices asking" })).toBeVisible();
       await expect(settings.getByRole("button", { name: /\(reported\)/ })).toHaveCount(3);
+      // Drawn as "requests waiting in Settings, Gateway" (devices-asking-settings) records it.
       await expect(settings.getByTestId("device-requests-empty")).toHaveCount(0);
-      await settle(page);
-      await expect(settings).toHaveScreenshot(`devices-review-list-dark-${size.name}.png`);
     });
 
     test("F-550: Review whose list empties stays on Settings, Gateway and says none is asking", async ({
