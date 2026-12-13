@@ -69,9 +69,12 @@ const ADAPTERS = {
 };
 
 const env = { PATH: claude.dir, HOME: "/nonexistent", TOKEN: SECRET };
-/** The `codex` a call starts: on Windows, only a program found on that PATH, which nothing runs. */
+/**
+ * The `codex` a call starts: on Windows, only a program found on that PATH, starting with `MZ` as
+ * a program does, which nothing runs.
+ */
 const CODEX = process.platform === "win32" ? join(claude.dir, "codex.exe") : "codex";
-if (process.platform === "win32") writeFileSync(CODEX, "");
+if (process.platform === "win32") writeFileSync(CODEX, "MZ, not a program\n");
 const input = { text: "Person: why does login fail?", env, cwd: "/bots/ada" };
 
 const CLAUDE_ARGS = [

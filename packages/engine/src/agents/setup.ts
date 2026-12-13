@@ -18,7 +18,7 @@ import {
   CODEX_HOME_VARIABLE,
   CODEX_SIGN_IN,
   sameProgram,
-  sessionProgram,
+  sessionStart,
   SIGN_IN_ADDRESS_MAX_CHARS,
   SIGN_IN_BROWSER,
   THIS_HOST,
@@ -177,7 +177,7 @@ const within = (promise: Promise<unknown>, ms: number): Promise<boolean> =>
 /**
  * Starts a program as a plain child of the engine: no shell, in the engine's own process group,
  * and all three streams ignored, so the engine holds no pipe or terminal to it and reads nothing
- * of it. It is ended only through its own handle.
+ * of it. It is ended only through its own handle. A program that could not be started throws.
  */
 export const setUpStarter =
   (spawn: typeof nodeSpawn = nodeSpawn): StartSetUpProgram =>
@@ -193,20 +193,24 @@ export const setUpStarter =
       }),
     );
 
-/** A started program's end, and its end by its own handle. */
+/**
+ * A started program's end, and its end by its own handle. A program Node could not start has no
+ * process id once `spawn` returns, and Node says why only after: that throws here, before anything
+ * shows it as started.
+ */
 function handleOf(child: ChildProcess): SetUpChild {
+  if (child.pid === undefined) {
+    child.on("error", () => {});
+    throw new Error("the program could not be started");
+  }
   let done = false;
   const exited = new Promise<SetUpEnd>((resolve) => {
     child.once("exit", (code, signal) => {
       done = true;
       resolve({ code, signal, started: true });
     });
-    // Only an error before it ran is its end: one once it runs is a signal that could not be sent.
-    child.on("error", () => {
-      if (child.pid !== undefined) return;
-      done = true;
-      resolve({ code: null, signal: null, started: false });
-    });
+    // It runs: an error now is a signal that could not be sent, not its end.
+    child.on("error", () => {});
   });
   let ending: Promise<void> | undefined;
   return {
@@ -288,9 +292,6 @@ export const awayStarter =
       if (!looking) return;
       if (!dropping && line !== "" && offer(line)) return;
       done(undefined);
-    });
-    void handle.exited.then(({ started }) => {
-      if (!started) done(undefined);
     });
     // Its end is seen once what it printed has been read too, so its address comes first.
     const closed = new Promise<void>((resolve) => stdout.once("close", () => resolve()));
@@ -988,9 +989,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    * (the first on the agents' PATH; on Windows a program, never a launcher, its path compared as
    * Windows resolves it: `sameProgram`), the arguments exactly its sign-in's, the folder the
    * engine's home, and the environment exactly a session's (the agents' own, with a named
-   * subscription's home variable). It throws before anything starts, and gives what is started:
-   * the program the engine found, with the arguments, folder and environment it expects, never
-   * the adapter's spelling of them.
+   * subscription's home variable, and what Codex's launcher would add on Windows, from the engine's
+   * own look: `sessionStart`). It throws before anything starts, and gives what is started: the
+   * program the engine found, with the arguments, folder and environment it expects, never the
+   * adapter's spelling of them.
    */
   const checkSignIn = async (
     target: Target,
@@ -998,23 +1000,23 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     away = false,
   ): Promise<ProgramLaunch> => {
     const sign = SIGN_INS[target.agent];
-    const program = await sessionProgram(target.agent, env, host);
     const session =
       target.home === undefined ? { ...env } : { ...env, [sign.homeVariable]: target.home };
-    // Away, its arguments are its away sign-in's, and nothing opens a browser here.
-    const expected = away ? { ...session, BROWSER: SIGN_IN_BROWSER } : session;
+    const start = await sessionStart(target.agent, session, host);
     const args = away ? sign.away : sign.args;
+    if (start === undefined || args === undefined)
+      throw new Error("refusing a sign-in the engine doesn't start");
+    // Away, its arguments are its away sign-in's, and nothing opens a browser here.
+    const expected = away ? { ...start.env, BROWSER: SIGN_IN_BROWSER } : start.env;
     if (
-      program === undefined ||
-      args === undefined ||
-      !sameProgram(launch.command, program, host) ||
+      !sameProgram(launch.command, start.command, host) ||
       !sameList(launch.args, args) ||
       launch.cwd !== cwd ||
       launch.windowsVerbatimArguments !== undefined ||
       !sameEnv(launch.env, expected)
     )
       throw new Error("refusing a sign-in the engine doesn't start");
-    return { command: program, args, cwd, env: expected };
+    return { command: start.command, args, cwd, env: expected };
   };
 
   /**

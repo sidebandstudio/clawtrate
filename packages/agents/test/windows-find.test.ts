@@ -1,19 +1,36 @@
 // Finding Claude Code's and Codex's programs on Windows, and telling whether two paths name the
 // same program. Most tests pass the platform in, over a made-up computer; the last ones run on
 // Windows only, over files in a temporary folder. No program is ever run.
-import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  closeSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  realpathSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { findClaude } from "../src/claude/launch.ts";
 import {
+  codexLaunch,
   codexNameCall,
   codexNameProgram,
+  codexProgramEnv,
   codexSessionLaunch,
   codexToolServerList,
   findCodex,
+  findCodexProgram,
+  type CodexLaunch,
 } from "../src/codex/launch.ts";
-import { CodexAdapter, type ProgramCall, type StartProgram } from "../src/index.ts";
+import type { CodexProcess } from "../src/codex/transport.ts";
+import { CodexAdapter, sessionStart, type ProgramCall, type StartProgram } from "../src/index.ts";
 import {
   LAUNCHER_MAX_BYTES,
   ProgramNotFoundError,
@@ -95,6 +112,21 @@ const npmCodex = () => ({
 });
 
 const notFound = (found: Promise<unknown>) => expect(found).rejects.toThrow(ProgramNotFoundError);
+
+/** `windowsHost`, with the first folder of `moved` a junction to its second and all under it there. */
+const movedHost = (
+  files: Record<string, string>,
+  links: Record<string, string>,
+  moved?: readonly [string, string],
+) => {
+  if (moved === undefined) return windowsHost(files, links);
+  const [from, to] = moved;
+  const there = (path: string) =>
+    path.startsWith(`${from}\\`) ? to + path.slice(from.length) : path;
+  const move = (paths: Record<string, string>) =>
+    Object.fromEntries(Object.entries(paths).map(([path, value]) => [there(path), value]));
+  return windowsHost(move(files), { [from]: to, ...move(links) });
+};
 
 describe("Claude Code on Windows, with the platform passed in", () => {
   it("is a program on the PATH as Windows finds it: the first qualified folder, a program before a launcher", async () => {
@@ -275,20 +307,6 @@ describe("pnpm 11's global install on Windows, with the platform passed in", () 
   const CLAUDE_INSTALL = `${PNPM}\\global\\v11\\24d0-1a269683df4`;
   const CLAUDE_STORE = `${LINKS}\\@anthropic-ai\\claude-code\\2.1.346\\56253bbd\\node_modules\\@anthropic-ai\\claude-code`;
   const CLAUDE_TARGET = `..\\global\\v11\\24d0-1a269683df4\\${CLAUDE_ENTRY}`;
-  /** `windowsHost`, with the first folder of `moved` a junction to its second and all under it there. */
-  const movedHost = (
-    files: Record<string, string>,
-    links: Record<string, string>,
-    moved?: readonly [string, string],
-  ) => {
-    if (moved === undefined) return windowsHost(files, links);
-    const [from, to] = moved;
-    const there = (path: string) =>
-      path.startsWith(`${from}\\`) ? to + path.slice(from.length) : path;
-    const move = (paths: Record<string, string>) =>
-      Object.fromEntries(Object.entries(paths).map(([path, value]) => [there(path), value]));
-    return windowsHost(move(files), { [from]: to, ...move(links) });
-  };
   const pnpm11Claude = (
     launcher = pnpmProgramLauncher(CLAUDE_TARGET, false),
     links: Record<string, string> = {},
@@ -353,6 +371,32 @@ describe("pnpm 11's global install on Windows, with the platform passed in", () 
     expect(await findCodex(pathOf(BIN), undefined, pnpm11Codex())).toBe(
       `${CODEX_PLATFORM}\\${CODEX_X64}`,
     );
+  });
+
+  it("tells Codex pnpm installed it: Codex's package where the store keeps it, and pnpm's mark", async () => {
+    const program = `${CODEX_PLATFORM}\\${CODEX_X64}`;
+    const root = `${CODEX_STORE}\\@openai\\codex`;
+    const managed = { CODEX_MANAGED_PACKAGE_ROOT: root, CODEX_MANAGED_BY_PNPM: "1" };
+    // Another manager's mark, in another case, is taken out, as Codex's script takes it out.
+    const env = { ...pathOf(BIN), codex_managed_by_npm: "1" };
+    expect(await findCodexProgram(env, undefined, pnpm11Codex())).toEqual({
+      command: program,
+      launcher: { manager: "pnpm", root },
+    });
+    const input = { cwd: "C:\\work\\bot", instructions: "", env };
+    expect(await codexSessionLaunch(input, undefined, pnpm11Codex())).toMatchObject({
+      command: program,
+      env: { ...pathOf(BIN), ...managed },
+    });
+    expect(await sessionStart("codex", env, pnpm11Codex())).toEqual({
+      command: program,
+      env: { ...pathOf(BIN), ...managed },
+    });
+    // The launcher given by its path leads to the same.
+    expect(await findCodexProgram({}, `${BIN}\\codex.CMD`, pnpm11Codex())).toEqual({
+      command: program,
+      launcher: { manager: "pnpm", root },
+    });
   });
 
   it("takes nothing else outside its bin folder: another folder or shape, another place in pnpm's home, or a link out", async () => {
@@ -612,6 +656,47 @@ describe("pnpm 11's global install on Windows, with the platform passed in", () 
     expect(claude.read).toEqual([`${BIN}\\claude.cmd`]);
   });
 
+  it("reads no manifest of a processor's package that a link puts outside the launcher's folders, nor Codex's for it", async () => {
+    // A folder of Codex's own name, outside, whose manifest is what Codex declares.
+    const outside = "C:\\Outside\\node_modules\\@openai\\codex";
+    const there = {
+      [`${outside}\\package.json`]: platformManifest(),
+      [`${outside}\\${CODEX_X64}`]: PROGRAM,
+    };
+    const npmPlatform = `${CODEX_PLATFORMS}\\codex-win32-x64`;
+    const npm = windowsHost(
+      {
+        [`${NPM}\\codex.cmd`]: npmScriptLauncher(CODEX_ENTRY),
+        [`${NPM}\\${CODEX_ENTRY}`]: "a script",
+        [`${NPM}\\node_modules\\@openai\\codex\\package.json`]: codexManifest(),
+        ...there,
+      },
+      { [npmPlatform]: outside },
+    );
+    expect(await findCodex(pathOf(NPM), undefined, npm)).toBeUndefined();
+    expect(npm.reads).toEqual([`${NPM}\\codex.cmd`]);
+
+    const pnpmPlatform = `${CODEX_STORE}\\@openai\\codex-win32-x64`;
+    const pnpm = pnpm11Codex(undefined, { [pnpmPlatform]: outside }, there);
+    expect(await findCodex(pathOf(BIN), undefined, pnpm)).toBeUndefined();
+    expect(pnpm.reads).toEqual([`${BIN}\\codex.cmd`]);
+    // Inside the store, a manifest that is itself a link outside is not read either.
+    const linked = pnpm11Codex(
+      undefined,
+      { [`${CODEX_PLATFORM}\\package.json`]: `${outside}\\package.json` },
+      there,
+    );
+    expect(await findCodex(pathOf(BIN), undefined, linked)).toBeUndefined();
+    expect(linked.reads).toEqual([
+      `${BIN}\\codex.cmd`,
+      `${CODEX_STORE}\\@openai\\codex\\package.json`,
+    ]);
+    // The same layouts with the package where it belongs are read and found.
+    expect(await findCodex(pathOf(BIN), undefined, pnpm11Codex())).toBe(
+      `${CODEX_PLATFORM}\\${CODEX_X64}`,
+    );
+  });
+
   it("takes nothing its global or store folder leads to when that folder, or one on the way, is a link elsewhere", async () => {
     const outside = "C:\\Outside";
     // The store's links folder, or a folder on the way to it, a junction out of pnpm's home or to
@@ -647,6 +732,314 @@ describe("pnpm 11's global install on Windows, with the platform passed in", () 
     expect(await findClaude(pathOf(BIN), undefined, movedHost(copy, {}, home))).toBe(
       kept.replace(PNPM, home[1]),
     );
+  });
+});
+
+describe("a project's npm install on Windows, with the platform passed in", () => {
+  // As npm 11 lays it out: a project's launchers in its `node_modules\.bin`, each starting `..\`
+  // and then its package's entry in that `node_modules`, and Codex's package for this processor
+  // beside Codex's own.
+  const PROJECT = "C:\\work\\project";
+  const MODULES = `${PROJECT}\\node_modules`;
+  const BIN = `${MODULES}\\.bin`;
+  const PLATFORM = `${MODULES}\\@openai\\codex-win32-x64`;
+  const local = (entry: string) => `..\\${entry.slice("node_modules\\".length)}`;
+  const projectFiles = (): Record<string, string> => ({
+    [`${BIN}\\claude.cmd`]: npmProgramLauncher(local(CLAUDE_ENTRY)),
+    [`${PROJECT}\\${CLAUDE_ENTRY}`]: PROGRAM,
+    [`${BIN}\\codex.cmd`]: npmScriptLauncher(local(CODEX_ENTRY)),
+    [`${PROJECT}\\${CODEX_ENTRY}`]: "a script",
+    [`${PLATFORM}\\package.json`]: "{}",
+    [`${PLATFORM}\\${CODEX_X64}`]: PROGRAM,
+  });
+  const project = (files: Record<string, string> = {}, links: Record<string, string> = {}) =>
+    windowsHost({ ...projectFiles(), ...files }, links);
+  const without = (files: Record<string, string>, ...paths: string[]) =>
+    Object.fromEntries(Object.entries(files).filter(([path]) => !paths.includes(path)));
+
+  it("finds the program its launcher in the project's .bin starts, in the project's node_modules", async () => {
+    const claude = `${PROJECT}\\${CLAUDE_ENTRY}`;
+    const codex = `${PLATFORM}\\${CODEX_X64}`;
+    for (const bin of [BIN, BIN.toUpperCase()]) {
+      expect(await findClaude(pathOf(bin), undefined, project())).toBe(claude);
+      expect(await findCodex(pathOf(bin), undefined, project())).toBe(codex);
+    }
+    expect(await findClaude({}, `${BIN}\\claude.cmd`, project())).toBe(claude);
+    expect(await findCodex({}, `${BIN}\\codex.cmd`, project())).toBe(codex);
+    const input = { cwd: "C:\\work\\bot", instructions: "", env: pathOf(BIN) };
+    expect((await codexSessionLaunch(input, undefined, project())).command).toBe(codex);
+    expect(codexNameProgram({ text: "Name it.", ...input }, undefined, project())).toEqual({
+      command: codex,
+      launcher: { manager: "npm", root: `${MODULES}\\@openai\\codex` },
+    });
+    // With no processor's package, Codex's own copy, as its script takes it.
+    const own = `${MODULES}\\@openai\\codex\\${CODEX_X64}`;
+    const alone = windowsHost({
+      [`${BIN}\\codex.cmd`]: npmScriptLauncher(local(CODEX_ENTRY)),
+      [`${PROJECT}\\${CODEX_ENTRY}`]: "a script",
+      [own]: PROGRAM,
+    });
+    expect(await findCodex(pathOf(BIN), undefined, alone)).toBe(own);
+  });
+
+  it("takes nothing outside the project's node_modules, in another package, or in another layout", async () => {
+    const outside = "C:\\Outside";
+    const codexLink = `${MODULES}\\@openai\\codex`;
+    const claudeLink = `${MODULES}\\@anthropic-ai\\claude-code`;
+    const other = `${MODULES}\\other`;
+    const refused: LaunchHost[] = [
+      // Codex's or Claude Code's package a link out of the project, or to another package in it.
+      windowsHost(
+        {
+          ...without(projectFiles(), `${PROJECT}\\${CODEX_ENTRY}`),
+          [`${outside}\\codex\\bin\\codex.js`]: "a script",
+          [`${outside}\\codex\\${CODEX_X64}`]: PROGRAM,
+        },
+        { [codexLink]: `${outside}\\codex` },
+      ),
+      windowsHost(
+        {
+          [`${BIN}\\codex.cmd`]: npmScriptLauncher(local(CODEX_ENTRY)),
+          [`${other}\\bin\\codex.js`]: "a script",
+          [`${other}\\${CODEX_X64}`]: PROGRAM,
+        },
+        { [codexLink]: other },
+      ),
+      // Codex's package for this processor a link out of the project, or only above it, where
+      // Node would look next.
+      project(
+        { [`${outside}\\p\\package.json`]: "{}", [`${outside}\\p\\${CODEX_X64}`]: PROGRAM },
+        { [PLATFORM]: `${outside}\\p` },
+      ),
+      windowsHost({
+        [`${BIN}\\codex.cmd`]: npmScriptLauncher(local(CODEX_ENTRY)),
+        [`${PROJECT}\\${CODEX_ENTRY}`]: "a script",
+        "C:\\work\\node_modules\\@openai\\codex-win32-x64\\package.json": "{}",
+        [`C:\\work\\node_modules\\@openai\\codex-win32-x64\\${CODEX_X64}`]: PROGRAM,
+      }),
+      // The launcher's `.bin` a link elsewhere, a `.bin` outside a `node_modules`, a path that
+      // climbs further, and pnpm's launcher with npm's path, which pnpm never writes.
+      windowsHost(
+        {
+          ...without(projectFiles(), `${BIN}\\claude.cmd`, `${BIN}\\codex.cmd`),
+          [`${outside}\\.bin\\codex.cmd`]: npmScriptLauncher(local(CODEX_ENTRY)),
+        },
+        { [BIN]: `${outside}\\.bin` },
+      ),
+      windowsHost({
+        [`${PROJECT}\\tools\\.bin\\codex.cmd`]: npmScriptLauncher(local(CODEX_ENTRY)),
+        [`${PROJECT}\\tools\\@openai\\codex\\bin\\codex.js`]: "a script",
+        [`${PROJECT}\\tools\\@openai\\codex\\${CODEX_X64}`]: PROGRAM,
+      }),
+      project({ [`${BIN}\\codex.cmd`]: npmScriptLauncher(`..\\..\\${CODEX_ENTRY}`) }),
+      project({ [`${BIN}\\codex.cmd`]: pnpmScriptLauncher(local(CODEX_ENTRY)) }),
+    ];
+    const bins = [BIN, `${PROJECT}\\tools\\.bin`];
+    for (const host of refused)
+      for (const bin of bins) expect(await findCodex(pathOf(bin), undefined, host)).toBeUndefined();
+    const claudeRefused: LaunchHost[] = [
+      windowsHost(
+        {
+          [`${BIN}\\claude.cmd`]: npmProgramLauncher(local(CLAUDE_ENTRY)),
+          [`${outside}\\claude-code\\bin\\claude.exe`]: PROGRAM,
+        },
+        { [claudeLink]: `${outside}\\claude-code` },
+      ),
+      windowsHost(
+        {
+          [`${BIN}\\claude.cmd`]: npmProgramLauncher(local(CLAUDE_ENTRY)),
+          [`${other}\\package.json`]: "{}",
+          [`${other}\\bin\\claude.exe`]: PROGRAM,
+        },
+        { [claudeLink]: other },
+      ),
+    ];
+    for (const host of claudeRefused) await notFound(findClaude(pathOf(BIN), undefined, host));
+  });
+});
+
+describe("a project's pnpm install on Windows, with the platform passed in", () => {
+  // As pnpm 11.9 lays it out: a project's launchers in its `node_modules\.bin`, each starting its
+  // package's entry in one folder of the project's own store, `..\.pnpm`. Codex's package for this
+  // processor is Codex at the alias's version in another folder of that store, and the alias's name
+  // beside Codex links there.
+  const PROJECT = "C:\\work\\project";
+  const MODULES = `${PROJECT}\\node_modules`;
+  const BIN = `${MODULES}\\.bin`;
+  const STORE = `${MODULES}\\.pnpm`;
+  const CLAUDE_AT = "@anthropic-ai+claude-code@2.1.346";
+  const CLAUDE = `${STORE}\\${CLAUDE_AT}\\node_modules\\@anthropic-ai\\claude-code`;
+  const CODEX_AT = "@openai+codex@0.177.3";
+  const CODEX = `${STORE}\\${CODEX_AT}\\node_modules\\@openai\\codex`;
+  const ALIAS = `${STORE}\\${CODEX_AT}\\node_modules\\@openai\\codex-win32-x64`;
+  const PLATFORM = `${STORE}\\@openai+codex@0.177.3-win32-x64\\node_modules\\@openai\\codex`;
+  const inStore = (folder: string, entry: string) => `..\\.pnpm\\${folder}\\${entry}`;
+  const projectFiles = (): Record<string, string> => ({
+    [`${BIN}\\claude.CMD`]: pnpmProgramLauncher(inStore(CLAUDE_AT, CLAUDE_ENTRY)),
+    [`${CLAUDE}\\package.json`]: "{}",
+    [`${CLAUDE}\\bin\\claude.exe`]: PROGRAM,
+    [`${BIN}\\codex.CMD`]: pnpmScriptLauncher(inStore(CODEX_AT, CODEX_ENTRY)),
+    [`${CODEX}\\package.json`]: codexManifest(),
+    [`${CODEX}\\bin\\codex.js`]: "a script",
+    [`${PLATFORM}\\package.json`]: platformManifest(),
+    [`${PLATFORM}\\${CODEX_X64}`]: PROGRAM,
+  });
+  const project = (
+    files: Record<string, string> = {},
+    links: Record<string, string> = {},
+    moved?: readonly [string, string],
+  ) => movedHost({ ...projectFiles(), ...files }, { [ALIAS]: PLATFORM, ...links }, moved);
+  const without = (files: Record<string, string>, ...paths: string[]) =>
+    Object.fromEntries(Object.entries(files).filter(([path]) => !paths.includes(path)));
+
+  it("finds the program its launcher in the project's .bin starts, in the project's own store", async () => {
+    const claude = `${CLAUDE}\\bin\\claude.exe`;
+    const codex = `${PLATFORM}\\${CODEX_X64}`;
+    for (const bin of [BIN, BIN.toUpperCase()]) {
+      expect(await findClaude(pathOf(bin), undefined, project())).toBe(claude);
+      expect(await findCodex(pathOf(bin), undefined, project())).toBe(codex);
+    }
+    expect(await findClaude({}, `${BIN}\\claude.CMD`, project())).toBe(claude);
+    expect(await findCodex({}, `${BIN}\\codex.CMD`, project())).toBe(codex);
+    // Codex is told pnpm installed it, and where the store keeps its package, for every start.
+    const env = { ...pathOf(BIN), codex_managed_by_npm: "1" };
+    const managed = { CODEX_MANAGED_PACKAGE_ROOT: CODEX, CODEX_MANAGED_BY_PNPM: "1" };
+    const input = { cwd: "C:\\work\\bot", instructions: "", env };
+    expect(await codexSessionLaunch(input, undefined, project())).toMatchObject({
+      command: codex,
+      env: { ...pathOf(BIN), ...managed },
+    });
+    expect(codexNameProgram({ text: "Name it.", ...input }, undefined, project())).toEqual({
+      command: codex,
+      launcher: { manager: "pnpm", root: CODEX },
+    });
+    expect(await sessionStart("codex", env, project())).toEqual({
+      command: codex,
+      env: { ...pathOf(BIN), ...managed },
+    });
+    // With no processor's package, Codex's own copy, as its script takes it.
+    const own = `${CODEX}\\${CODEX_X64}`;
+    const alone = windowsHost({
+      [`${BIN}\\codex.CMD`]: pnpmScriptLauncher(inStore(CODEX_AT, CODEX_ENTRY)),
+      [`${CODEX}\\bin\\codex.js`]: "a script",
+      [own]: PROGRAM,
+    });
+    expect(await findCodex(pathOf(BIN), undefined, alone)).toBe(own);
+    // The project's whole node_modules a junction to where it really is: all of it is there.
+    const there = "D:\\modules\\node_modules";
+    expect(await findCodex(pathOf(BIN), undefined, project({}, {}, [MODULES, there]))).toBe(
+      codex.replace(MODULES, there),
+    );
+  });
+
+  it("takes nothing outside the project's own store, or where a .bin or a .pnpm that is a link leads", async () => {
+    const outside = "C:\\Outside";
+    const other = "C:\\work\\other\\node_modules";
+    const named = `${outside}\\node_modules\\@openai\\codex`;
+    /** Codex's package for this processor at `path`, as published. */
+    const platformAt = (path: string) => ({
+      [`${path}\\package.json`]: platformManifest(),
+      [`${path}\\${CODEX_X64}`]: PROGRAM,
+    });
+    const elsewhere = (from: string, to: string) =>
+      Object.fromEntries(
+        Object.entries(projectFiles()).map(([path, text]) => [path.replace(from, to), text]),
+      );
+    const otherPackage = `${STORE}\\other@1.0.0\\node_modules\\other`;
+    const program = `${PLATFORM}\\${CODEX_X64}`;
+    const refused: LaunchHost[] = [
+      // The project's `.pnpm` a junction out of it, or to another project's store.
+      project({}, {}, [STORE, `${outside}\\.pnpm`]),
+      project({}, {}, [STORE, `${other}\\.pnpm`]),
+      // Its `.bin` a junction to another project's, beside a store of its own that would pass.
+      windowsHost(
+        { ...without(projectFiles(), `${BIN}\\codex.CMD`), ...elsewhere(MODULES, other) },
+        {
+          [BIN]: `${other}\\.bin`,
+          [ALIAS]: PLATFORM,
+          [ALIAS.replace(MODULES, other)]: PLATFORM.replace(MODULES, other),
+        },
+      ),
+      // Codex's folder of the store, or Codex's package, a junction out of the store; or Codex's
+      // package one to another package in it.
+      project({}, {}, [`${STORE}\\${CODEX_AT}`, `${outside}\\${CODEX_AT}`]),
+      project({}, {}, [CODEX, named]),
+      project(
+        {
+          [`${otherPackage}\\bin\\codex.js`]: "a script",
+          [`${otherPackage}\\${CODEX_X64}`]: PROGRAM,
+        },
+        { [CODEX]: otherPackage },
+      ),
+      // The alias a junction out of the store, or into another project's, to a package that would
+      // pass.
+      project(platformAt(named), { [ALIAS]: named }),
+      project(platformAt(PLATFORM.replace(MODULES, other)), {
+        [ALIAS]: PLATFORM.replace(MODULES, other),
+      }),
+      // The processor's package's vendor folder, its program or Codex's script a link out.
+      project(
+        { [`${outside}\\vendor\\x86_64-pc-windows-msvc\\bin\\codex.exe`]: PROGRAM },
+        { [`${PLATFORM}\\vendor`]: `${outside}\\vendor` },
+      ),
+      project({ [`${outside}\\codex.exe`]: PROGRAM }, { [program]: `${outside}\\codex.exe` }),
+      project(
+        { [`${outside}\\bin\\codex.js`]: "a script" },
+        { [`${CODEX}\\bin\\codex.js`]: `${outside}\\bin\\codex.js` },
+      ),
+      // The processor's package only at the project's top, outside its store, where Node looks next.
+      windowsHost({
+        ...without(projectFiles(), `${PLATFORM}\\package.json`, program),
+        [`${MODULES}\\@openai\\codex-win32-x64\\package.json`]: "{}",
+        [`${MODULES}\\@openai\\codex-win32-x64\\${CODEX_X64}`]: PROGRAM,
+      }),
+      // A path two folders deep in the store, or that climbs out of it, and npm's launcher with
+      // pnpm's path.
+      project({
+        [`${BIN}\\codex.CMD`]: pnpmScriptLauncher(inStore(`${CODEX_AT}\\deeper`, CODEX_ENTRY)),
+        [`${STORE}\\${CODEX_AT}\\deeper\\${CODEX_ENTRY}`]: "a script",
+        [`${STORE}\\${CODEX_AT}\\deeper\\node_modules\\@openai\\codex\\package.json`]:
+          codexManifest(),
+      }),
+      project({
+        [`${BIN}\\codex.CMD`]: pnpmScriptLauncher(inStore("..", CODEX_ENTRY)),
+        [`${MODULES}\\${CODEX_ENTRY}`]: "a script",
+      }),
+      project({ [`${BIN}\\codex.CMD`]: npmScriptLauncher(inStore(CODEX_AT, CODEX_ENTRY)) }),
+      // pnpm's launcher in a `.bin` outside a `node_modules`, or in a folder that is not `.bin`.
+      windowsHost(
+        {
+          ...elsewhere(MODULES, `${PROJECT}\\tools`),
+          ...without(projectFiles(), `${BIN}\\codex.CMD`),
+        },
+        {
+          [ALIAS.replace(MODULES, `${PROJECT}\\tools`)]: PLATFORM.replace(
+            MODULES,
+            `${PROJECT}\\tools`,
+          ),
+        },
+      ),
+      windowsHost(
+        {
+          ...without(projectFiles(), `${BIN}\\codex.CMD`),
+          [`${MODULES}\\bin\\codex.CMD`]: pnpmScriptLauncher(inStore(CODEX_AT, CODEX_ENTRY)),
+        },
+        { [ALIAS]: PLATFORM },
+      ),
+    ];
+    const bins = pathOf(BIN, `${PROJECT}\\tools\\.bin`, `${MODULES}\\bin`);
+    for (const host of refused) expect(await findCodex(bins, undefined, host)).toBeUndefined();
+    const claudeRefused: LaunchHost[] = [
+      project({}, {}, [STORE, `${outside}\\.pnpm`]),
+      project({}, {}, [CLAUDE, `${outside}\\node_modules\\@anthropic-ai\\claude-code`]),
+      project(
+        { [`${outside}\\claude.exe`]: PROGRAM },
+        {
+          [`${CLAUDE}\\bin\\claude.exe`]: `${outside}\\claude.exe`,
+        },
+      ),
+    ];
+    for (const host of claudeRefused) await notFound(findClaude(pathOf(BIN), undefined, host));
   });
 });
 
@@ -686,6 +1079,48 @@ describe("the first program on the PATH, on Windows, with the platform passed in
       ...npmClaude(),
     });
     expect(await findClaude(pathOf(NPM, NATIVE), undefined, both)).toBe(`${NPM}\\${CLAUDE_ENTRY}`);
+  });
+
+  it("is past a program that is text, such as one an install left, but not for a path given", async () => {
+    const env = pathOf(NPM, NATIVE);
+    const input = { cwd: "C:\\work\\bot", instructions: "", env };
+    for (const text of ['echo "Error: native binary not installed." >&2\nexit 1\n', "", "M"]) {
+      const host = windowsHost({
+        [`${NPM}\\claude.exe`]: text,
+        [`${NPM}\\codex.exe`]: text,
+        [`${NATIVE}\\claude.exe`]: PROGRAM,
+        [`${NATIVE}\\codex.exe`]: PROGRAM,
+      });
+      expect(await findClaude(env, undefined, host)).toBe(`${NATIVE}\\claude.exe`);
+      expect(await findCodex(env, undefined, host)).toBe(`${NATIVE}\\codex.exe`);
+      expect((await codexSessionLaunch(input, undefined, host)).command).toBe(
+        `${NATIVE}\\codex.exe`,
+      );
+      expect(codexNameProgram({ text: "Name it.", ...input }, undefined, host)).toEqual({
+        command: `${NATIVE}\\codex.exe`,
+      });
+      await notFound(findClaude(env, `${NPM}\\claude.exe`, host));
+      expect(await findCodex(env, `${NPM}\\codex.exe`, host)).toBeUndefined();
+      await notFound(codexSessionLaunch(input, `${NPM}\\codex.exe`, host));
+    }
+  });
+
+  it("is in its plain spelling when found through a PATH folder written with \\\\?\\", async () => {
+    const host = windowsHost({ "C:\\Tools\\claude.exe": PROGRAM, "C:\\Tools\\codex.exe": PROGRAM });
+    const env = pathOf("\\\\?\\C:\\Tools");
+    const claude = await findClaude(env, undefined, host);
+    expect(claude).toBe("C:\\Tools\\claude.exe");
+    // So a sign-in's check takes it as the same program as itself.
+    expect(sameProgram(claude, claude, host)).toBe(true);
+    expect(await findCodex(env, undefined, host)).toBe("C:\\Tools\\codex.exe");
+    expect(await findClaude({}, "\\\\?\\C:\\Tools\\claude.exe", host)).toBe(
+      "C:\\Tools\\claude.exe",
+    );
+    // A launcher found through one leads to its program as the file system resolves it.
+    const npm = pathOf(`\\\\?\\${NPM}`);
+    expect(await findClaude(npm, undefined, windowsHost(npmClaude()))).toBe(
+      `${NPM}\\${CLAUDE_ENTRY}`,
+    );
   });
 
   it("is the first that is good, ahead of a later one", async () => {
@@ -729,9 +1164,9 @@ describe("the first program on the PATH, on Windows, with the platform passed in
       expect((await codexSessionLaunch(input, undefined, host)).command).toBe(
         `${NATIVE}\\codex.exe`,
       );
-      expect(codexNameProgram({ text: "Name it.", ...input }, undefined, host)).toBe(
-        `${NATIVE}\\codex.exe`,
-      );
+      expect(codexNameProgram({ text: "Name it.", ...input }, undefined, host)).toEqual({
+        command: `${NATIVE}\\codex.exe`,
+      });
       await notFound(findClaude(env, `${NPM}\\claude.cmd`, host));
       expect(await findCodex(env, `${NPM}\\codex.cmd`, host)).toBeUndefined();
     }
@@ -745,6 +1180,42 @@ describe("the first program on the PATH, on Windows, with the platform passed in
     expect(await findClaude(pathOf(NPM), undefined, counting)).toBe(`${NPM}\\${CLAUDE_ENTRY}`);
     expect(asked).toEqual([2]);
     await notFound(findClaude(pathOf(NPM), undefined, { ...found, head: () => undefined }));
+  });
+
+  it("never looks on the PATH for a path given, and takes only the file it names with its extension", async () => {
+    const host = windowsHost({
+      "C:\\Tools\\claude.exe": PROGRAM,
+      "C:\\Tools\\codex.exe": PROGRAM,
+      // What Windows would try after a missing file that names an extension.
+      "C:\\Tools\\missing.cmd.exe": PROGRAM,
+      "C:\\Tools\\missing.cmd.com": PROGRAM,
+      "C:\\Tools\\missing.exe.exe": PROGRAM,
+    });
+    const env = pathOf("C:\\Tools");
+    const input = { cwd: "C:\\work\\bot", instructions: "", env };
+    const name = { text: "Name it.", ...input };
+    // With no path given, each agent's own name is looked for on the PATH.
+    expect(await findClaude(env, undefined, host)).toBe("C:\\Tools\\claude.exe");
+    expect(await findCodex(env, undefined, host)).toBe("C:\\Tools\\codex.exe");
+    expect((await codexSessionLaunch(input, undefined, host)).command).toBe("C:\\Tools\\codex.exe");
+    expect(codexNameProgram(name, undefined, host).command).toBe("C:\\Tools\\codex.exe");
+    // A bare name as Codex's path names no drive or share: it is never looked for on the PATH.
+    for (const codexPath of ["codex.exe", "codex", "CODEX.EXE"]) {
+      expect(await findCodex(env, codexPath, host)).toBeUndefined();
+      await notFound(codexSessionLaunch(input, codexPath, host));
+      expect(() => codexNameProgram(name, codexPath, host)).toThrow(ProgramNotFoundError);
+    }
+    await expect(findClaude(env, "claude.exe", host)).rejects.toThrow("must be absolute");
+    // A missing file named with its extension is none, whatever is beside it.
+    for (const given of ["C:\\Tools\\missing.cmd", "C:\\Tools\\missing.exe"]) {
+      await notFound(findClaude(env, given, host));
+      expect(await findCodex(env, given, host)).toBeUndefined();
+      await notFound(codexSessionLaunch(input, given, host));
+      expect(() => codexNameProgram(name, given, host)).toThrow(ProgramNotFoundError);
+    }
+    // A path with no extension is the program Windows finds there, as before.
+    expect(await findClaude({}, "C:\\Tools\\claude", host)).toBe("C:\\Tools\\claude.exe");
+    expect(await findCodex({}, "C:\\Tools\\codex", host)).toBe("C:\\Tools\\codex.exe");
   });
 });
 
@@ -777,6 +1248,10 @@ describe("Codex on Windows, with the platform passed in", () => {
       },
     );
     expect(await findCodex(pathOf(PNPM), undefined, pnpm)).toBe(`${platform}\\${CODEX_X64}`);
+    expect((await findCodexProgram(pathOf(PNPM), undefined, pnpm))?.launcher).toEqual({
+      manager: "pnpm",
+      root: codex,
+    });
 
     const own = windowsHost({
       [`${NPM}\\codex.cmd`]: npmScriptLauncher(CODEX_ENTRY),
@@ -970,7 +1445,7 @@ describe("Codex on Windows, with the platform passed in", () => {
     expect(launch).not.toHaveProperty("windowsVerbatimArguments");
     const input = { text: "Name it.", env, cwd: "C:\\work\\bot" };
     const named = codexNameProgram(input, undefined, host);
-    expect(named).toBe(program);
+    expect(named.command).toBe(program);
     expect(codexToolServerList(input, named)).toMatchObject({ command: program });
     expect(codexNameCall(input, named)).toMatchObject({ command: program });
     // With no program found, the bot's folder, where Windows would look first, is not asked.
@@ -991,7 +1466,11 @@ describe("Codex on Windows, with the platform passed in", () => {
       command: `${CODEX_PLATFORMS}\\codex-win32-x64\\${CODEX_X64}`,
       args: ["app-server"],
       cwd: "C:\\work\\bot",
-      env: pathOf(NPM),
+      env: {
+        ...pathOf(NPM),
+        CODEX_MANAGED_PACKAGE_ROOT: `${NPM}\\node_modules\\@openai\\codex`,
+        CODEX_MANAGED_BY_NPM: "1",
+      },
     });
     expect(reads).toBe(1);
   });
@@ -1026,6 +1505,141 @@ describe("Codex on Windows, with the platform passed in", () => {
       const adapter = new CodexAdapter({ version: "1.2.3", codexPath });
       await notFound(adapter.openSession({ cwd: tempDir("bot-"), instructions: "", env: {} }));
     }
+  });
+});
+
+describe("the environment Codex starts with on Windows, with the platform passed in", () => {
+  const program = `${CODEX_PLATFORMS}\\codex-win32-x64\\${CODEX_X64}`;
+  const root = `${NPM}\\node_modules\\@openai\\codex`;
+  const HOME = "C:\\Users\\person\\codex-work";
+  /** What Codex's script sets for npm's install. */
+  const managed = { CODEX_MANAGED_PACKAGE_ROOT: root, CODEX_MANAGED_BY_NPM: "1" };
+  /** A session's environment: names Codex's script clears, in several cases, and others it keeps. */
+  const given = {
+    ...pathOf(NPM),
+    codex_managed_by_bun: "1",
+    Codex_Managed_By_Pnpm: "1",
+    CODEX_MANAGED_BY_VITE_PLUS: "1",
+    CODEX_MANAGED_BY_NPM: "0",
+    codex_managed_package_root: "C:\\Elsewhere",
+    Osc7577_Token: "pane",
+    PROGRAM_RESUME_TOKEN: "legacy",
+    CODEX_MANAGED_BY_NPMX: "kept",
+    OTHER: "kept",
+  };
+  const kept = { ...pathOf(NPM), CODEX_MANAGED_BY_NPMX: "kept", OTHER: "kept" };
+  /** Codex's program as a stand-in: each start is kept, and it ends at once. */
+  const ending =
+    (launches: CodexLaunch[]) =>
+    (launch: CodexLaunch): CodexProcess => {
+      launches.push(launch);
+      return {
+        transport: {
+          send() {},
+          onFrame: () => () => {},
+          onExit: (listener) => (listener({ status: "cancelled" }), () => {}),
+        },
+        stop() {},
+      };
+    };
+
+  it("is what Codex's script hands it, for every start npm's launcher leads to, each from one look", async () => {
+    const found = windowsHost(npmCodex());
+    let reads = 0;
+    const host: LaunchHost = { ...found, read: (path) => ((reads += 1), found.read!(path)) };
+    /** One look's worth of reading: the launcher's text, once. */
+    const once = async <T>(start: () => Promise<T>): Promise<T> => {
+      reads = 0;
+      const result = await start();
+      expect(reads).toBe(1);
+      return result;
+    };
+    const launches: CodexLaunch[] = [];
+    const calls: ProgramCall[] = [];
+    const startProgram: StartProgram = (call) => {
+      calls.push(call);
+      const stdout = call.args.includes("list") ? "[]" : "A name\n";
+      return { ended: Promise.resolve({ code: 0, stdout }), stop: () => {} };
+    };
+    const adapter = new CodexAdapter({
+      version: "1.2.3",
+      host,
+      start: ending(launches),
+      startProgram,
+    });
+    const expected = { ...kept, CODEX_HOME: HOME, ...managed };
+    const cwd = "C:\\work";
+    const look = { env: given, home: HOME, cwd, signal: new AbortController().signal };
+
+    const session = { cwd, instructions: "", env: given, home: HOME };
+    expect(await once(() => codexSessionLaunch(session, undefined, host))).toEqual({
+      command: program,
+      args: ["app-server"],
+      cwd,
+      env: expected,
+    });
+    await once(() => adapter.look(look));
+    expect(await once(() => adapter.signInLaunch(look))).toEqual({
+      command: program,
+      args: ["login"],
+      cwd,
+      env: expected,
+    });
+    await once(() => adapter.deviceSignIn(look));
+    expect(launches).toEqual([
+      { command: program, args: ["app-server"], cwd, env: expected },
+      { command: program, args: ["app-server"], cwd, env: expected },
+    ]);
+    // A task's name: its list and its name start the same program with the same environment.
+    await once(() => adapter.nameTask({ text: "Name it.", env: given, home: HOME, cwd }));
+    expect(calls.map(({ command, env }) => ({ command, env }))).toEqual([
+      { command: program, env: expected },
+      { command: program, env: expected },
+    ]);
+    // The engine's own look before a sign-in's start finds the same.
+    expect(await sessionStart("codex", { ...given, CODEX_HOME: HOME }, host)).toEqual({
+      command: program,
+      env: expected,
+    });
+  });
+
+  it("is the environment as it is for a program found as itself, and anywhere but Windows", async () => {
+    const native = "C:\\Users\\person\\.local\\bin";
+    const host = windowsHost({ [`${native}\\codex.exe`]: PROGRAM, ...npmCodex() });
+    // Ahead of npm's launcher on the PATH, and given by its path.
+    const env = { ...given, ...pathOf(native, NPM) };
+    const exe = `${native}\\codex.exe`;
+    for (const codexPath of [undefined, exe]) {
+      expect(await findCodexProgram(env, codexPath, host)).toEqual({ command: exe });
+      const input = { cwd: "C:\\work", instructions: "", env };
+      expect((await codexSessionLaunch(input, codexPath, host)).env).toEqual(env);
+    }
+    expect(await sessionStart("codex", env, host)).toEqual({ command: exe, env });
+    const adapter = new CodexAdapter({ version: "1.2.3", host });
+    const look = { env, cwd: "C:\\work", signal: new AbortController().signal };
+    expect((await adapter.signInLaunch(look))?.env).toEqual(env);
+    // Elsewhere, and for the name a recording's transport is given, nothing is added or taken out.
+    const elsewhere = join(tempDir("codex-elsewhere-"), "codex");
+    writeFileSync(elsewhere, "#!/bin/sh\n");
+    chmodSync(elsewhere, 0o755);
+    expect(await findCodexProgram(given, elsewhere, { ...host, platform: "linux" })).toEqual({
+      command: elsewhere,
+    });
+    expect(codexLaunch({ cwd: "C:\\work", instructions: "", env: given }).env).toEqual(given);
+    expect(codexProgramEnv(given, { command: exe })).toEqual(given);
+  });
+
+  it("takes out each name Codex's script clears, in any case, then sets the manager's own mark", () => {
+    const launcher = (manager: "npm" | "pnpm") => ({
+      command: program,
+      launcher: { manager, root },
+    });
+    expect(codexProgramEnv(given, launcher("npm"))).toEqual({ ...kept, ...managed });
+    expect(codexProgramEnv(given, launcher("pnpm"))).toEqual({
+      ...kept,
+      CODEX_MANAGED_PACKAGE_ROOT: root,
+      CODEX_MANAGED_BY_PNPM: "1",
+    });
   });
 });
 
@@ -1098,6 +1712,107 @@ describe("whether two paths name the same program", () => {
     const apart: LaunchHost = { platform: "win32", exists: () => true, real: (path) => path };
     expect(sameProgram("C:\\cs\\claude.exe", "C:\\cs\\Claude.exe", apart)).toBe(false);
     expect(sameProgram("C:\\cs\\claude.exe", "C:\\cs\\claude.exe", apart)).toBe(true);
+  });
+});
+
+describe("a launcher's or a manifest's text, as this computer reads it", () => {
+  /** `node:fs` itself: what is set on it reaches every module's named imports once synced. */
+  const fs = createRequire(import.meta.url)("node:fs") as {
+    statSync: typeof statSync;
+    openSync: typeof openSync;
+    readSync: typeof readSync;
+    closeSync: typeof closeSync;
+  };
+  const real = { statSync, openSync, readSync, closeSync };
+  /** Runs `body` with `stands` in place of those of `node:fs`, then puts the real ones back. */
+  const withFs = (stands: Partial<typeof fs>, body: () => void) => {
+    Object.assign(fs, stands);
+    syncBuiltinESMExports();
+    try {
+      body();
+    } finally {
+      Object.assign(fs, real);
+      syncBuiltinESMExports();
+    }
+  };
+  /** A file of `bytes` letters in a folder of its own. */
+  const file = (bytes: number) => {
+    const path = join(tempDir("launcher-read-"), "codex.cmd");
+    writeFileSync(path, "x".repeat(bytes));
+    return path;
+  };
+  /** Reads `path` with each read given at most `most` bytes, keeping how many each read. */
+  const readShort = (path: string, most: number, grow?: () => void) => {
+    const got: number[] = [];
+    let text: string | undefined;
+    withFs(
+      {
+        readSync: ((fd: number, buffer: Buffer, offset: number, length: number, at: number) => {
+          if (got.length === 0) grow?.();
+          const bytes = real.readSync(fd, buffer, offset, Math.min(length, most), at);
+          got.push(bytes);
+          return bytes;
+        }) as typeof readSync,
+      },
+      () => (text = THIS_HOST.read!(path)),
+    );
+    return { text, read: got.reduce((sum, each) => sum + each, 0), reads: got.length };
+  };
+
+  it("is the whole file up to its bound, and none past it", () => {
+    expect(THIS_HOST.read!(file(0))).toBe("");
+    expect(THIS_HOST.read!(file(LAUNCHER_MAX_BYTES))).toBe("x".repeat(LAUNCHER_MAX_BYTES));
+    expect(THIS_HOST.read!(file(LAUNCHER_MAX_BYTES + 1))).toBeUndefined();
+  });
+
+  it("is none for a file longer than its bound, though its size was looked at before it grew", () => {
+    const grown = file(4 * LAUNCHER_MAX_BYTES);
+    const before = real.statSync(file(16));
+    withFs({ statSync: (() => before) as unknown as typeof statSync }, () =>
+      expect(THIS_HOST.read!(grown)).toBeUndefined(),
+    );
+  });
+
+  it("reads on past short reads, to its bound and one byte more at most, however the file grows", () => {
+    const whole = readShort(file(LAUNCHER_MAX_BYTES), 1000);
+    expect(whole).toEqual({
+      text: "x".repeat(LAUNCHER_MAX_BYTES),
+      read: LAUNCHER_MAX_BYTES,
+      reads: 67,
+    });
+    const over = readShort(file(LAUNCHER_MAX_BYTES + 1), 1000);
+    expect(over).toEqual({ text: undefined, read: LAUNCHER_MAX_BYTES + 1, reads: 66 });
+    // Small when opened, four times its bound by its first read.
+    const path = file(16);
+    const grows = readShort(path, 1000, () =>
+      appendFileSync(path, "y".repeat(4 * LAUNCHER_MAX_BYTES)),
+    );
+    expect(grows).toEqual({ text: undefined, read: LAUNCHER_MAX_BYTES + 1, reads: 66 });
+  });
+
+  it("closes the file it opened when a read fails", () => {
+    const path = file(16);
+    const opened: number[] = [];
+    const closed: number[] = [];
+    withFs(
+      {
+        openSync: ((...args: Parameters<typeof openSync>) => {
+          const fd = real.openSync(...args);
+          opened.push(fd);
+          return fd;
+        }) as typeof openSync,
+        readSync: (() => {
+          throw new Error("made-up read failure");
+        }) as typeof readSync,
+        closeSync: ((fd: number) => {
+          closed.push(fd);
+          real.closeSync(fd);
+        }) as typeof closeSync,
+      },
+      () => expect(THIS_HOST.read!(path)).toBeUndefined(),
+    );
+    expect(opened).toHaveLength(1);
+    expect(closed).toEqual(opened);
   });
 });
 
@@ -1411,5 +2126,113 @@ describe.runIf(process.platform === "win32")("on this Windows computer", () => {
     // Windows opens the same file through each of these; none is its plain spelling.
     for (const spelling of [`${claude}.`, `${claude} `, `${claude}::$DATA`, `\\\\?\\${claude}`])
       expect(sameProgram(spelling, claude, host)).toBe(false);
+  });
+
+  it("finds the program npm's launcher in a project's .bin starts, and none a junction takes out of its node_modules", async () => {
+    const root = realpathSync.native(tempDir("windows-find-"));
+    const [name, triple] =
+      process.arch === "arm64"
+        ? ["codex-win32-arm64", "aarch64-pc-windows-msvc"]
+        : ["codex-win32-x64", "x86_64-pc-windows-msvc"];
+    /** A project's npm launchers for both agents, in its `node_modules\.bin`. */
+    const local = (entry: string) => `..\\${entry.slice("node_modules\\".length)}`;
+    const launchers = (modules: string) => {
+      place(join(modules, ".bin", "claude.cmd"), npmProgramLauncher(local(CLAUDE_ENTRY)));
+      place(join(modules, ".bin", "codex.cmd"), npmScriptLauncher(local(CODEX_ENTRY)));
+      return join(modules, ".bin");
+    };
+    const modules = join(root, "project", "node_modules");
+    const bin = launchers(modules);
+    const claude = place(join(modules, "@anthropic-ai", "claude-code", "bin", "claude.exe"));
+    place(join(modules, "@openai", "codex", "bin", "codex.js"), "a script");
+    place(join(modules, "@openai", name, "package.json"), "{}");
+    const codex = place(join(modules, "@openai", name, "vendor", triple, "bin", "codex.exe"));
+    expect(await findClaude(pathOf(bin))).toBe(claude);
+    expect(await findCodex(pathOf(bin))).toBe(codex);
+
+    // Another project whose packages are junctions to the first one's, outside its node_modules.
+    const moved = join(root, "moved", "node_modules");
+    const movedBin = launchers(moved);
+    for (const pkg of [join("@anthropic-ai", "claude-code"), join("@openai", "codex")]) {
+      mkdirSync(dirname(join(moved, pkg)), { recursive: true });
+      symlinkSync(join(modules, pkg), join(moved, pkg), "junction");
+    }
+    await notFound(findClaude(pathOf(movedBin)));
+    expect(await findCodex(pathOf(movedBin))).toBeUndefined();
+  });
+
+  it("finds the program pnpm's launcher in a project's .bin starts in its own store, and none a junction takes out of it", async () => {
+    const root = realpathSync.native(tempDir("windows-find-"));
+    const [tag, triple] =
+      process.arch === "arm64"
+        ? ["win32-arm64", "aarch64-pc-windows-msvc"]
+        : ["win32-x64", "x86_64-pc-windows-msvc"];
+    const codexAt = "@openai+codex@0.177.3";
+    /**
+     * Codex in the store of a project's `modules` as pnpm lays it out, its processor's package at
+     * `platform` and the alias's junction beside Codex leading there; Codex's package and program.
+     */
+    const store = (
+      modules: string,
+      platform = join(modules, ".pnpm", `${codexAt}-${tag}`, "node_modules", "@openai", "codex"),
+    ) => {
+      const scope = join(modules, ".pnpm", codexAt, "node_modules", "@openai");
+      place(join(scope, "codex", "package.json"), codexManifest());
+      place(join(scope, "codex", "bin", "codex.js"), "a script");
+      place(join(platform, "package.json"), platformManifest(tag));
+      const program = place(join(platform, "vendor", triple, "bin", "codex.exe"));
+      symlinkSync(platform, join(scope, `codex-${tag}`), "junction");
+      return { codex: join(scope, "codex"), program };
+    };
+    /** pnpm's launcher for Codex in the `.bin` of a project's `modules`; that `.bin`. */
+    const launcher = (modules: string) => {
+      const target = `..\\.pnpm\\${codexAt}\\${CODEX_ENTRY}`;
+      place(join(modules, ".bin", "codex.CMD"), pnpmScriptLauncher(target));
+      return join(modules, ".bin");
+    };
+    const modules = join(root, "project", "node_modules");
+    const { codex, program } = store(modules);
+    const bin = launcher(modules);
+    expect(await findCodexProgram(pathOf(bin))).toEqual({
+      command: program,
+      launcher: { manager: "pnpm", root: codex },
+    });
+
+    // The alias a junction to a package of Codex's name out of the store, that would pass.
+    const aliased = join(root, "aliased", "node_modules");
+    store(aliased, join(root, "outside", "node_modules", "@openai", "codex"));
+    expect(await findCodex(pathOf(launcher(aliased)))).toBeUndefined();
+    // The project's `.pnpm` a junction to another project's store.
+    const linked = join(root, "linked", "node_modules");
+    mkdirSync(linked, { recursive: true });
+    symlinkSync(join(modules, ".pnpm"), join(linked, ".pnpm"), "junction");
+    expect(await findCodex(pathOf(launcher(linked)))).toBeUndefined();
+    // Its `.bin` a junction to another project's, beside a store of its own that would pass.
+    const own = join(root, "own", "node_modules");
+    store(own);
+    symlinkSync(bin, join(own, ".bin"), "junction");
+    expect(await findCodex(pathOf(join(own, ".bin")))).toBeUndefined();
+  });
+
+  it("passes a program that is text ahead on the PATH, but not for a path given", async () => {
+    const root = realpathSync.native(tempDir("windows-find-"));
+    const text = join(root, "text");
+    place(join(text, "claude.exe"), 'echo "Error: native binary not installed." >&2\nexit 1\n');
+    place(join(text, "codex.exe"), "");
+    const claude = place(join(root, "native", "claude.exe"));
+    const codex = place(join(root, "native", "codex.exe"));
+    expect(await findClaude(pathOf(text, dirname(claude)))).toBe(claude);
+    expect(await findCodex(pathOf(text, dirname(codex)))).toBe(codex);
+    await notFound(findClaude(pathOf(dirname(claude)), join(text, "claude.exe")));
+    expect(await findCodex(pathOf(dirname(codex)), join(text, "codex.exe"))).toBeUndefined();
+  });
+
+  it("finds a program through a PATH folder written with \\\\?\\, in the spelling a sign-in's check takes", async () => {
+    const root = realpathSync.native(tempDir("windows-find-"));
+    const claude = place(join(root, "native", "claude.exe"));
+    const found = await findClaude(pathOf(`\\\\?\\${dirname(claude)}`));
+    expect(found).toBe(claude);
+    expect(sameProgram(found, found, THIS_HOST)).toBe(true);
+    expect(sameProgram(`\\\\?\\${claude}`, found, THIS_HOST)).toBe(false);
   });
 });

@@ -20,10 +20,13 @@ import type { Model } from "../../src/codex/protocol/v2/Model.ts";
 
 type Frame = { id?: number; method?: string; params?: Record<string, unknown> };
 
-/** A file named `codex` (on Windows `codex.exe`) that nothing runs: a look only finds it. */
+/**
+ * A file named `codex` (on Windows `codex.exe`, starting with `MZ` as a program does) that nothing
+ * runs: a look only finds it.
+ */
 const folder = mkdtempSync(join(tmpdir(), "codex-choice-test-"));
 const CODEX = join(folder, process.platform === "win32" ? "codex.exe" : "codex");
-writeFileSync(CODEX, "#!/bin/sh\nexit 1\n");
+writeFileSync(CODEX, process.platform === "win32" ? "MZ, not a program\n" : "#!/bin/sh\nexit 1\n");
 chmodSync(CODEX, 0o755);
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
 

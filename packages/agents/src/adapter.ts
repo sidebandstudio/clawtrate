@@ -211,7 +211,10 @@ export interface ProgramLaunch {
   readonly args: readonly string[];
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
-  /** The arguments are already quoted for `cmd.exe`. */
+  /**
+   * No adapter sets it: nothing an adapter starts goes through `cmd.exe`, and the engine refuses a
+   * sign-in or an install that sets it.
+   */
   readonly windowsVerbatimArguments?: true;
 }
 

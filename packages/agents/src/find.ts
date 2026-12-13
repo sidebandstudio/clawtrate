@@ -1,13 +1,5 @@
 // Finding an agent's program on the PATH a session is given, and saying so when it is not there.
-import {
-  closeSync,
-  constants,
-  openSync,
-  readFileSync,
-  readSync,
-  realpathSync,
-  statSync,
-} from "node:fs";
+import { closeSync, constants, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { delimiter, isAbsolute, join, win32 } from "node:path";
 
@@ -75,9 +67,23 @@ export const THIS_HOST: LaunchHost = {
       return false;
     }
   },
+  // One open file, read to one byte past the bound and no further, however it grows or is replaced
+  // meanwhile; a short read is read on from.
   read: (path) => {
     try {
-      return statSync(path).size > LAUNCHER_MAX_BYTES ? undefined : readFileSync(path, "utf8");
+      const file = openSync(path, "r");
+      try {
+        const bytes = Buffer.alloc(LAUNCHER_MAX_BYTES + 1);
+        let length = 0;
+        while (length < bytes.length) {
+          const got = readSync(file, bytes, length, bytes.length - length, length);
+          if (got === 0) break;
+          length += got;
+        }
+        return length > LAUNCHER_MAX_BYTES ? undefined : bytes.toString("utf8", 0, length);
+      } finally {
+        closeSync(file);
+      }
     } catch {
       return undefined;
     }
@@ -108,13 +114,15 @@ export const THIS_HOST: LaunchHost = {
 export const isQualified = (path: string): boolean => /^(?:[A-Za-z]:[\\/]|[\\/]{2})/u.test(path);
 
 /**
- * Each file Windows would find for `command`, in its order: on the PATH's qualified folders (or at
- * its own path, when it has one), with each of PATHEXT's extensions, written in small letters.
+ * Each file Windows would find for `command`, in its order: on the PATH's qualified folders, with
+ * each of PATHEXT's extensions, written in small letters; or, for a path `given`, at that path,
+ * with each of those extensions only when it names none.
  */
 function* filesOnWindows(
   command: string,
   env: Readonly<Record<string, string>>,
   host: LaunchHost,
+  given: boolean,
 ): Generator<string> {
   const variable = (name: string) =>
     Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1];
@@ -122,11 +130,8 @@ function* filesOnWindows(
     .toLowerCase()
     .split(";")
     .filter(Boolean);
-  const named = win32.extname(command) === "" ? extensions : ["", ...extensions];
-  const folders =
-    command.includes("\\") || command.includes("/")
-      ? [""]
-      : (variable("PATH") ?? "").split(";").filter(isQualified);
+  const named = win32.extname(command) === "" ? extensions : given ? [""] : ["", ...extensions];
+  const folders = given ? [""] : (variable("PATH") ?? "").split(";").filter(isQualified);
   for (const folder of folders) {
     for (const extension of named) {
       const candidate = folder ? win32.join(folder, command + extension) : command + extension;
@@ -143,7 +148,15 @@ function* filesOnWindows(
 export interface WindowsPackage {
   readonly entry: readonly string[];
   readonly script: boolean;
-  readonly program: (entry: string, host: LaunchHost) => string | undefined;
+  /**
+   * `inFences` says whether a folder is inside its launcher's fences (`launcherFences`): another
+   * package it looks in must be, before any file there is read.
+   */
+  readonly program: (
+    entry: string,
+    host: LaunchHost,
+    inFences: (path: string) => boolean,
+  ) => string | undefined;
 }
 
 /** Windows starts these without a shell; anything else is a launcher, or is not started. */
@@ -252,12 +265,36 @@ function launcherTarget(
 const PNPM_GLOBAL = /^\.\.\\global\\(v\d+)\\(?!\.{1,2}\\)[^\\/]+\\(.+)$/iu;
 
 /**
+ * Where pnpm puts a project's package, from its launcher in that project's `node_modules\.bin`:
+ * one folder of the project's own store, `..\.pnpm`, then the package's entry.
+ */
+const PNPM_PROJECT = /^\.\.\\\.pnpm\\(?!\.{1,2}\\)[^\\/]+\\(.+)$/iu;
+
+/**
+ * The `node_modules` a project's launcher folder, `.bin`, is in, as the file system resolves it,
+ * when that `.bin` is a folder of it itself and not a link elsewhere; otherwise none.
+ */
+function projectModules(folder: string, host: LaunchHost): string | undefined {
+  const modules = host.real?.(win32.dirname(folder));
+  return modules !== undefined &&
+    win32.basename(modules) === "node_modules" &&
+    host.real?.(folder) === win32.join(modules, ".bin")
+    ? modules
+    : undefined;
+}
+
+/**
  * The folders a launcher's package and the program it leads to must be in, as the file system
- * resolves them, when the path it starts ends in `pkg`'s entry: its own folder; or, for pnpm 11's
+ * resolves them, when the path it starts ends in `pkg`'s entry: its own folder; for pnpm 11's
  * global launcher in a folder named `bin`, its home's `global\v<n>` and `store\v<n>\links`, where
- * the install folder's link leads. Each of those is taken only where it is in its home, as the file
- * system resolves that home: one that is a link, or is reached through one, leads elsewhere and is
- * not a fence. Undefined when it starts something else.
+ * the install folder's link leads; for npm's launcher in a project's `node_modules\.bin` that
+ * starts `..\` and then the entry from inside `node_modules`, that `node_modules`; or, for pnpm's
+ * launcher there that starts the entry in one folder of `..\.pnpm`, that `.pnpm`, the project's
+ * own store, where its package, its package's links and the program they lead to all are. Each of
+ * those is taken only where it is in its home, as the file system resolves that home: one that is
+ * a link, or is reached through one, leads elsewhere and is not a fence; and a `.bin` counts only
+ * where it is a folder of that `node_modules` itself (`projectModules`). Undefined when it starts
+ * something else.
  */
 function launcherFences(
   folder: string,
@@ -266,6 +303,18 @@ function launcherFences(
   host: LaunchHost,
 ): string[] | undefined {
   const entry = pkg.entry.join("\\").toLowerCase();
+  const project = `..\\${pkg.entry.slice(1).join("\\")}`.toLowerCase();
+  const inBin = win32.basename(folder).toLowerCase() === ".bin";
+  if (!launched.pnpm && launched.target.toLowerCase() === project && inBin) {
+    const modules = projectModules(folder, host);
+    return modules === undefined ? [] : [modules];
+  }
+  const store = PNPM_PROJECT.exec(launched.target);
+  if (launched.pnpm && store !== null && store[1]!.toLowerCase() === entry && inBin) {
+    const modules = projectModules(folder, host);
+    const own = modules === undefined ? undefined : win32.join(modules, ".pnpm");
+    return own !== undefined && host.real?.(own) === own ? [own] : [];
+  }
   const global = PNPM_GLOBAL.exec(launched.target);
   if (
     launched.pnpm &&
@@ -288,21 +337,50 @@ function launcherFences(
 const IMAGE_MARK = "MZ";
 
 /**
- * The program Windows starts for `command` with no shell. A path given must name its drive or
- * share, and only the file Windows finds there is taken. A name is looked for on the PATH, and the
- * first match that is a program, or a launcher leading to one, is taken: a stale or refused
- * launcher ahead of it does not hide it. What is found is always at a qualified path, so it never
- * resolves against the folder a program starts in.
+ * The launcher that led to a program: whether npm or pnpm wrote it, and the package whose script
+ * or program it starts, as the file system resolves that package's folder.
+ */
+export interface PackageLauncher {
+  readonly manager: "npm" | "pnpm";
+  readonly root: string;
+}
+
+/** A program `windowsFind` found, and the launcher that led to it when one did. */
+export interface FoundProgram {
+  readonly command: string;
+  readonly launcher?: PackageLauncher;
+}
+
+/**
+ * The program Windows starts for `command` with no shell. A path given, `path` or any `command`
+ * with a folder or a drive in it, must name its drive or share, is never looked for on the PATH,
+ * and only the file Windows finds there is taken: that very file when it names an extension. A
+ * name is looked for on the PATH, and the first match that is a program, or a launcher leading to
+ * one, is taken: a stale or refused launcher, or text in a program's place, ahead of it does not
+ * hide it. What is found is always at a qualified path in its one plain spelling, so it never
+ * resolves against the folder a program starts in, and `sameProgram` takes it.
  */
 export function windowsProgram(
   command: string,
   env: Readonly<Record<string, string>>,
   host: LaunchHost,
   pkg: WindowsPackage,
+  path = false,
 ): string | undefined {
-  const given = /[\\/:]/u.test(command);
+  return windowsFind(command, env, host, pkg, path)?.command;
+}
+
+/** `windowsProgram`'s program, with the launcher that led to it when one did, from the same look. */
+export function windowsFind(
+  command: string,
+  env: Readonly<Record<string, string>>,
+  host: LaunchHost,
+  pkg: WindowsPackage,
+  path = false,
+): FoundProgram | undefined {
+  const given = path || /[\\/:]/u.test(command);
   if (given && !isQualified(command)) return undefined;
-  for (const found of filesOnWindows(command, env, host)) {
+  for (const found of filesOnWindows(command, env, host, given)) {
     const program = programAt(found, host, pkg);
     if (program !== undefined || given) return program;
   }
@@ -310,16 +388,20 @@ export function windowsProgram(
 }
 
 /**
- * The program `found` is when it is one; when it is a launcher, the program of `pkg` it leads to;
- * otherwise none. A launcher is a file in its own folder, not a link elsewhere or to a program,
- * before its text is read. Its script or program is a file in its own package, that package is
- * `pkg`'s (`isPackage`), and it and the program it leads to are inside its fences
- * (`launcherFences`); each is compared where the file system resolves it. The program's first
- * bytes are Windows' mark for one (`IMAGE_MARK`), so a package whose program was never put in
- * place does not hide a later one; nothing is run.
+ * The program `found` is when it is one (`directProgram`); when it is a launcher, the program of
+ * `pkg` it leads to, with who wrote the launcher and its package's real folder; otherwise none. A
+ * launcher is a file in its own folder, not a link elsewhere or to a program, before its text is
+ * read. Its script or program is a file in its own package, that package is `pkg`'s
+ * (`isPackage`), and it, any other package `pkg` reads a file of, and the program it leads to are
+ * inside its fences (`launcherFences`); each is compared where the file system resolves it. The
+ * program's first bytes are Windows' mark for one (`IMAGE_MARK`), so a package whose program was
+ * never put in place does not hide a later one; nothing is run.
  */
-function programAt(found: string, host: LaunchHost, pkg: WindowsPackage): string | undefined {
-  if (PROGRAM.test(found)) return found;
+function programAt(found: string, host: LaunchHost, pkg: WindowsPackage): FoundProgram | undefined {
+  if (PROGRAM.test(found)) {
+    const command = directProgram(found, host);
+    return command === undefined ? undefined : { command };
+  }
   if (!LAUNCHER.test(found)) return undefined;
   const folder = win32.dirname(found);
   const launcher = host.real?.(found);
@@ -333,13 +415,30 @@ function programAt(found: string, host: LaunchHost, pkg: WindowsPackage): string
   const entry = win32.join(folder, launched.target);
   const root = win32.dirname(win32.dirname(entry));
   if (!host.exists(entry) || !inFences(root) || !isWithin(root, entry, host)) return undefined;
-  if (!isPackage(root, pkg.entry.slice(0, -2), host)) return undefined;
+  const packageRoot = host.real?.(root);
+  if (packageRoot === undefined || !isPackage(root, pkg.entry.slice(0, -2), host)) return undefined;
   const real = host.real?.(entry);
-  const program = real === undefined ? undefined : pkg.program(real, host);
+  const program = real === undefined ? undefined : pkg.program(real, host, inFences);
   if (program === undefined || !inFences(program)) return undefined;
   const started = host.real?.(program);
-  if (started === undefined || !PROGRAM.test(started)) return undefined;
-  return host.head?.(started, IMAGE_MARK.length) === IMAGE_MARK ? started : undefined;
+  if (started === undefined || !isPlainWindowsPath(started) || !PROGRAM.test(started))
+    return undefined;
+  if (host.head?.(started, IMAGE_MARK.length) !== IMAGE_MARK) return undefined;
+  const manager = launched.pnpm ? "pnpm" : "npm";
+  return { command: started, launcher: { manager, root: packageRoot } };
+}
+
+/**
+ * A program found as itself, in its one plain spelling: as found, or, for a spelling Windows reads
+ * in more than one way (`\\?\`, a folder's name ending in a dot), the path the file system resolves
+ * it to, when that is plain and named as a program. Its first bytes are Windows' mark for one
+ * (`IMAGE_MARK`), so text left in a program's place does not hide a later one; nothing is run.
+ */
+function directProgram(found: string, host: LaunchHost): string | undefined {
+  const program = isPlainWindowsPath(found) ? found : host.real?.(found);
+  if (program === undefined || !isPlainWindowsPath(program) || !PROGRAM.test(program))
+    return undefined;
+  return host.head?.(program, IMAGE_MARK.length) === IMAGE_MARK ? program : undefined;
 }
 
 /**

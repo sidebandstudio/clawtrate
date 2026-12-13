@@ -51,8 +51,10 @@ async function setUp(options: { claudeTurns?: (readonly ScriptStep[])[] } = {}) 
   const signed: Record<Agent, boolean> = { claude: false, codex: false };
   let opened!: () => void;
   const firstLook = new Promise<void>((resolve) => (opened = resolve));
+  // On Windows it starts with `MZ`, as a program does; nothing runs it.
   const place = (agent: Agent) => {
-    writeFileSync(join(folder, programFile(agent)), "#!/bin/sh\nexit 3\n");
+    const text = process.platform === "win32" ? "MZ, not a program\n" : "#!/bin/sh\nexit 3\n";
+    writeFileSync(join(folder, programFile(agent)), text);
     chmodSync(join(folder, programFile(agent)), 0o755);
   };
   // Each agent finds its program as its sessions do, which is what the engine checks a sign-in by.

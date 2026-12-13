@@ -6,13 +6,17 @@ import type { LaunchHost } from "../src/find.ts";
 /**
  * Only `files` are there, each with its text. A name matches whatever its case, as on a usual
  * Windows volume, and the file system gives it as written here; each of `links` (a junction or a
- * link, from its path to its target's) is followed as Windows follows one.
+ * link, from its path to its target's) is followed as Windows follows one. A drive's path written
+ * with `\\?\` before it is that path, as the file system resolves it, when it holds no `.` or `..`
+ * that Windows would read as a name there. `reads` keeps each path whose text was asked for, as
+ * asked, in order.
  */
 export function windowsHost(
   files: Readonly<Record<string, string>>,
   links: Readonly<Record<string, string>> = {},
   arch = "x64",
-): LaunchHost {
+): LaunchHost & { readonly reads: string[] } {
+  const reads: string[] = [];
   const key = (path: string) => path.toLowerCase();
   const named = new Map<string, string>();
   for (const file of Object.keys(files)) {
@@ -23,7 +27,10 @@ export function windowsHost(
     }
   }
   const real = (path: string): string | undefined => {
-    let at = win32.normalize(path);
+    const verbatim = /^\\\\\?\\(?=[A-Za-z]:\\)/u.exec(path);
+    const given = verbatim === null ? path : path.slice(verbatim[0].length);
+    if (verbatim !== null && win32.normalize(given) !== given) return undefined;
+    let at = win32.normalize(given);
     for (let hops = 0; hops < 8; hops += 1) {
       const link = Object.keys(links).find(
         (from) => key(at) === key(from) || key(at).startsWith(`${key(from)}\\`),
@@ -42,6 +49,7 @@ export function windowsHost(
     arch,
     exists: (path) => file(path) !== undefined,
     read: (path) => {
+      reads.push(path);
       const found = file(path);
       return found === undefined ? undefined : files[found];
     },
@@ -50,6 +58,7 @@ export function windowsHost(
       return found === undefined ? undefined : files[found]!.slice(0, length);
     },
     real,
+    reads,
   };
 }
 

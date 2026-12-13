@@ -25,7 +25,7 @@ export {
   THIS_HOST,
   type LaunchHost,
 } from "./find.ts";
-export { sessionProgram } from "./sign-in.ts";
+export { sessionProgram, sessionStart } from "./sign-in.ts";
 export {
   CLAUDE_HOME_VARIABLE,
   CLAUDE_SIGN_IN,

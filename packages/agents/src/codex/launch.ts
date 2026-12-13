@@ -10,7 +10,8 @@ import {
   programOnPath,
   ProgramNotFoundError,
   THIS_HOST,
-  windowsProgram,
+  windowsFind,
+  type FoundProgram,
   type LaunchHost,
   type WindowsPackage,
 } from "../find.ts";
@@ -18,7 +19,7 @@ import { namePrompt, type ProgramCall } from "../name.ts";
 import { CODEX_STANDARD_TIER } from "./models.ts";
 import type { PlanType } from "./protocol/PlanType.ts";
 
-export type { LaunchHost };
+export type { FoundProgram, LaunchHost };
 
 /** The variable that carries the tool server's token to Codex, so it never sits on a command line. */
 export const TOOL_SERVER_TOKEN_VARIABLE = "CLAWTRATE_TOOL_SERVER_TOKEN";
@@ -89,13 +90,14 @@ function isCodexPlatform(
  * Codex's npm package: its launchers start `bin\codex.js`, which starts the program in this
  * processor's package, found as Node finds a package from that script's real folder, or else in
  * its own `vendor` folder. Either package is the one Codex's names where the file system resolves
- * it (`isCodexPlatform`, `isPackage`), never another a link leads to. The program is in one of
+ * it (`isCodexPlatform`, `isPackage`), never another a link leads to, and the processor's is inside
+ * the launcher's fences before its manifest, or Codex's, is read. The program is in one of
  * `CODEX_PROGRAM_FOLDERS` there, and is none when both hold one, as no install lays out.
  */
 const CODEX_PACKAGE: WindowsPackage = {
   entry: [...CODEX_NAME, "bin", "codex.js"],
   script: true,
-  program: (entry, host) => {
+  program: (entry, host, inFences) => {
     const arch = host.arch ?? process.arch;
     const target = CODEX_WINDOWS_TARGETS[arch];
     if (target === undefined) return undefined;
@@ -114,7 +116,7 @@ const CODEX_PACKAGE: WindowsPackage = {
         win32.basename(folder).toLowerCase() !== "node_modules" &&
         host.exists(win32.join(platform, "package.json"))
       )
-        return isCodexPlatform(platform, codex, [tag, arch], host)
+        return inFences(platform) && isCodexPlatform(platform, codex, [tag, arch], host)
           ? programIn(platform)
           : undefined;
       if (win32.dirname(folder) === folder)
@@ -135,19 +137,83 @@ export function codexEnv(
 }
 
 /**
- * The `codex` a session would start, as the system would find it: `codexPath`, or the first on the
- * session's PATH; on Windows, the program it is or its launcher leads to (`windowsProgram`).
- * Undefined when there is none.
+ * What Codex's launcher script (`bin/codex.js`, as 0.177.3 publishes it) takes out of the
+ * environment before it starts Codex's program on Windows: its package's folder and the four
+ * package managers' marks, which it then sets again, and a terminal's resume tokens, which only a
+ * program that takes the script's place may keep.
  */
+const CODEX_LAUNCHER_CLEARS = [
+  "CODEX_MANAGED_PACKAGE_ROOT",
+  "CODEX_MANAGED_BY_NPM",
+  "CODEX_MANAGED_BY_BUN",
+  "CODEX_MANAGED_BY_PNPM",
+  "CODEX_MANAGED_BY_VITE_PLUS",
+  "OSC7577_TOKEN",
+  "PROGRAM_RESUME_TOKEN",
+];
+/** The mark that script sets to `1` for the package manager that installed Codex. */
+const CODEX_MANAGED_BY = { npm: "CODEX_MANAGED_BY_NPM", pnpm: "CODEX_MANAGED_BY_PNPM" } as const;
+
+/**
+ * `env` as Codex's launcher script hands it to Codex's program on Windows, for a program that
+ * npm's or pnpm's launcher led to: without any name the script clears, in any case, then with
+ * `CODEX_MANAGED_PACKAGE_ROOT`, Codex's package as the file system resolves it, and the mark of
+ * the manager that wrote the launcher. Codex reads them to tell how it was installed and how it is
+ * updated. A program found as itself, and any program elsewhere, gets `env` as it is.
+ */
+export function codexProgramEnv(
+  env: Readonly<Record<string, string>>,
+  codex: FoundProgram,
+): Record<string, string> {
+  const { launcher } = codex;
+  if (launcher === undefined) return { ...env };
+  const kept = Object.entries(env).filter(
+    ([name]) => !CODEX_LAUNCHER_CLEARS.includes(name.toUpperCase()),
+  );
+  return {
+    ...Object.fromEntries(kept),
+    CODEX_MANAGED_PACKAGE_ROOT: launcher.root,
+    [CODEX_MANAGED_BY[launcher.manager]]: "1",
+  };
+}
+
+/** What a start of `codex` runs with: Codex's home (`codexEnv`), then its launcher's (`codexProgramEnv`). */
+function startEnv(
+  input: { readonly env: Readonly<Record<string, string>>; readonly home?: string },
+  codex: FoundProgram,
+): Record<string, string> {
+  return codexProgramEnv(codexEnv(input.env, input.home), codex);
+}
+
+/**
+ * The `codex` a session would start, as the system would find it: `codexPath`, or the first on the
+ * session's PATH; on Windows, the program it is or its launcher leads to, with that launcher
+ * (`windowsFind`), and `codexPath` only as a path naming its drive or share, never looked for on
+ * the PATH. Undefined when there is none.
+ */
+export async function findCodexProgram(
+  env: Readonly<Record<string, string>>,
+  codexPath?: string,
+  host: LaunchHost = THIS_HOST,
+): Promise<FoundProgram | undefined> {
+  if (host.platform === "win32")
+    return windowsFind(codexPath ?? "codex", env, host, CODEX_PACKAGE, codexPath !== undefined);
+  const command =
+    codexPath === undefined
+      ? await programOnPath("codex", env)
+      : (await isProgram(codexPath))
+        ? codexPath
+        : undefined;
+  return command === undefined ? undefined : { command };
+}
+
+/** The program `findCodexProgram` finds. */
 export async function findCodex(
   env: Readonly<Record<string, string>>,
   codexPath?: string,
   host: LaunchHost = THIS_HOST,
 ): Promise<string | undefined> {
-  if (host.platform === "win32")
-    return windowsProgram(codexPath ?? "codex", env, host, CODEX_PACKAGE);
-  if (codexPath !== undefined) return (await isProgram(codexPath)) ? codexPath : undefined;
-  return programOnPath("codex", env);
+  return (await findCodexProgram(env, codexPath, host))?.command;
 }
 
 /** The plans' short names the protocol names (its `PlanType`), less `unknown`: any other is not passed on. */
@@ -176,9 +242,12 @@ export const CODEX_PLANS: readonly string[] = [
 /** Codex's own sign-in, with no flags. */
 export const CODEX_SIGN_IN: readonly string[] = ["login"];
 
-/** `codex` found by `findCodex` with these arguments, in `cwd`, on `home` when one is named. */
+/**
+ * `codex` found by `findCodexProgram` with these arguments, in `cwd`, on `home` when one is named,
+ * with its launcher's environment (`codexProgramEnv`).
+ */
 export function codexProgramLaunch(
-  codex: string,
+  codex: FoundProgram,
   args: readonly string[],
   input: {
     readonly env: Readonly<Record<string, string>>;
@@ -186,18 +255,22 @@ export function codexProgramLaunch(
     readonly cwd: string;
   },
 ): CodexLaunch {
-  return { command: codex, args, cwd: input.cwd, env: codexEnv(input.env, input.home) };
+  return { command: codex.command, args, cwd: input.cwd, env: startEnv(input, codex) };
 }
 
 /**
- * `codex app-server` started as `codex`: the program `codexSessionLaunch` found, or the name a
- * recording's transport is given. In the session's folder, with the session's environment.
- * Codex's home is set only when the session names one; otherwise it runs on the person's own
- * settings.
+ * `codex app-server` started as `codex`: the program `codexSessionLaunch` found, with its
+ * launcher's environment (`codexProgramEnv`), or the name a recording's transport is given. In the
+ * session's folder, with the session's environment. Codex's home is set only when the session
+ * names one; otherwise it runs on the person's own settings.
  */
-export function codexLaunch(input: OpenSessionInput, codex = "codex"): CodexLaunch {
+export function codexLaunch(
+  input: OpenSessionInput,
+  codex: string | FoundProgram = "codex",
+): CodexLaunch {
+  const found = typeof codex === "string" ? { command: codex } : codex;
   const args = ["app-server"];
-  const env = codexEnv(input.env, input.home);
+  const env = startEnv(input, found);
   if (input.toolServer) {
     // `-c` values are TOML; a JSON string is a valid TOML string.
     args.push(
@@ -217,20 +290,20 @@ export function codexLaunch(input: OpenSessionInput, codex = "codex"): CodexLaun
     // adapter can tell the engine's own tools and say what each call wants to do.
     if (input.permissionMode === "ask") args.push("-c", "features.tool_call_mcp_elicitation=true");
   }
-  return { command: codex, args, cwd: input.cwd, env };
+  return { command: found.command, args, cwd: input.cwd, env };
 }
 
 /**
- * A session's `codexLaunch` of the `codex` `findCodex` finds. It is looked for once, and the very
- * program found is started: never a bare name, which Windows would look for in the bot's folder
- * first. None found throws `ProgramNotFoundError`.
+ * A session's `codexLaunch` of the `codex` `findCodexProgram` finds. It is looked for once, and
+ * the very program found is started, with its launcher's environment: never a bare name, which
+ * Windows would look for in the bot's folder first. None found throws `ProgramNotFoundError`.
  */
 export async function codexSessionLaunch(
   input: OpenSessionInput,
   codexPath?: string,
   host: LaunchHost = THIS_HOST,
 ): Promise<CodexLaunch> {
-  const codex = await findCodex(input.env, codexPath, host);
+  const codex = await findCodexProgram(input.env, codexPath, host);
   if (codex === undefined)
     throw new ProgramNotFoundError("Codex is not installed: there is no `codex` on the PATH");
   return codexLaunch(input, codex);
@@ -282,36 +355,41 @@ const NO_PLUGINS = [
 ];
 
 /**
- * The `codex` a task's name calls start, from the person's PATH (or `codexPath`), as this host
- * starts it. On Windows the program `findCodex` finds, never a bare name, which Windows would look
- * for in the bot's folder first; none found throws `ProgramNotFoundError`. Looked for once, so the
- * list and the name start the very same program.
+ * The `codex` a task's name calls start, from the person's PATH (or `codexPath`, on Windows a path
+ * naming its drive or share), as this host starts it. On Windows the program `windowsFind` finds,
+ * with the launcher that led to it, never a bare name, which Windows would look for in the bot's
+ * folder first; none found throws `ProgramNotFoundError`. Looked for once, so the list and the
+ * name start the very same program, with the same environment.
  */
 export function codexNameProgram(
   input: NameTaskInput,
   codexPath?: string,
   host: LaunchHost = THIS_HOST,
-): string {
+): FoundProgram {
   const named = codexPath ?? "codex";
-  if (host.platform !== "win32") return named;
-  const program = windowsProgram(named, codexEnv(input.env, input.home), host, CODEX_PACKAGE);
+  if (host.platform !== "win32") return { command: named };
+  const env = codexEnv(input.env, input.home);
+  const program = windowsFind(named, env, host, CODEX_PACKAGE, codexPath !== undefined);
   if (program === undefined)
     throw new ProgramNotFoundError("Codex is not installed: there is no `codex` on the PATH");
   return program;
 }
 
-/** `codex` with `args`: the `codexNameProgram` given, as it is, never looked for again. */
+/**
+ * `codex` with `args`: the `codexNameProgram` given, as it is, never looked for again, with its
+ * launcher's environment.
+ */
 function codexCall(
   args: readonly string[],
   input: NameTaskInput,
   stdin: string,
-  codex: string,
+  codex: FoundProgram,
 ): ProgramCall {
-  return { command: codex, args, cwd: input.cwd, env: codexEnv(input.env, input.home), stdin };
+  return { command: codex.command, args, cwd: input.cwd, env: startEnv(input, codex), stdin };
 }
 
 /** `codex mcp list --json`: the tool servers the person has set up, read before a name call. */
-export function codexToolServerList(input: NameTaskInput, codex: string): ProgramCall {
+export function codexToolServerList(input: NameTaskInput, codex: FoundProgram): ProgramCall {
   return codexCall([...NO_PLUGINS, "mcp", "list", "--json"], input, "", codex);
 }
 
@@ -344,7 +422,7 @@ export function enabledToolServers(stdout: string): string[] {
  */
 export function codexNameCall(
   input: NameTaskInput,
-  codex: string,
+  codex: FoundProgram,
   toolServers: readonly string[] = [],
 ): ProgramCall {
   const table = toolServers.map((name) => `${JSON.stringify(name)}={enabled=false}`).join(",");
