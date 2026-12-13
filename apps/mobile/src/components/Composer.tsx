@@ -317,7 +317,8 @@ export function Composer({
   }
   const sentFor = useRef<Pressed | null>(null);
   const replyTo = taskKey ? replyToId : null;
-  // The mode chosen from the menu lasts for the run it was chosen in, then Steer again.
+  // The mode chosen from the menu lasts for the run it was chosen in, then Steer again. On the
+  // engine the engine chooses, by its running turn.
   const run = currentRun(transcript);
   const [chosenMode, setChosenMode] = useState<Chosen | null>(null);
   const decided: Chosen["mode"] | null =
