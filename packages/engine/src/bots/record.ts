@@ -401,7 +401,7 @@ function settled(payload: Payload): Decision {
   return { events: [{ kind: "bot.settled", payload }], effects: [] };
 }
 
-const WORKING = "That bot is working on a task. Stop it first.";
+export const WORKING = "That bot is working on a task. Stop it first.";
 const BUSY_SOURCE = "That bot is working on a task. Try again when it is done.";
 /** What a copy takes from the bot it copies, so its command never gives them. */
 const COPIED = ["soul", "instructions", "instructionsFrom"];

@@ -36,8 +36,6 @@
     - switch "Ask before changes"
     - button "Memory"
     - 'button "Usage: 2.24M tokens this week. Open."': Usage 2.24M tokens this week
-    - heading "Runs on" [level=3]
-    - 'button "Where Juniper runs: Command setting: not set. Open."': "Where Juniper runs Command setting: not set"
     - heading "Manage" [level=3]
     - button "Duplicate…"
     - button "Export…"

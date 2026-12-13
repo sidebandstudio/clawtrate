@@ -11,7 +11,12 @@ import type {
   ImportBotPreview,
   ImportResult,
 } from "../packages/core/src/index.ts";
-import { ENGINE_CHOSEN_REFUSED, LOOK_WAIT_MS } from "../packages/ui/src/import/run.ts";
+import {
+  ENGINE_CHOSEN_LINK,
+  ENGINE_CHOSEN_MISSING,
+  ENGINE_CHOSEN_REFUSED,
+  LOOK_WAIT_MS,
+} from "../packages/ui/src/import/run.ts";
 import {
   contextFor,
   expect,
@@ -110,12 +115,13 @@ const DONE: ImportResult = {
 /**
  * The engine's answers to the screens' import calls, by type; changed again as the test goes;
  * `{ each: [...] }` answers one item a call.
- * "refused" rejects as the desktop's IPC delivers the engine's refusal, "failed" as a dropped link
- * does, "hold" never answers, and "later" answers when `answerLater` is called.
+ * "refused", "link" and "missing" reject as the desktop's IPC delivers the engine's refusal of each,
+ * "failed" as a dropped link does, "hold" never answers, and "later" answers when `answerLater` is
+ * called.
  */
 async function answers(page: Page, given: Record<string, unknown>) {
   await page.evaluate(
-    ({ given, refusal }) => {
+    ({ given, refusals }) => {
       const host = window as unknown as {
         clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
         importAnswers?: Record<string, unknown>;
@@ -138,8 +144,10 @@ async function answers(page: Page, given: Record<string, unknown>) {
           const each = (listed as { each?: unknown[] } | null)?.each;
           const answer = Array.isArray(each) ? (each.length > 1 ? each.shift() : each[0]) : listed;
           const rejected = (answer: unknown) =>
-            answer === "refused"
-              ? new Error(`Error invoking remote method 'clawtrate:command': Error: ${refusal}`)
+            typeof answer === "string" && Object.hasOwn(refusals, answer)
+              ? new Error(
+                  `Error invoking remote method 'clawtrate:command': Error: ${refusals[answer as keyof typeof refusals]}`,
+                )
               : answer === "failed"
                 ? new Error(
                     "Error invoking remote method 'clawtrate:command': Error: socket hang up",
@@ -160,7 +168,14 @@ async function answers(page: Page, given: Record<string, unknown>) {
       }
       Object.assign(host.importAnswers, given);
     },
-    { given, refusal: ENGINE_CHOSEN_REFUSED },
+    {
+      given,
+      refusals: {
+        refused: ENGINE_CHOSEN_REFUSED,
+        link: ENGINE_CHOSEN_LINK,
+        missing: ENGINE_CHOSEN_MISSING,
+      },
+    },
   );
 }
 
@@ -711,6 +726,50 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("after-undo"));
       });
 
+      test("after Undo of a run again later: its chats went, one written in and one changed since stayed", async ({
+        page,
+      }) => {
+        const opened = await choose(page, theme, AGAIN);
+        await opened.getByRole("button", { name: "Bring over what's new" }).click();
+        await running(page, { ...RUNNING, bots: { done: 0, total: 2 } });
+        await answers(page, {
+          importResult: {
+            id: "i1",
+            status: "done",
+            bots: [
+              {
+                source: AGAIN[0]!.source,
+                botId: "otto",
+                came: { chats: 6 },
+                left: {},
+                paused: 0,
+                added: 6,
+              },
+              {
+                source: AGAIN[2]!.source,
+                botId: "wren",
+                came: { chats: 3, skills: 1 },
+                left: {},
+                paused: 0,
+              },
+            ],
+          },
+          importUndo: {
+            each: [
+              { removed: 1, notRemoved: 0, unsure: 0, kept: 1, changed: 1 },
+              { removed: 1, notRemoved: 0, unsure: 0 },
+            ],
+          },
+        });
+        await running(page, null);
+        await expect(opened.getByRole("heading", { name: "2 bots are here" })).toBeVisible();
+        await opened.getByRole("button", { name: "Undo" }).click();
+        await expect(opened.getByTestId("bring-removed")).toHaveText(
+          "Removed the 1 bot and 4 chats brought over. Kept 1 chat that has new messages. Kept 1 chat that changed after it was brought over. Nothing changed in OpenClaw.",
+        );
+        await picture(page, name("after-undo-chats"));
+      });
+
       test("the notice when it ended with the sheet closed, and Show", async ({ page }) => {
         const opened = await bringing(page, theme);
         await opened.getByRole("button", { name: "Close" }).click();
@@ -847,6 +906,30 @@ for (const theme of ["dark", "light"] as const) {
             "That folder isn't an OpenClaw or Hermes folder your user owns.",
           );
           await picture(page, name("machine-folder-refused"));
+        });
+
+        test("a typed folder through a link says to type the folder it points to", async ({
+          page,
+        }) => {
+          const opened = await typedSheet(page, { "importHomes:chosen": "link" });
+          await opened
+            .getByRole("textbox", { name: "Folder path on homelab" })
+            .fill("/srv/linked/.openclaw");
+          await opened.getByRole("button", { name: "Look in folder" }).click();
+          await expect(opened.getByTestId("bring-folder-note")).toHaveText(
+            "A linked folder can't be used. Type the folder it points to.",
+          );
+          await picture(page, name("machine-folder-link"));
+        });
+
+        test("a typed folder with nothing at its path says so", async ({ page }) => {
+          const opened = await typedSheet(page, { "importHomes:chosen": "missing" });
+          await opened.getByRole("textbox", { name: "Folder path on homelab" }).fill("/srv/gone");
+          await opened.getByRole("button", { name: "Look in folder" }).click();
+          await expect(opened.getByTestId("bring-folder-note")).toHaveText(
+            "There's no folder at that path.",
+          );
+          await picture(page, name("machine-folder-missing"));
         });
 
         test("the machine's ready page keeps a typed folder's refusal in the typed words", async ({

@@ -34,8 +34,6 @@
     - switch "Ask before changes" [disabled]
     - button "Memory"
     - 'button "Usage: 379,000 tokens this week. Open."': Usage 379,000 tokens this week
-    - heading "Runs on" [level=3]
-    - 'button "Where Pip runs: Command setting: not set. Open."': "Where Pip runs Command setting: not set"
     - heading "Manage" [level=3]
     - button "Duplicate…" [disabled]
     - button "About Duplicate"
@@ -62,9 +60,6 @@
     - listitem: Its own folder and its tasks' transcripts
     - listitem: What Pip said in other bots' tasks
   - contentinfo:
-    - region "Access":
-      - text: Read-only. Deleting Pip needs admin access.
-      - button "Request admin access"
     - button "Close"
   - status
 - status

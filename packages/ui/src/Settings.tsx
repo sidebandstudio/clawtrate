@@ -461,9 +461,40 @@ export function Settings({
     toOpenClaw();
   };
 
+  // The heading, when it was the last to take the keyboard in Settings. On the engine's Providers, an
+  // update that swaps a subscription's page and the list (the subscription removed, or read in late)
+  // takes that heading away and leaves the keyboard nowhere: it goes to the new heading, once.
+  const headingHeld = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    const took = (target: EventTarget | null) => {
+      headingHeld.current =
+        target instanceof HTMLElement && target.id === "b-section-title" ? target : null;
+    };
+    // Focus already taken inside it as it opened counts too.
+    if (dialog?.contains(document.activeElement)) took(document.activeElement);
+    const onFocus = (event: FocusEvent) => took(event.target);
+    dialog?.addEventListener("focusin", onFocus);
+    return () => dialog?.removeEventListener("focusin", onFocus);
+  }, []);
+  useEffect(() => {
+    const was = headingHeld.current;
+    if (!was || was.isConnected || !engine || section !== "accounts") return;
+    headingHeld.current = null;
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    dialogRef.current?.querySelector<HTMLElement>("#b-section-title")?.focus();
+  });
+
   useEffect(() => {
     const dialog = dialogRef.current;
     if (atOpenClaw && toOpenClaw()) return;
+    // Opened on a subscription's own page (View in Providers): on its heading, as Providers' own
+    // pages take it; the Providers heading when that page is gone.
+    const opened =
+      initialAccount !== null && section === "accounts"
+        ? dialog?.querySelector<HTMLElement>("#b-section-title")
+        : null;
+    if (opened) return void opened.focus();
     const close = [...(dialog?.querySelectorAll<HTMLElement>(".settings-close") ?? [])].find(
       (each) => each.getClientRects().length > 0,
     );

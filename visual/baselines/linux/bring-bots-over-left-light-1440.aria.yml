@@ -67,6 +67,6 @@
       - text: "120"
     - listitem:
       - paragraph: Files not found
-      - paragraph: Not where OpenClaw said they were. The bot and its chats came over.
+      - paragraph: Clawtrate couldn't find or read the workspace folder.
       - text: "2"
 - status

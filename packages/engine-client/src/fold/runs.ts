@@ -63,8 +63,11 @@ function callOf(item: WorkItem): { toolName: string | null; args: Record<string,
 
 const text = (value: string) => ({ text: value, totalChars: value.length });
 
-/** The bot a call messaged, by its id and its name, and the task the call started (`messagedOf`). */
-export type Messaged = { botId: string; name: string; taskId: string };
+/**
+ * The bot a call messaged, by its id and its name, the task the call started and that task's first
+ * turn when the engine named it (`messagedOf`).
+ */
+export type Messaged = { botId: string; name: string; taskId: string; turnId?: string };
 
 /**
  * `messaged`: the bot and task a `message_bot` call reached. The call is then the Messaged card's
@@ -119,7 +122,15 @@ export function stepOf(
           },
     rawSize: null,
     ...(reasoning ? {} : { args }),
-    ...(messaged === null ? {} : { messaged: { botId: messaged.botId, taskId: messaged.taskId } }),
+    ...(messaged === null
+      ? {}
+      : {
+          messaged: {
+            botId: messaged.botId,
+            taskId: messaged.taskId,
+            ...(messaged.turnId === undefined ? {} : { turnId: messaged.turnId }),
+          },
+        }),
     ...(startedTask === null ? {} : { startedTask }),
     ...(item.kind === "command" ? { commandBearing: true } : {}),
   };

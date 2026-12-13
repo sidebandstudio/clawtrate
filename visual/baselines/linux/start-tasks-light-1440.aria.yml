@@ -128,8 +128,6 @@
     - button "Memory"
     - text: "Tasks The gateway says: Not included in tools.allow. Can't start"
     - 'button "Usage: 1.64M of 2.5M tokens this week. Open."': Usage 1.64M of 2.5M tokens this week
-    - heading "Runs on" [level=3]
-    - 'button "Where Otto runs: Command setting: media-box. Open."': "Where Otto runs Command setting: media-box"
     - heading "Manage" [level=3]
     - button "Duplicate…" [disabled]
     - button "About Duplicate"
