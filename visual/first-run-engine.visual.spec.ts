@@ -358,6 +358,42 @@ test.describe("The engine's first run at 1440", () => {
   });
 });
 
+for (const size of SIZES.filter(({ name }) => name === "800" || name === "phone")) {
+  test.describe(`The engine's first run, a long list, at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("Tab down the list never leaves a row's button behind Start's row", async ({ page }) => {
+      const shown = await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);
+      await shown.locator("ul.fr-card").evaluate((list) => {
+        for (let index = 0; index < 5; index += 1) list.append(list.children[1]!.cloneNode(true));
+      });
+      await expect(shown.locator("ul.fr-card > .fr-agent")).toHaveCount(7);
+      const foot = shown.locator(".fr-foot");
+      let scrolled = false;
+      for (let presses = 0; presses < 20; presses += 1) {
+        await page.keyboard.press("Tab");
+        const at = await page.evaluate(() => {
+          const focused = document.activeElement!;
+          const dialog = focused.closest('[data-kind="page"]')!;
+          return {
+            inList: focused.closest("ul.fr-card") !== null,
+            inFoot: focused.closest(".fr-foot") !== null,
+            bottom: focused.getBoundingClientRect().bottom,
+            scrollTop: dialog.scrollTop,
+          };
+        });
+        if (at.inFoot) break;
+        if (!at.inList) continue;
+        scrolled ||= at.scrollTop > 0;
+        const footTop = (await foot.boundingBox())!.y;
+        expect(at.bottom).toBeLessThanOrEqual(footTop);
+      }
+      // The list ran past the window, so Tab scrolled it.
+      expect(scrolled).toBe(true);
+    });
+  });
+}
+
 // The sign-in by code, on another computer's app: what the engine answers is the test's, made up.
 const ADDRESS = "https://claude.ai/oauth/authorize?code=true&state=made-up-address-7f3c";
 const DEVICE_PAGE = "https://auth.example.test/codex/device-made-up-page-5e1";
