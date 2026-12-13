@@ -10,7 +10,6 @@
     "test/task-and-chat.test.ts",
     "test/task-computer.test.ts",
     "test/attachments.test.ts",
-    "test/question-card.test.ts",
     "test/action-cards.test.ts",
     "test/long-chat.test.ts",
     "test/new-bot.test.ts",
