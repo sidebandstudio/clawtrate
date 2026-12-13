@@ -241,7 +241,7 @@ export function Composer({
   quote?: ReplyTarget | null;
   /** The first message created this task. */
   onCreated?: (key: string) => void;
-  /** Raised to put the focus in the field: Edit put a message back there. */
+  /** Edit or Own answer asks for the focus, even if the draft did not change. */
   focusAt?: number;
   /** Start as new task started one with the draft; the reply chosen as it was pressed. */
   onStarted?: (replied: string | null) => void;
@@ -270,7 +270,12 @@ export function Composer({
   const skill = useComposerSkill(taskKey, draftKey, opened, connection);
   const visibleChip = chip ?? skill.pendingChip;
   const chipShown = visibleChip && scrubbedRow(visibleChip, redact);
-  const setText = (next: string) => drafts.set(draftKey, next, undefined, undefined, answer?.id);
+  const savedAnswer = useSyncExternalStore(
+    drafts.subscribe,
+    () => connection.engine && drafts.questionId(draftKey),
+  );
+  const questionId = answer?.id ?? savedAnswer;
+  const setText = (next: string) => drafts.set(draftKey, next, undefined, undefined, questionId);
   const entryKey = questionKey(draftKey, answer?.id ?? "");
   const answering = useSyncExternalStore(
     answer ? questions.subscribe : drafts.subscribe,
@@ -385,7 +390,7 @@ export function Composer({
       : null;
   const typed =
     !sample &&
-    !answer &&
+    !questionId &&
     focused &&
     !closed &&
     caret !== null &&
@@ -523,16 +528,21 @@ export function Composer({
     isStopNow(text);
   /** Send, as it says now, or as `as` says: an idle sheet's Send is a Send. */
   const commandRefusal = tasksRefusal(chip ? [chip] : [], taskKeys.length, text, slashRows);
-  const sendReason = answer
-    ? answering || answer.submitting
-      ? "Sending…"
-      : wait || !connected
-        ? waitWords(wait ?? "waiting", connection)
-        : null
-    : skill.pendingChip
-      ? `Waiting for ${engineMachine(connection) ?? "the gateway"} to confirm the skill change.`
-      : (commandRefusal ?? attach.view.sendReason);
+  const sendReason =
+    questionId && !answer
+      ? "This question is unavailable. Close the preview to send a message."
+      : answer
+        ? answering || answer.submitting
+          ? "Sending…"
+          : wait || !connected
+            ? waitWords(wait ?? "waiting", connection)
+            : null
+        : skill.pendingChip
+          ? `Waiting for ${engineMachine(connection) ?? "the gateway"} to confirm the skill change.`
+          : (commandRefusal ?? attach.view.sendReason);
   const sendAnswer = async (card: QuestionCard) => {
+    const state = client.store.get();
+    if (!state.connection.canAnswer || sendWait(opened, state) !== null) return;
     if (!taskKey || questions.get(entryKey).sending || drafts.questionId(draftKey) !== card.id)
       return;
     const words = drafts.get(draftKey);
@@ -566,6 +576,7 @@ export function Composer({
     if (!hasContent || sending.current || sendReason !== null) return;
     setClosed(true);
     if (answer) return void sendAnswer(answer);
+    if (connection.engine && drafts.questionId(draftKey)) return;
     if (wait !== null) {
       setAsked({
         key: draftKey,
@@ -752,7 +763,7 @@ export function Composer({
     if (released === null || sentFor.current === released) return;
     sentFor.current = released;
     if (
-      !answer &&
+      !questionId &&
       released.key === draftKey &&
       released.text === text &&
       released.replyTo === replyTo &&
@@ -877,7 +888,7 @@ export function Composer({
 
   // The send menu (conversation.md, section 15): a task's alone, since a new task's first message
   // is what makes it. Its sheet is this composer's own, and goes with it.
-  const items = !answer && !sample && taskKey !== null ? sendMenu(view, attach.count > 0) : [];
+  const items = !questionId && !sample && taskKey !== null ? sendMenu(view, attach.count > 0) : [];
   const [owner] = useState(() => ({}));
   const mounted = useRef(false);
   useEffect(() => {
@@ -1210,7 +1221,7 @@ export function Composer({
         {hasContent && (
           <Round
             testID="send"
-            label={answer ? "Send answer" : sendName(view.mode)}
+            label={questionId ? "Send answer" : sendName(view.mode)}
             fill="bg-inverse"
             disabled={sendReason}
             onPress={() => submit()}

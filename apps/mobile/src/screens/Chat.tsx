@@ -92,6 +92,7 @@ import {
   type SetupAsk,
 } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import { BotFiles } from "../components/BotFiles.tsx";
+import { ApprovalCard } from "../components/ApprovalCard.tsx";
 import { Composer } from "../components/Composer.tsx";
 import { useKeyboardHeight, useOutside } from "../components/ComposerMenu.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
@@ -197,7 +198,6 @@ import {
   type ShownRow,
 } from "../presentation/outbox.ts";
 import { oldestPending } from "../../../../packages/ui/src/cards/placement.ts";
-import { ApprovalCard } from "../components/ApprovalCard.tsx";
 import { answerTarget } from "../question-drafts.ts";
 import { answersHere, withQuestions } from "../presentation/questions.ts";
 
@@ -1096,32 +1096,35 @@ export function Chat({
   });
   const [onOpen] = useState(() => (target: OpenTarget) => openTask.current?.(target));
   // A waiting message's buttons; Edit puts it back in the field, with its reply, and the focus.
-  const [edited, setEdited] = useState(0);
+  const [focusAt, setFocusAt] = useState(0);
   const { drafts, attached } = runtime;
   const draftKey = drafts.place(state.connection, task.key).key;
   const [choice, setChoice] = useState<{ draftKey: string; id: string; active: boolean } | null>(
     null,
   );
   const draft = useSyncExternalStore(drafts.subscribe, () =>
-    drafts.get(draftKey) ? drafts.questionId(draftKey) : undefined,
+    state.connection.engine && drafts.get(draftKey) ? drafts.questionId(draftKey) : undefined,
   );
   const extras = useSyncExternalStore(
     drafts.subscribe,
-    () => !!drafts.chip(draftKey) || drafts.taskKeys(draftKey).length > 0,
+    () =>
+      state.connection.engine === true &&
+      (!!drafts.chip(draftKey) || drafts.taskKeys(draftKey).length > 0),
   );
   const filesAttached = useSyncExternalStore(
     attached.subscribe,
-    () => attached.get(draftKey).length > 0,
+    () => state.connection.engine === true && attached.get(draftKey).length > 0,
   );
   const answerMode =
     state.connection.engine && transcript && !elsewhere(opened, gatewayStamp(state.connection))
       ? answerTarget(transcript.questions, draft, choice?.draftKey === draftKey ? choice : null)
       : null;
   const answering = answerMode?.active && !extras && !filesAttached ? answerMode.card : null;
+  const previewId = answering?.id ?? draft;
   const switchAnswer = (id: string, active: boolean) => {
     setChoice({ draftKey, id, active });
     drafts.set(draftKey, drafts.get(draftKey), undefined, undefined, active ? id : null);
-    if (active) setEdited((count) => count + 1);
+    if (active) setFocusAt((count) => count + 1);
   };
   const shelf = useShelf({
     taskKey: task.key,
@@ -1132,7 +1135,7 @@ export function Chat({
     replying: actions.replying,
     onEdited: (quote) => {
       if (quote) actions.env?.reply(quote);
-      setEdited((count) => count + 1);
+      setFocusAt((count) => count + 1);
     },
   });
 
@@ -2201,24 +2204,27 @@ export function Chat({
             draft={task.key}
             answersHere={here}
             answer={answering}
-            onSeparate={answering ? () => switchAnswer(answering.id, false) : undefined}
+            onSeparate={previewId ? () => switchAnswer(previewId, false) : undefined}
             autoFocus={autoFocus}
             replyToId={actions.replying?.messageId ?? null}
             quote={actions.replying}
-            focusAt={edited}
+            focusAt={focusAt}
             outside={outside}
             replyPreview={
-              answering ? (
+              previewId ? (
                 <ReplyBar
                   answer={{
-                    name: redact(bot.name),
-                    text: redact(answering.questions[0]!.question),
+                    title: answering ? redact(`Answering ${bot.name}`) : "Unsent answer",
+                    text: answering
+                      ? redact(answering.questions[0]!.question)
+                      : "This question is unavailable.",
                   }}
-                  onClear={() => switchAnswer(answering.id, false)}
+                  onClear={() => switchAnswer(previewId, false)}
                 />
               ) : answerMode && !extras && !filesAttached ? (
                 <Button
                   testID="answer-resume"
+                  style={{ minHeight: TOUCH.taskRow }}
                   small
                   label="Answer"
                   onPress={() => switchAnswer(answerMode.card.id, true)}

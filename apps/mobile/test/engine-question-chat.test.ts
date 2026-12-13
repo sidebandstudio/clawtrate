@@ -226,6 +226,19 @@ describe("a bot's question card in a chat on the engine", () => {
     expect(all(renderer, "answer-bar")).toHaveLength(0);
   });
 
+  it("F-704: a settled question leaves its unsent words for an explicit switch to a message", async () => {
+    const { renderer, chat, transcript } = await asked();
+    await act(async () => one(renderer, "composer-field").props.onChangeText("By the coast"));
+    await press(one(renderer, "question-option-A"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    expect(one(renderer, "composer-field").props.value).toBe("By the coast");
+    expect(one(renderer, "send").props.disabled).toBe(true);
+    expect(chat.sent("message.send")).toHaveLength(2);
+    await press(one(renderer, "answer-clear"));
+    expect(one(renderer, "send").props.disabled).toBe(false);
+    expect(one(renderer, "composer-field").props.placeholder).toBe(`Ask ${chat.bot().name}`);
+  });
+
   it("F-704: a card with only its own options leaves the composer for a message", async () => {
     const { renderer, chat } = await asked([
       {

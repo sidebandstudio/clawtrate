@@ -83,7 +83,7 @@ import {
 import { reactionBadges } from "../presentation/draft-card.ts";
 import { replyThreads, threadRowWords } from "../presentation/reply-thread.ts";
 import { ReplyThread } from "../screens/ReplyThread.tsx";
-import { useFoldedVerticalBar } from "./VerticalBar.tsx";
+import { VerticalBarHost } from "./VerticalBar.tsx";
 import { useRuntime } from "../runtime.ts";
 import { copyAndSay, SelectText } from "../screens/SelectText.tsx";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
@@ -963,10 +963,11 @@ export function ReplyBar({
       target: ReplyTarget;
       answer?: never;
     }
-  | { answer: { name: string; text: string }; target?: never }
+  | { answer: { title: string; text: string }; target?: never }
 ) & { onClear: () => void }) {
-  const folded = useFoldedVerticalBar();
-  const title = answer ? `Answering ${answer.name}` : replyingTo(target);
+  const shape = useContext(VerticalBarHost)?.shape;
+  const folded = shape?.hasHinge && shape.sizeClass === "compact";
+  const title = answer ? answer.title : replyingTo(target);
   const text = answer ? answer.text : target.text;
   const { c } = useTheme();
   return (
@@ -986,16 +987,16 @@ export function ReplyBar({
           flex: 1,
           borderLeftWidth: answer ? 0 : 2,
           borderLeftColor: c["accent-line"],
-          paddingLeft: S["space-2"],
+          paddingLeft: answer ? 0 : S["space-2"],
         }}
       >
-        <Txt size={S["text-sm"]} weight="medium" color={answer ? "warn" : "text-muted"}>
+        <Txt size={S["text-sm"]} weight="medium" color={answer ? "text" : "text-muted"}>
           {title}
         </Txt>
         <Txt
           testID="reply-bar-text"
           size={S["text-sm"]}
-          color="text-faint"
+          color={answer ? "text-muted" : "text-faint"}
           numberOfLines={answer && folded ? 1 : 2}
         >
           {text}

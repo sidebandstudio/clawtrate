@@ -91,7 +91,6 @@ type CardProps = {
   opened: GatewayStamp;
   /** Why a press waits, or null when it goes: the composer's `sendWait`. */
   wait: SendWait | null;
-  /** An own-answer field took the focus (its row), or gave it up (null). */
   onOwn?: (() => void) | undefined;
   messageOnly?: boolean;
   onFieldFocus?: ((row: FieldRow | null) => void) | undefined;
@@ -656,6 +655,7 @@ function Pending({
               <Button
                 testID="question-own"
                 label="Own answer"
+                style={{ minHeight: TOUCH.taskRow }}
                 disabled={busy || messageOnly}
                 onPress={onOwn}
               />

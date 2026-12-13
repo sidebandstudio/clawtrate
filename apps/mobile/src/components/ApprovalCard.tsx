@@ -9,7 +9,7 @@ import { View } from "react-native";
 import { resolvedView, sendableDecisions } from "../../../../packages/ui/src/cards/model.ts";
 import { refusalWords, sendWait } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
-import { S } from "../theme/index.ts";
+import { S, TOUCH } from "../theme/index.ts";
 import { RequestFrame } from "./QuestionCard.tsx";
 import { Button, Txt } from "./ui.tsx";
 
@@ -86,6 +86,7 @@ export function ApprovalCard({
           <Button
             testID="approval-approve"
             label="Approve"
+            style={{ minHeight: TOUCH.taskRow }}
             variant="primary"
             disabled={!enabled || busy !== null}
             busy={busy === "allow-once"}
@@ -95,6 +96,7 @@ export function ApprovalCard({
         <Button
           testID="approval-deny"
           label="Deny"
+          style={{ minHeight: TOUCH.taskRow }}
           disabled={!enabled || busy !== null}
           busy={busy === "deny"}
           onPress={() => void decide("deny")}
