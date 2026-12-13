@@ -11,6 +11,7 @@ import {
   MAX_PICTURE_BYTES,
   parseThreadLinkMarkdown,
   type OutgoingMessage,
+  type Run,
   type SentThreadLink,
   type Transcript,
   type TranscriptItem,
@@ -346,6 +347,24 @@ function inTurnOrder(record: TaskRecord): TaskRecord {
   return moved ? { ...record, messages: ordered } : record;
 }
 
+/** Whether two values hold the same: one value, or objects whose own values are alike. */
+function alike(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => alike(Reflect.get(a, key), Reflect.get(b, key)))
+  );
+}
+
+/**
+ * Each turn's run as last folded, with what else it was folded from: a turn folded again from the
+ * same keeps its run, so a run nothing changed in, such as an ended one while a reply streams, is
+ * not drawn again.
+ */
+const folded = new WeakMap<Turn, { from: unknown; run: Run }>();
+
 /**
  * `turnLimitMinutes` is the engine's turn limit now: a turn the engine stopped at its limit
  * (`stopReason` `limit`, nothing else) is drawn as one the limit stopped. `bots` name the bots
@@ -380,21 +399,26 @@ export function transcriptOf(
     // A system line is drawn from its fields, in place: one of a kind this build does not draw
     // is left out (`drawnLine`).
     else if (message.line && drawnLine(message.line) === null) continue;
-    else if (message.role !== "bot" || message.status !== "streaming") shown.push(itemOf(message, message.id === brief));
+    else if (message.role !== "bot" || message.status !== "streaming")
+      shown.push(itemOf(message, message.id === brief));
   }
   const drawn = new Set(shown.map((item) => item.id));
+  const messaged = (item: WorkItem) => messagedOf(item, record.task, bots, tasks);
+  const started = (item: WorkItem) => startedOf(item, record.task, tasks);
   const runs = record.turns.map((turn) => {
-    const run = runOf(
-      turn,
-      record.items.filter((item) => item.turnId === turn.id).sort((a, b) => a.ordinal - b.ordinal),
-      record.requests.filter((request) => request.turnId === turn.id),
-      replyOf(record, turn, drawn),
-      (item) => messagedOf(item, record.task, bots, tasks),
-      (item) => startedOf(item, record.task, tasks),
-    );
-    return turn.stopReason === "limit" && turnLimitMinutes !== undefined
-      ? { ...run, turnLimit: turnLimitMinutes }
-      : run;
+    const work = record.items
+      .filter((item) => item.turnId === turn.id)
+      .sort((a, b) => a.ordinal - b.ordinal);
+    const requests = record.requests.filter((request) => request.turnId === turn.id);
+    const reply = replyOf(record, turn, drawn);
+    const limit = turn.stopReason === "limit" ? turnLimitMinutes : undefined;
+    const from = [work, requests, reply, work.map(messaged), work.map(started), limit];
+    const held = folded.get(turn);
+    if (held !== undefined && alike(held.from, from)) return held.run;
+    const made = runOf(turn, work, requests, reply, messaged, started);
+    const run = limit === undefined ? made : { ...made, turnLimit: limit };
+    folded.set(turn, { from, run });
+    return run;
   });
   // The turn writing now: one that has not ended, whether or not its text came whole.
   const active = runs.find(

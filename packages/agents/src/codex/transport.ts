@@ -11,6 +11,15 @@ export interface CodexProcess {
   stop(): void;
 }
 
+/**
+ * Whether an exit `spawnCodex` reported is the child's own end, seen as its `exit` event (a
+ * success, a stop, or a code or signal), and not a failure only of the transport (its `error`
+ * event, as a kill or a start that failed, reported with the message alone): after that, the
+ * child may still be running.
+ */
+export const childEnded = (exit: ProgramExit): boolean =>
+  exit.status !== "error" || (typeof exit.error === "object" && exit.error !== null);
+
 export function spawnCodex(launch: CodexLaunch, spawn: typeof nodeSpawn = nodeSpawn): CodexProcess {
   const child = spawn(launch.command, [...launch.args], {
     cwd: launch.cwd,
