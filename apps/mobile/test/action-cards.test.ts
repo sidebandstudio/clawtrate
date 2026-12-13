@@ -20,7 +20,7 @@ import { NotAvailable } from "@clawtrate/engine-client";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EXTRA_COMMANDS } from "../../../packages/engine-client/src/commands/extras.ts";
-import { fromSnapshot } from "../../../packages/engine-client/src/fold/record.ts";
+import { fromSnapshot, withoutOwn } from "../../../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../../packages/engine-client/src/fold/transcript.ts";
 import { connected, plainClient, type PlainClient } from "./fixtures/plain-chat.ts";
 import { memoryStorage, sleep, until } from "./fixtures/waits.ts";
@@ -298,6 +298,8 @@ function readStepRaw(command: Extract<BridgeCommand, { type: "readStepRaw" }>) {
   const held = HELD.get(command.key)!;
   const client = {
     record: () => held.record,
+    // The device's own token is the one credential the engine client hides itself.
+    hideOwn: (text: string) => withoutOwn(text, SECRET),
     read: async (_kind: string, at: { itemId: string }) => {
       const item = held.record.items.find((each) => each.id === at.itemId)!;
       const { input, inputCut } = held.inputs.get(at.itemId) ?? {};
@@ -760,6 +762,14 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     expect(textOf(detail())).toBe(redact(reason));
     expect(detail().props.numberOfLines).toBeUndefined();
     await act(async () => drawn.renderer.unmount());
+  });
+
+  it("F-689: the engine client's own Raw answer hides this device's token before the chat gets it", async () => {
+    const { task } = opened();
+    const read = await readStepRaw({ type: "readStepRaw", key: task.key, stepId: "tool:c1" });
+    expect(read?.status).toBe("available");
+    expect(JSON.stringify(read)).not.toContain(SECRET);
+    expect(JSON.stringify(read)).toContain(REDACTED);
   });
 
   it("F-093: Raw shows what the engine kept of the call, in monospace and selectable, scrubbed, read only once Raw shows", async () => {

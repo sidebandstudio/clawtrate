@@ -88,6 +88,8 @@ export interface Message {
   line: TaskLine | null;
   /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
   reactions: string[];
+  /** The message of its task a person's message replies to, as it was when sent; absent for none. */
+  replyTo?: MessageReply;
   /**
    * The id of the command whose `message.sent` event wrote it, for a message a client sent; null
    * for every other message: a bot's, a system line, a check-in's, an imported one, one the engine
@@ -98,8 +100,39 @@ export interface Message {
   ordinal: number;
 }
 
+/** A reply's reference to the message it answers, kept with the reply. */
+export interface MessageReply {
+  messageId: string;
+  /** Its words, or its files' names when it has none, cut to `REPLY_PREVIEW_CHARS`. */
+  text: string;
+  /** The name of the bot that wrote it; null for the person's own and a routine's. */
+  from: string | null;
+}
+
+/** How much of the message it answers a reply keeps. */
+export const REPLY_PREVIEW_CHARS = 512;
+
 /** A message's `commandId` is at most this long, as a command's id is; a client drops a longer one. */
 export const MAX_MESSAGE_COMMAND_ID_CHARS = 256;
+
+/**
+ * An `import.start` command's own id, as an app makes one for each press: `import-start:` and 128
+ * random bits in lowercase hex, never sent with any other kind and never shown to another app. Only
+ * a start sent under such an id can be settled (`import.settle`); one under any other id stays
+ * readable (`import.started`). Holding one is not proof of having sent it: settling is `manage`'s
+ * authority, and the id only names the start.
+ */
+export const START_ID = /^import-start:[0-9a-f]{32}$/;
+export const isStartId = (id: unknown): id is string => typeof id === "string" && START_ID.test(id);
+/**
+ * The one id `import.settle` is sent under for the start `startId`, made from it, so a settle's id
+ * can only ever name that start: a repeat is the same settle, never another one's answer.
+ */
+export const settleIdOf = (startId: string): string =>
+  `import-settle:${startId.slice("import-start:".length)}`;
+const SETTLE_ID = /^import-settle:[0-9a-f]{32}$/;
+export const isSettleId = (id: unknown): id is string =>
+  typeof id === "string" && SETTLE_ID.test(id);
 
 /** A reaction is at most this many bytes in UTF-8. */
 /** The most of a call's input, as JSON, a work item keeps (`WorkItem.input`). */
@@ -502,7 +535,7 @@ export interface HandoffOutcome {
   stop: HandoffStop;
 }
 
-/** A work item's `startedTaskId` is at most this long; a client drops a longer one. */
+/** A work item's started task and turn ids are at most this long; a client drops a longer one. */
 export const MAX_STARTED_TASK_ID_CHARS = 128;
 
 export interface WorkItem {
@@ -522,6 +555,11 @@ export interface WorkItem {
   ordinal: number;
   /** On a call of `message_bot` or `start_task` that started a task: that task's id. */
   startedTaskId?: string;
+  /**
+   * And that task's first turn, the one the call's message started, when the record bound it:
+   * none for a task started before it kept one (schema 37), or from an engine before this field.
+   */
+  startedTurnId?: string;
   /**
    * When the engine recorded the item's first event, running, by its own clock; none on an item
    * first reported already done, or from an engine before it kept one.
@@ -572,6 +610,12 @@ export const isKnown = (value: unknown): value is KnownAgent =>
 
 /** Why a request naming a known agent this engine does not offer yet is refused. */
 export const NOT_OFFERED_LINE = "This version of Clawtrate can't run that agent.";
+
+/** Why Undo of an import leaves a chat it added: something was written in it since. */
+export const CHAT_WRITTEN_IN = "That chat has new messages since it was brought over.";
+
+/** Why Undo of an import leaves a chat it added: the person changed it, or put a file in it. */
+export const CHAT_CHANGED = "That chat changed after it was brought over.";
 
 /**
  * Whether a kind's turns need a model the person chose: one the bot keeps for the subscription it
@@ -768,6 +812,10 @@ export interface SubscriptionLimits {
 /** The longest name a subscription takes, one line. */
 export const SUBSCRIPTION_NAME_MAX_CHARS = 60;
 
+/** Why `subscription.rename` with `was` is refused: its name is no longer the one the screen read. */
+export const renamedMeanwhile = (name: string): string =>
+  `It was renamed to ${name} in the meantime.`;
+
 /**
  * A subscription's own sign-in, as its program's last finished look of it found it: a default
  * one's from its agent's looks, a named one's from looks on its own home, never another's. `state`
@@ -922,6 +970,11 @@ export interface ShellAgent {
   signingIn: boolean;
   /** How the last sign-in the engine started for it ended; null before one has. */
   lastSignIn: SignInEnd | null;
+  /**
+   * That sign-in's own mark, as its start gave it (`agent.sign-in`); null before one has ended.
+   * Absent from an engine from before it.
+   */
+  lastSignInId?: string | null;
   /**
    * Why the last look did not finish, while it is the last one: cut by its deadline or the
    * engine's close (`timed-out`), it failed (`failed`), or the program was there but could not be

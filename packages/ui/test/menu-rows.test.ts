@@ -28,6 +28,43 @@ describe("the composer menus' rules (F-071, F-070)", () => {
     expect(menuAt("@ot now", false)).toBeNull();
   });
 
+  it('goes on past a space in an "@" query only where the menu says the words still match', () => {
+    const asked: [string, number][] = [];
+    const yes = (phrase: string, start: number) => (asked.push([phrase, start]), true);
+    expect(menuAt("ask @Garden plan", false, yes)).toEqual({
+      trigger: "@",
+      query: "Garden plan",
+      start: 4,
+    });
+    expect(asked).toEqual([["Garden plan", 4]]);
+    expect(menuAt("@Garden plan ", true, yes)).toEqual({
+      trigger: "@",
+      query: "Garden plan ",
+      start: 0,
+    });
+    // Nothing goes on: the menu closes, whatever was typed.
+    expect(menuAt("@Bed and then some ordinary words", false, () => false)).toBeNull();
+    // Where the menu takes no such query (the iPhone's), it ends at a space as before.
+    expect(menuAt("@Garden plan", false)).toBeNull();
+  });
+
+  it('never goes on past a new line, an email address, a "/" or another "@"', () => {
+    const yes = () => true;
+    expect(menuAt("@Garden\nplan", false, yes)).toBeNull();
+    expect(menuAt("@Garden \n", false, yes)).toBeNull();
+    expect(menuAt("@Garden\r\nplan", false, yes)).toBeNull();
+    expect(menuAt("me@Garden plan", false, yes)).toBeNull();
+    expect(menuAt("@Garden plan/notes", false, yes)).toBeNull();
+    expect(menuAt("/wea ther", false, yes)).toBeNull();
+    // A fresh "@" after a mention starts its own query, by the word.
+    expect(menuAt("@Ada hello @Gar", false, yes)).toEqual({
+      trigger: "@",
+      query: "Gar",
+      start: 11,
+    });
+    expect(menuAt("@", false, yes)).toEqual({ trigger: "@", query: "", start: 0 });
+  });
+
   it("matches a row by what it shows or inserts, and shows a library skill by its name", () => {
     expect(matches(tide, "TIDE")).toBe(true);
     expect(matches(tide, "s_tide")).toBe(true);

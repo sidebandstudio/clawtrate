@@ -240,11 +240,11 @@ describe("a device's push address", () => {
     expect(kept()).toEqual({ push_address: ADDRESS, push_choices_json: null });
   });
 
-  it("F-709: upgrades schema 39, keeps the key given with the address, refuses one that can't be used, and drops it with an address alone", async () => {
+  it("F-709: upgrades schema 40, keeps the key given with the address, refuses one that can't be used, and drops it with an address alone", async () => {
     const path = recordPath();
     testRecord(path).close();
     const before = new DatabaseSync(path);
-    before.exec(`${BEFORE_PUSH_KEY} UPDATE meta SET value = '39' WHERE key = 'schema_version';`);
+    before.exec(`${BEFORE_PUSH_KEY} UPDATE meta SET value = '40' WHERE key = 'schema_version';`);
     before.close();
 
     const { port, me } = await setUp(testRecord(path));

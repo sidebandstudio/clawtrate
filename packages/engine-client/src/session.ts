@@ -33,6 +33,7 @@ import { TASK_LIST_COMMANDS } from "./commands/task-list.ts";
 import { TASK_COMMANDS } from "./commands/tasks.ts";
 import { USAGE_COMMANDS } from "./commands/usage.ts";
 import { WORK_FILE_COMMANDS } from "./commands/work-files.ts";
+import { SYSTEM_CLOCK, type EngineClock } from "./clock.ts";
 import { NotAvailable } from "./errors.ts";
 
 const BUSY = "Too many requests are waiting; try again when they finish.";
@@ -64,6 +65,8 @@ export interface Viewer {
   pages: { stamp: GatewayStamp | null; marks: Map<string, string> };
   /** Aborted once the viewer has gone: what waits for it stops. */
   signal: AbortSignal;
+  /** What times this viewer's waits. */
+  clock: EngineClock;
 }
 
 export type Handlers = {
@@ -96,6 +99,8 @@ export const ANSWERED: Handlers = {
 export function createEngineSession(
   client: EngineClient,
   policy: BridgePolicy = {},
+  /** What times this viewer's waits (a search's turn and its answer); the system's by default. */
+  clock: EngineClock = SYSTEM_CLOCK,
 ): BridgeSession {
   const opened = new Set<string>();
   const limit = Math.min(policy.maxOpenTasks ?? MAX_VIEWER_OPEN_TASKS, MAX_VIEWER_OPEN_TASKS);
@@ -112,6 +117,7 @@ export function createEngineSession(
   const viewer: Viewer = {
     client,
     policy,
+    clock,
     mine(key) {
       if (!opened.has(key)) throw new Error(NOT_OPEN_IN_VIEW);
       return key;

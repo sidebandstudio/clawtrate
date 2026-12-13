@@ -278,6 +278,38 @@ describe("F-009: Connect shows fixed refusal sentences and puts scrubbed gateway
     expect(own).not.toContain("connect-error-words-i");
   });
 
+  it("F-263: a gateway on another protocol names both versions and what to do, with Try again and no code on the first level", () => {
+    const html = renderScreen({
+      code: "PROTOCOL_MISMATCH",
+      message: `refused: ${KEY}`,
+      hint: null,
+      protocol: { gateway: 5, client: 4 },
+    });
+    const alert = alertHtml(html);
+    expect(alert).toContain("<strong>Could not connect</strong>");
+    expect(alert).toContain(
+      "This gateway speaks protocol 5. This version of Clawtrate speaks protocol 4. Update the one that is older, then try again.",
+    );
+    expect(alert).toContain(">Try again</button>");
+    expect(html).not.toContain("PROTOCOL_MISMATCH");
+    expect(html).not.toContain(KEY);
+    expect(html).not.toContain("connect-error-words-i");
+    // A gateway that names no protocol.
+    expect(
+      alertHtml(
+        renderScreen({
+          code: "PROTOCOL_MISMATCH",
+          message:
+            "This gateway does not speak protocol 4, the one this version of Clawtrate speaks.",
+          hint: null,
+          protocol: { gateway: null, client: 4 },
+        }),
+      ),
+    ).toContain(
+      "This gateway does not speak protocol 4, the one this version of Clawtrate speaks. Update the one that is older, then try again.",
+    );
+  });
+
   it("covers every named protocol refusal code, uses one name for this device, and gives next steps", () => {
     for (const code of NAMED_CONNECT_CODES) {
       const formLine = CONNECT_REFUSAL_WORDS[code];

@@ -50,7 +50,7 @@ test("F-033: a search on the engine finishes with message and file results and n
   await expect(
     page
       .getByTestId("transcript")
-      .getByRole("heading", { level: 1, name: /^(Send a message to start|Nothing here yet)$/ }),
+      .getByRole("heading", { level: 2, name: /^(Send a message to start|Nothing here yet)$/ }),
   ).toBeVisible();
   // A task of its own, named by its first message, whose words the engine then finds.
   await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();

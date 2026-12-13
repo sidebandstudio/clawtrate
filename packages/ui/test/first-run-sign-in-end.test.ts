@@ -1,0 +1,571 @@
+// The first-run page's sign-in, mounted: how it ended is the engine's record, told apart from an
+// earlier sign-in's by the mark its start gave (`id`, the row's `lastSignInId`), whatever order the
+// page gets the row's states and the start's answer in. Synthetic rows and answers stand in for the
+// engine; they claim nothing about how often an agent does this. On another computer (paired) the
+// code goes and the failure and Try again show; here (local) the wait ends and Sign in is offered.
+import { createRequire } from "node:module";
+import type * as React from "react";
+import { createElement, StrictMode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AgentSignInStart, ClawtrateBridge, EngineAgent } from "@clawtrate/core";
+import { FIRST_RUN_WORDS as W } from "../src/setup/first-run-words.ts";
+
+type Instance = {
+  props: Record<string, unknown>;
+  children: unknown[];
+  findAllByType(type: string): Instance[];
+  findAllByProps(props: Record<string, unknown>): Instance[];
+};
+type Renderer = { root: Instance; update(element: unknown): void; unmount(): void };
+const { create, act } = createRequire(import.meta.url)(
+  "../../../apps/mobile/node_modules/react-test-renderer",
+) as {
+  create(element: unknown): Renderer;
+  act(work: () => Promise<void> | void): Promise<void>;
+};
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let bridge: ClawtrateBridge;
+vi.mock("../src/bridge.tsx", () => ({ useBridge: () => bridge }));
+vi.mock("../src/bots/Dialog.tsx", async () => {
+  const react = await import("react");
+  return {
+    Dialog: ({ children }: { children: React.ReactNode }) =>
+      react.createElement("dialog", null, children),
+  };
+});
+vi.mock("../src/setup/Welcome.tsx", () => ({ Welcome: () => null }));
+vi.mock("../src/AgentLogo.tsx", () => ({ AgentLogo: () => null }));
+vi.mock("../src/Avatar.tsx", () => ({ Creature: () => null }));
+vi.mock("../src/copied.tsx", () => ({ useCopied: () => ({}), CopyFace: () => null }));
+vi.mock("../src/CommandText.tsx", async () => {
+  const react = await import("react");
+  return { CommandText: () => react.createElement("span") };
+});
+/** Pages the sign-in opened. */
+let opened: string[] = [];
+vi.stubGlobal("window", { open: (url: string) => void opened.push(url) });
+vi.stubGlobal("document", { activeElement: null });
+const { FirstRun } = await import("../src/setup/FirstRun.tsx");
+
+const row = (change: Partial<EngineAgent> = {}): EngineAgent => ({
+  agent: "codex",
+  state: "not-signed-in",
+  canInstall: false,
+  canSignIn: true,
+  installCommand: null,
+  installing: false,
+  installUnfinished: false,
+  signingIn: false,
+  lastSignIn: null,
+  lastSignInId: null,
+  ...change,
+});
+
+/**
+ * The page, one Codex row, on another computer (`away`) or here. Each start is answered when the
+ * test says; each stop is counted; the bridge's state is the row last given to the page, or the
+ * one the host has before the page does.
+ */
+function mount(away: boolean, first: EngineAgent, strict = false) {
+  let latest = first;
+  let hello = 1;
+  const answers: ((answer: AgentSignInStart) => void)[] = [];
+  const calls: string[] = [];
+  /** Stops held until the test lets each go, while `holding`. */
+  let holding = false;
+  const stops: (() => void)[] = [];
+  bridge = {
+    getState: () => ({ engineAgents: [latest] }),
+    invoke: (command: { type: string }) => {
+      calls.push(command.type);
+      if (command.type === "signInAgent")
+        return new Promise<AgentSignInStart>((resolve) => answers.push(resolve));
+      if (command.type === "stopAgentSignIn" && holding)
+        return new Promise<undefined>((resolve) => stops.push(() => resolve(undefined)));
+      return Promise.resolve(undefined);
+    },
+  } as unknown as ClawtrateBridge;
+  const view = () => {
+    const page = createElement(FirstRun, {
+      agents: [latest],
+      accounts: [],
+      computer: "Fixture",
+      away,
+      hello,
+      onClose: () => {},
+      onStart: () => {},
+    } as never);
+    return strict ? createElement(StrictMode, null, page) : page;
+  };
+  let tree: Renderer | undefined;
+  const page = {
+    calls,
+    async open() {
+      await act(() => {
+        tree = create(view());
+      });
+    },
+    /** A row the page is given now. */
+    async give(next: EngineAgent) {
+      latest = next;
+      await act(() => tree!.update(view()));
+    },
+    /** A row the host has, before the page is given it (snapshots coalesced). */
+    hold(next: EngineAgent) {
+      latest = next;
+    },
+    /** From now, each stop is held until `releaseStop`. */
+    holdStops() {
+      holding = true;
+    },
+    async releaseStop(index: number) {
+      await act(async () => stops[index]!());
+    },
+    /** The code shown, if any. */
+    codeShown() {
+      // The code as the step gives it to be drawn (`CommandText` stands in empty here).
+      const [code] = (
+        tree!.root as unknown as {
+          findAll(test: (node: Instance) => boolean): Instance[];
+        }
+      ).findAll((node) => typeof node.props.command === "string");
+      return code === undefined ? null : String(code.props.command);
+    },
+    async reconnect() {
+      hello += 1;
+      await act(() => tree!.update(view()));
+    },
+    async answer(index: number, answer: AgentSignInStart) {
+      await act(async () => answers[index]!(answer));
+    },
+    async press(words: string) {
+      const button = tree!.root
+        .findAllByType("button")
+        .find((each) => each.children.includes(words));
+      expect(button, words).toBeDefined();
+      await act(() => (button!.props.onClick as () => void)());
+    },
+    /** Whether the button `words` is drawn disabled. */
+    disabled(words: string) {
+      const button = tree!.root
+        .findAllByType("button")
+        .find((each) => each.children.includes(words));
+      return button?.props.disabled === true;
+    },
+    seen() {
+      const buttons = tree!.root.findAllByType("button").map((each) => each.children.join(""));
+      const texts = tree!.root
+        .findAllByProps({ className: "fr-title" })
+        .map((each) => each.children.join(""));
+      return {
+        code: tree!.root.findAllByType("code").length > 0,
+        waiting: tree!.root.findAllByProps({ role: "status" }).length > 0,
+        failed: texts.includes(W.signInDidnt),
+        retry: buttons.includes(away ? W.tryAgain : W.signIn),
+      };
+    },
+    async leave() {
+      await act(() => tree!.unmount());
+      tree = undefined;
+    },
+  };
+  return page;
+}
+const pages: { leave(): Promise<void> }[] = [];
+afterEach(async () => {
+  for (const page of pages.splice(0)) await page.leave().catch(() => {});
+  opened = [];
+});
+
+/** A start's answer: on another computer, a device code; here, started. */
+const started = (away: boolean, id?: string, code = "SYNTHETIC-CODE"): AgentSignInStart =>
+  away
+    ? {
+        result: "started",
+        ...(id === undefined ? {} : { id }),
+        way: "device",
+        url: "https://example.invalid/device",
+        code,
+        expiresAt: Date.now() + 120_000,
+      }
+    : { result: "started", ...(id === undefined ? {} : { id }) };
+
+/** Claude's answer from another computer: its page, opened here, where its code is pasted back. */
+const pasted = (id: string): AgentSignInStart => ({
+  result: "started",
+  id,
+  way: "paste",
+  url: "https://example.invalid/paste",
+  expiresAt: Date.now() + 120_000,
+});
+const count = (calls: string[], kind: string) => calls.filter((call) => call === kind).length;
+
+const FAILED = { away: "failed", here: "not-finished" } as const;
+
+// How the page gets the row's states against the start's answer.
+const ORDERS = {
+  /** Running, then the end, each given after the answer: as today. */
+  observed: "observed",
+  /** Only the end reaches the page: running was coalesced with it. */
+  coalesced: "coalesced",
+  /** Running and the end both come before the answer, in order. */
+  bothBefore: "bothBefore",
+  /** Running before the answer, the end after it. */
+  runningBefore: "runningBefore",
+  /** Running and the end both before the answer, the end held by the host, unseen by the page. */
+  endHeld: "endHeld",
+} as const;
+
+for (const away of [true, false]) {
+  const way = away ? "on another computer" : "here";
+  const end = away ? FAILED.away : FAILED.here;
+  describe(`a failed sign-in ${way}`, () => {
+    for (const order of Object.values(ORDERS)) {
+      for (const before of [null, end] as const) {
+        it(`ends shown as this attempt's (${order}, earlier end ${before ?? "none"})`, async () => {
+          const prior = row({
+            lastSignIn: before,
+            lastSignInId: before === null ? null : "attempt-1",
+          });
+          const page = mount(away, prior);
+          pages.push(page);
+          await page.open();
+          await page.press(W.signIn);
+          const running = row({ ...prior, signingIn: true });
+          const ended = row({ lastSignIn: end, lastSignInId: "attempt-2" });
+          if (order === "bothBefore") {
+            await page.give(running);
+            await page.give(ended);
+          } else if (order === "runningBefore") await page.give(running);
+          else if (order === "endHeld") page.hold(ended);
+          await page.answer(0, started(away, "attempt-2"));
+          if (order === "observed") {
+            await page.give(running);
+            await page.give(ended);
+          } else if (order === "coalesced" || order === "runningBefore" || order === "endHeld")
+            await page.give(ended);
+          expect(page.seen()).toEqual({ code: false, waiting: false, failed: true, retry: true });
+          expect(page.calls.filter((call) => call === "signInAgent")).toHaveLength(1);
+        });
+      }
+    }
+
+    it("an earlier failure is not this attempt's: a new sign-in that finishes shows no failure", async () => {
+      const prior = row({ lastSignIn: end, lastSignInId: "attempt-1" });
+      const page = mount(away, prior);
+      pages.push(page);
+      await page.open();
+      await page.press(W.signIn);
+      await page.answer(0, started(away, "attempt-2"));
+      // Still the earlier failure in the row: this one runs on.
+      expect(page.seen().failed).toBe(false);
+      expect(page.seen().waiting).toBe(true);
+      // Finished: the engine looks again and finds it signed in.
+      await page.give(row({ lastSignIn: "finished", lastSignInId: "attempt-2", state: "ready" }));
+      expect(page.seen().code).toBe(false);
+      expect(page.seen().failed).toBe(false);
+    });
+
+    it("two failures alike, the second's running coalesced: the second is shown as its own", async () => {
+      const page = mount(away, row());
+      pages.push(page);
+      await page.open();
+      await page.press(W.signIn);
+      await page.answer(0, started(away, "attempt-1"));
+      await page.give(row({ lastSignIn: end, lastSignInId: "attempt-1" }));
+      expect(page.seen().failed).toBe(true);
+      await page.press(away ? W.tryAgain : W.signIn);
+      await page.answer(1, started(away, "attempt-2"));
+      expect(page.seen().failed).toBe(false);
+      // The same end, again: only its mark differs.
+      await page.give(row({ lastSignIn: end, lastSignInId: "attempt-2" }));
+      expect(page.seen()).toEqual({ code: false, waiting: false, failed: true, retry: true });
+      expect(page.calls.filter((call) => call === "signInAgent")).toHaveLength(2);
+    });
+  });
+}
+
+describe("a sign-in on another computer, around its answer", () => {
+  it("finishes with nothing seen running: the code goes, no failure", async () => {
+    const page = mount(true, row());
+    pages.push(page);
+    await page.open();
+    await page.press(W.signIn);
+    await page.answer(0, started(true, "attempt-1"));
+    expect(page.seen().code).toBe(true);
+    await page.give(row({ lastSignIn: "finished", lastSignInId: "attempt-1", state: "ready" }));
+    expect(page.seen().code).toBe(false);
+    expect(page.seen().failed).toBe(false);
+  });
+
+  it("ended before its answer came: its page is never opened and its code never shown", async () => {
+    const page = mount(true, row());
+    pages.push(page);
+    await page.open();
+    await page.press(W.signIn);
+    page.hold(row({ lastSignIn: "failed", lastSignInId: "attempt-1" }));
+    await page.answer(0, started(true, "attempt-1"));
+    expect(page.seen()).toEqual({ code: false, waiting: false, failed: true, retry: true });
+    expect(opened).toEqual([]);
+  });
+
+  it("a reconnect mid-way: the earlier start's late answer and its end are not the new attempt's", async () => {
+    const page = mount(true, row());
+    pages.push(page);
+    await page.open();
+    await page.press(W.signIn);
+    await page.answer(0, started(true, "attempt-1"));
+    await page.reconnect();
+    // The new start is asked once the stop is done; its answer, then the first's end.
+    await act(async () => {});
+    expect(page.calls.filter((call) => call === "signInAgent")).toHaveLength(2);
+    await page.answer(1, started(true, "attempt-2"));
+    const stops = page.calls.filter((call) => call === "stopAgentSignIn").length;
+    await page.give(row({ lastSignIn: "not-finished", lastSignInId: "attempt-1" }));
+    expect(page.seen()).toEqual({ code: true, waiting: true, failed: false, retry: false });
+    expect(page.calls.filter((call) => call === "stopAgentSignIn")).toHaveLength(stops);
+  });
+
+  it("leaving mid-way stops the sign-in once", async () => {
+    const page = mount(true, row());
+    await page.open();
+    await page.press(W.signIn);
+    await page.answer(0, started(true, "attempt-1"));
+    await page.leave();
+    await act(async () => {});
+    expect(page.calls.filter((call) => call === "stopAgentSignIn")).toHaveLength(1);
+  });
+});
+
+describe("a sign-in here, pressed again", () => {
+  it("a late answer to a cancelled start, and that start's end, are not the new attempt's", async () => {
+    const page = mount(false, row());
+    pages.push(page);
+    await page.open();
+    await page.press(W.signIn);
+    await page.press(W.cancel);
+    const stops = page.calls.filter((call) => call === "stopAgentSignIn").length;
+    await page.press(W.signIn);
+    await page.answer(1, started(false, "attempt-2"));
+    // The cancelled start's answer comes after, then its end.
+    await page.answer(0, started(false, "attempt-1"));
+    await page.give(row({ lastSignIn: "not-finished", lastSignInId: "attempt-1" }));
+    expect(page.seen()).toEqual({ code: false, waiting: true, failed: false, retry: false });
+    await page.give(row({ lastSignIn: "not-finished", lastSignInId: "attempt-2" }));
+    expect(page.seen()).toEqual({ code: false, waiting: false, failed: true, retry: true });
+    expect(page.calls.filter((call) => call === "stopAgentSignIn")).toHaveLength(stops);
+    expect(page.calls.filter((call) => call === "signInAgent")).toHaveLength(2);
+  });
+});
+
+describe("an engine that gives no mark", () => {
+  /** Its row, with no `lastSignInId` at all. */
+  const unmarked = (change: Partial<EngineAgent> = {}) => {
+    const { lastSignInId: _, ...rest } = row(change);
+    return rest as EngineAgent;
+  };
+
+  it("still ends a sign-in on another computer it saw running, as before", async () => {
+    const page = mount(true, unmarked());
+    pages.push(page);
+    await page.open();
+    await page.press(W.signIn);
+    await page.answer(0, started(true));
+    await page.give(unmarked({ signingIn: true }));
+    await page.give(unmarked({ lastSignIn: "failed" }));
+    expect(page.seen()).toEqual({ code: false, waiting: false, failed: true, retry: true });
+  });
+
+  it("still ends a sign-in here once it saw it running stop, as before", async () => {
+    const page = mount(false, unmarked());
+    pages.push(page);
+    await page.open();
+    await page.press(W.signIn);
+    await page.answer(0, started(false));
+    await page.give(unmarked({ signingIn: true }));
+    await page.give(unmarked({ lastSignIn: "not-finished" }));
+    expect(page.seen()).toEqual({ code: false, waiting: false, failed: true, retry: true });
+  });
+});
+
+describe("one start at a time, and only while the step is there", () => {
+  for (const agent of ["codex", "claude"] as const) {
+    const way = agent === "codex" ? "a device code" : "a pasted code";
+    it(`a second press while the first answer is held sends nothing (${way})`, async () => {
+      const page = mount(true, row({ agent }));
+      pages.push(page);
+      await page.open();
+      await page.press(W.signIn);
+      // The step's own start button, pressed again before the first answer: it is busy.
+      const again = agent === "codex" ? W.signIn : W.openSignInPage;
+      expect(page.disabled(again)).toBe(true);
+      await page.press(again);
+      expect(count(page.calls, "signInAgent")).toBe(1);
+      await page.answer(0, agent === "codex" ? started(true, "attempt-1") : pasted("attempt-1"));
+      if (agent === "codex") expect(page.seen().code).toBe(true);
+      else expect(opened).toHaveLength(1);
+      expect(page.seen().failed).toBe(false);
+      expect(count(page.calls, "signInAgent")).toBe(1);
+    });
+  }
+
+  it("an answer held until after the step was left opens nothing and shows nothing", async () => {
+    const page = mount(true, row({ agent: "claude" }));
+    await page.open();
+    await page.press(W.signIn);
+    await page.leave();
+    await act(async () => {});
+    await page.answer(0, pasted("attempt-1"));
+    expect(opened).toEqual([]);
+    // Leaving a sign-in still asked for stops it, once.
+    expect(count(page.calls, "stopAgentSignIn")).toBe(1);
+  });
+
+  it("an answer to a start asked before a new connection shows no code and sets nothing", async () => {
+    const page = mount(true, row());
+    pages.push(page);
+    await page.open();
+    await page.press(W.signIn);
+    await page.reconnect();
+    await act(async () => {});
+    // The one before is stopped and another asked; the first's answer comes after.
+    expect(count(page.calls, "signInAgent")).toBe(2);
+    await page.answer(0, started(true, "attempt-1"));
+    expect(page.seen().code).toBe(false);
+    expect(page.seen().failed).toBe(false);
+    await page.answer(1, started(true, "attempt-2"));
+    expect(page.seen().code).toBe(true);
+  });
+
+  it("leaving after its own end is known sends no stop, though a later sign-in runs", async () => {
+    const page = mount(true, row());
+    await page.open();
+    await page.press(W.signIn);
+    await page.answer(0, started(true, "attempt-1"));
+    await page.give(row({ lastSignIn: "failed", lastSignInId: "attempt-1" }));
+    expect(page.seen().failed).toBe(true);
+    // Another sign-in, not this page's, runs on the engine.
+    await page.give(row({ signingIn: true, lastSignIn: "failed", lastSignInId: "attempt-1" }));
+    await page.leave();
+    await act(async () => {});
+    expect(page.calls).toEqual(["signInAgent"]);
+  });
+
+  it("an ordinary press opens its page once", async () => {
+    const page = mount(true, row({ agent: "claude" }));
+    pages.push(page);
+    await page.open();
+    await page.press(W.signIn);
+    await page.answer(0, pasted("attempt-1"));
+    expect(opened).toEqual(["https://example.invalid/paste"]);
+  });
+
+  it("React's immediate remount on mount leaves the sign-in working: one start, one page opened", async () => {
+    const page = mount(true, row({ agent: "claude" }), true);
+    pages.push(page);
+    await page.open();
+    await act(async () => {});
+    await page.press(W.signIn);
+    await page.answer(0, pasted("attempt-1"));
+    expect(opened).toHaveLength(1);
+    expect(count(page.calls, "signInAgent")).toBe(1);
+    expect(count(page.calls, "stopAgentSignIn")).toBe(0);
+    expect(page.seen().failed).toBe(false);
+  });
+});
+
+describe("a sign-in here, cancelled and started again (a constructed order)", () => {
+  it("the cancelled one's end while the new one runs is not the new one's; the new one's own is", async () => {
+    const page = mount(false, row());
+    pages.push(page);
+    await page.open();
+    await page.press(W.signIn);
+    await page.press(W.cancel);
+    await page.press(W.signIn);
+    await page.answer(1, started(false, "attempt-2"));
+    await page.give(row({ signingIn: true }));
+    // The cancelled sign-in's end: running ends, under its own mark.
+    await page.give(row({ lastSignIn: "not-finished", lastSignInId: "attempt-1" }));
+    expect(page.seen()).toEqual({ code: false, waiting: true, failed: false, retry: false });
+    await page.give(row({ lastSignIn: "not-finished", lastSignInId: "attempt-2" }));
+    expect(page.seen()).toEqual({ code: false, waiting: false, failed: true, retry: true });
+  });
+});
+
+describe("a new connection replaces the sign-in once, while the step is still here", () => {
+  const S = "signInAgent";
+  const X = "stopAgentSignIn";
+
+  for (const held of [false, true]) {
+    const original = held ? "a code already held" : "a start not yet answered";
+    it(`leaving before the stop is answered starts nothing more (${original})`, async () => {
+      const page = mount(true, row());
+      await page.open();
+      await page.press(W.signIn);
+      if (held) await page.answer(0, started(true, "attempt-1", "FIRST"));
+      page.holdStops();
+      await page.reconnect();
+      await page.leave();
+      await act(async () => {});
+      await page.releaseStop(0);
+      await act(async () => {});
+      expect(page.calls).toEqual([S, X]);
+    });
+
+    for (const first of [0, 1]) {
+      it(`two new connections, both stops held, stop ${first + 1} answered first: one replacement, for the latest (${original})`, async () => {
+        const page = mount(true, row());
+        pages.push(page);
+        await page.open();
+        await page.press(W.signIn);
+        if (held) await page.answer(0, started(true, "attempt-1", "FIRST"));
+        page.holdStops();
+        await page.reconnect();
+        await page.reconnect();
+        expect(page.codeShown()).toBe(null);
+        await page.releaseStop(first);
+        await page.releaseStop(1 - first);
+        await act(async () => {});
+        expect(page.calls).toEqual([S, X, X, S]);
+        // An unanswered original's answer, when it comes, does nothing.
+        if (!held) await page.answer(0, started(true, "attempt-1", "FIRST"));
+        await page.answer(1, started(true, "attempt-2", "LATEST"));
+        expect(page.codeShown()).toBe("LATEST");
+        expect(page.calls).toEqual([S, X, X, S]);
+      });
+    }
+  }
+
+  it("a press while the stop is held is the only start; the replacement sends nothing", async () => {
+    const page = mount(true, row());
+    pages.push(page);
+    await page.open();
+    await page.press(W.signIn);
+    await page.answer(0, started(true, "attempt-1", "FIRST"));
+    page.holdStops();
+    await page.reconnect();
+    // The old code is gone and Sign in works again.
+    expect(page.codeShown()).toBe(null);
+    expect(page.disabled(W.signIn)).toBe(false);
+    await page.press(W.signIn);
+    await page.releaseStop(0);
+    await act(async () => {});
+    expect(page.calls).toEqual([S, X, S]);
+    await page.answer(1, started(true, "attempt-2", "PRESSED"));
+    expect(page.codeShown()).toBe("PRESSED");
+  });
+
+  it("the ordinary replacement on a connection that is still the current one: a stop, then one start", async () => {
+    const page = mount(true, row());
+    pages.push(page);
+    await page.open();
+    await page.press(W.signIn);
+    await page.answer(0, started(true, "attempt-1", "FIRST"));
+    await page.reconnect();
+    await act(async () => {});
+    expect(page.calls).toEqual([S, X, S]);
+    await page.answer(1, started(true, "attempt-2", "SECOND"));
+    expect(page.codeShown()).toBe("SECOND");
+  });
+});
