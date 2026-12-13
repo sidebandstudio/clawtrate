@@ -182,6 +182,12 @@
   font-size: var(--text-md);
 }
 
+.docx .docx-comment > .icon-button {
+  float: inline-end;
+  margin-block: -6px 0;
+  margin-inline: 6px -10px;
+}
+
 .docx .docx-comment > strong {
   font-size: var(--text-sm);
   color: var(--accent);

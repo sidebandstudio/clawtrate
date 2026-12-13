@@ -100,6 +100,7 @@
       - button "Comment 1 by Site lead" [expanded]: "1"
       - text: Keep the crossing signs in place.
     - note "Comment 1":
+      - button "Close comment 1"
       - strong: Comment 1 · Site lead
       - paragraph: Keep the detour on the map until both inspections are complete. Check the west bridge first.
     - heading "The ridge route" [level=2]

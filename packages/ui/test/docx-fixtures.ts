@@ -390,7 +390,7 @@ export function siteNotesDocx(deflate?: (bytes: Uint8Array) => Uint8Array) {
 }
 
 /** A report whose review notes are stored in a separate part, in a different order. */
-export function annotatedDocx() {
+export function annotatedDocx(rest = " Keep the crossing signs in place.") {
   const marked = (id: number, text: string) =>
     `<w:commentRangeStart w:id="${id}"/>` +
     run(text) +
@@ -401,7 +401,7 @@ export function annotatedDocx() {
     para(
       run("The valley route crosses the stream twice. ") +
         marked(8, "Both footbridges are closed for repairs.") +
-        run(" Keep the crossing signs in place."),
+        run(rest),
     ),
     para(run("The ridge route"), "Heading2"),
     para(

@@ -148,6 +148,27 @@ async function send(page: Page, words: string) {
 for (const size of [WIDE, PHONE]) {
   test.describe(`Word comments at ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
+    test("F-650: a note below a long paragraph comes into view and closing returns to its number", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=artifact-word&${OTTO_DISK}&panel=closed&access=write`, "dark");
+      await handOver(page, annotatedDocx(" Follow the blue signs to the ridge.".repeat(100)));
+      await show(page);
+      const first = doc(page).getByRole("button", { name: "Comment 1 by Site lead" });
+      await first.press("Enter");
+      const note = doc(page).getByRole("note", { name: "Comment 1" });
+      await expect(note).toBeInViewport({ ratio: 0.9 });
+      await expect(first).toBeFocused();
+      await note.getByRole("button", { name: "Close comment 1" }).click();
+      await expect(note).toHaveCount(0);
+      await expect(first).toBeFocused();
+      await expect(first).toBeInViewport({ ratio: 0.9 });
+      await page.keyboard.press("Enter");
+      await expect(note).toBeInViewport({ ratio: 0.9 });
+      await page.keyboard.press("Space");
+      await expect(first).toBeInViewport({ ratio: 0.9 });
+    });
+
     test("F-650: a highlighted passage opens the right comment and stays quotable", async ({
       page,
     }) => {

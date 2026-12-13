@@ -6,6 +6,7 @@
 
 import { Fragment, useId, useMemo, useState, type ReactNode } from "react";
 import { OpenablePicture } from "../../PictureViewer.tsx";
+import { CloseIcon } from "../../icons.tsx";
 import { bytesAddress } from "../artifact.ts";
 import type { Comment } from "./comments.ts";
 import type { Block, DocxDocument, Inline, ListBlock, Marks } from "./docx.ts";
@@ -25,7 +26,15 @@ function marked(text: string, marks: Marks): ReactNode {
 }
 
 type TextProps = { content: Inline[]; pictures: Array<string | null> };
-type Selection = { current: Comment | null; show: (comment: Comment | null) => void; id: string };
+type Selection = {
+  current: Comment | null;
+  toggle: (comment: Comment, marker: HTMLButtonElement) => void;
+  id: string;
+};
+
+function reveal(element: HTMLElement | null) {
+  element?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
 
 function Inlines({ content, pictures, selection }: TextProps & { selection: Selection }) {
   return content.map((each, index) => {
@@ -49,7 +58,7 @@ function Inlines({ content, pictures, selection }: TextProps & { selection: Sele
             aria-expanded={selected}
             aria-controls={selected ? selection.id : undefined}
             data-number={comment.number}
-            onClick={() => selection.show(selected ? null : comment)}
+            onClick={(event) => selection.toggle(comment, event.currentTarget)}
           />
         );
       }
@@ -94,22 +103,47 @@ function Passage({
   tag: "p" | "span" | (typeof HEADINGS)[number];
   className?: string | undefined;
 }) {
-  const [opened, setOpened] = useState<{ content: Inline[]; comment: Comment } | null>(null);
+  const [opened, setOpened] = useState<{
+    content: Inline[];
+    comment: Comment;
+    marker: HTMLButtonElement;
+  } | null>(null);
   const current = opened?.content === content ? opened.comment : null;
-  const show = (comment: Comment | null) => setOpened(comment ? { content, comment } : null);
+  const close = () => {
+    setOpened(null);
+    if (opened) {
+      opened.marker.focus({ preventScroll: true });
+      reveal(opened.marker);
+    }
+  };
+  const toggle = (comment: Comment, marker: HTMLButtonElement) => {
+    if (comment === current) close();
+    else setOpened({ content, comment, marker });
+  };
   const id = useId();
   return (
     <>
       <Tag className={className}>
-        <Inlines content={content} pictures={pictures} selection={{ current, show, id }} />
+        <Inlines content={content} pictures={pictures} selection={{ current, toggle, id }} />
       </Tag>
       {current && (
         <aside
+          key={current.number}
+          ref={reveal}
           className="docx-comment"
           role="note"
           id={id}
           aria-label={`Comment ${current.number}`}
         >
+          <button
+            type="button"
+            className="icon-button"
+            data-variant="quiet"
+            aria-label={`Close comment ${current.number}`}
+            onClick={close}
+          >
+            <CloseIcon aria-hidden="true" />
+          </button>
           <strong>
             {`Comment ${current.number}`}
             {current.author && (
