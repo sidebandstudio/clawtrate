@@ -15,7 +15,8 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { isDeviceName as engineTakes } from "../../engine/src/wire/frames.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { MachinePage, machinesOf } from "../src/setup/MachinesSection.tsx";
-import { outcomeNote } from "../src/setup/PairedDevices.tsx";
+import { fullDate } from "../src/format.ts";
+import { outcomeNote, pairedDetails } from "../src/setup/PairedDevices.tsx";
 
 vi.mock("react", async (importOriginal) => {
   const react = await importOriginal<typeof React>();
@@ -41,7 +42,7 @@ describe("what a press's outcome says", () => {
 
   it("stale: nothing was sent, and the list is the one now", () => {
     expect(say({ kind: "stale" }, "remove", "iPhone", "homelab")).toEqual({
-      text: "The list changed before this went through, so nothing was sent. Here is the list now.",
+      text: "Nothing was sent. Check the list before trying again.",
       alert: false,
     });
   });
@@ -62,19 +63,19 @@ describe("what a press's outcome says", () => {
     expect(refused("other", "rename")).toBe("Clawtrate couldn't rename iPhone. Nothing changed.");
   });
 
-  it("unknown: never Removed or Renamed; the list read again, or that it couldn't be either", () => {
+  it("unknown: never Removed or Renamed, nor Nothing changed; and when the list read again failed", () => {
     expect(say({ kind: "unknown" }, "remove", "iPhone", "homelab", "listed")?.text).toBe(
-      "Clawtrate couldn't confirm whether iPhone was removed. Here is the list now.",
+      "Clawtrate couldn't confirm whether iPhone was removed.",
     );
     expect(say({ kind: "unknown" }, "rename", "iPhone", "homelab", "listed")?.text).toBe(
-      "Clawtrate couldn't confirm whether iPhone was renamed. Here is the list now.",
+      "Clawtrate couldn't confirm whether iPhone was renamed.",
     );
     expect(say({ kind: "unknown" }, "remove", "iPhone", "homelab", "failed")?.text).toBe(
       "Clawtrate couldn't confirm whether iPhone was removed, and couldn't read the list again.",
     );
     for (const again of ["listed", "failed"] as const) {
       const text = say({ kind: "unknown" }, "remove", "iPhone", "homelab", again)!.text;
-      expect(text).not.toMatch(/^Removed|^Renamed/);
+      expect(text).not.toMatch(/^Removed|^Renamed|Nothing changed|Here is the list/);
     }
   });
 });
@@ -163,9 +164,63 @@ describe("where Paired devices is drawn", () => {
     const html = page(onBox({ canAdmin: false }));
     expect(html).toContain('data-testid="paired-devices-not-allowed"');
     expect(html).toContain(
-      "Paired devices can be seen and removed from a device with full access to homelab.",
+      "This device doesn't have permission to view, rename or remove paired devices on homelab.",
     );
     expect(html).not.toContain('data-testid="device-remove"');
     expect(html).not.toContain('data-testid="device-rename"');
+  });
+});
+
+describe("devices of the same name told apart", () => {
+  const at = Date.UTC(2026, 0, 1, 12, 11, 10);
+  const device = (id: string, name: string, createdAt: number) => ({
+    id,
+    name,
+    createdAt,
+    lastSeenAt: createdAt,
+    connected: false,
+  });
+  /** "Jan 1, 12:11:10 PM", as the row says a pairing to the second. */
+  const seconds = (when: number) =>
+    new Date(when).toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+
+  it("by when each paired, to the minute when the minutes differ", () => {
+    const details = pairedDetails([
+      device("a-1111", "iPhone", at),
+      device("b-2222", "iPhone", at + 3 * 86_400_000),
+      device("c-3333", "iPad", at),
+    ]);
+    expect(details.get("a-1111")).toBe(`Paired ${fullDate(at)}`);
+    expect(details.get("b-2222")).toBe(`Paired ${fullDate(at + 3 * 86_400_000)}`);
+    // A name of its own needs nothing.
+    expect(details.has("c-3333")).toBe(false);
+  });
+
+  it("to the second when two paired in the same minute, 23 seconds apart", () => {
+    const later = at + 23_000;
+    expect(fullDate(at)).toBe(fullDate(later));
+    const details = pairedDetails([
+      device("a-1111", "iPhone", at),
+      device("b-2222", "iPhone", later),
+    ]);
+    expect(details.get("a-1111")).toBe(`Paired ${seconds(at)}`);
+    expect(details.get("b-2222")).toBe(`Paired ${seconds(later)}`);
+    expect(details.get("a-1111")).not.toBe(details.get("b-2222"));
+  });
+
+  it("with the end of the id for a tie at the second, and never the whole id", () => {
+    const details = pairedDetails([
+      device("device-a1f3", "iPhone", at),
+      device("device-9c2e", "iPhone", at + 400),
+    ]);
+    expect(details.get("device-a1f3")).toBe(`Paired ${seconds(at)} · ID ending a1f3`);
+    expect(details.get("device-9c2e")).toBe(`Paired ${seconds(at)} · ID ending 9c2e`);
+    for (const detail of details.values()) expect(detail).not.toContain("device-");
   });
 });

@@ -11,7 +11,7 @@
     - button "Make a code"
     - region "Paired devices":
       - heading "Paired devices" [level=4]
-      - status: The list changed before this went through, so nothing was sent. Here is the list now.
+      - status: Nothing was sent. Check the list before trying again.
       - text: MacBook ProThis device Connected
       - button "Rename MacBook Pro": Rename
       - text: iPhone Connected

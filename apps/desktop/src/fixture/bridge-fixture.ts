@@ -2615,7 +2615,7 @@ export function createFixtureBridge(
         const now = Date.now();
         const read: PairedDevicesRead = {
           kind: "listed",
-          stamp: { gatewayId: "fixture-engine", target: 0, connectedAt: now },
+          stamp: { gatewayId: "fixture-engine", target: 0, hello: 1, list: 1 },
           devices: [
             {
               id: "device-iphone",

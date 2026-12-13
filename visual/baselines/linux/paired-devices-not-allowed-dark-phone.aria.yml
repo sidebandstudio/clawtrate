@@ -10,7 +10,7 @@
     - button "Make a code"
     - region "Paired devices":
       - heading "Paired devices" [level=4]
-      - text: Paired devices can be seen and removed from a device with full access to homelab.
+      - text: This device doesn't have permission to view, rename or remove paired devices on homelab.
     - button "Details"
     - button "Remove Clawtrate from homelab…"
   - status

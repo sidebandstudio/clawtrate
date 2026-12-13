@@ -1,10 +1,11 @@
 // Settings › Machines › Paired devices, on the desktop host: the devices let in to the engine in
 // use, read with `devices.list`, and one of them renamed or removed (`device.rename`,
 // `device.revoke`). A rename or remove is sent only on the list it was pressed on: the same client,
-// the same engine and the same connection, for a device that list had. A reconnect, another
-// machine, or a list read since takes that away, and nothing is sent. This app's own device is
-// never removed here. Separate from the joining sheet's Remove (`phoneRemove`), which keeps its
-// own guard.
+// engine, target and connection (its welcome's count), the latest list read there, and a device
+// that list had, while this app's session there still manages devices. A reconnect, another
+// machine, a list read since, or a lost grant takes that away, and nothing is sent. This app's own
+// device is never removed here. Separate from the joining sheet's Remove (`phoneRemove`), which
+// keeps its own guard.
 
 import type {
   DeviceRefusal,
@@ -13,7 +14,13 @@ import type {
   PairedDeviceChange,
   PairedDevicesRead,
 } from "@clawtrate/core";
-import { EngineRefusal, OutcomeUnknownError, type EngineClient } from "@clawtrate/engine-client";
+import {
+  EngineRefusal,
+  NOT_CONNECTED,
+  NotAvailable,
+  OutcomeUnknownError,
+  type EngineClient,
+} from "@clawtrate/engine-client";
 
 /** The engine's refusals of a device command, by their exact words: only their kind crosses. */
 const NOT_ALLOWED = "not allowed";
@@ -23,9 +30,20 @@ const REFUSALS: Record<string, DeviceRefusal> = {
   [NOT_ALLOWED]: "not-allowed",
 };
 
-/** Why a write changed nothing, as a kind. */
-const refusalOf = (error: unknown): DeviceRefusal =>
-  (error instanceof EngineRefusal && REFUSALS[error.reason]) || "other";
+/**
+ * What became of a write whose call failed: a refusal the engine gave, by its kind; one that never
+ * went (not connected, or a command it doesn't have), as refused; anything else, whether it went or
+ * not, unknown.
+ */
+const failedWith = (error: unknown): PairedDeviceChange =>
+  error instanceof EngineRefusal
+    ? { kind: "failed", reason: REFUSALS[error.reason] ?? "other" }
+    : error instanceof NotAvailable ||
+        (error instanceof Error &&
+          !(error instanceof OutcomeUnknownError) &&
+          error.message === NOT_CONNECTED)
+      ? { kind: "failed", reason: "other" }
+      : { kind: "unknown" };
 
 /**
  * The client in use for the devices of its engine, and this app's own device there when the host
@@ -45,16 +63,18 @@ export interface PairedDevicesHost {
   remove(stamp: DevicesStamp, deviceId: string, caller: () => boolean): Promise<PairedDeviceChange>;
 }
 
-/** Where `client` is now: its engine, target and connection, while it is connected; else null. */
-function stampOf(client: EngineClient): DevicesStamp | null {
-  const { status, gatewayId, target, connectedAt } = client.state.connection;
-  return status === "connected" && gatewayId !== null && connectedAt !== null
-    ? { gatewayId, target, connectedAt }
-    : null;
+/** Where `client` is: its engine, target and connection, while it is connected; else null. */
+type Connection = Omit<DevicesStamp, "list">;
+function connectionOf(client: EngineClient): Connection | null {
+  const { status, gatewayId, target, hello } = client.state.connection;
+  return status === "connected" && gatewayId !== null ? { gatewayId, target, hello } : null;
 }
 
-const sameStamp = (a: DevicesStamp, b: DevicesStamp) =>
-  a.gatewayId === b.gatewayId && a.target === b.target && a.connectedAt === b.connectedAt;
+const sameConnection = (a: Connection, b: Connection) =>
+  a.gatewayId === b.gatewayId && a.target === b.target && a.hello === b.hello;
+
+/** Whether this app's session there may manage its devices, as its welcome said. */
+const manages = (client: EngineClient) => client.state.connection.canAdmin;
 
 /** A device as the list gives it, every field checked; null for anything else. */
 function listedOf(value: unknown): ListedDevice | null {
@@ -68,6 +88,8 @@ function listedOf(value: unknown): ListedDevice | null {
 
 /** Paired devices on the client `on` gives, as it is at each press. */
 export function pairedDevicesHost(on: () => DevicesOn | null): PairedDevicesHost {
+  /** The number of the latest list read. */
+  let lists = 0;
   /** The latest list read, where it was read, and its devices' ids. */
   let listed: { at: DevicesOn; stamp: DevicesStamp; ids: Set<string> } | null = null;
 
@@ -76,9 +98,9 @@ export function pairedDevicesHost(on: () => DevicesOn | null): PairedDevicesHost
     const now = on();
     if (listed === null || now === null) return null;
     if (now.client !== listed.at.client || now.self !== listed.at.self) return null;
-    const current = stampOf(now.client);
-    if (current === null || !sameStamp(current, listed.stamp) || !sameStamp(stamp, listed.stamp))
-      return null;
+    const current = connectionOf(now.client);
+    if (current === null || !sameConnection(current, listed.stamp)) return null;
+    if (!sameConnection(stamp, listed.stamp) || stamp.list !== listed.stamp.list) return null;
     return listed.ids.has(deviceId) ? listed : null;
   };
 
@@ -92,13 +114,13 @@ export function pairedDevicesHost(on: () => DevicesOn | null): PairedDevicesHost
     if (!caller()) return { kind: "failed", reason: "other" };
     const at = bound(stamp, deviceId);
     if (at === null) return { kind: "stale" };
+    // The grant is read again for the write: one the list was read with may have gone since.
+    if (!manages(at.at.client)) return { kind: "failed", reason: "not-allowed" };
     try {
       await send(at.at.client);
     } catch (error) {
       // Nothing of the error: its words are the engine's.
-      return error instanceof OutcomeUnknownError
-        ? { kind: "unknown" }
-        : { kind: "failed", reason: refusalOf(error) };
+      return failedWith(error);
     }
     return { kind: "done" };
   };
@@ -107,8 +129,9 @@ export function pairedDevicesHost(on: () => DevicesOn | null): PairedDevicesHost
     async list(caller) {
       const at = on();
       if (!caller() || at === null) return { kind: "failed" };
-      const before = stampOf(at.client);
+      const before = connectionOf(at.client);
       if (before === null) return { kind: "failed" };
+      if (!manages(at.client)) return { kind: "failed", notAllowed: true };
       let value: unknown;
       try {
         value = await at.client.read("devices.list", {});
@@ -117,11 +140,12 @@ export function pairedDevicesHost(on: () => DevicesOn | null): PairedDevicesHost
           ? { kind: "failed", notAllowed: true }
           : { kind: "failed" };
       }
-      // Read on the connection it was asked on, and still the client in use.
+      // Read on the connection it was asked on, by the client still in use, still managing.
       const now = on();
-      const after = stampOf(at.client);
+      const after = connectionOf(at.client);
       if (!caller() || now?.client !== at.client || now.self !== at.self) return { kind: "failed" };
-      if (after === null || !sameStamp(before, after)) return { kind: "failed" };
+      if (after === null || !sameConnection(before, after)) return { kind: "failed" };
+      if (!manages(at.client)) return { kind: "failed", notAllowed: true };
       if (!Array.isArray(value)) return { kind: "failed" };
       const devices: ListedDevice[] = [];
       for (const each of value) {
@@ -129,9 +153,11 @@ export function pairedDevicesHost(on: () => DevicesOn | null): PairedDevicesHost
         if (device === null) return { kind: "failed" };
         devices.push(device);
       }
-      listed = { at, stamp: before, ids: new Set(devices.map((device) => device.id)) };
+      // A new list: a press on any earlier one is no longer taken.
+      const stamp = { ...before, list: ++lists };
+      listed = { at, stamp, ids: new Set(devices.map((device) => device.id)) };
       const self = at.self !== null && listed.ids.has(at.self) ? at.self : null;
-      return { kind: "listed", stamp: before, devices, self };
+      return { kind: "listed", stamp, devices, self };
     },
     rename: (stamp, deviceId, name, caller) =>
       change(stamp, deviceId, caller, (client) => client.call("device.rename", { deviceId, name })),

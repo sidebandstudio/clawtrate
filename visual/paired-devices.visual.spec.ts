@@ -12,7 +12,7 @@ type Change = Partial<ClawtrateState["connection"]>;
 
 const DAY = 86_400_000;
 const at = NOW.getTime();
-const STAMP = { gatewayId: "engine-homelab", target: 0, connectedAt: at };
+const STAMP = { gatewayId: "engine-homelab", target: 0, hello: 1, list: 1 };
 const OWN = {
   id: "device-own",
   name: "MacBook Pro",
@@ -161,6 +161,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(confirm).toHaveAttribute("aria-labelledby", "device-remove-title");
       await expect(confirm.getByRole("heading", { name: "Remove iPhone?" })).toBeVisible();
       await expect(confirm).toContainText("homelab");
+      // Two are called iPhone: the confirmation says which, by when it paired.
+      await expect(confirm.locator("#device-remove-line")).toContainText("iPhone, paired ");
       await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
       await picture(page, name("confirm"));
       await confirm.getByRole("button", { name: "Cancel" }).click();
@@ -185,7 +187,42 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(row(section, PHONE_NEW.id)).toBeVisible();
       await expect(settings.getByTestId("b-announcer")).toHaveText("Removed iPhone");
       await expect(section.getByTestId("paired-devices-note")).toHaveCount(0);
+      // Its row gone, the keyboard is on the list's heading, never left on the page.
+      await expect(section.getByRole("heading", { name: "Paired devices" })).toBeFocused();
       await picture(page, name("removed"));
+    });
+
+    test("Remove the last one: the list says it is empty, and the keyboard is on its heading", async ({
+      page,
+    }) => {
+      const { settings, section } = await open(
+        page,
+        [listed([OWN, IPAD]), listed([OWN])],
+        [{ kind: "done" }],
+      );
+      await removeConfirmed(page, section, IPAD.id);
+      await expect(row(section, IPAD.id)).toHaveCount(0);
+      await expect(settings.getByTestId("b-announcer")).toHaveText("Removed iPad");
+      await expect(section.getByRole("heading", { name: "Paired devices" })).toBeFocused();
+      // The app's own device is never removed here: with it alone, nothing is left to remove.
+      await expect(section.getByTestId("device-remove")).toHaveCount(0);
+    });
+
+    test("Remove the only removable one of an empty list: the empty line, and the heading focused", async ({
+      page,
+    }) => {
+      const other = listed([IPAD]);
+      const { section } = await open(
+        page,
+        [
+          { ...other, self: null },
+          { ...listed([]), self: null },
+        ],
+        [{ kind: "done" }],
+      );
+      await removeConfirmed(page, section, IPAD.id);
+      await expect(section.getByTestId("paired-devices-empty")).toBeVisible();
+      await expect(section.getByRole("heading", { name: "Paired devices" })).toBeFocused();
     });
 
     test("Rename: the field on the row, then the name read back", async ({ page }) => {
@@ -223,9 +260,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       await removeConfirmed(page, section, PHONE_OLD.id);
       const note = section.getByTestId("paired-devices-note");
-      await expect(note).toHaveText(
-        "The list changed before this went through, so nothing was sent. Here is the list now.",
-      );
+      await expect(note).toHaveText("Nothing was sent. Check the list before trying again.");
       await expect(note).toHaveAttribute("role", "status");
       await expect(section.getByTestId("paired-device")).toHaveCount(3);
       await expect(settings.getByTestId("b-announcer")).toHaveText("");
@@ -282,7 +317,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("without full access: no list read, nothing to press", async ({ page }) => {
       const { section } = await open(page, [ALL], [], { canAdmin: false });
       await expect(section.getByTestId("paired-devices-not-allowed")).toHaveText(
-        "Paired devices can be seen and removed from a device with full access to homelab.",
+        "This device doesn't have permission to view, rename or remove paired devices on homelab.",
       );
       await expect(section.getByTestId("paired-device")).toHaveCount(0);
       expect(await sentOf(page, "pairedDevices")).toEqual([]);

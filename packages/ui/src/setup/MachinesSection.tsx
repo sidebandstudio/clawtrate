@@ -527,7 +527,7 @@ export function MachinePage({
           <PairedDevices
             machine={machine.kind === "here" ? here : machine.name}
             canManage={connection.canAdmin}
-            connectedOn={`${connection.gatewayId} ${connection.connectedAt}`}
+            connectedOn={`${connection.gatewayId} ${connection.target} ${connection.hello}`}
             announce={announce}
           />
         </>

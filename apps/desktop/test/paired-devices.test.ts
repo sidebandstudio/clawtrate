@@ -5,6 +5,8 @@ import { parseBridgeCommand, type ClawtrateState } from "@clawtrate/core";
 import {
   createEngineClient,
   EngineRefusal,
+  NOT_CONNECTED,
+  NotAvailable,
   OutcomeUnknownError,
   type EngineClient,
   type EngineSocket,
@@ -116,8 +118,8 @@ describe("Paired devices on the host", () => {
     expect(read.devices.find((device) => device.id === own.id)?.connected).toBe(true);
     expect(phones.map((device) => device.connected)).toEqual([false, false]);
     expect(read.self).toBe(own.id);
-    const { gatewayId, target, connectedAt } = client.state.connection;
-    expect(read.stamp).toEqual({ gatewayId, target, connectedAt });
+    const { gatewayId, target, hello } = client.state.connection;
+    expect(read.stamp).toEqual({ gatewayId, target, hello, list: 1 });
   });
 
   it("renames just that device, read back from the engine", async () => {
@@ -162,13 +164,13 @@ describe("Paired devices on the host", () => {
     const { box, host, phoneA, client } = await onBox();
     const writes = counted(client);
     const read = await listed(host);
-    const before = client.state.connection.connectedAt;
+    const before = client.state.connection.hello;
     client.pause();
     client.retry();
     await until(
       client.store,
       ({ connection }: ClawtrateState) =>
-        connection.status === "connected" && connection.connectedAt !== before,
+        connection.status === "connected" && connection.hello !== before,
     );
     expect(await host.remove(read.stamp, phoneA.id, page)).toEqual({ kind: "stale" });
     expect(await host.rename(read.stamp, phoneA.id, "Gone", page)).toEqual({ kind: "stale" });
@@ -190,13 +192,12 @@ describe("Paired devices on the host", () => {
     expect(await host.remove(read.stamp, phoneA.id, page)).toEqual({ kind: "stale" });
     // Back on the first client with a stamp the list never had.
     use({ client, self: read.self });
-    expect(
-      await host.remove(
-        { ...read.stamp, connectedAt: read.stamp.connectedAt + 1 },
-        phoneA.id,
-        page,
-      ),
-    ).toEqual({ kind: "stale" });
+    for (const stamp of [
+      { ...read.stamp, hello: read.stamp.hello + 1 },
+      { ...read.stamp, list: read.stamp.list + 1 },
+      { ...read.stamp, target: read.stamp.target + 1 },
+    ])
+      expect(await host.remove(stamp, phoneA.id, page)).toEqual({ kind: "stale" });
     // No client in use at all.
     use(null);
     expect(await host.list(page)).toEqual({ kind: "failed" });
@@ -239,23 +240,100 @@ describe("Paired devices on the host", () => {
   });
 });
 
-describe("Paired devices on a client without manage, or whose answer is lost", () => {
-  /** A connected client whose reads and calls answer as `answer` says. */
+describe("Paired devices on a client without manage, whose connection changes, or whose answer is lost", () => {
+  /** A connected client whose reads and calls answer as `answer` says; `connection` can be changed. */
   function fakeClient(answer: { read?: () => Promise<unknown>; call?: () => Promise<unknown> }) {
     const writes: string[] = [];
+    const connection = {
+      status: "connected",
+      gatewayId: "engine-1",
+      target: 1,
+      hello: 1,
+      connectedAt: 100,
+      canAdmin: true,
+    };
     const client = {
-      state: {
-        connection: { status: "connected", gatewayId: "engine-1", target: 1, connectedAt: 100 },
-      },
+      state: { connection },
       read: answer.read ?? (() => Promise.resolve([])),
       call: (kind: string) => {
         writes.push(kind);
         return answer.call?.() ?? Promise.resolve(null);
       },
     } as unknown as EngineClient;
-    return { client, writes };
+    return { client, writes, connection };
   }
-  const stamp = { gatewayId: "engine-1", target: 1, connectedAt: 100 };
+  const stamp = { gatewayId: "engine-1", target: 1, hello: 1, list: 1 };
+  const device = { id: "device-1", name: "iPhone", createdAt: 1, lastSeenAt: 2, connected: false };
+  /** A host on a fake client whose list holds `device`, read once. */
+  async function listedOnce() {
+    const fake = fakeClient({ read: () => Promise.resolve([device]) });
+    const host = pairedDevicesHost(() => ({ client: fake.client, self: null }));
+    const read = await host.list(page);
+    if (read.kind !== "listed") throw new Error("not listed");
+    return { ...fake, host, read };
+  }
+
+  it("a new welcome in the same millisecond: the connection's count, not its time, sends nothing", async () => {
+    const { host, read, writes, connection } = await listedOnce();
+    connection.hello++;
+    expect(await host.remove(read.stamp, device.id, page)).toEqual({ kind: "stale" });
+    expect(await host.rename(read.stamp, device.id, "New", page)).toEqual({ kind: "stale" });
+    expect(writes).toEqual([]);
+  });
+
+  it("manage lost after the list was read: checked again for the write, nothing sent", async () => {
+    const { host, read, writes, connection } = await listedOnce();
+    connection.canAdmin = false;
+    expect(await host.remove(read.stamp, device.id, page)).toEqual({
+      kind: "failed",
+      reason: "not-allowed",
+    });
+    expect(await host.rename(read.stamp, device.id, "New", page)).toEqual({
+      kind: "failed",
+      reason: "not-allowed",
+    });
+    expect(writes).toEqual([]);
+  });
+
+  it("no manage before the list: no list read, and nothing sent", async () => {
+    const reads: string[] = [];
+    const fake = fakeClient({
+      read: () => (reads.push("devices.list"), Promise.resolve([device])),
+    });
+    fake.connection.canAdmin = false;
+    const host = pairedDevicesHost(() => ({ client: fake.client, self: null }));
+    expect(await host.list(page)).toEqual({ kind: "failed", notAllowed: true });
+    expect(reads).toEqual([]);
+    expect(await host.remove(stamp, device.id, page)).toEqual({ kind: "stale" });
+    expect(fake.writes).toEqual([]);
+  });
+
+  it("a press on a list read before the latest one: nothing sent; on the latest, sent once", async () => {
+    const { host, read, writes } = await listedOnce();
+    const latest = await host.list(page);
+    if (latest.kind !== "listed") throw new Error("not listed");
+    expect(latest.stamp).toEqual({ ...read.stamp, list: read.stamp.list + 1 });
+    expect(await host.remove(read.stamp, device.id, page)).toEqual({ kind: "stale" });
+    expect(writes).toEqual([]);
+    expect(await host.remove(latest.stamp, device.id, page)).toEqual({ kind: "done" });
+    expect(writes).toEqual(["device.revoke"]);
+  });
+
+  it("a write whose call fails without a refusal or proof it never went is unknown", async () => {
+    let next: () => Promise<unknown> = () => Promise.reject(new Error("anything at all"));
+    const fake = fakeClient({ read: () => Promise.resolve([device]), call: () => next() });
+    const host = pairedDevicesHost(() => ({ client: fake.client, self: null }));
+    const read = await host.list(page);
+    if (read.kind !== "listed") throw new Error("not listed");
+    expect(await host.remove(read.stamp, device.id, page)).toEqual({ kind: "unknown" });
+    next = () => Promise.reject(new NotAvailable());
+    expect(await host.remove(read.stamp, device.id, page)).toEqual({
+      kind: "failed",
+      reason: "other",
+    });
+    // No resend of its own: one call for each press.
+    expect(fake.writes).toEqual(["device.revoke", "device.revoke"]);
+  });
 
   it("reads no list without manage, and so can send nothing", async () => {
     const { client, writes } = fakeClient({
@@ -269,13 +347,6 @@ describe("Paired devices on a client without manage, or whose answer is lost", (
   });
 
   it("says a refusal for want of manage, and an answer lost after it went, as what they are", async () => {
-    const device = {
-      id: "device-1",
-      name: "iPhone",
-      createdAt: 1,
-      lastSeenAt: 2,
-      connected: false,
-    };
     let next: () => Promise<unknown> = () => Promise.reject(new EngineRefusal("not allowed"));
     const { client, writes } = fakeClient({
       read: () => Promise.resolve([device]),
@@ -290,17 +361,24 @@ describe("Paired devices on a client without manage, or whose answer is lost", (
     });
     next = () => Promise.reject(new OutcomeUnknownError());
     expect(await host.remove(stamp, "device-1", page)).toEqual({ kind: "unknown" });
-    next = () => Promise.reject(new Error("Not connected."));
+    next = () => Promise.reject(new Error(NOT_CONNECTED));
     expect(await host.remove(stamp, "device-1", page)).toEqual({ kind: "failed", reason: "other" });
     expect(writes).toEqual(["device.revoke", "device.revoke", "device.revoke"]);
   });
 
   it("takes no list that isn't one, nor one read across a reconnect", async () => {
-    const connection = { status: "connected", gatewayId: "engine-1", target: 1, connectedAt: 100 };
+    const connection = {
+      status: "connected",
+      gatewayId: "engine-1",
+      target: 1,
+      hello: 1,
+      connectedAt: 100,
+      canAdmin: true,
+    };
     const client = {
       state: { connection },
       read: () => {
-        connection.connectedAt = 101;
+        connection.hello = 2;
         return Promise.resolve([]);
       },
     } as unknown as EngineClient;
@@ -314,7 +392,7 @@ describe("Paired devices on a client without manage, or whose answer is lost", (
 });
 
 describe("Paired devices over IPC", () => {
-  const stamp = { gatewayId: "engine-1", target: 1, connectedAt: 100 };
+  const stamp = { gatewayId: "engine-1", target: 1, hello: 1, list: 1 };
   /** A host that counts what reaches it. */
   function countingHost() {
     const reached: string[] = [];
@@ -350,10 +428,8 @@ describe("Paired devices over IPC", () => {
       ...host,
       remove: () => Promise.reject(new Error("anything")),
     };
-    expect(await answerPairedDeviceCommand(remove, throwing, page)).toEqual({
-      kind: "failed",
-      reason: "other",
-    });
+    // A write that threw may have gone: never said to have changed nothing.
+    expect(await answerPairedDeviceCommand(remove, throwing, page)).toEqual({ kind: "unknown" });
   });
 
   it("routes just these three commands", () => {
@@ -365,7 +441,7 @@ describe("Paired devices over IPC", () => {
 });
 
 describe("Paired devices from a window: the bridge takes only a whole press", () => {
-  const stamp = { gatewayId: "engine-1", target: 1, connectedAt: 100 };
+  const stamp = { gatewayId: "engine-1", target: 1, hello: 1, list: 1 };
   it("takes a rename or remove with its list's stamp and a name the engine takes", () => {
     expect(
       parseBridgeCommand({ type: "pairedDeviceRename", stamp, deviceId: "d", name: "iPad" }),
@@ -380,7 +456,9 @@ describe("Paired devices from a window: the bridge takes only a whole press", ()
     for (const bad of [
       { type: "pairedDeviceRemove", deviceId: "d" },
       { type: "pairedDeviceRemove", stamp: { ...stamp, gatewayId: null }, deviceId: "d" },
-      { type: "pairedDeviceRemove", stamp: { ...stamp, connectedAt: null }, deviceId: "d" },
+      { type: "pairedDeviceRemove", stamp: { ...stamp, hello: null }, deviceId: "d" },
+      { type: "pairedDeviceRemove", stamp: { ...stamp, list: -1 }, deviceId: "d" },
+      { type: "pairedDeviceRemove", stamp: { gatewayId: "engine-1", target: 1 }, deviceId: "d" },
       { type: "pairedDeviceRemove", stamp, deviceId: "" },
       { type: "pairedDeviceRemove", stamp, deviceId: 7 },
       { type: "pairedDeviceRename", stamp, deviceId: "d", name: "two\nlines" },

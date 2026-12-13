@@ -3,8 +3,6 @@
 // only, on the engine it is connected to then; a window only says what was pressed and when it
 // read the list.
 
-import type { ReadStamp } from "./types.ts";
-
 /** The most characters of a device's name, as the engine takes it. */
 export const MAX_DEVICE_NAME_CHARS = 60;
 
@@ -20,10 +18,12 @@ export type ListedDevice = {
 };
 
 /**
- * Where a list was read: the engine's identity, the host's target and the connection's start. A
- * rename or remove carries it back, and the host sends nothing unless all three still hold.
+ * Which list a press was made on: the engine's identity, the host's target, the connection's
+ * generation (its welcome's count, `hello`) and the host's own number for that read of the list. A
+ * rename or remove carries it back, and the host sends nothing unless it is still the latest list
+ * read, on that same connection.
  */
-export type DevicesStamp = ReadStamp & { gatewayId: string; connectedAt: number };
+export type DevicesStamp = { gatewayId: string; target: number; hello: number; list: number };
 
 /**
  * The list, read on the engine in use: its devices, and the one that is this app's own session,

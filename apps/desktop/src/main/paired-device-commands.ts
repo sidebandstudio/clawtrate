@@ -23,6 +23,7 @@ export async function answerPairedDeviceCommand<C extends PairedDeviceCommand>(
   caller: () => boolean,
 ): Promise<BridgeResultFor<C>> {
   type Answer = BridgeResultFor<C>;
+  // Refused before anything went: never sent.
   const refused = () =>
     (command.type === "pairedDevices"
       ? { kind: "failed" }
@@ -43,6 +44,7 @@ export async function answerPairedDeviceCommand<C extends PairedDeviceCommand>(
         return (await devices.remove(command.stamp, command.deviceId, caller)) as Answer;
     }
   } catch {
-    return refused();
+    // Nothing of the error. A list read sent nothing; a write that threw may have gone.
+    return (command.type === "pairedDevices" ? { kind: "failed" } : { kind: "unknown" }) as Answer;
   }
 }

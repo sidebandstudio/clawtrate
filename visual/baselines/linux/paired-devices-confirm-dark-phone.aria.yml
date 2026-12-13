@@ -14,17 +14,17 @@
       - text: MacBook ProThis device Connected
       - button "Rename MacBook Pro": Rename
       - text: iPhone Last seen yesterday 5:40 PM Paired Oct 17, 6:40 PM
-      - button "Rename iPhone": Rename
-      - button "Remove iPhone": Remove
+      - button "Rename iPhone, paired Oct 17, 6:40 PM": Rename
+      - button "Remove iPhone, paired Oct 17, 6:40 PM": Remove
       - text: iPhone Connected Paired Nov 14, 5:40 PM
-      - button "Rename iPhone": Rename
-      - button "Remove iPhone": Remove
+      - button "Rename iPhone, paired Nov 14, 5:40 PM": Rename
+      - button "Remove iPhone, paired Nov 14, 5:40 PM": Remove
       - text: iPad Last seen Wed, Nov 11 5:40 PM
       - button "Rename iPad": Rename
       - button "Remove iPad": Remove
       - dialog "Remove iPhone?":
         - heading "Remove iPhone?" [level=2]
-        - paragraph: iPhone will no longer open the bots on homelab. To use it again, pair it with a new code.
+        - paragraph: iPhone, paired Oct 17, 6:40 PM will no longer open the bots on homelab. To use it again, pair it with a new code.
         - button "Cancel"
         - button "Remove"
     - button "Details"

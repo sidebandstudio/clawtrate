@@ -2353,11 +2353,19 @@ function oneOf<T extends string>(value: unknown, options: readonly T[], what: st
   return value as T;
 }
 
-/** Where a device list was read (`DevicesStamp`): a read stamp with its engine and connection. */
+/** Which device list a press was made on (`DevicesStamp`): its engine, target, connection and read. */
 function devicesStampOf(value: unknown): DevicesStamp {
-  const { gatewayId, target, connectedAt } = readStampOf(value);
-  if (gatewayId === null || connectedAt === null) throw new Error("invalid read stamp");
-  return { gatewayId, target, connectedAt };
+  const stamp = record(value, "list stamp");
+  const { gatewayId } = stamp;
+  if (typeof gatewayId !== "string" || gatewayId === "" || gatewayId.length > MAX_ID_CHARS)
+    throw new Error("invalid list stamp");
+  const whole = (field: unknown, what: string) => count(field, Number.MAX_SAFE_INTEGER, what);
+  return {
+    gatewayId,
+    target: whole(stamp.target, "target"),
+    hello: whole(stamp.hello, "connection"),
+    list: whole(stamp.list, "list"),
+  };
 }
 
 /** A device's id, as a list gave it. */
