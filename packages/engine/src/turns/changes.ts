@@ -6,7 +6,7 @@ import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { shownName } from "../bots/index.ts";
 import type { Reader, StoredEvent } from "../types.ts";
-import type { TaskChangedFile } from "../wire/frames.ts";
+import type { TaskChange } from "../wire/frames.ts";
 
 /** `task.files` lists at most this many files a page. */
 export const TASK_FILES_PAGE = 200;
@@ -22,15 +22,6 @@ const TITLE_NAME_CHARS = 100;
 export const FILE_CHANGE_TITLE = "File change";
 const PATH_MAX_CHARS = 4096;
 const KINDS = new Set(["made", "changed", "removed"]);
-
-/** A change as the record keeps it. */
-export interface TaskChange {
-  path: string;
-  kind: TaskChangedFile["change"];
-  outside?: true;
-  /** False when it did not happen: only its file is named. */
-  applied?: false;
-}
 
 /** Whether `rel`, a relative path, climbs out of the folder it is relative to. */
 const climbs = (rel: string): boolean =>

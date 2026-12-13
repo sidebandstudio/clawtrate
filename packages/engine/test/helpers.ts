@@ -4,8 +4,11 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
+/** Takes the work items' changes back out, for a test that stands in for a record from before them. */
+export const BEFORE_ITEM_CHANGES = "ALTER TABLE items DROP COLUMN changes_json;";
+
 /** Takes the retries' table back out, for a test that stands in for a record from before it. */
-export const BEFORE_RETRIES = "DROP TABLE retries; DROP TABLE turn_homes;";
+export const BEFORE_RETRIES = `${BEFORE_ITEM_CHANGES} DROP TABLE retries; DROP TABLE turn_homes;`;
 
 /** Takes the work items' times back out, for a test that stands in for a record from before them. */
 export const BEFORE_ITEM_TIMES = `${BEFORE_RETRIES} ALTER TABLE items DROP COLUMN started_at; ALTER TABLE items DROP COLUMN ended_at;`;

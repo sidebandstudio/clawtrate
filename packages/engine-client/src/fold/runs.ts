@@ -1,6 +1,7 @@
 // A task's turns as the runs its conversation draws, and each turn's work items as its steps.
 import {
   BOT_MESSAGE_TOOL,
+  MAX_STEP_PATHS,
   type CardCloseReason,
   type ClosedCard,
   type PendingCard,
@@ -63,6 +64,27 @@ function callOf(item: WorkItem): { toolName: string | null; args: Record<string,
 
 const text = (value: string) => ({ text: value, totalChars: value.length });
 
+/**
+ * A file change's files as the engine recorded them, at the paths its list of the task's files
+ * names them by (`Step.files`): those it is changing while it runs; once done, those it changed,
+ * or all of them, `changed` false, when none did. Nothing for any other item: a command's changes
+ * are not recorded.
+ */
+function filesOf(item: WorkItem): Pick<Step, "files" | "details"> {
+  if (item.kind !== "file_change" || !Array.isArray(item.changes)) return {};
+  const happened = item.changes.filter((change) => change.applied !== false);
+  const changed =
+    item.status === "completed" ? happened.length > 0 : item.status === "failed" ? false : null;
+  const named = changed === true ? happened : item.changes;
+  const paths = [...new Set(named.map((change) => change.path))].slice(0, MAX_STEP_PATHS);
+  if (paths.length === 0) return {};
+  return {
+    files: { paths, changed, created: null },
+    // Its card reads whether it changed from its details, as from a file tool's result.
+    ...(changed === null ? {} : { details: { changed } }),
+  };
+}
+
 /** The bot a call messaged, by its id and its name, and the task the call started (`messagedOf`). */
 export type Messaged = { botId: string; name: string; taskId: string };
 
@@ -122,6 +144,7 @@ export function stepOf(
     ...(messaged === null ? {} : { messaged: { botId: messaged.botId, taskId: messaged.taskId } }),
     ...(startedTask === null ? {} : { startedTask }),
     ...(item.kind === "command" ? { commandBearing: true } : {}),
+    ...filesOf(item),
   };
 }
 

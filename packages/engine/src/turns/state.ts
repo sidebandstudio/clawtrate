@@ -15,6 +15,7 @@ import type {
   TurnStatus,
   WorkItem,
 } from "../types.ts";
+import type { TaskChange } from "../wire/frames.ts";
 
 type Row = Record<string, unknown>;
 
@@ -122,6 +123,9 @@ export const toItem = (row: Row): WorkItem => ({
   ...(row.started_task_id == null ? {} : { startedTaskId: String(row.started_task_id) }),
   ...(row.started_at == null ? {} : { startedAt: Number(row.started_at) }),
   ...(row.ended_at == null ? {} : { endedAt: Number(row.ended_at) }),
+  ...(row.changes_json == null
+    ? {}
+    : { changes: JSON.parse(String(row.changes_json)) as TaskChange[] }),
 });
 
 export const toRequest = (row: Row): AgentRequest => ({
@@ -448,14 +452,15 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     const turnId = value(event, "turnId");
     db.prepare(
       `INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, input_json,
-         ordinal, started_task_id, started_at, ended_at)
+         ordinal, started_task_id, started_at, ended_at, changes_json)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?,
-         (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM items WHERE turn_id = ?), ?, ?, ?)
+         (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM items WHERE turn_id = ?), ?, ?, ?, ?)
        ON CONFLICT (turn_id, id) DO UPDATE SET kind = excluded.kind, status = excluded.status,
          title = excluded.title, detail_json = excluded.detail_json,
          input_json = COALESCE(excluded.input_json, items.input_json),
          started_task_id = COALESCE(excluded.started_task_id, started_task_id),
-         ended_at = COALESCE(items.ended_at, excluded.ended_at)`,
+         ended_at = COALESCE(items.ended_at, excluded.ended_at),
+         changes_json = COALESCE(excluded.changes_json, items.changes_json)`,
     ).run(
       turnId,
       value(event, "itemId"),
@@ -474,6 +479,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       // An item first reported already done was never seen start: it has an end and no start.
       event.payload.status === "running" ? event.occurredAt : null,
       event.payload.status === "running" ? null : event.occurredAt,
+      event.payload.changes === undefined ? null : JSON.stringify(event.payload.changes),
     );
     if (event.payload.status === "completed") {
       recordChanges(db, event, Number(event.payload.changesTotal) > ITEM_CHANGES_MAX);

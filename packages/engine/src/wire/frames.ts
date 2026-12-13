@@ -365,6 +365,15 @@ export interface TaskChangedFile {
   size: number | null;
 }
 
+/** A change as the record keeps it: by its path in the bot's folder, as `task.files` names it. */
+export interface TaskChange {
+  path: string;
+  kind: TaskChangedFile["change"];
+  outside?: true;
+  /** False when it did not happen: only its file is named. */
+  applied?: false;
+}
+
 /** One entry of a folder in a bot's folder, as `bot.workspace` lists it. A link is never followed. */
 export interface FolderEntry {
   /** What is shown of its name: each control or format character as U+FFFD, cut when long. */
@@ -548,6 +557,11 @@ export interface WorkItem {
   startedAt?: number;
   /** When the engine recorded the item no longer running; none while it runs, or from before. */
   endedAt?: number;
+  /**
+   * A file change's files as its last event carried them: while it runs, those it is changing;
+   * once done, what it did. None on any other item, or one kept before the engine kept them.
+   */
+  changes?: TaskChange[];
 }
 
 export interface AgentRequest {
