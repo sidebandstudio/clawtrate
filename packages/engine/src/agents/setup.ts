@@ -41,6 +41,7 @@ import {
   type KnownAgent,
   type ShellAgent,
   type SignInEnd,
+  type SubscriptionSignIn,
 } from "../wire/frames.ts";
 import {
   seenOf,
@@ -393,6 +394,15 @@ export interface AgentWorkOptions {
 export interface AgentWork {
   /** Each agent kind whose adapter can look, as last looked at. */
   list(): ShellAgent[];
+  /**
+   * A subscription's own sign-in, from its own looks and sign-ins only; undefined for an agent
+   * this engine does not look at. `subscribe` is told when it changes too.
+   */
+  signInOf(subscription: {
+    id: string;
+    agent: BotAgent;
+    isDefault: boolean;
+  }): SubscriptionSignIn | undefined;
   /** `listener` is called when what `list` shows has changed; the function returned stops it. */
   subscribe(listener: () => void): () => void;
   /** Looks at each agent's default subscription. */
@@ -647,8 +657,48 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       };
     });
 
-  /** What a person sees of the list: everything but `lookedAt`. */
-  const shown = (): string => JSON.stringify(list().map(({ lookedAt: _, ...rest }) => rest));
+  /**
+   * A subscription's own sign-in, as the last finished look of it found it: a default one's from
+   * its agent's looks, a named one's from its own, never another's. `unchecked` until one of its
+   * own looks has finished. Undefined for an agent this engine does not look at.
+   */
+  const signInOf = (subscription: {
+    id: string;
+    agent: BotAgent;
+    isDefault: boolean;
+  }): SubscriptionSignIn | undefined => {
+    if (!kinds.includes(subscription.agent)) return undefined;
+    const key = subscription.isDefault ? subscription.agent : subscription.id;
+    const seen = subscription.isDefault ? defaults.get(subscription.agent) : named.get(key);
+    // A default look that did not finish keeps the last finished one's state; with none, unchecked.
+    const state = seen?.state ?? "unchecked";
+    return {
+      state,
+      ...(seen?.plan === undefined ? {} : { plan: seen.plan }),
+      ...(seen?.signedOutBecause === undefined ? {} : { signedOutBecause: seen.signedOutBecause }),
+      signingIn: signIns.get(key)?.child !== undefined,
+      lastSignIn: lastSignIns.get(key) ?? null,
+    };
+  };
+
+  /**
+   * What a person sees: the list but `lookedAt`, and each named subscription's sign-in as
+   * `signInOf` gives it.
+   */
+  const shown = (): string =>
+    JSON.stringify([
+      list().map(({ lookedAt: _, ...rest }) => rest),
+      [...named.keys(), ...signIns.keys(), ...lastSignIns.keys()]
+        .filter((id) => !(kinds as readonly string[]).includes(id))
+        .sort()
+        .map((id) => [
+          id,
+          named.get(id)?.state,
+          named.get(id)?.plan,
+          signIns.get(id)?.child !== undefined,
+          lastSignIns.get(id),
+        ]),
+    ]);
   let lastShown = shown();
 
   /** Tells the listeners, only when what a person sees has changed. */
@@ -763,6 +813,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         keepModels(target.id, models ?? null, facts ?? null, chosen === true);
       if (!isDefault) {
         if (finished) named.set(target.id, { ...looked, lookedAt });
+        changed();
         return;
       }
       showing.delete(target.agent);
@@ -1218,6 +1269,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   return {
     list,
+    signInOf,
     async endSignInOf(id) {
       const going = signIns.get(id);
       if (going === undefined) return;

@@ -30,6 +30,7 @@ import {
   SIGN_IN_ADDRESS_WAIT_MS,
   subscriptionDeciders,
   type ShellAgent,
+  type ShellSubscription,
 } from "../src/index.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { callScope } from "../src/wire/scopes.ts";
@@ -63,15 +64,24 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 
 /** Claude Code's look, answered by a stand-in: `--version`, then `auth status --json`. */
 function claudeLooks() {
-  /** `hold`, when set, is waited for before `auth status` answers. */
-  const state = { signed: false, hold: undefined as Promise<void> | undefined };
+  /**
+   * `hold`, when set, is waited for before `auth status` answers. `signed` is the default's;
+   * a named subscription is signed in when its home is in `signedHomes`.
+   */
+  const state = {
+    signed: false,
+    signedHomes: new Set<string>(),
+    hold: undefined as Promise<void> | undefined,
+  };
   const start: StartProgram = (call) => {
     if (call.args[0] === "--version") {
       return { ended: Promise.resolve({ code: 0, stdout: "2.1.326 (Claude Code)\n" }), stop() {} };
     }
     const ended = Promise.resolve(state.hold).then(() => {
-      const stdout = JSON.stringify({ loggedIn: state.signed, authMethod: "claude.ai" });
-      return { code: state.signed ? 0 : 1, stdout };
+      const home = call.env.CLAUDE_CONFIG_DIR;
+      const signed = home === undefined ? state.signed : state.signedHomes.has(home);
+      const stdout = JSON.stringify({ loggedIn: signed, authMethod: "claude.ai" });
+      return { code: signed ? 0 : 1, stdout };
     });
     return { ended, stop() {} };
   };
@@ -90,7 +100,7 @@ function claudeLooks() {
 
 /**
  * Claude Code's sign-in, as a shell script named `claude` on the engine's PATH: it writes down
- * its arguments and `BROWSER`, prints the lines of `print`, then (unless `quit`) reads one line,
+ * its arguments, `BROWSER` and the home it was given, prints the lines of `print`, then (unless `quit`) reads one line,
  * writes it down, and exits with `status`. Only the shell's own builtins: its PATH has nothing else.
  */
 function claudeScript(
@@ -104,6 +114,7 @@ function claudeScript(
     "#!/bin/sh",
     `printf '%s' "$*" > '${at("args")}'`,
     `printf '%s' "$BROWSER" > '${at("browser")}'`,
+    `printf '%s' "$CLAUDE_CONFIG_DIR" > '${at("home")}'`,
     `while IFS= read -r line <&3; do printf '%s\\n' "$line"; done 3< '${at("print")}'`,
     options.quit === true ? "exit 1" : "",
     `IFS= read -r code || exit 4`,
@@ -480,6 +491,90 @@ describe("Claude Code's sign-in from another computer", () => {
       expect(engine.entry("claude")).toMatchObject({ signingIn: false, lastSignIn: "finished" }),
     );
     expect(engine.entry("claude").state).toBe("ready");
+  });
+
+  it("carries each subscription's own sign-in and plan once read; a named one never takes its default's", async () => {
+    const engine = await awayEngine();
+    claudeScript(engine.folder, []);
+    placeCodex(engine.folder);
+    engine.claude.state.signed = true;
+    engine.codex.state.signed = true;
+    const rows = () => {
+      const frames = engine.me.texts
+        .map((text) => JSON.parse(text) as Frame)
+        .filter((frame) => frame.t === "shell");
+      return (frames.at(-1)?.subscriptions ?? []) as ShellSubscription[];
+    };
+    const row = (subscription: string) => rows().find((each) => each.id === subscription);
+    await ask(engine.me, "agents.look");
+    // A default's is its agent's, the plan with it, as the agent's row has them.
+    await until(() => expect(row("codex")).toMatchObject({ state: "ready", signingIn: false }));
+    expect(row("codex")?.plan).toBe(engine.entry("codex").plan);
+    expect(row("codex")?.plan).toBeDefined();
+    expect(row("claude")).toMatchObject({ state: "ready", lastSignIn: null });
+
+    const { receipt } = engine.record.commit({
+      id: "add-work",
+      kind: "subscription.add",
+      payload: { agent: "claude", name: "Work" },
+      at: 1,
+    });
+    const id = String(receipt.made[0]);
+    // Its default signed in, a named one not looked at is not known: no state or plan is lent.
+    await until(() => expect(row(id)).toMatchObject({ state: "unchecked", lastSignIn: null }));
+    expect(row(id)?.plan).toBeUndefined();
+    // Looked at on its own folder, where no one has signed in.
+    await ask(engine.me, "agents.look", { subscription: id });
+    await until(() => expect(row(id)?.state).toBe("not-signed-in"));
+    expect(row("claude")?.state).toBe("ready");
+  });
+
+  it("lands a named subscription's sign-in in its own folder, and the shell says so on its row alone", async () => {
+    const engine = await awayEngine();
+    const script = claudeScript(engine.folder, [ADDRESS, "Paste code here if prompted >"]);
+    // Added with no folder named: the engine makes it its own, in the engine's home.
+    const { receipt } = engine.record.commit({
+      id: "add-work",
+      kind: "subscription.add",
+      payload: { agent: "claude", name: "Work" },
+      at: 1,
+    });
+    const id = String(receipt.made[0]);
+    const home = String(engine.record.shell().subscriptions.find((each) => each.id === id)?.home);
+    expect(home.startsWith(engine.cwd)).toBe(true);
+    const rows = () => {
+      const frames = engine.me.texts
+        .map((text) => JSON.parse(text) as Frame)
+        .filter((frame) => frame.t === "shell");
+      return (frames.at(-1)?.subscriptions ?? []) as ShellSubscription[];
+    };
+    const row = (subscription: string) => rows().find((each) => each.id === subscription);
+    // Never looked at: not known, and never the default's.
+    await until(() => expect(row(id)).toMatchObject({ state: "unchecked", signingIn: false }));
+
+    const phone = await engine.device();
+    expect(await ask(phone.peer, "agent.sign-in.away", { subscription: id })).toMatchObject({
+      value: { result: "started", way: "paste", url: ADDRESS },
+    });
+    await until(() => expect(row(id)).toMatchObject({ signingIn: true, lastSignIn: null }));
+    expect(row("claude")).toMatchObject({ signingIn: false });
+
+    engine.claude.state.signedHomes.add(home);
+    expect(await ask(phone.peer, "agent.sign-in.code", { subscription: id, code: PASTED })).toEqual(
+      {
+        value: { result: "sent" },
+      },
+    );
+    await until(() => expect(script.read("got")).toBe(PASTED));
+    // Its program was given that subscription's own folder.
+    expect(script.read("home")).toBe(home);
+    await until(() =>
+      expect(row(id)).toMatchObject({ state: "ready", signingIn: false, lastSignIn: "finished" }),
+    );
+    // The default's row is its own: no sign-in of it was started, and it is not signed in.
+    expect(row("claude")).toMatchObject({ signingIn: false, lastSignIn: null });
+    expect(row("claude")?.state).not.toBe("ready");
+    expect(engine.entry("claude")).toMatchObject({ signingIn: false, lastSignIn: null });
   });
 
   it("ends code-refused when its program ends after a code without signing in", async () => {
