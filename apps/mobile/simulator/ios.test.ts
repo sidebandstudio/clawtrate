@@ -21,7 +21,6 @@ import {
   avatarVariation,
   defaultAvatar,
   firstChoice,
-  INTERACTIVE_SCOPES,
   pictureWithChoice,
   plainPreview,
   NEEDS_A_JOB,
@@ -51,7 +50,6 @@ import {
   ENGINE_CODE_WORDS,
   ENGINE_CONNECT_WORDS,
   PRODUCT_NAME,
-  scopeWords,
   SETUP_CODE_WORDS,
   SLOGAN,
 } from "../src/presentation/connect-words.ts";
@@ -65,7 +63,7 @@ import {
   reviewsDraftPdf,
 } from "../../../tools/dev-gateway/src/scripted-files.ts";
 import { JOB_ROW, MADE_SETUP_ASK, NOT_SET_YET } from "../../../packages/ui/src/bots/setup-ask.ts";
-import { gatewayLabel, rowTime } from "../../../packages/ui/src/format.ts";
+import { rowTime } from "../../../packages/ui/src/format.ts";
 import { reactionName } from "../../../packages/ui/src/message-words.ts";
 import { MACHINE_WORDS, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
 import { WebSocketServer } from "ws";
@@ -113,7 +111,6 @@ import {
   moves,
   near,
   notSee,
-  openclaw,
   pasteboard,
   setPasteboard,
   simctlOnce,
@@ -159,7 +156,7 @@ import {
   type Step,
 } from "./harness.ts";
 import { loadOrTryAgain, triedAgain } from "./held-runs.ts";
-import { PAIRING, startsOnItsOwn } from "./jobs.ts";
+import { startsOnItsOwn } from "./jobs.ts";
 import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts";
 import { EngineProxy } from "./engine-proxy.ts";
 import {
@@ -290,15 +287,6 @@ async function sessions(): Promise<SessionRow[]> {
   ).sessions.filter((row) => !row.archived);
 }
 
-/** A task of the check's own, made on the gateway. */
-async function gatewayTask(botId: string, label: string): Promise<{ key: string; title: string }> {
-  const suffix = Math.random().toString(16).slice(2, 6);
-  const title = `${label} ${suffix}`;
-  const key = `agent:${botId}:ios-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${suffix}`;
-  await gatewayCall("sessions.create", { key, agentId: botId, label: title });
-  return { key, title };
-}
-
 /** `bot`'s working avatar on Home, if `shown` has one: an `avatar-working` in the bot's row. */
 function workingAvatar(shown: Awaited<ReturnType<typeof layout>>, bot: string) {
   const row = shown.get(`bot-${bot}`)?.[0];
@@ -359,9 +347,6 @@ async function creaturesAtFoot(screenId: string): Promise<boolean> {
   return hits > 100;
 }
 
-const hostOf = (url: string) => url.replace(/^ws:\/\//, "");
-/** What a first pairing at a protected address asks for: the interactive tier, in its order. */
-const INTERACTIVE = [...INTERACTIVE_SCOPES];
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /**
  * How long a scroll in a chat's transcript may take (#570). What it looks for can be several
@@ -413,10 +398,6 @@ async function standInSender() {
   onTestFinished(() => new Promise<void>((resolve) => sender.close(() => resolve())));
   return `http://127.0.0.1:${(sender.address() as { port: number }).port}`;
 }
-const gatewayDetails = [
-  tap({ id: "gateway-details-open" }),
-  waitFor({ id: "gateway-details" }, 20_000),
-];
 /**
  * How long iOS's share sheet may take to fill in, and each part of its header after it. On a loaded
  * runner it took most of a minute (#963), and once its empty frame was up for over a minute with
@@ -596,22 +577,10 @@ beforeEach(async ({ task, annotate }) => {
   if (!env.engine && !deviceId && !startsOnItsOwn(task.name)) await pairedSession();
 }, 15 * 60_000);
 // A check that set the app up itself leaves it on another gateway, with a new identity: the next
-// check pairs again. The pairing check alone ends in the paired session.
+// check pairs again.
 afterEach(({ task }) => {
-  if (startsOnItsOwn(task.name) && !task.name.startsWith(PAIRING)) deviceId = "";
+  if (startsOnItsOwn(task.name)) deviceId = "";
 });
-
-/**
- * The gateway's pairing screen's words: the app no longer has that screen. Only the gateway checks
- * kept as their rows' only iPhone checks use them.
- */
-const PAIRING_WORDS = {
-  approveTitle: "Approve this device",
-  copied: "Copied.",
-  waiting: "Waiting for approval, checking again",
-};
-const pairingLede = (gateway: string) =>
-  `${gatewayLabel(gateway)} requires approval for this device. Approve it on the gateway's machine and ${PRODUCT_NAME} will retry the connection.`;
 
 describe("the iOS app", () => {
   it(
@@ -713,129 +682,6 @@ describe("the iOS app", () => {
       }
     },
   );
-
-  it("F-002 F-003 F-009: on iPhone, a read-only pairing lists the read scope this device signed with the dev tool's approve command to copy, an expired request and a rejected one are no longer pending, and approval opens Home by itself", async () => {
-    launch({ fresh: true, devGateway: gateway });
-    await steps("connect", [
-      waitFor({ id: "welcome" }),
-      tap({ id: "connect-a-gateway" }),
-      ...typeAddress(gateway, env.token),
-    ]);
-    const first = await until("the app's pairing request", async () =>
-      (await devices()).pending.find((request) => request.displayName === "Clawtrate iPhone"),
-    );
-    // The gateway was asked for read access and nothing more.
-    expect(first.scopes).toEqual(["operator.read"]);
-    deviceId = first.deviceId!;
-    const command = `pnpm dev-gateway approve --instance ${env.instance}`;
-    // From the top down; on a screen shorter than the list (iPhone Duo folded) the
-    // steps scroll to what they look at, and on an iPhone nothing needs to scroll.
-    await steps("pairing", [
-      waitFor({ id: "pairing" }, 90_000),
-      see(lit(PAIRING_WORDS.approveTitle)),
-      see({ id: "mark", text: PRODUCT_NAME }),
-      see({ id: "approve-command", text: lit(command) }),
-      notSee(".*openclaw devices approve.*"),
-      tap({ id: "copy-command" }),
-      waitFor({ id: "copy-status", text: lit(PAIRING_WORDS.copied) }, 30_000),
-      scrollTo({ id: "setup-step-0", text: lit(`Connected to ${hostOf(gateway)}`) }, "DOWN"),
-      scrollTo({ id: "setup-step-1", text: `${lit(PAIRING_WORDS.waiting)}.*` }, "DOWN"),
-      scrollTo({ id: "setup-step-2", text: "Load bots" }, "DOWN"),
-      scrollTo(
-        { id: "scope-operator.read", text: lit("Read bots, tasks and conversations") },
-        "DOWN",
-      ),
-      notSee({ id: "scope-operator.write" }),
-      notSee({ id: "scope-operator.approvals" }),
-      notSee({ id: "scope-operator.questions" }),
-      notSee({ id: "scope-operator.admin" }),
-      // The gateway's echo is what this device signed: nothing to point out.
-      notSee({ id: "scopes-differ" }),
-      scrollTo(
-        {
-          id: "connect-foot",
-          text: `Request ${first.requestId!.slice(0, 8)} · this device ${deviceId.slice(0, 8)} · .*`,
-        },
-        "DOWN",
-      ),
-    ]);
-    expect(pasteboard()).toBe(command);
-    await shoot("pairing");
-    await steps("pairing-foot", ["scroll", "scroll"]);
-    expect(await creaturesAtFoot("pairing")).toBe(true);
-    await steps("pairing-top", [
-      scrollTo({ id: "mark" }, "UP"),
-      see({ id: "copy-status", text: lit(PAIRING_WORDS.copied) }),
-    ]);
-
-    // Expiry: nothing reaches the gateway, so nothing refreshes the request, and
-    // the gateway lets it go. Back in reach, the app is told of another request.
-    await proxy.cut();
-    await until(
-      "the pending request to expire",
-      async () => !(await devices()).pending.some((r) => r.requestId === first.requestId),
-      9 * 60_000,
-    );
-    await proxy.restore();
-    await steps("expired", [
-      waitFor(
-        { id: "connect-error-title", text: "The pairing request is no longer pending" },
-        180_000,
-      ),
-      see({
-        id: "connect-error-message",
-        text: `${lit("It was rejected, or it expired before anyone approved it; the gateway does not say which.")}.*`,
-      }),
-    ]);
-    await shoot("pairing-ended");
-    // A new request says only that approval is needed, not that the device is new.
-    const lede = see(lit(pairingLede(gateway)));
-    await steps("after-expiry", [
-      tap({ id: "try-again" }),
-      waitFor({ id: "pairing" }, 90_000),
-      lede,
-    ]);
-    const second = await until("a new pairing request", async () =>
-      (await devices()).pending.find(
-        (r) => r.displayName === "Clawtrate iPhone" && r.requestId !== first.requestId,
-      ),
-    );
-
-    // The gateway's owner rejects it: the app can say only that it is no longer pending.
-    await openclaw(["devices", "reject", second.requestId!]);
-    await steps("rejected", [
-      waitFor(
-        { id: "connect-error-title", text: "The pairing request is no longer pending" },
-        90_000,
-      ),
-      see({
-        id: "connect-error-message",
-        text: `${lit("It was rejected, or it expired before anyone approved it; the gateway does not say which.")}.*`,
-      }),
-      tap({ id: "try-again" }),
-      waitFor({ id: "pairing" }, 90_000),
-      lede,
-      waitGone({ id: "connect-foot", text: `Request ${second.requestId!.slice(0, 8)} .*` }, 30_000),
-    ]);
-    const third = await until("a third pairing request", async () =>
-      (await devices()).pending.find(
-        (r) =>
-          r.displayName === "Clawtrate iPhone" &&
-          r.requestId !== first.requestId &&
-          r.requestId !== second.requestId,
-      ),
-    );
-    expect(third.scopes).toEqual(["operator.read"]);
-    expect(third.deviceId).toBe(deviceId);
-
-    devGateway("approve");
-    await steps("opens-home", [
-      waitFor({ id: "home" }, 120_000),
-      waitFor({ id: "bot-pip" }, 60_000),
-    ]);
-    const paired = (await devices()).paired.find((d) => d.deviceId === deviceId);
-    expect(paired?.scopes).toEqual(["operator.read"]);
-  });
 
   const isDuo = process.env.CLAWTRATE_IOS_FORM === "duo";
   const canUnfold = isDuo && Boolean(foldTool);
@@ -1892,76 +1738,6 @@ describe("the iOS app", () => {
       await shoot("handed-over-files");
     },
   );
-
-  it("F-002: on iPhone, a first pairing at a protected address asks once for what sending needs and nothing at the admin tier, lists those scopes, and once approved holds them: Settings asks for nothing more, and a task's chat has no read-only line", async () => {
-    const own = await gatewayTask("pip", "Write check");
-    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
-    try {
-      front = await protectedFront(Number(new URL(env.gateway).port));
-      launch({ fresh: true, devGateway: front.url });
-      await steps("write-connect", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      const request = await until("the app's pairing request", async () =>
-        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
-      );
-      // One request: the interactive tier, in its order, and neither admin nor device access.
-      expect(request.scopes).toEqual(INTERACTIVE);
-      const profiles = lit("About OpenClaw profiles");
-      await steps("write-approval-note", [waitFor({ id: "approve-note" }), see(profiles)]);
-      await shootPostures("pairing-approval-note");
-      await steps("write-profile-help", [tap(profiles), see("Add .*profile.* after openclaw.*")]);
-      await shootPostures("pairing-profile-help");
-      await steps("write-pairing", [
-        ...INTERACTIVE.map((scope) =>
-          scrollTo({ id: `scope-${lit(scope)}`, text: lit(scopeWords(scope)) }, "DOWN"),
-        ),
-        notSee({ id: "scope-operator.admin" }),
-        notSee({ id: "scope-operator.pairing" }),
-        notSee({ id: "scopes-differ" }),
-      ]);
-      await shoot("pairing-write");
-      devGateway("approve");
-      await steps("write-home", [
-        waitFor({ id: "home" }, 120_000),
-        waitFor({ id: "bot-pip" }, 60_000),
-      ]);
-      const paired = (await devices()).paired.find((d) => d.deviceId === request.deviceId);
-      expect(paired?.scopes).toEqual(INTERACTIVE);
-      await steps("write-settings", [
-        ...openSettings,
-        ...gatewayDetails,
-        scrollTo(
-          { id: "granted-scopes", text: lit(INTERACTIVE.join(", ")) },
-          "DOWN",
-          SETTINGS_SCROLL_MS,
-        ),
-        notSee({ id: "settings-access" }),
-        notSee({ id: "settings-access-ask" }),
-        tap({ id: "settings-close" }),
-        waitGone({ id: "settings" }, 20_000),
-      ]);
-      await steps("write-chat", [
-        ...openBotTasks("pip"),
-        waitFor({ id: `task-${lit(own.key)}` }, 60_000),
-        tap({ id: `task-${lit(own.key)}` }),
-        waitFor({ id: "transcript" }, 30_000),
-        notSee({ id: "read-only" }),
-        notSee({ id: "read-only-ask" }),
-      ]);
-      await shoot("chat-write");
-      // Holding what it asked for, the app asked the gateway's owner for nothing more.
-      expect((await devices()).pending.filter((r) => r.deviceId === request.deviceId)).toEqual([]);
-    } finally {
-      await front?.close();
-      await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(
-        () => {},
-      );
-    }
-  });
 
   it("F-648: on iPhone, Regenerate name replaces a task's name", async () => {
     const isIPhoneSE = process.env.CLAWTRATE_IOS_DEVICE_TYPE === "iPhone SE (3rd generation)";
@@ -7466,7 +7242,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: joins by a setup code: a pasted link joins with no owner secret, stays joined after a relaunch, names its computer in Settings, shows the ended session once removed there and never dials with the old token again, refuses the used code, and Forget this computer leaves it",
+    "on the engine: F-002: joins by a setup code: a pasted link joins with no owner secret, stays joined after a relaunch, names its computer in Settings, shows the ended session once removed there and never dials with the old token again, refuses the used code, and Forget this computer leaves it",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -7557,7 +7333,10 @@ describe("the iOS app", () => {
             notSee({ id: "disconnect" }),
             notSee({ id: "forget" }),
           ]);
-          if (tag === "default") await shoot("engine-settings-computer", "dark");
+          await shoot(
+            tag === "default" ? "engine-settings-computer" : "engine-settings-computer-ax5",
+            "dark",
+          );
           // Machines, then the machine's own page, named for it.
           await steps(`engine-join-settings-page-${tag}`, [
             tap({ id: "gateway-details-open" }),
@@ -7673,7 +7452,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: connecting, can't reach and Machines: the phone names its machine while it connects and while it can't reach it, Use another machine opens a code's screen and keeps it, Try now reconnects, and Settings › Machines lists it with Forget's confirm",
+    "on the engine: F-003 F-009: connecting, can't reach and Machines: the phone names its machine while it connects and while it can't reach it, Use another machine opens a code's screen and keeps it, Try now reconnects, and Settings › Machines lists it with Forget's confirm",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -7700,10 +7479,12 @@ describe("the iOS app", () => {
           const tag = size === "large" ? "default" : "ax5";
           textSize(size);
           launch({ fresh: true, engine: "joined" });
+          await steps(`engine-machines-welcome-${tag}`, [waitFor({ id: "welcome" }, 120_000)]);
+          await shoot(`engine-machines-welcome-${tag}`, "dark");
+          // Made after the picture: a code lasts five minutes, and a picture can take minutes.
           const link = await engineLink(engine.url, engine.credential, through.host);
           await withSetupCode(`engine-machines-join-${tag}`, link, () =>
             steps(`engine-machines-join-${tag}`, [
-              waitFor({ id: "welcome" }, 120_000),
               scrollTo({ id: "paste-setup-code" }, "DOWN"),
               tap({ id: "paste-setup-code" }),
               typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),

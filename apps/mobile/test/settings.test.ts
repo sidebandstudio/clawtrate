@@ -457,17 +457,25 @@ describe("Settings' device switches on iPhone", () => {
     });
 });
 
-it("F-664: iPhone Settings keeps its first-level rows and connection details on their own screens", async () => {
-  const { renderer } = settings(vi.fn(), {
-    ...initialState.connection,
-    status: "connected",
-    gatewayName: "Studio",
-    gatewayUrl: "wss://gateway.example:9443/control",
-    deviceId: "phone-device-identifier",
-    scopes: ["operator.read"],
-    serverVersion: "2026.10.6",
-    protocol: 3,
-  });
+it("F-664: iPhone Settings on the engine keeps its first-level rows, and Machines leads to the machine's connection state, details, actual access and Forget (Simulator: the engine's F-002 join and F-003 F-009 Machines checks)", async () => {
+  const session = { computer: "Garden Mac", host: "garden.example:4410", name: "Pip's iPhone" };
+  const { renderer } = settings(
+    vi.fn(),
+    {
+      ...initialState.connection,
+      status: "connected",
+      computer: "Garden Mac",
+      gatewayUrl: "wss://garden.example:4410/ws",
+      deviceId: "phone-device-identifier",
+      scopes: ["read", "operate", "manage"],
+      serverVersion: "0.4.0",
+    },
+    null,
+    () => {},
+    undefined,
+    true,
+    { engineSession: { ...session, forget: vi.fn() } },
+  );
   const visible = (id: string) =>
     renderer.root.findAll(
       (node) => typeof node.type === "string" && node.props.testID === id && !hidden(node),
@@ -482,58 +490,64 @@ it("F-664: iPhone Settings keeps its first-level rows and connection details on 
       )
       .map((node) => node.props.testID);
   const facts = {
-    "gateway-address": "wss://gateway.example:9443/control",
-    "gateway-device": "Clawtrate iPhone",
+    "gateway-address": "garden.example:4410",
+    "gateway-device": "Pip's iPhone",
     "gateway-device-id": "phone-de",
-    "granted-scopes": "operator.read",
-    "gateway-version": "OpenClaw 2026.10.6 · protocol 3",
+    "engine-access": "Everything",
+    "gateway-version": "Clawtrate 0.4.0",
   };
   expect(rows()).toEqual([
     "settings-close",
     "gateway-details-open",
     "usage-open",
     "bubbles-open",
-    "conversation-open",
     "licenses-open",
   ]);
-  expect(byRole(renderer, "button", "Studio, Connected")).toHaveLength(1);
-  expect(visible("settings-gateway-state-dot")).toHaveLength(1);
+  expect(byRole(renderer, "button", "Machines, Garden Mac · Connected")).toHaveLength(1);
   expect(visible("settings-gateway-actions")).toEqual([]);
   expect(visible("settings-version").map(textOf)).toEqual(["0.1.0"]);
   for (const id of Object.keys(facts)) expect(visible(id)).toEqual([]);
   native.focus.mockClear();
   press(renderer, "gateway-details-open");
-  expect(native.focus).toHaveBeenCalledWith("gateway-details-heading", "focus");
+  expect(native.focus).toHaveBeenCalledWith("machines-title", "focus");
+  press(renderer, "machine-open");
   for (const [id, value] of Object.entries(facts)) expect(visible(id).map(textOf)).toEqual([value]);
-  expect(textOf(visible("gateway-details")[0]!)).toContain("Read");
   expect(rows()).not.toContain("gateways-open");
-  expect(rows()).not.toContain("gateway-forget");
-  expect(byRole(renderer, "button", "Copy device ID")).toHaveLength(1);
   expect(rows()).not.toContain("disconnect");
+  expect(visible("granted-scopes")).toEqual([]);
+  expect(byRole(renderer, "button", "Copy device ID")).toHaveLength(1);
   expect(textOf(visible("gateway-details")[0]!)).not.toContain("phone-device-identifier");
   await act(async () => press(renderer, "gateway-device-copy"));
   expect(native.copy).toHaveBeenCalledWith("phone-device-identifier", "Copied device ID");
+  // Forget asks first (ForgetComputer; its confirm is in engine-join-screens.test.ts).
+  expect(renderer.root.findByType("ForgetComputer" as never).props).toEqual(
+    expect.objectContaining({ computer: "Garden Mac", destructive: true }),
+  );
   press(renderer, "gateway-details-back");
+  expect(native.focus).toHaveBeenLastCalledWith("machines-title", "focus");
+  press(renderer, "gateways-back");
   expect(native.focus).toHaveBeenLastCalledWith("gateway-details-open", "focus");
-  expect(byRole(renderer, "button", "Studio, Connected")).toHaveLength(1);
   expect(visible("gateway-details")).toEqual([]);
   await act(async () => renderer.unmount());
 });
 
-it("F-664: Settings binds Reconnect to the displayed disconnected connection", () => {
+it("F-664: on the engine, a machine's page binds Reconnect to the displayed disconnected connection", () => {
   const send = vi.fn(async () => {});
   const connection = {
     ...initialState.connection,
     status: "disconnected" as const,
     target: 21,
     gatewayId: "first",
-    gatewayUrl: "wss://gateway.example:9443/route",
-    scopes: ["operator.read"],
-    requestedScopes: ["operator.read"],
+    computer: "Garden Mac",
+    gatewayUrl: "wss://garden.example:4410/ws",
+    scopes: ["read"],
   };
-  const { renderer } = settings(send, connection);
-  expect(byRole(renderer, "button", "gateway.example, Disconnected")).toHaveLength(1);
+  const { renderer } = settings(send, connection, null, () => {}, undefined, true);
+  expect(byRole(renderer, "button", "Machines, Garden Mac · Can't reach right now")).toHaveLength(
+    1,
+  );
   press(renderer, "gateway-details-open");
+  press(renderer, "machine-open");
   press(renderer, "reconnect");
   expect(send).toHaveBeenCalledExactlyOnceWith({
     type: "retry",
@@ -830,8 +844,8 @@ async function usageSettings(
   };
 }
 
-it("F-664: a Gateway detail under full-screen Usage leaves VoiceOver until it is visible", async () => {
-  const screen = await usageSettings();
+it("F-664: Machines under full-screen Usage leaves VoiceOver until it is visible", async () => {
+  const screen = await usageSettings(undefined, undefined, undefined, true);
   const wide: Panes = {
     kind: "split",
     list: { x: 0, width: 330 },
@@ -842,12 +856,12 @@ it("F-664: a Gateway detail under full-screen Usage leaves VoiceOver until it is
     await screen.render({ layout: wide });
     await screen.button("usage-open");
     await screen.button("gateway-details-open");
-    expect(hidden(screen.byId("gateway-details-heading"))).toBe(false);
+    expect(hidden(screen.byId("machines-title"))).toBe(false);
     await screen.render({ layout: { kind: "stack" } });
-    expect(hidden(screen.byId("gateway-details-heading"))).toBe(true);
+    expect(hidden(screen.byId("machines-title"))).toBe(true);
     expect(hidden(screen.byId("usage-screen"))).toBe(false);
     await screen.button("usage-back");
-    expect(hidden(screen.byId("gateway-details-heading"))).toBe(false);
+    expect(hidden(screen.byId("machines-title"))).toBe(false);
   } finally {
     screen.dispose();
   }

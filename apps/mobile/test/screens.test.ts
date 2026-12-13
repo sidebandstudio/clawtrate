@@ -42,7 +42,7 @@ const KEY = "agent:otto:disk";
 const NOW = new Date(2026, 10, 18, 9, 30).getTime();
 
 describe("iPhone gateway settings", () => {
-  it("F-526: reconnect lines use the name", () => {
+  it("reconnect lines use the machine's name", () => {
     const connection = {
       ...initialState.connection,
       gatewayName: "Print studio",

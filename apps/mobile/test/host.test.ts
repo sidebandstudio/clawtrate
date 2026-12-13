@@ -1,9 +1,43 @@
 import type { MenuRow } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
+import {
+  itemName,
+  STATE_SERVICE,
+  type KeychainOptions,
+  type SecureStoreLike,
+} from "../src/host/keychain.ts";
 import { createSocketFactory, type WebSocketConstructor } from "../src/host/socket.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
+import { createKeychainStore } from "../src/host/store.ts";
 import { shownRows } from "../src/presentation/composer-menus.ts";
 
+/** A Keychain of generic-password items, keyed by service and name, as expo-secure-store keeps them. */
+function fakeKeychain() {
+  const items = new Map<string, string>();
+  const calls: Array<{ op: string; key: string; options: KeychainOptions }> = [];
+  const id = (key: string, options: KeychainOptions) => `${options.keychainService}/${key}`;
+  const keychain: SecureStoreLike & { items: Map<string, string>; calls: typeof calls } = {
+    items,
+    calls,
+    async getItemAsync(key, options) {
+      calls.push({ op: "get", key, options });
+      return items.get(id(key, options)) ?? null;
+    },
+    async setItemAsync(key, value, options) {
+      calls.push({ op: "set", key, options });
+      // expo-secure-store refuses any other character in a key.
+      if (!/^[\w.-]+$/.test(key)) throw new Error(`invalid key ${key}`);
+      items.set(id(key, options), value);
+    },
+    async deleteItemAsync(key, options) {
+      calls.push({ op: "delete", key, options });
+      items.delete(id(key, options));
+    },
+  };
+  return keychain;
+}
+
+const ACCESSIBLE = 7;
 const GATEWAY = "wss://gateway.example";
 
 it("F-071: the phone host scrubs a library skill before display and excludes a row whose command or attachment identifiers carry a saved credential", () => {
@@ -32,6 +66,42 @@ it("F-071: the phone host scrubs a library skill before display and excludes a r
       secrets.redact,
     ),
   ).toEqual([{ ...row, description: "Read " + REDACTED }]);
+});
+
+describe("the iOS host's store", () => {
+  it("keeps every value core stores in the Keychain, one item per key, readable only on this device", async () => {
+    const keychain = fakeKeychain();
+    const store = createKeychainStore(keychain, ACCESSIBLE);
+    const tokenKey = `deviceToken:${encodeURIComponent("ws://127.0.0.1:19201")}:abc:operator`;
+    await store.set("connection", '{"url":"ws://127.0.0.1:19201","token":"bootstrap"}');
+    await store.set(tokenKey, '{"token":"device"}');
+    expect(await store.get("connection")).toBe(
+      '{"url":"ws://127.0.0.1:19201","token":"bootstrap"}',
+    );
+    expect(await store.get(tokenKey)).toBe('{"token":"device"}');
+    expect(await store.get("missing")).toBeNull();
+    await store.delete("connection");
+    expect(await store.get("connection")).toBeNull();
+    expect(await store.get(tokenKey)).toBe('{"token":"device"}');
+    expect(keychain.calls.every((call) => call.options.keychainService === STATE_SERVICE)).toBe(
+      true,
+    );
+    expect(keychain.calls.every((call) => call.options.keychainAccessible === ACCESSIBLE)).toBe(
+      true,
+    );
+  });
+
+  it("names items with letters, digits, dots, dashes and underscores only, one name per key", () => {
+    const keys = [
+      "connection",
+      "deviceToken:ws%3A%2F%2Fa:1:operator",
+      "deviceToken:ws%3A%2F%2Fb:1:operator",
+      "ä:/",
+    ];
+    const names = keys.map(itemName);
+    for (const name of names) expect(name).toMatch(/^[\w.-]+$/);
+    expect(new Set(names).size).toBe(keys.length);
+  });
 });
 
 describe("the iOS host's socket factory", () => {

@@ -8,7 +8,6 @@ import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
   JOBS,
-  PAIRING,
   PR_CHECKS,
   SUITE,
   checkPattern,
@@ -53,8 +52,6 @@ describe("the iOS job lists", () => {
       expect(unlisted(titles)).not.toContainEqual(expect.stringMatching(/^F-044 F-045:/));
       // The first two checks set the app up themselves.
       expect(titles.slice(0, 2).every((title) => startsOnItsOwn(title))).toBe(true);
-      // The second is the pairing check, which ends in the session the others start from.
-      expect(titles.filter((title) => title.startsWith(PAIRING))).toEqual([titles[1]]);
     },
     LISTING,
   );

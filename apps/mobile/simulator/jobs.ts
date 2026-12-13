@@ -25,15 +25,11 @@ export const SUITE = "the iOS app";
  * slow one, so the lists even out the medians rather than one run's times.
  */
 export const JOBS: readonly (readonly string[])[] = [
-  [
-    "F-002 F-003 F-009:", // 17 (12 to 22), waits for a pairing request to expire
-  ],
-  [
-    "F-002:", // new, not timed yet
-    "F-648:",
-  ],
+  // F-648's only iPhone check, on a development gateway, until the engine's tasks offer
+  // Regenerate name on iPhone.
+  ["F-648:"],
   // The last job, which also runs every check no list names: the checks on the engine.
-  ["on the engine: connecting, can't reach and Machines:"],
+  ["on the engine: F-003 F-009:"],
 ];
 
 export const DUO_CHECKS = [
@@ -64,7 +60,7 @@ export function duoPattern(): string {
  * runs nightly in the numbered jobs.
  */
 export const PR_CHECKS: readonly string[] = [
-  "on the engine: joins by a setup code:",
+  "on the engine: F-002:",
   "on the engine: hidden controls:",
   "on the engine: on iPhone, Home lists", // the engine's bots, a chat's reply, and Stop
 ];
@@ -78,22 +74,16 @@ export function prPattern(pr = PR_CHECKS): string {
   return `^${escape(SUITE)} > (?:${pr.map(escape).join("|")})`;
 }
 
-/** The pairing check: it sets the app up itself and ends in the paired session. */
-export const PAIRING = "F-002 F-003 F-009:";
-
 /**
- * The checks that set the app up themselves. Every other check starts where the pairing check
- * leaves the app: paired read-only through the check's proxy, on Home. A job without the
- * pairing check pairs that way first (ios.test.ts).
+ * The checks that set the app up themselves. Any other check starts paired read-only through the
+ * check's proxy, on Home, and pairs that way first (ios.test.ts).
  */
 export const OWN_START: readonly string[] = [
-  PAIRING, // launches the app fresh and opens the address screen
-  "F-002:", // pairs with write at a protected address of its own
   "F-648:", // pairs with write at a protected address of its own
   "on the engine: on iPhone, Home lists", // runs on an engine, with no gateway
   "on the engine: hidden controls:", // runs on an engine, with no gateway
-  "on the engine: joins by a setup code:", // runs on an engine, with no gateway
-  "on the engine: connecting, can't reach and Machines:", // runs on an engine, with no gateway
+  "on the engine: F-002:", // runs on an engine, with no gateway
+  "on the engine: F-003 F-009:", // runs on an engine, with no gateway
   "on the engine: not available yet:", // runs on an engine, with no gateway
   "on the engine: sends a file:", // runs on an engine, with no gateway
   "on the engine: a bot's file and picture:", // runs on an engine, with no gateway
