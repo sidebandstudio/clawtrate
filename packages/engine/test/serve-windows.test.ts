@@ -451,6 +451,8 @@ describe.runIf(process.platform === "win32")("serve on Windows", () => {
       writeFileSync(join(target, "a".repeat(64)), "kept");
       writeFileSync(join(target, ".part.tmp"), "kept");
       const link = join(home, name);
+      // The folder the first start made, if it made one, gives its place to the junction.
+      rmSync(link, { recursive: true, force: true });
       symlinkSync(target, link, "junction");
       const started = await serveIn(personHome, [
         "--home",
