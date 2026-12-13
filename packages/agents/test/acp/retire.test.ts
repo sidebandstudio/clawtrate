@@ -16,6 +16,7 @@ const ANSWER_WAIT_MS = 30_000;
 async function restartable(
   input: Partial<OpenSessionInput> = {},
   make: (agent: ScriptedAcp, index: number) => void = () => {},
+  host: { platform: NodeJS.Platform; exists: (path: string) => boolean } = NO_FILES,
 ) {
   const agents: ScriptedAcp[] = [];
   const clock = new ManualClock();
@@ -23,7 +24,7 @@ async function restartable(
     agent: OPENCODE,
     version: "1",
     clock,
-    host: NO_FILES,
+    host,
     start: () => {
       const agent = new ScriptedAcp();
       agent.on("session/prompt", (call) => call.answer({ stopReason: "end_turn" }));
@@ -181,6 +182,49 @@ describe("a process retired for a setting it left unanswered", () => {
     expect(agents[1]!.sentOf(SET)).toMatchObject([{ params: { value: "local/large" } }]);
     expect(JSON.stringify(heard.events)).not.toContain("from the old process");
     expect(agents.map(prompts)).toEqual([0, 1]);
+  });
+});
+
+describe("a retired process's replacement", () => {
+  it("is not started when an administrator's setup appeared since the first launch", async () => {
+    let managed = false;
+    const host = { platform: "linux" as const, exists: () => managed };
+    const { session, heard, agents, clock } = await restartable(
+      { model: "local/large" },
+      (agent, n) => {
+        if (n === 0) agent.on(SET, undefined);
+      },
+      host,
+    );
+    const first = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await agents[0]!.next(SET);
+    managed = true;
+    clock.pass(ANSWER_WAIT_MS);
+    await first;
+    await heard.next((event) => event.type === "session" && event.status === "closed");
+    expect(agents).toHaveLength(1);
+    expect(sessionEvents(heard)).toEqual(["ready", "starting retired", "closed retired"]);
+    expect(prompts(agents[0])).toBe(0);
+  });
+
+  it("is not started for a session closed as it was retired", async () => {
+    const { session, heard, agents, clock } = await restartable(
+      { model: "local/large" },
+      (agent, n) => {
+        if (n === 0) agent.on(SET, undefined);
+      },
+    );
+    session.subscribe((event: AgentEvent) => {
+      if (event.type === "session" && event.retired) void session.close();
+    });
+    const first = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await agents[0]!.next(SET);
+    clock.pass(ANSWER_WAIT_MS);
+    await first;
+    await flush();
+    expect(agents).toHaveLength(1);
+    expect(heard.events.at(-1)).toMatchObject({ type: "session", status: "closed" });
+    expect(prompts(agents[0])).toBe(0);
   });
 });
 

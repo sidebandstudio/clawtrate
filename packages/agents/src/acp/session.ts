@@ -90,6 +90,11 @@ export class AcpSession implements AgentSession {
   /** Starts the program again, for a retired process. */
   readonly #restart: (() => AgentProcess) | undefined;
   #version = "";
+  /**
+   * The model the program was started held to, as it was then: undefined for an agent that is
+   * not held to one; null when none was chosen, and the process only shows what can be chosen.
+   */
+  readonly #heldTo: string | null | undefined;
   /** The opening of the conversation on a new process, while the old one is retired. */
   #restoring: Promise<void> | null = null;
   readonly #listeners = new Set<(event: AgentEvent) => void>();
@@ -118,10 +123,13 @@ export class AcpSession implements AgentSession {
     input: OpenSessionInput,
     clock?: Clock,
     restart?: () => AgentProcess,
+    heldTo?: string | null,
   ) {
     this.#agent = agent;
     this.#process = process;
-    this.#input = input;
+    // A copy: a later change to the caller's object changes nothing here.
+    this.#input = { ...input, env: { ...input.env } };
+    this.#heldTo = heldTo;
     this.#clock = clock ?? SYSTEM_CLOCK;
     this.#restart = restart;
     this.#mode = input.mode;
@@ -200,6 +208,8 @@ export class AcpSession implements AgentSession {
     this.#process.stop();
     this.#forgetAll();
     this.#emit({ ...this.#state, status: "starting", retired: true });
+    // Closed by a listener of that event: nothing is started again.
+    if (this.#isClosed()) return;
     this.#restoring = this.#restore().finally(() => (this.#restoring = null));
   }
 
@@ -212,6 +222,7 @@ export class AcpSession implements AgentSession {
     const sessionId = this.#sessionId;
     try {
       if (!this.#restart || !sessionId) throw new Error("nothing to open again");
+      if (this.#isClosed()) throw new Error("the session was closed");
       this.#process = this.#restart();
       this.#rpc = this.#connect(this.#process);
       await this.#handshake();
@@ -226,7 +237,7 @@ export class AcpSession implements AgentSession {
       const { cwd } = this.#input;
       const params = { cwd, mcpServers: this.#toolServers(), ...this.#systemPrompt(), sessionId };
       const setup = await this.#rpc.request<SessionSetup>(method, params);
-      if (this.#state.status === "closed") throw new Error("the session was closed");
+      if (this.#isClosed()) throw new Error("the session was closed");
       this.#settings = readSettings(setup);
       const model = this.#settings.model?.current;
       this.#emit({
@@ -242,6 +253,11 @@ export class AcpSession implements AgentSession {
       if (this.#turn) this.#end(this.#turn, { failure: this.#notRestored() });
       this.#emit({ ...this.#state, status: "closed", retired: true });
     }
+  }
+
+  /** Read afresh: a listener may have closed the session during a call. */
+  #isClosed(): boolean {
+    return this.#state.status === "closed";
   }
 
   #notRestored(): TurnFailure {
@@ -403,7 +419,8 @@ export class AcpSession implements AgentSession {
   /** The engine's tools, over HTTP when the agent takes that; none otherwise, said in a notice. */
   #toolServers(): McpServerHttp[] {
     const server = this.#input.toolServer;
-    if (!server) return [];
+    // A process with no model chosen gets no tools.
+    if (!server || this.#heldTo === null) return [];
     if (this.#capabilities.mcpCapabilities?.http !== true) {
       this.#emit({
         type: "notice",
@@ -421,7 +438,8 @@ export class AcpSession implements AgentSession {
    */
   #systemPrompt(): { systemPrompt?: { mode: "append"; content: TextBlock[] } } {
     const { instructions } = this.#input;
-    if (!instructions) return {};
+    // A process with no model chosen gets no instructions either.
+    if (!instructions || this.#heldTo === null) return {};
     if (this.#capabilities.sessionCapabilities?.systemPrompt == null) {
       this.#instructions = instructions;
       return {};
@@ -439,12 +457,16 @@ export class AcpSession implements AgentSession {
     const refused = (message: string) => ({ refused: { kind: "model_refused" as const, message } });
     const { choice } = input;
     if (choice?.fast === true) return refused(`${agent} has no faster mode`);
-    const model = choice?.model ?? this.#input.model;
-    if (model === undefined) return refused(`No model is chosen for ${agent}, so nothing was sent`);
-    const bound = this.#agent.bind === undefined ? undefined : this.#input.model;
-    if (bound !== undefined && model !== bound)
+    const held = this.#heldTo;
+    if (held === null)
       return refused(
-        `${agent} is held to "${bound}" in this process: "${model}" needs a new session`,
+        `${agent} was started with no model chosen, so it only shows what can be chosen. Nothing was sent: a model needs a new session.`,
+      );
+    const model = choice?.model ?? held ?? this.#input.model;
+    if (model === undefined) return refused(`No model is chosen for ${agent}, so nothing was sent`);
+    if (held !== undefined && model !== held)
+      return refused(
+        `${agent} is held to "${held}" in this process: "${model}" needs a new session`,
       );
     // The mode first: a mode, like an effort, can change the model.
     return {

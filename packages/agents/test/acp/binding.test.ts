@@ -12,12 +12,20 @@ import {
   openCodeBinding,
   openCodeOverride,
 } from "../../src/acp/opencode.ts";
-import { CONFIG, Heard, ManualClock, ScriptedAcp, SESSION } from "./scripted.ts";
+import {
+  CONFIG,
+  Heard,
+  ManualClock,
+  OPENCODE_CAPABILITIES,
+  ScriptedAcp,
+  SESSION,
+} from "./scripted.ts";
 
 const NO_FILES = { platform: "darwin" as const, exists: () => false };
+const SET_OPTION = "session/set_config_option";
 
 async function open(
-  input: Partial<OpenSessionInput> | { model: null } = {},
+  input: Partial<Omit<OpenSessionInput, "model">> & { model?: string | null } = {},
   acp = new ScriptedAcp(),
   host: { platform: NodeJS.Platform; exists: (path: string) => boolean } = NO_FILES,
 ) {
@@ -137,7 +145,8 @@ describe("a turn's model", () => {
     await session.startTurn({ turnId: "t1", text: "hi", files: [] });
     expect(failureOf(await heard.ended("t1"))).toEqual({
       kind: "model_refused",
-      message: "No model is chosen for OpenCode, so nothing was sent",
+      message:
+        "OpenCode was started with no model chosen, so it only shows what can be chosen. Nothing was sent: a model needs a new session.",
     });
     expect(acp.sentOf("session/prompt")).toEqual([]);
   });
@@ -234,5 +243,82 @@ describe("settings written one after another with the prompt", () => {
       params: { configId: "mode", value: "plan" },
     });
     expect(acp.sentOf("session/prompt")).toHaveLength(2);
+  });
+});
+
+describe("a process started with no model chosen", () => {
+  const unchosen = { model: null } as const;
+
+  it.each([
+    ["one already in force", "local/small"],
+    ["one that needs setting", "local/large"],
+  ])("refuses a turn's own model, %s, before writing anything", async (_, model) => {
+    const { session, heard, acp } = await open(unchosen);
+    await session.startTurn({
+      turnId: "t1",
+      text: "hi",
+      files: [],
+      choice: { model, fast: false },
+    });
+    expect(await heard.ended("t1")).toMatchObject({ failure: { kind: "model_refused" } });
+    expect(acp.sentOf("session/prompt")).toEqual([]);
+    expect(acp.sentOf(SET_OPTION)).toEqual([]);
+  });
+
+  it("gets no tools and no instructions, and cannot open a conversation", async () => {
+    const caps = { ...OPENCODE_CAPABILITIES, sessionCapabilities: { systemPrompt: {} } };
+    const given = {
+      model: null,
+      instructions: "You are Pip.",
+      toolServer: { url: "http://127.0.0.1:1/mcp", bearerToken: "tok" },
+    };
+    const { acp } = await open(given, new ScriptedAcp(caps));
+    expect(acp.sentOf("session/new")[0]!.params).toEqual({ cwd: "/work", mcpServers: [] });
+    const resuming = new ScriptedAcp();
+    await expect(open({ model: null, resumeSessionId: "ses_old" }, resuming)).rejects.toThrow(
+      "OpenCode cannot open a conversation with no model chosen",
+    );
+    expect(resuming.sent).toEqual([]);
+  });
+
+  it("is not started either when an administrator's setup of its own exists", async () => {
+    const acp = new ScriptedAcp();
+    const host = { platform: "linux" as const, exists: () => true };
+    await expect(open(unchosen, acp, host)).rejects.toThrow("OpenCode is not started");
+    expect(acp.sent).toEqual([]);
+  });
+});
+
+describe("the model a process is held to", () => {
+  it("is the one it was started with, whatever the caller's object says later", async () => {
+    const acp = new ScriptedAcp();
+    acp.on("session/prompt", (call) => call.answer({ stopReason: "end_turn" }));
+    const adapter = new AcpAdapter({
+      agent: OPENCODE,
+      version: "1",
+      clock: new ManualClock(),
+      host: NO_FILES,
+      start: () => acp.process,
+    });
+    const given: OpenSessionInput = {
+      cwd: "/work",
+      instructions: "",
+      env: {},
+      model: "local/small",
+    };
+    const session = await adapter.openSession(given);
+    const heard = new Heard(session);
+    (given as { model?: string }).model = "local/large";
+    await session.startTurn({
+      turnId: "t1",
+      text: "hi",
+      files: [],
+      choice: { model: "local/large", fast: false },
+    });
+    expect(await heard.ended("t1")).toMatchObject({ failure: { kind: "model_refused" } });
+    await session.startTurn({ turnId: "t2", text: "hi", files: [] });
+    await heard.ended("t2");
+    expect(acp.sentOf(SET_OPTION)).toEqual([]);
+    expect(acp.sentOf("session/prompt")).toHaveLength(1);
   });
 });

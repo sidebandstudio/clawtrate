@@ -56,11 +56,18 @@ export class AcpAdapter implements AgentAdapter {
    * One process a session. Resolves once the conversation is started, loaded or resumed. Fails
    * with `ProgramNotFoundError` when the program is not there to start.
    */
-  async openSession(input: OpenSessionInput): Promise<AgentSession> {
+  async openSession(given: OpenSessionInput): Promise<AgentSession> {
     const { agent } = this.#options;
+    // Taken once, before anything is awaited: a change to the caller's object later changes nothing.
+    const input: OpenSessionInput = { ...given, env: { ...given.env } };
     if (input.permissionMode !== undefined)
       throw new Error(`${agent.name} does not offer the permission mode "${input.permissionMode}"`);
     const host = this.#options.host ?? THIS_HOST;
+    // The model the program is held to, for an agent that is held to one: null when none was
+    // chosen, and the process only shows what can be chosen.
+    const heldTo = agent.bind === undefined ? undefined : (input.model ?? null);
+    if (heldTo === null && input.resumeSessionId !== undefined)
+      throw new Error(`${agent.name} cannot open a conversation with no model chosen`);
     const env = { ...input.env, ...this.#binding(input, host) };
     const scripted = this.#options.start !== undefined;
     const program = scripted
@@ -82,11 +89,25 @@ export class AcpAdapter implements AgentAdapter {
       throw new Error(`${agent.name} could not be started: ${secrets.text(message)}`);
     }
     const start = this.#options.start ?? spawnStdio;
-    // A retired process is replaced by the same program, started the same way.
-    const restart = () => start(launch);
-    const session = new AcpSession(agent, process, input, this.#options.clock, restart);
+    // A retired process is replaced by the same program, started the same way, after the same
+    // look for a setup of its own that could undo the binding.
+    const restart = () => {
+      this.#override(input, host);
+      return start(launch);
+    };
+    const session = new AcpSession(agent, process, input, this.#options.clock, restart, heldTo);
     await session.open(this.#options.version);
     return session;
+  }
+
+  /** Refuses to start a held agent whose setup of its own could undo the binding: by its path alone. */
+  #override(input: OpenSessionInput, host: LaunchHost): void {
+    const { agent } = this.#options;
+    const override = agent.bindingOverride?.(input.env, host);
+    if (override !== undefined)
+      throw new Error(
+        `${agent.name} is not started: its setup at ${override} can send a call to another model than the one chosen`,
+      );
   }
 
   /**
@@ -97,12 +118,9 @@ export class AcpAdapter implements AgentAdapter {
    */
   #binding(input: OpenSessionInput, host: LaunchHost): Readonly<Record<string, string>> {
     const { agent } = this.#options;
-    if (agent.bind === undefined || input.model === undefined) return {};
-    const override = agent.bindingOverride?.(input.env, host);
-    if (override !== undefined)
-      throw new Error(
-        `${agent.name} is not started: its setup at ${override} can send a call to another model than the one chosen`,
-      );
+    if (agent.bind === undefined) return {};
+    this.#override(input, host);
+    if (input.model === undefined) return {};
     const binding = agent.bind(input.model);
     if (binding === undefined)
       throw new Error(`${agent.name} cannot be held to the model "${input.model}"`);
