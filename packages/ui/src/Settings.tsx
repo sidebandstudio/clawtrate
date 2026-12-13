@@ -62,6 +62,12 @@ function useNarrow(): boolean {
   return useSyncExternalStore(onNarrowChange, isNarrow, () => false);
 }
 
+/** The Close on screen: Settings has two, one of them hidden at each width. */
+const visibleClose = (dialog: HTMLElement | null | undefined) =>
+  [...(dialog?.querySelectorAll<HTMLElement>(".settings-close") ?? [])].find(
+    (each) => each.getClientRects().length > 0,
+  );
+
 /** The connection's state, as the Gateway pane names it. */
 export function gatewayState(connection: ConnectionState): string {
   switch (connection.status) {
@@ -465,9 +471,15 @@ export function Settings({
   // update that swaps a subscription's page and the list (the subscription removed, or read in late)
   // takes that heading away and leaves the keyboard nowhere: it goes to the new heading, once.
   const headingHeld = useRef<HTMLElement | null>(null);
+  // A row of Providers' list, when it was the last to take the keyboard in Settings.
+  const rowHeld = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const dialog = dialogRef.current;
     const took = (target: EventTarget | null) => {
+      rowHeld.current =
+        target instanceof HTMLElement && target.matches("button.b-choice[data-account]")
+          ? target
+          : null;
       headingHeld.current =
         target instanceof HTMLElement && target.id === "b-section-title" ? target : null;
     };
@@ -484,6 +496,29 @@ export function Settings({
     if (document.activeElement !== null && document.activeElement !== document.body) return;
     dialogRef.current?.querySelector<HTMLElement>("#b-section-title")?.focus();
   });
+  // On the engine's Providers, an update that removes the list's row with the keyboard (its
+  // subscription removed) leaves the keyboard nowhere: it goes to the Close on screen, once. Only
+  // that row: every other section's moves, and its own "nothing takes focus", stay as they are. A
+  // press that took the row away (opening its page) gives the keyboard on the next frame: this
+  // waits that frame, and acts only if the keyboard is still nowhere.
+  const rowFrame = useRef(0);
+  useEffect(
+    () => () => {
+      if (rowFrame.current) cancelAnimationFrame(rowFrame.current);
+    },
+    [],
+  );
+  useEffect(() => {
+    const was = rowHeld.current;
+    if (!was || was.isConnected || !engine || section !== "accounts") return;
+    rowHeld.current = null;
+    if (rowFrame.current) cancelAnimationFrame(rowFrame.current);
+    rowFrame.current = requestAnimationFrame(() => {
+      rowFrame.current = 0;
+      if (document.activeElement !== null && document.activeElement !== document.body) return;
+      visibleClose(dialogRef.current)?.focus();
+    });
+  });
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -495,10 +530,7 @@ export function Settings({
         ? dialog?.querySelector<HTMLElement>("#b-section-title")
         : null;
     if (opened) return void opened.focus();
-    const close = [...(dialog?.querySelectorAll<HTMLElement>(".settings-close") ?? [])].find(
-      (each) => each.getClientRects().length > 0,
-    );
-    close?.focus();
+    visibleClose(dialog)?.focus();
     // On open only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

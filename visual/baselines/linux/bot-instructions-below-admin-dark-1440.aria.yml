@@ -118,9 +118,6 @@
     - button "Back to settings"
     - heading "Instructions" [level=3]
     - button "About Otto's instructions"
-    - region "Access":
-      - text: Read-only. Changing Otto's instructions needs admin access.
-      - button "Request admin access"
     - text: "How it works # How you work Keep answers short. Say what you changed and what you left. Ask before you delete anything. Personality Calm, plain and kind."
   - status
 - status

@@ -39,10 +39,16 @@ function change<T>(list: readonly T[], match: (row: T) => boolean, edit: (row: T
 
 const byOrdinal = (a: Message, b: Message) => a.ordinal - b.ordinal;
 
-/** An item's started task as an event names it; nothing for a value that is not one. */
-const startedTask = (value: unknown): Pick<WorkItem, "startedTaskId"> =>
-  typeof value === "string" && value !== "" && value.length <= MAX_STARTED_TASK_ID_CHARS
-    ? { startedTaskId: value }
+const startedId = (value: unknown): value is string =>
+  typeof value === "string" && value !== "" && value.length <= MAX_STARTED_TASK_ID_CHARS;
+
+/** An item's started task and that task's first turn as an event names them; nothing for others. */
+const startedTask = (payload: Payload): Pick<WorkItem, "startedTaskId" | "startedTurnId"> =>
+  startedId(payload.startedTaskId)
+    ? {
+        startedTaskId: payload.startedTaskId,
+        ...(startedId(payload.startedTurnId) ? { startedTurnId: payload.startedTurnId } : {}),
+      }
     : {};
 
 /** A message's command id as the engine gave it; null for a value that is not one. */
@@ -456,7 +462,7 @@ export const PROJECT: Record<string, Projector> = {
       status: text(payload, "status"),
       title: text(payload, "title"),
       detail: payload.detail ?? null,
-      ...startedTask(payload.startedTaskId),
+      ...startedTask(payload),
     };
     // The times the engine's projector keeps: a start only when first seen running, and the
     // first time it was seen not running.

@@ -21,6 +21,7 @@ import {
 import type { Message } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
+import { shownRecord } from "../fold/record.ts";
 import { transcriptOf } from "../fold/transcript.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import type { Handlers } from "../session.ts";
@@ -472,7 +473,7 @@ export const ROUTINE_COMMANDS = {
   async readRunConversation(command, { client, signal }) {
     const taskId = command.sessionKey;
     if (taskId === null) return { status: "none", reason: "no-session", error: null };
-    const record = await recordOf(client, taskId, signal);
+    const record = shownRecord(await recordOf(client, taskId, signal), client.hideOwn);
     const ours = (each: Message) => each.checkInId === command.id;
     const messages = record.messages;
     const at = messages.findIndex(

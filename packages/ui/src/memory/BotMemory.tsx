@@ -5,16 +5,17 @@ import {
   memoryItems,
   memoryItemSource,
   ROOT_MEMORY,
+  type ConnectionState,
   type GatewayStamp,
+  type HostInfo,
   type MemoryDocument,
   type MemoryItem,
   type MemoryList,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useBridge } from "../bridge.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
 import { knowsHeading, remembersHeading } from "../bots/file-words.ts";
-import type { AdminBar } from "../bots/parts.tsx";
 import { fullDate, machineName } from "../format.ts";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
@@ -361,7 +362,9 @@ export function BotMemory({
   announce,
   onBack,
   visible,
-}: Pick<ComponentProps<typeof AdminBar>, "connection" | "info"> & {
+}: {
+  connection: ConnectionState;
+  info: HostInfo;
   botId: string;
   visible: boolean;
   name: string;

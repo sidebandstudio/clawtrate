@@ -434,8 +434,9 @@ function recipientState(run: LinkedRun | undefined): BotMessageState | null {
 
 /**
  * The Messaged card of an engine's `message_bot` call that started a task (`Step.messaged`): sent,
- * to that bot, opening that task. The engine keeps no structured reply and no status, so the card
- * claims neither (`resultStatus` null); the call's result is its own words.
+ * to that bot, opening that task at the run its message started, when the engine named it. The
+ * engine keeps no structured reply and no status, so the card claims neither (`resultStatus` null);
+ * the call's result is its own words.
  */
 function engineMessageCard(
   step: Step,
@@ -455,7 +456,7 @@ function engineMessageCard(
     },
     text: null,
     reply: null,
-    recipientRunId: null,
+    recipientRunId: messaged.turnId ?? null,
     recipientRunState: null,
     recipientRunHasAnswer: false,
     resultStatus: null,

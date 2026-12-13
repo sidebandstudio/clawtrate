@@ -30,7 +30,7 @@ import { useBridge, useClawtrateState, useCommand } from "../bridge.tsx";
 import { gatewayTitle } from "../format.ts";
 import { ArrowUpIcon, ExternalIcon } from "../icons.tsx";
 import { Dialog } from "./Dialog.tsx";
-import { AdminBar, Note } from "./parts.tsx";
+import { Note } from "./parts.tsx";
 import {
   blockedWords,
   gatewayWords,
@@ -337,8 +337,8 @@ export function UpdateOpenClawNote() {
 
 /**
  * The one confirmation: the version it runs and the one it goes to, the restart, what happens
- * to running work with how many tasks are working, and the reconnect. Without admin it asks
- * for it the way the other admin steps do, and Update waits for the grant.
+ * to running work with how many tasks are working, and the reconnect. Without admin, Update
+ * stays disabled and nothing is sent.
  */
 export function UpdateConfirm({
   stamp,
@@ -359,7 +359,6 @@ export function UpdateConfirm({
   useEffect(() => {
     void send({ type: "checkOpenClawUpdate" }).catch(() => {});
   }, [send]);
-  const { info } = useBridge();
   const id = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -396,13 +395,6 @@ export function UpdateConfirm({
           <p>{UPDATE_TIME_WORDS}</p>
           <p data-testid="update-work">{workWords(working)}</p>
         </div>
-        {!admin && (
-          <AdminBar
-            connection={connection}
-            info={info}
-            need="Updating OpenClaw needs admin access."
-          />
-        )}
         {error && (
           <p className="form-error" role="alert" data-testid="update-confirm-error">
             {error}
