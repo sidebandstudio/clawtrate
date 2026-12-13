@@ -88,12 +88,15 @@ function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
   };
 }
 
+/** Where a message came into its turn among the calls (`Message.callsBefore`), when the engine says. */
+const callsBeforeOf = (value: unknown) => (typeof value === "number" ? { callsBefore: value } : {});
+
 /** A turn for the message; a message that could not steer the turn it was sent to has its own. */
 function queue(record: TaskRecord, event: StoredEvent, turnId: string, messageId: string) {
   const messages = change(
     record.messages,
     (message) => message.id === messageId && message.status === "steered",
-    (message) => ({ ...message, status: "sent", turnId: null }),
+    ({ callsBefore: _, ...message }) => ({ ...message, status: "sent", turnId: null }),
   );
   return { ...record, messages, turns: [...record.turns, queuedTurn(event, turnId, messageId)] };
 }
@@ -173,6 +176,7 @@ export const PROJECT: Record<string, Projector> = {
       commandId: payload.byClient === true ? commandIdOf(event.commandId) : null,
       createdAt: event.occurredAt,
       ordinal: Number(payload.ordinal),
+      ...callsBeforeOf(payload.callsBefore),
     };
     const at =
       message.status === "steered" && message.turnId !== null
@@ -404,7 +408,12 @@ export const PROJECT: Record<string, Projector> = {
       messages: change(
         record.messages,
         (message) => message.id === messageId,
-        (message) => ({ ...message, status: "steered", turnId: text(payload, "turnId") }),
+        (message) => ({
+          ...message,
+          status: "steered",
+          turnId: text(payload, "turnId"),
+          ...callsBeforeOf(payload.callsBefore),
+        }),
       ),
     };
   },
@@ -453,6 +462,7 @@ export const PROJECT: Record<string, Projector> = {
       commandId: null,
       createdAt: known?.createdAt ?? event.occurredAt,
       ordinal: known?.ordinal ?? Number(payload.ordinal),
+      ...callsBeforeOf(payload.callsBefore ?? known?.callsBefore),
     };
     const others = record.messages.filter((each) => each.id !== id);
     return { ...begun, messages: [...others, message].sort(byOrdinal) };

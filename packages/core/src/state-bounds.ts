@@ -923,6 +923,7 @@ const item = flagged<TranscriptItem>()({
   sessionNoticeAfter: NUMBER,
   sender: ENUM,
   engineLine,
+  followsCall: ID,
 });
 const reaction = object<MessageReaction>()({
   emoji: id(MAX_EMOJI_CHARS),

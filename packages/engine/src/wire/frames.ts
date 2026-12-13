@@ -98,6 +98,13 @@ export interface Message {
   commandId: string | null;
   createdAt: number;
   ordinal: number;
+  /**
+   * On a message in a turn, a bot's or a person's steer: how many of its turn's calls (its items
+   * but its thinking, in their ordinal order) there were when it came into the turn, so those calls
+   * came before it. Absent on any other message, and on one from before the engine kept it
+   * (schema 42).
+   */
+  callsBefore?: number;
 }
 
 /** A reply's reference to the message it answers, kept with the reply. */

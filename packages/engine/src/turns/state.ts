@@ -167,6 +167,7 @@ type TurnView = Pick<
   | "turnOfMessage"
   | "lastTurn"
   | "turnsOfMessage"
+  | "callCount"
   | "handoffsOf"
   | "handoffTo"
   | "pendingHandoffsTo"
@@ -200,6 +201,12 @@ export function turnView(db: DatabaseSync): TurnView {
     lastTurn: (taskId) => turn(`${TURNS} WHERE task_id = ? ORDER BY rowid DESC LIMIT 1`, taskId),
     turnsOfMessage: (messageId) =>
       db.prepare(`${TURNS} WHERE message_id = ? ORDER BY rowid`).all(messageId).map(toTurn),
+    callCount: (turnId) =>
+      Number(
+        db
+          .prepare("SELECT count(*) AS n FROM items WHERE turn_id = ? AND kind <> 'thinking'")
+          .get(turnId)?.n,
+      ),
     handoffsOf: (turnId) =>
       db
         .prepare("SELECT * FROM handoffs WHERE source_turn_id = ? ORDER BY rowid")
@@ -302,7 +309,8 @@ export function queueTurn(
   ).run(turnId, event.taskId, messageId, event.occurredAt);
   // A message that could not steer the turn it was sent to gets a turn of its own.
   db.prepare(
-    "UPDATE messages SET status = 'sent', turn_id = NULL WHERE id = ? AND status = 'steered'",
+    `UPDATE messages SET status = 'sent', turn_id = NULL, calls_before = NULL
+     WHERE id = ? AND status = 'steered'`,
   ).run(messageId);
 }
 
@@ -408,8 +416,11 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   "message.steered"(db, event) {
     db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "queuedTurnId"));
-    db.prepare("UPDATE messages SET status = 'steered', turn_id = ? WHERE id = ?").run(
+    db.prepare(
+      "UPDATE messages SET status = 'steered', turn_id = ?, calls_before = ? WHERE id = ?",
+    ).run(
       value(event, "turnId"),
+      typeof event.payload.callsBefore === "number" ? event.payload.callsBefore : null,
       value(event, "messageId"),
     );
   },
@@ -444,8 +455,9 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   "bot.message"(db, event) {
     db.prepare(
-      `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal)
-       VALUES (?, ?, 'bot', ?, ?, ?, ?, ?)
+      `INSERT INTO messages (id, task_id, role, text, status, turn_id, created_at, ordinal,
+         calls_before)
+       VALUES (?, ?, 'bot', ?, ?, ?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET text = excluded.text, status = excluded.status
          WHERE messages.status <> 'whole'`,
     ).run(
@@ -456,6 +468,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       value(event, "turnId"),
       event.occurredAt,
       Number(event.payload.ordinal),
+      typeof event.payload.callsBefore === "number" ? event.payload.callsBefore : null,
     );
   },
   "item.changed"(db, event) {

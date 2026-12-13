@@ -812,6 +812,13 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 42,
+    // How many of its turn's calls (its items but its thinking) there were when a message came into
+    // it, a bot's or a person's steer. Null for any other message, and for one from before, whose
+    // place among its turn's calls was never kept.
+    sql: "ALTER TABLE messages ADD COLUMN calls_before INTEGER;",
+  },
+  {
+    version: 43,
     // A file-change work item's files as its last event carried them, which its step names; null
     // for any other item, and for one from before.
     sql: `
