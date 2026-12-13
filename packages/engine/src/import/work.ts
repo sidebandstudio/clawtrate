@@ -739,9 +739,14 @@ export function importEffectHandlers(options: {
         // A task made here for a bot already here is its Undo's, up to the last message it wrote.
         const added =
           result.made !== true && task.events.some((event) => event.kind === "task.created");
+        // How it looks as made: nothing the import writes after changes it.
+        const look = added ? (record.view((state) => state.taskLook(taskId)) ?? "") : "";
         const wrote = () => {
           if (added)
-            (result.added ??= {})[taskId] = record.view((state) => state.lastOrdinal(taskId));
+            (result.added ??= {})[taskId] = {
+              ordinal: record.view((state) => state.lastOrdinal(taskId)),
+              look,
+            };
         };
         wrote();
         // Entries before any message of the chat belong to the task's first turn.

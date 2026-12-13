@@ -595,6 +595,9 @@ export const NOT_OFFERED_LINE = "This version of Clawtrate can't run that agent.
 /** Why Undo of an import leaves a chat it added: something was written in it since. */
 export const CHAT_WRITTEN_IN = "That chat has new messages since it was brought over.";
 
+/** Why Undo of an import leaves a chat it added: the person changed it, or put a file in it. */
+export const CHAT_CHANGED = "That chat changed after it was brought over.";
+
 /**
  * Whether a kind's turns need a model the person chose: one the bot keeps for the subscription it
  * runs on, or the task's own. The agent's own default is never taken for one. Without it, nothing

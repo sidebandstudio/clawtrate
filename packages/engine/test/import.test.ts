@@ -63,21 +63,21 @@ import {
   type ShellTask,
   type StoredEvent,
 } from "../src/index.ts";
-import { CHAT_WRITTEN_IN } from "../src/wire/frames.ts";
+import { createFileStore, sweepUnused } from "../src/tools/files.ts";
+import { createUploads } from "../src/tools/uploads.ts";
+import { CHAT_CHANGED, CHAT_WRITTEN_IN } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
-// A caller without `manage`, for the one test that needs one.
-const scopes = vi.hoisted(() => ({ withoutManage: false }));
+// A caller without the scopes in `drop`, for the tests that need one.
+const scopes = vi.hoisted(() => ({ drop: [] as string[] }));
 vi.mock("../src/wire/scopes.ts", async (importOriginal) => {
   const original = await importOriginal<typeof Scopes>();
   return {
     ...original,
     credentialScopes(credential: string, ownerSecret: string) {
       const given = original.credentialScopes(credential, ownerSecret);
-      return scopes.withoutManage
-        ? given?.filter((scope) => scope !== "manage" && scope !== "owner")
-        : given;
+      return given?.filter((scope) => !scopes.drop.includes(scope));
     },
   };
 });
@@ -183,8 +183,19 @@ async function engine(
     ...importEffectHandlers({ record, botsRoot, importFrom: from, engineHome: home }),
   };
   const worker = record.startWorker({ handlers });
+  // A person's files go up with the `file.put` calls, as the engine's own socket takes them.
+  const files = createFileStore(home);
+  const uploads = createUploads({
+    record,
+    files,
+    sweep: () => sweepUnused(record, files),
+    home,
+    clock,
+  });
+  onTestFinished(() => uploads.close());
   const server = await serve(record, {
     readers: importReaders({ record, importFrom: from, engineHome: home, botsRoot }),
+    callers: uploads.callers,
   });
   return { home, record, botsRoot, worker, opened, agent, peer: await owner(server.port) };
 }
@@ -193,16 +204,16 @@ type Engine = Awaited<ReturnType<typeof engine>>;
 
 let frames = 0;
 /** Sends a frame and returns its answer's value, or its reason when refused. */
-async function ask(peer: Peer, t: "read" | "command", kind: string, payload: object) {
+async function ask(peer: Peer, t: "read" | "command" | "call", kind: string, payload: object) {
   const id = `frame-${++frames}`;
   peer.send({ t, id, kind, payload });
   for (;;) {
     const frame = await peer.next();
     if (frame.id !== id) continue;
     return frame.ok === true
-      ? t === "read"
-        ? frame.value
-        : frame.made
+      ? t === "command"
+        ? frame.made
+        : frame.value
       : { refused: frame.reason };
   }
 }
@@ -581,8 +592,8 @@ describe("bringing bots over", () => {
     for (const kind of ["import.messages", "import.task", "import.bot", "import.end"]) {
       expect(await ask(e.peer, "command", kind, {})).toEqual({ refused: "unknown command" });
     }
-    scopes.withoutManage = true;
-    onTestFinished(() => void (scopes.withoutManage = false));
+    scopes.drop = ["manage", "owner"];
+    onTestFinished(() => void (scopes.drop = []));
     const { port } = await serve(e.record, {
       readers: importReaders({
         record: e.record,
@@ -1565,14 +1576,28 @@ describe("Undo of the chats a run added to a bot already here", () => {
       .tasks.filter((task) => task.botId === botId)
       .map((task) => task.id);
 
-  const undo = (e: Engine, importId: string, taskId: string | undefined) =>
-    ask(e.peer, "command", "import.undo.task", { importId, taskId });
+  const undo = (e: Engine, importId: string, taskId: string | undefined, peer = e.peer) =>
+    ask(peer, "command", "import.undo.task", { importId, taskId });
+
+  /** A file put in the task and not sent: its id. */
+  async function putFile(e: Engine, taskId: string | undefined) {
+    const { uploadId } = (await ask(e.peer, "call", "file.put.begin", {
+      taskId,
+      name: "note.txt",
+      size: 2,
+    })) as { uploadId: string };
+    const bytes = Buffer.from("hi").toString("base64");
+    expect(await ask(e.peer, "call", "file.put.piece", { uploadId, offset: 0, bytes })).toEqual({
+      received: 2,
+    });
+    return uploadId;
+  }
 
   it("removes each chat the run added, and keeps the chats the bot had before", async () => {
     const { e, first, again, botId, added } = await addedChats(["s-new"]);
     // A bot the first run made has none: its Undo removes the bot.
     expect(first.bots.map((bot) => bot.added)).toEqual(first.bots.map(() => undefined));
-    expect(again.bots[0]?.added).toEqual({ [added[0]!]: 1 });
+    expect(again.bots[0]?.added).toEqual({ [added[0]!]: { ordinal: 1, look: expect.any(String) } });
     const before = tasksOfBot(e, botId);
     // Its main task and the first run's chats.
     expect(before.length).toBeGreaterThan(2);
@@ -1639,6 +1664,68 @@ describe("Undo of the chats a run added to a bot already here", () => {
       refused: "That import added no such task.",
     });
     expect(tasksOfBot(e, botId)).toContain(added[0]);
+  });
+
+  it("takes both manage and operate", async () => {
+    const { e, again, botId, added } = await addedChats(["s-new"]);
+    onTestFinished(() => void (scopes.drop = []));
+    for (const drop of [["manage", "owner"], ["operate"]]) {
+      scopes.drop = drop;
+      const { port } = await serve(e.record);
+      const peer = await connect(port);
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+      expect(await peer.next()).toMatchObject({ t: "welcome" });
+      expect(await undo(e, again.id, added[0], peer)).toEqual({ refused: "not allowed" });
+    }
+    expect(tasksOfBot(e, botId)).toContain(added[0]);
+  });
+
+  it("keeps a chat the person changed or put a file in, and removes one opened and read", async () => {
+    const edits: [string, string, object][] = [
+      ["s-title", "task.rename", { title: "Mine now" }],
+      ["s-pin", "task.pin", { pinned: true }],
+      ["s-archive", "task.archive", {}],
+      ["s-model", "task.model.set", { model: "gpt-5" }],
+      ["s-effort", "task.model.set", { effort: "high" }],
+      ["s-fast", "task.model.set", { fast: true }],
+    ];
+    const { e, again, botId, added } = await addedChats([
+      ...edits.map(([id]) => id),
+      "s-file",
+      "s-read",
+    ]);
+    for (const [index, [, kind, payload]] of edits.entries()) {
+      expect(await ask(e.peer, "command", kind, { taskId: added[index], ...payload })).toEqual([]);
+    }
+    const [file, read] = added.slice(edits.length);
+    const uploadId = await putFile(e, file);
+    const put = (await ask(e.peer, "call", "file.put.end", { uploadId })) as { fileId: string };
+    // Opened and read: no change of its own.
+    for (const unread of [true, false]) {
+      expect(await ask(e.peer, "command", "task.mark", { taskId: read, unread })).toEqual([]);
+    }
+    for (const taskId of [...added.slice(0, edits.length), file]) {
+      expect(await undo(e, again.id, taskId)).toEqual({ refused: CHAT_CHANGED });
+    }
+    expect(await undo(e, again.id, read)).toEqual([]);
+    const kept = added.map((id) => e.record.view((state) => state.task(id as string)?.botId));
+    expect(kept).toEqual(added.map((id) => (id === read ? undefined : botId)));
+    // Opened again, the chat still holds its file, put and not sent.
+    expect(e.record.view((state) => state.storedFile(put.fileId))).toMatchObject({
+      taskId: file,
+      messageId: null,
+    });
+  });
+
+  it("ends an upload under way into a chat Undo removed as refused, never as put", async () => {
+    const { e, again, added } = await addedChats(["s-new"]);
+    const uploadId = await putFile(e, added[0]);
+    expect(await undo(e, again.id, added[0])).toEqual([]);
+    expect(await ask(e.peer, "call", "file.put.end", { uploadId })).toEqual({
+      refused: expect.any(String),
+    });
+    expect(e.record.view((state) => state.task(added[0] as string))).toBeUndefined();
+    expect(e.record.view((state) => state.unsentFiles(Date.now() + 1))).toEqual([]);
   });
 });
 
