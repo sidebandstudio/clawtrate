@@ -126,6 +126,33 @@ async function keepCommands(page: Page) {
 const commands = (page: Page) =>
   page.evaluate(() => (window as unknown as { commands: { type: string }[] }).commands);
 
+/** How many times the added subscriptions' own looks were asked for. */
+const namedLooks = async (page: Page) =>
+  (await commands(page)).filter(
+    (each) => each.type === "refreshAccounts" && (each as { named?: boolean }).named === true,
+  ).length;
+
+/** The connection away (reconnecting), back on a new welcome, or back on the same one. */
+async function connection(page: Page, to: "away" | "welcomed" | "back") {
+  await page.evaluate((to) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: {
+        ...state.connection,
+        engine: true,
+        status: to === "away" ? "reconnecting" : "connected",
+        hello: state.connection.hello + (to === "welcomed" ? 1 : 0),
+      },
+    }));
+  }, to);
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+}
+
 const row = (page: Page, id: string) => page.locator(`[data-account="${id}"]`);
 const line = (page: Page, id: string) => row(page, id).locator(".b-choice-sub");
 
@@ -204,6 +231,45 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(line(page, "claude:work")).toHaveText("Not on this Mac");
       await expect(row(page, "claude:work")).not.toHaveAttribute("data-sign-in", /.*/);
       await expect(work.getByRole("button")).toHaveCount(1);
+    });
+
+    test("opened while reconnecting, it asks for the added ones' looks once the connection is back, not before", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page, {}, async () => {
+        await keepCommands(page);
+        await connection(page, "away");
+      });
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+      expect(await namedLooks(page)).toBe(0);
+      await connection(page, "welcomed");
+      await expect.poll(() => namedLooks(page)).toBe(1);
+    });
+
+    test("closed before the connection is back, it asks nothing, then or after", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page, {}, async () => {
+        await keepCommands(page);
+        await connection(page, "away");
+      });
+      await page.keyboard.press("Escape");
+      await expect(settings).toHaveCount(0);
+      await connection(page, "welcomed");
+      expect(await namedLooks(page)).toBe(0);
+    });
+
+    test("once it has asked, a reconnect while it stays shown asks nothing more", async ({
+      page,
+    }) => {
+      await openProviders(page, {}, () => keepCommands(page));
+      await expect.poll(() => namedLooks(page)).toBe(1);
+      // Away and back on the same welcome, then on a new one: still the one.
+      await connection(page, "away");
+      await connection(page, "back");
+      await connection(page, "away");
+      await connection(page, "welcomed");
+      expect(await namedLooks(page)).toBe(1);
     });
 
     test("only Providers asks for the added subscriptions' own looks, once as it opens", async ({
