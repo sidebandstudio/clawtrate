@@ -802,6 +802,14 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         WHERE kind = 'task.start' AND status = 'accepted';
     `,
   },
+  {
+    version: 41,
+    // The device's key for its notifications' briefs, given with its push address: its P-256
+    // public key and auth secret, base64url, as JSON; null when it gave none.
+    sql: `
+      ALTER TABLE devices ADD COLUMN push_key_json TEXT;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

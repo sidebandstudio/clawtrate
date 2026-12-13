@@ -31,6 +31,7 @@ function session(record: EngineRecord, scopes: Scope[]): string {
     claimed: true,
     pushAddress: null,
     pushChoices: null,
+    pushKey: null,
   });
   return token;
 }
