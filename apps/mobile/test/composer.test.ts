@@ -47,6 +47,7 @@ import { Chat } from "../src/screens/Chat.tsx";
 import { NewTask } from "../src/screens/NewTask.tsx";
 import { ThemeContext, themeFor, type BubbleChoice, S } from "../src/theme/index.ts";
 import { DARK, LIGHT } from "../src/theme/tokens.ts";
+import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
 import {
   engineChat,
   paced,
@@ -319,14 +320,6 @@ function keepsWhatItTook(gateway: FakeGateway) {
   });
 }
 
-/** Everything drawn that a person can read or hear: text and accessible names. */
-function shownWords(drawn: Drawn): string {
-  const labels = drawn.renderer.root
-    .findAll((node) => typeof node.props.accessibilityLabel === "string")
-    .map((node) => node.props.accessibilityLabel as string);
-  return [textOf(drawn.renderer.root), ...labels].join("\n");
-}
-
 describe("the composer at the foot of a task's chat (F-068)", () => {
   it("typing never moves the conversation; sending goes to the end, keeps the focus in the field and is announced", async () => {
     scroll.scrollTo.mockClear();
@@ -556,48 +549,6 @@ describe("sending (F-075, F-106, F-287)", () => {
     client.stop();
   });
 
-  it("F-075: a refused send says Failed to send and why in the gateway's words, scrubbed, with Resend and Delete", async () => {
-    const { client, gateway, transcript } = await openTask();
-    let refuse = true;
-    const accept = gateway.handlers["chat.send"]!;
-    gateway.handlers["chat.send"] = (params) => {
-      if (refuse)
-        throw new GatewayError({
-          code: "INVALID_REQUEST",
-          message: `Budget exhausted for ${SECRET}`,
-        });
-      return accept(params);
-    };
-    const drawn = await draw(client);
-    await sendText(drawn, "Try this");
-    await settle(() => transcript().outbox[0]?.status === "failed");
-    expect(texts(drawn, "outgoing-caption")).toEqual(["Failed to send"]);
-    expect(one(drawn, "outgoing-caption").props.style).toEqual(
-      expect.arrayContaining([expect.objectContaining({ color: LIGHT.danger })]),
-    );
-    expect(texts(drawn, "outgoing-reason")).toEqual([`Budget exhausted for ${REDACTED}`]);
-    expect(shownWords(drawn)).not.toContain(SECRET);
-    expect(buttons(drawn, "Resend")).toHaveLength(1);
-    expect(buttons(drawn, "Delete")).toHaveLength(1);
-    // Resend goes again under the same key, so the gateway delivers it at most once.
-    const id = transcript().outbox[0]!.id;
-    refuse = false;
-    await press(buttons(drawn, "Resend")[0]!);
-    await settle(() => transcript().outbox[0]?.status === "sent");
-    expect(
-      gateway.calls("chat.send").map((p) => (p as { idempotencyKey: string }).idempotencyKey),
-    ).toEqual([id, id]);
-    expect(texts(drawn, "outgoing-caption")).toEqual([]);
-    // Delete takes a failed one away.
-    refuse = true;
-    await sendText(drawn, "And this");
-    await settle(() => transcript().outbox.some((m) => m.status === "failed"));
-    await press(buttons(drawn, "Delete")[0]!);
-    expect(transcript().outbox.map((m) => m.text)).toEqual(["Try this"]);
-    expect(yours(drawn)).toEqual(["outgoing-accepted: Try this"]);
-    client.stop();
-  });
-
   it("words core refuses to send come back to the field, ahead of anything typed since, with why", async () => {
     const { client, gateway } = await openTask();
     const drawn = await draw(client);
@@ -687,38 +638,6 @@ describe("a message in the outbox, to VoiceOver", () => {
   });
 });
 
-describe("drafts (F-073)", () => {
-  it("words iOS ends the app on before the gateway has them come back to their task's field, never sent by themselves, with a line", async () => {
-    const { client, gateway } = await openTask();
-    gateway.handlers["chat.send"] = () => new Promise(() => {});
-    const storage = memoryStorage();
-    const drawn = await draw(client, {}, createDrafts(storage, client.store));
-    await sendText(drawn, "Check the disk");
-    await type(drawn, "And then");
-    expect(field(drawn).props.value).toBe("And then");
-    await settle(() => gateway.calls("chat.send").length === 1);
-    drawn.renderer.unmount();
-    client.stop();
-    // The next launch: another client and app over the same store.
-    const next = await openTask();
-    const drafts = createDrafts(storage, next.client.store);
-    const back = await draw(next.client, {}, drafts);
-    await act(() => drafts.ready);
-    expect(field(back).props.value).toBe("Check the disk\nAnd then");
-    expect(texts(back, "composer-returned")).toEqual([
-      "This may already have been sent. Look before you send it again.",
-    ]);
-    await sleep(30);
-    expect(next.gateway.calls("chat.send")).toEqual([]);
-    // Sent again by the person, it goes once, and the line goes with it.
-    await press(one(back, "send"));
-    await settle(() => sentTexts(next.gateway).length === 1);
-    expect(sentTexts(next.gateway)).toEqual(["Check the disk\nAnd then"]);
-    expect(all(back, "composer-returned")).toHaveLength(0);
-    next.client.stop();
-  });
-});
-
 describe("Stop (F-097)", () => {
   it("is beside Send while a run this device can stop goes on; pressed, it says Stopping at once, and the run's end shows as core says", async () => {
     const { client, gateway, transcript } = await openTask();
@@ -776,27 +695,6 @@ describe("a new task (F-282)", () => {
     answer.resolve({ runId: "run-1", status: "started" });
     await settle(() => transcript().outbox[0]?.status === "sent");
     expect(native.announced).toEqual(["Sent"]);
-    client.stop();
-  });
-
-  it("refused before the gateway is asked, the words come back with why, scrubbed and then cut as a message's reason is", async () => {
-    const { client, gateway } = await openTask();
-    // A credential across the place the reason is cut: scrubbed first, none of it shows.
-    const why = `${"x".repeat(MAX_ERROR_JSON_CHARS - 12)}${SECRET} ${"is busy ".repeat(600)}`;
-    const drawn = await draw(client, {
-      newTask: true,
-      refuse: (command) => (command.type === "createTask" ? new Error(why) : null),
-    });
-    await sendText(drawn, "Start a report");
-    expect(field(drawn).props.value).toBe("Start a report");
-    const [notice] = texts(drawn, "composer-notice");
-    expect(notice).toMatch(/^Couldn't start this task\./);
-    const reason = notice!.slice("Couldn't start this task.".length);
-    expect(reason).not.toContain(SECRET.slice(0, 6));
-    expect(reason).toContain(REDACTED);
-    expect(JSON.stringify(reason).length).toBeLessThanOrEqual(MAX_ERROR_JSON_CHARS);
-    expect(reason.length).toBeLessThan(why.length);
-    expect(gateway.calls("sessions.create")).toEqual([]);
     client.stop();
   });
 });
@@ -935,6 +833,32 @@ describe("sending on the engine (F-106)", () => {
     expect(yours(drawn)).toEqual(["turn-user: Check the disk"]);
     expect(sentOn(chat)).toEqual(["Check the disk"]);
   });
+
+  it("F-075: a send the engine refuses comes back to the field with the engine's words; no row stays to resend, and the engine keeps nothing", async () => {
+    const chat = await engineChat([[{ type: "say", pieces: ["Done."] }]]);
+    const drawn = await drawOn(chat);
+    // The engine refuses it: the message names a task the engine does not hold.
+    chat.held.rewrite = (frame) => {
+      if (frame.kind === "message.send") (frame.payload as { taskId: string }).taskId = "gone";
+    };
+    await sendText(drawn, "Try this");
+    await settle(() => all(drawn, "composer-notice").length === 1);
+    expect(texts(drawn, "composer-notice")).toEqual([
+      "Couldn't send this message.That task does not exist.",
+    ]);
+    expect(field(drawn).props.value).toBe("Try this");
+    // No Failed to send row with Resend and Delete, as a gateway's outbox keeps one.
+    expect(yours(drawn)).toEqual([]);
+    expect(outboxOf(chat)).toEqual([]);
+    expect(buttons(drawn, "Resend")).toHaveLength(0);
+    expect(sentOn(chat)).toEqual(["Try this"]);
+    // Sent again from the field, it goes, once.
+    chat.held.rewrite = null;
+    await press(one(drawn, "send"));
+    await settle(() => outboxOf(chat).length === 0 && yours(drawn).length === 1);
+    expect(yours(drawn)).toEqual(["turn-user: Try this"]);
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
+  });
 });
 
 describe("drafts on the engine (F-073)", () => {
@@ -1031,6 +955,65 @@ describe("drafts on the engine (F-073)", () => {
     await drawn.update({ live: chat.key });
     expect(field(drawn).props.value).toBe("Mine");
   });
+
+  it("words iOS ends the app on before the engine answers come back to their task's field, never sent by themselves, with a line", async () => {
+    const chat = await engineChat([
+      [{ type: "say", pieces: ["Checked."] }],
+      [{ type: "say", pieces: ["Checked again."] }],
+    ]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(chat, {}, createDrafts(storage, chat.me.client.store));
+    // The engine's answer never reaches this launch.
+    chat.held.hold();
+    await sendText(drawn, "Check the disk");
+    await type(drawn, "And then");
+    expect(field(drawn).props.value).toBe("And then");
+    await settle(() => sentOn(chat).length === 1);
+    await act(() => sleep(20));
+    // iOS ends the app: nothing of it runs after, and the next launch reads what the store kept.
+    const kept = memoryStorage(Object.fromEntries(storage.data));
+    drawn.renderer.unmount();
+    // The next launch: another client of the engine and app over that store.
+    const next = await peer(chat.address);
+    await connected(next.client);
+    await next.apply({ type: "openSession", key: chat.key });
+    await settle(() => next.client.state.transcripts[chat.key]?.status === "ready");
+    const drafts = createDrafts(kept, next.client.store);
+    const commands: BridgeCommand[] = [];
+    const runtime = chat.runtime({
+      client: next.client,
+      send: (command: BridgeCommand) => {
+        commands.push(command);
+        return next.session.apply(command);
+      },
+      readOn: historyStamps({
+        getState: next.client.store.get,
+        subscribe: next.client.store.subscribe,
+      }).of,
+      drafts,
+    } as never);
+    const back = await draw(next.client as unknown as ClawtrateClient, { live: chat.key }, drafts, {
+      runtime,
+      commands,
+    });
+    await act(() => drafts.ready);
+    expect(field(back).props.value).toBe("Check the disk\nAnd then");
+    expect(texts(back, "composer-returned")).toEqual([
+      "This may already have been sent. Look before you send it again.",
+    ]);
+    await act(() => sleep(30));
+    const theirs = () =>
+      next.sockets
+        .flatMap((socket) => socket.sent)
+        .filter((frame) => frame.kind === "message.send")
+        .map((frame) => (frame.payload as { text: string }).text);
+    expect(theirs()).toEqual([]);
+    // Sent again by the person, it goes once, and the line goes with it.
+    await press(one(back, "send"));
+    await settle(() => theirs().length === 1);
+    expect(theirs()).toEqual(["Check the disk\nAnd then"]);
+    expect(all(back, "composer-returned")).toHaveLength(0);
+  });
 });
 
 describe("a new task on the engine (F-282)", () => {
@@ -1059,5 +1042,29 @@ describe("a new task on the engine (F-282)", () => {
       keyboardDismissMode: "on-drag",
       keyboardShouldPersistTaps: "handled",
     });
+  });
+
+  it("refused before the engine is asked, the words come back with why, scrubbed and then cut as a message's reason is", async () => {
+    const chat = await engineChat([]);
+    const made = chat.sent("task.create").length;
+    // A credential across the place the reason is cut: scrubbed first, none of it shows.
+    const why = `${"x".repeat(MAX_ERROR_JSON_CHARS - 12)}${SECRET} ${"is busy ".repeat(600)}`;
+    const drawn = await drawOn(chat, {
+      newTask: true,
+      refuse: (command) => (command.type === "createTask" ? new Error(why) : null),
+    });
+    await sendText(drawn, "Start a report");
+    expect(field(drawn).props.value).toBe("Start a report");
+    const [notice] = texts(drawn, "composer-notice");
+    expect(notice).toMatch(/^Couldn't start this task\./);
+    const reason = notice!.slice("Couldn't start this task.".length);
+    expect(reason).not.toContain(SECRET.slice(0, 6));
+    expect(reason).toContain(REDACTED);
+    expect(JSON.stringify(reason).length).toBeLessThanOrEqual(MAX_ERROR_JSON_CHARS);
+    expect(reason.length).toBeLessThan(why.length);
+    await act(() => sleep(20));
+    expect(chat.sent("task.create")).toHaveLength(made);
+    expect(sentOn(chat)).toEqual([]);
+    expect(drawn.created).toEqual([]);
   });
 });
