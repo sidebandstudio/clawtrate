@@ -280,6 +280,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let unwatch: (() => void) | null = null;
   /** Tells that watch a frame came after the welcome, which starts its count of silence again. */
   let heard: (() => void) | null = null;
+  /**
+   * Asks that watch, as a frame arrives, whether the socket is still its own: a look already due
+   * is taken first, as if its timer had fired, so a frame never revives a socket that look lets go.
+   */
+  let stillWatched: (() => boolean) | null = null;
   /** Whether a frame that reports something as it happens is being folded (`handlingEvent`). */
   let live = false;
   /** The shell the engine sends for the follow after a welcome: what it holds, not news. */
@@ -422,6 +427,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const receive = (data: unknown) => {
     const frame = decodeServerFrame(data);
     if (frame === undefined) return;
+    // Weighed as the watch's look due by now would weigh it first, whichever ran first: a frame,
+    // the welcome too, that comes once the socket's time is up never takes it back.
+    if (stillWatched?.() === false) return;
     // Only once welcomed does a frame count as the engine answering: the welcome starts that.
     if (ready) heard?.();
     switch (frame.t) {
@@ -585,7 +593,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
    * `PING_AFTER_MS` of silence and every as long again, one at a time. Each look waits no longer
    * than the time left. A look that comes strictly more than `STALL_MS` late means this process
    * stalled: the engine is asked once (once welcomed) and has until `RESUME_MS` from then, when that
-   * is later than its deadline, once in a silence.
+   * is later than its deadline, once in a silence. A frame that arrives once a look is due has that
+   * look taken first (`stillWatched`), so the order of the two never changes the outcome.
    */
   function watch(on: EngineSocket) {
     stopWatching();
@@ -595,30 +604,45 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     let nextPing = elapsed() + PING_AFTER_MS;
     let extended = false;
     let cancel = () => {};
+    /** When the look waited for now is due. */
+    let due = 0;
+    /** The look at `at`: whether the socket is still kept. */
+    const look = (at: number): boolean => {
+      let probe = false;
+      if (at - due > STALL_MS && !extended && at + RESUME_MS > deadline) {
+        deadline = at + RESUME_MS;
+        extended = true;
+        probe = true;
+      }
+      if (at >= deadline) {
+        dropped(on, "silent");
+        return false;
+      }
+      if (probe || at >= nextPing) {
+        if (ready) send({ t: "ping" });
+        nextPing = at + PING_AFTER_MS;
+      }
+      return true;
+    };
     const next = () => {
       const now = elapsed();
       // It looks as often before a welcome as after, so a stall is seen as soon: it only pings after.
       // The look keeps its real due time, so a pause before this registers is measured like one
       // after: only the wait is clamped.
-      const due = Math.min(nextPing, deadline);
+      due = Math.min(nextPing, deadline);
       cancel = clock.after(Math.max(0, due - now), () => {
-        if (on !== socket) return;
-        const at = elapsed();
-        let probe = false;
-        if (at - due > STALL_MS && !extended && at + RESUME_MS > deadline) {
-          deadline = at + RESUME_MS;
-          extended = true;
-          probe = true;
-        }
-        if (at >= deadline) return dropped(on, "silent");
-        if (probe || at >= nextPing) {
-          if (ready) send({ t: "ping" });
-          nextPing = at + PING_AFTER_MS;
-        }
-        next();
+        if (on === socket && look(elapsed())) next();
       });
     };
     next();
+    stillWatched = () => {
+      const at = elapsed();
+      if (at < due) return true;
+      cancel();
+      if (!look(at)) return false;
+      next();
+      return true;
+    };
     heard = () => {
       const at = elapsed();
       deadline = at + SILENT_MS;
@@ -631,6 +655,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     unwatch?.();
     unwatch = null;
     heard = null;
+    stillWatched = null;
   }
 
   const openSocket = () => {

@@ -130,20 +130,21 @@ describe("an engine that stops answering on an open connection", () => {
     const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
     const me = await peer(address, { liveness: true });
     await connected(me.client);
+    await settle();
+    // Everything from the engine held from here: nothing arrives but what is handed over below.
     freeze(me);
     // Ten minutes at once, as over a sleep: a ping, and no drop.
     me.clock.advance(10 * 60_000);
-    await settle();
     expect(me.client.state.connection.status).toBe("connected");
     expect(sentBy(me, isPing)[0]).toHaveLength(1);
-    // Answered then: it stays.
-    thaw(me);
-    await pass(me, SILENT_MS);
-    expect(me.client.state.connection.status).toBe("connected");
-    // Silent from then on: the full 45 s, and only then let go.
-    freeze(me);
+    // Its pong, and only that, is handed over: answered then, at 600 s.
+    const pong = await heldFrame(me, (frame) => frame.t === "pong");
+    me.hold.frames.splice(me.hold.frames.indexOf(pong), 1);
+    pong.deliver();
+    // Silent from then on: the full 45 s from that pong, and only then let go.
     await pass(me, SILENT_MS - 5_000);
     expect(me.client.state.connection.status).toBe("connected");
+    expect(sentBy(me, isPing)[0]).toHaveLength(5);
     await pass(me, 5_000);
     expect(me.client.state.connection.status).toBe("reconnecting");
   });
@@ -364,7 +365,8 @@ describe("dials after the first welcome", () => {
     for (let i = 0; i < 500 && sent.length === 0; i++) await settle();
     expect(sent.map((frame) => frame.t)).toEqual(["hello"]);
     expect(sockets[0]!.readyState).toBe(WebSocket.OPEN);
-    clock.advance(3 * SILENT_MS);
+    // 5 s at a time, so no look of a watch, were there one, would come late enough to be a stall.
+    for (let gone = 0; gone < 3 * SILENT_MS; gone += 5_000) clock.advance(5_000);
     expect(client.state.connection.status).toBe("connecting");
     expect(sockets).toHaveLength(1);
     expect(sockets[0]!.readyState).toBe(WebSocket.OPEN);
@@ -568,16 +570,29 @@ describe("silence by elapsed time: the waits, a stall, and the wall clock", () =
    * open: welcomed (`welcomed`) or not. Time moves only by `pass` (in steps no timer is late by more
    * than 5 s) or `jump` (at once, as over a stall); `wall` steps only the wall clock. `pauseAt`
    * stalls the process where a look is under way, before it sets its next wait: right after the
-   * look reads the clock (`"look"`), or while its ping is being sent (`"ping"`).
+   * look reads the clock (`"look"`), or while its ping is being sent (`"ping"`). While `late` is
+   * set, a look that comes due waits, as a timer the event loop hasn't reached yet, until `late` is
+   * let go: a frame may arrive before it.
    */
   async function dialled(welcomed: boolean) {
     const clock = manualClock();
     const wires: Wire[] = [];
     const paused = { look: 0, ping: 0 };
+    const late = { on: false, waiting: [] as (() => void)[] };
     const client = createEngineClient({
       credential: SECRET,
       clock: {
         ...clock,
+        after(ms, fn) {
+          let cancelled = false;
+          const cancel = clock.after(ms, () =>
+            late.on ? late.waiting.push(() => cancelled || fn()) : fn(),
+          );
+          return () => {
+            cancelled = true;
+            cancel();
+          };
+        },
         elapsed() {
           const at = clock.elapsed!();
           const ms = paused.look;
@@ -663,7 +678,36 @@ describe("silence by elapsed time: the waits, a stall, and the wall clock", () =
     const pauseAt = (where: "look" | "ping", ms: number) => {
       paused[where] = ms;
     };
-    return { clock, wire, pass, jump: (ms: number) => clock.advance(ms), pings, goneAt, pauseAt };
+    /** The clock moved by `ms` with every look that comes due meanwhile held back. */
+    const lateBy = (ms: number) => {
+      late.on = true;
+      clock.advance(ms);
+    };
+    /** The looks held back come now, in order. */
+    const lookNow = () => {
+      late.on = false;
+      for (const fn of late.waiting.splice(0)) fn();
+    };
+    /** The socket closes for real and the same engine welcomes the next dial. */
+    const redial = async () => {
+      (wire.onclose as () => void)();
+      const again = await dial();
+      again.welcome();
+      return again;
+    };
+    return {
+      clock,
+      client,
+      wire,
+      pass,
+      jump: (ms: number) => clock.advance(ms),
+      pings,
+      goneAt,
+      pauseAt,
+      lateBy,
+      lookNow,
+      redial,
+    };
   }
 
   /**
@@ -835,5 +879,51 @@ describe("silence by elapsed time: the waits, a stall, and the wall clock", () =
       goneAt(50_000);
       expect(pings()).toBe(pinged(4));
     });
+  }
+
+  /**
+   * A frame that arrives just as a look comes due, after looks on time to 40 s (the next due at the
+   * 45 s deadline): when, and whether the socket is kept. Kept or let go, the order of the two
+   * never changes it.
+   */
+  const meetings = [
+    { at: 44_999, kept: true, when: "at 44.999 s, before the deadline" },
+    { at: 45_000, kept: false, when: "at 45 s, the deadline" },
+    { at: 45_001, kept: false, when: "at 45.001 s, past it" },
+    { at: 50_000, kept: false, when: "at 50 s, its look exactly 5 s late" },
+    { at: 50_001, kept: true, when: "at 50.001 s, its look a stall with time to give" },
+    { at: 60_002, kept: false, when: "at 60.002 s, past that one grace, to 60.001 s" },
+  ];
+  for (const welcomed of [true, false]) {
+    const frame = welcomed ? "a pong" : "the dial's welcome";
+    for (const { at, kept, when } of meetings)
+      for (const first of ["frame", "look"] as const) {
+        it(`${welcomed ? "welcomed" : "a dial never welcomed"}: ${frame} ${when}, the ${first} first: ${kept ? "kept" : "let go"}`, async () => {
+          const dial = await dialled(welcomed);
+          // Once welcomed, a message the engine never answers: its fate shows how the socket ended.
+          if (welcomed) void dial.client.command("message.send", {}).catch(() => {});
+          dial.pass(40_000);
+          // Past the grace: the look due at 45 s comes at 50.001 s, a stall, which has to 60.001 s.
+          if (at === 60_002) dial.jump(10_001);
+          const gone = at - (at === 60_002 ? 50_001 : 40_000);
+          if (first === "frame") dial.lateBy(gone);
+          else dial.jump(gone);
+          if (welcomed) dial.wire.give({ t: "pong" });
+          else dial.wire.welcome();
+          dial.lookNow();
+          dial.jump(0);
+          expect(dial.wire.closes).toBe(kept ? 0 : 1);
+          expect(dial.client.state.connection.status).toBe(kept ? "connected" : "reconnecting");
+          if (!welcomed) return;
+          // The socket then closes for real, and the same engine welcomes the next dial: a message
+          // on a socket kept goes again once under its id; one on a socket let go silent, never.
+          const again = await dial.redial();
+          const sent = [dial.wire, again].map((wire) =>
+            wire.sent.filter((each) => each.t === "command").map((each) => each.id),
+          );
+          expect(sent.map((ids) => ids.length)).toEqual(kept ? [1, 1] : [1, 0]);
+          expect(new Set(sent.flat()).size).toBe(1);
+        });
+      }
   }
 });
