@@ -3,6 +3,7 @@
 // it never signs anything in and never reads inside one. Each agent kind also has its default
 // subscription, the program on its own default home, which is not a row and is always listed.
 import { realpathSync, statSync, type BigIntStats } from "node:fs";
+import { cancelRetriesForFolder, cancelRetriesForMove } from "../turns/retry.ts";
 import { cleanText } from "@clawtrate/agents";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -15,6 +16,7 @@ import {
   isKnown,
   isOffered,
   NOT_OFFERED_LINE,
+  renamedMeanwhile,
   SUBSCRIPTION_NAME_MAX_CHARS,
   type LimitWindow,
   type ShellSubscription,
@@ -478,6 +480,9 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
     "subscription.rename": (state, command) =>
       decide(() => {
         const found = ownSubscription(state, command);
+        const { was } = command.payload;
+        if (was !== undefined && was !== found.name)
+          throw new Refusal(renamedMeanwhile(found.name));
         const name = nameOf(command.payload.name);
         checkFreeName(state.subscriptions(), found.agent, name, found.id);
         const payload = { subscriptionId: found.id, name };
@@ -508,7 +513,13 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
           throw new Refusal("Another subscription of that agent has that home.");
         }
         const payload = { subscriptionId: found.id, identity };
-        return { events: [{ kind: "subscription.home.confirmed", payload }], effects: [] };
+        // Another folder in its place: a retry asked for in the one before is not run in this one.
+        const retries =
+          identity === found.homeIdentity ? [] : cancelRetriesForFolder(state, found.id);
+        return {
+          events: [...retries, { kind: "subscription.home.confirmed", payload }],
+          effects: [],
+        };
       }),
 
     /**
@@ -554,10 +565,11 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         if (to.agent !== found.agent) {
           throw new Refusal("Its bots can move only to another subscription of the same agent.");
         }
-        const moved = bots.map((bot) => ({
-          kind: "bot.subscribed",
-          payload: { botId: bot.id, subscription: to.id },
-        }));
+        // Each bot's retry not run on the subscription removed is not run on the one it moves to.
+        const moved = bots.flatMap((bot) => [
+          ...cancelRetriesForMove(state, bot.id, to.id),
+          { kind: "bot.subscribed", payload: { botId: bot.id, subscription: to.id } },
+        ]);
         return { events: [...moved, removed], effects };
       }),
 
@@ -658,8 +670,14 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
       if (found === undefined || found.isDefault) return NOTHING;
       if (changed === true) {
         if (found.homeChanged) return NOTHING;
+        // The folder a retry was asked for in is gone: that ask ends here, and no folder put back,
+        // confirmed or found again after a restart brings it back. A retry's turn already begun
+        // has its own checks before anything is handed.
         return {
-          events: [{ kind: "subscription.home.changed", payload: { subscriptionId } }],
+          events: [
+            ...cancelRetriesForFolder(state, subscriptionId),
+            { kind: "subscription.home.changed", payload: { subscriptionId } },
+          ],
           effects: [],
         };
       }

@@ -36,7 +36,7 @@ export function enqueueEffect(
     effect.taskId ?? null,
     effect.kind,
     JSON.stringify(effect.payload),
-    at,
+    effect.availableAt ?? at,
     at,
     at,
     effect.diesWithAgent === true ? 1 : 0,

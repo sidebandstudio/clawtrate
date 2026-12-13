@@ -4,8 +4,10 @@
 // the words of each turn's text pick the script:
 //
 // - `Steps: …; …` is a source turn: `message <Bot> about <words>` (and `message <Bot> and wait
-//   about <words>`) calls `message_bot`, `start a task about <words>` calls `start_task`, and
-//   `keep working` pauses until Stop ends the turn;
+//   about <words>`) calls `message_bot`, `start a task about <words>` calls `start_task`,
+//   `keep working` pauses until Stop ends the turn, `keep working past a Stop` pauses until the
+//   check lets it go and its program does not stop when asked, `reply <words>` says them, and
+//   `fail` ends the turn failed;
 // - `hold` runs until the check lets it go or Stop ends it;
 // - `stubborn` runs until the check lets it go, and its program does not stop when asked: a run
 //   that ends finished after its Stop;
@@ -52,9 +54,9 @@ import { seedBot } from "./seed.ts";
 const SECRET = "owner-secret-e2e-stop-handoffs-made-up-3c7e";
 
 /** What a script waits on: each a hold of its own, let go by name. */
-export type HoldName = "run" | "stubborn" | "source";
+export type HoldName = "run" | "stubborn" | "source" | "past";
 /** The pause step of each hold, told apart by its length, which nothing waits out. */
-const PAUSE_MS: Record<HoldName, number> = { run: 1, stubborn: 2, source: 3 };
+const PAUSE_MS: Record<HoldName, number> = { run: 1, stubborn: 2, source: 3, past: 4 };
 
 const say = (words: string): ScriptStep => ({ type: "say", pieces: [words] });
 const pause = (hold: HoldName): ScriptStep => ({ type: "pause", ms: PAUSE_MS[hold] });
@@ -69,9 +71,14 @@ const tool = (id: string, name: string, input: Record<string, unknown>): ScriptS
 export const LET_GO = "Finished the long job.";
 /** What a run that only answers says. */
 export const ANSWER = "Here is my answer.";
+/** Why a source turn that ends with `fail` failed. */
+export const FAILED = "The checks could not start.";
 
-/** A run whose program does not stop when asked: a recipient's, never a source turn's. */
-const stubborn = (text: string) => !text.startsWith("Steps: ") && /\bstubborn\b/.test(text);
+/** A run whose program does not stop when asked: a stubborn recipient, or a source told so. */
+const stubborn = (text: string) =>
+  text.startsWith("Steps: ")
+    ? /; keep working past a Stop\b/.test(text)
+    : /\bstubborn\b/.test(text);
 
 /** The script a turn plays, by the words of its text. */
 export function handoffScript(text: string): ScriptStep[] {
@@ -91,6 +98,12 @@ export function handoffScript(text: string): ScriptStep[] {
       const task = /^start a task about (.+)$/.exec(words);
       if (task !== null) return tool(`start-${index}`, "start_task", { message: task[1]! });
       if (words === "keep working") return pause("source");
+      if (words === "keep working past a Stop") return pause("past");
+      const reply = /^reply (.+)$/.exec(words);
+      if (reply !== null) return say(reply[1]!);
+      if (words === "fail") {
+        return { type: "end", outcome: "failed", failure: { kind: "other", message: FAILED } };
+      }
       throw new Error(`No step reads "${words}".`);
     });
   }
@@ -425,7 +438,7 @@ async function openWire(port: number) {
 const composer = (page: Page) => page.getByTestId("composer-input");
 
 /** The bot's main conversation, opened from its row in the app. */
-async function openMain(page: Page, e: StopEngine, bot: string) {
+export async function openMain(page: Page, e: StopEngine, bot: string) {
   await page.goto(e.url);
   await page
     .getByTestId("bot-list")
@@ -434,13 +447,13 @@ async function openMain(page: Page, e: StopEngine, bot: string) {
   await expect(composer(page)).toBeVisible();
 }
 
-async function send(page: Page, text: string) {
+export async function send(page: Page, text: string) {
   await composer(page).fill(text);
   await composer(page).press("Enter");
 }
 
 /** The task `botId`'s run was started with by a tool of the task `from`, once the shell lists it and the check follows it. */
-async function startedTask(e: StopEngine, from: string, botId: string): Promise<string> {
+export async function startedTask(e: StopEngine, from: string, botId: string): Promise<string> {
   let found: string | undefined;
   await expect
     .poll(() => {
@@ -454,7 +467,7 @@ async function startedTask(e: StopEngine, from: string, botId: string): Promise<
 }
 
 /** The task's first turn, once it is `status`; its id. */
-async function firstTurn(e: StopEngine, taskId: string, status: string): Promise<string> {
+export async function firstTurn(e: StopEngine, taskId: string, status: string): Promise<string> {
   let id = "";
   await expect
     .poll(async () => {
@@ -467,7 +480,7 @@ async function firstTurn(e: StopEngine, taskId: string, status: string): Promise
 }
 
 /** The task's turn running now; its id. */
-async function runningTurn(e: StopEngine, taskId: string): Promise<string> {
+export async function runningTurn(e: StopEngine, taskId: string): Promise<string> {
   let id = "";
   await expect
     .poll(async () => {
@@ -479,7 +492,7 @@ async function runningTurn(e: StopEngine, taskId: string): Promise<string> {
 }
 
 /** A task of `botId` the person made over the wire with its first message; its id, once followed. */
-async function personTask(e: StopEngine, botId: string, text: string): Promise<string> {
+export async function personTask(e: StopEngine, botId: string, text: string): Promise<string> {
   const result = await e.wire.command("task.create", { botId, text });
   if (!result.ok) throw new Error(`task.create was refused: ${result.reason}`);
   const taskId = result.made[0]!;
@@ -488,20 +501,20 @@ async function personTask(e: StopEngine, botId: string, text: string): Promise<s
 }
 
 /** The person presses Stop on the source bot's running turn. */
-async function pressStop(page: Page, bot: string) {
+export async function pressStop(page: Page, bot: string) {
   await page.getByRole("button", { name: `Stop ${bot}` }).click();
 }
 
 /**
- * `message_bot` with wait, its recipient running: Quillon messages Odile and waits; Odile's run is
+ * `message_bot` with wait, its recipient running: Peregrin messages Odile and waits; Odile's run is
  * going and the call has no answer when Stop is pressed. Odile's task was marked unread first.
  */
 export async function waitingOnARunningRecipient(page: Page, e: StopEngine) {
-  const quillon = await e.bot("Quillon");
+  const peregrin = await e.bot("Peregrin");
   const odile = await e.bot("Odile");
-  await openMain(page, e, "Quillon");
-  const source = e.mainTask(quillon);
-  await send(page, "Steps: message Odile and wait about the long hold");
+  await openMain(page, e, "Peregrin");
+  const source = e.mainTask(peregrin);
+  await send(page, "Steps: message Odile and wait about the long hold; keep working");
   const recipient = await startedTask(e, source, odile);
   const recipientTurn = await firstTurn(e, recipient, "running");
   await expect.poll(() => e.waiting("run")).toBe(1);
@@ -512,48 +525,48 @@ export async function waitingOnARunningRecipient(page: Page, e: StopEngine) {
   // The call is still waiting: Stop comes before its answer.
   const call = e.calls.find((each) => each.tool === "message_bot");
   expect(call?.answer).toBeUndefined();
-  await pressStop(page, "Quillon");
+  await pressStop(page, "Peregrin");
   return { source, sourceTurn, odile, recipient, recipientTurn, call: call! };
 }
 
 /**
- * `message_bot` without wait, the source turn going on after it: Quillon messages Corvin, starts a
+ * `message_bot` without wait, the source turn going on after it: Peregrin messages Corvin, starts a
  * task of its own with `start_task`, then keeps working; Corvin's run and that task's run are going
  * when Stop is pressed.
  */
 export async function goingOnAfterARecipient(page: Page, e: StopEngine) {
-  const quillon = await e.bot("Quillon");
+  const peregrin = await e.bot("Peregrin");
   const corvin = await e.bot("Corvin");
-  await openMain(page, e, "Quillon");
-  const source = e.mainTask(quillon);
+  await openMain(page, e, "Peregrin");
+  const source = e.mainTask(peregrin);
   await send(
     page,
     "Steps: message Corvin about the long hold; start a task about the long hold; keep working",
   );
   const recipient = await startedTask(e, source, corvin);
   const recipientTurn = await firstTurn(e, recipient, "running");
-  const ownTask = await startedTask(e, source, quillon);
+  const ownTask = await startedTask(e, source, peregrin);
   const ownTurn = await firstTurn(e, ownTask, "running");
   await expect.poll(() => [e.waiting("run"), e.waiting("source")]).toEqual([2, 1]);
   const sourceTurn = await runningTurn(e, source);
-  await pressStop(page, "Quillon");
+  await pressStop(page, "Peregrin");
   return { source, sourceTurn, corvin, recipient, recipientTurn, ownTask, ownTurn };
 }
 
 /**
- * A queued recipient: Isolde already runs seven tasks of the person's, which with Quillon's turn
- * hold every lane the engine runs turns in, so the first turn of the task Quillon's `message_bot`
- * starts waits in the queue. Quillon waits for its reply, and Stop is pressed while it waits.
+ * A queued recipient: Isolde already runs seven tasks of the person's, which with Peregrin's turn
+ * hold every lane the engine runs turns in, so the first turn of the task Peregrin's `message_bot`
+ * starts waits in the queue. Peregrin waits for its reply, and Stop is pressed while it waits.
  */
 export async function aQueuedRecipient(page: Page, e: StopEngine) {
-  const quillon = await e.bot("Quillon");
+  const peregrin = await e.bot("Peregrin");
   const isolde = await e.bot("Isolde");
   const busy: string[] = [];
   for (let n = 0; n < 7; n += 1) busy.push(await personTask(e, isolde, "the long hold"));
   await expect.poll(() => e.waiting("run")).toBe(7);
-  await openMain(page, e, "Quillon");
-  const source = e.mainTask(quillon);
-  await send(page, "Steps: message Isolde and wait about a short question");
+  await openMain(page, e, "Peregrin");
+  const source = e.mainTask(peregrin);
+  await send(page, "Steps: message Isolde and wait about a short question; keep working");
   const recipient = await startedTask(e, source, isolde);
   const recipientTurn = await firstTurn(e, recipient, "queued");
   const sourceTurn = await runningTurn(e, source);
@@ -565,7 +578,7 @@ export async function aQueuedRecipient(page: Page, e: StopEngine) {
   const busyTurns: string[] = [];
   for (const task of busy) busyTurns.push(await runningTurn(e, task));
   const pressed = Date.now();
-  await pressStop(page, "Quillon");
+  await pressStop(page, "Peregrin");
   return {
     source,
     sourceTurn,
@@ -580,20 +593,20 @@ export async function aQueuedRecipient(page: Page, e: StopEngine) {
 }
 
 /**
- * Three recipients of one turn, and a run of another bot's: Quillon messages Hollis, whose program
+ * Three recipients of one turn, and a run of another bot's: Peregrin messages Hollis, whose program
  * stops when asked, then Rook and Saffi, whose programs go on when asked, and keeps working;
  * Fennick runs a task of the person's meanwhile. Stop is pressed with all four runs going.
  */
 export async function threeRecipients(page: Page, e: StopEngine) {
-  const quillon = await e.bot("Quillon");
+  const peregrin = await e.bot("Peregrin");
   const hollis = await e.bot("Hollis");
   const rook = await e.bot("Rook");
   const saffi = await e.bot("Saffi");
   const fennick = await e.bot("Fennick");
   const unrelated = await personTask(e, fennick, "the long hold");
   const unrelatedTurn = await firstTurn(e, unrelated, "running");
-  await openMain(page, e, "Quillon");
-  const source = e.mainTask(quillon);
+  await openMain(page, e, "Peregrin");
+  const source = e.mainTask(peregrin);
   await send(
     page,
     "Steps: message Hollis about the long hold; message Rook about a stubborn job; " +
@@ -609,22 +622,22 @@ export async function threeRecipients(page: Page, e: StopEngine) {
     .poll(() => [e.waiting("run"), e.waiting("stubborn"), e.waiting("source")])
     .toEqual([2, 2, 1]);
   const sourceTurn = await runningTurn(e, source);
-  await pressStop(page, "Quillon");
+  await pressStop(page, "Peregrin");
   return { source, sourceTurn, runs, unrelated, unrelatedTurn };
 }
 
 /**
- * A recipient whose run had already ended, with a later turn of its task running: Quillon
- * messages Bramwell, whose run answers and ends, then keeps working; the person sends Bramwell's
+ * A recipient whose run had already ended, with a later turn of its task running: Peregrin
+ * messages Ambrose, whose run answers and ends, then keeps working; the person sends Ambrose's
  * task a message of their own, and that later turn is running when Stop is pressed.
  */
 export async function aRecipientThatHadEnded(page: Page, e: StopEngine) {
-  const quillon = await e.bot("Quillon");
-  const bramwell = await e.bot("Bramwell");
-  await openMain(page, e, "Quillon");
-  const source = e.mainTask(quillon);
-  await send(page, "Steps: message Bramwell about a short question; keep working");
-  const recipient = await startedTask(e, source, bramwell);
+  const peregrin = await e.bot("Peregrin");
+  const ambrose = await e.bot("Ambrose");
+  await openMain(page, e, "Peregrin");
+  const source = e.mainTask(peregrin);
+  await send(page, "Steps: message Ambrose about a short question; keep working");
+  const recipient = await startedTask(e, source, ambrose);
   const recipientTurn = await firstTurn(e, recipient, "finished");
   await expect.poll(() => e.waiting("source")).toBe(1);
   const sent = await e.wire.command("message.send", { taskId: recipient, text: "the long hold" });
@@ -640,8 +653,8 @@ export async function aRecipientThatHadEnded(page: Page, e: StopEngine) {
     .not.toBe("");
   await expect.poll(() => e.waiting("run")).toBe(1);
   const sourceTurn = await runningTurn(e, source);
-  await pressStop(page, "Quillon");
-  return { source, sourceTurn, bramwell, recipient, recipientTurn, laterTurn };
+  await pressStop(page, "Peregrin");
+  return { source, sourceTurn, ambrose, recipient, recipientTurn, laterTurn };
 }
 
 /** What a Stop did to each run, as the `handoff.stop` events on the source's task said it, in order. */

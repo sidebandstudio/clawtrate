@@ -2,7 +2,7 @@
 // opens and closes, which groups it draws, opening a result where it lives,
 // nothing found, and the partial, failed and offline states. The fixture's
 // messages, files and routines are made up (apps/desktop/src/fixture/search.ts);
-// the gateway's part is checked against a development gateway in e2e/search.spec.ts.
+// the palette is checked against a real engine in e2e-engine/search.spec.ts.
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { contextFor, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
@@ -193,14 +193,17 @@ test("F-033: one query searches bots, tasks, messages, files, links, routines an
   ]);
   expect(await sent(page, "searchFiles")).toEqual([]);
 
+  // "acc" finds Accounts by its name and Gateway by its line, "Device access requests".
   await field(page).fill("acc");
-  await expect(options(page, "settings").first()).toHaveAccessibleName("Setting Accounts");
-  await expect(announcer(page)).toHaveText("1 result: 1 setting.");
+  await expect(options(page, "settings")).toHaveCount(2);
+  await expect(options(page, "settings").nth(0)).toHaveAccessibleName("Setting Accounts");
+  await expect(options(page, "settings").nth(1)).toHaveAccessibleName("Setting Gateway");
+  await expect(announcer(page)).toHaveText("2 results: 2 settings.");
   // Only Settings found something. The message reply was cut short (`src=truncated`), so Messages
   // is its heading, with no count, and the action that searches further; nothing else is drawn.
   await expect(palette(page).locator(".s-group .s-group-name")).toHaveText([
     "Messages",
-    "Settings · 1",
+    "Settings · 2",
   ]);
   await expect(options(page, "messages")).toHaveText(["Search each bot for more"]);
   await expect(palette(page)).not.toContainText("No matches in");

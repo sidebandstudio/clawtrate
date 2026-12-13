@@ -1,5 +1,2 @@
 # CI's third e2e shard: see 1.txt. It also runs every spec file that no list names.
-rail-tasks.spec.ts
-ui-cards.spec.ts
 started-task.spec.ts
-connect-phone.spec.ts

@@ -1,7 +1,9 @@
 // A bot made with a job (#1444, F-627) in the fixture mode: New bot's field for what the bot is
 // for, refused while empty and filled; the new bot's first conversation, which opens with its
-// setup message sent; the line when that message wasn't sent; and the job's row in Settings.
+// setup message sent; the line when that message wasn't sent; and the job's row in Settings. The
+// fixture is made the engine's (visual/bots-helpers.ts).
 import { test, type Page } from "@playwright/test";
+import { onEngine } from "./bots-helpers.ts";
 import {
   contextFor,
   expect,
@@ -27,7 +29,7 @@ async function toAccount(page: Page) {
   await dialog(page).getByRole("button", { name: "Next" }).click();
   await expect(dialog(page).getByRole("heading", { name: "Account", level: 2 })).toBeVisible();
   await dialog(page)
-    .getByRole("radio", { name: /^OpenAI · Work/ })
+    .getByRole("radio", { name: /^Your ChatGPT plan/ })
     .click();
 }
 
@@ -39,6 +41,7 @@ for (const size of [WIDE, PHONE]) {
       page,
     }) => {
       await openFixture(page, ADMIN, "dark");
+      await onEngine(page);
       await page.keyboard.press("ControlOrMeta+n");
       const job = dialog(page).getByRole("textbox", { name: "What is it for?" });
       await expect(job).toHaveAttribute(
@@ -62,13 +65,14 @@ for (const size of [WIDE, PHONE]) {
       page,
     }) => {
       await openFixture(page, ADMIN, "dark");
+      await onEngine(page);
       await toAccount(page);
       await dialog(page).getByRole("button", { name: "Create and set up" }).click();
       await expect(dialog(page)).toHaveCount(0);
       const mine = page.locator('.msg[data-role="user"]');
       await expect(mine).toHaveCount(1);
-      await expect(mine).toContainText(`What you're for: ${JOB}`);
-      await expect(mine).toContainText("Please set yourself up for this.");
+      // The job is the bot's own instructions already: the ask doesn't repeat it.
+      await expect(mine).toHaveText("Set yourself up for the job you were made for.");
       const sent = await page.evaluate(
         () =>
           (
@@ -84,6 +88,7 @@ for (const size of [WIDE, PHONE]) {
       page,
     }) => {
       await openFixture(page, `${ADMIN}&firstmsg=refused`, "dark");
+      await onEngine(page);
       await toAccount(page);
       await dialog(page).getByRole("button", { name: "Create and set up" }).click();
       await expect(dialog(page)).toHaveCount(0);
@@ -98,6 +103,7 @@ for (const size of [WIDE, PHONE]) {
 
     test("F-627: the job shows in the bot's Settings, and changes in place", async ({ page }) => {
       await openFixture(page, `${ADMIN}&job=${encodeURIComponent(JOB)}`, "dark");
+      await onEngine(page);
       if (!(await page.getByTestId("work-panel").isVisible()))
         await page.keyboard.press("ControlOrMeta+\\");
       await page.getByRole("tab", { name: "Settings" }).click();
@@ -121,6 +127,7 @@ for (const size of [WIDE, PHONE]) {
         "scene=main&access=admin&nojob=1&bot=marlow&task=agent:marlow:main&panel=closed",
         "dark",
       );
+      await onEngine(page);
       const line = page.getByTestId("job-line");
       await expect(line).toContainText("Marlow has no job yet.");
       // Quiet: the composer is there to send from.
@@ -171,6 +178,7 @@ for (const size of [WIDE, PHONE]) {
         "scene=main&access=admin&nojob=1&jobfail=1&bot=marlow&task=agent:marlow:main&panel=closed",
         "dark",
       );
+      await onEngine(page);
       await expect(page.getByTestId("job-line")).toContainText("Marlow has no job yet.");
       await settle(page);
       await expect(page).toHaveScreenshot(`bot-job-no-job-line-dark-${size.name}.png`);
@@ -180,6 +188,7 @@ for (const size of [WIDE, PHONE]) {
       page,
     }) => {
       await openFixture(page, `${ADMIN}&job=${encodeURIComponent(JOB)}&jobfail=1`, "dark");
+      await onEngine(page);
       if (!(await page.getByTestId("work-panel").isVisible()))
         await page.keyboard.press("ControlOrMeta+\\");
       await page.getByRole("tab", { name: "Settings" }).click();

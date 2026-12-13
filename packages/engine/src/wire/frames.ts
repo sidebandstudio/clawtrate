@@ -101,6 +101,25 @@ export interface Message {
 /** A message's `commandId` is at most this long, as a command's id is; a client drops a longer one. */
 export const MAX_MESSAGE_COMMAND_ID_CHARS = 256;
 
+/**
+ * An `import.start` command's own id, as an app makes one for each press: `import-start:` and 128
+ * random bits in lowercase hex, never sent with any other kind and never shown to another app. Only
+ * a start sent under such an id can be settled (`import.settle`); one under any other id stays
+ * readable (`import.started`). Holding one is not proof of having sent it: settling is `manage`'s
+ * authority, and the id only names the start.
+ */
+export const START_ID = /^import-start:[0-9a-f]{32}$/;
+export const isStartId = (id: unknown): id is string => typeof id === "string" && START_ID.test(id);
+/**
+ * The one id `import.settle` is sent under for the start `startId`, made from it, so a settle's id
+ * can only ever name that start: a repeat is the same settle, never another one's answer.
+ */
+export const settleIdOf = (startId: string): string =>
+  `import-settle:${startId.slice("import-start:".length)}`;
+const SETTLE_ID = /^import-settle:[0-9a-f]{32}$/;
+export const isSettleId = (id: unknown): id is string =>
+  typeof id === "string" && SETTLE_ID.test(id);
+
 /** A reaction is at most this many bytes in UTF-8. */
 /** The most of a call's input, as JSON, a work item keeps (`WorkItem.input`). */
 export const ITEM_INPUT_MAX_BYTES = 64 * 1024;
@@ -456,6 +475,31 @@ export interface Turn {
    * started, in the order they were started; only those a Stop reached. Not there when none.
    */
   handoffs?: HandoffOutcome[];
+  /**
+   * For a turn that stopped on a usage limit, the retry a person asked for: `at`, when it is
+   * queued; `scheduled` until then, `queued` once its own turn is (`retryTurnId`, whose own status
+   * says how it went), `cancelled` with `why`. Not there for a turn with none.
+   */
+  retry?: TurnRetry;
+  /** On a retry's own turn: the failed turn it tries again. Its message is that turn's. */
+  retryOf?: string;
+}
+
+/**
+ * Why a retry was cancelled before its turn began: a new message in its task, a Stop, its bot
+ * moved to another subscription, cancelled by a person, a later turn in its task, its bot unable to
+ * run on its subscription then, its turn, task or bot gone, or another folder confirmed in its
+ * subscription's place.
+ */
+export type RetryWhy =
+  "message" | "stop" | "moved" | "cancelled" | "not-latest" | "not-runnable" | "gone" | "folder";
+
+export interface TurnRetry {
+  at: number;
+  subscriptionId: string;
+  state: "scheduled" | "queued" | "cancelled";
+  why?: RetryWhy;
+  retryTurnId?: string;
 }
 
 /**
@@ -743,6 +787,10 @@ export interface SubscriptionLimits {
 /** The longest name a subscription takes, one line. */
 export const SUBSCRIPTION_NAME_MAX_CHARS = 60;
 
+/** Why `subscription.rename` with `was` is refused: its name is no longer the one the screen read. */
+export const renamedMeanwhile = (name: string): string =>
+  `It was renamed to ${name} in the meantime.`;
+
 /**
  * A subscription's own sign-in, as its program's last finished look of it found it: a default
  * one's from its agent's looks, a named one's from looks on its own home, never another's. `state`
@@ -960,6 +1008,11 @@ export interface Shell {
   tunnel?: ShellTunnel;
   /** The engine on the local network; absent from an engine that cannot listen there. */
   lan?: ShellLan;
+  /**
+   * True only when the engine knows it runs under its own service, so it goes on whether or not
+   * Clawtrate is open; false whenever that is not certain. Absent from an engine before it.
+   */
+  runsOnItsOwn?: boolean;
 }
 
 /**

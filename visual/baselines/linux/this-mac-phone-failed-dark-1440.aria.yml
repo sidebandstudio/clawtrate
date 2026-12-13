@@ -28,6 +28,11 @@
       - button "Try again"
       - alert: Clawtrate couldn't turn this on. Press Try again.
       - button "Have a secure address?"
+    - region "Paired devices":
+      - heading "Paired devices" [level=4]
+      - text: iPhone Connected
+      - button "Rename iPhone": Rename
+      - button "Remove iPhone": Remove
     - button "Details"
   - status
 - navigation "Bots":

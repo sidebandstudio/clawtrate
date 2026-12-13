@@ -7,8 +7,10 @@ import { subscriptionDeciders } from "./subscriptions/record.ts";
 import { TASK_DECIDERS } from "./tasks/commands.ts";
 import { MAIN_TASK_DECIDERS } from "./tasks/main.ts";
 import { IMPORT_DECIDERS, IMPORT_WORK_DECIDERS } from "./import/record.ts";
+import { IMPORT_SETTLE_DECIDERS } from "./import/started.ts";
 import { PUT_DECIDERS } from "./tools/put.ts";
 import { TOOL_DECIDERS } from "./tools/record.ts";
+import { RETRY_DECIDERS } from "./turns/retry.ts";
 import {
   FIRST_MESSAGE_FILES,
   firstMessage,
@@ -50,6 +52,7 @@ export const DECIDERS: Record<string, Decider> = {
   },
 
   ...TURN_DECIDERS,
+  ...RETRY_DECIDERS,
 
   /** A message reaches only a ready bot's task. */
   "message.send"(state, command, newId) {
@@ -68,6 +71,7 @@ export const DECIDERS: Record<string, Decider> = {
   ...BOT_COMMANDS_DECIDERS,
   ...IMPORT_DECIDERS,
   ...IMPORT_WORK_DECIDERS,
+  ...IMPORT_SETTLE_DECIDERS,
   ...TOOL_DECIDERS,
   ...PUT_DECIDERS,
   ...CHECKIN_DECIDERS,
