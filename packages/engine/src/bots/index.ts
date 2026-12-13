@@ -77,6 +77,7 @@ import {
   hasForbiddenControlCharacter,
   INSTRUCTIONS_CONTROL_REFUSED,
   INSTRUCTIONS_MAX_BYTES,
+  KNOWN_AGENTS,
   SOUL_CONTROL_REFUSED,
   SOUL_MAX_BYTES,
   type FolderEntry,
@@ -447,7 +448,7 @@ export const checkSoul = (text: unknown): string =>
 
 /** The bot's `AGENTS.md` as it is now, its bytes; empty when it has none. Never through a link. */
 function instructionsOf(root: string, id: string): Uint8Array {
-  const { folders } = openBot(root, id);
+  const { folders } = openBot(root, id, "read");
   return readBytes(folders, "AGENTS.md", INSTRUCTIONS_MAX_BYTES)?.bytes ?? new Uint8Array();
 }
 
@@ -471,7 +472,7 @@ interface Copy {
  * large.
  */
 function readCopy(root: string, id: string): Copy {
-  const { folder, folders, bot } = openBot(root, id);
+  const { folder, folders, bot } = openBot(root, id, "read");
   let total = 0;
   let count = 0;
   const counted = (bytes: Uint8Array): Uint8Array => {
@@ -647,11 +648,15 @@ export function createBot(root: string, input: NewBot, given: Partial<FolderCall
 function openBot(
   root: string,
   id: string,
-  repair = false,
+  how: "read" | "write" | "repair" = "write",
 ): { folder: string; folders: Folder[]; bot: Bot } {
+  const repair = how === "repair";
   const { folder, folders } = botFolder(root, id);
   const read = readFile(folders, "bot.json", BOT_JSON_MAX_BYTES);
-  const bot = read === undefined ? undefined : parseBot(read.text, id);
+  // Read, a bot of any agent this engine knows opens, one a newer build made among them; work that
+  // writes in it takes only an agent this engine offers, so such a bot's folder is never changed.
+  const kinds = how === "read" ? KNOWN_AGENTS : AGENTS;
+  const bot = read === undefined ? undefined : parseBot(read.text, id, kinds);
   if (read === undefined || bot === undefined) throw new BotError("invalid", "not a bot");
   if (repair && read.text !== botJson(bot)) writeFile(folders, "bot.json", botJson(bot));
   if (repair && entryAt(join(folder, "CLAUDE.md")) === undefined) {
@@ -669,11 +674,11 @@ function botFolder(root: string, id: string): { folder: string; folders: Folder[
 
 /** The bot's `bot.json`. It writes nothing. */
 export const readBot = (root: string, id: string): Bot =>
-  guard(label(id), () => openBot(root, id).bot);
+  guard(label(id), () => openBot(root, id, "read").bot);
 
 /** As `readBot`, then writes the engine's own files again where they differ from the engine's. */
 export const repairBot = (root: string, id: string): Bot =>
-  guard(label(id), () => openBot(root, id, true).bot);
+  guard(label(id), () => openBot(root, id, "repair").bot);
 
 /**
  * Every bot under the root, by folder name. Folders whose names begin with a dot are skipped; a
@@ -784,7 +789,7 @@ const hashOf = (read: ReadResult | undefined): string | null =>
 /** One of the bot's instruction or memory files, by name, such as `SOUL.md` or `memory/notes.md`. */
 export function readBotFile(root: string, id: string, name: string): BotFile {
   return guard(label(id), () => {
-    const read = readOwn(openBot(root, id).folder, name, BOT_FILE_MAX_BYTES);
+    const read = readOwn(openBot(root, id, "read").folder, name, BOT_FILE_MAX_BYTES);
     return { text: read?.text ?? "", hash: hashOf(read) };
   });
 }
@@ -800,7 +805,7 @@ export function readBotFileBytes(
 ): { bytes: Uint8Array | null; hash: string | null } {
   return guard(label(id), () => {
     const parts = ownFile(name);
-    const folders = walk(openBot(root, id).folder, parts.slice(0, -1), false);
+    const folders = walk(openBot(root, id, "read").folder, parts.slice(0, -1), false);
     const read =
       folders === undefined
         ? undefined
@@ -886,7 +891,7 @@ export function ownSkillFiles(
   let listed: Set<string>;
   let placed: Map<string, string>;
   try {
-    folder = openBot(root, id).folder;
+    folder = openBot(root, id, "read").folder;
     const skills = join(folder, "skills");
     listed = new Set(entryAt(skills)?.isDirectory() === true ? readdirSync(skills) : []);
     // The first place that has it: `.claude/skills` before `.agents/skills`.
@@ -927,7 +932,7 @@ export function readBotSkill(root: string, id: string, name: string): string | u
   return guard(label(id), () => {
     const [file] = ownSkillFiles(root, id, [name]);
     if (file === undefined) return undefined;
-    return readOwn(openBot(root, id).folder, file, BOT_FILE_MAX_BYTES)?.text;
+    return readOwn(openBot(root, id, "read").folder, file, BOT_FILE_MAX_BYTES)?.text;
   });
 }
 
@@ -937,7 +942,7 @@ export function readBotSkill(root: string, id: string, name: string): string | u
  */
 export function listBotFiles(root: string, id: string): BotFileEntry[] {
   return guard(label(id), () => {
-    const { folder } = openBot(root, id);
+    const { folder } = openBot(root, id, "read");
     const names = [...OWN_FILES];
     const below = (parts: string[]) =>
       readdirSync(join(folder, ...parts), { withFileTypes: true }).filter(
@@ -1002,7 +1007,7 @@ function partsInside(path: string): string[] {
 export function readBotBytes(root: string, id: string, path: string, max: number): Uint8Array {
   return guard(label(id), () => {
     const parts = partsInside(path);
-    const folders = walk(openBot(root, id).folder, parts.slice(0, -1), false);
+    const folders = walk(openBot(root, id, "read").folder, parts.slice(0, -1), false);
     const read = folders && readBytes(folders, parts.at(-1) as string, max);
     if (read === undefined) throw new BotError("not-found", "no such file");
     return read.bytes;
@@ -1024,7 +1029,7 @@ export function readBotPiece(
 ): FilePiece {
   return guard(label(id), () => {
     const parts = partsInside(path);
-    const folders = walk(openBot(root, id).folders[0] as Folder, parts.slice(0, -1), false);
+    const folders = walk(openBot(root, id, "read").folders[0] as Folder, parts.slice(0, -1), false);
     const piece = folders && readPiece(folders, parts.at(-1) as string, offset, length, max);
     if (piece === undefined) throw new BotError("not-found", "no such file");
     return piece;
@@ -1042,7 +1047,7 @@ export function botPathFacts(root: string, id: string, paths: readonly string[])
   const none: PathFacts = { size: null, linked: false };
   let top: Folder;
   try {
-    top = openBot(root, id).folders[0] as Folder;
+    top = openBot(root, id, "read").folders[0] as Folder;
   } catch {
     return paths.map(() => none);
   }
@@ -1113,7 +1118,7 @@ export async function listBotFolder(
 ): Promise<{ entries: FolderEntry[]; next: string | null }> {
   const { parts, folders } = guard(label(id), () => {
     const parts = path === "" ? [] : partsInside(path);
-    const folders = walk(openBot(root, id).folders[0] as Folder, parts, false);
+    const folders = walk(openBot(root, id, "read").folders[0] as Folder, parts, false);
     if (folders === undefined) throw new BotError("not-found", "no such folder");
     return { parts, folders };
   });
@@ -1216,7 +1221,7 @@ export async function searchBotFolder(
   bounds: { maxEntries?: number; now?: () => number } = {},
 ): Promise<{ hits: { path: string; name: string }[]; complete: boolean }> {
   const { maxEntries = WORKSPACE_SEARCH_MAX_ENTRIES, now = Date.now } = bounds;
-  const top = guard(label(id), () => openBot(root, id).folder);
+  const top = guard(label(id), () => openBot(root, id, "read").folder);
   const folded = fold(query);
   const until = now() + WORKSPACE_SEARCH_MAX_MS;
   const hits: { path: string; name: string }[] = [];
@@ -1265,7 +1270,7 @@ export function readBotPicture(
   id: string,
 ): { file: PictureFile; bytes: Uint8Array } | undefined {
   return guard(label(id), () => {
-    const { folders, bot } = openBot(root, id);
+    const { folders, bot } = openBot(root, id, "read");
     if (typeof bot.picture !== "string") return undefined;
     const read = readBytes(folders, bot.picture, PICTURE_MAX_BYTES);
     if (read === undefined) return undefined;

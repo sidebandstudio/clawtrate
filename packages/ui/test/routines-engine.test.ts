@@ -1,6 +1,6 @@
-// The Routines page on the engine: the same page and controls as on a gateway, one routine on and
-// one paused; a chosen bot has no check-ins of its own above its routines there. What the engine
-// doesn't keep isn't drawn, and its own targets, outcomes and reasons are. Made-up routines.
+// The Routines page on the engine: one routine on and one paused; a chosen bot has no check-ins of
+// its own above its routines. What the engine doesn't keep isn't drawn, and its own targets,
+// outcomes and reasons are. Made-up routines.
 import {
   initialState,
   type Bot,
@@ -84,9 +84,8 @@ const run = (over: Partial<RoutineRun>): RoutineRun => ({
   ...over,
 });
 
-/** The state on the engine, or a gateway's, with `routines` listed. */
+/** The state on the engine, with `routines` listed. */
 function stateOf(
-  engine: boolean,
   routines: Routine[],
   over: { connection?: Partial<ConnectionState>; tasks?: Task[] } = {},
 ): ClawtrateState {
@@ -97,7 +96,9 @@ function stateOf(
       status: "connected",
       canWrite: true,
       canAdmin: true,
-      ...(engine ? { engine: true, scopes: ["owner"], computer: "this Mac" } : {}),
+      engine: true,
+      scopes: ["owner"],
+      computer: "this Mac",
       ...over.connection,
     },
     bots: [bot],
@@ -125,6 +126,8 @@ function view(state: ClawtrateState, nav: Partial<RoutinesNav> = {}): string {
     createElement(RoutinesView, {
       state,
       info,
+      // The fixture's verified engine.
+      owner: state.connection.gatewayId,
       nav: { ...ROUTINES_HOME, ...nav },
       onNav: () => {},
       onClose: () => {},
@@ -134,14 +137,13 @@ function view(state: ClawtrateState, nav: Partial<RoutinesNav> = {}): string {
     }),
   );
 }
-const draw = (engine: boolean, chosen: string | null = null) =>
-  view(stateOf(engine, LISTED), { bot: chosen });
+const draw = (chosen: string | null = null) => view(stateOf(LISTED), { bot: chosen });
 
-const editor = (engine: boolean, editing?: Routine) => {
+const editor = (editing?: Routine) => {
   // A dialog notes what had focus as it opens.
   vi.stubGlobal("document", { activeElement: null });
   onTestFinished(() => void vi.unstubAllGlobals());
-  const state = stateOf(engine, editing === undefined ? LISTED : [editing]);
+  const state = stateOf(editing === undefined ? LISTED : [editing]);
   return render(
     state,
     createElement(Editor, {
@@ -169,54 +171,46 @@ const options = (html: string, id: string) =>
   ].map(([, value, words]) => `${value}: ${words}`);
 
 describe("the Routines page on the engine", () => {
-  it("shows the list, its switches and New routine, as a gateway's does", () => {
-    const engine = draw(true);
-    const gateway = draw(false);
+  it("shows the list, its switches and New routine", () => {
+    const engine = draw();
     expect(engine).toContain("New routine");
-    expect(rows(engine)).toHaveLength(2);
-    expect(rows(engine)).toEqual(rows(gateway));
+    expect(rows(engine)).toEqual([
+      "Morning check runs on schedule: true",
+      "Brought over runs on schedule: false",
+    ]);
     expect(engine.match(/data-testid="routine-row"/g)).toHaveLength(2);
   });
 
-  it("leaves out a chosen bot's own check-ins on the engine only", () => {
-    expect(draw(false, "otto")).toContain('data-testid="routines-check-ins"');
-    expect(draw(true, "otto")).not.toContain('data-testid="routines-check-ins"');
+  it("leaves out a chosen bot's own check-ins", () => {
+    expect(draw("otto")).not.toContain('data-testid="routines-check-ins"');
   });
 
-  it("offers the engine's two targets and no delivery in the editor; a gateway's is unchanged", () => {
-    const engine = editor(true);
+  it("offers the engine's two targets and no delivery in the editor", () => {
+    const engine = editor();
     expect(options(engine, "e-target")).toEqual([
       "isolated: A new task each run",
       "other: The same task every time",
     ]);
     expect(engine).not.toContain('id="e-results"');
     expect(engine).not.toContain('id="e-tz"');
-
-    const gateway = editor(false);
-    expect(gateway).not.toContain('id="e-target"');
-    expect(gateway).toContain("A new conversation each time");
-    expect(gateway).toContain('id="e-results"');
   });
 
   it("says a run that sent its message started, in no tone of its own", () => {
     expect(runOutcome(run({ status: "ok" }), true)).toEqual({ text: "Started", mark: null });
-    expect(runOutcome(run({ status: "ok" }), false).text).toBe("Succeeded");
     const ran = { ...LISTED[0]!, lastRunAt: Date.now() - 60_000, lastStatus: "ok" as const };
-    const label = (engine: boolean) =>
-      view(stateOf(engine, [ran])).match(/aria-label="(Morning check[^"]*)"/)?.[1];
-    expect(label(true)).toMatch(/started$/);
-    expect(label(false)).toMatch(/succeeded$/);
+    const label = view(stateOf([ran])).match(/aria-label="(Morning check[^"]*)"/)?.[1];
+    expect(label).toMatch(/started$/);
   });
 
   it("shows a skipped or failed run's own reason under its outcome", () => {
     const reason = "Its last run has not finished.";
-    const skipped = view(stateOf(true, LISTED), {
+    const skipped = view(stateOf(LISTED), {
       routine: "r1",
       run: run({ status: "skipped", error: reason }),
     });
     expect(skipped).toContain("<strong>Skipped</strong>");
     expect(skipped).toContain(`<p data-testid="run-summary">${reason}</p>`);
-    const failed = view(stateOf(true, LISTED), {
+    const failed = view(stateOf(LISTED), {
       routine: "r1",
       run: run({ status: "error", error: "That bot is not ready." }),
     });
@@ -231,8 +225,7 @@ describe("the Routines page on the engine", () => {
       ...(key === undefined ? {} : { sharedSessionKey: key }),
     });
     const task = { key: "task-7", botId: "otto", title: "Garden" } as unknown as Task;
-    const page = (each: Routine) =>
-      view(stateOf(true, [each], { tasks: [task] }), { routine: each.id });
+    const page = (each: Routine) => view(stateOf([each], { tasks: [task] }), { routine: each.id });
     expect(page(one("task-7"))).toMatch(/data-testid="routine-task"[^>]*>Runs in “Garden”</);
     expect(page(one())).toContain("Runs in one task, made at its first run.");
     const gone = page(one("task-9"));
@@ -240,27 +233,19 @@ describe("the Routines page on the engine", () => {
     expect(gone).not.toContain("task-9");
   });
 
-  it("leaves out what the engine doesn't keep on a routine's page; a gateway's is unchanged", () => {
+  it("leaves out what the engine doesn't keep on a routine's page", () => {
     const facts = (html: string) => [...html.matchAll(/<dt>([^<]+)<\/dt>/g)].map(([, dt]) => dt);
-    expect(facts(view(stateOf(true, LISTED), { routine: "r1" }))).toEqual(["Schedule", "Next run"]);
-    expect(facts(view(stateOf(false, LISTED), { routine: "r1" }))).toEqual([
-      "Schedule",
-      "Next run",
-      "Runs in",
-      "Results",
-      "Triggers",
-    ]);
+    expect(facts(view(stateOf(LISTED), { routine: "r1" }))).toEqual(["Schedule", "Next run"]);
   });
 
   it("says routines run only while the app is open, for an engine on this computer only", () => {
     const line = "Routines on this Mac run only while Clawtrate is open.";
-    expect(draw(true)).toContain(line);
-    const paired = stateOf(true, LISTED, { connection: { scopes: [], computer: "Ada's Mac" } });
+    expect(draw()).toContain(line);
+    const paired = stateOf(LISTED, { connection: { scopes: [], computer: "Ada's Mac" } });
     expect(view(paired)).not.toContain("only while Clawtrate is open");
-    expect(draw(false)).not.toContain("only while Clawtrate is open");
   });
 
-  it("says each sent run by how its turn went, and its last one on its row; a gateway's are unchanged", () => {
+  it("says each sent run by how its turn went, and its last one on its row", () => {
     answer([
       run({ runId: "a", turn: "running" }),
       run({ runId: "b", turn: "done" }),
@@ -272,24 +257,17 @@ describe("the Routines page on the engine", () => {
       [...html.matchAll(/class="r-run-how"(?: data-tone="(\w+)")?>([^<]+)</g)].map(
         ([, tone, text]) => (tone === undefined ? text : `${text} (${tone})`),
       );
-    expect(outcomes(view(stateOf(true, LISTED), { routine: "r1" }))).toEqual([
+    expect(outcomes(view(stateOf(LISTED), { routine: "r1" }))).toEqual([
       "Running",
       "Done",
       "Stopped",
       "Started",
       "Failed: It ran out. (danger)",
     ]);
-    expect(outcomes(view(stateOf(false, LISTED), { routine: "r1" }))).toEqual([
-      "Succeeded",
-      "Succeeded",
-      "Succeeded",
-      "Succeeded",
-      "Failed: It ran out. (danger)",
-    ]);
 
-    const last = (over: Partial<Routine>, engine = true) => {
+    const last = (over: Partial<Routine>) => {
       const ran = { ...LISTED[0]!, lastRunAt: Date.now() - 60_000, lastStatus: "ok" as const };
-      return view(stateOf(engine, [{ ...ran, ...over }])).match(
+      return view(stateOf([{ ...ran, ...over }])).match(
         /aria-label="Morning check[^"]*, (\w+)"/,
       )?.[1];
     };
@@ -298,21 +276,20 @@ describe("the Routines page on the engine", () => {
     expect(last({ lastTurn: "stopped" })).toBe("stopped");
     expect(last({})).toBe("started");
     expect(last({ lastStatus: "error", lastError: "It ran out." })).toBe("failed");
-    expect(last({}, false)).toBe("succeeded");
   });
 
   it("says a routine its bot made was made by it, on its row and its page; a person's says nothing", () => {
     const made = { ...LISTED[0]!, madeBy: "bot" as const };
-    const list = view(stateOf(true, [made, LISTED[1]!]));
+    const list = view(stateOf([made, LISTED[1]!]));
     expect(list).toMatch(/aria-label="Morning check, Otto, [^"]*, made by Otto"/);
     expect(list.match(/ · Made by Otto/g)).toHaveLength(1);
-    expect(view(stateOf(true, [made]), { routine: "r1" })).toMatch(/>Made by Otto<\/p>/);
-    const person = view(stateOf(true, LISTED), { routine: "r1" });
+    expect(view(stateOf([made]), { routine: "r1" })).toMatch(/>Made by Otto<\/p>/);
+    const person = view(stateOf(LISTED), { routine: "r1" });
     expect(person).toMatch(/>Otto<\/p>/);
     expect(person).not.toContain("Made by");
   });
 
-  it("says a routine's page and runs without \"gateway\" on the engine; a gateway's are unchanged", () => {
+  it('says a routine\'s page and runs without "gateway"', () => {
     const cron = {
       ...LISTED[0]!,
       schedule: {
@@ -324,13 +301,12 @@ describe("the Routines page on the engine", () => {
         name: null,
       },
     };
-    const page = (engine: boolean) => view(stateOf(engine, [cron]), { routine: "r1" });
-    expect(page(true)).toContain("<small>in cron format</small>");
-    expect(page(false)).toContain("<small>in the gateway&#x27;s cron format</small>");
+    const page = view(stateOf([cron]), { routine: "r1" });
+    expect(page).toContain("<small>in cron format</small>");
 
     // A run's own conversation, read: the routine's message heads it.
-    const sent = (engine: boolean) => {
-      const each = run({ sessionKey: engine ? "task-1" : "agent:otto:cron:r1:run:run-1" });
+    const sent = (() => {
+      const each = run({ sessionKey: "task-1" });
       answer([each], {
         status: "kept",
         message: "Look.",
@@ -338,40 +314,27 @@ describe("the Routines page on the engine", () => {
         items: [],
         omitted: 0,
       });
-      return view(stateOf(engine, LISTED), { routine: "r1", run: each });
-    };
-    expect(sent(true)).toContain("The routine&#x27;s message, as it was sent");
-    expect(sent(false)).toContain("Scheduled message, as the gateway recorded it");
+      return view(stateOf(LISTED), { routine: "r1", run: each });
+    })();
+    expect(sent).toContain("The routine&#x27;s message, as it was sent");
 
     // A run named by its start that the runs read now don't have.
-    const gone = (engine: boolean) => {
-      answer([run({})]);
-      return view(stateOf(engine, LISTED), { routine: "r1", run: { runAt: 5 } });
-    };
-    expect(gone(true)).toContain(
-      "This run isn&#x27;t among the latest 20 runs for this routine now.",
-    );
-    expect(gone(false)).toContain(
-      "This run isn&#x27;t among the 20 the gateway lists for this routine now.",
-    );
+    answer([run({})]);
+    const gone = view(stateOf(LISTED), { routine: "r1", run: { runAt: 5 } });
+    expect(gone).toContain("This run isn&#x27;t among the latest 20 runs for this routine now.");
 
-    for (const html of [page(true), sent(true), gone(true)]) expect(html).not.toMatch(/gateway/i);
+    for (const html of [page, sent, gone]) expect(html).not.toMatch(/gateway/i);
   });
 
-  it("says what the editor can't change of a schedule it can't edit; a gateway's says its own", () => {
+  it("says what the editor can't change of a schedule it can't edit", () => {
     // Every 90 seconds: no count of minutes or hours the editor offers.
     const odd = { ...LISTED[0]!, schedule: { ...LISTED[0]!.schedule, everyMs: 90_000 } };
-    const locked = (engine: boolean) =>
-      editor(engine, odd)
-        .match(/data-testid="locked">.*?<br\/>([^<]+)<\/div>/)?.[1]
-        ?.replaceAll("&#x27;", "'");
-    expect(locked(true)).toBe(
+    const locked = editor(odd)
+      .match(/data-testid="locked">.*?<br\/>([^<]+)<\/div>/)?.[1]
+      ?.replaceAll("&#x27;", "'");
+    expect(locked).toBe(
       "This schedule can't be changed in this editor. You can rename the routine and change its " +
         "instruction here. To run it at other times, make a new routine and delete this one.",
-    );
-    expect(locked(false)).toBe(
-      "This schedule was set on the gateway. You can rename the routine and change its " +
-        "instruction here; change its schedule on the gateway.",
     );
   });
 });

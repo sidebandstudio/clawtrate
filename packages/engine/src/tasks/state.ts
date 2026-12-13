@@ -153,10 +153,17 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
    */
   "task.deleted"(db, event) {
     const taskId = String(event.taskId);
+    db.prepare(
+      "DELETE FROM turn_homes WHERE turn_id IN (SELECT id FROM turns WHERE task_id = ?)",
+    ).run(taskId);
     for (const table of ["files", "task_changes", "items", "requests", "turns", "messages"]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(taskId);
     }
     cancelTaskEffects(db, "?", taskId, event.occurredAt, "The task was deleted.");
+    // What its turns' tools started goes with it; a task it was started by keeps its own row.
+    db.prepare("DELETE FROM handoffs WHERE source_task_id = ?").run(taskId);
+    // Its retries go with it: nothing is left to run.
+    db.prepare("DELETE FROM retries WHERE task_id = ?").run(taskId);
     db.prepare("DELETE FROM events WHERE task_id = ? AND sequence < ?").run(taskId, event.sequence);
     const deleted = db.prepare("DELETE FROM tasks WHERE id = ?").run(taskId);
     if (deleted.changes !== 1) throw new Error(`${event.kind} names no task`);
@@ -337,7 +344,8 @@ export const TASK_READERS: Record<string, Reader> = {
 
   /**
    * One work item of a task's turn, as a snapshot carries it, whatever page its turn is on: its
-   * detail as it was kept, cut when past `ITEM_DETAIL_MAX_BYTES`.
+   * detail as it was kept, cut when past `ITEM_DETAIL_MAX_BYTES`; and its call's input when one
+   * was kept, or `inputCut` when the program gave one too long to keep.
    */
   "task.item"(db, payload) {
     const taskId = optionalText(payload, "taskId");
@@ -355,6 +363,10 @@ export const TASK_READERS: Record<string, Reader> = {
       .prepare("SELECT * FROM items WHERE turn_id = ? AND id = ? AND task_id = ?")
       .get(turnId, itemId, taskId);
     if (row === undefined) return { refused: "That step is not in the turn." };
-    return { value: itemForWire(toItem(row)) };
+    const answer = itemForWire(toItem(row));
+    if (row.input_json == null) return { value: answer };
+    const input = JSON.parse(String(row.input_json)) as unknown;
+    if (input === null) return { value: { ...answer, inputCut: true } };
+    return { value: { ...answer, item: { ...answer.item, input } } };
   },
 };

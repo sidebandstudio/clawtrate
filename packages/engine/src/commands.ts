@@ -9,7 +9,13 @@ import { MAIN_TASK_DECIDERS } from "./tasks/main.ts";
 import { IMPORT_DECIDERS, IMPORT_WORK_DECIDERS } from "./import/record.ts";
 import { PUT_DECIDERS } from "./tools/put.ts";
 import { TOOL_DECIDERS } from "./tools/record.ts";
-import { FIRST_MESSAGE_FILES, firstMessage, TURN_DECIDERS } from "./turns/commands.ts";
+import { RETRY_DECIDERS } from "./turns/retry.ts";
+import {
+  FIRST_MESSAGE_FILES,
+  firstMessage,
+  TURN_DECIDERS,
+  whyNotRunnable,
+} from "./turns/commands.ts";
 import type { Command, Decider } from "./types.ts";
 
 const text = (command: Command, key: string): string | undefined => {
@@ -35,12 +41,17 @@ export const DECIDERS: Record<string, Decider> = {
     if (payload.text === undefined && payload.links === undefined) {
       return { events: [created], effects: [] };
     }
+    // Its first message is refused as `message.send` refuses one, before anything is kept: a new
+    // task has no model of its own.
+    const unsendable = whyNotRunnable(state, { botId, model: null });
+    if (unsendable !== undefined) return { refused: unsendable };
     const sent = firstMessage(state, taskId, title, payload, newId);
     if ("refused" in sent) return sent;
     return { events: [created, ...sent.events], effects: sent.effects };
   },
 
   ...TURN_DECIDERS,
+  ...RETRY_DECIDERS,
 
   /** A message reaches only a ready bot's task. */
   "message.send"(state, command, newId) {

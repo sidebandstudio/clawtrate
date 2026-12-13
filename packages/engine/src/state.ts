@@ -10,6 +10,7 @@ import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
 import { queueTurn, refreshTask, TURN_PROJECTORS, turnView } from "./turns/state.ts";
+import { RETRY_PROJECTORS, retryView } from "./turns/retry.ts";
 import type {
   LinkState,
   Message,
@@ -94,6 +95,7 @@ const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message =>
   checkInId: row.check_in_id == null ? null : String(row.check_in_id),
   line: row.line_json == null ? lineOf(row) : (JSON.parse(String(row.line_json)) as TaskLine),
   reactions: row.reactions_json == null ? [] : (JSON.parse(String(row.reactions_json)) as string[]),
+  commandId: row.command_id == null ? null : String(row.command_id),
   createdAt: Number(row.created_at),
   ordinal: Number(row.ordinal),
 });
@@ -177,6 +179,7 @@ export function stateView(db: DatabaseSync): StateView {
         });
     },
     ...turnView(db),
+    ...retryView(db),
     ...botView(db),
     ...makeView(db),
     ...importView(db),
@@ -201,7 +204,10 @@ function touchTask(db: DatabaseSync, event: StoredEvent): void {
   if (changed.changes !== 1) throw new Error(`${event.kind} names no task`);
 }
 
-/** Turn events only a person's command makes: the task they touch is read. */
+/**
+ * Turn events only a person's command makes: the task they touch is read. Not one a Stop of
+ * another task's turn made (`stoppedFrom`): that task is left read or unread as it was.
+ */
 const PERSON_TURN_EVENTS = [
   "turn.stopping",
   "turn.cancelled",
@@ -237,8 +243,8 @@ export const PROJECTORS: Record<string, Projector> = {
       : [];
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
-         ordinal, check_in_id, source, files_json, links_json, by_client, line_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -255,6 +261,8 @@ export const PROJECTORS: Record<string, Projector> = {
       links.length === 0 ? null : JSON.stringify(links),
       event.payload.byClient === true ? 1 : 0,
       event.payload.line == null ? null : JSON.stringify(event.payload.line),
+      // Only a message a client sent keeps the command that sent it.
+      event.payload.byClient === true ? event.commandId : null,
     );
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);
@@ -320,7 +328,7 @@ export const PROJECTORS: Record<string, Projector> = {
       kind,
       (db: DatabaseSync, event: StoredEvent) => {
         TURN_PROJECTORS[kind]?.(db, event);
-        markRead(db, event);
+        if (typeof event.payload.stoppedFrom !== "string") markRead(db, event);
       },
     ]),
   ),
@@ -330,6 +338,16 @@ export const PROJECTORS: Record<string, Projector> = {
   ...BOT_COMMANDS_PROJECTORS,
   ...IMPORT_PROJECTORS,
   ...TOOL_PROJECTORS,
+  // A retry's change can remove its own queued turn: the task's status follows.
+  ...Object.fromEntries(
+    Object.entries(RETRY_PROJECTORS).map(([kind, project]) => [
+      kind,
+      (db: DatabaseSync, event: StoredEvent) => {
+        project(db, event);
+        refreshTask(db, event);
+      },
+    ]),
+  ),
   ...PUT_PROJECTORS,
   ...CHECKIN_PROJECTORS,
   ...SUBSCRIPTION_PROJECTORS,

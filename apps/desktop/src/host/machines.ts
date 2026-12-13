@@ -48,7 +48,7 @@ import {
   type StepId,
   type Transport,
 } from "@clawtrate/machines";
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { windowSession } from "./engine-runtime.ts";
 import { throughSocket } from "./machine-socket.ts";
 import { keep as keepLatest } from "./phone-wifi.ts";
@@ -104,6 +104,18 @@ export function sealedMachineStore(path: string, box: SecretBox | null): Machine
   const sealed = async () => box !== null && (await box.available().catch(() => false));
   return {
     async load() {
+      // With no secure storage there is nothing to unseal: kept only while the app runs.
+      if (box === null) return held;
+      // Nothing held and no file saved: nothing to unseal, so secure storage is not asked, as it
+      // can wait on the person. A file there, or one that cannot be looked at, is read as before.
+      if (held === null) {
+        // Only "not found" says no file is there; any other error is no answer, and is read on.
+        const missing = await stat(path).then(
+          () => false,
+          (error: NodeJS.ErrnoException) => error.code === "ENOENT",
+        );
+        if (missing) return null;
+      }
       if (!(await sealed())) return held;
       try {
         const kept: unknown = JSON.parse(await box!.decrypt(await readFile(path)));
@@ -239,6 +251,13 @@ export function withSaved(
     at: view.at,
     tasks: waiting ? [key!] : [],
     url: view.url,
+    engineId: view.engineId,
+    // Only a view an older build kept proves whose its drafts were: one this build kept, never.
+    ...(view.draftsPerEngine
+      ? {}
+      : {
+          covers: Object.values(view.tasksByBot).flatMap((tasks) => tasks.map((task) => task.key)),
+        }),
     ...(chat !== null && view.place !== null ? { place: view.place } : {}),
   };
   return { ...state, connection: { ...state.connection, saved } };

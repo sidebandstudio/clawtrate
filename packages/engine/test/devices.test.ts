@@ -451,7 +451,7 @@ describe("migration 13", () => {
         tables.map((table) => [table, from.prepare(`SELECT * FROM ${table}`).all()]),
       );
     // A record from before the client's mark has none: the column comes back at its default.
-    db.exec("UPDATE messages SET by_client = 0");
+    db.exec("UPDATE messages SET by_client = 0, command_id = NULL");
     const before = read(db);
     // The later migrations' columns of the devices' table go with it.
     db.exec(`${BEFORE_MESSAGE_FILES} DROP TABLE devices;`);
@@ -604,6 +604,7 @@ function narrowSession(record: EngineRecord, scopes: Scope[]): string {
     lastSeenAt: 0,
     claimed: true,
     pushAddress: null,
+    pushChoices: null,
   });
   return token;
 }

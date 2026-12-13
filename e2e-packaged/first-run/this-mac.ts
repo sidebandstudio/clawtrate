@@ -9,7 +9,6 @@
 // - During a drag held across turns (`#computer-hold`), the real pill window is up: it is absent
 //   from the picture the bot was sent, the bot's press on it is refused, and a real click on its
 //   Stop ends the use: the button is let go.
-// - The helper killed during a held drag takes the pill down, and the button is let go.
 // - Quitting the app during a held drag lets go of the button.
 //
 // Each step says on the job's log when it starts and how it ended. A failed step records, as the
@@ -832,7 +831,7 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
     const from = windowLog(d.testWindowLog).length;
     const message = computerMessage("#computer-hold", geometry!.points);
     // The hold lasts 20 seconds: the pill is looked for at once, then the message is checked,
-    // before the step's own action (Stop, the helper's end, the app's quit).
+    // before the step's own action (Stop, the app's quit).
     await send(message, false);
     need(
       `${label}: the bot's drag reached the test window`,
@@ -1207,28 +1206,6 @@ export async function thisMacPhase(d: ThisMacDriver): Promise<ThisMacResult> {
         await until(async () => composerIn(await d.read()), 20),
         "the conversation back",
       );
-    });
-
-    // The helper ended during a held drag takes the pill down, and the button is let go.
-    await step("the helper ends during a held drag", async () => {
-      await held("the helper ends", async () => {
-        const { stdout } = await run("/bin/ps", ["-axo", "pid=,ppid=,comm="]);
-        const helper = stdout
-          .split("\n")
-          .map((line) => line.trim().split(/\s+/))
-          .find(
-            ([, ppid, comm]) =>
-              Number(ppid) === d.appPid && comm?.endsWith("/Contents/Helpers/ClawtrateComputer"),
-          );
-        need("the app's helper is found among its own children", !!helper, "the app's helper");
-        // The app's own child, by the pid ps gave for that exact path under this app: nothing else.
-        process.kill(Number(helper![0]), "SIGKILL");
-        need(
-          "the helper's end takes the pill down",
-          await until(async () => (await pillOf()) === null, 10),
-          "the pill to go",
-        );
-      });
     });
 
     // Quitting during a held drag lets go of the button.

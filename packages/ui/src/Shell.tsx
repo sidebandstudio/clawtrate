@@ -89,7 +89,13 @@ import { BotComputer } from "./setup/BotComputer.tsx";
 import { FirstRun } from "./setup/FirstRun.tsx";
 import { BringBotsOver, BringNotice, type View as BringView } from "./import/BringBotsOver.tsx";
 import { setBringOverHandler } from "./import/door.ts";
-import { connectedEngine, useBringOver, useFound, type ChosenNote } from "./import/run.ts";
+import {
+  connectedEngine,
+  runEnded,
+  useBringOver,
+  useFound,
+  type ChosenNote,
+} from "./import/run.ts";
 import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
 import {
   backToProviders,
@@ -129,6 +135,7 @@ import { DeviceRequestPrompt, DevicesAsking } from "./DeviceApproval.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { onQuotes } from "./quotes.ts";
 import { engineMachine } from "./format.ts";
+import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
 
 /**
  * Command for Try again on an open task: carries the failure text this view is retrying so the
@@ -204,6 +211,9 @@ export function Shell({
   const send = useCommand();
   // The view kept of a machine is there to read: its rows and chat act on nothing until it is live.
   const interactive = canWrite(state.connection, info) && state.connection.saved === undefined;
+  // Each task seen writable and in sync on the engine: kept here, past Settings and Routines, so a
+  // chat whose engine is coming back keeps its held composer when it is shown again.
+  const [confirmations, setConfirmations] = useState<Confirmations>(new Map());
 
   // The one-time offer of full control (setup-effortless.md §6): it opens once per gateway in
   // this window while it is unanswered, stays open while its request runs, and once closed
@@ -251,6 +261,39 @@ export function Shell({
   }, []);
 
   const [routines, setRoutines] = useState<RoutinesNav | null>(null);
+  // The engine or gateway last verified, by its id: kept while Routines is closed and while the
+  // connection is away, so Routines opened from a kept list still belongs to it. On a confirmed
+  // change of that id Routines is the new one's home, mounted anew: no page, filter, run, editor,
+  // menu, confirmation or read of the one before reaches it, even where the ids are the same on
+  // both. A reconnect, or the same identity at another address, keeps it.
+  const [lastVerified, setLastVerified] = useState<string | null>(state.connection.gatewayId);
+  const [routinesMount, setRoutinesMount] = useState(0);
+  const verifiedId = state.connection.status === "connected" ? state.connection.gatewayId : null;
+  if (verifiedId !== null && verifiedId !== lastVerified) {
+    if (lastVerified !== null) {
+      setRoutinesMount((n) => n + 1);
+      if (routines !== null) setRoutines(ROUTINES_HOME);
+    }
+    setLastVerified(verifiedId);
+  }
+  // Closing Routines lets the view's late replies go as well: one opened again is a new mount.
+  const [routinesWasOpen, setRoutinesWasOpen] = useState(false);
+  if ((routines !== null) !== routinesWasOpen) {
+    setRoutinesWasOpen(routines !== null);
+    if (routines === null) setRoutinesMount((n) => n + 1);
+  }
+  // The mount on screen now. What an older one calls when a reply it waited for comes back late
+  // (a delete, a save) does nothing: its place belongs to the machine before.
+  const routinesMountNow = useRef(routinesMount);
+  useLayoutEffect(() => {
+    routinesMountNow.current = routinesMount;
+  }, [routinesMount]);
+  const routinesNav = useCallback(
+    (next: RoutinesNav) => {
+      if (routinesMountNow.current === routinesMount) setRoutines(next);
+    },
+    [routinesMount],
+  );
   const routinesOpen = routines !== null;
   // A conversation that failed to draw shows none of the task: nothing is read while it does.
   const [conversationFailed, setConversationFailed] = useState(false);
@@ -838,18 +881,19 @@ export function Shell({
   const brought = bringOver.run;
   const broughtOver =
     brought !== null &&
-    brought.current === null &&
-    brought.queue.length === 0 &&
+    runEnded(brought) &&
     brought.results.some((result) => result.bots.some((bot) => bot.botId !== null));
   useEffect(() => {
     if (broughtOver) gatewaySeen();
   }, [broughtOver, gatewaySeen]);
-  // First run closed: back to Settings › Providers when it was opened from there.
+  // First run closed: back to Settings › Providers, or to New bot's draft, when opened from there.
   const closeAgentsPage = useCallback(() => {
     const back = backToProviders(agentsPage);
+    const toNewBot = agentsPage !== false && agentsPage?.from === "new-bot";
     setAgentsPage(false);
     gatewaySeen();
     if (back) onOpenSettings("accounts");
+    else if (toNewBot) setNewBot("regular");
   }, [agentsPage, gatewaySeen, onOpenSettings]);
   // Opened from Providers, it closed by itself once the record showed its agent signed in: back
   // there, once for each such close.
@@ -1168,6 +1212,14 @@ export function Shell({
 
   // One connection state drives the strip, the footer and the composer.
   const transcript = taskKey ? state.transcripts[taskKey] : undefined;
+  const confirmedNext = nextConfirmations(
+    confirmations,
+    state.connection,
+    interactive,
+    taskKey,
+    transcript,
+  );
+  if (confirmedNext !== confirmations) setConfirmations(confirmedNext);
 
   const openFromSearch = useCallback(
     (target: SearchTarget) => {
@@ -1687,16 +1739,20 @@ export function Shell({
             cover
           ) : routines ? (
             <PanelBoundary
-              key="routines"
+              key={`routines:${routinesMount}`}
               back={{ label: "Close Routines", onClick: closeRoutines }}
             >
               <RoutinesView
                 state={state}
                 info={info}
+                owner={lastVerified}
                 nav={routines}
-                onNav={setRoutines}
-                onClose={closeRoutines}
+                onNav={routinesNav}
+                onClose={() => {
+                  if (routinesMountNow.current === routinesMount) closeRoutines();
+                }}
                 onOpenTask={(botId, key) => {
+                  if (routinesMountNow.current !== routinesMount) return;
                   selection.selectTask(botId, key, mapSessionRow({ key, agentId: botId }));
                   openDetail();
                 }}
@@ -1715,6 +1771,7 @@ export function Shell({
                 <ThreadLinksContext.Provider value={threadLinks}>
                   <WorkLinksContext.Provider value={workLinks}>
                     <Conversation
+                      confirmations={confirmations}
                       task={task}
                       bot={bot}
                       taskCount={selection.tasks.length}
@@ -1884,6 +1941,7 @@ export function Shell({
             connection={state.connection}
             info={info}
             first={newBot === "first"}
+            canSetUp={interactive && engineAgents.length > 0}
             onClose={() => setNewBot(null)}
             // A bot made on the plan, then undone: Delete bot… as anywhere, with its confirmation.
             onDeleteBot={(each) => {
@@ -1985,6 +2043,13 @@ export function Shell({
             onShow={openBring}
             onRetry={bringOver.retry}
             onClose={bringOver.clear}
+            startUnsureOn={
+              bringOver.startUnsure ? (state.connection.computer ?? "this computer") : null
+            }
+            onCloseStartUnsure={bringOver.dismissStartUnsure}
+            where={state.connection.computer ?? "this computer"}
+            onCheckAgain={bringOver.checkAgain}
+            onDismiss={bringOver.dismissNotice}
           />
         )}
         {botComputer !== null && (

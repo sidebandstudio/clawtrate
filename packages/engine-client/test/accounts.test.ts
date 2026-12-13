@@ -11,7 +11,7 @@ import { ENGINE_AGENT_NAMES, engineState, firstBotModel } from "../../ui/src/bot
 import { foldAccounts } from "../src/fold/accounts.ts";
 import { welcomed } from "../src/fold/connection.ts";
 import { accountIdOf, AGENT_NAMES, DEFAULT_MODEL, defaultModelName } from "../src/index.ts";
-import { engine, peer, stamp, until } from "./engine.ts";
+import { connected, engine, peer, stamp, until } from "./engine.ts";
 
 const READ = { gatewayId: "engine", target: 1, connectedAt: 9 };
 
@@ -213,6 +213,7 @@ describe("accounts on the engine", () => {
   it("makes a bot on an added subscription as New bot sends it, with no model, and it answers", async () => {
     const { address, agent } = await engine([[{ type: "say", pieces: ["Hello", " there"] }]]);
     const me = await peer(address);
+    await connected(me.client);
     const home = realpathSync(tempDir("engine-client-codex-"));
     const { made } = await me.client.command("subscription.add", {
       agent: "codex",
@@ -328,6 +329,7 @@ describe("accounts on the engine", () => {
     const run = await until(me.client, (state) =>
       state.transcripts[key]?.runs.find((each) => each.state === "failed"),
     );
-    expect(run.error).toEqual({ message: "No codex.", kind: "not-found" });
+    // On the agent's default, the one it was to run on.
+    expect(run.error).toEqual({ message: "No codex.", kind: "not-found", subscription: "codex" });
   });
 });

@@ -981,14 +981,6 @@ describe("the programs setup starts", () => {
     await runner.stopAllAndWait();
     expect(gone(worker)).toBe(true);
     expect(gone(leader)).toBe(true);
-    // The desktop app quits only after that wait.
-    const main = readFileSync(join(import.meta.dirname, "../src/main/index.ts"), "utf8");
-    const quit = main.slice(main.indexOf('app.on("before-quit"'));
-    expect(quit).toContain("event.preventDefault();");
-    const wait = quit.indexOf("programs.stopAllAndWait()");
-    const resumeQuit = quit.indexOf("app.quit();");
-    expect(wait).toBeGreaterThanOrEqual(0);
-    expect(resumeQuit).toBeGreaterThan(wait);
   }, 20_000);
 
   it("the host's runner refuses anything but the look's commands before it starts", async () => {

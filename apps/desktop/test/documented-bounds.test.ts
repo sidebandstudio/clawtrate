@@ -63,6 +63,7 @@ import * as diagnostics from "../../../packages/core/src/diagnostics.ts";
 import * as computer from "../../../packages/core/src/computer.ts";
 import * as computerLimits from "../../../packages/core/src/computer-limits.ts";
 import * as desktop from "../../../packages/core/src/desktop.ts";
+import * as fileNames from "../../../packages/core/src/file-names.ts";
 import * as files from "../../../packages/core/src/files.ts";
 import * as gatewaySchema from "../../../packages/core/src/gateway-schema.ts";
 import * as gatewaySettings from "../../../packages/core/src/gateway-settings.ts";
@@ -76,6 +77,7 @@ import * as search from "../../../packages/core/src/search.ts";
 import * as setupCode from "../../../packages/core/src/setup.ts";
 import * as stateBounds from "../../../packages/core/src/state-bounds.ts";
 import * as usageEngine from "../../../packages/core/src/usage-engine.ts";
+import * as wholeReads from "../../../packages/core/src/whole-reads.ts";
 import {
   FIRST_BOT_RECONNECT_WAIT_MS,
   FIRST_BOT_REREAD_MS,
@@ -396,6 +398,7 @@ const constantModules = {
   computerLimits,
   desktop,
   diagnostics,
+  fileNames,
   files,
   gatewaySchema,
   gatewaySettings,
@@ -411,6 +414,7 @@ const constantModules = {
   stateBounds,
   usageEngine,
   webHost,
+  wholeReads,
 };
 /** The values the constant `name` has in those modules: one, unless it is missing or exported twice. */
 const constantValues = (name: string) =>

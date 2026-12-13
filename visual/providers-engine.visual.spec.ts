@@ -7,7 +7,7 @@
 import { test, type Locator, type Page } from "@playwright/test";
 import type { BotBinding, ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
 import { SUBSCRIPTION_NAME_MAX_CHARS } from "../packages/engine/src/wire/frames.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
 
 const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
@@ -37,6 +37,7 @@ async function providers(page: Page, signedOut = false, none = false, changed = 
       made: null,
       keptBy: null,
       logoutSupported: false,
+      subscription: id.split(":")[1]!,
       ...more,
     });
     const accounts = none
@@ -287,6 +288,8 @@ async function usedUp(
                       message: "Usage limit reached.",
                       kind: "usage-limit",
                       ...(until === null ? {} : { resetsAt: until }),
+                      // The one it ran on, as the record kept it.
+                      subscription: out[0]!.split(":")[1]!,
                     },
                   }
                 : run,
@@ -329,6 +332,117 @@ async function openProviders(page: Page, signedOut = false, none = false, change
   await expect(settings.locator("#b-section-title")).toHaveText("Providers");
   return settings;
 }
+
+/** What the list says of a removed subscription's folder on this Mac, by what became of it. */
+const FOLDER_LINES = {
+  deleted:
+    "Subscription removed. Clawtrate deleted the empty folder on this Mac. You may still be signed in.",
+  gone: "Subscription removed. Its folder on this Mac was already gone. You may still be signed in.",
+  kept: "Subscription removed. Clawtrate kept the folder on this Mac because it may contain your files. Sign-in data may still be there.",
+  given:
+    "Subscription removed. Clawtrate left the folder you chose on this Mac untouched. Sign-in data may still be there.",
+  unchecked:
+    "Subscription removed. Clawtrate couldn't check the folder on this Mac. You may still be signed in.",
+  unknown:
+    "Subscription removed. Clawtrate couldn't confirm whether the folder on this Mac was removed. You may still be signed in.",
+};
+const HOME = "/srv/clawtrate/subscriptions/w";
+
+type Removals = {
+  clawtrateFixture: {
+    invoke(command: { type: string; profileId?: string }): Promise<unknown>;
+    setState(change: (state: ClawtrateState) => ClawtrateState): void;
+  };
+  removals: { profileId: string; answer: (answer: unknown) => void }[];
+};
+
+/** Every removal from here on waits for its answer, given by `answerRemoval`, in pressed order. */
+async function holdRemovals(page: Page) {
+  await page.evaluate(() => {
+    const held = window as unknown as Removals;
+    held.removals = [];
+    held.clawtrateFixture.invoke = (command) =>
+      command.type === "disconnectAccount"
+        ? new Promise((answer) => held.removals.push({ profileId: command.profileId!, answer }))
+        : Promise.resolve(undefined);
+  });
+}
+
+/** The `index`-th removal's subscription leaves the list, as the shell says once it is removed. */
+async function shellDrops(page: Page, index: number) {
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as Removals).removals.length))
+    .toBeGreaterThan(index);
+  await page.evaluate((index) => {
+    const held = window as unknown as Removals;
+    const { profileId } = held.removals[index]!;
+    held.clawtrateFixture.setState((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        accounts: state.accounts.accounts.filter((each) => each.id !== profileId),
+      },
+    }));
+  }, index);
+}
+
+/**
+ * The `index`-th removal pressed answers, its folder's outcome as given. As the client does, the
+ * answer comes after the shell has dropped the subscription, unless `shell` is false: an answer
+ * from a machine no longer connected changes nothing this one lists.
+ */
+async function answerRemoval(
+  page: Page,
+  index: number,
+  folder: { outcome: string; home?: string },
+  shell = true,
+) {
+  if (shell) await shellDrops(page, index);
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as Removals).removals.length))
+    .toBeGreaterThan(index);
+  await page.evaluate(
+    ([index, folder]) =>
+      (window as unknown as Removals).removals[index as number]!.answer({ folder }),
+    [index, folder] as const,
+  );
+}
+
+/** Codex · Side project removed from its page, the `held`-th removal sent. */
+async function removeSide(page: Page, settings: Locator, held = 0) {
+  await settings.locator('[data-account="codex:side"]').click();
+  await settings.locator('[data-bs="remove-subscription"]').click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as Removals).removals.length))
+    .toBe(held + 1);
+}
+
+/** Another engine on another machine, connected now in place of this one. */
+const ANOTHER_MACHINE = { computer: "Ben's Mac", gatewayId: "engine-b", nextTarget: true };
+
+async function setConnection(
+  page: Page,
+  change: { computer: string; gatewayId?: string; nextTarget?: boolean },
+) {
+  await page.evaluate((change) => {
+    (window as unknown as Removals).clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: {
+        ...state.connection,
+        computer: change.computer,
+        ...(change.gatewayId === undefined ? {} : { gatewayId: change.gatewayId }),
+        ...(change.nextTarget ? { target: state.connection.target + 1 } : {}),
+      },
+    }));
+  }, change);
+}
+
+/** Two frames: whatever an answer would do to the screen, and to focus, has been done. */
+const frames = (page: Page) =>
+  page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`What a bot runs on, on the engine, at ${size.name}`, () => {
@@ -682,12 +796,118 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(["retryNotRun", "sendAgain"]).toContain(sent[0]!.type);
     });
 
+    test("used up, after the move: Try again waits while the chat catches up after a reconnect", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"], { movedTo: "claude:work" });
+      const card = page.getByTestId("used-up");
+      const again = card.getByTestId("used-up-retry");
+      await expect(again).toBeEnabled();
+      // Back after a reconnect, this chat's follow not answered yet: nothing is sent again.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          transcripts: Object.fromEntries(
+            Object.entries(state.transcripts).map(([key, transcript]) => [
+              key,
+              { ...transcript, behind: true as const },
+            ]),
+          ),
+        }));
+      });
+      await expect(again).toBeDisabled();
+      await picture(page, `used-up-held-dark-${size.name}.png`);
+      await keepCommands(page, true);
+      await again.click({ force: true });
+      expect(await commands(page)).toEqual([]);
+    });
+
     test("used up with no reset time: used up for now, and Move to", async ({ page }) => {
       await usedUp(page, ["claude:claude"], { forNow: true });
       const card = page.getByTestId("used-up");
       await expect(card.locator(".fr-name")).toHaveText("Claude Code · Max is used up for now.");
       await expect(card.getByTestId("move-to")).toHaveText("Move to Claude Code · Work");
       await picture(page, `used-up-for-now-dark-${size.name}.png`);
+    });
+
+    test("a usage-limited turn from before the update: its two facts, then nothing sent as its reset passes", async ({
+      page,
+    }) => {
+      // The page's clock, run by the test: the card stays on screen while its reset passes.
+      await page.clock.install({ time: NOW });
+      await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
+      await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+      // The fixture's fixed time let go of, so the time moves as the clock runs.
+      await page.clock.setSystemTime(new Date(NOW.getTime() + 60_000));
+      await expect(page.getByTestId("turn-error")).toBeVisible();
+      await providers(page);
+      // Recorded before the update: no subscription on the turn, and Max and Work both used up
+      // until the reset it reported, ten minutes after the clock stops.
+      const until = NOW.getTime() + 11 * 60_000;
+      await page.evaluate((until) => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: {
+            setState(change: (state: ClawtrateState) => ClawtrateState): void;
+            invoke(command: { type: string }): Promise<unknown>;
+            send(command: { type: string }): Promise<unknown>;
+          };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "claude:claude" || each.id === "claude:work"
+                ? { ...each, out: { until } }
+                : each,
+            ),
+          },
+          transcripts: Object.fromEntries(
+            Object.entries(state.transcripts).map(([key, transcript]) => [
+              key,
+              {
+                ...transcript,
+                runs: transcript.runs.map((run) =>
+                  run.error
+                    ? {
+                        ...run,
+                        error: {
+                          message: "Usage limit reached.",
+                          kind: "usage-limit",
+                          resetsAt: until,
+                        },
+                      }
+                    : run,
+                ),
+              },
+            ]),
+          ),
+        }));
+        // From here on, every command either path sends is kept, and none is answered.
+        const kept = window as unknown as { commands: { type: string }[] };
+        kept.commands = [];
+        const keep = (command: { type: string }) => {
+          kept.commands.push(command);
+          return new Promise(() => {});
+        };
+        clawtrateFixture.invoke = keep;
+        clawtrateFixture.send = keep;
+      }, until);
+      const card = page.getByTestId("turn-error");
+      await expect(card.getByText("This turn hit a usage limit.", { exact: true })).toHaveCount(1);
+      const reset = card.getByText(/^The reported reset time is /);
+      await expect(reset).toHaveText("The reported reset time is 5:51 PM.");
+      await expect(page.getByTestId("used-up")).toHaveCount(0);
+      await expect(card.getByText(/Work|Max|Move to/)).toHaveCount(0);
+
+      // The reset passes with the card on screen, its clock ticking through it.
+      await page.clock.runFor(12 * 60_000);
+      await expect(reset).toHaveCount(0);
+      await expect(card.getByText("This turn hit a usage limit.", { exact: true })).toHaveCount(1);
+      expect(await commands(page)).toEqual([]);
     });
 
     test("used up with no other of the agent's: the chat says so, with no button", async ({
@@ -769,7 +989,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await remove.click();
       const ask = page.getByRole("alertdialog", { name: "Remove Claude Code · Work?" });
       await expect(ask).toHaveAccessibleDescription(
-        "Marlow moves to Claude Code · Max. Adding it back means signing in again.",
+        "Marlow moves to Claude Code · Max. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this machine.",
       );
       await expect(ask.getByRole("button")).toHaveText(["Cancel", "Remove"]);
       await picture(page, `providers-remove-confirm-dark-${size.name}.png`);
@@ -851,6 +1071,53 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expectGreyRefusal(page8, "That path leads to another folder now.");
     });
 
+    test("a chat's moved-folder line opens Providers on the subscription the turn was to run on", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
+      await expect(page.getByTestId("turn-error")).toBeVisible();
+      await providers(page, false, false, true);
+      const line =
+        "Work's folder has moved or changed, so this didn't run. Confirm it under Providers.";
+      // Otto runs on Claude Code's own now; the turn names Work, which it was to run on.
+      const fail = (kind: string) =>
+        page.evaluate(
+          ([line, kind]) => {
+            const { clawtrateFixture } = window as unknown as {
+              clawtrateFixture: {
+                setState(change: (state: ClawtrateState) => ClawtrateState): void;
+              };
+            };
+            clawtrateFixture.setState((state) => ({
+              ...state,
+              transcripts: Object.fromEntries(
+                Object.entries(state.transcripts).map(([key, transcript]) => [
+                  key,
+                  {
+                    ...transcript,
+                    runs: transcript.runs.map((run) =>
+                      run.error
+                        ? { ...run, error: { message: line, kind, subscription: "work" } }
+                        : run,
+                    ),
+                  },
+                ]),
+              ),
+            }));
+          },
+          [line, kind] as const,
+        );
+      // Any other failure keeps the card as it is, whatever subscription it names.
+      await fail("other");
+      await expect(page.getByTestId("turn-error")).toBeVisible();
+      await expect(page.getByTestId("home-changed-line")).toHaveCount(0);
+      await fail("home-changed");
+      await page.getByTestId("home-changed-line").click();
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(settings.locator("#b-section-title")).toHaveText("Claude Code · Work");
+      await expect(settings.getByTestId("home-changed")).toBeVisible();
+    });
+
     test("two Confirms pending: each stays off until its own answer", async ({ page }) => {
       const settings = await openProviders(page, false, false, true);
       await markChanged(page, ["claude:work", "codex:side"]);
@@ -897,6 +1164,153 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page8.getByRole("alert")).toHaveCount(0);
     });
 
+    test("after a removal, the list says what became of its folder, its path only where files may be", async ({
+      page,
+    }) => {
+      for (const [outcome, said] of Object.entries(FOLDER_LINES)) {
+        const settings = await openProviders(page);
+        await holdRemovals(page);
+        await removeSide(page, settings);
+        await answerRemoval(page, 0, { outcome, home: HOME });
+        await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+        const shown = outcome === "kept" || outcome === "given";
+        await expect(settings.getByTestId("removed-folder")).toHaveText(
+          said + (shown ? ` ${HOME}` : ""),
+        );
+        await expect(settings.getByTestId("removed-folder")).not.toContainText(/signed out/i);
+        // The list is the shell's: the subscription removed is no longer in it.
+        await expect(settings.locator('[data-account="codex:side"]')).toHaveCount(0);
+        await picture(page, `providers-removed-${outcome}-dark-${size.name}.png`);
+      }
+    });
+
+    test("a removal's line names the machine it was removed on, renamed since or not", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page);
+      await holdRemovals(page);
+      await removeSide(page, settings);
+      await setConnection(page, { computer: "Ben's Mac" });
+      await answerRemoval(page, 0, { outcome: "deleted", home: HOME });
+      await expect(settings.getByTestId("removed-folder")).toHaveText(FOLDER_LINES.deleted);
+    });
+
+    test("another machine connected while a removal's answer is held: nothing of it reaches that screen", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page);
+      await holdRemovals(page);
+      await removeSide(page, settings);
+      await setConnection(page, ANOTHER_MACHINE);
+      await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+      await settings.getByRole("button", { name: "Back to Providers" }).click();
+      await settings.locator('[data-account="claude:work"]').click();
+      const title = settings.locator("#b-section-title");
+      await expect(title).toBeFocused();
+      await expect(title).not.toHaveText("Providers");
+      const before = await title.textContent();
+      await answerRemoval(page, 0, { outcome: "kept", home: HOME }, false);
+      await frames(page);
+      await expect(title).toHaveText(before!);
+      await expect(title).toBeFocused();
+      await expect(settings.getByTestId("removed-folder")).toHaveCount(0);
+      await expect(settings.locator('[data-bs="remove-subscription"]')).toBeEnabled();
+    });
+
+    test("another machine connected after a removal's answer: its line stays with the machine it was for", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page);
+      await holdRemovals(page);
+      await removeSide(page, settings);
+      await answerRemoval(page, 0, { outcome: "kept", home: HOME });
+      await expect(settings.getByTestId("removed-folder")).toHaveText(
+        `${FOLDER_LINES.kept} ${HOME}`,
+      );
+      await setConnection(page, ANOTHER_MACHINE);
+      await expect(settings.getByTestId("removed-folder")).toHaveCount(0);
+      await expect(settings).not.toContainText("Ben's Mac");
+    });
+
+    test("an older removal's answer never replaces a newer removal's, nor its line", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page);
+      await holdRemovals(page);
+      await removeSide(page, settings);
+      await setConnection(page, ANOTHER_MACHINE);
+      await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+      await settings.getByRole("button", { name: "Back to Providers" }).click();
+      await removeSide(page, settings, 1);
+      await answerRemoval(page, 1, { outcome: "deleted", home: HOME });
+      const note = settings.getByTestId("removed-folder");
+      await expect(note).toHaveText(FOLDER_LINES.deleted.replace("this Mac", "Ben's Mac"));
+      await answerRemoval(page, 0, { outcome: "kept", home: HOME }, false);
+      await frames(page);
+      await expect(note).toHaveText(FOLDER_LINES.deleted.replace("this Mac", "Ben's Mac"));
+    });
+
+    test("a late answer on the same machine leaves the page the person went on to, its typed name and its focus", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page);
+      await holdRemovals(page);
+      await removeSide(page, settings);
+      // The shell drops the subscription before its answer comes, as the client waits for it.
+      await shellDrops(page, 0);
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+      await settings.locator('[data-account="claude:work"]').click();
+      await settings.locator('[data-bs="rename"]').click();
+      const field = settings.getByRole("textbox", { name: "Name" });
+      await field.fill("Studio");
+      await expect(field).toBeFocused();
+      await answerRemoval(page, 0, { outcome: "kept", home: HOME }, false);
+      await frames(page);
+      await expect(settings.locator("#b-section-title")).not.toHaveText("Providers");
+      await expect(field).toHaveValue("Studio");
+      await expect(field).toBeFocused();
+      await expect(settings.getByTestId("removed-folder")).toHaveCount(0);
+    });
+
+    test("a late answer after the person went to another section, or left Settings, changes nothing there", async ({
+      page,
+    }) => {
+      for (const away of ["section", "closed"] as const) {
+        const settings = await openProviders(page);
+        await holdRemovals(page);
+        await removeSide(page, settings);
+        await shellDrops(page, 0);
+        let kept: Locator;
+        if (away === "section") {
+          // At a narrow width the sections are listed behind Back.
+          const back = settings.getByRole("button", { name: "Back to settings" });
+          if (await back.isVisible()) await back.click();
+          await settings
+            .getByRole("button", { name: /^General/ })
+            .first()
+            .click();
+          kept = settings.locator("#b-section-title");
+          await expect(kept).not.toHaveText("Providers");
+          const general = await kept.textContent();
+          await kept.focus();
+          await answerRemoval(page, 0, { outcome: "kept", home: HOME }, false);
+          await frames(page);
+          await expect(kept).toHaveText(general!);
+          await expect(settings.getByTestId("removed-folder")).toHaveCount(0);
+        } else {
+          await page.keyboard.press("Escape");
+          await expect(settings).toHaveCount(0);
+          kept = page.getByTestId("composer-input");
+          await kept.focus();
+          await answerRemoval(page, 0, { outcome: "kept", home: HOME }, false);
+          await frames(page);
+          await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+          await expect(page.getByTestId("removed-folder")).toHaveCount(0);
+        }
+        await expect(kept).toBeFocused();
+      }
+    });
+
     test("one with no bot on it asks once, then is removed in one write; an agent's own is never", async ({
       page,
     }) => {
@@ -921,7 +1335,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await keepCommands(page);
       await settings.locator('[data-bs="remove-subscription"]').click();
       const ask = page.getByRole("alertdialog", { name: "Remove Codex · Side project?" });
-      await expect(ask).toHaveAccessibleDescription("Adding it back means signing in again.");
+      await expect(ask).toHaveAccessibleDescription(
+        "Clawtrate keeps folders that may contain your files. Sign-in data may stay on this machine.",
+      );
       await picture(page, `providers-remove-confirm-none-dark-${size.name}.png`);
       expect(await commands(page)).toEqual([]);
       await ask.getByRole("button", { name: "Remove" }).click();

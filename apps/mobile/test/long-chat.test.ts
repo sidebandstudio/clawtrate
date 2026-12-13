@@ -1,28 +1,26 @@
 // A long chat on iPhone while a reply streams (#55), rendered: the real chat and the bot's
-// markdown over the real core client and bridge session, against the in-memory gateway core's own
-// tests use, as in held-messages.test.ts. Each message, card and markdown drawn is counted, so a
+// markdown drawn from core's state, its rows and runs written as core keeps them
+// (fixtures/plain-state.ts), the run's updates written into it as they come. Each message, card and markdown drawn is counted, so a
 // test can say what a streaming update drew again. kept.test.ts covers what is kept, apart from
 // how it is drawn. Every name and text is invented.
 
 import {
   AttachmentStore,
-  createBridgeSession,
   type BridgeCommand,
   type ClawtrateState,
+  type Run,
+  type Step,
   type Task,
   type Transcript,
+  type TranscriptBlock,
   type TranscriptItem,
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  agentEvent,
-  grantingGateway,
-  KEY,
-  openTask,
-} from "../../../packages/core/test/client-harness.ts";
-import { memoryStorage, sleep, until } from "../../../packages/core/test/fake-gateway.ts";
+import { connected, plainClient } from "./fixtures/plain-state.ts";
+import { run, said, stepText, toolStep, transcript } from "./fixtures/run-model.ts";
+import { memoryStorage, sleep, until } from "./fixtures/waits.ts";
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as ActionCardModule from "../src/components/ActionCard.tsx";
@@ -35,6 +33,7 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { LINK_WORDS } from "../src/markdown.ts";
+import { ENGINE_READ_ONLY } from "../src/presentation/access.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
@@ -107,7 +106,7 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
 }));
-// The gateway's read mark has tests of its own (access.test.ts).
+// The chat's read of its task has tests of its own (engine-task-read.test.ts).
 vi.mock("../src/gateway-read.ts", async (load) => ({
   ...(await load<typeof GatewayReadModule>()),
   useGatewayRead: () => {},
@@ -196,6 +195,7 @@ async function kept(refs: WeakRef<object>[]): Promise<number> {
 
 /** A credential this device learns only after the chat has drawn the rows that carry it. */
 const TOKEN = "held-token-4b8e1d07";
+const KEY = "agent:otto:disk-space";
 const AT = 1_800_000_000_000;
 const RUN = "run-live";
 const BOT = {
@@ -218,41 +218,99 @@ const TASK: Task = {
   unread: false,
 };
 
-const user = (id: string, seq: number, content: string) => ({
-  role: "user",
-  content,
-  timestamp: AT + seq * 1000,
-  __openclaw: { id, seq },
+/** A message of yours, its `seq`th row. */
+const user = (id: string, seq: number, text: string, fields: Partial<TranscriptItem> = {}) =>
+  said("user", `${id}:${seq - 1}`, text, { timestamp: AT + seq * 1000, messageId: id, ...fields });
+/** The bot's words in a message of `messageId`. */
+const words = (text: string, messageId?: string): TranscriptBlock => ({
+  kind: "text",
+  text,
+  ...(messageId ? { messageId } : {}),
 });
-const assistant = (id: string, seq: number, content: unknown[]) => ({
-  role: "assistant",
-  content,
-  timestamp: AT + seq * 1000,
-  __openclaw: { id, seq, runId: "run-0" },
+/** A call in the bot's message, with its result once it has one. */
+const call = (
+  callId: string,
+  name: string,
+  args: Record<string, unknown>,
+  result: string | null = null,
+): TranscriptBlock => ({
+  kind: "tool-call",
+  callId,
+  name,
+  argumentsText: JSON.stringify(args, null, 2),
+  result: result === null ? null : { isError: false, text: result },
 });
-const words = (text: string) => ({ type: "text", text });
+/** A message of the bot's, its `seq`th row, from `runId`'s run. */
+const assistant = (
+  id: string,
+  seq: number,
+  blocks: TranscriptBlock[],
+  fields: Partial<TranscriptItem> = {},
+) => said("assistant", id, blocks, { timestamp: AT + seq * 1000, runId: "run-0", ...fields });
+/** The step of a call in a finished turn, as its history row gave it. */
+const ran = (
+  runId: string,
+  callId: string,
+  tool: string,
+  args: Record<string, unknown>,
+  result: string | null,
+  fields: Partial<Step> = {},
+) =>
+  toolStep(callId, tool, {
+    status: result === null ? "unknown" : "done",
+    argsText: stepText(JSON.stringify(args, null, 2)),
+    args,
+    result: result === null ? null : stepText(result),
+    raw: {
+      source: "history",
+      runId,
+      call: { type: "toolCall", id: callId, name: tool, arguments: args },
+      result:
+        result === null
+          ? null
+          : {
+              role: "toolResult",
+              toolCallId: callId,
+              toolName: tool,
+              content: [{ type: "text", text: result }],
+            },
+    },
+    ...fields,
+  });
+/** A finished turn of `id`, which began at `anchor`, with its steps. */
+const finished = (id: string, anchor: string, steps: Step[]) =>
+  run(id, { state: "completed", origin: "history", anchorItemId: anchor, steps });
+
+/** What the read of the token's note returned. */
+const READ_RESULT = `first line\nThe token is ${TOKEN}`;
 /**
  * Earlier turns: your message, the bot's answer with a link and a read, the read's result, and
- * more; the credential in your words, the link's address, the read's file and its result.
+ * more; the credential in your words, the link's address, the read's file and its result. The
+ * bot's two messages of the turn are one row, as core keeps them.
  */
-const HISTORY = [
-  user("u1", 1, `Is the disk full?\nMy token is ${TOKEN}`),
-  assistant("a1", 2, [
-    words(`It is 91% full. See [the report](https://example.com/report?t=${TOKEN}).`),
-    { type: "toolCall", id: "c1", name: "read", arguments: { path: `notes/${TOKEN}.md` } },
-  ]),
-  {
-    role: "toolResult",
-    toolCallId: "c1",
-    toolName: "read",
-    content: [{ type: "text", text: `first line\nThe token is ${TOKEN}` }],
-    isError: false,
-    timestamp: AT + 3000,
-    __openclaw: { id: "r1", seq: 3, runId: "run-0" },
-  },
-  assistant("a2", 4, [words("The **library** is the largest. Shall I look at the backups?")]),
-  user("u2", 5, "Yes, the backups."),
-];
+const HISTORY: Earlier = {
+  items: [
+    user("u1", 1, `Is the disk full?\nMy token is ${TOKEN}`),
+    assistant(
+      "a1:1",
+      2,
+      [
+        words(`It is 91% full. See [the report](https://example.com/report?t=${TOKEN}).`, "a1"),
+        call("c1", "read", { path: `notes/${TOKEN}.md` }, READ_RESULT),
+        words("The **library** is the largest. Shall I look at the backups?", "a2"),
+      ],
+      { messageId: "a2" },
+    ),
+    user("u2", 5, "Yes, the backups."),
+  ],
+  runs: [
+    finished("run-0", "u1:0", [
+      ran("run-0", "c1", "read", { path: `notes/${TOKEN}.md` }, READ_RESULT),
+    ]),
+  ],
+};
+/** A task's history as core holds it: its rows and its finished turns. */
+type Earlier = { items: TranscriptItem[]; runs: Run[] };
 
 beforeEach(() => {
   native.sheets = [];
@@ -276,20 +334,22 @@ type Screen = {
 };
 
 /**
- * The chat open on a task with this history, whose run streams its reply, drawn from the client's
+ * The chat open on a task with this history, whose run streams its reply, drawn from core's
  * state, first as `first` says.
  */
-async function opened(history: unknown[] = HISTORY, first: Screen = {}) {
-  const gateway = grantingGateway();
-  gateway.handlers["chat.history"] = () => ({ messages: history, hasMore: false });
-  const { client } = await openTask({ gateway });
+async function opened(history: Earlier = HISTORY, first: Screen = {}, engine = false) {
+  const client = plainClient(
+    connected({
+      bots: [BOT],
+      tasksByBot: { otto: [TASK] },
+      transcripts: { [KEY]: transcript(KEY, history.items, { runs: history.runs }) },
+    }),
+  );
   const secrets = createSecrets();
-  const session = createBridgeSession(client);
   const runtime = {
     client,
-    send: (command: BridgeCommand) => {
+    send: async (command: BridgeCommand) => {
       native.sent.push(command);
-      return session.apply(command);
     },
     redact: secrets.redact,
     redactExcerpt: secrets.excerpt,
@@ -300,6 +360,7 @@ async function opened(history: unknown[] = HISTORY, first: Screen = {}) {
       read: async () => "",
       remove: () => {},
     }),
+    ...(engine && { engine: true }),
   } as unknown as Runtime;
   const theme = themeFor("light");
   function Live({ bot = BOT, task = TASK, state: shape, onTasks }: Screen) {
@@ -330,21 +391,49 @@ async function opened(history: unknown[] = HISTORY, first: Screen = {}) {
     if (line.props.accessibilityState?.expanded === false) await press(line);
   /** The chat drawn again, with this bot and state. */
   const redraw = (screen: Screen) => act(async () => renderer.update(tree(screen)));
-  let seq = 0;
-  let written = "";
-  /** The run says what it did. */
-  const emit = (kind: string, data: Record<string, unknown>) =>
+  /** The run changes as `change` says. */
+  const emit = (change: (live: Run) => Run) =>
     act(async () => {
-      gateway.emit("agent", agentEvent(RUN, (seq += 1), kind, data, KEY));
+      client.run(KEY, RUN, change);
       await sleep(20);
     });
   /** The run writes `more`: one update of the streaming reply. */
-  const stream = (more: string) => {
-    written += more;
-    return emit("assistant", { text: written, delta: more });
-  };
-  await emit("lifecycle", { phase: "start" });
-  return { client, gateway, renderer, secrets, emit, stream, redraw };
+  const stream = (more: string) =>
+    emit((live) => ({ ...live, text: live.text + more, textSource: "agent" }));
+  /** The run starts a call of `tool`. */
+  const start = (callId: string, tool: string, args: Record<string, unknown>) =>
+    emit((live) => ({
+      ...live,
+      steps: [
+        ...live.steps,
+        toolStep(callId, tool, {
+          argsText: stepText(JSON.stringify(args, null, 2)),
+          args,
+          raw: {
+            source: "live",
+            runId: RUN,
+            call: { phase: "start", name: tool, toolCallId: callId, args },
+            result: null,
+          },
+        }),
+      ],
+    }));
+  /** The run's call `callId` changes as `change` says. */
+  const step = (callId: string, change: (step: Step) => Step) =>
+    emit((live) => ({
+      ...live,
+      steps: live.steps.map((each) => (each.toolCallId === callId ? change(each) : each)),
+    }));
+  // The run starts.
+  await act(async () => {
+    client.transcript(KEY, (now) => ({
+      ...now,
+      runs: [...now.runs, run(RUN)],
+      live: { runId: RUN, text: "" },
+    }));
+    await sleep(20);
+  });
+  return { client, renderer, secrets, emit, stream, start, step, redraw };
 }
 
 function textOf(node: ReactTestInstance | string): string {
@@ -360,6 +449,9 @@ const one = (renderer: ReactTestRenderer, id: string, within?: ReactTestInstance
   return found[0]!;
 };
 
+/** A task with no history yet. */
+const NOTHING: Earlier = { items: [], runs: [] };
+
 const LONG_BOT = {
   ...BOT,
   name: "The caretaker of the media box, backups and certificates. ".repeat(5).trim(),
@@ -367,7 +459,7 @@ const LONG_BOT = {
 
 describe("a bot conversation's bounds on iPhone", () => {
   it("F-427: reserves room for Back and More and keeps the whole accessible title", async () => {
-    const { client, renderer } = await opened([], { bot: LONG_BOT, onTasks: vi.fn() });
+    const { client, renderer } = await opened(NOTHING, { bot: LONG_BOT, onTasks: vi.fn() });
     try {
       const title = one(renderer, "title-pill");
       const row = one(renderer, "chat-header");
@@ -396,22 +488,28 @@ describe("a bot conversation's bounds on iPhone", () => {
     }
   });
 
-  it("bounds the read-only notice and scrolls its text and action together below the chat", async () => {
-    const { client, renderer } = await opened([], {
-      bot: LONG_BOT,
-      state: (state) => ({ ...state, connection: { ...state.connection, canWrite: false } }),
-    });
+  it("on an engine that lets this phone only read, bounds the read-only notice and scrolls it below the chat", async () => {
+    // As the engine's client folds a connection without `operate`: it reads, and writes nothing.
+    const { client, renderer } = await opened(
+      NOTHING,
+      {
+        bot: LONG_BOT,
+        state: (state) => ({
+          ...state,
+          connection: { ...state.connection, engine: true, scopes: ["read"], canWrite: false },
+        }),
+      },
+      true,
+    );
     try {
       const viewport = one(renderer, "read-only-scroll");
       expect(viewport.type).toBe("ScrollView");
       expect(viewport.props.style).toMatchObject({ flexGrow: 0, maxHeight: "35%" });
       const screen = renderer.root.find((node) => String(node.type) === "SafeAreaView");
       expect(screen.children.at(-1)).toBe(viewport);
-      expect(one(renderer, "read-only", viewport).props.accessibilityLabel).toContain(
-        LONG_BOT.name,
-      );
-      expect(one(renderer, "read-only-ask", viewport).props.accessibilityLabel).toBe(
-        "Request access",
+      // The engine's words, which name no bot and ask for nothing.
+      expect(one(renderer, "read-only", viewport).props.accessibilityLabel).toBe(
+        `${ENGINE_READ_ONLY.lead}${ENGINE_READ_ONLY.rest}`,
       );
     } finally {
       await act(async () => renderer.unmount());
@@ -536,21 +634,15 @@ describe("#55: a long chat while a reply streams", () => {
   });
 
   it("keeps an opened live action as drawn while the reply streams", async () => {
-    const { client, renderer, stream, emit } = await opened();
-    await emit("tool", {
-      phase: "start",
-      name: "read",
-      toolCallId: "live-read",
-      args: { path: "backups.md" },
-    });
+    const { client, renderer, stream, start, step } = await opened();
+    await start("live-read", "read", { path: "backups.md" });
     await press(one(renderer, "running"));
     expect(native.drew).toContain("card live-read");
-    await emit("tool", {
-      phase: "result",
-      name: "read",
-      toolCallId: "live-read",
-      result: "Two backups.",
-    });
+    await step("live-read", (each) => ({
+      ...each,
+      status: "done",
+      result: stepText("Two backups."),
+    }));
     await stream("Looking at");
     native.drew = [];
     await stream(" the backups.");
@@ -560,41 +652,36 @@ describe("#55: a long chat while a reply streams", () => {
   });
 
   it("F-439: draws again only the Messaged card whose recipient's run changed, and none while the reply streams", async () => {
-    const send = (id: string, agentId: string, runId: string, seq: number) => [
-      assistant(`s${seq}`, seq, [
-        {
-          type: "toolCall",
-          id,
-          name: "sessions_send",
-          arguments: { agentId, message: `Have a look, ${agentId}.`, timeoutSeconds: 0 },
-        },
-      ]),
-      {
-        role: "toolResult",
-        toolCallId: id,
-        toolName: "sessions_send",
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({
-              status: "accepted",
-              runId,
-              sessionKey: `agent:${agentId}:main`,
-            }),
-          },
-        ],
+    /** A message to `agentId`, accepted as its run `runId`. */
+    const args = (agentId: string) => ({
+      agentId,
+      message: `Have a look, ${agentId}.`,
+      timeoutSeconds: 0,
+    });
+    const accepted = (agentId: string, runId: string) =>
+      JSON.stringify({ status: "accepted", runId, sessionKey: `agent:${agentId}:main` });
+    const sent = (id: string, agentId: string, runId: string) =>
+      ran("run-0", id, "sessions_send", args(agentId), accepted(agentId, runId), {
+        title: "Sessions Send",
         details: { sessionKey: `agent:${agentId}:main` },
-        isError: false,
-        timestamp: AT + (seq + 1) * 1000,
-        __openclaw: { id: `t${seq}`, seq: seq + 1, runId: "run-0" },
-      },
-    ];
-    const history = [
-      ...HISTORY,
-      ...send("m1", "marlow", "run-m", 6),
-      ...send("m2", "pip", "run-p", 8),
-    ];
-    const { client, gateway, renderer, stream } = await opened(history);
+      });
+    const history: Earlier = {
+      items: [
+        ...HISTORY.items,
+        assistant("s6:5", 6, [
+          call("m1", "sessions_send", args("marlow"), accepted("marlow", "run-m")),
+          call("m2", "sessions_send", args("pip"), accepted("pip", "run-p")),
+        ]),
+      ],
+      runs: [
+        finished("run-0", "u1:0", [
+          ...HISTORY.runs[0]!.steps,
+          sent("m1", "marlow", "run-m"),
+          sent("m2", "pip", "run-p"),
+        ]),
+      ],
+    };
+    const { client, renderer, stream } = await opened(history);
     await until(() => all(renderer, "messaged-card").length === 2);
     await stream("Looking");
     await until(() => all(renderer, "turn-bot").some((node) => textOf(node) === "Looking"));
@@ -604,16 +691,26 @@ describe("#55: a long chat while a reply streams", () => {
     native.drew = [];
     // Pip's run starts: its card alone is drawn again, Working.
     await act(async () => {
-      gateway.emit(
-        "agent",
-        agentEvent("run-p", 1, "lifecycle", { phase: "start" }, "agent:pip:main"),
-      );
+      client.transcript(KEY, (now) => ({
+        ...now,
+        linkedRuns: {
+          "run-p": {
+            id: "run-p",
+            sessionKey: "agent:pip:main",
+            state: "running",
+            outcomeKnown: true,
+            hasAnswer: false,
+            startedAt: AT + 10_000,
+            endedAt: null,
+          },
+        },
+      }));
       await sleep(20);
     });
     expect(native.drew).toEqual(["messaged call:m2"]);
     expect(
       all(renderer, "messaged-toggle").map((node) => node.props.accessibilityLabel as string),
-      // The gateway listed no bots here: each is named by its id, as on the desktop.
+      // No bots are listed here: each is named by its id, as on the desktop.
     ).toEqual([
       "Messaged marlow: Have a look, marlow. Sent.",
       "Messaged pip: Have a look, pip. Working.",
@@ -622,7 +719,7 @@ describe("#55: a long chat while a reply streams", () => {
   });
 
   it("draws the status line again only when its phrase changes, and nothing else for it", async () => {
-    const { client, renderer, stream, emit } = await opened();
+    const { client, renderer, stream, start } = await opened();
     await stream("Looking at");
     await until(() => all(renderer, "turn-bot").some((node) => textOf(node) === "Looking at"));
     // Drawn once for each phrase it has said.
@@ -635,7 +732,7 @@ describe("#55: a long chat while a reply streams", () => {
     expect(native.drew).toEqual(["message live", "markdown Looking at the backups."]);
     native.drew = [];
     // An action starts: the line alone is drawn again, with its words.
-    await emit("tool", { phase: "start", name: "exec", toolCallId: "c9", args: { command: "ls" } });
+    await start("c9", "exec", { command: "ls" });
     expect(native.drew).toEqual([`line ${textOf(one(renderer, "running-text"))}`]);
     expect(native.drew).not.toEqual(["line Writing"]);
     client.stop();
@@ -688,34 +785,37 @@ describe("#55: a long chat while a reply streams", () => {
   });
 
   it("draws a kept row again when pictures come on screen, the files' connection or the bot's name changes", async () => {
-    const shelf = {
-      kind: "image",
-      fileName: "shelf.png",
-      contentType: "image/png",
-      sizeBytes: 10,
-      url: "media://inbound/shelf-1",
+    const history: Earlier = {
+      items: [
+        user("u1", 1, "Here is the shelf.", {
+          attachments: [{ fileName: "shelf.png", mimeType: "image/png", sizeBytes: 10 }],
+        }),
+        assistant(
+          "a1:1",
+          2,
+          [words("Two looks.", "a1"), call("c1", "read", { path: "notes/shelf.md" })],
+          { messageId: "a1" },
+        ),
+        // A turn of its own, from another run.
+        assistant("a2:2", 3, [call("c2", "exec", { command: "ls /srv" })], {
+          runId: "run-1",
+          files: [
+            {
+              artifactId: "artifact-1",
+              name: "report.pdf",
+              mimeType: "application/pdf",
+              sizeBytes: 10,
+              messageId: "a2",
+              sentAt: AT + 3000,
+            },
+          ],
+        }),
+      ],
+      runs: [
+        finished("run-0", "u1:0", [ran("run-0", "c1", "read", { path: "notes/shelf.md" }, null)]),
+        finished("run-1", "u1:0", [ran("run-1", "c2", "exec", { command: "ls /srv" }, null)]),
+      ],
     };
-    const report = {
-      artifactId: "artifact-1",
-      fileName: "report.pdf",
-      mimeType: "application/pdf",
-      sizeBytes: 10,
-    };
-    const history = [
-      { ...user("u1", 1, "Here is the shelf."), __openclaw: { id: "u1", seq: 1, media: [shelf] } },
-      assistant("a1", 2, [
-        words("Two looks."),
-        { type: "toolCall", id: "c1", name: "read", arguments: { path: "notes/shelf.md" } },
-      ]),
-      // A turn of its own, from another run.
-      {
-        ...assistant("a2", 3, [
-          { type: "toolCall", id: "c2", name: "exec", arguments: { command: "ls /srv" } },
-          { type: "attachment", attachment: report },
-        ]),
-        __openclaw: { id: "a2", seq: 3, runId: "run-1" },
-      },
-    ];
     const { client, renderer, redraw } = await opened(history);
     const host = (type: string) => renderer.root.findAll((node) => (node.type as unknown) === type);
     // Your picture is read once its message is on screen.
@@ -777,12 +877,14 @@ describe("#55: a long chat while a reply streams", () => {
     client.stop();
   });
   it("reads the rows' order only for a row whose height changed while a reader's place can be returned to, not for each row's first layout", async () => {
-    const history = Array.from({ length: 40 }, (_, i) =>
+    const items = Array.from({ length: 40 }, (_, i) =>
       i % 2 === 0
         ? user(`u${i}`, i + 1, `Question ${i}`)
-        : assistant(`a${i}`, i + 1, [words(`Answer ${i}`)]),
+        : assistant(`a${i}:${i}`, i + 1, [words(`Answer ${i}`, `a${i}`)], {
+            messageId: `a${i}`,
+          }),
     );
-    const { client, renderer } = await opened(history);
+    const { client, renderer } = await opened({ items, runs: [finished("run-0", "u0:0", [])] });
     // Each time the rows' order is made: the rows mapped to their keys (`rowKey`).
     let reads = 0;
     const map = Array.prototype.map;
@@ -818,10 +920,18 @@ describe("#55: a long chat while a reply streams", () => {
 
   it("a link whose address carries a credential only encoded stops being one once it is learned: at the next draw, and pressed or held before it", async () => {
     const encoded = TOKEN.replace("-", "%2D");
-    const history = [
-      user("u1", 1, "Where is the report?"),
-      assistant("a1", 2, [words(`Here: [the report](https://example.com/report?t=${encoded}).`)]),
-    ];
+    const history: Earlier = {
+      items: [
+        user("u1", 1, "Where is the report?"),
+        assistant(
+          "a1:1",
+          2,
+          [words(`Here: [the report](https://example.com/report?t=${encoded}).`, "a1")],
+          { messageId: "a1" },
+        ),
+      ],
+      runs: [finished("run-0", "u1:0", [])],
+    };
     const { client, renderer, secrets, stream } = await opened(history);
     await stream("Looking.");
     const [link] = links(renderer);
@@ -899,9 +1009,9 @@ describe("#55: a long chat while a reply streams", () => {
   it("a kept card's Raw names the task's session as it is now", async () => {
     const { fix, shape } = shaping();
     // A call of its own: how the reader left an earlier test's card is kept with its id.
-    const history = HISTORY.map(
-      (each) => JSON.parse(JSON.stringify(each).replaceAll('"c1"', '"c7"')) as unknown,
-    );
+    const history = JSON.parse(
+      JSON.stringify(HISTORY).replaceAll('"c1"', '"c7"').replaceAll('"tool:c1"', '"tool:c7"'),
+    ) as Earlier;
     const { client, renderer, stream, redraw } = await opened(history, { state: shape });
     await stream("Looking.");
     const line = all(renderer, "action-line").find((node) =>
@@ -922,9 +1032,10 @@ describe("#55: a long chat while a reply streams", () => {
     await withoutStacks(async () => {
       const corrected = Array.from({ length: 8 }, (_, i) => user(`m${i}`, 10 + i, `Note ${i}`));
       const { fix, shape, given } = shaping();
-      const { client, renderer, stream, redraw } = await opened([...HISTORY, ...corrected], {
-        state: shape,
-      });
+      const { client, renderer, stream, redraw } = await opened(
+        { ...HISTORY, items: [...HISTORY.items, ...corrected] },
+        { state: shape },
+      );
       await stream("Looking.");
       // Eight messages corrected one at a time: each draw draws again only the one corrected.
       for (let i = 0; i < 8; i += 1) {
@@ -962,14 +1073,22 @@ describe("#55: a long chat while a reply streams", () => {
 
   it("a card kept from draw to draw holds no step of an earlier draw", async () => {
     await withoutStacks(async () => {
-      const history = [
-        user("u1", 1, "Is the disk full?"),
-        assistant("a1", 2, [
-          { type: "toolCall", id: "c1", name: "exec", arguments: { command: "du -sh /srv" } },
-          { type: "toolCall", id: "c2", name: "exec", arguments: { command: "ls /srv" } },
-        ]),
-      ];
-      const { client, emit } = await opened(history);
+      const history: Earlier = {
+        items: [
+          user("u1", 1, "Is the disk full?"),
+          assistant("a1:1", 2, [
+            call("c1", "exec", { command: "du -sh /srv" }),
+            call("c2", "exec", { command: "ls /srv" }),
+          ]),
+        ],
+        runs: [
+          finished("run-0", "u1:0", [
+            ran("run-0", "c1", "exec", { command: "du -sh /srv" }, null),
+            ran("run-0", "c2", "exec", { command: "ls /srv" }, null),
+          ]),
+        ],
+      };
+      const { client, start, step: output } = await opened(history);
       // The live run's step for the call: history's run has one of its own.
       const step = (id: string) =>
         client.store
@@ -977,12 +1096,11 @@ describe("#55: a long chat while a reply streams", () => {
           .transcripts[KEY]!.runs.find((run) => run.id === RUN)!
           .steps.find((each) => each.kind === "tool" && each.toolCallId === id)!;
       // The run takes up both calls; then only the first runs on, its output growing.
-      await emit("tool", { phase: "start", name: "exec", toolCallId: "c1", args: {} });
+      await start("c1", "exec", {});
       const first = [new WeakRef(step("c1"))];
-      await emit("tool", { phase: "start", name: "exec", toolCallId: "c2", args: {} });
+      await start("c2", "exec", {});
       for (let i = 1; i <= 4; i += 1) {
-        const partialResult = { content: [{ type: "text", text: `${i * 10}G\t/srv` }] };
-        await emit("tool", { phase: "update", toolCallId: "c1", partialResult });
+        await output("c1", (each) => ({ ...each, output: stepText(`${i * 10}G\t/srv`) }));
         first.push(new WeakRef(step("c1")));
       }
       expect(new Set(first.map((ref) => ref.deref())).size).toBe(5);

@@ -25,6 +25,7 @@ const message = (fields: Partial<Message> & Pick<Message, "id" | "role" | "text"
   status: "whole",
   turnId: null,
   fromBot: null,
+  commandId: null,
   file: null,
   files: [],
   links: [],
@@ -167,7 +168,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       await onTurn(page, false);
       const card = await opened(page);
-      await expect(card).toContainText(`Command${COMMAND}`);
+      // The line says the command; Readable doesn't say it again (#2428).
+      await expect(card.locator(":scope > summary .action-detail")).toHaveText("AGENTS.md");
+      await expect(card.getByRole("tabpanel")).not.toContainText("Command");
       await settle(page);
       const running = await gapToReply(page, card);
       expect(running.start - running.end).toBe(8);

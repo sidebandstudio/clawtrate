@@ -6,7 +6,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { BridgeSession } from "../packages/core/src/index.ts";
 import { mkdtempSync, rmSync } from "node:fs";
-import type { AddressInfo } from "node:net";
+import { connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { EngineSocket } from "../packages/engine-client/src/index.ts";
@@ -78,6 +78,11 @@ async function openHost(page: Page, dir: string, stops: (() => Promise<unknown>)
   await new Promise((listening) => host.server.once("listening", listening));
   const { port } = host.server.address() as AddressInfo;
   await page.goto(`http://127.0.0.1:${port}/?token=${token}`);
+  // A connection the browser keeps open with nothing asked on it, as it can for its next request:
+  // the host's close ends it rather than waiting on it.
+  const spare = connect(port, "127.0.0.1");
+  spare.on("error", () => {});
+  stops.push(async () => spare.destroy());
 
   return box;
 }
@@ -131,7 +136,7 @@ test("Another machine, Add: set up over its steps, and the first run goes on the
   }
 });
 
-test("Remove from its page: removed, then a failed removal and Only remove it from this Mac", async ({
+test("F-227: Cmd/Ctrl+, opens Settings with Machines; Remove from its page: removed, then a failed removal and Only remove it from this Mac", async ({
   page,
 }) => {
   test.setTimeout(150_000);
@@ -150,6 +155,7 @@ test("Remove from its page: removed, then a failed removal and Only remove it fr
     // Settings › Machines: box, where the bots live; its page; Remove.
     await page.keyboard.press("ControlOrMeta+,");
     const settings = page.getByRole("dialog", { name: "Settings" });
+    await expect(settings).toBeVisible();
     await settings
       .getByRole("button", { name: /^Machines/ })
       .first()

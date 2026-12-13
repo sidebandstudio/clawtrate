@@ -14,7 +14,8 @@ import {
 } from "@openclaw/gateway-client/browser";
 import { externalChannelOf } from "./channels.ts";
 import { isOtherToolSession } from "./origins.ts";
-import { asRecord, mapSessionRow, plainPreview, sessionRowKey, type RawRecord } from "./mapping.ts";
+import { asRecord, mapSessionRow, sessionRowKey, type RawRecord } from "./mapping.ts";
+import { plainPreview } from "./plain-preview.ts";
 
 /** The longest label the gateway takes (`SESSION_LABEL_MAX_LENGTH`). */
 export const MAX_TASK_LABEL_CHARS = 512;

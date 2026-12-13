@@ -5,7 +5,7 @@ import { WebSocket, WebSocketServer, type RawData } from "ws";
 import type { AgentWork } from "./agents/setup.ts";
 import type { DirectRequest } from "./bots/work.ts";
 import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
-import { createPushNotifier, pushKindOf } from "./devices/push.ts";
+import { createPushNotifier, pushAllowed, pushKindOf } from "./devices/push.ts";
 import { LAN_HOST, type Lan } from "./lan/lan.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
@@ -115,7 +115,9 @@ export interface EngineServerOptions {
    * The agents' programs as last looked at, sent in the shell, which is sent again on a change; told
    * when a client follows the shell, which is when they are first looked at.
    */
-  programs?: Pick<AgentWork, "list" | "subscribe" | "followed">;
+  programs?: Pick<AgentWork, "list" | "signInOf" | "subscribe" | "followed">;
+  /** Told in the shell: the engine runs under its own service, whether or not Clawtrate is open. */
+  runsOnItsOwn?: boolean;
   /**
    * Tailscale as last looked at, sent in the shell as `programs` is. While its entry serves the
    * engine, its host lets in device sessions as a code's host does, and a code the owner makes
@@ -327,14 +329,23 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * The shell; `full` for the owner and a device on the local network, which are told its port and
    * the computer's addresses there. Any other device is told only whether it is on.
    */
-  const shellFrame = (full: boolean): ServerFrame => ({
-    t: "shell",
-    ...record.shell(clock.now()),
-    ...(programs === undefined ? {} : { agents: programs.list() }),
-    sharing: devices.sharing(),
-    ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
-    ...(lan === undefined ? {} : { lan: lan.shell(full) }),
-  });
+  const shellFrame = (full: boolean): ServerFrame => {
+    const shell = record.shell(clock.now());
+    return {
+      t: "shell",
+      ...shell,
+      // Each subscription with its own sign-in, from the looks of it alone.
+      subscriptions: shell.subscriptions.map((each) => ({
+        ...each,
+        ...programs?.signInOf(each),
+      })),
+      ...(programs === undefined ? {} : { agents: programs.list() }),
+      runsOnItsOwn: options.runsOnItsOwn === true,
+      sharing: devices.sharing(),
+      ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
+      ...(lan === undefined ? {} : { lan: lan.shell(full) }),
+    };
+  };
   const seesLan = (connection: Connection): boolean =>
     connection.deviceId === undefined || connection.lan;
 
@@ -833,7 +844,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           : { kind, botId: bot.id, botName: bot.name };
       });
       if (moment === undefined) return;
-      notifier.notify(targets, { ...moment, engineId: record.engineId, taskId });
+      const now = clock.now();
+      const allowed = targets.filter(({ choices }) =>
+        pushAllowed(choices, moment.botId, taskId, now),
+      );
+      notifier.notify(allowed, { ...moment, engineId: record.engineId, taskId });
     } catch (error) {
       lastError = error;
     }

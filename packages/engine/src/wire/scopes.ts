@@ -9,6 +9,9 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "task.create": "operate",
   "message.send": "operate",
   "turn.stop": "operate",
+  // Scheduling a retry and moving to try again are the engine's own until clients can show a
+  // retry apart from a waiting message: no client may send either yet.
+  "turn.retry.cancel": "operate",
   "queued.cancel": "operate",
   "queued.send-now": "operate",
   "queued.take-back": "operate",
@@ -84,6 +87,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.commands": "read",
   // A skill of the bot's own folder: its instruction file.
   "bot.skill": "read",
+  // What became of a removed subscription's folder, and where it is on the engine's computer.
+  "subscription.removal": "manage",
 };
 
 /**

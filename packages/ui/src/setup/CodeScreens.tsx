@@ -10,7 +10,7 @@ import logoUrl from "../assets/logo-mark.png";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon } from "../icons.tsx";
 
-/** Back and the mark, as every setup screen has them (Setup.tsx). */
+/** Back and the mark, above the screen's title. */
 function Top({ onBack }: { onBack: () => void }) {
   return (
     <>

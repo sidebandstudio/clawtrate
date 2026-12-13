@@ -11,6 +11,8 @@ import type {
   TranscriptItem,
 } from "@clawtrate/core";
 import { OTHER_WORDS, SavedWait, syncHold, WayInRow } from "./OtherComputer.tsx";
+import { confirmedNow, reconnectHold, type Confirmations } from "./reconnect-hold.ts";
+import { adoptLegacyDraft, perEngineSince, provenLegacyScope } from "./legacy-drafts.ts";
 import {
   browserUse,
   cutRow,
@@ -83,9 +85,11 @@ import {
   heldByEngine,
   earlierPlace,
   historyEnding,
+  nextRunRow,
   lifecycleWords,
   outgoingBubbles,
   resentCopies,
+  sendingLineFor,
   statusLineFor,
   steersOutside,
   type StatusLineView,
@@ -123,6 +127,22 @@ import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
+
+/** No task confirmed: a conversation drawn without the shell's confirmations. */
+const NO_CONFIRMATIONS: Confirmations = new Map();
+
+/** When drafts were first kept per engine on this device; never, when storage can't say. */
+let perEngine: number | null = null;
+const draftsPerEngineSince = () => {
+  if (perEngine === null) {
+    try {
+      perEngine = perEngineSince(localStorage, Date.now());
+    } catch {
+      perEngine = Number.NEGATIVE_INFINITY;
+    }
+  }
+  return perEngine;
+};
 
 /**
  * One transcript item. Your message is a bubble; the bot's item is its
@@ -1232,6 +1252,12 @@ export function buildLive(
     );
   }
 
+  // The live run's block and its status line end its own turn, after its own rows and above the
+  // next run's message, such as one queued behind it (#2485): not in the foot, under them.
+  const liveRun = active ?? options.leaving?.run;
+  const nextAt = liveRun ? nextRunRow(liveRun, transcript) : null;
+  const liveBlock: ReactNode[] = [];
+
   const engineRuns: Run[] = [];
   for (const run of footRuns) {
     // Where the run's block is drawn, whole, when it is not the foot's (`earlierPlace`, #1373).
@@ -1291,16 +1317,19 @@ export function buildLive(
       // under its own rows, in one piece.
       endingsBefore.set(to, [...(endingsBefore.get(to) ?? []), ...foot.splice(start)]);
     }
+    if (run === active && nextAt !== null) liveBlock.push(...foot.splice(start));
   }
   for (const message of outgoingBubbles(transcript)) bubble(message.id);
 
+  const statusRows = nextAt === null ? foot : liveBlock;
   let status: StatusLineView | null = null;
+  const sending = active ? null : sendingLineFor(transcript, options.connected);
   if (active) {
     status = statusLineFor(active, transcript, options);
     const running = status.callId;
     // The gateway reports a wait this tier is not sent: say so, and how to see it.
     if (active.state === "waiting" && !options.interactive) {
-      foot.push(
+      statusRows.push(
         <div className="turn-note" data-testid="read-only-wait" key={`wait-${active.id}`}>
           <span className="glyph" data-state="blocked" aria-hidden="true" />
           <p>
@@ -1311,7 +1340,7 @@ export function buildLive(
       );
     }
     signature.push(status.phrase, status.thought ?? "");
-    foot.push(
+    statusRows.push(
       <StatusLine
         key={`status-${active.id}`}
         bot={bot}
@@ -1320,8 +1349,12 @@ export function buildLive(
         actions={active.steps.filter((step) => step.kind === "tool").length}
       />,
     );
+  } else if (sending) {
+    // Your message on its way where nothing runs: its run's line takes this place once it shows.
+    signature.push(sending.phrase);
+    statusRows.push(<StatusLine key="status-sending" bot={bot} view={sending} onShow={null} />);
   } else if (options.leaving) {
-    foot.push(
+    statusRows.push(
       <LeavingStatusLine
         key={options.leaving.key}
         bot={bot}
@@ -1330,6 +1363,9 @@ export function buildLive(
       />,
     );
   }
+
+  if (nextAt !== null)
+    endingsBefore.set(nextAt, [...(endingsBefore.get(nextAt) ?? []), ...liveBlock]);
 
   const needsYou = oldestPending(transcript, options.may) !== null;
   return {
@@ -1391,7 +1427,10 @@ export function Conversation({
   onFirstBot,
   firstConversation = false,
   setupAsk = null,
+  confirmations = NO_CONFIRMATIONS,
 }: {
+  /** Each task the window saw writable and in sync on the engine (the shell's). */
+  confirmations?: Confirmations;
   task: Task | null;
   bot: Bot | undefined;
   taskCount: number;
@@ -1530,7 +1569,55 @@ export function Conversation({
   // The bot's main conversation is the bot: its name alone. A task adds its title.
   // The view kept of the machine, shown while it answers: Send waits until this task's own read.
   const { saved } = connection;
-  const held = task ? syncHold(connection, task.key, transcript) : null;
+  // Each task this window saw writable and in sync on the engine, kept by the shell
+  // (`nextConfirmations`): such a chat keeps its composer while its connection comes back, and Send
+  // waits (`reconnectHold`), also after Settings or Routines covered it meanwhile.
+  const confirmation = task ? confirmedNow(connection, interactive, transcript) : null;
+  const confirmed = task ? confirmations.get(task.key) : undefined;
+  const reconnecting = task
+    ? reconnectHold({
+        connection,
+        readOnly: info.readOnly === true,
+        interactive,
+        confirmed: confirmation ?? confirmed,
+        transcript,
+      })
+    : null;
+  // While an engine this window wrote to is away, a chat not confirmed on it shows no composer and
+  // no read-only words: its connection isn't read-only, it is coming back.
+  const awayFromOwn =
+    connection.engine === true &&
+    connection.status !== "connected" &&
+    connection.status !== "error" &&
+    !connection.error &&
+    [...confirmations.values()].some((each) => each.engineId === connection.gatewayId);
+  const held = task ? (syncHold(connection, task.key, transcript) ?? reconnecting) : null;
+  // Drafts belong to the engine by its verified id, never to its address alone: another engine at
+  // the same address never sees them, and the same engine on another port still does.
+  const engineId = connection.engine === true ? (connection.gatewayId ?? saved?.engineId) : null;
+  const draftScope =
+    connection.engine === true
+      ? engineId
+        ? `engine:${engineId}`
+        : null
+      : (connection.gatewayUrl ?? saved?.url ?? null);
+  // An older build's draft of this chat, kept under its address, moves to the engine's own scope
+  // only where a machine's kept view from before proves whose it is (`provenLegacyScope`); once a
+  // chat, before its composer reads its draft.
+  const legacy = task ? provenLegacyScope(connection, task.key, draftsPerEngineSince()) : null;
+  const adoption =
+    task && legacy && draftScope === `engine:${legacy.engineId}`
+      ? `${legacy.url}|${task.key}->${draftScope}|${task.key}`
+      : null;
+  const [adopted, setAdopted] = useState<string | null>(null);
+  if (adoption !== null && adoption !== adopted) {
+    setAdopted(adoption);
+    try {
+      adoptLegacyDraft(localStorage, `${legacy!.url}|${task!.key}`, `${draftScope}|${task!.key}`);
+    } catch {
+      // Storage may be unavailable: nothing old is read, and nothing is lost.
+    }
+  }
   const pillName = bot
     ? task && !firstRun
       ? task.isMain === true
@@ -1963,25 +2050,28 @@ export function Conversation({
       )}
       {task?.isMain === true && !firstRun && bot && <NewBotLines bot={bot} />}
       {task && !firstRun && bot && saved && <SavedWait connection={connection} />}
-      {task && !firstRun && bot && (interactive || saved) && (
+      {task && !firstRun && bot && (interactive || saved || reconnecting !== null) && (
         <>
           {/* Where the composer stands in the conversation, when the reading view hasn't it. */}
           <div className="composer-place" ref={composerPlace} />
           {createPortal(
             <Composer
-              key={`composer:${connection.gatewayUrl ?? saved?.url ?? ""}:${task.key}`}
+              key={`composer:${draftScope ?? ""}:${task.key}`}
               bot={bot}
-              gateway={connection.gatewayUrl ?? saved?.url ?? null}
+              gateway={draftScope}
               gatewayId={connection.gatewayId}
               taskKey={task.key}
               transcript={transcript}
-              // A held Send says why itself: the field isn't told it is offline.
-              connected={online || held !== null}
+              // Writable only when connected and not held: while Send waits, every write control is
+              // offline too, and the held Send says why itself (`holding`).
+              connected={online && held === null}
               limits={connection.sendLimits}
               notices={[
                 ...stopNotices.map((notice) => ({
                   ...notice,
                   retry: () => {
+                    // Nothing is written while the connection is away or this chat not caught up.
+                    if (!online || held !== null) return;
                     const run = transcript?.runs.find((each) =>
                       notice.id.startsWith(`${each.id}:`),
                     );
@@ -2013,9 +2103,13 @@ export function Conversation({
           )}
         </>
       )}
-      {task && !firstRun && bot && !interactive && !saved && (
-        <AccessBar bot={bot.name} connection={connection} info={info} />
-      )}
+      {task &&
+        !firstRun &&
+        bot &&
+        !interactive &&
+        !saved &&
+        reconnecting === null &&
+        !awayFromOwn && <AccessBar bot={bot.name} connection={connection} info={info} />}
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">
         {announcement}
       </p>

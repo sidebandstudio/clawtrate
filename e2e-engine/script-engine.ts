@@ -1,0 +1,313 @@
+// A web host on an engine of its own, in this process, whose agent plays the scripts the
+// conversation's checks need: steps and their failures, narration between actions, a long reply,
+// a draft, a bold figure, a task started or read through the engine's own tools. A message that
+// names none of them plays the web host's scripted agent's script
+// (apps/desktop/src/engine/scripted-agents.ts). Every pause waits until the check calls `release`.
+// It keeps each turn and each steer as the agent was given them and the stops it was asked for,
+// can name tasks, and can drop the engine under the host and bring it back, as an engine in a
+// process of its own goes down and comes up again.
+
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { scriptFor, STEER_ME, STEERED } from "../apps/desktop/src/engine/scripted-agents.ts";
+import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
+import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
+import {
+  ScriptedAgent,
+  type AgentAdapter,
+  type ScriptStep,
+  type TurnInput,
+} from "../packages/agents/src/index.ts";
+import { startEngine, type Engine } from "../packages/engine/src/index.ts";
+import { AGENTS } from "../packages/engine/src/wire/frames.ts";
+
+/** What the scripts say, for the checks that look for it. */
+export const SAID = {
+  bold: "The disk is now at **61%**.",
+  narrationFirst: "First I look around the folder.",
+  narrationMiddle: "Those are the files in my folder.",
+  narrationLast: "I wrote notes/scratch.md.",
+  progress: "Here is a first look before I read on.",
+  final: "I read my instructions file.",
+  done: "All done.",
+  notes: "That file does not exist, so the step failed. I will carry on without it.",
+  readTask: "I read the task you gave me.",
+  started: "I started a task for the hedge.",
+  draftAfter: "Want it shorter?",
+  draftText: "Fair. Mine sits on two open projects and says so in the readme.",
+} as const;
+
+/** A reply of about 10,000 characters: numbered lines, so a cut anywhere shows. */
+export const LONG_REPLY = Array.from(
+  { length: 200 },
+  (_, n) => `Line ${String(n + 1).padStart(3, "0")} of the long answer, kept whole to the end.`,
+).join("\n");
+
+/** A reply drafted for somewhere else, marked as the guide teaches (packages/core/src/drafts.ts). */
+export const DRAFT_REPLY =
+  "Here's one that agrees with her.\n\nDraft reply for X\n\nIn reply to Rin Okabe (@rin)\n\n" +
+  "> Most apps are a chat box glued to someone else's work. Prove me wrong.\n\n" +
+  `${SAID.draftText}\n\nEnd draft\n\n${SAID.draftAfter}`;
+
+/** The brief and name of the task the "start a task" script starts. */
+export const HEDGE = { title: "Trim the hedge", brief: "Trim the hedge along the lane." } as const;
+
+const work = (
+  id: string,
+  kind: "command" | "tool_call" | "file_change",
+  title: string,
+  more: Partial<Extract<ScriptStep, { type: "work" }>> = {},
+): ScriptStep => ({ type: "work", id, kind, title, ...more });
+
+/** The script a turn plays, by a phrase in its message; undefined for the web host's own. */
+function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
+  const { text } = turn;
+  if (/\bbold figure\b/i.test(text)) return [{ type: "say", pieces: [SAID.bold] }];
+  if (/\blong answer\b/i.test(text)) {
+    const pieces = LONG_REPLY.match(/[\s\S]{1,500}/g)!;
+    return [{ type: "say", pieces }];
+  }
+  if (/\bdraft one\b/i.test(text)) return [{ type: "say", pieces: [DRAFT_REPLY] }];
+  if (/\bnarrate\b/i.test(text))
+    return [
+      { type: "say", pieces: [SAID.narrationFirst] },
+      work("list", "command", "ls notes"),
+      { type: "pause", ms: 1 },
+      work("list", "command", "ls notes", { status: "completed", detail: "scratch.md" }),
+      { type: "say", pieces: [SAID.narrationMiddle] },
+      work("write", "file_change", "notes/scratch.md", {
+        status: "completed",
+        changes: [{ path: "notes/scratch.md", kind: "made" }],
+      }),
+      { type: "say", pieces: [SAID.narrationLast] },
+    ];
+  if (/\btwo bubbles\b/i.test(text))
+    return [
+      { type: "say", pieces: [SAID.progress] },
+      work("read", "command", "cat AGENTS.md", { status: "completed", detail: "# Agents" }),
+      { type: "say", pieces: [SAID.final] },
+    ];
+  if (/\bbusy run\b/i.test(text))
+    return [
+      work("look", "command", "du -sh photos"),
+      { type: "pause", ms: 1 },
+      work("look", "command", "du -sh photos", { status: "completed", detail: "12G photos" }),
+      { type: "say", pieces: [SAID.done] },
+    ];
+  if (/\bmany actions\b/i.test(text))
+    return [
+      ...Array.from({ length: 42 }, (_, n) =>
+        work(`step-${n + 1}`, "command", `cat notes/day-${n + 1}.md`, {
+          status: "completed",
+          detail: `Day ${n + 1}`,
+        }),
+      ),
+      { type: "say", pieces: [SAID.done] },
+    ];
+  if (/\bold notes\b/i.test(text))
+    return [
+      work("missing", "command", "cat missing/old-notes.md", {
+        status: "failed",
+        detail: "cat: missing/old-notes.md: No such file or directory",
+      }),
+      { type: "say", pieces: [SAID.notes] },
+    ];
+  if (/\bstuck call\b/i.test(text))
+    return [work("stuck", "tool_call", "coder: slow task"), { type: "pause", ms: 3_600_000 }];
+  if (/\bsteer me, then stay quiet\b/i.test(text))
+    return [
+      { type: "say", pieces: [STEER_ME] },
+      { type: "pause", ms: 1 },
+      work("look", "command", "ls photos", { status: "completed", detail: "2026" }),
+    ];
+  if (/\bsteer me thrice\b/i.test(text))
+    return [
+      { type: "say", pieces: [STEER_ME] },
+      { type: "heed", saying: STEERED },
+      { type: "heed", saying: STEERED },
+      { type: "heed", saying: STEERED },
+    ];
+  if (/\bstart a task\b/i.test(text))
+    return [
+      {
+        type: "tool",
+        id: "start",
+        tool: "start_task",
+        input: { message: HEDGE.brief, title: HEDGE.title },
+      },
+      { type: "say", pieces: [SAID.started] },
+    ];
+  const link = turn.links?.[0];
+  if (/\bread the linked task\b/i.test(text) && link !== undefined)
+    return [
+      { type: "tool", id: "read", tool: "read_task", input: { task_id: link.taskId } },
+      { type: "say", pieces: [SAID.readTask] },
+    ];
+  return undefined;
+}
+
+export type ScriptEngine = {
+  url: string;
+  /** The engine's folder, each bot's own folder under its `bots/`. */
+  home: string;
+  /** Each turn as the agent was given it, in order. */
+  turns: TurnInput[];
+  /** The words of each steer the agent was given, in order. */
+  steers: string[];
+  /** How many times the engine asked the agent to stop a turn. */
+  interrupts(): number;
+  /** Ends every pause a turn waits in now. */
+  release(): void;
+  /** Writes files into the bot's own folder, as its agent writes them. */
+  write(botId: string, files: Record<string, string>): void;
+  /** Closes the engine under the host, as an engine's process goes down. */
+  drop(): Promise<void>;
+  /** Starts the engine again in its home, and the host's client goes back to it. */
+  back(): Promise<void>;
+  /**
+   * The host quit and opened again on the engine, which went on running meanwhile, as the app
+   * quits and opens while the engine's process stays; `url` is then the new host's.
+   */
+  reopenHost(): Promise<void>;
+  stop(): Promise<void>;
+};
+
+export type ScriptEngineOptions = {
+  /** Its agent steers a running turn with a message sent into it. */
+  canSteer?: boolean;
+  /** How its agent names a task; without it, it has none and names nothing. */
+  nameTask?: (text: string) => string;
+};
+
+export async function startScriptEngine(options: ScriptEngineOptions = {}): Promise<ScriptEngine> {
+  const turns: TurnInput[] = [];
+  const steers: string[] = [];
+  let interrupts = 0;
+  let release = () => {};
+  let gate = new Promise<void>((resolve) => (release = resolve));
+  const clock = { sleep: () => gate };
+  const capabilities = options.canSteer === true ? { capabilities: { canSteer: true } } : {};
+  const naming =
+    options.nameTask === undefined
+      ? {}
+      : { nameTask: async ({ text }: { text: string }) => options.nameTask!(text) };
+  const adapter: AgentAdapter = {
+    kind: "scripted",
+    capabilities: () => new ScriptedAgent({ turns: [], ...capabilities }).capabilities(),
+    ...naming,
+    async openSession(input) {
+      const script: ScriptStep[][] = [];
+      const agent = new ScriptedAgent({ turns: script, clock, ...capabilities });
+      const session = await agent.openSession(input);
+      return {
+        subscribe: (listener) => session.subscribe(listener),
+        startTurn(turn) {
+          turns.push(turn);
+          script.push(scriptOf(turn) ?? scriptFor(turn.text));
+          return session.startTurn(turn);
+        },
+        async steerTurn(steer) {
+          await session.steerTurn(steer);
+          steers.push(steer.text);
+        },
+        interruptTurn() {
+          interrupts += 1;
+          return session.interruptTurn();
+        },
+        respond: (answer) => session.respond(answer),
+        close: () => session.close(),
+      };
+    },
+  };
+  const agents = new Map(AGENTS.map((kind) => [kind, adapter]));
+  const dir = mkdtempSync(join(tmpdir(), "script-engine-"));
+  const home = join(dir, "engine");
+  let engine: Engine | null = null;
+  let ownerSecret = "";
+  const open = async (port?: number) => {
+    ownerSecret = randomBytes(32).toString("base64url");
+    engine = await startEngine({
+      home,
+      ownerSecret,
+      agents,
+      env: {},
+      ...(port === undefined ? {} : { port }),
+    });
+    return engine;
+  };
+  let runtime: EngineHostRuntime | null = null;
+  let web: ReturnType<typeof startWebHost> | null = null;
+  /** A host on the engine that runs now: its runtime, its web host, and its startup link. */
+  const openHost = async (): Promise<string> => {
+    runtime = (await startHostRuntime({
+      kind: "web",
+      displayName: "Clawtrate Web",
+      version: "0.2.0",
+      engine: { port: engine!.port, ownerSecret, engineId: engine!.engineId, dropped() {} },
+    })) as EngineHostRuntime;
+    const token = createAccessToken();
+    web = startWebHost({
+      runtime,
+      staticDir: process.env.CLAWTRATE_E2E_STATIC!,
+      host: "127.0.0.1",
+      port: 0,
+      accessToken: token,
+    });
+    await new Promise((listening) => web!.server.once("listening", listening));
+    const { port } = web.server.address() as AddressInfo;
+    return `http://127.0.0.1:${port}/?token=${token}`;
+  };
+  const closeHost = async () => {
+    await web?.close().catch(() => {});
+    await runtime?.stop().catch(() => {});
+    web = null;
+    runtime = null;
+  };
+  const stop = async () => {
+    await closeHost();
+    await engine?.close().catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  };
+  try {
+    await open();
+    const made: ScriptEngine = {
+      url: await openHost(),
+      home,
+      turns,
+      steers,
+      interrupts: () => interrupts,
+      release() {
+        release();
+        gate = new Promise<void>((resolve) => (release = resolve));
+      },
+      write(botId, files) {
+        for (const [path, text] of Object.entries(files)) {
+          const at = join(home, "bots", botId, path);
+          mkdirSync(dirname(at), { recursive: true });
+          writeFileSync(at, text);
+        }
+      },
+      async drop() {
+        const was = engine!;
+        engine = null;
+        await was.close();
+      },
+      async back() {
+        const port = (await open()).port;
+        await runtime!.reattach({ port, ownerSecret, engineId: engine!.engineId });
+      },
+      async reopenHost() {
+        await closeHost();
+        made.url = await openHost();
+      },
+      stop,
+    };
+    return made;
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+}

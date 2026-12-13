@@ -214,26 +214,11 @@ describe.skipIf(process.platform === "win32")("the Simulator check's time zone a
   });
 
   it.each([
-    { titles: ["F-037 F-038: profile"], flags: [["--with-plugin", "clawtrate-bots"]], filters: [] },
+    { titles: ["F-535: pictures"], flags: [["--with-images", "--with-message-tool"]], filters: [] },
     {
-      titles: [
-        "F-535: pictures",
-        "F-037 F-038: profile",
-        "F-059: context use",
-        "F-660 F-661: desktop",
-      ],
-      flags: [
-        [],
-        ["--with-plugin", "clawtrate-bots"],
-        ["--with-images", "--with-message-tool"],
-        ["--desktop", "none"],
-      ],
-      filters: [
-        "!bot-profile && !bot-pictures && !host-desktop && !engine",
-        "bot-profile",
-        "bot-pictures",
-        "host-desktop",
-      ],
+      titles: ["F-535: pictures", "F-059: context use"],
+      flags: [[], ["--with-images", "--with-message-tool"]],
+      filters: ["!bot-pictures && !engine", "bot-pictures"],
     },
   ])(
     "runs each selected check with its own gateway capabilities: $titles",
@@ -278,7 +263,7 @@ describe.skipIf(process.platform === "win32")("the Simulator check's time zone a
       env: options.env,
     }));
     expect(runs.map((run) => run.filter)).toEqual([
-      "--tagsFilter=!bot-profile && !bot-pictures && !host-desktop && !engine",
+      "--tagsFilter=!bot-pictures && !engine",
       "--tagsFilter=engine",
     ]);
     expect(runs[0]!.env).toMatchObject({ CLAWTRATE_IOS_TOKEN: "check-pin-token" });
@@ -294,7 +279,7 @@ describe.skipIf(process.platform === "win32")("the Simulator check's time zone a
   it.each([false, true])(
     "archives each gateway before resetting it, including when the picture gateway fails to start (%s)",
     async (failPictures) => {
-      io.simulator.titles = ["F-059: context use", "F-037 F-038: profile", "F-535: pictures"];
+      io.simulator.titles = ["F-059: context use", "F-535: pictures"];
       io.simulator.failPictures = failPictures;
       if (failPictures) await expect(main([])).rejects.toThrow("dev-gateway start failed");
       else expect(await main([])).toBe(0);
@@ -307,14 +292,9 @@ describe.skipIf(process.platform === "win32")("the Simulator check's time zone a
           expect.any(String),
           { output: "/check-pin/build/maestro/logs/ordinary" },
         ],
-        [
-          expect.any(String),
-          expect.any(String),
-          { output: "/check-pin/build/maestro/logs/profile" },
-        ],
         [expect.any(String), expect.any(String)],
       ]);
-      expect(resets).toHaveLength(3);
+      expect(resets).toHaveLength(2);
       resets.forEach((reset, i) => {
         expect(io.saveDevLogs.mock.invocationCallOrder[i]).toBeLessThan(reset);
         if (i > 0)

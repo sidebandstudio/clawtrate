@@ -87,8 +87,8 @@ export function stepOf(item: WorkItem, messaged: Messaged | null = null): Step {
     toolName: reasoning ? null : toolName,
     toolCallId: reasoning ? null : item.id,
     status,
-    startedAt: null,
-    endedAt: null,
+    startedAt: item.startedAt ?? null,
+    endedAt: item.endedAt ?? null,
     // The title is enough for Readable, but the engine does not keep the call's input for Raw.
     argsText: null,
     // While it runs, what it has written so far; once done, its output (a command's tail).
@@ -178,16 +178,33 @@ export function runOf(
             ...(turn.failureKind === "usage-limit" && turn.resetsAt !== null
               ? { resetsAt: turn.resetsAt }
               : {}),
+            // The choice an authentication was asked for, on that failure alone.
+            ...(turn.failureKind === "auth-required" &&
+            typeof turn.failureChoice === "string" &&
+            turn.failureChoice !== ""
+              ? { choice: turn.failureChoice }
+              : {}),
+            // The subscription it ran on, as the record kept it: never the bot's current one.
+            ...(typeof turn.subscriptionId === "string" && turn.subscriptionId !== ""
+              ? { subscription: turn.subscriptionId }
+              : {}),
           }
         : null,
     // A Stop is a person's, through the engine, which keeps that one was asked but not when. No
     // screen shows the time, only whether it stands.
     stopRequestedAt: turn.stopRequested ? (turn.endedAt ?? turn.startedAt ?? turn.createdAt) : null,
+    // What that Stop did to the runs the turn's messages to other bots started, as the record says.
+    ...(turn.handoffs?.length
+      ? { handoffs: turn.handoffs.map(({ taskId, botId, stop }) => ({ taskId, botId, stop })) }
+      : {}),
     finishedBeforeStop: false,
     stopError: null,
     lastSeq: null,
     ending: null,
     outcomeKnown: true,
+    // The engine records a turn's messages and items only while it runs, so the record of an
+    // ended turn holds every row of it.
+    ...(ENDED[turn.status] === undefined ? {} : { endReadWhole: true as const }),
     attemptErrors: [],
     omittedSteps: 0,
     reasoningAnchor: null,

@@ -3,7 +3,8 @@
 // the whole window, and each state that can't show a preview (loading, couldn't load, no
 // content at the gateway, at an address elsewhere, too large, not handed over, and a recording
 // this device can't play). Dark, at 1440 and phone width. The scene is in the gateway's own
-// shapes (apps/desktop/src/fixture/bot-files.ts); the live check is e2e/ui-bot-files.spec.ts.
+// shapes (apps/desktop/src/fixture/bot-files.ts); the live check, on the engine, is
+// e2e-engine/handed-files.spec.ts.
 import { test, type Page } from "@playwright/test";
 import {
   contextFor,

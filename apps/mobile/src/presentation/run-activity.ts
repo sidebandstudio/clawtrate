@@ -39,6 +39,15 @@ export type ApprovalNotice = { kind: "approval"; id: string };
 export type ConversationRow =
   (ChatShownRow & { activityId?: string }) | ActivityRow | ApprovalNotice;
 
+/**
+ * A run's line unfolds to its actions, or to the record of what the gateway reported (`RunRecord`),
+ * with `effort` the task's when the run kept none of its own. With neither, it is its words alone.
+ */
+export const runUnfolds = (row: ActivityRow, effort: string | null) =>
+  row.details.length > 0 ||
+  (row.finished !== null &&
+    actionWords.RUN_LINE.record(row.finished.model, row.finished.effort ?? effort) !== "");
+
 const callsOf = (row: Detail) =>
   row.kind === "action"
     ? row.calls.map((call) => call.id)
@@ -226,13 +235,14 @@ export function withRunActivity(
     positions.set(row.id, at);
     if (row.kind === "event" || row.kind === "received" || (row.kind === "user" && !row.steered))
       turn = row.id;
+    if (row.kind === "approval-card" && row.card.runId) approvalCards.add(row.card.runId);
     if (row.kind === "asked" || row.kind === "question") questions.add(row.id);
     if (row.kind === "late-question") {
       questions.add(row.card.toolCallId);
       positions.set(row.card.toolCallId, at);
     }
     const time =
-      row.kind === "question"
+      row.kind === "question" || row.kind === "approval-card"
         ? row.card.createdAt
         : row.kind === "user" && row.steered
           ? timestamps.get(row.id)
@@ -406,6 +416,16 @@ export function withRunActivity(
           ? actionWords.thoughtFor(ms === null ? null : actionWords.durationWords(ms))
           : "");
     if (!row.text && row.details.length === 0) continue;
+    // A finished run that only thought would say "Thought" above its own Thought line.
+    if (
+      !row.running &&
+      !row.finished &&
+      thoughts.length > 0 &&
+      thoughts.length === row.details.length
+    ) {
+      visible.push(...details);
+      continue;
+    }
     // The disclosure precedes both the details at its anchor and the row at that position.
     visible.push({ row, at: at - 0.75 });
     if (isOpen(row.id)) {

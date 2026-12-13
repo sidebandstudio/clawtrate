@@ -5,7 +5,8 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
-import { ClawtrateClient, CONNECTION_CHANGED } from "../src/client.ts";
+import { ClawtrateClient } from "../src/client.ts";
+import { CONNECTION_CHANGED } from "../src/failure-words.ts";
 import {
   ACCOUNTS_CONFIG_CHANGED,
   AccountsEngine,

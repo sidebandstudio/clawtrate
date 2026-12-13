@@ -14,14 +14,10 @@ import {
   connectRefusalLine,
   gatewayWords,
   GENERIC_CONNECT_REFUSAL,
-  LOCAL_ROUTE_ONLY,
   NAMED_CONNECT_CODES,
   plainRemoteGatewayUrl,
   protectedGatewayUrl,
-  SETUP_PAIRING_APPEARED,
-  SETUP_PAIRING_GONE,
   spokenCode,
-  validateGatewayUrl,
 } from "@clawtrate/core";
 import {
   useEffect,
@@ -40,11 +36,9 @@ import { CopyFace, useCopied } from "./copied.tsx";
 import { useForget } from "./forget.ts";
 import { FullControlConsent } from "./FullControl.tsx";
 import { gatewayLabel, gatewayTitle } from "./format.ts";
-import { BackIcon, ChevronIcon, CopyIcon } from "./icons.tsx";
+import { ChevronIcon, CopyIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
-import { SetupFlow, type SetupView } from "./setup/Setup.tsx";
 import { PROFILE_LINE, TAILSCALE_COMMAND, tailscaleAddress } from "./tailscale.ts";
-import { thisComputer, type StageThisComputer } from "./this-computer.ts";
 import { CommandText } from "./CommandText.tsx";
 
 export const PRODUCT_NAME = "Clawtrate";
@@ -358,13 +352,11 @@ function ConnectErrorBlock({
   error,
   showCode,
   onTryAgain,
-  onThisComputer,
 }: {
   id: string;
   error: ConnectErrorView;
   showCode: boolean;
   onTryAgain: () => void;
-  onThisComputer?: (() => void) | undefined;
 }) {
   const about =
     error.detail?.source === "local" ? "why the connection stopped" : "the gateway's refusal";
@@ -388,11 +380,6 @@ function ConnectErrorBlock({
           Try again
         </button>
         <GetHelpButton />
-        {onThisComputer && error.code !== null && LOCAL_CODES.has(error.code) && (
-          <button type="button" className="button" data-size="sm" onClick={onThisComputer}>
-            Use This computer
-          </button>
-        )}
       </div>
       {error.detail && (
         <InfoCard id={id} block>
@@ -530,33 +517,22 @@ function PairingPanel({
   );
 }
 
-/** The errors whose way on is This computer: a route's own pairing, a refused proof. */
-const LOCAL_CODES: ReadonlySet<string> = new Set([LOCAL_ROUTE_ONLY, "LOCAL_UNVERIFIED"]);
-
 /** The form's address and token. `sent` while they are what this form last submitted. */
 type ConnectDraft = { address: string; token: string | null; sent?: true };
 
 export function ConnectForm({
   connection,
   info,
-  initialAddress,
   draft,
   setDraft,
-  onThisComputer,
 }: {
   connection: ConnectionState;
   info: HostInfo;
-  initialAddress?: string | undefined;
   draft: ConnectDraft | null;
   setDraft: (draft: ConnectDraft) => void;
-  /**
-   * Where This computer (local connect) is offered: its way in, for an address whose pairing
-   * belongs to it, or whose socket its proof refused.
-   */
-  onThisComputer?: (() => void) | undefined;
 }) {
   const send = useCommand();
-  const [seed] = useState(initialAddress ?? connection.gatewayUrl ?? info.devGateway?.url ?? "");
+  const [seed] = useState(connection.gatewayUrl ?? info.devGateway?.url ?? "");
   const url = draft?.address ?? seed;
   const token = draft?.token ?? null;
   const [submitError, setSubmitError] = useState<{ title: string; message: string } | null>(null);
@@ -588,14 +564,7 @@ export function ConnectForm({
     );
   };
 
-  let gatewayError = connection.error;
-  if (initialAddress !== undefined && gatewayError && url !== connection.gatewayUrl) {
-    try {
-      if (validateGatewayUrl(url) !== connection.gatewayUrl) gatewayError = null;
-    } catch {
-      gatewayError = null;
-    }
-  }
+  const gatewayError = connection.error;
   const error: ConnectErrorView | null = submitError
     ? {
         title: submitError.title,
@@ -659,7 +628,6 @@ export function ConnectForm({
             error={error}
             showCode
             onTryAgain={tryAgain}
-            onThisComputer={onThisComputer}
           />
         )}
         {/* Always there, so a screen reader announces the warning when it appears. */}
@@ -1020,8 +988,6 @@ export function ConnectScreen({
   setup,
   mismatch = null,
   inert = false,
-  staged,
-  onStage,
 }: {
   connection: ConnectionState;
   discovery: DiscoveryState;
@@ -1032,101 +998,23 @@ export function ConnectScreen({
   mismatch?: ConnectionError | null;
   /** Set while Settings covers the screen. */
   inert?: boolean;
-  /** The app's staged look on this computer (`this-computer.ts`): shown here, bots or not. */
-  staged?: boolean;
-  onStage?: StageThisComputer;
 }) {
   const pairing = connection.status === "pairing" && connection.pairing;
   const pairingDeviceId = pairing && (connection.deviceId ?? pairing.deviceId).slice(0, 8);
   const host = `${info.kind === "web" ? "Web preview" : "Desktop"} ${info.version}`;
   const loadingBots = connection.status === "connected" && discovery.status === "loading";
   const settingUp = loadingBots || connection.status === "connecting";
-  // The first question, when the host offers setup and no gateway is saved (docs/design/setup.md §3).
-  // A setup the host has under way (another window, or a reload) opens where it stands; a look the
-  // host started by itself (local connect, at start) opens on the first screen, which offers a
-  // gateway it found and proved.
-  const [ownStage, setOwnStage] = useState(false);
-  const isStaged = staged ?? ownStage;
-  const stage = onStage ?? setOwnStage;
-  const [view, setView] = useState<SetupView>(() =>
-    isStaged || (setup && setup.phase !== "idle" && !setup.unasked) ? "here" : "first",
-  );
-  // A look staged from elsewhere while this screen is open (Settings, over the address form)
-  // shows here, whichever view was open; where the person goes from it is theirs.
-  const [advancedAddress, setAdvancedAddress] = useState<string>();
   // The progress screen replaces the form. Keep its address and token together above it.
   const [draft, setDraft] = useState<ConnectDraft | null>(null);
   const clearDraft = () => setDraft(null);
-  const [stagedSeen, setStagedSeen] = useState(isStaged);
-  if (stagedSeen !== isStaged) {
-    setStagedSeen(isStaged);
-    if (isStaged) {
-      setDraft(null);
-      setView("here");
-    }
-  }
-  const command = useCommand();
-  // This computer, from the address form: a staged look. The saved gateway stays selected, with
-  // this form, until a Connect on the new offer replaces it; Back returns here.
-  const stageLook = () => {
-    setDraft(null);
-    setView("here");
-    void thisComputer(command, stage);
-  };
-  // Leaving the staged look, by Back or Advanced, returns to the saved gateway's form.
-  const onView = (next: SetupView, address?: string) => {
-    setDraft(null);
-    setAdvancedAddress(next === "advanced" ? address : undefined);
-    if (isStaged && (next === "first" || next === "advanced")) stage(false);
-    setView(next);
-  };
-  const setupOwns =
-    setup !== undefined &&
-    // A pasted code's connect (setup.md §13); a pairing it waits on shows the pairing screen first.
-    ((setup.code !== undefined && setup.code !== null) ||
-      setup.phase === "installing" ||
-      setup.phase === "install-failed" ||
-      setup.phase === "confirming" ||
-      setup.phase === "connecting" ||
-      setup.phase === "failed" ||
-      // A setup that finished stops speaking for the connection once it ends in an error: a
-      // refused reconnect says why, with its ways on, on the form below.
-      (setup.phase === "done" &&
-        connection.status !== "connected" &&
-        connection.status !== "error") ||
-      // A saved pairing gone or appeared under setup's connection: its card asks again.
-      (setup.phase === "found" &&
-        (connection.error?.code === SETUP_PAIRING_GONE ||
-          connection.error?.code === SETUP_PAIRING_APPEARED)));
-  const localProtocolFailure = info.setup?.local === true && setup?.failure?.kind === "protocol";
-  const noGateway = connection.status === "idle" && connection.gatewayUrl === null;
-  const showSetup =
-    info.setup !== undefined &&
-    setup !== undefined &&
-    (setupOwns || ((noGateway || isStaged) && view !== "advanced"));
-  // Advanced: the address-and-token form as it was, with Back to the first question.
-  const advancedBack =
-    info.setup !== undefined && view === "advanced" && noGateway ? () => onView("first") : null;
-  // Advanced replaces the setup screens on the same screen, so focus moves here: to the
-  // address field going in, to the question's title coming back. Not on launch.
-  const card = useRef<HTMLDivElement>(null);
-  const lastView = useRef(view);
-  useEffect(() => {
-    const from = lastView.current;
-    lastView.current = view;
-    if (from === view) return;
-    if (view === "advanced") card.current?.querySelector<HTMLElement>("input")?.focus();
-    else if (from === "advanced")
-      card.current?.querySelector<HTMLElement>("[data-s-title]")?.focus();
-  }, [view]);
   return (
     <main className="connect" inert={inert}>
       <div className="connect-drag" />
-      <div className="connect-card" ref={card}>
+      <div className="connect-card">
         {/* On the engine the gateway's form, steps and buttons are never drawn. */}
         {info.engine === true ? (
           <EngineConnect connection={connection} mismatch={mismatch} />
-        ) : mismatch && !localProtocolFailure ? (
+        ) : mismatch ? (
           <>
             <header className="connect-brand">
               <img src={logoUrl} alt={PRODUCT_NAME} width={56} height={56} />
@@ -1157,30 +1045,8 @@ export function ConnectScreen({
               }
             />
           </>
-        ) : showSetup ? (
-          <SetupFlow
-            view={view === "advanced" ? "here" : view}
-            onView={onView}
-            setup={setup!}
-            connection={connection}
-            info={info}
-          />
         ) : (
           <>
-            {advancedBack && (
-              <div className="s-top">
-                <button
-                  type="button"
-                  className="button"
-                  data-variant="quiet"
-                  data-size="sm"
-                  onClick={advancedBack}
-                >
-                  <BackIcon />
-                  Back
-                </button>
-              </div>
-            )}
             <header className="connect-brand">
               <img src={logoUrl} alt="" width={56} height={56} />
               <h1>{PRODUCT_NAME}</h1>
@@ -1194,15 +1060,7 @@ export function ConnectScreen({
                 onForgot={clearDraft}
               />
             ) : (
-              <ConnectForm
-                key={advancedAddress ?? "saved"}
-                connection={connection}
-                info={info}
-                initialAddress={advancedAddress}
-                draft={draft}
-                setDraft={setDraft}
-                onThisComputer={info.setup?.local === true ? stageLook : undefined}
-              />
+              <ConnectForm connection={connection} info={info} draft={draft} setDraft={setDraft} />
             )}
             <ConnectFoot
               lead={connection.deviceId ? host : `Preparing device identity… · ${host}`}

@@ -5,7 +5,6 @@
 // description, in its exact words, whether or not the "i" is open. Pictures: each section it is
 // in, desktop and phone, with one "i" open.
 import { test, type Locator, type Page } from "@playwright/test";
-import { checkIns } from "./check-ins-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -25,8 +24,6 @@ const WORDS = {
     "Every gateway has a default bot: channel messages, other tools' calls and scheduled runs that name no bot land on it. While it's off and you have another bot, it stays out of the sidebar unless it is waiting on you.",
   turnLimit:
     "At the limit Clawtrate asks the gateway to stop the turn, so it doesn't hang. Once the gateway confirms, the turn ends with a note naming the limit. Send a message to pick up where it left off. It applies to turns this device starts.",
-  voice:
-    "While it's on, a voice guide is added to a bot's system prompt each time the gateway runs the plugin's hook, if its config permits the hook. The guide asks the bots to talk plainly and kindly, with no em dashes.",
 };
 
 async function section(page: Page, name: string, query = "", theme: "dark" | "light" = "dark") {
@@ -83,7 +80,7 @@ test.describe("F-613: the explanation behind an i", () => {
   test("each moved explanation is its control's description, in its exact words, while closed", async ({
     page,
   }) => {
-    let settings = await section(page, "General");
+    const settings = await section(page, "General");
     for (const [id, words] of [
       ["show-commands", WORDS.commands],
       ["show-thinking", WORDS.thinking],
@@ -107,15 +104,6 @@ test.describe("F-613: the explanation behind an i", () => {
     }
     // Nothing of it shows until the "i" is opened.
     await expect(settings.getByText(WORDS.channels)).toBeHidden();
-    // Bot voice's explanation is on its page.
-    settings = await section(page, "General");
-    await settings
-      .getByRole("button", { name: /^Bot voice/ })
-      .first()
-      .click();
-    await expect(settings.getByRole("switch", { name: "Bot voice" })).toHaveAccessibleDescription(
-      WORDS.voice,
-    );
   });
 
   test("hover opens it, and leaving puts it away", async ({ page }) => {
@@ -251,12 +239,6 @@ test.describe("F-613: the explanation behind an i", () => {
     await info(page, "Tokens").click();
     const form = page.getByTestId("budget-form");
     expect(await covered(form, form.locator(".info-tip-card:not([hidden])"))).toEqual([]);
-    await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&checkins=every`, "dark");
-    await checkIns(page);
-    await page.getByRole("button", { name: "Change Otto's check-ins" }).click();
-    const dialog = page.getByRole("dialog", { name: "Otto's check-ins" });
-    await info(dialog, "Prompt").click();
-    expect(await covered(dialog, dialog.locator(".info-tip-card:not([hidden])"))).toEqual([]);
   });
 
   test("it never covers the control it explains", async ({ page }) => {
@@ -287,7 +269,7 @@ test.describe("F-613: the explanation behind an i", () => {
     ).toBe(false);
   });
 
-  test("the budget's tokens and a check-in's prompt keep their explanations, and their warnings stay in view", async ({
+  test("the budget's tokens keep their explanation, and its warning stays in view", async ({
     page,
   }) => {
     await openFixture(
@@ -310,17 +292,6 @@ test.describe("F-613: the explanation behind an i", () => {
     ).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("budget-form")).toBeVisible();
-
-    await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&checkins=every`, "dark");
-    await checkIns(page);
-    await page.getByRole("button", { name: "Change Otto's check-ins" }).click();
-    const dialog = page.getByRole("dialog", { name: "Otto's check-ins" });
-    const prompt = dialog.getByRole("textbox", { name: "Prompt" });
-    await expect(prompt).toHaveAccessibleDescription(
-      /Empty uses the (prompt the gateway sets for every bot|gateway's built-in prompt, which asks the bot to reply NO_REPLY when nothing needs attention)\. Up to 4,000 characters\.$/,
-    );
-    // Its typed prompt's note is a warning about what it replaces: in view.
-    await expect(dialog.getByTestId("prompt-note")).toBeVisible();
   });
 });
 
@@ -377,15 +348,6 @@ for (const size of [WIDE, PHONE]) {
       await info(page, "Tokens").click();
       await settle(page);
       await expect(page).toHaveScreenshot(`settings-info-budget-dark-${size.name}.png`);
-    });
-    test(`F-613: a check-in's prompt with its "i" open`, async ({ page }) => {
-      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&checkins=every`, "dark");
-      await checkIns(page);
-      await page.getByRole("button", { name: "Change Otto's check-ins" }).click();
-      const dialog = page.getByRole("dialog", { name: "Otto's check-ins" });
-      await info(dialog, "Prompt").click();
-      await settle(page);
-      await expect(page).toHaveScreenshot(`settings-info-checkin-dark-${size.name}.png`);
     });
   });
 }

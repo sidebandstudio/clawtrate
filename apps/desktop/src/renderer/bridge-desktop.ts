@@ -13,11 +13,12 @@ declare global {
   }
 }
 
-/** A command's answer; a refusal that names its task (`CrossedRefusal`) thrown again as one. */
+/** A command's answer; a refusal that names its task, or an unanswered send (`CrossedRefusal`), thrown again as one. */
 function answered(value: unknown): unknown {
   const refused = (value as Partial<CrossedRefusal> | null)?.refusedFor;
   if (refused === undefined) return value;
-  throw bridgeError(refused.error, refused.taskId, refused.linkState);
+  const { error, taskId, linkState, unanswered, taskMade } = refused;
+  throw bridgeError(error, taskId, linkState, unanswered, taskMade);
 }
 
 /** Bridge over Electron IPC, through the API the preload script exposes. */

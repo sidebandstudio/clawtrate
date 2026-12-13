@@ -211,6 +211,10 @@ export type SavedMark = {
   at: number;
   tasks: string[];
   url: string | null;
+  /** The engine the view was kept of: the owner of what it shows, drafts included. */
+  engineId?: string | null;
+  /** The tasks the kept view listed, by key: the ones whose old drafts it can prove are this engine's. */
+  covers?: string[];
   /** In the kept chat, where the reader was: the message at the reading line and its offset. */
   place?: ReadingPlace;
 };
@@ -655,16 +659,25 @@ export type TranscriptItem = {
   engineLine?: EngineLine;
 };
 
-/** An agent a bot can run on, as the engine names it. */
+/** An agent a bot can run on, as the engine names it: one this app offers. */
 export type EngineAgentKind = "claude" | "codex";
 
 /**
+ * Every agent kind the engine knows, offered or not yet. One known and not offered is never
+ * listed, offered or run here; a record that names it shows its bot as unavailable.
+ */
+export type KnownEngineAgentKind = EngineAgentKind | "opencode";
+
+/**
  * An agent's program on the engine's computer, as the engine last looked at it: `looking` until a
- * look ends, `unchecked` when none finished. What it can do there, and what it is doing.
+ * look ends, `unchecked` when none finished, `unknown` when it is there and nothing says whether it
+ * is signed in. What it can do there, and what it is doing.
  */
 export type EngineAgent = {
   agent: EngineAgentKind;
-  state: "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked";
+  state: "looking" | "ready" | "not-signed-in" | "not-found" | "unchecked" | "unknown";
+  /** Why the last look didn't finish, while it is the last; it says nothing of the sign-in. */
+  checkFailed?: "timed-out" | "failed" | "could-not-look";
   canInstall: boolean;
   canSignIn: boolean;
   /** The one line an install runs, as text to show. */
@@ -888,6 +901,11 @@ export type Transcript = TaskActivity & {
   cut?: string[];
   /** Epoch ms of the latest successful history load. */
   loadedAt: number | null;
+  /**
+   * On the engine, followed on this connection and its follow not answered yet: what it holds is
+   * from before the connection came back. Absent once answered, and on a gateway.
+   */
+  behind?: true;
   /**
    * The task's row as the list held it when this history was asked for: the history holds
    * whatever made that row (`historyHoldsRow`). Absent until the first read.

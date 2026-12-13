@@ -1,8 +1,10 @@
 // Each event the engine stores for a task, folded into the client's record of it as the engine's
 // own projector writes its rows.
 import {
+  MAX_MESSAGE_COMMAND_ID_CHARS,
   MAX_STARTED_TASK_ID_CHARS,
   type AgentRequest,
+  type HandoffStop,
   type Message,
   type Payload,
   type StoredEvent,
@@ -42,6 +44,22 @@ const startedTask = (value: unknown): Pick<WorkItem, "startedTaskId"> =>
   typeof value === "string" && value !== "" && value.length <= MAX_STARTED_TASK_ID_CHARS
     ? { startedTaskId: value }
     : {};
+
+/** A message's command id as the engine gave it; null for a value that is not one. */
+export const commandIdOf = (value: unknown): string | null =>
+  typeof value === "string" && value !== "" && value.length <= MAX_MESSAGE_COMMAND_ID_CHARS
+    ? value
+    : null;
+
+/**
+ * The subscription a turn ran on, as its begin or end names it, else as already held: an event
+ * from an engine that keeps none leaves it unknown.
+ */
+const ranOn = (payload: Payload, turn: Turn): Pick<Turn, "subscriptionId"> => {
+  const named = payload.subscriptionId;
+  if (typeof named === "string" && named !== "") return { subscriptionId: named };
+  return turn.subscriptionId === undefined ? {} : { subscriptionId: turn.subscriptionId };
+};
 
 function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
   // A steered message queued again may already have been given to the program.
@@ -105,8 +123,9 @@ function lineUndone(record: TaskRecord, match: (line: NonNullable<Message["line"
 }
 
 /**
- * A bot message begins now, after every item its turn holds (`TaskRecord.begun`), unless the
- * record already knows the message: then where it began is known already, or not at all.
+ * A bot message begins now, or a steer is sent into its turn now, after every item its turn holds
+ * (`TaskRecord.begun`), unless the record already knows the message: then where it began is known
+ * already, or not at all.
  */
 export function begin(record: TaskRecord, messageId: string, turnId: string): TaskRecord {
   if (
@@ -140,10 +159,16 @@ export const PROJECT: Record<string, Projector> = {
           ? (payload.line as Message["line"])
           : null,
       reactions: [],
+      // As the engine keeps it: only a message a client sent has the command that sent it.
+      commandId: payload.byClient === true ? commandIdOf(event.commandId) : null,
       createdAt: event.occurredAt,
       ordinal: Number(payload.ordinal),
     };
-    const next = { ...record, messages: [...record.messages, message].sort(byOrdinal) };
+    const at =
+      message.status === "steered" && message.turnId !== null
+        ? begin(record, message.id, message.turnId)
+        : record;
+    const next = { ...at, messages: [...at.messages, message].sort(byOrdinal) };
     const { startsTurn } = payload;
     return typeof startsTurn === "string" ? queue(next, event, startsTurn, message.id) : next;
   },
@@ -177,6 +202,7 @@ export const PROJECT: Record<string, Projector> = {
       checkInId: null,
       line: null,
       reactions: [],
+      commandId: null,
       createdAt: event.occurredAt,
       ordinal: Number(payload.ordinal),
     };
@@ -219,6 +245,7 @@ export const PROJECT: Record<string, Projector> = {
         checkInId: null,
         line: null,
         reactions: [],
+        commandId: null,
         createdAt: Number(each.at),
         ordinal: Number(each.ordinal),
       };
@@ -279,11 +306,29 @@ export const PROJECT: Record<string, Projector> = {
       status: "running",
       startedAt: event.occurredAt,
       canSteer: event.payload.canSteer === true,
+      ...ranOn(event.payload, turn),
       handed: handedBy(event.payload, turn),
     })),
   // The turn's message was given to the agent's program: from here it can't be removed.
   "turn.handed": (record, event) =>
     editTurn(record, text(event.payload, "turnId"), (turn) => ({ ...turn, handed: true })),
+  /**
+   * What a person's Stop of the turn did to a run its `message_bot` call started: kept in the
+   * order first told, each later word replacing its own.
+   */
+  "handoff.stop": (record, event) =>
+    editTurn(record, text(event.payload, "turnId"), (turn) => {
+      const told = {
+        taskId: text(event.payload, "taskId"),
+        botId: text(event.payload, "botId"),
+        stop: event.payload.stop as HandoffStop,
+      };
+      const known = turn.handoffs ?? [];
+      const handoffs = known.some((each) => each.taskId === told.taskId)
+        ? known.map((each) => (each.taskId === told.taskId ? told : each))
+        : [...known, told];
+      return { ...turn, handoffs };
+    }),
   /** With `reason` `limit` when the engine stopped it at its turn limit, not a person. */
   "turn.stopping": (record, event) =>
     editTurn(record, text(event.payload, "turnId"), (turn) => ({
@@ -302,6 +347,10 @@ export const PROJECT: Record<string, Projector> = {
       failureKind: orNull(payload.failureKind),
       failureMessage: orNull(payload.failureMessage),
       resetsAt: orNull(payload.resetsAt),
+      ...(typeof payload.failureChoice === "string" && payload.failureChoice !== ""
+        ? { failureChoice: payload.failureChoice }
+        : {}),
+      ...ranOn(payload, turn),
       handed: handedBy(payload, turn),
       stopReason: payload.stopReason === "limit" ? "limit" : null,
     }));
@@ -311,7 +360,7 @@ export const PROJECT: Record<string, Projector> = {
       items: change(
         ended.items,
         (item) => item.turnId === turnId && item.status === "running",
-        (item) => ({ ...item, status: "interrupted" }),
+        (item) => ({ ...item, status: "interrupted", endedAt: event.occurredAt }),
       ),
       requests: change(
         ended.requests,
@@ -391,6 +440,7 @@ export const PROJECT: Record<string, Projector> = {
       checkInId: known?.checkInId ?? null,
       line: known?.line ?? null,
       reactions: known?.reactions ?? [],
+      commandId: null,
       createdAt: known?.createdAt ?? event.occurredAt,
       ordinal: known?.ordinal ?? Number(payload.ordinal),
     };
@@ -408,12 +458,16 @@ export const PROJECT: Record<string, Projector> = {
       detail: payload.detail ?? null,
       ...startedTask(payload.startedTaskId),
     };
+    // The times the engine's projector keeps: a start only when first seen running, and the
+    // first time it was seen not running.
+    const running = fields.status === "running";
+    const ended = running ? {} : { endedAt: event.occurredAt };
     const known = record.items.find((item) => item.turnId === turnId && item.id === id);
     if (known !== undefined) {
       const items = change(
         record.items,
         (item) => item === known,
-        (item) => ({ ...item, ...fields }),
+        (item) => ({ ...item, ...fields, ...(item.endedAt === undefined ? ended : {}) }),
       );
       return { ...record, items };
     }
@@ -421,7 +475,14 @@ export const PROJECT: Record<string, Projector> = {
       0,
       ...record.items.filter((i) => i.turnId === turnId).map((i) => i.ordinal),
     );
-    const item: WorkItem = { id, turnId, taskId: event.taskId ?? "", ...fields, ordinal: last + 1 };
+    const item: WorkItem = {
+      id,
+      turnId,
+      taskId: event.taskId ?? "",
+      ...fields,
+      ordinal: last + 1,
+      ...(running ? { startedAt: event.occurredAt } : ended),
+    };
     return { ...record, items: [...record.items, item] };
   },
   "request.changed"(record, event) {

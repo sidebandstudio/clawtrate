@@ -17,7 +17,9 @@
     - term: Started
     - definition: not reported
     - term: Ended
-    - definition: not reported
+    - definition:
+      - text: 5:23:00 PM
+      - button "Copy ended time"
     - term: Took
     - definition: not reported
     - paragraph: Identifiers

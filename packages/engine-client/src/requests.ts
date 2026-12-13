@@ -37,6 +37,9 @@ export class EngineRefusal extends Error {
 export const linkStateOf = (reason: string): RefusedLinkState | undefined =>
   reason === LINK_ARCHIVED ? "archived" : reason === LINK_GONE ? "gone" : undefined;
 
+/** A request's id, and how many times it went out: what its caller knows of where it is. */
+export type Went = { id: string | null; sends: number };
+
 /** A command the engine took: the sequence it reached and the ids it made, in order. */
 export type Committed = { sequence: number; made: string[] };
 
@@ -44,8 +47,8 @@ type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
 
 interface Pending {
   frame: Request;
-  /** How many times it went out. */
-  sends: number;
+  /** Its id, and how many times it went out. */
+  went: Went;
   resolve(value: unknown): void;
   reject(error: unknown): void;
 }
@@ -59,35 +62,57 @@ export function createRequests(prefix: string) {
     for (const [id, entry] of pending) {
       if (keep(entry)) continue;
       pending.delete(id);
-      entry.reject(entry.sends > 0 ? new OutcomeUnknownError() : new Error(NOT_CONNECTED));
+      entry.reject(entry.went.sends > 0 ? new OutcomeUnknownError() : new Error(NOT_CONNECTED));
     }
   };
 
   return {
-    /** A new request; `send` gives it to the socket when one is ready, else it waits for one. */
+    /**
+     * A new request; `send` gives it to the socket when one is ready. A read the socket didn't take
+     * waits for the next connection. A command or call it didn't take fails at once, not
+     * connected, and is never kept to go later: nothing changes on an engine without a press made
+     * while it is there. `went`, when given, is kept up to date with its id and how many times it
+     * went out.
+     */
     add(
       t: Request["t"],
       kind: string,
       payload: Payload,
       send: ((frame: Request) => boolean) | null,
+      went: Went = { id: null, sends: 0 },
     ) {
       return new Promise<unknown>((resolve, reject) => {
         if (send === null) return reject(new Error(NOT_CONNECTED));
         const frame = { t, id: `${prefix}:${++count}`, kind, payload };
-        const entry: Pending = { frame, sends: 0, resolve, reject };
+        went.id = frame.id;
+        const entry: Pending = { frame, went, resolve, reject };
         pending.set(frame.id, entry);
-        if (send(frame)) entry.sends = 1;
+        let taken: boolean;
+        try {
+          taken = send(frame);
+        } catch {
+          taken = false;
+          if (t === "read") {
+            pending.delete(frame.id);
+            return reject(new Error(NOT_CONNECTED));
+          }
+        }
+        if (taken) went.sends = 1;
+        else if (t !== "read") {
+          pending.delete(frame.id);
+          reject(new Error(NOT_CONNECTED));
+        }
       });
     },
     /** On a new connection: everything still waiting goes (again). */
     resend(send: (frame: Request) => void) {
       for (const entry of pending.values()) {
         send(entry.frame);
-        entry.sends += 1;
+        entry.went.sends += 1;
       }
     },
     /** After a drop: what went twice, or a call that went at all, will never be known. */
-    dropped: () => fail((entry) => entry.sends < (entry.frame.t === "call" ? 1 : 2)),
+    dropped: () => fail((entry) => entry.went.sends < (entry.frame.t === "call" ? 1 : 2)),
     /** The connection ended for good. */
     fail: () => fail(),
     /** Another engine answers: nothing meant for the old one is sent, whether it went or not. */

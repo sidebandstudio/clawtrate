@@ -390,7 +390,6 @@ describe("Settings › Providers", () => {
         connection,
         info,
         accounts: state.accounts,
-        checkIns: undefined,
         bots: BOTS,
         waitingMessages: "",
         initialSection: "accounts",
@@ -433,7 +432,6 @@ describe("Settings › Providers", () => {
         connection,
         info,
         accounts: { ...state.accounts, accounts: noPlan },
-        checkIns: undefined,
         bots: BOTS,
         waitingMessages: "",
         initialSection: "accounts",
@@ -453,7 +451,6 @@ describe("Settings › Providers", () => {
         connection,
         info,
         accounts: none,
-        checkIns: undefined,
         bots: BOTS,
         waitingMessages: "",
         initialSection: "accounts",
@@ -489,7 +486,6 @@ describe("Settings › Providers", () => {
         connection: on,
         info,
         accounts: state.accounts,
-        checkIns: undefined,
         bots: BOTS,
         waitingMessages: "",
         initialSection: "accounts",
@@ -587,7 +583,6 @@ describe("where new bots start, and where a removed one's bots move", () => {
         connection,
         info,
         accounts,
-        checkIns: undefined,
         bots: BOTS,
         waitingMessages: "",
         initialSection: "accounts",
@@ -629,7 +624,29 @@ describe("where new bots start, and where a removed one's bots move", () => {
     expect(RUNS_ON_WORDS.removeTitle("Claude Code\u00a0·\u00a0Work")).toBe(
       "Remove Claude Code\u00a0·\u00a0Work?",
     );
-    expect(RUNS_ON_WORDS.signInAgain).toBe("Adding it back means signing in again.");
+    expect(RUNS_ON_WORDS.keepsFolders).toBe(
+      "Clawtrate keeps folders that may contain your files. Sign-in data may stay on this machine.",
+    );
+    // What became of the folder, one line an outcome, on the machine named: none says signed out.
+    const said = Object.fromEntries(
+      Object.entries(RUNS_ON_WORDS.folderAfter).map(([outcome, line]) => [
+        outcome,
+        line("Ada's Mac"),
+      ]),
+    );
+    expect(said).toEqual({
+      deleted:
+        "Subscription removed. Clawtrate deleted the empty folder on Ada's Mac. You may still be signed in.",
+      gone: "Subscription removed. Its folder on Ada's Mac was already gone. You may still be signed in.",
+      kept: "Subscription removed. Clawtrate kept the folder on Ada's Mac because it may contain your files. Sign-in data may still be there.",
+      given:
+        "Subscription removed. Clawtrate left the folder you chose on Ada's Mac untouched. Sign-in data may still be there.",
+      unchecked:
+        "Subscription removed. Clawtrate couldn't check the folder on Ada's Mac. You may still be signed in.",
+      unknown:
+        "Subscription removed. Clawtrate couldn't confirm whether the folder on Ada's Mac was removed. You may still be signed in.",
+    });
+    for (const line of Object.values(said)) expect(line).not.toMatch(/signed out|signs? you out/i);
   });
 
   it("moves them to the agent's own when it is the one new bots start on", () => {
@@ -664,7 +681,6 @@ describe("a subscription whose folder moved or changed", () => {
         connection: on,
         info,
         accounts: state.accounts,
-        checkIns: undefined,
         bots: BOTS,
         waitingMessages: "",
         initialSection: "accounts",
@@ -700,15 +716,16 @@ describe("a subscription whose folder moved or changed", () => {
     expect(confirms(html)).toBe(0);
   });
 
-  it("leaves a chat's failure card as it was: the engine doesn't say which subscription failed", () => {
-    const line =
-      "Work's folder has moved or changed, so this didn't run. Confirm it under Providers.";
+  const line =
+    "Work's folder has moved or changed, so this didn't run. Confirm it under Providers.";
+  /** Juniper's chat with one run that failed as `error` says. */
+  const failedCard = (state: ClawtrateState, error: Run["error"]) => {
     const run = {
       ...newRun("run-1", { state: "running", origin: "local", bound: true }, NOW),
       state: "failed",
       outcomeKnown: true,
       endedAt: NOW + 300,
-      error: { message: line, kind: "other" },
+      error,
     } as Run;
     const transcript = {
       ...emptyActivity,
@@ -720,22 +737,47 @@ describe("a subscription whose folder moved or changed", () => {
       error: null,
       hasMore: false,
     } as unknown as Transcript;
-    const card = (state: ClawtrateState) =>
-      draw(
-        state,
-        createElement(RunEnding, {
-          run,
-          bot: BOTS[1]!,
-          transcript,
-          taskKey: "agent:juniper:task",
-          connection: state.connection,
-        } as never),
-      );
+    return draw(
+      state,
+      createElement(RunEnding, {
+        run,
+        bot: BOTS[1]!,
+        transcript,
+        taskKey: "agent:juniper:task",
+        connection: state.connection,
+      } as never),
+    );
+  };
+
+  it("leaves any other failure's card as it was, whatever subscription it names", () => {
     // Juniper runs on Work, whose folder the record says moved.
-    const html = card(changed(true));
-    expect(html).toContain("The reason is under Details.");
-    expect(html).not.toContain("Confirm it under Providers.");
-    expect(html).toBe(card(changed(false)));
+    for (const error of [
+      { message: line, kind: "other" },
+      { message: line, kind: "other", subscription: "work" },
+    ]) {
+      const html = failedCard(changed(true), error);
+      expect(html).toContain("The reason is under Details.");
+      expect(html).not.toContain('data-testid="home-changed-line"');
+      expect(html).toBe(failedCard(changed(false), error));
+    }
+  });
+
+  it("a moved folder's turn: the engine's line, leading to the subscription it was to run on", () => {
+    const html = failedCard(changed(true), {
+      message: line,
+      kind: "home-changed",
+      subscription: "work",
+    });
+    expect(html).toContain('data-testid="home-changed-line"');
+    expect(html).toContain(`>${line}</button>`);
+    expect(html).not.toContain("The reason is under Details.");
+    // A subscription the record no longer has: no link to a page that isn't there.
+    const gone = failedCard(changed(true), {
+      message: line,
+      kind: "home-changed",
+      subscription: "x",
+    });
+    expect(gone).not.toContain('data-testid="home-changed-line"');
   });
 });
 
@@ -752,8 +794,13 @@ describe("a bot whose subscription is used up", () => {
     const start = { ...initialState, connection, bots: BOTS };
     return foldAccounts(start, shell, { gatewayId: "gw", target: 1, connectedAt: 9 }, NOW);
   };
-  const failed = (kind: string, resetsAt?: number) => ({
-    error: { kind, ...(resetsAt === undefined ? {} : { resetsAt }) },
+  /** A failed run, on Work unless the record named another subscription or (null) none. */
+  const failed = (kind: string, resetsAt?: number, ran: string | null = "work") => ({
+    error: {
+      kind,
+      ...(resetsAt === undefined ? {} : { resetsAt }),
+      ...(ran === null ? {} : { subscription: ran }),
+    },
   });
   /** Juniper's binding, on Work unless moved `to` another. */
   const juniper = (state: ClawtrateState, to?: string) => {
@@ -761,7 +808,7 @@ describe("a bot whose subscription is used up", () => {
     return to === undefined ? held : { ...held, account: to };
   };
   const matched = (state: ClawtrateState, run = failed("usage-limit", UNTIL), now = NOW) =>
-    usedUpOf(run, juniper(state), state.accounts.accounts, now)?.account.id ?? null;
+    usedUpOf(run, state.accounts.accounts, now)?.account.id ?? null;
 
   it("folds the record's out onto its account alone", () => {
     const state = recordWith({ work: UNTIL });
@@ -771,32 +818,132 @@ describe("a bot whose subscription is used up", () => {
     expect(byId(state, "claude:work").out).toEqual({ until: UNTIL });
   });
 
-  it("finds the agent's one subscription out until the run's own reset, after a move too", () => {
+  it("finds the subscription the run ran on, as the record kept it, after a move too", () => {
     const state = recordWith({ work: UNTIL });
     expect(matched(state)).toBe("claude:work");
-    // Moved onto Max since: Work is still the one the run stopped on.
-    const moved = usedUpOf(
-      failed("usage-limit", UNTIL),
-      juniper(state, "claude:claude"),
-      state.accounts.accounts,
-      NOW,
-    );
-    expect(moved?.account.id).toBe("claude:work");
-    // Another failure, another reset, or none out: nothing.
+    // Moved onto Max since: the bot's binding plays no part, Work is still the one it ran on.
+    expect(juniper(state, "claude:claude").account).toBe("claude:claude");
+    expect(matched(state)).toBe("claude:work");
+    // Another failure, or the one it ran on no longer used up: nothing.
     expect(matched(state, failed("other", UNTIL))).toBeNull();
-    expect(matched(state, failed("usage-limit", UNTIL + MIN))).toBeNull();
     expect(matched(recordWith({}))).toBeNull();
+    // Its own reset time, whatever the subscription's mark says now.
+    expect(usedUpOf(failed("usage-limit", UNTIL + MIN), state.accounts.accounts, NOW)?.until).toBe(
+      UNTIL + MIN,
+    );
   });
 
-  it("falls back to the not-run card when two of the agent's are out until the same moment", () => {
-    // Work stopped the turn until 7:20; moved to Max, Max was used up until 7:20 too.
-    expect(matched(recordWith({ work: UNTIL, claude: UNTIL }))).toBeNull();
+  it("never takes a run that names no subscription for one that is out", () => {
+    // A turn an engine from before kept: which one it ran on is unknown, so the not-run card.
+    expect(matched(recordWith({ work: UNTIL }), failed("usage-limit", UNTIL, null))).toBeNull();
+    expect(matched(recordWith({ work: null }), failed("usage-limit", undefined, null))).toBeNull();
+    // Nor one it names that is gone.
+    expect(matched(recordWith({ work: UNTIL }), failed("usage-limit", UNTIL, "gone"))).toBeNull();
   });
 
-  it("with no reset time, matches only the one of the agent's out with none", () => {
-    expect(matched(recordWith({ work: null }), failed("usage-limit"))).toBe("claude:work");
-    expect(matched(recordWith({ work: null, claude: null }), failed("usage-limit"))).toBeNull();
-    expect(matched(recordWith({ work: UNTIL }), failed("usage-limit"))).toBeNull();
+  it("never confuses two of the agent's out until the same moment", () => {
+    const both = recordWith({ work: UNTIL, claude: UNTIL });
+    expect(matched(both)).toBe("claude:work");
+    expect(matched(both, failed("usage-limit", UNTIL, "claude"))).toBe("claude:claude");
+    const none = recordWith({ work: null, claude: null });
+    expect(matched(none, failed("usage-limit"))).toBe("claude:work");
+    expect(matched(none, failed("usage-limit", undefined, "claude"))).toBe("claude:claude");
+  });
+
+  /** Juniper's failed run, as the record has it, on the ordinary failure card at `now`. */
+  const ordinaryCard = (
+    state: ClawtrateState,
+    error: { kind: string; resetsAt?: number; subscription?: string },
+    now = NOW,
+  ) => {
+    const run = {
+      ...newRun("run-1", { state: "running", origin: "local", bound: true }, NOW),
+      state: "failed",
+      outcomeKnown: true,
+      endedAt: NOW + 300,
+      error: { message: "Usage limit reached.", ...error },
+      // Its own message, which a manual Try again sends again.
+      anchorItemId: "m1",
+    } as Run;
+    const transcript = {
+      ...emptyActivity,
+      sessionKey: "agent:juniper:task",
+      status: "ready",
+      items: [],
+      runs: [run],
+      outbox: [],
+      error: null,
+      hasMore: false,
+    } as unknown as Transcript;
+    vi.setSystemTime(now);
+    try {
+      return draw(
+        state,
+        createElement(RunEnding, {
+          run,
+          bot: BOTS[1]!,
+          transcript,
+          taskKey: "agent:juniper:task",
+          connection: state.connection,
+        } as never),
+      );
+    } finally {
+      vi.setSystemTime(NOW);
+    }
+  };
+  const times = (html: string, text: string) => html.split(text).length - 1;
+  const LIMIT = ">This turn hit a usage limit.<";
+  const RESET = "The reported reset time is";
+
+  it("a turn from before the update, naming no subscription: its words, no account named, no Move", () => {
+    // Work and Max are both used up until the reset the turn reported.
+    const state = recordWith({ work: UNTIL, claude: UNTIL });
+    const old = { kind: "usage-limit", resetsAt: UNTIL };
+    const before = ordinaryCard(state, old);
+    expect(before).toContain('data-testid="turn-error"');
+    expect(before).not.toContain('data-testid="used-up"');
+    expect(times(before, LIMIT)).toBe(1);
+    expect(times(before, `>${RESET} ${untilWords(UNTIL, NOW)}.<`)).toBe(1);
+    // No account named or linked, no Move to; Try again under its usual guards.
+    expect(before).not.toMatch(/Work|Max|Move to/);
+    expect(times(before, ">Try again<")).toBe(1);
+    // Past the reset, the reason alone.
+    const after = ordinaryCard(state, old, UNTIL + MIN);
+    expect(times(after, LIMIT)).toBe(1);
+    expect(after).not.toContain(RESET);
+    expect(after).not.toMatch(/Work|Max|Move to/);
+    // No reset time reported: the reason alone.
+    const none = ordinaryCard(recordWith({ work: null }), { kind: "usage-limit" });
+    expect(times(none, LIMIT)).toBe(1);
+    expect(none).not.toContain(RESET);
+  });
+
+  it("a turn with no reset time, once its subscription's later mark has passed: the ordinary card with Try again", () => {
+    // It ran out with no time given; a later turn marked Work until UNTIL, which has passed, and
+    // the record held here hasn't been read since.
+    const state = recordWith({ work: UNTIL });
+    const forNow = { kind: "usage-limit", subscription: "work" };
+    expect(usedUpOf({ error: forNow }, state.accounts.accounts, UNTIL - MIN)?.until).toBeNull();
+    expect(usedUpOf({ error: forNow }, state.accounts.accounts, UNTIL)).toBeNull();
+    const html = ordinaryCard(state, forNow, UNTIL + MIN);
+    expect(html).not.toContain('data-testid="used-up"');
+    expect(html).toContain("The reason is under Details.");
+    expect(times(html, ">Try again<")).toBe(1);
+    expect(html).not.toContain(LIMIT);
+    expect(html).not.toContain(RESET);
+  });
+
+  it("a turn that names its subscription, past its reset or no longer used up: the card as it was", () => {
+    const named = { kind: "usage-limit", resetsAt: UNTIL, subscription: "work" };
+    for (const html of [
+      ordinaryCard(recordWith({ work: UNTIL }), named, UNTIL + MIN),
+      ordinaryCard(recordWith({}), named),
+    ]) {
+      expect(html).toContain('data-testid="turn-error"');
+      expect(html).toContain("The reason is under Details.");
+      expect(html).not.toContain(LIMIT);
+      expect(html).not.toContain(RESET);
+    }
   });
 
   it("stands only until its reset: at or past it, the same day or an earlier one, the not-run card", () => {
@@ -845,7 +992,7 @@ describe("a bot whose subscription is used up", () => {
     } = {},
   ) => {
     const binding = juniper(state, to);
-    const used = usedUpOf(run, binding, state.accounts.accounts, NOW)!;
+    const used = usedUpOf(run, state.accounts.accounts, NOW)!;
     return draw(
       state,
       createElement(UsedUp, {

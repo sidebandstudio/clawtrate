@@ -11,11 +11,12 @@ import {
   MAX_PICTURE_BYTES,
   parseThreadLinkMarkdown,
   type OutgoingMessage,
+  type Run,
   type SentThreadLink,
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import type { Message, Task, TaskFile, Turn, WorkItem } from "@clawtrate/engine/wire";
+import type { AgentRequest, Message, Task, TaskFile, Turn, WorkItem } from "@clawtrate/engine/wire";
 import { approvalCard, drawnAs, questionCard } from "./cards.ts";
 import type { TaskRecord } from "./record.ts";
 import { type Messaged, runOf } from "./runs.ts";
@@ -276,6 +277,37 @@ function replyOf(
 }
 
 /**
+ * Whether the turn gave the person something no message of its own holds after the last message
+ * sent into it (`Run.gaveBack`): a task it started, also by messaging another bot, or a question.
+ * Against a steer, a call stands where the steer found its turn's items (`TaskRecord.begun`) and a
+ * question by its time; a call whose place is not known counts.
+ */
+function gaveBack(
+  record: TaskRecord,
+  turn: Turn,
+  work: readonly WorkItem[],
+  requests: readonly AgentRequest[],
+): boolean {
+  const steer = record.messages.findLast(
+    (message) => message.turnId === turn.id && message.status === "steered",
+  );
+  const found = steer === undefined ? undefined : record.begun?.[steer.id];
+  return (
+    work.some(
+      (item) =>
+        item.status === "completed" &&
+        item.startedTaskId !== undefined &&
+        (found === undefined || item.ordinal > found),
+    ) ||
+    requests.some(
+      (request) =>
+        drawnAs(request) === "question" &&
+        (steer === undefined || request.createdAt >= steer.createdAt),
+    )
+  );
+}
+
+/**
  * The emoji a person put on each message, by the message's id, as a gateway counts them: every one
  * on the engine is the person's own.
  */
@@ -289,18 +321,67 @@ function reactionsOf(record: TaskRecord): Record<string, MessageReaction[]> {
 }
 
 /**
+ * The record with its messages in the order the conversation draws them (#2485): the record's,
+ * except that a turn's own message (its reply, or a steer into it) that the record holds after the
+ * message starting a later turn, such as a routine's queued behind it, moves up to just before that
+ * message, so each turn's rows stay with it, in their order. A message no turn owns, or whose turn's
+ * own message the record doesn't hold, stays where the record puts it.
+ */
+function inTurnOrder(record: TaskRecord): TaskRecord {
+  const ordinal = new Map(record.messages.map((message) => [message.id, message.ordinal]));
+  const startOf = new Map(record.turns.map((turn) => [turn.id, ordinal.get(turn.messageId)]));
+  const starts = new Set(record.turns.map((turn) => turn.messageId));
+  const ordered: Message[] = [];
+  let lastStart = Number.NEGATIVE_INFINITY;
+  let moved = false;
+  for (const message of record.messages) {
+    const start = message.turnId === null ? undefined : startOf.get(message.turnId);
+    const at =
+      start === undefined || start >= lastStart
+        ? -1
+        : ordered.findIndex((each) => starts.has(each.id) && each.ordinal > start);
+    if (at < 0) ordered.push(message);
+    else {
+      ordered.splice(at, 0, message);
+      moved = true;
+    }
+    if (starts.has(message.id)) lastStart = Math.max(lastStart, message.ordinal);
+  }
+  return moved ? { ...record, messages: ordered } : record;
+}
+
+/** Whether two values hold the same: one value, or objects whose own values are alike. */
+function alike(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => alike(Reflect.get(a, key), Reflect.get(b, key)))
+  );
+}
+
+/**
+ * Each turn's run as last folded, with what else it was folded from: a turn folded again from the
+ * same keeps its run, so a run nothing changed in, such as an ended one while a reply streams, is
+ * not drawn again.
+ */
+const folded = new WeakMap<Turn, { from: unknown; run: Run }>();
+
+/**
  * `turnLimitMinutes` is the engine's turn limit now: a turn the engine stopped at its limit
  * (`stopReason` `limit`, nothing else) is drawn as one the limit stopped. `bots` name the bots
  * that sent a message here; with `tasks`, they name the bot each of this bot's messages went to.
  */
 export function transcriptOf(
   key: string,
-  record: TaskRecord,
+  held: TaskRecord,
   loadedAt: number | null,
   turnLimitMinutes?: number,
   bots: readonly Named[] = [],
   tasks: Listed = {},
 ): Transcript {
+  const record = inTurnOrder(held);
   const waiting = new Map<string, Turn>();
   for (const turn of record.turns) {
     if (turn.status === "queued") waiting.set(turn.messageId, turn);
@@ -323,17 +404,26 @@ export function transcriptOf(
     else if (message.role !== "bot" || message.status !== "streaming") shown.push(itemOf(message));
   }
   const drawn = new Set(shown.map((item) => item.id));
+  const messaged = (item: WorkItem) => messagedOf(item, record.task, bots, tasks);
   const runs = record.turns.map((turn) => {
-    const run = runOf(
-      turn,
-      record.items.filter((item) => item.turnId === turn.id).sort((a, b) => a.ordinal - b.ordinal),
-      record.requests.filter((request) => request.turnId === turn.id),
-      replyOf(record, turn, drawn),
-      (item) => messagedOf(item, record.task, bots, tasks),
-    );
-    return turn.stopReason === "limit" && turnLimitMinutes !== undefined
-      ? { ...run, turnLimit: turnLimitMinutes }
-      : run;
+    const work = record.items
+      .filter((item) => item.turnId === turn.id)
+      .sort((a, b) => a.ordinal - b.ordinal);
+    const requests = record.requests.filter((request) => request.turnId === turn.id);
+    const reply = replyOf(record, turn, drawn);
+    const limit = turn.stopReason === "limit" ? turnLimitMinutes : undefined;
+    const gave = gaveBack(record, turn, work, requests);
+    const from = [work, requests, reply, work.map(messaged), limit, gave];
+    const held = folded.get(turn);
+    if (held !== undefined && alike(held.from, from)) return held.run;
+    const made = runOf(turn, work, requests, reply, messaged);
+    const run = {
+      ...made,
+      ...(limit === undefined ? {} : { turnLimit: limit }),
+      ...(gave ? { gaveBack: true as const } : {}),
+    };
+    folded.set(turn, { from, run });
+    return run;
   });
   // The turn writing now: one that has not ended, whether or not its text came whole.
   const active = runs.find(

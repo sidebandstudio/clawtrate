@@ -1,0 +1,341 @@
+/* What each beta added: the release pages' own lists, filled in at deploy. Each beta is one
+   row, its version beside its changes; the newest is on the accent's wash. */
+.dl-news {
+  max-width: calc(var(--max) + 2 * var(--edge));
+  margin: 0 auto;
+  padding: clamp(64px, 7vw, 104px) var(--edge) 0;
+}
+/* With no beta's list, the deploy fills in nothing and the section takes no room. */
+.dl-news:empty {
+  display: none;
+}
+.whats-new summary {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: fit-content;
+  list-style: none;
+  cursor: pointer;
+  border-radius: 10px;
+}
+.whats-new summary::-webkit-details-marker {
+  display: none;
+}
+/* The chevron turns when the list opens. */
+.whats-new summary::after {
+  content: "";
+  width: 12px;
+  height: 12px;
+  margin-top: 6px;
+  border-right: 2.5px solid var(--text-muted);
+  border-bottom: 2.5px solid var(--text-muted);
+  transform: translateY(-4px) rotate(45deg);
+  transition: transform 220ms var(--ease);
+}
+.whats-new[open] summary::after {
+  transform: translateY(2px) rotate(-135deg);
+}
+.whats-new h2 {
+  display: inline;
+}
+.whats-new-note {
+  margin-top: 10px;
+  color: var(--text-muted);
+}
+.whats-new-build {
+  display: grid;
+  grid-template-columns: minmax(0, 16em) minmax(0, 1fr);
+  gap: 6px 24px;
+  align-items: baseline;
+  margin-top: 8px;
+  padding: 16px clamp(18px, 2vw, 24px);
+  border-radius: 18px;
+  background: var(--bg-bubble);
+}
+.whats-new-note + .whats-new-build {
+  margin-top: 24px;
+}
+.whats-new-build:has(.whats-new-current) {
+  background: color-mix(in srgb, var(--accent) var(--wash), var(--bg-rail));
+}
+.whats-new-build h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--t-s);
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.whats-new-current {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.whats-new-build ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.whats-new-build li {
+  overflow-wrap: anywhere;
+}
+.whats-new-build li + li {
+  margin-top: 6px;
+}
+.whats-new-build a {
+  color: var(--text-muted);
+}
+
+:root:not([data-theme="light"]) .bar {
+  background: black;
+}
+.dl-hero {
+  max-width: none;
+  background: #000;
+  color: #fafaf9;
+  --text: #fafaf9;
+  --text-muted: #bbbcc0;
+  --accent: #3ee6c1;
+  --bg: #111;
+  --bg-bubble: #222325;
+  --bg-raised: #393a3b;
+  --bg-inverse: #fff;
+  --text-inverse: #121213;
+}
+.dl-wrap {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 46% 54%;
+  max-width: 1270px;
+  margin: auto;
+  padding: clamp(48px, 5vw, 92px) 0 clamp(54px, 7vw, 118px);
+}
+.case {
+  width: 100%;
+  height: auto;
+}
+.dl-intro {
+  padding-left: 3%;
+  min-width: 0;
+}
+.version {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 15px;
+  color: var(--text-muted);
+  font-weight: 500;
+  text-decoration: none;
+}
+.version:before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  filter: drop-shadow(0 0 6px #3ee6c198);
+}
+.dl h1 {
+  font-weight: 600;
+  font-size: clamp(64px, 7.4vw, 112px);
+  letter-spacing: -0.062em;
+  line-height: 0.94;
+  margin: 24px 0;
+}
+.dl h1 + p {
+  color: var(--text-muted);
+  font-size: clamp(17px, 1.55vw, 23px);
+  line-height: 1.42;
+}
+.dl-get {
+  display: flex;
+  gap: 12px;
+  margin-block: 32px 18px;
+}
+.dl-btn {
+  justify-content: center;
+  background: #2c2d30;
+  color: #fff;
+  font-weight: 600;
+  font-size: 18px;
+  padding-inline: clamp(16px, 2.3vw, 34px);
+  min-height: 56px;
+}
+.dl-get:not([data-lead]) .dl-btn,
+.dl-get[data-lead="arm"] [data-arch="arm"],
+.dl-get[data-lead="x86"] [data-arch="x86"] {
+  background: #3ee6c1;
+  color: #04261f;
+}
+.dl-get .dl-btn:hover {
+  background: white;
+  color: #121213;
+  transform: translateY(-2px);
+}
+.dl-chip {
+  color: var(--text-muted);
+  font-size: 15px;
+  line-height: 1.45;
+  max-width: 28em;
+  text-wrap: pretty;
+}
+.dl-chip strong {
+  font-weight: 500;
+  color: var(--text);
+}
+.dl-terminal {
+  margin-top: 22px;
+  max-width: 500px;
+}
+.dl-terminal summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  min-height: 44px;
+  font-size: 16px;
+  font-weight: 500;
+}
+.dl-terminal summary::before {
+  content: ">_";
+  color: var(--accent);
+  font: 16px var(--mono);
+}
+.dl-terminal summary::after {
+  content: "";
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  width: 7px;
+  height: 7px;
+  transform: translateY(-2px) rotate(45deg);
+}
+.dl-terminal[open] summary::after {
+  transform: rotate(225deg);
+}
+.dl-terminal summary:hover {
+  color: var(--accent);
+}
+.dl-terminal summary::-webkit-details-marker {
+  display: none;
+}
+.dl-cmd {
+  margin-top: 8px;
+}
+.dl-next,
+.dl-news,
+.dl-later {
+  max-width: calc(1190px + 2 * var(--edge));
+  padding-inline: var(--edge);
+  margin: auto;
+}
+.dl-next {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  gap: 8%;
+  margin-block: clamp(68px, 9vw, 136px);
+}
+.dl-next h2 {
+  font-size: clamp(40px, 4.7vw, 72px);
+  letter-spacing: -0.055em;
+}
+.dl-next .steps li {
+  color: var(--text-muted);
+  line-height: 1.5;
+  padding-left: 42px;
+}
+.dl-next .steps li::before {
+  left: 0;
+  top: 12px;
+}
+.dl-next h3 {
+  font-size: 21px;
+  color: var(--text);
+  margin-bottom: 5px;
+}
+.guide {
+  display: inline-block;
+  margin: 20px 0 0 42px;
+  color: var(--accent);
+  font-weight: 500;
+}
+.dl-news {
+  padding-top: 0;
+}
+.dl-later {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text-muted);
+  padding-block: 40px;
+  flex-wrap: wrap;
+}
+@media (max-width: 900px) {
+  .dl-wrap {
+    grid-template-columns: 50% 50%;
+  }
+  .dl-intro {
+    padding: 0;
+  }
+  .dl-btn {
+    font-size: 16px;
+    min-height: 50px;
+  }
+  .dl-cmd .cmd-label {
+    font-size: 12px;
+  }
+  .dl-next {
+    gap: 26px;
+  }
+}
+@media (max-width: 730px) {
+  .dl-wrap,
+  .dl-next {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    max-width: 530px;
+  }
+  .dl-wrap {
+    text-align: center;
+    padding: 36px 0;
+    gap: 18px;
+  }
+  .dl-intro {
+    width: 100%;
+  }
+  .dl h1 {
+    font-size: clamp(60px, 14vw, 80px);
+    margin: 16px 0;
+  }
+  .dl h1 + p {
+    font-size: clamp(15px, 4.2vw, 18px);
+  }
+  .dl-get {
+    justify-content: center;
+    margin: 24px auto 14px;
+    gap: 8px;
+  }
+  .dl-btn {
+    padding: 0 16px;
+    gap: 8px;
+  }
+  .dl-chip {
+    margin: auto;
+    font-size: 14px;
+    max-width: 25em;
+  }
+  .case {
+    width: min(94%, 390px);
+  }
+  .dl-terminal {
+    margin: 10px auto 0;
+  }
+  .whats-new-build {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
