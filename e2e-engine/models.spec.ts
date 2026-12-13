@@ -274,7 +274,7 @@ test("F-045 F-044: a task's model and effort change from its next turn, a change
 
   // During a turn: the engine takes the change at once, by design, and the turn under way keeps
   // what it started on (`task.model.set`: "a turn running keeps its own"). On a gateway the change
-  // waited for the turn to end; here "Held until …'s turn ends." shows only while the save goes.
+  // waited for the turn to end; here nothing says it is held.
   const composer = page.getByTestId("composer-input");
   await composer.fill("Please wait for me");
   await composer.press("Enter");
