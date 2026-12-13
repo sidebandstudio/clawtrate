@@ -92,3 +92,23 @@ it("F-704 F-073: the answer and its question survive relaunch together, until ch
   await next.drop(key);
   expect(next.questionId(key)).toBeNull();
 });
+
+it("F-704: closing the preview survives a relaunch even with no words, only for that question", async () => {
+  const storage = memoryStorage();
+  const key = draftKey({ gatewayId: "machine", target: 1 }, TASK);
+  const first = createDrafts(storage);
+  await first.ready;
+  first.set(key, "", undefined, undefined, { separateFor: "route" });
+  const next = createDrafts(storage);
+  await next.ready;
+  expect(next.separateFor(key)).toBe("route");
+  expect(next.questionId(key)).toBeNull();
+  next.set(key, "One more thing");
+  expect(next.separateFor(key)).toBe("route");
+  next.set(key, "One more thing", undefined, undefined, "route");
+  expect(next.questionId(key)).toBe("route");
+  expect(next.separateFor(key)).toBeNull();
+  next.set(key, "", undefined, undefined, { separateFor: "route" });
+  await next.drop(key);
+  expect(next.separateFor(key)).toBeNull();
+});

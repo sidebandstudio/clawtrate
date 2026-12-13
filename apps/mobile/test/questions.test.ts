@@ -547,7 +547,7 @@ describe("rows while a task waits for an answer (F-292)", () => {
 });
 
 describe("the chat's running line while a question waits (F-292)", () => {
-  it("says Waiting for you in the warning colour for a question; an approval this phone doesn't show isn't said to wait for you", () => {
+  it("says Waiting for you in the warning colour for a question; an approval this connection cannot decide does not wait for you", () => {
     const waiting = run("waiting", {
       pendingCards: [{ kind: "question", id: "ask_1", since: 10 }],
     });
@@ -574,12 +574,34 @@ describe("the chat's running line while a question waits (F-292)", () => {
 it("F-704: the oldest question comes first and another question never takes a draft", () => {
   const first = card({ id: "first", createdAt: 1 });
   const second = card({ id: "second", createdAt: 2 });
-  const both = [second, first];
-  expect(answerTarget(both, undefined, null)).toEqual({ card: first, active: true });
-  expect(answerTarget(both, "second", null)).toEqual({ card: second, active: true });
-  expect(answerTarget(both, null, null)?.active).toBe(false);
-  expect(answerTarget(both, undefined, { id: "first", active: false })?.active).toBe(false);
-  const remaining = [second, { ...first, status: "answered" as const }];
-  expect(answerTarget(remaining, undefined, null)).toEqual({ card: second, active: true });
-  expect(answerTarget(remaining, "first", null)).toEqual({ card: second, active: false });
+  const waiting = run("waiting", {
+    pendingCards: [first, second].map(({ id }) => ({ kind: "question", id, since: 1 })),
+  });
+  const both = { questions: [second, first], runs: [waiting] };
+  expect(answerTarget(both, undefined, null, null)).toEqual({ card: first, active: true });
+  expect(answerTarget(both, "second", null, null)).toEqual({ card: second, active: true });
+  expect(answerTarget(both, null, null, null)?.active).toBe(false);
+  expect(answerTarget(both, undefined, null, "first")?.active).toBe(false);
+  const remaining = { ...both, questions: [second, { ...first, status: "answered" as const }] };
+  expect(answerTarget(remaining, undefined, null, "first")).toEqual({ card: second, active: true });
+  expect(answerTarget(remaining, "first", null, null)).toEqual({ card: second, active: false });
 });
+
+it.each(["stopping", "stopped", "completed", "failed"] as const)(
+  "F-704: a %s run's open question needs an explicit answer",
+  (state) => {
+    const old = card();
+    const ended = run(state, { pendingCards: [{ kind: "question", id: old.id, since: 1 }] });
+    const before = { questions: [old], runs: [ended] };
+    expect(answerTarget(before, undefined, null, null)).toEqual({ card: old, active: false });
+    expect(answerTarget(before, undefined, old.id, null)).toEqual({ card: old, active: true });
+    const next = card({ id: "next", runId: "new", createdAt: 20 });
+    const waiting = run("waiting", {
+      id: "new",
+      pendingCards: [{ kind: "question", id: next.id, since: 20 }],
+    });
+    expect(
+      answerTarget({ questions: [old, next], runs: [ended, waiting] }, undefined, null, old.id),
+    ).toEqual({ card: next, active: true });
+  },
+);

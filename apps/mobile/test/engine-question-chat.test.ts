@@ -105,6 +105,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+const focus = vi.fn();
 const createNodeMock = (element: ReactElement) =>
   element.type === "ScrollView"
     ? {
@@ -113,7 +114,7 @@ const createNodeMock = (element: ReactElement) =>
         measureInWindow: (done: (...at: number[]) => void) => done(0, 0, 390, 700),
       }
     : element.type === "TextInput"
-      ? { focus: () => {} }
+      ? { focus }
       : { measureInWindow: (done: (...at: number[]) => void) => done(0, 300, 390, 48) };
 
 /**
@@ -207,7 +208,13 @@ describe("a bot's question card in a chat on the engine", () => {
     expect(field().keyboardAppearance).toBe("dark");
     expect(renderer.root.findAll((node) => node.type === ("TextInput" as never))).toHaveLength(1);
     expect(one(renderer, "answer-bar").props.accessibilityLabel).toContain(ROUTE);
+    await press(one(renderer, "answer-clear"));
+    expect(field().placeholder).toBe(`Ask ${chat.bot().name}`);
+    focus.mockClear();
     await press(one(renderer, "question-own"));
+    expect(one(renderer, "answer-bar").props.accessibilityLabel).toContain(ROUTE);
+    expect(field().placeholder).toBe("Your answer");
+    expect(focus).toHaveBeenCalledOnce();
     await act(async () => field().onChangeText("Coast weekend"));
     const key = runtime.drafts.place(chat.me.client.state.connection, chat.key).key;
     expect(runtime.drafts.questionId(key)).toBe(transcript().questions[0]!.id);
@@ -215,7 +222,9 @@ describe("a bot's question card in a chat on the engine", () => {
     expect(field().placeholder).toBe(`Ask ${chat.bot().name}`);
     expect(field().value).toBe("Coast weekend");
     expect(runtime.drafts.questionId(key)).toBeNull();
+    focus.mockClear();
     await press(one(renderer, "answer-resume"));
+    expect(focus).toHaveBeenCalledOnce();
     expect(field().value).toBe("Coast weekend");
     expect(all(renderer, "mode-word")).toHaveLength(0);
     await press(one(renderer, "send"));
@@ -224,6 +233,71 @@ describe("a bot's question card in a chat on the engine", () => {
     expect(chat.sent("message.send")).toHaveLength(2);
     expect(field().value).toBe("");
     expect(all(renderer, "answer-bar")).toHaveLength(0);
+  });
+
+  it("F-704: after Stop and reopening, the next words are a message unless Answer is chosen", async () => {
+    const { chat, renderer, runtime, transcript } = await asked();
+    const runId = transcript().questions[0]!.runId!;
+    await press(one(renderer, "question-own"));
+    await act(async () => {
+      await chat.session.apply({ type: "stopRun", key: chat.key, runId });
+      await until(() => transcript().runs.find((run) => run.id === runId)?.state === "stopped");
+    });
+    expect(one(renderer, "composer-field").props.placeholder).toBe(`Ask ${chat.bot().name}`);
+    await press(one(renderer, "answer-resume"));
+    expect(one(renderer, "answer-bar").props.accessibilityLabel).toContain(ROUTE);
+    await act(async () => renderer.unmount());
+    const { renderer: again } = await drawAppearing(chat, chatScreen(chat), {
+      runtime,
+      createNodeMock,
+    });
+    await settle(() => transcript().questions[0]?.status === "pending");
+    expect(one(again, "composer-field").props.placeholder).toBe(`Ask ${chat.bot().name}`);
+    expect(all(again, "answer-resume")).toHaveLength(1);
+    await act(async () => one(again, "composer-field").props.onChangeText("Do this instead"));
+    await press(one(again, "send"));
+    await settle(() => chat.sent("message.send").length === 3);
+    expect(chat.sent("message.send")[2]).toMatchObject({ text: "Do this instead" });
+    expect(chat.sent("request.answer")).toEqual([]);
+  });
+
+  it("F-704: closing the bar with no words survives reopening while the run waits", async () => {
+    const { chat, renderer, runtime } = await asked();
+    await press(one(renderer, "answer-clear"));
+    await act(async () => renderer.unmount());
+    const { renderer: again } = await drawAppearing(chat, chatScreen(chat), {
+      runtime,
+      createNodeMock,
+    });
+    await settle(() => all(again, "question-card").length === 1);
+    expect(one(again, "composer-field").props.placeholder).toBe(`Ask ${chat.bot().name}`);
+    await press(one(again, "answer-resume"));
+    expect(one(again, "answer-bar").props.accessibilityLabel).toContain(ROUTE);
+  });
+
+  it("F-704: closing a sending answer cannot turn its words into a second send", async () => {
+    const { chat, renderer, transcript } = await asked();
+    await act(async () => one(renderer, "composer-field").props.onChangeText("By the coast"));
+    const close = one(renderer, "answer-clear");
+    chat.held.hold();
+    await press(one(renderer, "send"));
+    await settle(() => chat.sent("request.answer").length === 1);
+    expect(close.props.disabled).toBe(true);
+    await press(close);
+    await act(() => chat.held.release());
+    await settle(() => transcript().questions[0]?.status === "answered");
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    expect(all(renderer, "send")).toHaveLength(0);
+    expect(chat.sent("message.send")).toHaveLength(2);
+  });
+
+  it("F-704: Answer stays disabled while a choice sends", async () => {
+    const { chat, renderer } = await asked();
+    await press(one(renderer, "answer-clear"));
+    chat.held.hold();
+    await press(one(renderer, "question-option-A"));
+    expect(one(renderer, "answer-resume").props.disabled).toBe(true);
+    await act(() => chat.held.release());
   });
 
   it("F-704: a settled question leaves its unsent words for an explicit switch to a message", async () => {
@@ -259,24 +333,38 @@ describe("a bot's question card in a chat on the engine", () => {
     expect(chat.sent("request.answer")).toMatchObject([{ answer: { optionId: "ridge" } }]);
   });
 
+  const approval = (allow: string): ScriptStep[] => [
+    {
+      type: "ask",
+      id: "clear",
+      kind: "approval",
+      prompt: "Clear the build folder?",
+      options: [
+        { id: allow, label: "Allow" },
+        { id: "decline", label: "Deny" },
+      ],
+    },
+  ];
+
+  it("F-292: a pending approval says Waiting for you on the iPhone", async () => {
+    const { renderer } = await asked(approval("accept"));
+    expect(one(renderer, "running-text").children).toEqual(["Waiting for you"]);
+  });
+
+  it("F-705: a session grant is never offered as a one-time approval", async () => {
+    const { renderer, transcript } = await asked(approval("acceptForSession"));
+    expect(transcript().approvals[0]?.allowedDecisions).toEqual(["allow-always", "deny"]);
+    expect(all(renderer, "approval-approve")).toHaveLength(0);
+    expect(all(renderer, "approval-deny")).toHaveLength(1);
+  });
+
   it.each([
-    ["approve", "accept", "allowed"],
-    ["deny", "decline", "denied"],
+    ["approve", "accept", "allowed", "Allowed once"],
+    ["deny", "decline", "denied", "Denied"],
   ])(
     "F-705 F-663: %s decides the card once, with activity closed",
-    async (decision, optionId, status) => {
-      const { renderer, chat, transcript } = await asked([
-        {
-          type: "ask",
-          id: "clear",
-          kind: "approval",
-          prompt: "Clear the build folder?",
-          options: [
-            { id: "accept", label: "Allow" },
-            { id: "decline", label: "Deny" },
-          ],
-        },
-      ]);
+    async (decision, optionId, status, outcome) => {
+      const { renderer, chat, transcript } = await asked(approval("accept"));
       expect(all(renderer, "pending-approval")).toHaveLength(0);
       expect(all(renderer, "approval-card")).toHaveLength(1);
       expect(all(renderer, "answer-bar")).toHaveLength(0);
@@ -289,7 +377,13 @@ describe("a bot's question card in a chat on the engine", () => {
       expect(chat.sent("request.answer")).toMatchObject([{ answer: { optionId } }]);
       expect(all(renderer, "approval-approve")).toHaveLength(0);
       expect(all(renderer, "approval-deny")).toHaveLength(0);
-      expect(all(renderer, "approval-folded")).toHaveLength(1);
+      const folded = one(renderer, "approval-folded");
+      expect(folded.props.accessibilityLabel).toBe(`${outcome}. Clear the build folder?`);
+      expect(
+        folded
+          .findAll((node) => node.type === ("Text" as never))
+          .map((node) => node.children.join("")),
+      ).toEqual([outcome, "Clear the build folder?"]);
     },
   );
 

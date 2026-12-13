@@ -198,7 +198,7 @@ import {
   type ShownRow,
 } from "../presentation/outbox.ts";
 import { oldestPending } from "../../../../packages/ui/src/cards/placement.ts";
-import { answerTarget } from "../question-drafts.ts";
+import { answerTarget, questionKey } from "../question-drafts.ts";
 import { answersHere, withQuestions } from "../presentation/questions.ts";
 
 /** A row's words with any credential this host holds scrubbed out. */
@@ -1097,10 +1097,16 @@ export function Chat({
   const [onOpen] = useState(() => (target: OpenTarget) => openTask.current?.(target));
   // A waiting message's buttons; Edit puts it back in the field, with its reply, and the focus.
   const [focusAt, setFocusAt] = useState(0);
-  const { drafts, attached } = runtime;
+  const { drafts, attached, questions } = runtime;
   const draftKey = drafts.place(state.connection, task.key).key;
-  const [choice, setChoice] = useState<{ draftKey: string; id: string; active: boolean } | null>(
-    null,
+  const waitingId = transcript?.runs.find((run) => run.state === "waiting")?.id;
+  const [own, setOwn] = useState<{
+    draftKey: string;
+    id: string;
+    waitingId: string | undefined;
+  } | null>(null);
+  const separateFor = useSyncExternalStore(drafts.subscribe, () =>
+    state.connection.engine ? drafts.separateFor(draftKey) : null,
   );
   const draft = useSyncExternalStore(drafts.subscribe, () =>
     state.connection.engine && drafts.get(draftKey) ? drafts.questionId(draftKey) : undefined,
@@ -1117,13 +1123,31 @@ export function Chat({
   );
   const answerMode =
     state.connection.engine && transcript && !elsewhere(opened, gatewayStamp(state.connection))
-      ? answerTarget(transcript.questions, draft, choice?.draftKey === draftKey ? choice : null)
+      ? answerTarget(
+          transcript,
+          draft,
+          own?.draftKey === draftKey && own.waitingId === waitingId ? own.id : null,
+          separateFor,
+        )
       : null;
   const answering = answerMode?.active && !extras && !filesAttached ? answerMode.card : null;
   const previewId = answering?.id ?? draft;
+  const targetId = previewId ?? answerMode?.card.id;
+  const sendingAnswer = useSyncExternalStore(
+    targetId ? questions.subscribe : drafts.subscribe,
+    () => !!targetId && questions.get(questionKey(draftKey, targetId)).sending,
+  );
   const switchAnswer = (id: string, active: boolean) => {
-    setChoice({ draftKey, id, active });
-    drafts.set(draftKey, drafts.get(draftKey), undefined, undefined, active ? id : null);
+    if (sendingAnswer || questions.get(questionKey(draftKey, id)).sending) return;
+    // Focusing the field while a turn waits must not keep an empty answer open after Stop.
+    setOwn(active ? { draftKey, id, waitingId } : null);
+    drafts.set(
+      draftKey,
+      drafts.get(draftKey),
+      undefined,
+      undefined,
+      active ? id : { separateFor: id },
+    );
     if (active) setFocusAt((count) => count + 1);
   };
   const shelf = useShelf({
@@ -2219,6 +2243,7 @@ export function Chat({
                       ? redact(answering.questions[0]!.question)
                       : "This question is unavailable.",
                   }}
+                  disabled={sendingAnswer}
                   onClear={() => switchAnswer(previewId, false)}
                 />
               ) : answerMode && !extras && !filesAttached ? (
@@ -2227,6 +2252,7 @@ export function Chat({
                   style={{ minHeight: TOUCH.taskRow }}
                   small
                   label="Answer"
+                  disabled={sendingAnswer}
                   onPress={() => switchAnswer(answerMode.card.id, true)}
                 />
               ) : (

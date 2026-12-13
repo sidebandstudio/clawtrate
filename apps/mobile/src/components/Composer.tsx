@@ -275,14 +275,19 @@ export function Composer({
     () => connection.engine && drafts.questionId(draftKey),
   );
   const questionId = answer?.id ?? savedAnswer;
-  const setText = (next: string) => drafts.set(draftKey, next, undefined, undefined, questionId);
+  const setText = (next: string) =>
+    drafts.set(draftKey, next, undefined, undefined, questionId || undefined);
   const entryKey = questionKey(draftKey, answer?.id ?? "");
   const answering = useSyncExternalStore(
     answer ? questions.subscribe : drafts.subscribe,
     () => answer && questions.get(entryKey).sending,
   );
   const [focused, setFocused] = useState(false);
-  const [notice, setNotice] = useState<{ title: string; reason: string } | null>(null);
+  const [notice, setNotice] = useState<{
+    title: string;
+    reason: string;
+    answer?: { id: string; words: string };
+  } | null>(null);
   // One send at a time: while one is handed over, another press does nothing.
   const sending = useRef(false);
   // A Send pressed while it waits (`wait`): where, and the words and files it was pressed for.
@@ -480,7 +485,10 @@ export function Composer({
   const stoppable = wait === null ? (view.stoppable?.id ?? null) : null;
   const notices: Notice[] = [
     ...stopNotices(transcript, bot.name, dismissedStops, stoppable),
-    ...(notice ? [{ id: "composer", ...notice }] : []),
+    ...(notice &&
+    (!notice.answer || (notice.answer.id === answer?.id && notice.answer.words === text))
+      ? [{ id: "composer", ...notice }]
+      : []),
   ];
   const dismiss = (shown: readonly Notice[]) => {
     if (shown.some((each) => each.stop === undefined)) setNotice(null);
@@ -566,7 +574,11 @@ export function Composer({
       if (drafts.questionId(draftKey) === card.id && drafts.get(draftKey) === words)
         drafts.set(draftKey, "");
     } catch (error) {
-      setNotice({ title: "Couldn't send your answer.", reason: refusalWords(error, redact) });
+      setNotice({
+        title: "Couldn't send your answer.",
+        reason: refusalWords(error, redact),
+        answer: { id: card.id, words },
+      });
     } finally {
       if (questions.get(entryKey).sending)
         questions.update(entryKey, (now) => ({ ...now, sending: false }));
@@ -1011,6 +1023,16 @@ export function Composer({
                     </Txt>
                   )}
                 </View>
+                {each.id === "composer" && notice?.answer && answer && (
+                  <Button
+                    testID="answer-try-again"
+                    label={NOTICE_WORDS.tryAgain}
+                    disabled={sendReason !== null}
+                    onPress={() => {
+                      if (drafts.get(draftKey) === text) void sendAnswer(answer);
+                    }}
+                  />
+                )}
                 {each.again && (
                   <Button
                     testID="stop-notice-retry"
@@ -1122,6 +1144,7 @@ export function Composer({
             <AttachButton
               onPress={() => {
                 setClosed(true);
+                if (answering) return;
                 onSeparate?.();
                 attach.open();
               }}
@@ -1137,6 +1160,7 @@ export function Composer({
           value={text}
           onChangeText={(next) => {
             setClosed(false);
+            if (notice?.answer) setNotice(null);
             setText(next);
           }}
           onSelectionChange={({ nativeEvent }) => setSelection(nativeEvent.selection)}

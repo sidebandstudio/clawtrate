@@ -9,28 +9,37 @@
 // across launches. Cleared once the question has settled, and a deleted task's all at once
 // (`drop`), which a late outcome of one of them doesn't bring back.
 
-import type { ConnectionState, LateChoice, QuestionAnswer, QuestionCard } from "@clawtrate/core";
+import type { ConnectionState, LateChoice, QuestionAnswer, Transcript } from "@clawtrate/core";
 import { oldestPending } from "../../../packages/ui/src/cards/placement.ts";
 import type { Drafts as Choices } from "../../../packages/ui/src/cards/question-draft.ts";
 import { draftKey, gatewayOf } from "./drafts.ts";
 
-// Only an empty composer defaults to the oldest question. A draft for a settled
-// question must never become an answer to the next one.
+// A stopped turn can leave its question open indefinitely. Only the turn
+// waiting for this question can claim an empty composer without a press.
 export function answerTarget(
-  cards: QuestionCard[],
+  { questions, runs }: Pick<Transcript, "questions" | "runs">,
   draft: string | null | undefined,
-  choice: { id: string; active: boolean } | null,
+  own: string | null,
+  separateFor: string | null,
 ) {
-  const selected = cards.find(
-    (card) => card.id === (draft ?? choice?.id) && card.status === "pending",
+  const waiting = runs.find((run) => run.state === "waiting");
+  const live = questions.filter(
+    (card) =>
+      card.runId === waiting?.id &&
+      waiting?.pendingCards.some((item) => item.kind === "question" && item.id === card.id),
   );
-  const oldest = oldestPending(
-    { questions: cards, approvals: [] },
-    { canAnswer: true, canApprove: false },
+  const pending = (cards: typeof questions) =>
+    oldestPending({ questions: cards, approvals: [] }, { canAnswer: true, canApprove: false });
+  const selected = questions.find(
+    (card) => card.id === (draft ?? own) && card.status === "pending",
   );
-  const card = selected ?? cards.find((card) => card.id === oldest?.id);
+  const oldest = pending(live) ?? pending(questions);
+  const card = selected ?? questions.find((card) => card.id === oldest?.id);
   if (!card?.ordinary || !card.questions[0]?.allowsOther) return null;
-  const active = draft !== undefined ? draft === card.id : choice?.id !== card.id || choice.active;
+  const active =
+    draft !== undefined
+      ? draft === card.id
+      : own === card.id || (separateFor !== card.id && live.includes(card));
   return { card, active };
 }
 

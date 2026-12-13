@@ -957,6 +957,7 @@ function QuoteLine({ words, onPress }: { words: string; onPress: () => void }) {
 export function ReplyBar({
   target,
   answer,
+  disabled = false,
   onClear,
 }: (
   | {
@@ -964,7 +965,7 @@ export function ReplyBar({
       answer?: never;
     }
   | { answer: { title: string; text: string }; target?: never }
-) & { onClear: () => void }) {
+) & { onClear: () => void; disabled?: boolean }) {
   const shape = useContext(VerticalBarHost)?.shape;
   const folded = shape?.hasHinge && shape.sizeClass === "compact";
   const title = answer ? answer.title : replyingTo(target);
@@ -1004,6 +1005,8 @@ export function ReplyBar({
       </View>
       <Pressable
         testID={answer ? "answer-clear" : "reply-clear"}
+        disabled={disabled}
+        accessibilityState={{ disabled }}
         accessibilityRole="button"
         accessibilityLabel={answer ? "Send a separate message" : W.clearReply}
         hitSlop={(TOUCH.taskRow - 32) / 2}
@@ -1017,7 +1020,7 @@ export function ReplyBar({
           backgroundColor: pressed ? c["bg-selected"] : c["bg-bubble"],
         })}
       >
-        <CloseIcon color={c["text-muted"]} />
+        <CloseIcon color={c[disabled ? "text-faint" : "text-muted"]} />
       </Pressable>
     </View>
   );

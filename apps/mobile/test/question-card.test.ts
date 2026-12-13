@@ -39,6 +39,7 @@ import { askUserQuestionId } from "../../../packages/core/src/action-feed.ts";
 import { READ_SCOPE } from "../../../packages/core/src/scopes.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import { createAttached } from "../src/attached.ts";
+import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
 import type { ChatMenuButton } from "../src/components/ChatMenuButton.tsx";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
@@ -57,6 +58,7 @@ import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { DARK, LIGHT } from "../src/theme/tokens.ts";
 
 const native = vi.hoisted(() => ({
+  keyboard: new Set<(event: object) => void>(),
   window: { width: 390, height: 844, fontScale: 1, scale: 3 },
   announced: [] as string[],
   focused: [] as string[],
@@ -73,7 +75,10 @@ vi.mock("react-native", async () => ({
   TextInput: "TextInput",
   Keyboard: {
     dismiss: () => {},
-    addListener: () => ({ remove: () => {} }),
+    addListener: (name: string, listener: (event: object) => void) => {
+      if (name === "keyboardWillShow") native.keyboard.add(listener);
+      return { remove: () => native.keyboard.delete(listener) };
+    },
     metrics: () => undefined,
   },
   ActionSheetIOS: {
@@ -204,8 +209,6 @@ beforeEach(() => {
   native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
   native.announced = [];
   native.focused = [];
-  windowed.chat = [0, 0, 390, 400];
-  windowed.field = [0, 120, 390, 48];
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
   vi.stubGlobal("cancelAnimationFrame", clearTimeout);
 });
@@ -274,30 +277,21 @@ function runtimeOf(client: ClawtrateClient) {
   return { runtime, commands, refuse: (error: Error) => refusals.push(error) };
 }
 
-/** Where the chat and a card's own field are in the window: the chat 400 points tall at the top. */
-const windowed = { chat: [0, 0, 390, 400], field: [0, 120, 390, 48] };
-const measured = (at: () => number[]) => ({
-  measureInWindow: (done: (x: number, y: number, w: number, h: number) => void) =>
-    done(...(at() as [number, number, number, number])),
-});
 const scroll = {
   scrollTo: vi.fn(),
   scrollToEnd: vi.fn(),
-  ...measured(() => windowed.chat),
+  measureInWindow: (done: (...at: number[]) => void) => done(0, 0, 390, 400),
 };
 const input = { focus: vi.fn() };
-const fieldRow = measured(() => windowed.field);
 const createNodeMock = (element: ReactElement) =>
   element.type === "ScrollView"
     ? scroll
     : element.type === "TextInput"
       ? input
-      : (element.props as { testID?: string }).testID === "question-own-row"
-        ? fieldRow
-        : element.type === "View" &&
-            (element.props as { accessibilityRole?: string }).accessibilityRole === "header"
-          ? { id: "file-heading" }
-          : null;
+      : element.type === "View" &&
+          (element.props as { accessibilityRole?: string }).accessibilityRole === "header"
+        ? { id: "file-heading" }
+        : null;
 
 type Screen = {
   shape?: WindowShape;
@@ -964,7 +958,7 @@ async function another(chat: EngineChat) {
 }
 
 describe("a bot's question in a task's chat, on the engine (F-112)", () => {
-  it("F-112: shows the question, Dismiss, the options A to C, and Type your own answer; VoiceOver reads each option as a button with its letter, words and state", async () => {
+  it("F-112: shows the question, Dismiss, the options A to C, and Own answer; VoiceOver reads each option as a button with its letter, words and state", async () => {
     const drawn = await (await askedOnEngine()).draw();
     expect(textOf(one(drawn, "question-title"))).toBe("Which route should I plan for Saturday?");
     expect(one(drawn, "question-title").props.accessibilityRole).toBe("header");
@@ -981,10 +975,9 @@ describe("a bot's question in a task's chat, on the engine (F-112)", () => {
     expect(all(drawn, "question-option-D")).toHaveLength(0);
     // An engine's options have no second line.
     expect(all(drawn, "question-option-sub")).toHaveLength(0);
-    expect(one(drawn, "question-own").props).toMatchObject({
-      placeholder: "Type your own answer",
-      accessibilityLabel: "Type your own answer",
-    });
+    expect(one(drawn, "question-own").props.accessibilityRole).toBe("button");
+    expect(textOf(one(drawn, "question-own"))).toBe("Own answer");
+    expect(one(drawn, "composer-field").props.placeholder).toBe("Your answer");
     // One answer is answered by a tap: no "Choose all that apply" and no Send answer.
     expect(all(drawn, "question-hint")).toHaveLength(0);
     expect(all(drawn, "question-send")).toHaveLength(0);
@@ -1043,19 +1036,16 @@ describe("answering on the engine (F-113, F-303, F-302)", () => {
     expect(answers(drawn)).toEqual(["BRidge trail"]);
   });
 
-  it("F-303: a typed answer is sent as typed, from Return or the round button, and shown in the folded card", async () => {
+  it("F-303: the composer sends a typed answer and shows it in the folded card", async () => {
     const asking = await askedOnEngine();
     const drawn = await asking.draw();
-    // Nothing typed, nothing to send.
-    expect(one(drawn, "question-send-own").props.accessibilityState).toMatchObject({
-      disabled: true,
-    });
-    await act(async () => one(drawn, "question-own").props.onSubmitEditing());
-    await sleep(20);
+    expect(all(drawn, "send")).toHaveLength(0);
+    const field = one(drawn, "composer-field");
+    expect(field.props.submitBehavior).toBe("newline");
+    await act(async () => field.props.onChangeText("Coast weekend"));
     expect(asking.sent()).toEqual([]);
-    await act(async () => one(drawn, "question-own").props.onChangeText("Coast weekend"));
-    expect(one(drawn, "question-own").props.returnKeyType).toBe("send");
-    await act(async () => one(drawn, "question-own").props.onSubmitEditing());
+    expect(one(drawn, "send").props.accessibilityLabel).toBe("Send answer");
+    await press(one(drawn, "send"));
     await settle(() => asking.transcript().questions[0]!.status === "answered");
     expect(asking.sent()).toEqual([
       { turnId: expect.any(String), requestId: "route", answer: { text: "Coast weekend" } },
@@ -1146,18 +1136,23 @@ describe("when answering fails, on the engine (F-113)", () => {
     const asking = await askedOnEngine();
     const drawn = await asking.draw();
     drawn.runtime.refuse(new Error("Try later"));
-    await act(async () => one(drawn, "question-own").props.onChangeText("Coast"));
-    await press(one(drawn, "question-send-own"));
-    await settle(() => all(drawn, "question-try-again").length === 1);
-    const retry = one(drawn, "question-try-again").props.onPress as (event: unknown) => void;
+    await act(async () => one(drawn, "composer-field").props.onChangeText("Coast"));
+    await press(one(drawn, "send"));
+    await settle(() => all(drawn, "answer-try-again").length === 1);
+    drawn.runtime.refuse(new Error("Still unavailable"));
+    await press(one(drawn, "answer-try-again"));
+    expect(drawn.commands.filter((c) => c.type === "answerQuestion").map((c) => c.answers)).toEqual(
+      [{ answer: ["Coast"] }, { answer: ["Coast"] }],
+    );
+    const retry = one(drawn, "answer-try-again").props.onPress as (event: unknown) => void;
     // Edited: the failure and its Try again go, and an old Try again sends nothing.
-    await act(async () => one(drawn, "question-own").props.onChangeText("Coast weekend"));
-    expect(all(drawn, "question-try-again")).toHaveLength(0);
-    expect(all(drawn, "question-error")).toHaveLength(0);
+    await act(async () => one(drawn, "composer-field").props.onChangeText("Coast weekend"));
+    expect(all(drawn, "answer-try-again")).toHaveLength(0);
+    expect(all(drawn, "composer-notice")).toHaveLength(0);
     await act(async () => retry({ nativeEvent: {} }));
     await sleep(20);
-    expect(drawn.commands.filter((c) => c.type === "answerQuestion")).toHaveLength(1);
-    await press(one(drawn, "question-send-own"));
+    expect(drawn.commands.filter((c) => c.type === "answerQuestion")).toHaveLength(2);
+    await press(one(drawn, "send"));
     await settle(() => asking.transcript().questions[0]!.status === "answered");
     expect(asking.sent()).toEqual([
       { turnId: expect.any(String), requestId: "route", answer: { text: "Coast weekend" } },
@@ -1189,20 +1184,22 @@ describe("leaving the chat on the engine (F-113, F-303)", () => {
   it("keeps what was typed while the question is open, and sends nothing by itself", async () => {
     const asking = await askedOnEngine();
     const first = await asking.draw();
-    await act(async () => one(first, "question-own").props.onChangeText("Coast weekend"));
+    await act(async () => one(first, "composer-field").props.onChangeText("Coast weekend"));
     await act(async () => first.renderer.unmount());
     const again = await asking.draw({ runtime: first.runtime });
-    await settle(() => all(again, "question-own").length === 1);
-    expect(one(again, "question-own").props.value).toBe("Coast weekend");
+    await settle(() => one(again, "composer-field").props.placeholder === "Your answer");
+    expect(one(again, "composer-field").props.value).toBe("Coast weekend");
     await sleep(20);
     expect(asking.sent()).toEqual([]);
     const asked = asking.transcript().questions[0]!.id;
-    await press(one(again, "question-send-own"));
+    await press(one(again, "send"));
     await settle(() => asking.transcript().questions[0]!.status === "answered");
     await act(async () => again.renderer.unmount());
     // Answered, nothing of it is kept.
     const client = asking.chat.me.client;
-    const key = questionKey(draftKey(client.state.connection, asking.chat.key), asked);
+    const place = draftKey(client.state.connection, asking.chat.key);
+    expect(first.runtime.runtime.drafts.get(place)).toBe("");
+    const key = questionKey(place, asked);
     expect(first.runtime.runtime.questions.get(key)).toMatchObject({ choices: {}, attempt: null });
   });
 
@@ -1236,25 +1233,29 @@ describe("leaving the chat on the engine (F-113, F-303)", () => {
 });
 
 describe("the keyboard and the chat's line while an engine's question is open (F-303, F-292)", () => {
-  it("F-303: a card's own field with the focus is brought above the keyboard once it takes room, Send with it", async () => {
-    scroll.scrollTo.mockClear();
+  it("F-303: the question, composer and Send rise together above the keyboard outside the transcript", async () => {
     const drawn = await (await askedOnEngine()).draw();
-    const scroller = one(drawn, "transcript");
-    await act(async () => scroller.props.onLayout(layout(0, 700)));
-    await act(async () => one(drawn, "question-own").props.onFocus());
-    expect(scroll.scrollTo).not.toHaveBeenCalled();
-    // The keyboard takes room: the chat is 400 points tall, the field's row ends at 520.
-    windowed.field = [0, 472, 390, 48];
-    await act(async () => scroller.props.onLayout(layout(0, 400)));
-    expect(scroll.scrollTo).toHaveBeenLastCalledWith({
-      y: 520 + S["space-2"] - 400,
-      animated: true,
+    const padding = drawn.renderer.root.findByType(KeyboardPadding)
+      .children[0] as ReactTestInstance;
+    const field = one(drawn, "composer-field");
+    await act(async () => {
+      padding.props.onLayout(layout(700, 144));
+      field.props.onFocus();
+      field.props.onChangeText("Coast weekend");
     });
-    // Without the focus, nothing moves.
-    scroll.scrollTo.mockClear();
-    await act(async () => one(drawn, "question-own").props.onBlur());
-    await act(async () => scroller.props.onLayout(layout(0, 380)));
-    expect(scroll.scrollTo).not.toHaveBeenCalled();
+    await act(async () => {
+      for (const show of native.keyboard)
+        show({
+          endCoordinates: { screenX: 0, screenY: 508, width: 390, height: 336 },
+          duration: 0,
+          easing: "keyboard",
+        });
+    });
+    expect(padding.props.style[1].paddingBottom.value).toBe(336);
+    for (const id of ["answer-bar", "composer-field", "send"]) {
+      expect(within(padding, id)).toHaveLength(1);
+      expect(within(one(drawn, "transcript"), id)).toHaveLength(0);
+    }
   });
 
   it("F-292: the chat's line says Waiting for you in the warning colour, and the running phrase once answered", async () => {
@@ -1276,8 +1277,8 @@ describe("the keyboard and the chat's line while an engine's question is open (F
   it("a message sent while the question is open is held, shows as held, and runs once it is answered", async () => {
     const asking = await askedOnEngine();
     const drawn = await asking.draw();
-    // The composer and the held message point at the card, which this phone can answer.
-    expect(one(drawn, "composer-field").props.placeholder).toBe("Answer above, or ask Otto");
+    await press(one(drawn, "answer-clear"));
+    expect(one(drawn, "composer-field").props.placeholder).toBe("Ask Otto");
     await act(async () => one(drawn, "composer-field").props.onChangeText("Pick the shortest"));
     await press(one(drawn, "send"));
     expect(asking.transcript().outbox[0]).toMatchObject({ status: "held" });
