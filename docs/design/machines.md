@@ -198,14 +198,26 @@ How an interrupted write is recovered:
 How a conflicting edit is recovered:
 
 - **Between turns, the home's copy is the truth.** A person's edit at home is held to the hash they read, the rule `bot.file.write` already follows. An edit against a file that has since changed is refused, and the person sees the newer text.
-- **A batch that meets a newer file at home keeps both.** If a person changed a file at home while the turn ran, the home keeps the person's version as the file and saves the bot's version beside it, named for its turn. The task says so in one line that names the file. Nothing is lost, and no one's edit is silently undone. That line isn't drawn yet.
+- **A batch that meets a newer file at home keeps both.** If a person changed a file at home while the turn ran, the home keeps the person's version as the file and saves the bot's version beside it, named for its turn. The task says so in one centred line that names the file: "MEMORY.md was edited on Mac mini during this run. Pip's version is kept beside it." Nothing is lost, and no one's edit is silently undone.
+
+![Pip's chat at 1440: Pip edited MEMORY.md, then the centred line "MEMORY.md was edited on Mac mini during this run. Pip's version is kept beside it."](machines/conflict-dark-1440.png)
+
+_A conflicting edit: the person's version stays the file, Pip's is kept beside it, and the task says so._
 
 Elsewhere:
 
-- **Files and the changed-files list** read the working folder through the working machine. While it's away, the Files tab shows identity, memory and skills from home, and says the rest is on MacBook Air, which isn't connected. That screen isn't drawn yet.
+- **Files and the changed-files list** read the working folder through the working machine. While it's away, the Files tab leads with "MacBook Air isn't connected" and "Juniper's working files show here when it's back", then lists identity, memory and skills under "On Mac mini".
 - **Files the person sends** are copied to the working machine before the turn.
 - **Changing Works on** starts a working folder on the new machine, with identity, memory and skills from home. The working files stay on the old machine. The agent's conversation starts fresh, because the program keeps it on the old machine; the runner already does this when the subscription changes.
 - **Remove and Leave** leave the bots' working folders on the machine.
+
+![Juniper's Files at 1440 while MacBook Air is away: "MacBook Air isn't connected", "Juniper's working files show here when it's back", then AGENTS.md, SOUL.md, MEMORY.md, memory and skills under "On Mac mini".](machines/files-away-dark-1440.png)
+
+_Files while MacBook Air is away: identity, memory and skills come from Mac mini._
+
+![The same Files tab at phone width.](machines/files-away-dark-phone.png)
+
+_Files while the machine is away, at phone width._
 
 Considered: the whole folder at home, sent to the machine for each turn and back; the whole folder on the machine, with the home keeping a copy.
 
@@ -317,11 +329,26 @@ Someone with bots in the engine on their laptop moves them to the home through B
 
 _Choose: each bot keeps working on this Mac, in the same folder._
 
-This Mac must have joined first, with a work code. If it hasn't, Choose says so and links to Add a machine on the home; the button stays off until it has joined. Each bot's identity, memory and skills move to the home, and its working folder stays where it is. Routines stay on because this Mac's own engine drops the bots once they land, so nothing runs twice. Nothing is deleted from this Mac until the home confirms the move. Both are claims the engine has to make true. No engine-to-engine move exists today; it is a new import source whose reader runs on the working machine's side of the link.
+This Mac must have joined first, with a work code. If it hasn't, Choose leads with "MacBook Pro hasn't joined Mac mini" and "These bots can keep working here once it joins with a code", with "Join Mac mini…". The move button stays off until it has joined.
+
+![Choose at 1440 before MacBook Pro has joined: the card "MacBook Pro hasn't joined Mac mini" with "Join Mac mini…", the two bots, and "Move 2 bots to Mac mini" turned off.](machines/move-not-joined-dark-1440.png)
+
+_Moving bots before this Mac has joined: the move stays off until it joins with a code._
+Each bot's identity, memory and skills move to the home, and its working folder stays where it is. Routines stay on because this Mac's own engine drops the bots once they land, so nothing runs twice. Nothing is deleted from this Mac until the home confirms the move. Both are claims the engine has to make true. No engine-to-engine move exists today; it is a new import source whose reader runs on the working machine's side of the link.
 
 ### 6.5 Approvals for each machine (F-156)
 
-The permission ceiling of section 3.3 is a row on This Mac's page, and it shows only on the machine itself: the machine's person sets it, and the home can't. The other devices see it as a value on that machine's page. Each bot's own "Ask before changes" stays in its settings. A task whose turn ran at the ceiling says so in its event line. This row isn't drawn yet; #2533 draws it.
+The permission ceiling of section 3.3 is a row on This Mac's page, and it shows only on the machine itself: the machine's person sets it, and the home can't. The other devices see it as a value on that machine's page. Each bot's own "Ask before changes" stays in its settings. A task whose turn ran at the ceiling says so in its event line.
+
+The row is "Most a bot may do here", with the grey line "Applies to every bot that works on this Mac" and the system's menu as its value. It starts at "No limit"; the pictures show it set to "Ask before changes".
+
+![MacBook Pro's own page at 1440: the switch, then "Most a bot may do here" set to "Ask before changes", then the bots that work here.](machines/limit-dark-1440.png)
+
+_The permission limit, on the machine's own page._
+
+![The same page at phone width.](machines/limit-dark-phone.png)
+
+_The permission limit at phone width._
 
 ### 6.6 Two bots on one machine or folder (F-272)
 
@@ -386,9 +413,13 @@ Each sub-issue is rewritten to match these decisions. None is built before the s
 
 ## 9. The parity rows
 
-`docs/parity.md` changes when the sub-issues are built, in the rows below only.
+`docs/parity.md` says how each row is met on the engine. Every row stays `todo` until a check whose title begins with its id passes.
 
-- **F-046** (each bot runs on a machine the person chooses) is met by Works on, in New bot and a bot's settings, with the machine in the chat's strip while it is away.
-- **F-156** (approvals per machine) is met by the permission ceiling on This Mac's page, enforced on the machine.
-- **F-272** (shared machine or folder) is met by "Bots that work here" on a machine's page. The folder part reads that a bot's folder is its own.
-- **F-274** (a workspace folder per bot) is met by the bot's working folder on the machine it works on. Choosing a separate folder is not part of this design.
+- **F-046** (each bot works on a machine the person chooses): Works on, in New bot, a bot's settings and the iPhone's bot profile, with the machine in the chat's strip while it is away. #2534, #2536.
+- **F-156** (approvals per machine): the permission limit on the machine's own page, enforced there. #2530, #2533.
+- **F-272** (shared machine or folder): "Bots that work here" on a machine's page. The folder part reads that a bot's folder is its own. #2533.
+- **F-274** (a folder per bot): the working folder on the machine the bot works on, and Files while that machine is away. #2531.
+- **F-710** (new): joining with a work code and consent on both machines, ending it from either side, and the machines list apart from paired devices. #2530, #2533.
+- **F-711** (new): a message that waits, a routine that is skipped, and a turn whose end couldn't be confirmed. #2532.
+- **F-712** (new): the bot's changes to its memory and skills reach home once, after a dropped link too, and a conflicting edit keeps both versions. #2531.
+- **F-713** (new): moving this Mac's bots to the home, and the move staying off until this Mac has joined. #2535.
