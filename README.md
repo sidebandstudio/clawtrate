@@ -4,15 +4,15 @@
 
 # Clawtrate
 
-Your OpenClaw agents, orchestrated.
+Your agents, orchestrated.
 
-Clawtrate is a free, open-source desktop app for [OpenClaw](https://github.com/openclaw/openclaw). It sets up a local OpenClaw gateway on your Mac or connects to a gateway you already run. Your bots live in a sidebar, with tasks under each bot, the conversation in the middle and the Work pane beside it. A run's actions sit behind one line at the end of the run and open to plain-words cards, while approvals, questions and messages to other bots stay in view.
+Clawtrate is a free, open-source app for the Mac and the iPhone. Your bots live on a machine you choose: this Mac, or another computer you reach over SSH or with a code. Clawtrate's engine runs them there on the agent program already installed, Claude Code or Codex, with your own subscription. Your bots sit in a sidebar, with tasks under each bot, the conversation in the middle and the Work pane beside it. A run's actions sit behind one line at the end of the run and open to plain-words cards, while approvals and questions stay in view.
 
-Read the [Clawtrate docs](https://clawtrate.dev/docs/) for setup, everyday use and troubleshooting. Clawtrate is an independent project and is not affiliated with OpenClaw. It is built on [OpenClaw](https://github.com/openclaw/openclaw) and [T3 Code](https://github.com/pingdotgg/t3code), both MIT licensed: see [Credits](#credits).
+Read the [Clawtrate docs](https://clawtrate.dev/docs/) for setup and everyday use. Clawtrate is an independent project and is not affiliated with OpenClaw, T3 Code, Claude Code or Codex. It carries code ported from [OpenClaw](https://github.com/openclaw/openclaw) and [T3 Code](https://github.com/pingdotgg/t3code), both MIT licensed: see [Credits](#credits).
 
 ## Install the Mac beta
 
-Clawtrate is in beta on macOS 13 or later, for Apple silicon and Intel. Builds are signed with a Developer ID and notarized by Apple. The built-in **Set up OpenClaw here** installer downloads OpenClaw 2026.11.13 and Node.js 24.22.1, and needs macOS 13.5 or later. Download the zip from [clawtrate.dev/download/mac/](https://clawtrate.dev/download/mac/), or install from Terminal:
+Clawtrate is in beta on macOS 13 or later, for Apple silicon and Intel. Builds are signed with a Developer ID and notarized by Apple. Download the zip from [clawtrate.dev/download/mac/](https://clawtrate.dev/download/mac/), or install from Terminal:
 
 ```bash
 brew install --cask sidebandstudio/tap/clawtrate
@@ -24,68 +24,48 @@ Or run the installer script:
 curl -fsSL https://clawtrate.dev/install.sh | sh
 ```
 
-Choose **This computer** and **Set up OpenClaw here**, then approve the native confirmation to install OpenClaw in its own `clawtrate` profile and connect this Mac. If OpenClaw is already running on your Mac, Clawtrate verifies your local settings and offers **Connect** on the first screen. A new device can pair by itself when the gateway allows it, and Clawtrate opens "Approve this device" only when the gateway leaves pairing pending. For another computer, choose **Advanced** with its WebSocket address and pairing token, or choose **Have a setup code?** with a limited setup code. You bring your own model provider account.
+The first run asks where your bots live: this Mac, another computer by its SSH name, or a setup code. Clawtrate sets its engine up there. It then shows what your bots run on: set up Claude Code or Codex if it isn't there yet, and start its own sign-in. You bring your own subscription, and the sign-in stays with the agent program.
 
-In **Settings** → **Updates**, choose **Check for Updates**, **Download** and **Restart to Update** to install verified Beta builds. Beta is the only update track in this release. Windows builds are not published yet, and the iPhone app is still in development in `apps/mobile` with no public release yet.
+In **Settings** → **Updates**, choose **Check for Updates**, **Download** and **Restart to Update** to install verified Beta builds. Windows builds are not published yet, and the iPhone app is still in development in `apps/mobile` with no public release yet.
 
 ## What works today
 
-- Set up OpenClaw on your Mac, connect to a local gateway, or reach another computer through **Advanced** or a setup code.
-- Sign in to model providers your gateway advertises, or add an API key. Credentials stay on the gateway.
-- Create bots with a name, job, Claw avatar or uploaded picture, provider account, model and reasoning effort.
+- Keep your bots on this Mac, or on another computer reached over SSH or with a setup code. **Settings** → **Machines** lists them.
+- Set up and sign in to Claude Code or Codex on that machine from the app. Clawtrate never sees the sign-in.
+- Bring bots over from OpenClaw, with their chats, memory, skills, files and routines. Sign-ins and keys stay behind.
+- Create bots with a name, a job, a picture, the subscription they run on, a model and a reasoning effort.
 - Duplicate, export and import bot definitions using `.clawtrate-bot.json` files.
-- Organize bots in the sidebar with unread indicators, pins, named sections, sorting and hiding.
-- Start, rename, pin, archive, restore and delete tasks under each bot, or send a draft into a new task.
-- Send messages, stream replies, steer or stop a running turn, queue follow-ups and hold messages while a card waits.
-- Inspect plain-words action cards at the end of each run, and turn on **Show commands** or **Show thinking** in **Settings** → **Advanced**.
-- Answer approval requests, save standing approval rules where supported, and answer bot questions in chat.
-- Follow bot-to-bot exchanges and gateway-reported T3 Code calls in chat, and save a T3 Code **MCP URL** in gateway settings.
-- Browse task and workspace files in the Work pane, read documents and media, compare text files and quote passages into chat.
-- Watch a live, view-only browser tab opened by a bot when your gateway supports the native shared-browser route.
-- Set a model and reasoning effort per bot and per task when the account, model and gateway support them.
-- Read and edit a bot's root memory in `USER.md` and `MEMORY.md`, and read older notes under **Saved earlier**.
-- View, create, edit, pause and run routines with run history across list and calendar views, and manage gateway **Check-ins**.
-- Track usage by bot and set **Daily** or **Weekly** token warning budgets for bots and separately counted routines.
-- Search bots, tasks, messages, files, links, routines and settings with `⌘ K`, and receive desktop notifications with **Quiet hours**.
-- Choose whether each bot runs commands on the gateway machine or a node, and manage approval files in **Settings** → **Machines**.
-- Follow a gateway in read-only mode, or pair with full control and inspect exact grants in **Settings** → **Gateway**.
-- Check your device and gateway connection with **Get help**, without using a bot or provider account.
-- Run the same interface from a checkout on macOS and Windows, or in a browser through the web preview host.
-
-## Where it is going
-
-Work in progress, not yet in the Mac beta:
-
-- Connecting to another computer over SSH. For now, **Another computer** opens the address and token form.
-- Per-bot tool permissions to allow, ask or never run individual tools, separate from command approval files in **Settings** → **Machines**.
-- Per-bot browser watching through the Computer plugin in a published beta, and taking control of a bot's browser.
-- Claude subscription sign-in with a pasted setup token.
-- The iPhone app and published Windows builds.
-- Spoken conversation and voice controls.
+- Start, rename, pin, archive, restore and delete tasks under each bot.
+- Send messages, stream replies, steer or stop a running turn, and queue follow-ups.
+- Read a run's actions as plain-words cards, and turn on **Show commands** or **Show thinking** in **Settings** → **General**.
+- Answer a bot's questions and approvals in chat, and turn on **Ask before changes** for a bot.
+- Let bots message each other and start tasks of their own.
+- Run Claude Code's commands and skills from the composer with `/`.
+- Browse a task's files and the bot's folder in the Work pane, and read documents and media there.
+- Set a model and reasoning effort per bot and per task.
+- Read and edit a bot's memory.
+- View, create, edit, pause, run and delete routines, with run history in a list and a calendar.
+- See each subscription's limits in **Settings** → **Usage**.
+- Search bots, tasks, messages, files and routines with `⌘ K`, and get desktop notifications with **Quiet hours**.
+- Join the iPhone app, still in development, to a machine with a code from **Settings** → **Machines**.
+- Run the same interface from a checkout on macOS, or in a browser through the web preview host.
 
 The plan lives in [docs/roadmap.md](docs/roadmap.md), and every part of it has an issue.
 
 ## Run from a checkout
 
-You need Node.js 26, pnpm 11 and, for anything that talks to a gateway, the OpenClaw CLI `openclaw`, version 2026.10.6, on your `PATH`. Version 2026.10.6 is the checkout development baseline, separate from OpenClaw 2026.11.13, which the packaged Mac app's built-in setup downloads when you run it.
+You need Node.js 26 and pnpm 11.
 
 ```bash
 pnpm install
-pnpm dev-gateway start   # a fresh development gateway with a scripted model and four sample bots
-pnpm preview:web         # serves the interface and prints a link with an access token
+pnpm preview:web   # serves the interface on an engine of its own and prints a link with an access token
 ```
 
-Open the printed link, choose **Use the development gateway**, and approve the pairing:
-
-```bash
-pnpm dev-gateway approve
-```
-
-`pnpm desktop` builds and starts the Electron app instead. A development build does not offer **Use the development gateway**, so enter the development gateway's address and token under **Advanced**, or use the web preview above. Run `pnpm exec playwright install chromium` once before running end-to-end or visual tests. The development gateway keeps its state in a folder of its own and answers with a scripted model, so it never touches a real gateway or model provider account. [docs/development](docs/development/README.md) explains the rest.
+Open the printed link. The engine there runs a scripted agent in place of Claude Code and Codex, so it never starts an agent program or uses a subscription. `pnpm desktop` builds and starts the Electron app the same way. Run `pnpm exec playwright install chromium` once before running end-to-end or visual tests. [docs/development](docs/development/README.md) explains the rest.
 
 ## How it works
 
-OpenClaw runs the bots, and Clawtrate is only the client. A host process holds the gateway connection and the device key. On the desktop that host is Electron's main process, and for a browser it is the web preview host. The interface never talks to the gateway. It reads state snapshots from the host and sends it commands. Where the gateway lacks something a feature needs, the project adds an OpenClaw plugin under `plugins/`. The Mac beta does not install plugins onto your gateway when you connect. [docs/architecture.md](docs/architecture.md) goes through the pieces.
+The engine keeps a record of bots, tasks, messages and turns on the machine the bots live on. When a bot has to answer, it starts the agent program already installed there and records what the program reports. The engine holds no sign-in and calls no model itself. A host process holds the connection to the engine: Electron's main process on the desktop, or the web preview host for a browser. The interface never talks to the engine directly. It reads state snapshots from the host and sends it commands. [docs/engine-v2.md](docs/engine-v2.md) goes through the pieces.
 
 ## Documentation
 
@@ -94,7 +74,7 @@ For using the app, read the [Clawtrate docs](https://clawtrate.dev/docs/). For c
 | Read                                           | For                                                      |
 | ---------------------------------------------- | -------------------------------------------------------- |
 | [docs/development](docs/development/README.md) | Running, testing and packaging Clawtrate from a checkout |
-| [docs/architecture.md](docs/architecture.md)   | How the pieces fit together                              |
+| [docs/engine-v2.md](docs/engine-v2.md)         | The engine, and how the pieces fit together              |
 | [docs/roadmap.md](docs/roadmap.md)             | What is left to build, and who has each part             |
 | [docs/parity.md](docs/parity.md)               | The definition of done, one checked behavior per row     |
 | [docs/decisions.md](docs/decisions.md)         | Why things are the way they are                          |
@@ -102,14 +82,14 @@ For using the app, read the [Clawtrate docs](https://clawtrate.dev/docs/). For c
 
 ## Contributing
 
-Clawtrate is built in the open, and help is welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to pick something up without colliding with work in progress. When filing a bug report, include the commit from **Settings** → **Updates** → **Build details** and your OpenClaw version. Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
+Clawtrate is built in the open, and help is welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to pick something up without colliding with work in progress. When filing a bug report, include the commit from **Settings** → **Updates** → **Build details** and the agent program the bot runs on. Report security problems privately, as [SECURITY.md](SECURITY.md) describes.
 
 ## Credits
 
-Clawtrate takes advantage of some code from two major open-source projects (not a fork), and is heavily inspired by them! :)
+Clawtrate carries code ported from two open-source projects. It is not a fork of either.
 
-- [OpenClaw](https://github.com/openclaw/openclaw) (MIT, OpenClaw Foundation) runs the bots. Clawtrate is a client for its gateway, uses its client and protocol packages, and carries code ported from it.
-- [T3 Code](https://github.com/pingdotgg/t3code) (MIT, T3 Tools Inc.) is where a lot of Clawtrate's approach comes from. Clawtrate carries code ported from it, follows its lead on how threads work, and can hand work to it.
+- [OpenClaw](https://github.com/openclaw/openclaw) (MIT, OpenClaw Foundation). Clawtrate also brings bots over from it.
+- [T3 Code](https://github.com/pingdotgg/t3code) (MIT, T3 Tools Inc.).
 
 Clawtrate also builds on noVNC, pdf.js, highlight.js, unified, Noble cryptography, Figtree, JetBrains Mono, Electron, React, Expo, and other open-source work. See [CREDITS.md](CREDITS.md) for project credits and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for ported-code, asset, and library license notices. Clawtrate is an independent project and is not affiliated with OpenClaw or T3 Code.
 
