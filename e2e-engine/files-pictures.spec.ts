@@ -1,0 +1,316 @@
+// Files and pictures on the engine, through the screens as they are. What a bot makes is in its
+// own folder (`bots/<id>` under the engine's home), where its agent writes it: each check writes
+// its files there as the agent would, and the Work pane's Files tab reads them through the engine,
+// one folder at a time, and opens each in the viewer for its kind. A picture a person sends goes up
+// to the engine's store, and is read back from there on another viewer and after a reload.
+
+import { readFileSync } from "node:fs";
+import { expect, test, type Page } from "@playwright/test";
+import { solidPng } from "../packages/core/test/sent-attachments-rows.ts";
+import {
+  botFileBytes,
+  inBotFolder,
+  openBotFolder,
+  storedBytes,
+  watchElsewhere,
+  writeBotFiles,
+} from "./files-seed.ts";
+import { seedBot } from "./seed.ts";
+
+const URL = process.env.CLAWTRATE_E2E_URL!;
+
+const files = (page: Page) =>
+  page.getByTestId("work-panel").getByRole("tabpanel", { name: "Files" });
+/** A row of the folder shown, by the name its label starts with. */
+const row = (page: Page, name: string) =>
+  files(page).getByRole("button", { name: new RegExp(`^${name.replace(/\./g, "\\.")},`) });
+const back = (page: Page) => files(page).getByRole("button", { name: "Back to the workspace" });
+const dataUrl = (type: string, bytes: Uint8Array) =>
+  `data:${type};base64,${Buffer.from(bytes).toString("base64")}`;
+
+test("F-446: the bot's folder is listed one folder at a time, without the engine's own files", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Lupin");
+  writeBotFiles(botId, {
+    "notes/scratch.md": "# Scratch\n\n- Check the trail map.\n",
+    "plan.json": '{"beds":2}\n',
+  });
+  await openBotFolder(page, URL, "Lupin");
+  const names = files(page).getByRole("list", { name: "Lupin's workspace" }).locator(".file-name");
+  // Folders first, then the files; only the top level's.
+  await expect(names.first()).toHaveText("notes");
+  await expect(names.filter({ hasText: "plan.json" })).toHaveCount(1);
+  await expect(names.filter({ hasText: "scratch.md" })).toHaveCount(0);
+  // The engine's own files are in the folder, and not the person's to see.
+  for (const own of ["bot.json", "CLAUDE.md"]) {
+    expect(inBotFolder(botId, own)).toBe(true);
+    await expect(names.filter({ hasText: own })).toHaveCount(0);
+  }
+
+  await row(page, "notes").click();
+  await expect(files(page).getByRole("heading", { name: "notes" })).toBeFocused();
+  await expect(files(page).getByRole("list", { name: "notes" }).locator(".file-name")).toHaveText([
+    "scratch.md",
+  ]);
+
+  // A file the bot writes after the list was drawn is there on Refresh, read from the engine again.
+  writeBotFiles(botId, { "notes/later.md": "Water at dusk.\n" });
+  await files(page).getByRole("button", { name: "Refresh the file list" }).click();
+  await expect(files(page).getByRole("list", { name: "notes" }).locator(".file-name")).toHaveText([
+    "later.md",
+    "scratch.md",
+  ]);
+});
+
+test("F-152 F-319: a file in the bot's folder opens with its content, and Download gives its exact bytes", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Vervain");
+  writeBotFiles(botId, { "notes/scratch.md": "# Scratch\n\n- Check the trail map.\n" });
+  await openBotFolder(page, URL, "Vervain");
+  await row(page, "notes").click();
+  await row(page, "scratch.md").click();
+  const reader = files(page).getByTestId("file-reader");
+  await expect(reader.getByRole("heading", { name: "scratch.md" })).toBeVisible();
+  // Markdown, drawn.
+  await expect(reader.getByRole("heading", { level: 1, name: "Scratch" })).toBeVisible();
+  await expect(reader.getByRole("listitem")).toHaveText("Check the trail map.");
+
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    reader.getByRole("button", { name: "Download scratch.md" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("scratch.md");
+  expect(readFileSync(await download.path())).toEqual(botFileBytes(botId, "notes/scratch.md"));
+});
+
+test("F-449: a file over the reader's limit says so with that limit, and has no Download", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Madder");
+  writeBotFiles(botId, { "transcode.log": "frame ok\n".repeat(590_000) });
+  await openBotFolder(page, URL, "Madder");
+  await row(page, "transcode.log").click();
+  const reader = files(page).getByTestId("file-reader");
+  await expect(reader).toContainText("transcode.log is 5.1 MB. Files up to 5 MB are shown here.");
+  await expect(reader.getByRole("button", { name: /^Download/ })).toHaveCount(0);
+});
+
+test("#1370: each kind in the bot's folder opens in its viewer: JSON laid out, a table, code and a picture", async ({
+  page,
+}) => {
+  const elsewhere = watchElsewhere(page, URL);
+  const legs =
+    '{"legs":[{"from":"gate","to":"ridge","km":2.4},{"from":"ridge","to":"lake","km":3.1}]}\n';
+  const picture = solidPng(48, 32, [40, 160, 90]);
+  const botId = await seedBot(URL, "Burdock");
+  writeBotFiles(botId, {
+    "legs.json": legs,
+    "loop-stops.csv":
+      'stop,km,note\ngate,0,\nridge,2.4,"Muddy;\nboots advised"\nlake,5.5,"Best view, ""windy"""\n',
+    "water.ts": "export const litres = (beds: number) => beds * 2;\n",
+    "garden.png": picture,
+  });
+  await openBotFolder(page, URL, "Burdock");
+  const reader = files(page).getByTestId("file-reader");
+
+  await row(page, "legs.json").click();
+  // Laid out a key a line, and coloured.
+  await expect(reader.locator("[data-laid-out] .code-view[data-highlighted]")).toBeVisible();
+  await expect(reader.locator(".hljs-attr").first()).toHaveText('"legs"');
+  const laidOut = JSON.stringify(JSON.parse(legs), null, 2).split("\n");
+  await expect(reader.locator(".code-line .lc")).toHaveText(laidOut);
+  // Source gives it as it came.
+  await reader.getByRole("tab", { name: "Source" }).click();
+  await expect(reader.locator(".code-view")).toContainText(
+    '{"legs":[{"from":"gate","to":"ridge","km":2.4}',
+  );
+  await back(page).click();
+
+  await row(page, "loop-stops.csv").click();
+  const table = reader.getByRole("grid", { name: "loop-stops.csv" });
+  await expect(table.getByRole("columnheader")).toHaveText(["stop", "km", "note"]);
+  await expect(table.getByRole("row")).toHaveCount(4);
+  await expect(table.getByRole("row").nth(2).getByRole("gridcell").nth(2)).toHaveText(
+    "Muddy;\nboots advised",
+  );
+  await expect(table.getByRole("row").nth(3).getByRole("gridcell").nth(2)).toHaveText(
+    'Best view, "windy"',
+  );
+  await back(page).click();
+
+  await row(page, "water.ts").click();
+  await expect(reader.locator(".code-view")).toHaveText(
+    /export const litres = \(beds: number\) => beds \* 2;/,
+  );
+  await back(page).click();
+
+  // The picture's own bytes, as the bot's folder holds them.
+  await row(page, "garden.png").click();
+  const shown = reader.getByRole("img", { name: "garden.png" });
+  await expect(shown).toBeVisible();
+  await expect(shown).toHaveAttribute("src", dataUrl("image/png", picture));
+  expect(
+    await shown.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight]),
+  ).toEqual([48, 32]);
+  expect(elsewhere).toEqual([]);
+});
+
+test("#1370: a page in the bot's folder is drawn in a frame that allows nothing: its script never runs and its link goes nowhere", async ({
+  page,
+}) => {
+  const elsewhere = watchElsewhere(page, URL);
+  let windows = 0;
+  page.context().on("page", () => windows++);
+  const botId = await seedBot(URL, "Comfrey");
+  writeBotFiles(botId, {
+    "ridge-loop.html":
+      '<!doctype html><html><body><h1>Ridge loop</h1><p><a href="https://trails.example/ridge-loop">The trail\'s own page</a></p>' +
+      '<img src="https://trails.example/map.png" alt="Map"><script>document.body.dataset.ran = "yes";</script></body></html>\n',
+  });
+  await openBotFolder(page, URL, "Comfrey");
+  await row(page, "ridge-loop.html").click();
+  const reader = files(page).getByTestId("file-reader");
+  await expect(reader.getByTestId("artifact-page")).toBeVisible();
+  await expect(reader.getByTestId("page-frame")).toHaveAttribute("sandbox", "");
+  const drawn = page.frameLocator('[data-testid="page-frame"]');
+  await expect(drawn.getByRole("heading", { name: "Ridge loop" })).toBeVisible();
+  expect(await drawn.locator("body").getAttribute("data-ran")).toBeNull();
+  // The drawn link has no address to follow, so the click below can only do nothing.
+  expect(await drawn.getByText("The trail's own page").getAttribute("href")).toBeNull();
+  await drawn.getByText("The trail's own page").click();
+  await expect(drawn.getByRole("heading", { name: "Ridge loop" })).toBeVisible();
+  expect(windows).toBe(0);
+  // Source shows the page as text, its link's address included.
+  await reader.getByRole("tab", { name: "Source" }).click();
+  await expect(reader.locator(".code-view")).toContainText("trails.example/ridge-loop");
+  expect(elsewhere).toEqual([]);
+});
+
+test("a PDF, an Office file and a recording in the bot's folder say they can't be shown here: the engine's reader takes text and pictures", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Mallow");
+  writeBotFiles(botId, {
+    "report.pdf": "%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n",
+    "plan.docx": new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x06, 0x00]),
+    "song.mp3": new Uint8Array([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00]),
+  });
+  await openBotFolder(page, URL, "Mallow");
+  const reader = files(page).getByTestId("file-reader");
+  for (const [name, type] of [
+    ["report.pdf", "application/pdf"],
+    ["plan.docx", "application/octet-stream"],
+    ["song.mp3", "application/octet-stream"],
+  ] as const) {
+    await row(page, name).click();
+    await expect(reader.getByRole("heading", { name })).toBeVisible();
+    await expect(reader).toContainText(
+      `${name} isn't text or a picture, so it can't be shown here.`,
+    );
+    // The type is the engine's, from the file's own bytes.
+    await expect(reader.getByRole("definition").filter({ hasText: type })).toHaveCount(1);
+    await back(page).click();
+  }
+});
+
+test("on a phone the Files tab is the pane's sheet, and a file of the bot's folder opens there", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Sainfoin");
+  writeBotFiles(botId, { "scratch.md": "# Scratch\n\n- Check the trail map.\n" });
+  await page.goto(URL);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Sainfoin\b/ })
+    .click();
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Show work panel" }).click();
+  await page.getByRole("tab", { name: "Files" }).click();
+  await files(page)
+    .getByRole("button", { name: "Sainfoin's workspace, all files, by folder" })
+    .click();
+  await row(page, "scratch.md").click();
+  const reader = files(page).getByTestId("file-reader");
+  await expect(reader.locator(".reader-body")).toBeInViewport();
+  await expect(reader.getByRole("heading", { level: 1, name: "Scratch" })).toBeVisible();
+  await back(page).click();
+  await expect(row(page, "scratch.md")).toBeVisible();
+  await page.getByRole("button", { name: "Close work panel" }).last().click();
+  await expect(files(page)).toHaveCount(0);
+});
+
+test("F-557 F-117: a picture you send shows on your message, opens larger, and is read back from the engine after a reload and on another viewer", async ({
+  page,
+  browser,
+}) => {
+  const MINE = "Your picture: shot.png";
+  const WORDS = "can u add this to my calendar?";
+  const shot = solidPng(48, 32, [220, 40, 40]);
+  const yours = (on: Page) =>
+    on
+      .getByTestId("transcript")
+      .locator('[data-testid="transcript-turn"][data-role="user"]')
+      .filter({
+        hasText: WORDS,
+      });
+  const openChicory = async (on: Page) => {
+    await on.goto(URL);
+    await on
+      .getByTestId("bot-list")
+      .getByRole("button", { name: /^Chicory\b/ })
+      .click();
+  };
+  await seedBot(URL, "Chicory");
+  await openChicory(page);
+  await page
+    .locator('.composer input[type="file"]')
+    .setInputFiles([{ name: "shot.png", mimeType: "image/png", buffer: Buffer.from(shot) }]);
+  await expect(page.locator(".composer .attachments .chip:not([aria-busy=true])")).toHaveCount(1);
+  await page.getByTestId("composer-input").fill(WORDS);
+  await page.getByTestId("composer-input").press("Enter");
+
+  const turn = yours(page);
+  await expect(turn.getByRole("img", { name: MINE })).toHaveAttribute(
+    "src",
+    dataUrl("image/png", shot),
+  );
+  await expect(turn.locator(".bubble")).toHaveText(WORDS);
+  // The engine's store holds the picture's own bytes.
+  await expect.poll(() => storedBytes(shot)).toEqual(Buffer.from(shot));
+
+  // Larger, and back.
+  await turn.getByRole("button", { name: MINE }).click();
+  const viewer = page.getByRole("dialog", { name: MINE });
+  await expect(viewer.getByRole("img", { name: MINE })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+  await expect(turn.getByRole("button", { name: MINE })).toBeFocused();
+
+  // After a reload the page holds nothing of its own: the picture is read back from the engine.
+  await page.reload();
+  await openChicory(page);
+  await expect(yours(page).getByRole("img", { name: MINE })).toHaveAttribute(
+    "src",
+    dataUrl("image/png", shot),
+  );
+
+  // Another viewer of the host reads it back from the engine too, and it opens larger there.
+  const context = await browser.newContext();
+  try {
+    const other = await context.newPage();
+    await openChicory(other);
+    const there = yours(other);
+    await expect(there.getByTestId("sent-picture")).toHaveAttribute("data-state", "shown");
+    await expect(there.getByRole("img", { name: MINE })).toHaveAttribute(
+      "src",
+      dataUrl("image/png", shot),
+    );
+    await there.getByRole("button", { name: MINE }).click();
+    await expect(other.getByRole("dialog", { name: MINE }).getByRole("img")).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
