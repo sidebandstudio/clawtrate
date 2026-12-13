@@ -357,8 +357,7 @@ export class AcpSession implements AgentSession {
    * leaves those its updates said while it opened, from `updatesBefore` on, or none at all.
    */
   #settled(setup: SessionSetup | undefined, updatesBefore: number) {
-    const carries =
-      isRecord(setup) && (Array.isArray(setup.configOptions) || setup.models != null);
+    const carries = isRecord(setup) && (Array.isArray(setup.configOptions) || setup.models != null);
     if (carries) this.#settings = readSettings(setup);
     else if (this.#configUpdates === updatesBefore) this.#settings = {};
   }
