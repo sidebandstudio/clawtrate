@@ -87,8 +87,8 @@ export function stepOf(item: WorkItem, messaged: Messaged | null = null): Step {
     toolName: reasoning ? null : toolName,
     toolCallId: reasoning ? null : item.id,
     status,
-    startedAt: null,
-    endedAt: null,
+    startedAt: item.startedAt ?? null,
+    endedAt: item.endedAt ?? null,
     // The title is enough for Readable, but the engine does not keep the call's input for Raw.
     argsText: null,
     // While it runs, what it has written so far; once done, its output (a command's tail).

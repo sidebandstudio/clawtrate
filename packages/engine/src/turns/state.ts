@@ -85,6 +85,8 @@ export const toItem = (row: Row): WorkItem => ({
   detail: JSON.parse(String(row.detail_json)) as unknown,
   ordinal: Number(row.ordinal),
   ...(row.started_task_id == null ? {} : { startedTaskId: String(row.started_task_id) }),
+  ...(row.started_at == null ? {} : { startedAt: Number(row.started_at) }),
+  ...(row.ended_at == null ? {} : { endedAt: Number(row.ended_at) }),
 });
 
 export const toRequest = (row: Row): AgentRequest => ({
@@ -298,8 +300,9 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     );
     // Whatever the turn left open ends with it, but a question: it never expires.
     db.prepare(
-      "UPDATE items SET status = 'interrupted' WHERE turn_id = ? AND status = 'running'",
-    ).run(turnId);
+      `UPDATE items SET status = 'interrupted', ended_at = ?
+       WHERE turn_id = ? AND status = 'running'`,
+    ).run(event.occurredAt, turnId);
     db.prepare(
       `UPDATE requests SET status = 'closed'
        WHERE turn_id = ? AND status = 'open' AND kind = 'approval'`,
@@ -390,13 +393,14 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     const turnId = value(event, "turnId");
     db.prepare(
       `INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, input_json,
-         ordinal, started_task_id)
+         ordinal, started_task_id, started_at, ended_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?,
-         (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM items WHERE turn_id = ?), ?)
+         (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM items WHERE turn_id = ?), ?, ?, ?)
        ON CONFLICT (turn_id, id) DO UPDATE SET kind = excluded.kind, status = excluded.status,
          title = excluded.title, detail_json = excluded.detail_json,
          input_json = COALESCE(excluded.input_json, items.input_json),
-         started_task_id = COALESCE(excluded.started_task_id, started_task_id)`,
+         started_task_id = COALESCE(excluded.started_task_id, started_task_id),
+         ended_at = COALESCE(items.ended_at, excluded.ended_at)`,
     ).run(
       turnId,
       value(event, "itemId"),
@@ -412,6 +416,9 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
           : JSON.stringify(event.payload.input),
       turnId,
       typeof event.payload.startedTaskId === "string" ? event.payload.startedTaskId : null,
+      // An item first reported already done was never seen start: it has an end and no start.
+      event.payload.status === "running" ? event.occurredAt : null,
+      event.payload.status === "running" ? null : event.occurredAt,
     );
     if (event.payload.status === "completed") {
       recordChanges(db, event, Number(event.payload.changesTotal) > ITEM_CHANGES_MAX);
