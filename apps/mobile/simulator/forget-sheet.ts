@@ -25,6 +25,8 @@ function boundsOf(node: Node): Bounds | null {
 const positive = (b: Bounds | null): b is Bounds => b !== null && b.x2 > b.x1 && b.y2 > b.y1;
 const inside = (b: Bounds, outer: Bounds) =>
   b.x1 >= outer.x1 && b.y1 >= outer.y1 && b.x2 <= outer.x2 && b.y2 <= outer.y2;
+const same = (b: Bounds | null, other: Bounds) =>
+  b !== null && b.x1 === other.x1 && b.y1 === other.y1 && b.x2 === other.x2 && b.y2 === other.y2;
 const box = (b: Bounds) => `[${b.x1},${b.y1}][${b.x2},${b.y2}]${b.enabled ? "" : " disabled"}`;
 
 type Found = { node: Node; path: Node[] };
@@ -35,7 +37,9 @@ type Found = { node: Node; path: Node[] };
  * The explanation and each choice must be on screen exactly once, counted with or without bounds.
  * The confirm is the one element with the exact title that holds all three. One more element may
  * carry the exact title only as the confirm's own heading: a leaf with a box with area, inside the
- * confirm, above the explanation and outside the choices' part of it. Any other title is a problem.
+ * confirm, above the explanation and outside the choices' part of it. Its sides are within the
+ * confirm's; its box is inside the confirm's, or it scrolls in the explanation's own viewport (so
+ * it may have moved above the confirm with the explanation). Any other title is a problem.
  *
  * The explanation and the confirm need boxes with area; the choices too, inside the confirm's box.
  * The explanation scrolls, so its box may run above the confirm's: its end is checked against its
@@ -142,14 +146,24 @@ export function readSheet(hierarchy: string, title: string, message: string): Sh
   if (!viewport)
     return { problem: `no view clips the explanation inside the confirm ${box(dialog)}` };
   // Every view that could be the viewport has the same box, or which one clips is ambiguous.
-  const others = clips.filter(
-    (b) =>
-      b.x1 !== viewport.x1 || b.y1 !== viewport.y1 || b.x2 !== viewport.x2 || b.y2 !== viewport.y2,
-  );
+  const others = clips.filter((b) => !same(b, viewport));
   if (others.length > 0)
     return {
       problem: `more than one view could be the viewport: ${[viewport, ...others].map(box).join(", ")}`,
     };
+  // The heading sits within the confirm's sides, and inside its box unless it scrolls with the
+  // explanation, in the same viewport: only then may it have moved above the confirm.
+  if (heading) {
+    const at = boundsOf(heading.node)!;
+    const sides = at.x1 >= dialog.x1 && at.x2 <= dialog.x2;
+    const scrolls = text.path
+      .slice(text.path.indexOf(dialogNode) + 1)
+      .some((node) => heading.path.includes(node) && same(boundsOf(node), viewport));
+    if (!sides || !(inside(at, dialog) || scrolls))
+      return {
+        problem: `the confirm's heading ${box(at)} isn't held by the confirm ${box(dialog)}: within its sides ${sides}, inside its box ${inside(at, dialog)}, scrolling with the explanation ${scrolls}`,
+      };
+  }
   // Scrolling moves the explanation only up and down: edges outside the viewport never come in.
   const explanation = boxes.explanation!;
   if (explanation.x1 < viewport.x1 || explanation.x2 > viewport.x2)
