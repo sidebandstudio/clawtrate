@@ -369,6 +369,74 @@ it("ends the reader's PowerShell when the check closes it, and leaves one that h
   expect(reader.child.kill).toHaveBeenCalledTimes(1);
 });
 
+/** Node's error when Windows refuses to end a process: the child emits it, and its kill returns false. */
+const refused = () => Object.assign(new Error("kill EPERM"), { code: "EPERM", syscall: "kill" });
+
+it("keeps a reader whose kill Windows refused until its PowerShell closes, and ends it again when the check closes", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const old = standInReader();
+    old.child.kill.mockImplementation(() => (old.child.emit("error", refused()), false));
+    const taskbar = taskbarOverlayReader("app.id");
+    const set: OverlayRead[] = [];
+    const first = taskbar.read(set);
+    old.ready();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await first).toBeUndefined();
+    // The clear phase asks a new reader, and the set phase's PowerShell refuses to end.
+    const fresh = standInReader();
+    const clear: OverlayRead[] = [];
+    const second = taskbar.read(clear);
+    expect(old.child.kill).toHaveBeenCalledTimes(1);
+    fresh.ready();
+    fresh.print(answer(1, ""));
+    expect(await second).toBe("");
+    taskbar.close();
+    expect(old.child.kill).toHaveBeenCalledTimes(2);
+    expect(fresh.child.kill).toHaveBeenCalledTimes(1);
+    // Closed, neither is ended again.
+    old.end(null, "SIGKILL");
+    fresh.end(null, "SIGKILL");
+    taskbar.close();
+    expect(old.child.kill).toHaveBeenCalledTimes(2);
+    expect(fresh.child.kill).toHaveBeenCalledTimes(1);
+    expect(outcomes(set)).toEqual(["timed out"]);
+    expect(outcomes(clear)).toEqual([""]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps a reader that failed with a child error while its PowerShell ran on, through the next read's retry, and ends it when the check closes", async () => {
+  const taskbar = taskbarOverlayReader("app.id");
+  const reads: OverlayRead[] = [];
+  const failed = standInReader();
+  const first = taskbar.read(reads);
+  failed.ready();
+  failed.child.emit("error", refused());
+  expect(await first).toBeUndefined();
+  const next = standInReader();
+  const second = taskbar.read(reads);
+  next.ready();
+  next.print(answer(1, "3 unread"));
+  expect(await second).toBe("3 unread");
+  // A third reader, after the second refused its kill, while the first has still not closed.
+  next.child.kill.mockImplementation(() => (next.child.emit("error", refused()), false));
+  next.print("unframed\r\n");
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(next.child.kill).toHaveBeenCalledTimes(1);
+  const last = standInReader();
+  const third = taskbar.read(reads);
+  last.ready();
+  last.print(answer(1, "3 unread"));
+  expect(await third).toBe("3 unread");
+  taskbar.close();
+  for (const each of [failed, next, last]) expect(each.child.kill).toHaveBeenCalledWith("SIGKILL");
+  expect(next.child.kill).toHaveBeenCalledTimes(2);
+  expect(outcomes(reads)).toEqual(["failed with EPERM", "3 unread", "3 unread"]);
+  expect(JSON.stringify(reads)).not.toMatch(/kill/);
+});
+
 it("lists every process with its parent and command line, and bounds the query with a timeout", () => {
   vi.mocked(execFileSync).mockReturnValueOnce(
     JSON.stringify([

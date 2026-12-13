@@ -65,7 +65,8 @@ export type OverlayReader = {
   /** What the taskbar says now, as `taskbarOverlayReader` describes; appends the read to `reads`. */
   read(reads: OverlayRead[]): Promise<string | null | undefined>;
   /**
-   * Ends the reader's PowerShell, whatever it is doing. A read still waiting,
+   * Ends the reader's PowerShell, whatever it is doing, and any it replaced
+   * that has not closed yet. A read still waiting,
    * as when its poll's time ran out, is recorded at once as unanswered at this
    * cutoff, and records nothing more.
    */
@@ -99,6 +100,9 @@ type Read = { reads: OverlayRead[]; at: string; started: number; done: boolean }
  */
 export function taskbarOverlayReader(appId: string): OverlayReader {
   let reader: Reader | null = null;
+  // Readers replaced before their PowerShell closed, as after a child error or a kill that
+  // failed: nothing else holds them, so `close` ends them too.
+  let replaced: Reader[] = [];
   // The request a search is answering, and the reads it was asked for.
   let asked: { reads: OverlayRead[]; answer: Promise<Answer> } | null = null;
   let current: Read | null = null;
@@ -116,7 +120,11 @@ export function taskbarOverlayReader(appId: string): OverlayReader {
         asked = null;
       }
       if (!asked) {
-        if (!reader || reader.failure() !== null) reader = overlayReader(appId);
+        if (!reader || reader.failure() !== null) {
+          replaced = replaced.filter((each) => !each.closed());
+          if (reader && !reader.closed()) replaced.push(reader);
+          reader = overlayReader(appId);
+        }
         asked = { reads, answer: reader.ask() };
       }
       const asker = reader!;
@@ -160,6 +168,7 @@ export function taskbarOverlayReader(appId: string): OverlayReader {
       }
       current = null;
       asked = null;
+      for (const each of replaced) each.kill();
       reader?.kill();
     },
   };
@@ -199,6 +208,8 @@ type Reader = {
   ready(): boolean;
   /** Why it can answer no more, or null while it can. */
   failure(): string | null;
+  /** Whether its PowerShell has closed, or never started. */
+  closed(): boolean;
   ask(): Promise<Answer>;
   /** Stops it answering, and ends its PowerShell unless that has ended. */
   kill(): void;
@@ -254,6 +265,7 @@ function overlayReader(appId: string): Reader {
   const reader: Reader = {
     ready: () => ready,
     failure: () => failure,
+    closed: () => child === null || exited,
     ask: () =>
       new Promise<Answer>((resolve) => {
         if (failure !== null) return resolve({ failure });
