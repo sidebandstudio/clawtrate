@@ -473,18 +473,20 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         } else asNews(fold);
         const after = store.get();
         if (before.bots !== after.bots || before.tasksByBot !== after.tasksByBot) {
-          for (const taskId of records.keys()) {
-            const changed = after.transcripts[taskId]?.runs.some((run) =>
-              run.steps.some(({ messaged }) => {
-                if (!messaged) return false;
-                const { botId, taskId: targetId } = messaged;
-                const name = (state: ClawtrateState) =>
-                  state.bots.find((bot) => bot.id === botId)?.name;
-                const listed = (state: ClawtrateState) =>
-                  state.tasksByBot[botId]?.some((task) => task.key === targetId);
-                return name(before) !== name(after) || listed(before) !== listed(after);
-              }),
-            );
+          // From each started task, card or not: an older engine names no recipient, so only
+          // the bot that lists the task makes it a Messaged card.
+          for (const [taskId, record] of records) {
+            const changed = record.items.some(({ startedTaskId: targetId, messagedBotId }) => {
+              if (targetId === undefined) return false;
+              const lister = (state: ClawtrateState) =>
+                Object.keys(state.tasksByBot).find((id) =>
+                  state.tasksByBot[id]!.some((task) => task.key === targetId),
+                );
+              const botId = messagedBotId ?? lister(after);
+              const name = (state: ClawtrateState) =>
+                state.bots.find((bot) => bot.id === botId)?.name;
+              return name(before) !== name(after) || lister(before) !== lister(after);
+            });
             if (changed) show(taskId);
           }
         }

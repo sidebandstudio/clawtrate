@@ -944,14 +944,18 @@ const RUNNER: Record<string, Decider> = {
     // turn only as this turn's call bound it.
     const handoff = typeof startedTaskId === "string" ? state.handoffOf(startedTaskId) : undefined;
     const bound = handoff?.sourceTurnId === turn.id ? handoff : undefined;
+    const target = typeof startedTaskId === "string" ? state.task(startedTaskId) : undefined;
     const started =
-      typeof startedTaskId === "string" &&
-      (bound || state.task(startedTaskId)?.startedBy?.taskId === turn.taskId)
+      typeof startedTaskId === "string" && (bound || target?.startedBy?.taskId === turn.taskId)
         ? {
             startedTaskId,
             ...(bound?.turnId ? { startedTurnId: bound.turnId } : {}),
+            // From the task's row alone, as `ITEMS` reads it: a removed bot's task comes back.
             ...(bound?.tool === "message_bot"
-              ? { messagedBotId: bound.botId, targetState: state.linkState(startedTaskId) }
+              ? {
+                  messagedBotId: bound.botId,
+                  targetState: !target ? "gone" : target.archivedAt === null ? "open" : "archived",
+                }
               : {}),
           }
         : {};

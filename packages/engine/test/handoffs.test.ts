@@ -291,6 +291,25 @@ describe("the run a message_bot call started (F-124)", () => {
     for (const items of read()) expect(items).toEqual([expect.objectContaining(named)]);
   });
 
+  it("F-124: a call that completes while its recipient is removed names its task open, as a reread does", () => {
+    const e = handoffs();
+    const ada = e.source();
+    const bo = e.sent(ada, "bo");
+    const raw = new DatabaseSync(e.path);
+    raw.prepare("UPDATE bots SET status = 'removed' WHERE id = 'bo'").run();
+    raw.close();
+    const call = e.commit("turn.item", {
+      turnId: ada.turnId,
+      itemId: "call-1",
+      kind: "tool_call",
+      status: "completed",
+      title: "message_bot",
+      startedTaskId: bo.taskId,
+    });
+    expect(call.events[0]?.payload).toMatchObject({ targetState: "open" });
+    expect(e.record().snapshot(ada.taskId).items[0]).toMatchObject({ targetState: "open" });
+  });
+
   it("F-124: a task started from another turn of the same task names no first turn", () => {
     const e = handoffs();
     const ada = e.source();
