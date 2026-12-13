@@ -224,7 +224,7 @@ test("F-106: Enter while the turn runs, on an agent that cannot steer, queues a 
 test("F-468: a question holds a message typed while it is pending, and answering releases it", async ({
   page,
 }) => {
-  await newBot(page, "Comfrey");
+  await newBot(page, "Mugwort");
   await send(page, "Ask me a question");
   const card = page.getByTestId("question-card");
   await expect(card).toHaveAttribute("data-state", "pending");
@@ -249,24 +249,24 @@ test("F-468: a question holds a message typed while it is pending, and answering
 test("F-468 F-097: a message queued behind a turn that is stopped runs once the stop lands", async ({
   page,
 }) => {
-  await newBot(page, "Mallow");
+  await newBot(page, "Bergamot");
   await send(page, "Please wait");
   await expect(said(page, "Working on it.")).toBeVisible();
   await send(page, "Then send me a summary.", "Alt+Enter");
   const row = shelf(page).filter({ hasText: "Then send me a summary." });
   await expect(row).toContainText("Queued");
-  await page.getByRole("button", { name: "Stop Mallow" }).click();
+  await page.getByRole("button", { name: "Stop Bergamot" }).click();
   // The engine's way: the stopped turn ends with its note, and the queued one then runs. (The
   // gateway left it on the shelf as Not sent.)
   await expect(transcript(page).getByText(/^Stopped after/)).toHaveCount(1);
   await expect(row).toHaveCount(0);
   await expect(said(page, "Then send me a summary.")).toHaveCount(1);
   await expect(said(page, HELLO)).toHaveCount(1);
-  await expect(page.getByRole("button", { name: "Stop Mallow" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Stop Bergamot" })).toHaveCount(0);
 });
 
 test("F-468: a queued message cancelled never runs", async ({ page }) => {
-  await newBot(page, "Burdock");
+  await newBot(page, "Calendula");
   const card = await approvalTurn(page);
   await send(page, "Water the tomatoes too.", "Alt+Enter");
   const row = shelf(page).filter({ hasText: "Water the tomatoes too." });
@@ -275,7 +275,7 @@ test("F-468: a queued message cancelled never runs", async ({ page }) => {
   await expect(row).toHaveCount(0);
   await allow(card);
   await expect(said(page, HOSE)).toHaveCount(1);
-  await expect(page.getByRole("status").filter({ hasText: "Burdock finished" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Calendula finished" })).toBeVisible();
   await expect(said(page, "Water the tomatoes too.")).toHaveCount(0);
   await expect(said(page, HELLO)).toHaveCount(0);
 });
@@ -283,16 +283,16 @@ test("F-468: a queued message cancelled never runs", async ({ page }) => {
 test("F-282: Start as new task runs the message in a new task under the same bot", async ({
   page,
 }) => {
-  await newBot(page, "Vervain");
+  await newBot(page, "Woundwort");
   await field(page).fill("Plan the next restore test.");
   await field(page).press("ControlOrMeta+Shift+Enter");
   await expect(page.getByTestId("announcer")).toHaveText("Started as a new task");
   await expect(field(page)).toHaveValue("");
   // The conversation it was typed in stays open, and holds nothing of it.
-  await expect(page.getByRole("button", { name: "Vervain. Show details." })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Woundwort. Show details." })).toBeVisible();
   await expect(said(page, "Plan the next restore test.")).toHaveCount(0);
   // The new task is the bot's one listed task: it holds the message, and the bot ran it there.
-  const made = tasksOf(page, "Vervain").getByTestId("task");
+  const made = tasksOf(page, "Woundwort").getByTestId("task");
   await expect(made).toHaveCount(1);
   await made.click();
   await expect(made).toHaveAttribute("aria-current", "true");
