@@ -123,7 +123,7 @@ export function NewTask({
                 accessibilityState={{ expanded: choosing }}
                 testID="new-task-bot"
                 onPress={() => setChoosing(!choosing)}
-                hitSlop={6}
+                hitSlop={S["space-2"]}
                 style={{
                   flexDirection: "row",
                   alignItems: "center",
