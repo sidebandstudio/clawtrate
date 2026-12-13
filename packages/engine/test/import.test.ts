@@ -63,6 +63,7 @@ import {
   type ShellTask,
   type StoredEvent,
 } from "../src/index.ts";
+import { CHAT_WRITTEN_IN } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
@@ -1531,6 +1532,113 @@ describe("bringing bots over again after Undo", () => {
       bots: { made?: boolean }[];
     };
     expect(read.bots.every((bot) => bot.made === true)).toBe(true);
+  });
+});
+
+describe("Undo of the chats a run added to a bot already here", () => {
+  /** Hermes chats `ids` (each its own title), new since a first run, brought by a second. */
+  async function addedChats(ids: string[], script: Partial<ScriptedAgentOptions> = {}) {
+    const made = makeHermesHome();
+    const e = await engine({ home: made.root, env: {} }, undefined, script);
+    const first = await importAll(e);
+    const db = new DatabaseSync(join(made.dir, "state.db"));
+    for (const id of ids) {
+      db.prepare(
+        "INSERT INTO sessions (id, source, started_at, title, archived) VALUES (?, 'cli', ?, ?, 0)",
+      ).run(id, T0 + 5000, id);
+      db.prepare(
+        "INSERT INTO messages (session_id, role, content, timestamp) VALUES (?, 'user', 'Hello again', ?)",
+      ).run(id, T0 + 5001);
+    }
+    db.close();
+    const again = await importAll(e);
+    const bot = again.bots[0]!;
+    const botId = bot.botId as string;
+    const taskOf = (title: string) =>
+      e.record.shell().tasks.find((task) => task.botId === botId && task.title === title)?.id;
+    return { e, made, first, again, botId, added: ids.map(taskOf) };
+  }
+
+  const tasksOfBot = (e: Engine, botId: string) =>
+    e.record
+      .shell()
+      .tasks.filter((task) => task.botId === botId)
+      .map((task) => task.id);
+
+  const undo = (e: Engine, importId: string, taskId: string | undefined) =>
+    ask(e.peer, "command", "import.undo.task", { importId, taskId });
+
+  it("removes each chat the run added, and keeps the chats the bot had before", async () => {
+    const { e, first, again, botId, added } = await addedChats(["s-new"]);
+    // A bot the first run made has none: its Undo removes the bot.
+    expect(first.bots.map((bot) => bot.added)).toEqual(first.bots.map(() => undefined));
+    expect(again.bots[0]?.added).toEqual({ [added[0]!]: 1 });
+    const before = tasksOfBot(e, botId);
+    // Its main task and the first run's chats.
+    expect(before.length).toBeGreaterThan(2);
+    expect(await undo(e, again.id, added[0])).toEqual([]);
+    expect(tasksOfBot(e, botId)).toEqual(before.filter((id) => id !== added[0]));
+    expect(e.record.view((state) => state.bot(botId))?.status).toBe("ready");
+    // A task of the bot the run didn't add is never Undo's.
+    const earlier = before.find((id) => id !== added[0]);
+    expect(await undo(e, again.id, earlier)).toEqual({
+      refused: "That import added no such task.",
+    });
+    expect(await undo(e, first.id, earlier)).toEqual({
+      refused: "That import added no such task.",
+    });
+    expect(tasksOfBot(e, botId)).toHaveLength(before.length - 1);
+  });
+
+  it("leaves a chat written in after the import, by the person or a later import, and says so", async () => {
+    const said: ScriptStep[] = [{ type: "say", pieces: ["Noted."] }];
+    const { e, made, again, botId, added } = await addedChats(["s-new", "s-two"], {
+      turns: [said],
+    });
+    expect(Object.keys(again.bots[0]?.added ?? {}).sort()).toEqual([...added].sort());
+    await ask(e.peer, "command", "message.send", { taskId: added[0], text: "One more thing" });
+    await e.worker.drain();
+    const db = new DatabaseSync(join(made.dir, "state.db"));
+    db.prepare(
+      "INSERT INTO messages (session_id, role, content, timestamp) VALUES ('s-two', 'user', 'And later', ?)",
+    ).run(T0 + 6000);
+    db.close();
+    const third = await importAll(e);
+    expect(third.bots[0]?.came.messages).toBe(1);
+    expect(third.bots[0]?.added).toBeUndefined();
+    for (const taskId of added) {
+      expect(await undo(e, again.id, taskId)).toEqual({ refused: CHAT_WRITTEN_IN });
+    }
+    expect(tasksOfBot(e, botId)).toEqual(expect.arrayContaining(added));
+  });
+
+  it("is refused while the bot is at work", async () => {
+    const asked: ScriptStep[] = [{ type: "ask", id: "q1", kind: "question", prompt: "Which?" }];
+    const { e, again, botId, added } = await addedChats(["s-new"], { turns: [asked] });
+    const main = e.record.shell().tasks.find((task) => task.botId === botId && task.isMain)!;
+    await ask(e.peer, "command", "message.send", { taskId: main.id, text: "Hello" });
+    await vi.waitFor(() =>
+      expect(e.record.view((state) => state.botTurnRunning(botId))).toBe(true),
+    );
+    expect(await undo(e, again.id, added[0])).toEqual({
+      refused: "That bot is working on a task. Stop it first.",
+    });
+    expect(tasksOfBot(e, botId)).toContain(added[0]);
+  });
+
+  it("removes nothing from a run recorded before it kept the chats it added", async () => {
+    const { e, again, botId, added } = await addedChats(["s-new"]);
+    const db = new DatabaseSync(join(e.home, "record.sqlite"));
+    db.prepare(
+      "UPDATE imports SET counts_json = json_remove(counts_json, '$.bots[0].added') WHERE id = ?",
+    ).run(again.id);
+    db.close();
+    const read = (await ask(e.peer, "read", "import.result", { importId: again.id })) as ImportRow;
+    expect(read.bots.map((bot) => bot.added)).toEqual(read.bots.map(() => undefined));
+    expect(await undo(e, again.id, added[0])).toEqual({
+      refused: "That import added no such task.",
+    });
+    expect(tasksOfBot(e, botId)).toContain(added[0]);
   });
 });
 

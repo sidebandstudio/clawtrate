@@ -6,9 +6,11 @@ import { isAbsolute, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
 import { AGENTS, checkPicture } from "../bots/bot.ts";
-import { botWorkWaitingSql, createBot, pictureInput } from "../bots/record.ts";
+import { botWorkWaitingSql, createBot, pictureInput, WORKING } from "../bots/record.ts";
+import { TASK_DECIDERS } from "../tasks/commands.ts";
 import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
 import {
+  CHAT_WRITTEN_IN,
   isKnown,
   isOffered,
   NOT_OFFERED_LINE,
@@ -101,6 +103,11 @@ export interface ImportedBot {
   botId: string | null;
   /** True when this run made the bot (its own `import.bot`); absent when it filled one already here. */
   made?: true;
+  /**
+   * For a bot already here, each task this run made for it, by id, with the last ordinal the run
+   * wrote in it. Absent on a run recorded before this was kept.
+   */
+  added?: Record<string, number>;
   came: Counts;
   left: Counts;
 }
@@ -141,6 +148,8 @@ export interface ImportView {
   needsLine(taskId: string): boolean;
   /** Each file and skill brought into the bot, by name, with its hash as copied. */
   importedFiles(botId: string): Record<string, string>;
+  /** Whether the task holds a message no import wrote, or any past `ordinal`. */
+  writtenSince(taskId: string, ordinal: number): boolean;
   /** Each of `sources` the task already has, with the turn its message belongs to or starts. */
   knownMessages(taskId: string, sources: readonly string[]): Map<string, string | undefined>;
   lastOrdinal(taskId: string): number;
@@ -179,7 +188,8 @@ const RUNNING = "SELECT * FROM imports WHERE status = 'running' ORDER BY rowid L
 const HOLDS_SOURCE = `(bots.status <> 'removed' OR ${botWorkWaitingSql("bots.id")})`;
 
 export function importView(db: DatabaseSync): ImportView {
-  const one = (sql: string, ...values: string[]): Row | undefined => db.prepare(sql).get(...values);
+  const one = (sql: string, ...values: (string | number)[]): Row | undefined =>
+    db.prepare(sql).get(...values);
   return {
     importRow(id) {
       const row = one("SELECT * FROM imports WHERE id = ?", id);
@@ -206,6 +216,12 @@ export function importView(db: DatabaseSync): ImportView {
          FROM messages WHERE task_id = ? AND source IS NOT NULL`,
         taskId,
       )?.needs === 1,
+    writtenSince: (taskId, ordinal) =>
+      one(
+        "SELECT 1 FROM messages WHERE task_id = ? AND (ordinal > ? OR source IS NULL) LIMIT 1",
+        taskId,
+        ordinal,
+      ) !== undefined,
     importedFiles(botId) {
       const rows = db.prepare("SELECT name, hash FROM imported_files WHERE bot_id = ?").all(botId);
       return Object.fromEntries(rows.map((row) => [String(row.name), String(row.hash)]));
@@ -398,6 +414,26 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
     if (row?.status !== "running") return { refused: "That import is not running." };
     if (row.stopRequested) return NOTHING;
     return { events: [{ kind: "import.stopping", payload: { importId } }], effects: [] };
+  },
+
+  /**
+   * Undo of one task an ended import made for a bot already here: deleted as `task.delete` deletes
+   * it, unless its bot is at work or anything was written in it after the import (`writtenSince`).
+   */
+  "import.undo.task"(state, command, newId) {
+    const { importId, taskId } = command.payload;
+    const row = typeof importId === "string" ? state.importRow(importId) : undefined;
+    if (row === undefined) return { refused: "No such import." };
+    if (row.status === "running") return { refused: "That import is still running." };
+    if (typeof taskId !== "string") return { refused: "That task does not exist." };
+    const ordinal = row.bots.find((bot) => Object.hasOwn(bot.added ?? {}, taskId))?.added?.[taskId];
+    if (ordinal === undefined) return { refused: "That import added no such task." };
+    const task = state.task(taskId);
+    if (task === undefined) return { refused: "That task does not exist." };
+    if (state.botTurnRunning(task.botId)) return { refused: WORKING };
+    if (state.writtenSince(task.id, ordinal)) return { refused: CHAT_WRITTEN_IN };
+    const payload = { taskId: task.id };
+    return (TASK_DECIDERS["task.delete"] as Decider)(state, { ...command, payload }, newId);
   },
 };
 

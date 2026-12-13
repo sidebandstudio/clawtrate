@@ -37,6 +37,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.purge": "manage",
   "import.start": "manage",
   "import.stop": "manage",
+  "import.undo.task": "manage",
   "subscription.add": "manage",
   "subscription.rename": "manage",
   "subscription.remove": "manage",

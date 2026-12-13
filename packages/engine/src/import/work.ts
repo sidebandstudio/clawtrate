@@ -736,6 +736,14 @@ export function importEffectHandlers(options: {
         const taskId = task.receipt.made[0];
         if (taskId === undefined) return add(left, "chatsFailed");
         if (task.events.length > 0) add(came, "chats");
+        // A task made here for a bot already here is its Undo's, up to the last message it wrote.
+        const added =
+          result.made !== true && task.events.some((event) => event.kind === "task.created");
+        const wrote = () => {
+          if (added)
+            (result.added ??= {})[taskId] = record.view((state) => state.lastOrdinal(taskId));
+        };
+        wrote();
         // Entries before any message of the chat belong to the task's first turn.
         const firstTurn = record.view((state) => state.firstTurn(taskId));
         let carry: Carry = firstTurn === undefined ? {} : { known: firstTurn };
@@ -760,6 +768,7 @@ export function importEffectHandlers(options: {
             carry,
             ...(ends === undefined ? {} : { line: ends }),
           });
+          wrote();
           const payload = written.events[0]?.payload ?? {};
           carry = (payload.carry as Carry | undefined) ?? end;
           const messages = (payload.messages as unknown[] | undefined)?.length ?? 0;
