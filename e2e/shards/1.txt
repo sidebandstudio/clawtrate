@@ -5,4 +5,5 @@
 # The specs that share the accounts instance (e2e/accounts-instance.ts) stay in one list: each
 # shard that runs one of them starts that instance, which takes about a minute.
 accounts.spec.ts
+machines.spec.ts
 accounts-found.spec.ts
