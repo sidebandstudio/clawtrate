@@ -1277,11 +1277,11 @@ export function Rail({
       });
     } catch (failure) {
       // What the bot is called now, as the list read for the rename shows it: Enter sends over it.
+      // Only the edit that failed moves on: an earlier one's refusal landing late leaves a newer
+      // edit held to the name it opened on.
       const now = bridge.getState().bots.find((each) => each.id === bot.id)?.name;
       if (now !== undefined)
-        setBotRenaming((current) =>
-          current?.botId === bot.id ? { ...current, seen: now } : current,
-        );
+        setBotRenaming((current) => (current === open ? { ...current, seen: now } : current));
       setAnnouncement("Couldn't rename");
       throw failure;
     }
@@ -2288,8 +2288,12 @@ export function Rail({
               testId="bot-rename"
               onSave={(name) => renameBot(bot, name)}
               onDone={() => {
+                // Focus taken while the save was out, by a task's title or any other control,
+                // stays there.
+                const at = document.activeElement;
+                const taken = at !== null && at !== document.body && !at.closest(".bot-rename");
                 setBotRenaming(null);
-                setFocusTask({ key: null, bot: bot.id });
+                if (!taken) setFocusTask({ key: null, bot: bot.id });
               }}
             />
           </div>

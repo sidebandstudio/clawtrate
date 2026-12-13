@@ -48,6 +48,7 @@ import { BackIcon, ChevronIcon, ClockIcon, MoreIcon, PlusIcon } from "../icons.t
 import { Markdown } from "../Markdown.tsx";
 import { Note } from "../bots/parts.tsx";
 import { Calendar } from "./Calendar.tsx";
+import { useRunRefresh } from "./runHistory.ts";
 import { useKeyedRead, type Read } from "./read.ts";
 import { shownStamp } from "../stamp.ts";
 import {
@@ -338,20 +339,21 @@ type OlderRuns = { reading: boolean; error: string | null; load: () => void };
  * list over from it.
  */
 function useRuns(
-  gateway: string,
-  target: number,
+  state: ClawtrateState,
   routine: Routine | undefined,
   listed: boolean,
   announce: (text: string, still: () => boolean) => void,
 ): [Read<RoutineRuns>, () => void, OlderRuns] {
   const bridge = useBridge();
   const id = routine?.id ?? null;
-  const [first, retry] = useKeyedRead(
-    // A new host target (a restarted host) reads the first page again, which drops older pages.
+  const { gatewayUrl, target, engine } = state.connection;
+  // A new host target (a restarted host) reads the first page again, which drops older pages.
+  const readKey =
     id === null
       ? null
-      : `${gateway}:${target}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}:${routine?.lastTurn ?? ""}`,
-    () => bridge.invoke({ type: "readRoutineRuns", id: id!, offset: 0 }),
+      : `${gatewayUrl ?? ""}:${target}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}:${routine?.lastTurn ?? ""}`;
+  const [first, retry] = useKeyedRead(readKey, () =>
+    bridge.invoke({ type: "readRoutineRuns", id: id!, offset: 0 }),
   );
   // Older pages hold only under the first page they were read after.
   const [older, setOlder] = useState<{
@@ -367,8 +369,16 @@ function useRuns(
     shownAfter.current = listed ? after : null;
   }, [after, listed]);
   const current = older !== null && older.after === after ? older : null;
+  const shown = current?.shown ?? after;
+  // When lastTurn tracks the running turn, its own change already refreshes the page.
+  const previous = useRunRefresh(
+    engine && routine?.lastTurn !== "running" ? state : undefined,
+    readKey,
+    shown,
+    retry,
+  );
+  const history = shown ?? (first.status === "loading" ? previous : null);
   const load = () => {
-    const shown = current?.shown ?? after;
     if (after === null || shown === null || shown.nextOffset === null || current?.reading) return;
     setOlder({ after, shown, reading: true, error: null });
     const settle = (next: Partial<NonNullable<typeof older>>) =>
@@ -384,7 +394,7 @@ function useRuns(
     );
   };
   return [
-    current ? { status: "ready", value: current.shown } : first,
+    history ? { status: "ready", value: history } : first,
     retry,
     { reading: current?.reading ?? false, error: current?.error ?? null, load },
   ];
@@ -909,8 +919,7 @@ export function RoutinesView({
   const running = named !== null && named === routine?.runningAt;
   // A rail row's run still in progress is not among the runs yet: they are read once it finishes.
   const [runs, retryRuns, older] = useRuns(
-    gateway,
-    state.connection.target,
+    state,
     running ? undefined : shown?.routine,
     !nav.run,
     announce,
