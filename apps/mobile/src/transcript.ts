@@ -162,15 +162,14 @@ export type RunningLine = {
  * is this connection's (`liveFlags`), false after a reconnect until it has loaded again; true when
  * not given.
  */
-export type Link = { connected: boolean; closed: boolean; current?: boolean };
+export type Link = { connected: boolean; closed: boolean; current?: boolean; canApprove?: boolean };
 
 /** A credential scrubber (`Runtime.redact`). */
 type Scrub = (text: string) => string;
 
 /**
  * A call as this connection sees it: last seen while the connection is down, and a wait for
- * approval in the read tier's words, as the chat's status line says it (`interactive: false`),
- * since no approval card is drawn here.
+ * approval in the read tier's words. The engine's approval card holds the decision.
  */
 const seen = (call: ActionCall, link: Link): ActionCall => ({
   ...call,
@@ -272,8 +271,10 @@ export function runningWords(
     const view = statusLineFor(run, transcript, {
       connected: link.connected,
       current,
-      // A question card shows here and waits for you (F-292); an approval card doesn't yet.
-      interactive: questionPending(transcript, run),
+      interactive:
+        questionPending(transcript, run) ||
+        (link.canApprove === true &&
+          transcript.approvals.some((card) => card.status === "pending" && card.runId === run.id)),
       ...(scrub ? { readCall: (call: ActionCall) => redactCall(call, scrub) } : {}),
     });
     // Text that streams with no tool running is the bot writing, not thinking.

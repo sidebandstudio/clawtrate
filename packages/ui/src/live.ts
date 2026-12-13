@@ -379,15 +379,23 @@ export type ComposerView = {
  */
 export function composerFor(
   transcript: Transcript | undefined,
-  options: { bot: string; connected: boolean; chosen: "steer" | "queue" | null },
+  options: {
+    bot: string;
+    connected: boolean;
+    chosen: "steer" | "queue" | null;
+    /** Send waits for the chat to sync (`holding`): offline, but nothing sends on reconnect. */
+    holding?: boolean;
+  },
 ): ComposerView {
   const run = currentRun(transcript);
   const offline = !options.connected;
+  // Held, the words stay the chat's own: Send's reason says why it waits.
+  const away = offline && options.holding !== true;
   // A pending question holds every message, also when no run is shown as active.
   const held = !!transcript && questionPending(transcript, run);
   if (!run || !transcript) {
     return {
-      placeholder: offline
+      placeholder: away
         ? "Offline. Messages send when you reconnect."
         : held
           ? `Answer above, or message ${options.bot}`
@@ -402,7 +410,7 @@ export function composerFor(
   }
   if (run.state === "stopping") {
     return {
-      placeholder: offline
+      placeholder: away
         ? "Offline. Messages send when you reconnect."
         : `Queue a message for ${options.bot}`,
       mode: "queue",
@@ -416,7 +424,7 @@ export function composerFor(
   const waiting = run.state === "waiting" || held || run.pendingCards.length > 0;
   const mode: SendMode = held ? "hold" : options.chosen === "queue" ? "queue" : "steer";
   return {
-    placeholder: offline
+    placeholder: away
       ? "Offline. Messages send when you reconnect."
       : waiting
         ? `Answer above, or message ${options.bot}`

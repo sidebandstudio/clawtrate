@@ -35,3 +35,18 @@ describe("a Codex turn that failed on a usage limit", () => {
     }
   });
 });
+
+describe("a Codex turn that failed because Codex is signed out", () => {
+  it("stays not signed in, the program's own state, with no model named", () => {
+    const unauthorized: TurnError = {
+      message: "Your access token could not be refreshed.",
+      codexErrorInfo: "unauthorized",
+      additionalDetails: null,
+      misalignment: null,
+    };
+    expect(turnFailure(unauthorized, null)).toEqual({
+      kind: "not_signed_in",
+      message: "Your access token could not be refreshed.",
+    });
+  });
+});
