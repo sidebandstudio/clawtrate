@@ -1314,28 +1314,41 @@ test("F-649: a task dragged into another bot's chat is given to that bot as a li
   await expect(next.locator(".thread-link")).toHaveCount(0);
 });
 
-test("F-566: a task a bot started with the engine's start_task opens under the bot with its name, ran the bot's brief as its first turn, and takes the person's message", async ({
+test("F-566 F-587 F-565: a task a bot started with the engine's start_task is a card where it was asked, opens under the bot with its name, says which bot started it, ran the bot's brief as its first turn, and takes the person's message", async ({
   page,
 }) => {
   const { botId } = await botWithTask(page, "Scaup", "Garden plans");
   await send(page, "Please start a task for the hedge");
   await expect(said(page, SAID.started)).toBeVisible();
-  // Listed under the bot by the name it gave, and opened.
+  // Listed under the bot by the name it gave.
   await expect(taskRow(page, "Scaup", HEDGE.title)).toBeVisible();
   const started = (await listedTasks(botId)).find((task) => task.title === HEDGE.title)!;
   expect(started).toBeDefined();
-  await taskRow(page, "Scaup", HEDGE.title).click();
+  // The call is the Started a task card, not a step line, and Open goes to that task.
+  const card = transcript(page).getByTestId("started-task-card");
+  await expect(card).toHaveCount(1);
+  await expect(card.locator(".messaged-verb")).toHaveText("Started a task");
+  await expect(card.locator(".started-title")).toHaveText(HEDGE.title);
+  await card.getByRole("button", { name: `Open ${HEDGE.title}` }).click();
   await expect(
     page.getByRole("button", { name: `Scaup, ${HEDGE.title}. Show details.` }),
   ).toBeVisible();
-  // Its first turn ran the bot's brief.
-  await expect(said(page, HEDGE.brief)).toBeVisible();
+  // Under its name, the bot that started it and the task it came from, which Open goes back to.
+  const line = page.getByTestId("started-by");
+  await expect(line).toContainText("Scaup started this task from Garden plans");
+  await expect(line.getByRole("button", { name: "Open Garden plans" })).toBeVisible();
+  // Its first turn ran the bot's brief, drawn as the bot's and not as the person's message.
+  const brief = transcript(page).getByTestId("task-brief");
+  await expect(brief.locator("figcaption")).toHaveText("Scaup's brief");
+  await expect(brief).toContainText(HEDGE.brief);
+  await expect(transcript(page).locator('.msg[data-role="user"]')).toHaveCount(0);
   await expect(said(page, HELLO)).toHaveCount(1);
   expect(own.turns.filter((turn) => turn.text === HEDGE.brief)).toHaveLength(1);
-  // The person writes in it and gets an answer, in that task.
+  // The person writes in it and gets an answer, in that task; that message is theirs.
   const words = "Say hello about the lane side";
   await send(page, words);
   await expect(said(page, HELLO)).toHaveCount(2);
+  await expect(transcript(page).locator('.msg[data-role="user"]')).toHaveText([words]);
   await expect.poll(() => own.turns.at(-1)?.text).toBe(words);
   expect(
     await recorded(started.key, (state) =>
