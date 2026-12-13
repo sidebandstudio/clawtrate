@@ -58,7 +58,7 @@ import {
   KNOWN_AGENTS,
   NOT_OFFERED_LINE,
 } from "../src/wire/frames.ts";
-import { recordPath, testRecord } from "./helpers.ts";
+import { BEFORE_MADE_HOME, recordPath, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
 const commit = (record: EngineRecord, kind: string, payload: Payload) =>
@@ -479,6 +479,7 @@ describe("migration 35", () => {
         VALUES ('u2', 'w', 't1', 'action', 'running', 'Read', '{}', 1);
       INSERT INTO requests (turn_id, id, task_id, kind, prompt, options_json, status, created_at)
         VALUES ('u2', 'q', 't1', 'question', 'Which?', '[]', 'open', 1);
+      ${BEFORE_MADE_HOME}
       UPDATE meta SET value = '34' WHERE key = 'schema_version';
     `);
     const before = db.prepare("SELECT * FROM turns ORDER BY id").all();
@@ -986,7 +987,8 @@ describe("a newer build's bot, on a build that knows its agent and doesn't offer
       "INSERT INTO subscriptions (id, agent, name, home, created_at) VALUES ('w', 'opencode', 'W', ?, 1), ('w2', 'opencode', 'W2', ?, 1)",
     ).run(realpathSync(tempDir("w-")), realpathSync(tempDir("w2-")));
     db.prepare(
-      "UPDATE bots SET subscription = 'w', commands_json = '[]', commands_rev = 3 WHERE id = 'oc'",
+      `UPDATE bots SET subscription = 'w', commands_json = '[{"name":"plan"}]',
+         commands_at = 7, commands_under = 'w', commands_rev = 3 WHERE id = 'oc'`,
     ).run();
     const before = row();
     for (const payload of [

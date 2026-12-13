@@ -716,6 +716,47 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE bots ADD COLUMN model_subscription TEXT;
     `,
   },
+  {
+    version: 36,
+    // A subscription whose folder the engine made for it, with that folder's identity as made,
+    // which a confirm never changes; and, for each one removed, what became of its folder, why, and
+    // where it is, kept after the subscription is gone.
+    sql: `
+      ALTER TABLE subscriptions ADD COLUMN home_made INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE subscriptions ADD COLUMN made_identity TEXT;
+      CREATE TABLE subscription_removals (
+        subscription_id TEXT PRIMARY KEY,
+        agent TEXT NOT NULL,
+        name TEXT NOT NULL,
+        home TEXT NOT NULL,
+        outcome TEXT NOT NULL CHECK (outcome IN ('given', 'pending', 'deleted', 'gone', 'kept',
+          'unchecked')),
+        reason TEXT CHECK (reason IN ('holds-files', 'not-the-folder', 'unreachable')),
+        removed_at INTEGER NOT NULL
+      );
+    `,
+  },
+  {
+    version: 37,
+    // A task a bot's tool started, bound when it was made to the exact turn whose call made it,
+    // the tool, the bot it went to and that bot's first turn for it; and what a person's Stop of
+    // that turn did to that first turn, null until a Stop reached it. Tasks started before have
+    // no row: which turn started them was never kept.
+    sql: `
+      CREATE TABLE handoffs (
+        task_id TEXT PRIMARY KEY,
+        source_task_id TEXT NOT NULL,
+        source_turn_id TEXT NOT NULL,
+        tool TEXT NOT NULL CHECK (tool IN ('message_bot', 'start_task')),
+        bot_id TEXT NOT NULL,
+        turn_id TEXT,
+        stop TEXT CHECK (stop IN ('pending', 'cancelled', 'finished', 'refused', 'uncertain',
+          'stopped'))
+      );
+      CREATE INDEX handoffs_by_source_turn ON handoffs (source_turn_id);
+      CREATE INDEX handoffs_by_turn ON handoffs (turn_id);
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
