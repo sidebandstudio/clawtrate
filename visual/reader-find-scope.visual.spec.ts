@@ -4,7 +4,7 @@
 // its words, between Preview and Source, which both have text to find in. The scene is
 // apps/desktop/src/fixture/files-tools.ts, all made up.
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, NOW, openFixture, settle, SIZES } from "./fixture.ts";
 import { FILES, listed, openRow } from "./files-helpers.ts";
 
 const NOTE = "disk-2026-11-16.md";
@@ -101,10 +101,14 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     test("F-629: Find stays open with its words from Preview to Source, and the tabs keep focus", async ({
       page,
     }) => {
+      await page.clock.install({ time: NOW });
       await inSource(page);
       await tab(page, "Preview").click();
       await expect(reader(page).locator(".reader-preview")).toBeVisible();
       await reader(page).locator(".reader-body").focus();
+      // A person can reach the tab before the next paint. Opening Find must not
+      // pull focus back into the field once they have moved on.
+      await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
       await page.keyboard.press("ControlOrMeta+f");
       await expect(field(page)).toBeFocused();
       await field(page).fill("disk");
@@ -113,6 +117,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(tab(page, "Preview")).toBeFocused();
       await page.keyboard.press("ArrowRight");
       await expect(tab(page, "Source")).toBeFocused();
+      await page.clock.runFor(32);
+      await page.clock.resume();
       await expect(reader(page).locator(".code-view")).toBeVisible();
       await expect(field(page)).toHaveValue("disk");
       await expect(count(page)).toHaveText(/^1 of \d+$/);
