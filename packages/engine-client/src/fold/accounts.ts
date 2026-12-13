@@ -78,12 +78,13 @@ function accountOf(
   // The plan is reported only while ready: a look under way keeps the title it had.
   const max =
     found?.state === "looking" ? own?.title === PLAN_TITLES[agent](true) : found?.plan === "max";
-  // A default one's plan is its program's, as last looked at; a named one's, as its sessions said.
+  // A default one's plan is its program's, as last looked at; a named one's, as a look of its own
+  // folder read it, else as its sessions said.
   const plan = subscription.isDefault
     ? found?.state === "looking"
       ? own?.plan
       : found?.plan
-    : subscription.limits?.plan;
+    : (subscription.plan ?? subscription.limits?.plan);
   const status = statusOf(
     shell,
     agent,
@@ -112,6 +113,9 @@ function accountOf(
     ...(subscription.startsHere ? { startsHere: true as const } : {}),
     ...(subscription.homeChanged ? { homeChanged: true as const } : {}),
     ...(subscription.out ? { out: { until: subscription.out.until } } : {}),
+    ...(!subscription.isDefault && subscription.state !== undefined
+      ? { ownSignIn: subscription.state }
+      : {}),
     subscription: subscription.id,
   };
 }

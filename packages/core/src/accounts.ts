@@ -186,6 +186,12 @@ export type GatewayAccount = {
   homeChanged?: true;
   /** On the engine, while a turn on it last stopped on its usage limit: when that resets, if said. */
   out?: { until: number | null };
+  /**
+   * On the engine, a named one's own sign-in, as its program's last finished look of its own folder
+   * found it: `unchecked` until one has finished. Absent on an agent's own, whose `status` is its
+   * agent's, and from an engine that doesn't say.
+   */
+  ownSignIn?: "ready" | "not-signed-in" | "not-found" | "unchecked" | "unknown";
   /** On the engine, the engine's own id of the subscription, as a run names the one it ran on. */
   subscription?: string;
 };

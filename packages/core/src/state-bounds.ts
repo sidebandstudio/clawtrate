@@ -1619,6 +1619,7 @@ const account = object<GatewayAccount>()({
   startsHere: FLAG,
   homeChanged: FLAG,
   out: object<NonNullable<GatewayAccount["out"]>>()({ until: NUMBER }),
+  ownSignIn: ENUM,
   subscription: ID,
 });
 const signInMethod = object<SignInMethod>()({

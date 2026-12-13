@@ -1,0 +1,191 @@
+// On the engine, Settings › Providers, dark, at 1440 and at phone width: each subscription's row
+// says its own state. A named one says its own sign-in, as a look of its own folder found it:
+// signed out, or not checked yet, never its agent's. A used-up one says so until its reset, or for
+// now when its agent gave no time, and the mark ends on its own clock with nothing written. The
+// subscriptions are made up, as the engine's client folds them (packages/engine-client/src/fold).
+import { test, type Page } from "@playwright/test";
+import type { BotBinding, ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
+import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+
+const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
+const HOUR = 60 * 60_000;
+
+/**
+ * Otto on Claude Code's own (Max), Marlow on an added Claude Code "Work" (Team), Pip on Codex's
+ * own (Plus); an added Codex "Side project" with no bot. `rows` changes each account by id.
+ */
+async function providers(page: Page, rows: Record<string, Partial<GatewayAccount>>) {
+  await page.evaluate((rows) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    const account = (id: string, more: Partial<GatewayAccount>): GatewayAccount => ({
+      id,
+      provider: id.split(":")[0]!,
+      label: "Default",
+      type: null,
+      status: "ok",
+      expiresAt: null,
+      kind: "subscription",
+      made: null,
+      keptBy: null,
+      logoutSupported: false,
+      subscription: id.split(":")[1]!,
+      ...more,
+      ...rows[id],
+    });
+    const accounts = [
+      account("claude:claude", { plan: "max", startsHere: true }),
+      account("codex:codex", { plan: "plus" }),
+      account("claude:work", { label: "Work", plan: "team", ownSignIn: "ready" }),
+      account("codex:side", { label: "Side project", ownSignIn: "ready" }),
+    ];
+    clawtrateFixture.setState((state) => {
+      const bound = (botId: string, account: string): BotBinding => ({
+        ...state.accounts.bindings.find((each) => each.botId === botId)!,
+        botId,
+        primary: `${account.split(":")[0]}/default@${account}`,
+        provider: account.split(":")[0]!,
+        model: "default",
+        account,
+        mode: "account",
+        fallbacks: null,
+        suffixLost: false,
+        accountMissing: false,
+        effort: null,
+        order: null,
+        evidence: {
+          status: "none",
+          error: null,
+          checkedAt: null,
+          lastMatchAt: null,
+          lostAt: null,
+        } as BotBinding["evidence"],
+        fallbacksUnwritten: false,
+      });
+      return {
+        ...state,
+        connection: { ...state.connection, engine: true, computer: "this Mac" },
+        accounts: {
+          ...state.accounts,
+          status: "ready",
+          modelsStatus: "ready",
+          error: null,
+          accounts,
+          bindings: [
+            bound("otto", "claude:claude"),
+            bound("marlow", "claude:work"),
+            bound("pip", "codex:codex"),
+          ],
+        },
+      };
+    });
+  }, rows);
+}
+
+/** Settings › Providers, with the rows as `rows` changes them. */
+async function openProviders(page: Page, rows: Record<string, Partial<GatewayAccount>>) {
+  await openFixture(page, ADMIN);
+  await providers(page, rows);
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings
+    .getByRole("button", { name: /^Providers/ })
+    .first()
+    .click();
+  await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+  return settings;
+}
+
+/** Every bridge command from here on, kept on the page and answered as done. */
+async function keepCommands(page: Page) {
+  await page.evaluate(() => {
+    const fixture = (
+      window as unknown as {
+        clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+      }
+    ).clawtrateFixture;
+    const kept = window as unknown as { commands: { type: string }[] };
+    kept.commands = [];
+    fixture.invoke = (command) => {
+      kept.commands.push(command);
+      return Promise.resolve();
+    };
+  });
+}
+const commands = (page: Page) =>
+  page.evaluate(() => (window as unknown as { commands: { type: string }[] }).commands);
+
+const row = (page: Page, id: string) => page.locator(`[data-account="${id}"]`);
+const line = (page: Page, id: string) => row(page, id).locator(".b-choice-sub");
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  test.describe(`Providers rows ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+    test.beforeEach(async ({ page }) => {
+      await page.clock.install({ time: NOW });
+    });
+
+    test("a named one says its own sign-in: signed out, or not checked yet, with no Sign in", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page, {
+        "claude:work": { ownSignIn: "not-signed-in" },
+        "codex:side": { ownSignIn: "unchecked" },
+      });
+      await expect(line(page, "claude:work")).toHaveText("Signed out. Its bot waits.");
+      await expect(line(page, "claude:work").locator("[data-tone=warn]")).toHaveCount(1);
+      await expect(row(page, "claude:work")).toHaveAttribute("data-sign-in", "not-signed-in");
+      await expect(line(page, "codex:side")).toHaveText("Not checked yet");
+      await expect(line(page, "codex:side").locator("[data-tone]")).toHaveCount(0);
+      await expect(row(page, "codex:side")).toHaveAttribute("data-sign-in", "unchecked");
+      // Their agents' own rows are as their agents say.
+      await expect(line(page, "claude:claude")).toHaveText("1 bot · New bots start here");
+      await expect(line(page, "codex:codex")).toHaveText("1 bot");
+      // Signing a named one in is not offered here.
+      await expect(settings.locator("[data-bs=sign-in]")).toHaveCount(0);
+      await picture(page, `providers-rows-sign-in-dark-${size.name}.png`);
+    });
+
+    test("a used-up one says so, until its reset or for now; another of its agent's is untouched", async ({
+      page,
+    }) => {
+      await openProviders(page, {
+        "claude:claude": { out: { until: NOW.getTime() + 2 * HOUR } },
+        "codex:side": { out: { until: null } },
+      });
+      await expect(line(page, "claude:claude")).toHaveText("Used up until 7:40 PM");
+      await expect(line(page, "claude:claude").locator("[data-tone=warn]")).toHaveCount(1);
+      await expect(row(page, "claude:claude")).toHaveAttribute("data-used-up", "until");
+      await expect(line(page, "codex:side")).toHaveText("Used up for now");
+      await expect(row(page, "codex:side")).toHaveAttribute("data-used-up", "for-now");
+      await expect(line(page, "claude:work")).toHaveText("Team · 1 bot");
+      await expect(row(page, "claude:work")).not.toHaveAttribute("data-used-up", /.*/);
+      await expect(line(page, "codex:codex")).toHaveText("1 bot");
+      await picture(page, `providers-rows-used-up-dark-${size.name}.png`);
+    });
+
+    test("a used-up mark ends at its reset on its own clock, writing nothing", async ({ page }) => {
+      await openProviders(page, {});
+      // The page's time, no longer fixed, runs only as this test moves it; then the mark comes.
+      await page.clock.setSystemTime(NOW);
+      await page.clock.pauseAt(new Date(NOW.getTime() + 500));
+      await providers(page, { "claude:claude": { out: { until: NOW.getTime() + HOUR } } });
+      await keepCommands(page);
+      await expect(line(page, "claude:claude")).toHaveText("Used up until 6:40 PM");
+      // Just before its reset: still used up.
+      await page.clock.runFor(HOUR - 10_500);
+      await expect(line(page, "claude:claude")).toHaveText("Used up until 6:40 PM");
+      // At it: the row says what it said before.
+      await page.clock.runFor(10_000);
+      await expect(line(page, "claude:claude")).toHaveText("1 bot · New bots start here");
+      await expect(row(page, "claude:claude")).not.toHaveAttribute("data-used-up", /.*/);
+      expect(await commands(page)).toEqual([]);
+    });
+
+    test("a reset on another day says its date", async ({ page }) => {
+      await openProviders(page, { "claude:claude": { out: { until: NOW.getTime() + 24 * HOUR } } });
+      await expect(line(page, "claude:claude")).toHaveText("Used up until Nov 17, 5:40 PM");
+    });
+  });
+}

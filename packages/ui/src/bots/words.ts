@@ -101,6 +101,16 @@ export function howMade(account: GatewayAccount): string {
 const DAY = 86_400_000;
 const CONNECTED = "Connected";
 
+/** A subscription row's own words on Providers. */
+export const PROVIDER_ROW_WORDS = {
+  /** A named one no look of its own folder has finished on yet: nothing is known either way. */
+  notCheckedYet: "Not checked yet",
+  /** "Used up until 4:20 PM": its usage limit's reset, while still ahead. */
+  usedUpUntil: (time: string) => `Used up until ${time}`,
+  /** Its agent gave no time the limit resets. */
+  usedUpForNow: "Used up for now",
+};
+
 /**
  * The state word for an account, as the gateway's status gives it (section
  * 4): nothing for `ok` and `static`; "Needs sign-in" for `missing`; an expiry

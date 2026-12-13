@@ -40,7 +40,8 @@ import {
   subscriptionGroups,
   subscriptionName,
 } from "./runs-on-words.ts";
-import { stateWord, uncheckedLine } from "./words.ts";
+import { untilWords } from "./UsedUp.tsx";
+import { PROVIDER_ROW_WORDS as R, stateWord, uncheckedLine } from "./words.ts";
 
 export function useProvidersSection({
   accounts,
@@ -65,6 +66,7 @@ export function useProvidersSection({
   onClose: () => void;
 }): SectionView {
   const bridge = useBridge();
+  const now = useUsedUpClock(accounts.accounts);
   // The engine's agent rows: first run's page opens only at an agent the record has a row for.
   const { engineAgents } = useClawtrateState();
   const [shown, setShown] = useState<string | null>(initialShown);
@@ -254,6 +256,7 @@ export function useProvidersSection({
               account={each}
               bots={botsOn(each, accounts.bindings).length}
               computer={connection.computer ?? "this computer"}
+              now={now}
               onOpen={() => go(each.id)}
               beside={
                 each.homeChanged ? confirmButton(each) : signInButton(each, each.id === firstSignIn)
@@ -562,13 +565,48 @@ const samePlace = (a: Place, b: Place) =>
 type Removal = { folder: FolderRemoval; machine: string; place: Place };
 
 /**
+ * The time the rows' used-up marks are judged at: now, and again the moment the nearest of their
+ * resets comes, so each mark ends on its own clock. Nothing is written when one does.
+ */
+function useUsedUpClock(accounts: readonly GatewayAccount[]): number {
+  const [now, setNow] = useState(() => Date.now());
+  const next = Math.min(
+    ...accounts.flatMap((each) =>
+      each.out?.until !== undefined && each.out.until !== null && each.out.until > now
+        ? [each.out.until]
+        : [],
+    ),
+  );
+  useEffect(() => {
+    if (next === Infinity) return;
+    // No longer than a timer can hold: a far reset is waited for in steps.
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(next - Date.now(), 2 ** 31 - 1));
+    return () => clearTimeout(timer);
+  }, [next, now]);
+  return now;
+}
+
+/**
+ * A subscription's own used-up mark, from the engine's record of it: until its reset, or for now
+ * when its agent gave no time; null once that time has come.
+ */
+function usedUpLine(account: GatewayAccount, now: number): string | null {
+  const out = account.out;
+  if (out === undefined) return null;
+  if (out.until === null) return R.usedUpForNow;
+  return out.until > now ? R.usedUpUntil(untilWords(out.until, now)) : null;
+}
+
+/**
  * A subscription's row: its name, then its plan, how many bots are on it and whether new bots start
- * here, or signed out, or that its folder moved or changed, with Confirm.
+ * here, or signed out, or that its folder moved or changed, with Confirm, or that it's used up. A
+ * named one says its own sign-in: signed out, or not checked yet, never its agent's.
  */
 function ProviderRow({
   account,
   bots,
   computer,
+  now,
   onOpen,
   beside,
 }: {
@@ -576,6 +614,8 @@ function ProviderRow({
   bots: number;
   /** The computer its bots run on, where a program that isn't there is said to be missing. */
   computer: string;
+  /** When its used-up mark is judged. */
+  now: number;
   onOpen: () => void;
   /** Beside the row: the owner's Confirm when its folder moved or changed, Sign in when signed out. */
   beside: ReactNode;
@@ -587,23 +627,31 @@ function ProviderRow({
   const unchecked = isAgentsOwn(account) && account.status === "unchecked";
   const missing = account.status === "not-found";
   const changed = account.homeChanged === true;
-  const out = signedOut(account) || unchecked || missing || changed;
+  // A named one's own sign-in, as a look of its own folder found it.
+  const ownOut = account.ownSignIn === "not-signed-in";
+  const notChecked = account.ownSignIn === "unchecked";
+  const usedUp = usedUpLine(account, now);
+  const out = signedOut(account) || ownOut || unchecked || missing || changed || usedUp !== null;
   const line = unchecked
     ? uncheckedLine(account)
     : missing
       ? stateWord(account, 0, computer).word
       : changed
         ? W.homeChanged
-        : out
+        : signedOut(account) || ownOut
           ? signedOutLine(bots)
-          : // Its plan, unless that is already its name or it has none, then its bots.
-            [
-              planWord(account) !== ownName(account) ? planWord(account) : null,
-              botsWord(bots),
-              account.startsHere ? W.startsHere : null,
-            ]
-              .filter(Boolean)
-              .join(" · ");
+          : usedUp !== null
+            ? usedUp
+            : notChecked
+              ? R.notCheckedYet
+              : // Its plan, unless that is already its name or it has none, then its bots.
+                [
+                  planWord(account) !== ownName(account) ? planWord(account) : null,
+                  botsWord(bots),
+                  account.startsHere ? W.startsHere : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
   return (
     <li>
       <button
@@ -611,6 +659,10 @@ function ProviderRow({
         className="b-choice"
         ref={self}
         data-account={account.id}
+        data-sign-in={account.ownSignIn ?? account.status ?? undefined}
+        data-used-up={
+          usedUp === null ? undefined : account.out?.until === null ? "for-now" : "until"
+        }
         aria-label={openLabel([name, line])}
         onClick={onOpen}
       >

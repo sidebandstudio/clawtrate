@@ -45,9 +45,26 @@ async function folderAfter(client: EngineClient, subscriptionId: string): Promis
   }
 }
 
+/**
+ * Each named subscription looked at on its own folder, so its row says its own sign-in: an agent's
+ * own is looked at with the agents. One refused, as one whose folder moved is, changes nothing of
+ * the others; nothing is written.
+ */
+async function lookAtNamed(client: EngineClient): Promise<void> {
+  const named = client.state.accounts.accounts.filter(
+    (account) =>
+      account.kind === "subscription" &&
+      account.subscription !== undefined &&
+      account.subscription !== account.provider,
+  );
+  await Promise.allSettled(
+    named.map((account) => client.call("agents.look", { subscription: account.subscription })),
+  );
+}
+
 export const ACCOUNT_COMMANDS = {
   async refreshAccounts(_command, { client }) {
-    await client.call("agents.look", {});
+    await Promise.all([client.call("agents.look", {}), lookAtNamed(client)]);
   },
   async findAccounts(_command, { client }) {
     await client.call("agents.look", {});
