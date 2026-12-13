@@ -8,7 +8,7 @@ import { avatarFor, choiceFromPicture, defaultAvatar } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
 import { listedCreature, listedPictures } from "../../ui/src/import/run.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { makeHome, message, writeChat } from "../../import/test/make-home.ts";
+import { makeHome, message, writeChat, writeEvents } from "../../import/test/make-home.ts";
 import { IMPORT_COMMANDS, IMPORT_MOVED, IMPORT_STILL_RUNNING } from "../src/commands/imports.ts";
 import { RETRY_FIRST_MS } from "../src/index.ts";
 import type { Viewer } from "../src/session.ts";
@@ -125,34 +125,53 @@ describe("bringing bots over through the client", () => {
     expect(left.map((bot) => bot.id)).toEqual([scout]);
   });
 
-  it("Undo of a later run that only added chats leaves a bot an earlier run made", async () => {
+  it("Undo of a later run that only added chats removes those it can and leaves the bot", async () => {
     const { me, home, result, made } = await broughtOver();
     const pebble = result.bots[0]!;
-    // A new chat in Pebble's home since: the second run adds it to the Pebble already here.
-    const db = new DatabaseSync(join(made.dir, "agents/main/agent/openclaw-agent.sqlite"), {
-      enableForeignKeyConstraints: false,
-    });
-    const rows = [
-      { seq: 1, event: message("c1", "user", "Ping") },
-      { seq: 2, event: message("c2", "assistant", "Pong") },
-    ];
-    writeChat(db, "agent:main:discord:channel:7", { sessionId: "s-c", updatedAt: 12 }, [
-      { id: "s-c", rows },
-    ]);
+    const titles = () =>
+      (me.client.state.tasksByBot[pebble.botId!] ?? []).map((task) => task.title);
+    const earlier = titles();
+    const path = join(made.dir, "agents/main/agent/openclaw-agent.sqlite");
+    const later = async () => {
+      const run = await me.apply({
+        type: "importStart",
+        home,
+        bots: [pebble.source],
+        agent: "codex",
+      });
+      if (run.importId === null) throw new Error("the start was not confirmed");
+      await until(me.client, (state) => state.engineImport === undefined);
+      return {
+        importId: run.importId,
+        ...(await me.apply({ type: "importResult", importId: run.importId })),
+      };
+    };
+    // Two new chats in Pebble's home since: the second run adds them to the Pebble already here.
+    const db = new DatabaseSync(path, { enableForeignKeyConstraints: false });
+    for (const [n, label] of ["Seven", "Eight"].entries()) {
+      const rows = [
+        { seq: 1, event: message(`c${n}a`, "user", "Ping") },
+        { seq: 2, event: message(`c${n}b`, "assistant", "Pong") },
+      ];
+      const entry = { sessionId: `s-c${n}`, label, updatedAt: 12 + n };
+      writeChat(db, `agent:main:discord:channel:${7 + n}`, entry, [{ id: `s-c${n}`, rows }]);
+    }
     db.close();
-    const again = await me.apply({
-      type: "importStart",
-      home,
-      bots: [pebble.source],
-      agent: "codex",
-    });
-    if (again.importId === null) throw new Error("the start was not confirmed");
-    await until(me.client, (state) => state.engineImport === undefined);
-    const second = await me.apply({ type: "importResult", importId: again.importId });
+    const second = await later();
     expect(second.bots[0]!.botId).toBe(pebble.botId);
-    expect(second.bots[0]!.came.chats).toBe(1);
-    await me.apply({ type: "importUndo", importId: again.importId, sources: [pebble.source] });
-    await me.apply({ type: "refreshAccounts" });
+    expect(second.bots[0]!.came.chats).toBe(2);
+    expect(second.bots[0]!.added).toBe(2);
+    await until(me.client, () => titles().length === earlier.length + 2);
+    // One more message in "Seven" since, which a third run brings into its chat here.
+    const more = new DatabaseSync(path, { enableForeignKeyConstraints: false });
+    writeEvents(more, "s-c0", [{ seq: 3, event: message("c0c", "user", "And later") }]);
+    more.close();
+    expect((await later()).bots[0]!.added).toBeUndefined();
+    expect(
+      await me.apply({ type: "importUndo", importId: second.importId, sources: [pebble.source] }),
+    ).toEqual({ removed: 1, notRemoved: 0, unsure: 0, kept: 1 });
+    await until(me.client, () => !titles().includes("Eight"));
+    expect(titles().sort()).toEqual([...earlier, "Seven"].sort());
     expect(me.client.state.bots.map((bot) => bot.id)).toContain(pebble.botId);
   });
 
