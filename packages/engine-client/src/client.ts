@@ -248,10 +248,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let cancelRetry: (() => void) | null = null;
   /** Whether an engine has welcomed this client since it was first connected: dials are bounded after it. */
   let verified = false;
-  /** When the socket in use last brought a frame (`liveness`). */
-  let heard = 0;
   /** Stops the silence watch on the socket in use (`liveness`). */
   let unwatch: (() => void) | null = null;
+  /** Tells that watch a frame came after the welcome, which starts its count of silence again. */
+  let heard: (() => void) | null = null;
   /** Whether a frame that reports something as it happens is being folded (`handlingEvent`). */
   let live = false;
   /** The shell the engine sends for the follow after a welcome: what it holds, not news. */
@@ -393,7 +393,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const receive = (data: unknown) => {
     const frame = decodeServerFrame(data);
     if (frame === undefined) return;
-    heard = clock.now();
+    // Only once welcomed does a frame count as the engine answering: the welcome starts that.
+    if (ready) heard?.();
     switch (frame.t) {
       case "welcome": {
         if (pair !== null && frame.device !== undefined && "pair" in options) {
@@ -514,15 +515,19 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   /**
    * The socket `from` went: it closed, or its engine went silent (`liveness`), when it is let go at
    * once without waiting for its close. Either way what waits on the shell (`reaching`) stays.
+   * Only silence on a welcomed socket retires what went (`silenced`); anything else is a drop.
    */
   const dropped = (from: EngineSocket, how: "closed" | "silent" = "closed") => {
     if (from !== socket) return;
+    // A socket never welcomed took no command: its end, silent or not, neither spends nor revokes
+    // the one resend a command cut off before it still has (#2578).
+    const wasWelcomed = ready;
     stopWatching();
     socket = null;
     ready = false;
     if (how === "silent") from.close();
     if (address === null) return;
-    if (how === "silent") requests.silenced();
+    if (how === "silent" && wasWelcomed) requests.silenced();
     else requests.dropped();
     if (!reconnect) return connection({ status: "reconnecting", retryAt: null });
     const wait = retryWait(attempt);
@@ -535,17 +540,21 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   };
 
   /**
-   * Watches `on` for silence (`liveness`): from now, then from each frame it brings, a `ping` after
-   * `PING_AFTER_MS` once welcomed, and the drop after `SILENT_MS`. A timer that fires well after it
-   * was due means this process was asleep or held, not the engine: it asks again and waits anew.
+   * Watches `on` for silence (`liveness`): from now (a dial, or its welcome), then, once welcomed,
+   * from each frame it brings, a `ping` after `PING_AFTER_MS` once welcomed, and the drop after
+   * `SILENT_MS`. Silence is counted by the watch itself, as the waits of its own timers, never read
+   * off the wall clock, which may be stepped; a frame before the welcome counts for nothing. The
+   * wall clock only tells a timer that fired well after it was due: this process slept or was
+   * held, not the engine, so it asks again and counts anew (a step forward does the same, and never
+   * lets the socket go early).
    */
   function watch(on: EngineSocket) {
     stopWatching();
     if (!liveness) return;
-    let since = clock.now();
+    let quiet = 0;
     let cancel = () => {};
     // The next look: when silence reaches the next ping, or the end, whichever is first.
-    const next = (quiet: number) => {
+    const next = () => {
       const wait =
         quiet < PING_AFTER_MS
           ? PING_AFTER_MS - quiet
@@ -553,24 +562,29 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const due = clock.now() + wait;
       cancel = clock.after(wait, () => {
         if (on !== socket) return;
-        const now = clock.now();
-        if (now - due > PING_AFTER_MS / 2) {
-          since = now;
+        if (clock.now() - due > PING_AFTER_MS / 2) {
+          quiet = 0;
           if (ready) send({ t: "ping" });
-          return next(0);
+          return next();
         }
-        const silent = now - Math.max(heard, since);
-        if (silent >= SILENT_MS) return dropped(on, "silent");
-        if (ready && silent >= PING_AFTER_MS) send({ t: "ping" });
-        next(silent);
+        quiet += wait;
+        if (quiet >= SILENT_MS) return dropped(on, "silent");
+        if (ready && quiet >= PING_AFTER_MS) send({ t: "ping" });
+        next();
       });
     };
-    next(0);
+    next();
+    heard = () => {
+      cancel();
+      quiet = 0;
+      next();
+    };
     unwatch = () => cancel();
   }
   function stopWatching() {
     unwatch?.();
     unwatch = null;
+    heard = null;
   }
 
   const openSocket = () => {

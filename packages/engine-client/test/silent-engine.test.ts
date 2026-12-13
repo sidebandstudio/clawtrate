@@ -11,6 +11,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import {
   createEngineClient,
   OutcomeUnknownError,
+  RETRY_MAX_MS,
   PING_AFTER_MS,
   RETRY_FIRST_MS,
   SILENT_MS,
@@ -357,5 +358,167 @@ describe("the local owner's pings", () => {
     expect(sentBy(owner, isPing)[0]!.length).toBeGreaterThan(0);
     expect(owner.client.state.connection.status).toBe("connected");
     expect(await owner.client.read("devices.list", {})).toEqual(before);
+  });
+});
+
+/** Whether the client still holds its dial `at` open: it lets a silent one go by closing it. */
+const dialOpen = (me: Peer, at: number) => me.sockets[at]!.socket.readyState === WebSocket.OPEN;
+
+/** A frame the engine never sent, put on the socket in use as if it had. */
+const inject = (me: Peer, frame: Record<string, unknown>) =>
+  me.sockets.at(-1)!.socket.emit("message", Buffer.from(JSON.stringify(frame)), false);
+
+/** Lets the engine's first silence after a welcome end the socket, then dials once: unwelcomed. */
+async function unwelcomedDial(me: Peer, dials: number, wait: number) {
+  me.hold.when = () => true;
+  me.clock.advance(wait);
+  await heldFrame(me, (frame) => frame.t === "welcome" && me.sockets.length === dials);
+}
+
+describe("silence is counted by the watch, and only a welcome starts the count of frames", () => {
+  /** A client let go once to silence, and a warm dial opened, its welcome held. */
+  async function warmDial() {
+    const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
+    const me = await peer(address, { liveness: true });
+    await connected(me.client);
+    freeze(me);
+    await pass(me, SILENT_MS);
+    expect(me.client.state.connection.status).toBe("reconnecting");
+    me.clock.advance(RETRY_FIRST_MS);
+    await heldFrame(me, (frame) => frame.t === "welcome" && me.sockets.length === 2);
+    return me;
+  }
+
+  it("a pong before the welcome does not count: a warm dial is let go 45 s from the dial", async () => {
+    const me = await warmDial();
+    // Everything but a pong held: a pong arrives at 40 s, before any welcome.
+    me.hold.when = (frame) => frame.t !== "pong";
+    await pass(me, 40_000);
+    inject(me, { t: "pong" });
+    await settle();
+    expect(dialOpen(me, 1)).toBe(true);
+    await pass(me, 5_000);
+    expect(dialOpen(me, 1)).toBe(false);
+    // And no ping went before a welcome.
+    expect(sentBy(me, isPing)[1]).toEqual([]);
+  });
+
+  it("the wall clock stepped back 60 s during a warm dial: let go at 45 s of elapsed time", async () => {
+    const me = await warmDial();
+    await pass(me, 20_000);
+    me.clock.step(-60_000);
+    await pass(me, 20_000);
+    expect(dialOpen(me, 1)).toBe(true);
+    await pass(me, 5_000);
+    expect(dialOpen(me, 1)).toBe(false);
+  });
+
+  it("the wall clock stepped back 60 s in a welcomed socket's silence: let go at 45 s of silence", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
+    const me = await peer(address, { liveness: true });
+    await connected(me.client);
+    freeze(me);
+    await pass(me, 20_000);
+    me.clock.step(-60_000);
+    await pass(me, 20_000);
+    expect(me.client.state.connection.status).toBe("connected");
+    await pass(me, 5_000);
+    expect(me.client.state.connection.status).toBe("reconnecting");
+  });
+
+  it("the wall clock stepped forward 60 s in that silence: asked again at once, and given 45 s more, never early", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
+    const me = await peer(address, { liveness: true });
+    await connected(me.client);
+    freeze(me);
+    await pass(me, 20_000);
+    const pings = sentBy(me, isPing)[0]!.length;
+    me.clock.step(60_000);
+    // The next look, 10 s on, is late by the wall clock: taken as a sleep, a ping, and the count
+    // starts anew from there.
+    await pass(me, 10_000);
+    expect(sentBy(me, isPing)[0]!.length).toBe(pings + 1);
+    await pass(me, SILENT_MS - 5_000);
+    expect(me.client.state.connection.status).toBe("connected");
+    await pass(me, 5_000);
+    expect(me.client.state.connection.status).toBe("reconnecting");
+  });
+});
+
+describe("the one resend a closed socket leaves a command, across dials never welcomed (#2578)", () => {
+  /**
+   * A message sent on a socket that then closes; `gaps` dials that are never welcomed, each ended
+   * by an early close or by 45 s of silence; then the same engine welcomes the next dial.
+   */
+  async function across(gaps: ("close" | "silence")[], first: "closed" | "silent" = "closed") {
+    const { address } = await engine([
+      [{ type: "say", pieces: ["One."] }],
+      [{ type: "say", pieces: ["Two."] }],
+    ]);
+    const me = await peer(address, { liveness: true });
+    const { key } = await taskOf(me);
+    let sending: Promise<unknown>;
+    if (first === "closed") {
+      me.cut.after = sends("Second");
+      sending = send(me, key, "Second").catch((error: unknown) => error);
+      await until(me.client, (state) => state.connection.status === "reconnecting");
+    } else {
+      freeze(me);
+      sending = send(me, key, "Second").catch((error: unknown) => error);
+      await heldFrame(me, (frame) => frame.t === "result");
+      await pass(me, SILENT_MS);
+      expect(me.client.state.connection.status).toBe("reconnecting");
+    }
+    for (const [at, gap] of gaps.entries()) {
+      await unwelcomedDial(me, at + 2, 4 * RETRY_FIRST_MS * 2 ** at);
+      const dial = me.sockets.at(-1)!;
+      if (gap === "close") dial.socket.terminate();
+      else await pass(me, SILENT_MS);
+      await dial.closed;
+      await settle();
+      me.hold.frames.splice(0);
+    }
+    // The same engine welcomes the next dial.
+    me.hold.when = null;
+    me.hold.frames.splice(0);
+    me.clock.advance(RETRY_MAX_MS);
+    await connected(me.client);
+    const answer = await sending;
+    await until(me.client, () => saying(me, key, "Second").length > 0);
+    await settle();
+    const counts = sentBy(me, sends("Second")).map((frames) => frames.length);
+    const ids = new Set(sentBy(me, sends("Second")).flatMap((frames) => frames.map((f) => f.id)));
+    return { me, key, answer, counts, ids };
+  }
+
+  it("an unwelcomed dial that closes early: sent again once under its id, one message (control)", async () => {
+    const { counts, ids, answer, me, key } = await across(["close"]);
+    expect(counts).toEqual([1, 0, 1]);
+    expect(ids.size).toBe(1);
+    expect(answer).not.toBeInstanceOf(Error);
+    expect(saying(me, key, "Second")).toHaveLength(1);
+  });
+
+  it("an unwelcomed dial that stays silent 45 s: still sent again once under its id, one message", async () => {
+    const { counts, ids, answer, me, key } = await across(["silence"]);
+    expect(counts).toEqual([1, 0, 1]);
+    expect(ids.size).toBe(1);
+    expect(answer).not.toBeInstanceOf(Error);
+    expect(saying(me, key, "Second")).toHaveLength(1);
+  });
+
+  it("two unwelcomed dials, one closing early and one silent: sent again once, one message", async () => {
+    const { counts, ids, answer, me, key } = await across(["close", "silence"]);
+    expect(counts).toEqual([1, 0, 0, 1]);
+    expect(ids.size).toBe(1);
+    expect(answer).not.toBeInstanceOf(Error);
+    expect(saying(me, key, "Second")).toHaveLength(1);
+  });
+
+  it("a welcomed socket lost to silence, then an unwelcomed dial: never sent again, unknown", async () => {
+    const { counts, answer, me, key } = await across(["silence"], "silent");
+    expect(counts).toEqual([1, 0, 0]);
+    expect(answer).toBeInstanceOf(OutcomeUnknownError);
+    expect(saying(me, key, "Second")).toHaveLength(1);
   });
 });
