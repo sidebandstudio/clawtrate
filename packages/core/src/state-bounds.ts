@@ -542,8 +542,8 @@ export const STEP: Bound = flagged<Step>()({
     changed: FLAG,
     created: FLAG,
   }),
-  // Two ids, never cut: a cut one would name another bot or task.
-  messaged: object<NonNullable<Step["messaged"]>>()({ botId: ID, taskId: ID }),
+  // Ids, never cut: a cut one would name another bot, task or turn.
+  messaged: object<NonNullable<Step["messaged"]>>()({ botId: ID, taskId: ID, turnId: ID }),
   startedTask: ID,
 });
 const pendingCard = object<PendingCard>()({ id: ID, kind: ENUM, since: NUMBER });
@@ -2117,6 +2117,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       version: text(100),
       signingIn: FLAG,
       lastSignIn: ENUM,
+      lastSignInId: ID,
       checkFailed: ENUM,
     }),
   ),

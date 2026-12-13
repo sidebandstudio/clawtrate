@@ -20,10 +20,17 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { EngineLine } from "../src/EngineLine.tsx";
 import { engineLineWords } from "../src/engine-lines.ts";
-import { CHOSEN_REFUSED } from "../../engine/src/import/record.ts";
-import { BringBotsOver, BringNotice, BringOverRow } from "../src/import/BringBotsOver.tsx";
+import { CHOSEN_LINK, CHOSEN_MISSING, CHOSEN_REFUSED } from "../../engine/src/import/record.ts";
+import {
+  BringBotsOver,
+  BringNotice,
+  BringOverRow,
+  FolderNote,
+} from "../src/import/BringBotsOver.tsx";
 import {
   creatureOf,
+  ENGINE_CHOSEN_LINK,
+  ENGINE_CHOSEN_MISSING,
   ENGINE_CHOSEN_REFUSED,
   noticeOf,
   runsOn,
@@ -218,6 +225,8 @@ describe("the sources found", () => {
 
   it("knows a chosen folder's refusal by the engine's own sentence, so any other error is a failed check", () => {
     expect(ENGINE_CHOSEN_REFUSED).toBe(CHOSEN_REFUSED);
+    expect(ENGINE_CHOSEN_LINK).toBe(CHOSEN_LINK);
+    expect(ENGINE_CHOSEN_MISSING).toBe(CHOSEN_MISSING);
   });
 });
 
@@ -285,6 +294,62 @@ describe("what came over", () => {
       expect.objectContaining({ title: "Files not found", count: 2 }),
     ]);
   });
+});
+
+describe("a bot's workspace folder that wasn't found", () => {
+  // Otto and Wren, each with a folder that couldn't be found or read; `here` says which came.
+  const missing = (here: { otto: boolean; wren: boolean }): BringRun => ({
+    home: HOME,
+    product: "openclaw",
+    bots: [
+      { ...OTTO, agent: "codex" },
+      { ...preview("Wren", { chats: 4 }), agent: "codex" },
+    ],
+    queue: [],
+    imports: ["i1"],
+    current: null,
+    stopped: false,
+    results: [
+      {
+        id: "i1",
+        status: "done",
+        bots: (["otto", "wren"] as const).map((id) => ({
+          source: id === "otto" ? OTTO.source : preview("Wren").source,
+          botId: here[id] ? id : null,
+          came: here[id] ? { chats: id === "otto" ? 112 : 4 } : {},
+          // One that didn't come was a kind this version doesn't offer: nothing was written.
+          left: here[id] ? { workspacesNotFound: 1 } : { botNotOffered: 1, workspacesNotFound: 1 },
+          paused: 0,
+        })),
+      },
+    ],
+    undoing: false,
+  });
+  const shown = (here: { otto: boolean; wren: boolean }) =>
+    text(
+      sheet({
+        run: missing(here),
+        bots: [
+          ...(here.otto ? [{ id: "otto", name: "Otto" } as Bot] : []),
+          ...(here.wren ? [{ id: "wren", name: "Wren" } as Bot] : []),
+        ],
+        left: true,
+      }),
+    );
+
+  for (const [label, here] of [
+    ["no bot came over", { otto: false, wren: false }],
+    ["one bot came over, one didn't", { otto: true, wren: false }],
+    ["every bot came over", { otto: true, wren: true }],
+  ] as const) {
+    it(`says what happened to the folder, and promises nothing more (${label})`, () => {
+      const html = shown(here);
+      expect(html).toContain("\nFiles not found\n");
+      expect(html).toContain("\nClawtrate couldn't find or read the workspace folder.\n");
+      expect(html).not.toContain("came over.\n");
+      expect(html).not.toContain("The bot and its chats came over");
+    });
+  }
 });
 
 describe("where a conversation brought over ends", () => {
@@ -971,6 +1036,16 @@ describe("the desk's round 3", () => {
       "That folder can't be used. Choose an OpenClaw or Hermes folder your user owns.",
     );
     expect(text(html)).toContain("\nChoose folder\n");
+  });
+
+  it("a folder through a link says a linked folder can't be used, and to give the one it points to", () => {
+    const note = (note: "link" | "missing", typed: boolean) =>
+      text(renderToStaticMarkup(createElement(FolderNote, { note, typed }))).trim();
+    expect(note("link", true)).toBe("A linked folder can't be used. Type the folder it points to.");
+    expect(note("link", false)).toBe(
+      "A linked folder can't be used. Choose the folder it points to.",
+    );
+    expect(note("missing", true)).toBe("There's no folder at that path.");
   });
 
   it("a folder with no bots says so in grey, and Choose folder stays", () => {

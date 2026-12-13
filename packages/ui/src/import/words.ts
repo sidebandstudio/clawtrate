@@ -175,6 +175,10 @@ export const BRING_WORDS = {
   checkingFolder: "Checking…",
   folderRefused: "That folder can't be used. Choose an OpenClaw or Hermes folder your user owns.",
   folderRefusedTyped: "That folder isn't an OpenClaw or Hermes folder your user owns.",
+  /** The engine takes no folder through a link: the one it points to is. */
+  folderLink: "A linked folder can't be used. Choose the folder it points to.",
+  folderLinkTyped: "A linked folder can't be used. Type the folder it points to.",
+  folderMissing: "There's no folder at that path.",
   /** The check itself failed, a dropped link or no answer: nothing is known of the folder. */
   folderFailed: "That folder couldn't be checked. Try again.",
   /** The app moved to another engine, or this one reconnected, before the chosen folder was read. */
@@ -235,7 +239,7 @@ export const LEFT_GROUPS: readonly { title: string; line: string | null; codes: 
   },
   {
     title: "Files not found",
-    line: "Not where OpenClaw said they were. The bot and its chats came over.",
+    line: "Clawtrate couldn't find or read the workspace folder.",
     codes: ["workspacesNotFound"],
   },
 ];
