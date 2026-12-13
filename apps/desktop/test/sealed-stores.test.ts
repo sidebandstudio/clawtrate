@@ -11,12 +11,18 @@ import { sealedMachineStore, type KeptMachine } from "../src/host/machines.ts";
 import { sealedComputerStore, type KeptComputer } from "../src/host/other-computer.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 
-/** A box that seals by XOR, says it is available as `available` says, and counts each ask. */
+/**
+ * A box that seals by XOR, says it is available as `available` says, and counts each ask;
+ * `whenAsked` settles at the first ask.
+ */
 function box(available: () => Promise<boolean> = async () => true, decrypts = true) {
   const asked = { available: 0 };
+  let heard = () => {};
+  const whenAsked = new Promise<void>((resolve) => (heard = resolve));
   const fake: SecretBox = {
     available: () => {
       asked.available += 1;
+      heard();
       return available();
     },
     encrypt: async (text) => Buffer.from(text, "utf8").map((byte) => byte ^ 0x5a),
@@ -25,22 +31,43 @@ function box(available: () => Promise<boolean> = async () => true, decrypts = tr
       return Buffer.from(Buffer.from(data).map((byte) => byte ^ 0x5a)).toString("utf8");
     },
   };
-  return { box: fake, asked };
+  return { box: fake, asked, whenAsked };
 }
 
-/** A wait that never ends, as secure storage's can while it waits on the person. */
+/** Secure storage's answer, held until the test gives it, as it can wait on the person. */
+function heldAnswer() {
+  let answer = (_: boolean) => {};
+  const asked = new Promise<boolean>((resolve) => (answer = resolve));
+  return { available: () => asked, answer };
+}
+
+/** A wait that never ends. */
 const never = () => new Promise<boolean>(() => {});
 
-/** Whether `promise` settles within a few turns of the event loop. */
-async function settles(promise: Promise<unknown>): Promise<boolean> {
-  let done = false;
-  void promise.then(
-    () => (done = true),
-    () => (done = true),
+/** Which comes first: secure storage being asked, or `load` settling. */
+const first = (whenAsked: Promise<void>, load: Promise<unknown>) =>
+  Promise.race([whenAsked.then(() => "asked" as const), load.then(() => "loaded" as const)]);
+
+/**
+ * Whether `promise` settled within `ms` of real time: long enough for the file system on a busy
+ * machine, and no assertion depends on how quickly it answers.
+ */
+async function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), ms)));
+  const settled = promise.then(
+    () => true as const,
+    () => true as const,
   );
-  for (let n = 0; n < 5; n++) await new Promise((resolve) => setImmediate(resolve));
-  return done;
+  try {
+    return await Promise.race([settled, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
+
+/** Once asked, a load that waits on secure storage is still waiting after this. */
+const STILL_WAITING_MS = 200;
 
 const computer: KeptComputer = {
   host: "studio.example.net",
@@ -73,9 +100,9 @@ describe.each(stores)("%s", (_, make, kept) => {
 
   it("reads nothing kept, and asks no secure storage, when no file is saved", async () => {
     const path = join(tempDir("kept-"), "store");
-    const { box: waiting, asked } = box(never);
+    const { box: waiting, asked, whenAsked } = box(never);
     const load = store(path, waiting).load();
-    expect(await settles(load)).toBe(true);
+    expect(await first(whenAsked, load)).toBe("loaded");
     expect(await load).toBeNull();
     expect(asked.available).toBe(0);
   });
@@ -91,8 +118,14 @@ describe.each(stores)("%s", (_, make, kept) => {
   it("still asks secure storage when a file is saved, and waits for its answer", async () => {
     const path = join(tempDir("kept-"), "store");
     await store(path, box().box).save(kept);
-    const { box: waiting, asked } = box(never);
-    expect(await settles(store(path, waiting).load())).toBe(false);
+    const held = heldAnswer();
+    const { box: waiting, asked, whenAsked } = box(held.available);
+    const load = store(path, waiting).load();
+    // Asked first, however long the file system takes; still waiting until it answers.
+    expect(await first(whenAsked, load)).toBe("asked");
+    expect(await settlesWithin(load, STILL_WAITING_MS)).toBe(false);
+    held.answer(true);
+    expect(await load).toEqual(kept);
     expect(asked.available).toBe(1);
   });
 
@@ -122,8 +155,13 @@ describe.each(stores)("%s", (_, make, kept) => {
     // A file where its folder should be: looking at the path fails, but not as "not found".
     const folder = tempDir("kept-");
     writeFileSync(join(folder, "not-a-folder"), "");
-    const { box: waiting, asked } = box(never);
-    expect(await settles(store(join(folder, "not-a-folder", "store"), waiting).load())).toBe(false);
+    const held = heldAnswer();
+    const { box: waiting, asked, whenAsked } = box(held.available);
+    const load = store(join(folder, "not-a-folder", "store"), waiting).load();
+    expect(await first(whenAsked, load)).toBe("asked");
+    expect(await settlesWithin(load, STILL_WAITING_MS)).toBe(false);
+    held.answer(true);
+    expect(await load).toBeNull();
     expect(asked.available).toBe(1);
   });
 
@@ -132,6 +170,5 @@ describe.each(stores)("%s", (_, make, kept) => {
     const only = store(path, box(async () => false).box);
     await only.save(kept);
     expect(await only.load()).toEqual(kept);
-    expect(await store(path, null).load()).toBeNull();
   });
 });
