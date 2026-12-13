@@ -31,6 +31,9 @@ const box = (b: Bounds) => `[${b.x1},${b.y1}][${b.x2},${b.y2}]${b.enabled ? "" :
 
 type Found = { node: Node; path: Node[] };
 
+/** How far, in points, the heading's bottom may run into the explanation's top (see readSheet). */
+const EDGE_OVERLAP = 3;
+
 /**
  * The confirm titled `title`, explaining `message`, with Forget and Cancel.
  *
@@ -40,6 +43,12 @@ type Found = { node: Node; path: Node[] };
  * confirm, above the explanation and outside the choices' part of it. Its sides are within the
  * confirm's; its box is inside the confirm's, or it scrolls in the explanation's own viewport (so
  * it may have moved above the confirm with the explanation). Any other title is a problem.
+ *
+ * Above means its bottom is at or above the explanation's top, with one exception at that edge
+ * alone: its bottom may run up to `EDGE_OVERLAP` points into the explanation's top when it starts
+ * above it, has the explanation's left and right edges, is in the same content of the scroll
+ * view as the explanation (not only under the same viewport), and that overlap lies inside the
+ * viewport.
  *
  * The explanation and the confirm need boxes with area; the choices too, inside the confirm's box.
  * The explanation scrolls, so its box may run above the confirm's: its end is checked against its
@@ -104,6 +113,8 @@ export function readSheet(hierarchy: string, title: string, message: string): Sh
   const dialog = boxes.title!;
   // A second exact title, if any, is the confirm's heading, and nothing else.
   const heading = found.title.find((each) => each !== container);
+  // Whether the heading meets the explanation at that edge with an overlap, checked further below.
+  let atEdge = false;
   if (heading) {
     // The choices' part of the confirm: below the deepest view the explanation shares with them.
     const shared = [...text.path].reverse().find((node) => holdsAllNode(node, forget, cancel));
@@ -118,10 +129,15 @@ export function readSheet(hierarchy: string, title: string, message: string): Sh
     const inActions = [...actions].some(
       (node) => node === heading.node || heading.path.includes(node),
     );
-    const above = at !== null && at.y2 <= boxes.explanation!.y1;
-    if (!own || !leaf || !positive(at) || inActions || !above)
+    const paragraph = boxes.explanation!;
+    const above = at !== null && at.y2 <= paragraph.y1;
+    const overlap = at === null ? null : at.y2 - paragraph.y1;
+    const startsAbove = at !== null && at.y1 < paragraph.y1;
+    const sameSides = at !== null && at.x1 === paragraph.x1 && at.x2 === paragraph.x2;
+    atEdge = !above && overlap !== null && overlap <= EDGE_OVERLAP && startsAbove && sameSides;
+    if (!own || !leaf || !positive(at) || inActions || !(above || atEdge))
       return {
-        problem: `a second title that isn't the confirm's heading: ${at ? box(at) : "no box"}, inside the confirm ${own}, a leaf ${leaf}, among the choices ${inActions}, above the explanation ${box(boxes.explanation!)} ${above}`,
+        problem: `a second title that isn't the confirm's heading: ${at ? box(at) : "no box"}, inside the confirm ${own}, a leaf ${leaf}, among the choices ${inActions}, above the explanation ${box(paragraph)} ${above}, overlap ${overlap ?? "none"}, starts above ${startsAbove}, same sides ${sameSides}`,
       };
   }
   // The explanation and both choices are the confirm's own; the choices are inside its box.
@@ -163,6 +179,22 @@ export function readSheet(hierarchy: string, title: string, message: string): Sh
       return {
         problem: `the confirm's heading ${box(at)} isn't held by the confirm ${box(dialog)}: within its sides ${sides}, inside its box ${inside(at, dialog)}, scrolling with the explanation ${scrolls}`,
       };
+    // An overlap at the edge only where both scroll together, in the same content of the scroll
+    // view (the explanation's own branch just below the viewport), and only where the viewport
+    // shows it.
+    if (atEdge) {
+      const paragraph = boxes.explanation!;
+      const below = text.path.slice(text.path.indexOf(dialogNode) + 1);
+      const scroller = below.findLastIndex((node) => same(boundsOf(node), viewport));
+      const content = below[scroller + 1] ?? text.node;
+      const sameContent = heading.path.includes(content);
+      const band = { x1: at.x1, y1: paragraph.y1, x2: at.x2, y2: at.y2, enabled: true };
+      const shown = inside(band, viewport);
+      if (!sameContent || !shown)
+        return {
+          problem: `the confirm's heading overlaps the explanation by ${at.y2 - paragraph.y1} points: in the explanation's scrolling content ${sameContent}, the overlap inside its viewport ${shown}`,
+        };
+    }
   }
   // Scrolling moves the explanation only up and down: edges outside the viewport never come in.
   const explanation = boxes.explanation!;
