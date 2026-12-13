@@ -8,12 +8,12 @@
 import { closeSync, createReadStream } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { Newest, newBudget, parseEvent, reportOver, shownPath, type DatabaseIds } from "./chats.ts";
-import { WHY, entries, findInside, isDir } from "./files.ts";
+import { WHY, findInside, listInside } from "./files.ts";
 import { record, text, time, toMessage } from "./message.ts";
 import { isSafeSessionId, storeKey } from "./session-key.ts";
 import { Forward, Refused, failedRead, lines, openInside, readStart, whyOf } from "./streams.ts";
 import { treeRecordOf, type TreeRecord } from "./transcript-tree.ts";
-import type { OpenClawChat, OpenClawMessage, Skipped } from "./types.ts";
+import type { OpenClawChat, OpenClawMessage, RootSeen, Skipped } from "./types.ts";
 
 const MAX_INDEX_BYTES = 64 * 1024 * 1024;
 /** Where a transcript's header must be. */
@@ -34,23 +34,27 @@ const isSafeName = (name: string) =>
   isTranscript(name) && isSafeSessionId(name.slice(0, -".jsonl".length));
 
 /**
- * The file chats of bot `owner.agent`. A chat whose key or id is among the database's (`ids`)
+ * The file chats of bot `owner.agent` in the home `root`, seen as `seen`: its folder is listed, and
+ * each file opened, now and when a chat's messages are read, only while the home still leads where
+ * it was seen (`listInside`, `openInside`). A chat whose key or id is among the database's (`ids`)
  * is already there: it is reported, not read twice.
  */
 export function readFileChats(
   root: string,
+  seen: RootSeen,
   owner: Owner,
   ids: DatabaseIds,
   skipped: Skipped[],
 ): OpenClawChat[] {
   const dir = `agents/${owner.agent}/sessions`;
-  const folder = findInside(root, dir);
-  if (!isDir(folder)) {
-    const why = "why" in folder ? folder.why : WHY.notFile;
+  const folder = join(root, dir);
+  const inFolder = listInside(root, seen, dir);
+  if (!Array.isArray(inFolder)) {
+    const why = "why" in inFolder ? inFolder.why : WHY.notFile;
     if (why !== WHY.missing)
       skipped.push({
         what: "chats",
-        where: join(root, dir),
+        where: folder,
         why,
         left: "unreadableStores",
         count: 1,
@@ -59,8 +63,8 @@ export function readFileChats(
   }
   const chats: OpenClawChat[] = [];
   const listed = new Set<string>();
-  const indexPath = join(folder.path, "sessions.json");
-  const index = readIndex(root, `${dir}/sessions.json`);
+  const indexPath = join(folder, "sessions.json");
+  const index = readIndex(root, seen, `${dir}/sessions.json`);
   if ("why" in index) {
     if (index.why !== WHY.missing)
       skipped.push({
@@ -110,7 +114,7 @@ export function readFileChats(
       keys.add(canonical);
       files.add(found.name);
       const rel = `${dir}/${found.name}`;
-      const header = checkHeader(root, rel, folder.path);
+      const header = checkHeader(root, seen, rel, folder);
       if (header) {
         unreadable(header);
         continue;
@@ -120,8 +124,9 @@ export function readFileChats(
       const updatedAt = time(entry.updatedAt);
       const reading = {
         rel,
-        where: join(folder.path, found.name),
+        where: join(folder, found.name),
         root,
+        seen,
         owner,
         key,
         at: startedAt ?? 0,
@@ -139,11 +144,11 @@ export function readFileChats(
       chats.push(chat);
     }
   }
-  for (const entry of entries(folder.path)) {
+  for (const entry of inFolder) {
     if (entry.isFile() && isTranscript(entry.name) && !listed.has(entry.name))
       skipped.push({
         what: "chat file",
-        where: join(folder.path, entry.name),
+        where: join(folder, entry.name),
         why: "not in the chat list",
       });
   }
@@ -154,8 +159,13 @@ export function readFileChats(
  * Why the transcript at `rel` can't be read: not a plain file directly in `folder`, or a header
  * a newer OpenClaw wrote. Undefined when it can.
  */
-function checkHeader(root: string, rel: string, folder: string): string | undefined {
-  const opened = openInside(root, rel);
+function checkHeader(
+  root: string,
+  seen: RootSeen,
+  rel: string,
+  folder: string,
+): string | undefined {
+  const opened = openInside(root, seen, rel);
   if ("why" in opened) return opened.why;
   try {
     if (dirname(opened.path) !== folder) return WHY.outside;
@@ -174,9 +184,10 @@ function checkHeader(root: string, rel: string, folder: string): string | undefi
 
 function readIndex(
   root: string,
+  seen: RootSeen,
   rel: string,
 ): { entries: Record<string, unknown> } | { why: string } {
-  const opened = openInside(root, rel);
+  const opened = openInside(root, seen, rel);
   if ("why" in opened) return opened;
   try {
     if (opened.size > MAX_INDEX_BYTES) return { why: WHY.tooLarge };
@@ -191,6 +202,7 @@ function readIndex(
 
 type Reading = {
   root: string;
+  seen: RootSeen;
   rel: string;
   where: string;
   owner: Owner;
@@ -202,9 +214,10 @@ type Reading = {
 /** The transcript's events by line number, as the file is read; a line that is not an object is a reason. */
 async function* events(
   root: string,
+  seen: RootSeen,
   rel: string,
 ): AsyncGenerator<[number, ReturnType<typeof parseEvent>]> {
-  const opened = openInside(root, rel);
+  const opened = openInside(root, seen, rel);
   if ("why" in opened) throw new Refused(opened.why);
   const source = createReadStream("", { fd: opened.fd, start: 0 });
   try {
@@ -221,12 +234,12 @@ async function* events(
  * `unreadableChats` and the chat ends with what was read (`failedRead`).
  */
 async function* readFileMessages(reading: Reading): AsyncGenerator<OpenClawMessage> {
-  const { root, rel, where, skipped } = reading;
+  const { root, seen, rel, where, skipped } = reading;
   const fail = (error: unknown) => failedRead(skipped, where, whyOf(error));
   const budget = newBudget();
   const kept = new Newest<{ line: number; record: TreeRecord; isMessage: boolean }>(budget);
   try {
-    for await (const [line, decoded] of events(root, rel)) {
+    for await (const [line, decoded] of events(root, seen, rel)) {
       if ("why" in decoded)
         skipped.push({ what: "message", where: `${where} #${line}`, why: decoded.why });
       const event = "event" in decoded ? decoded.event : undefined;
@@ -249,7 +262,7 @@ async function* readFileMessages(reading: Reading): AsyncGenerator<OpenClawMessa
     skipped,
     where,
   );
-  const reader = new Forward(() => events(root, rel));
+  const reader = new Forward(() => events(root, seen, rel));
   try {
     for (let start = 0; start < selected.length; start += PAGE) {
       const wanted = selected.slice(start, start + PAGE).map((index) => lineOf[index] as number);

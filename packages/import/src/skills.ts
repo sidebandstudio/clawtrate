@@ -1,9 +1,12 @@
 import { join } from "node:path";
-import { WHY, entries, findInside, isDir, readText, skipUnlessMissing } from "./files.ts";
-import type { OpenClawSkill, OpenClawSkillSource, Skipped } from "./types.ts";
+import { WHY, listInside, readInside, skipUnlessMissing } from "./files.ts";
+import type { OpenClawSkill, OpenClawSkillSource, RootSeen, Skipped } from "./types.ts";
 
-/** A place skills are kept: the folder `rel` inside `root`. Earlier places win a name. */
-export type SkillPlace = { from: OpenClawSkillSource; root: string; rel: string };
+/**
+ * A place skills are kept: the folder `rel` inside `root`, a folder seen as `seen`. Earlier
+ * places win a name.
+ */
+export type SkillPlace = { from: OpenClawSkillSource; root: string; seen: RootSeen; rel: string };
 
 const MAX_SKILL_BYTES = 1024 * 1024;
 
@@ -11,13 +14,15 @@ const MAX_SKILL_BYTES = 1024 * 1024;
 export function readSkills(places: SkillPlace[], skipped: Skipped[]): OpenClawSkill[] {
   const skills: OpenClawSkill[] = [];
   for (const place of places) {
-    const folder = findInside(place.root, place.rel);
-    if (!isDir(folder)) {
-      skipUnlessMissing(skipped, "skills", join(place.root, place.rel), folder);
+    const folder = join(place.root, place.rel);
+    // Listed only while the place is the folder below its root it was (`listInside`).
+    const listed = listInside(place.root, place.seen, place.rel);
+    if (!Array.isArray(listed)) {
+      skipUnlessMissing(skipped, "skills", folder, listed);
       continue;
     }
-    for (const entry of entries(folder.path)) {
-      const dir = join(folder.path, entry.name);
+    for (const entry of listed) {
+      const dir = join(folder, entry.name);
       if (!entry.isDirectory()) {
         skipped.push({
           what: "skill",
@@ -26,12 +31,23 @@ export function readSkills(places: SkillPlace[], skipped: Skipped[]): OpenClawSk
         });
         continue;
       }
-      const body = readText(dir, "SKILL.md", MAX_SKILL_BYTES);
-      if (body === undefined) {
-        skipped.push({ what: "skill", where: dir, why: "no SKILL.md" });
+      // Read from the place's root down, so a folder on the way a link took the place of since the
+      // listing is refused.
+      const read = readInside(
+        place.root,
+        place.seen,
+        join(place.rel, entry.name, "SKILL.md"),
+        MAX_SKILL_BYTES,
+      );
+      if ("why" in read) {
+        skipped.push({
+          what: "skill",
+          where: dir,
+          why: read.why === WHY.missing ? "no SKILL.md" : read.why,
+        });
         continue;
       }
-      const front = frontMatter(body);
+      const front = frontMatter(read.toString("utf8"));
       const name = front.name ?? entry.name;
       if (skills.some((each) => each.name === name)) {
         skipped.push({ what: "skill", where: dir, why: "a skill of the same name comes first" });

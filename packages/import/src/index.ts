@@ -7,6 +7,8 @@ export {
   type ReadOptions,
 } from "./home.ts";
 export { chosenHomeKind } from "./chosen.ts";
+// For the engine's copy, which looks again at the folders the reader took as given and below them.
+export { WHY, findInside, isDir, isFile, stillLeads } from "./files.ts";
 export type * from "./types.ts";
 export { storeKey } from "./session-key.ts";
 export {

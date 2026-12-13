@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -11,8 +12,10 @@ import {
   statSync,
   symlinkSync,
   writeFileSync,
+  type PathLike,
 } from "node:fs";
-import { join, relative } from "node:path";
+import type * as FsPromises from "node:fs/promises";
+import { basename, join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   ScriptedAgent,
@@ -28,6 +31,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   DECOY,
+  holdAlone,
   makeHome,
   message,
   treeHash,
@@ -89,6 +93,12 @@ const pulled = vi.hoisted(() => ({
     { chat: string; at: number; reached: () => void; until: Promise<void> } | undefined,
   /** The chat's reader fails before its `at`th message, once. */
   fail: undefined as { chat: string; at: number } | undefined,
+  /** Runs once, after the copy next finds that `root` still leads where it did. */
+  afterRootCheck: undefined as { root: string; run: () => void } | undefined,
+  /** Each runs once, after the copy next finds the entry at its path below a root. */
+  afterFind: new Map<string, () => void>(),
+  /** Runs once, after the next read of a home. */
+  afterRead: undefined as (() => void) | undefined,
 }));
 vi.mock("@clawtrate/import", async (importOriginal) => {
   const original = await importOriginal<typeof Import>();
@@ -117,13 +127,61 @@ vi.mock("@clawtrate/import", async (importOriginal) => {
     }
     return home;
   };
+  const afterRead = <T>(home: T): T => {
+    const run = pulled.afterRead;
+    pulled.afterRead = undefined;
+    run?.();
+    return home;
+  };
   return {
     ...original,
+    stillLeads: (...args: Parameters<typeof original.stillLeads>) => {
+      const holds = original.stillLeads(...args);
+      const armed = pulled.afterRootCheck;
+      if (holds && armed?.root === args[0]) {
+        pulled.afterRootCheck = undefined;
+        armed.run();
+      }
+      return holds;
+    },
+    findInside: (...args: Parameters<typeof original.findInside>) => {
+      const found = original.findInside(...args);
+      const run = "path" in found ? pulled.afterFind.get(found.path) : undefined;
+      if ("path" in found && run !== undefined) {
+        pulled.afterFind.delete(found.path);
+        run();
+      }
+      return found;
+    },
     readOpenClawHome: (...args: Parameters<typeof original.readOpenClawHome>) =>
-      counted(original.readOpenClawHome(...args)),
+      afterRead(counted(original.readOpenClawHome(...args))),
     readHermesHome: (...args: Parameters<typeof original.readHermesHome>) =>
-      counted(original.readHermesHome(...args)),
+      afterRead(counted(original.readHermesHome(...args))),
   };
+});
+
+// Runs once, just after the next lstat of `path` through `node:fs/promises`: a file changed
+// between the copy's look and its open. `opened` keeps each path opened through it.
+const looked = vi.hoisted(() => ({
+  next: undefined as { path: string; run: () => void } | undefined,
+  opened: [] as string[],
+}));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const original = await importOriginal<typeof FsPromises>();
+  const lstat = (async (path: PathLike, ...rest: never[]) => {
+    const stat = await original.lstat(path, ...rest);
+    const armed = looked.next;
+    if (armed?.path === String(path)) {
+      looked.next = undefined;
+      armed.run();
+    }
+    return stat;
+  }) as typeof original.lstat;
+  const open = (async (path: PathLike, ...rest: never[]) => {
+    looked.opened.push(String(path));
+    return original.open(path, ...rest);
+  }) as typeof original.open;
+  return { ...original, lstat, open, default: { ...original, lstat, open } };
 });
 
 // Bot work of each kind held here waits until its promise settles: a removal or a restore being
@@ -132,6 +190,34 @@ const botWork = { holds: new Map<string, Promise<void>>() };
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const T0 = 1_764_500_000;
+
+/**
+ * Makes `path` unreadable until the returned function gives it `mode` back: a file can't be opened
+ * and a folder can't be listed. Windows keeps no such mode; there another program holds it open,
+ * sharing nothing.
+ */
+function unreadable(path: string, mode: number): () => void {
+  if (process.platform === "win32") return holdAlone(path);
+  chmodSync(path, statSync(path).isDirectory() ? 0o300 : 0o000);
+  return () => chmodSync(path, mode);
+}
+
+/**
+ * Makes `folder` refuse new entries until the returned function puts it back. Windows keeps no
+ * such mode; there a rule denies this account adding a file or a folder to it.
+ */
+function refuseNewEntries(folder: string): () => void {
+  if (process.platform !== "win32") {
+    chmodSync(folder, 0o500);
+    return () => chmodSync(folder, 0o700);
+  }
+  const user = /"(S-1-[\d-]+)"/.exec(
+    execFileSync("whoami", ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" }),
+  )?.[1];
+  if (user === undefined) throw new Error("whoami gave no account");
+  execFileSync("icacls", [folder, "/deny", `*${user}:(WD,AD)`], { stdio: "ignore" });
+  return () => execFileSync("icacls", [folder, "/remove:d", `*${user}`], { stdio: "ignore" });
+}
 
 /** An engine in a temporary home: its record, bots, turns on the scripted agent, and a socket. */
 async function engine(
@@ -223,6 +309,41 @@ async function importAll(e: Engine, agent = "codex", drain = true): Promise<Impo
   if (drain) await e.worker.drain();
   else await vi.waitFor(() => expect(row().status).not.toBe("running"));
   return row();
+}
+
+/**
+ * Every bot of the one home there is, brought over, with each folder in `swapped` replaced by a
+ * junction to its target just after the import's own read of the home: the preview's read and the
+ * import's see plain folders. Nothing under a replaced folder is opened through `node:fs/promises`.
+ */
+async function importSwapped(
+  e: Engine,
+  swapped: readonly (readonly [folder: string, target: string])[],
+): Promise<ImportRow> {
+  const { homes } = (await ask(e.peer, "read", "import.homes", {})) as { homes: { id: string }[] };
+  const home = homes[0]?.id as string;
+  const preview = (await ask(e.peer, "read", "import.preview", { home })) as Preview;
+  pulled.afterRead = () => {
+    for (const [folder, target] of swapped) {
+      rmSync(folder, { recursive: true });
+      symlinkSync(target, folder, "junction");
+    }
+  };
+  onTestFinished(() => void (pulled.afterRead = undefined));
+  looked.opened.length = 0;
+  const bots = preview.bots.map((bot) => bot.source);
+  const made = (await ask(e.peer, "command", "import.start", {
+    home,
+    bots,
+    agent: "codex",
+  })) as string[];
+  await e.worker.drain();
+  expect(pulled.afterRead).toBeUndefined();
+  const through = looked.opened.filter((path) =>
+    swapped.some(([folder]) => path.startsWith(`${folder}${sep}`)),
+  );
+  expect(through).toEqual([]);
+  return e.record.view((state) => state.importRow(made[0] as string)) as ImportRow;
 }
 
 /** Every file under `folder` with its bytes. */
@@ -630,6 +751,247 @@ describe("bringing bots over", () => {
     );
   });
 
+  it("copies no file a link took the place of after the home was read", async () => {
+    const made = makeHome();
+    const agents = join(made.mainWorkspace, "AGENTS.md");
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const { homes } = (await ask(e.peer, "read", "import.homes", {})) as {
+      homes: { id: string }[];
+    };
+    const home = homes[0]?.id as string;
+    const preview = (await ask(e.peer, "read", "import.preview", { home })) as Preview;
+    // The import's own read sees a plain file; the copy then finds a link to a file outside.
+    pulled.afterRead = () => {
+      rmSync(agents);
+      symlinkSync(join(made.root, "outside/secret.md"), agents, "file");
+    };
+    onTestFinished(() => void (pulled.afterRead = undefined));
+    const bots = preview.bots.map((bot) => bot.source);
+    const started = (await ask(e.peer, "command", "import.start", {
+      home,
+      bots,
+      agent: "codex",
+    })) as string[];
+    await e.worker.drain();
+    const row = e.record.view((state) => state.importRow(started[0] as string)) as ImportRow;
+    expect(pulled.afterRead).toBeUndefined();
+    expect(row.status).toBe("done");
+    expect(row.bots[0]?.left).toMatchObject({ filesNotPlain: 1 });
+    expectNoDecoy(e);
+  });
+
+  it.runIf(process.platform === "win32")(
+    "copies no file a link took the place of between the copy's look and its open, on Windows",
+    async () => {
+      const made = makeHome();
+      const agents = join(made.mainWorkspace, "AGENTS.md");
+      looked.next = {
+        path: agents,
+        run() {
+          rmSync(agents);
+          symlinkSync(join(made.root, "outside/secret.md"), agents, "file");
+        },
+      };
+      onTestFinished(() => void (looked.next = undefined));
+      const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+      const row = await importAll(e);
+      expect(looked.next).toBeUndefined();
+      expect(row.status).toBe("done");
+      expect(row.bots[0]?.left).toMatchObject({ filesNotPlain: 1 });
+      expectNoDecoy(e);
+    },
+  );
+
+  it("copies nothing through a folder a junction took the place of after the home was read, and still copies from a workspace the settings name through one", async () => {
+    const made = makeHome();
+    // The workspace the settings name for Scout is a junction to a local folder, as allowed.
+    const research = `${made.researchWorkspace}-real`;
+    renameSync(made.researchWorkspace, research);
+    symlinkSync(research, made.researchWorkspace, "junction");
+    const away = join(made.root, "away");
+    write(join(away, "projects/garden.md"), `${DECOY} memory\n`);
+    write(join(away, "avatars/pebble.png"), new Uint8Array([...PNG, ...Buffer.from(DECOY)]));
+    write(join(away, "brew/SKILL.md"), `---\nname: brew\ndescription: ${DECOY}\n---\n`);
+    write(join(away, "agents/skills/notes/SKILL.md"), `---\nname: notes\n---\n${DECOY}\n`);
+    write(join(away, "home-skills/weather/SKILL.md"), `---\nname: weather\n---\n${DECOY}\n`);
+    write(join(away, "home-skills/brew/SKILL.md"), `---\nname: brew\n---\n${DECOY}\n`);
+    // Folders below the roots the reader took as given: the workspace and the home.
+    const swapped = [
+      [join(made.mainWorkspace, "memory", "projects"), join(away, "projects")],
+      [join(made.mainWorkspace, "avatars"), join(away, "avatars")],
+      [join(made.mainWorkspace, "skills", "brew"), join(away, "brew")],
+      [join(made.mainWorkspace, ".agents"), join(away, "agents")],
+      [join(made.dir, "skills"), join(away, "home-skills")],
+    ] as const;
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const row = await importSwapped(e, swapped);
+    expect(row.status).toBe("done");
+    expectNoDecoy(e);
+    const [pebble, scout] = row.bots;
+    expect(pebble?.left).toMatchObject({
+      filesNotPlain: 1,
+      pictureNotPlain: 1,
+      skillsUnreadable: 3,
+    });
+    expect(scout?.left).toMatchObject({ skillsUnreadable: 2 });
+    expect(scout?.came.files).toBe(2);
+    // What no junction leads to still comes.
+    expect(readdirSync(join(e.botsRoot, pebble?.botId as string, "memory"))).toContain(
+      "2026-11-30.md",
+    );
+  });
+
+  it("copies nothing through a folder a junction took the place of after a Hermes home was read", async () => {
+    const made = makeHermesHome();
+    const away = join(made.root, "away");
+    write(join(away, "memories/MEMORY.md"), `${DECOY} memory\n`);
+    write(join(away, "memories/USER.md"), `${DECOY} user\n`);
+    write(join(away, "assets/avatar.png"), new Uint8Array([...PNG, ...Buffer.from(DECOY)]));
+    write(join(away, "house/tidy/SKILL.md"), `---\nname: tidy\n---\n${DECOY}\n`);
+    const e = await engine({ home: made.root, env: {} });
+    const row = await importSwapped(e, [
+      [join(made.dir, "memories"), join(away, "memories")],
+      [join(made.dir, "assets"), join(away, "assets")],
+      [join(made.dir, "skills", "house"), join(away, "house")],
+    ]);
+    expect(row.status).toBe("done");
+    expectNoDecoy(e);
+    // The home's root is the profile `default`, read first.
+    expect(row.bots[0]?.left).toMatchObject({
+      filesNotPlain: 2,
+      pictureNotPlain: 1,
+      skillsUnreadable: 1,
+    });
+  });
+
+  it("copies nothing from a workspace a junction took the place of after the home was read, and still copies through a junction there before", async () => {
+    const made = makeHome();
+    // The workspace the settings name for Scout is a junction to a local folder, kept as it was.
+    const research = `${made.researchWorkspace}-real`;
+    renameSync(made.researchWorkspace, research);
+    symlinkSync(research, made.researchWorkspace, "junction");
+    const away = join(made.root, "away");
+    for (const name of ["AGENTS.md", "SOUL.md", "memory/2026-11-30.md"])
+      write(join(away, name), `${DECOY} ${name}\n`);
+    write(join(away, "avatars/pebble.png"), new Uint8Array([...PNG, ...Buffer.from(DECOY)]));
+    write(join(away, "skills/brew/SKILL.md"), `---\nname: brew\n---\n${DECOY}\n`);
+    write(join(away, ".agents/skills/notes/SKILL.md"), `---\nname: notes\n---\n${DECOY}\n`);
+    const files = readOpenClawHome(made.dir).bots[0]?.files.length;
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    // Pebble's workspace itself, the folder the reader took as given.
+    const row = await importSwapped(e, [[made.mainWorkspace, away]]);
+    expect(row.status).toBe("done");
+    expectNoDecoy(e);
+    const [pebble, scout] = row.bots;
+    expect(pebble?.came.files).toBeUndefined();
+    expect(pebble?.left).toMatchObject({
+      filesVanished: files,
+      pictureUnreadable: 1,
+      skillsUnreadable: 2,
+    });
+    // The home's own skill still comes, and so does Scout's workspace.
+    expect(pebble?.came.skills).toBe(1);
+    expect(scout?.came.files).toBe(2);
+  });
+
+  it("reads no file once a junction takes the place of its root between the copy's look and its open", async () => {
+    const made = makeHome();
+    const away = join(made.root, "away");
+    write(join(away, "avatars/pebble.png"), new Uint8Array([...PNG, ...Buffer.from(DECOY)]));
+    // Just after the copy's first look at Pebble's workspace, for its picture.
+    pulled.afterRootCheck = {
+      root: made.mainWorkspace,
+      run() {
+        rmSync(made.mainWorkspace, { recursive: true });
+        symlinkSync(away, made.mainWorkspace, "junction");
+      },
+    };
+    onTestFinished(() => void (pulled.afterRootCheck = undefined));
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const row = await importAll(e);
+    expect(pulled.afterRootCheck).toBeUndefined();
+    expect(row.status).toBe("done");
+    expect(row.bots[0]?.left).toMatchObject({ pictureUnreadable: 1 });
+    expectNoDecoy(e);
+  });
+
+  it("reads no file once a junction takes the place of a folder below its root after the copy found it there", async () => {
+    const made = makeHome();
+    const away = join(made.root, "away");
+    write(join(away, "avatars/pebble.png"), new Uint8Array([...PNG, ...Buffer.from(DECOY)]));
+    write(join(away, "brew/SKILL.md"), `---\nname: brew\ndescription: ${DECOY}\n---\n`);
+    // Just after the copy finds each file below Pebble's workspace, the folder holding it becomes
+    // a junction, and stays one.
+    for (const [file, folder] of [
+      ["avatars/pebble.png", "avatars"],
+      ["skills/brew/SKILL.md", "skills/brew"],
+    ] as const) {
+      pulled.afterFind.set(join(made.mainWorkspace, file), () => {
+        rmSync(join(made.mainWorkspace, folder), { recursive: true });
+        symlinkSync(join(away, basename(folder)), join(made.mainWorkspace, folder), "junction");
+      });
+    }
+    onTestFinished(() => pulled.afterFind.clear());
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const row = await importAll(e);
+    expect([...pulled.afterFind.keys()]).toEqual([]);
+    expect(row.status).toBe("done");
+    expectNoDecoy(e);
+    expect(row.bots[0]?.left).toMatchObject({ pictureNotPlain: 1, skillFilesNotPlain: 1 });
+  });
+
+  it("lists no skill folder a junction takes the place of once the copy finds it, and takes no entry or size from there", async () => {
+    const made = makeHome();
+    const brew = join(made.mainWorkspace, "skills", "brew");
+    const away = join(made.root, "away");
+    write(join(away, "brew/SKILL.md"), `---\nname: brew\ndescription: ${DECOY}\n---\n`);
+    write(join(away, "brew/notes.md"), `${DECOY}\n`);
+    // Just after the copy first finds the skill's folder below Pebble's workspace, before it lists
+    // the folder.
+    pulled.afterFind.set(brew, () => {
+      rmSync(brew, { recursive: true });
+      symlinkSync(join(away, "brew"), brew, "junction");
+    });
+    onTestFinished(() => pulled.afterFind.clear());
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const row = await importAll(e);
+    expect([...pulled.afterFind.keys()]).toEqual([]);
+    expect(row.status).toBe("done");
+    expectNoDecoy(e);
+    expect(row.bots[0]?.left).toMatchObject({ skillsUnreadable: 1 });
+    expect(row.bots[0]?.left.skillFilesNotPlain).toBeUndefined();
+  });
+
+  it("copies nothing from a Hermes profile once a junction takes the place of the folder above it", async () => {
+    const made = makeHermesHome();
+    const away = join(made.root, "away");
+    write(join(away, "coder/SOUL.md"), `${DECOY} coder\n`);
+    write(join(away, "coder/assets/avatar.webp"), Buffer.from(`RIFF${DECOY}`));
+    write(join(away, "writer/memories/MEMORY.md"), `${DECOY} writer\n`);
+    const e = await engine({ home: made.root, env: {} });
+    const row = await importSwapped(e, [[join(made.dir, "profiles"), away]]);
+    expect(row.status).toBe("done");
+    expectNoDecoy(e);
+    const [atlas, coder, writer] = row.bots;
+    expect(atlas?.came.files).toBe(4);
+    expect(coder?.came.files).toBeUndefined();
+    expect(coder?.left).toMatchObject({ filesVanished: 1, pictureUnreadable: 1 });
+    expect(writer?.came.files).toBeUndefined();
+    expect(writer?.left).toMatchObject({ filesVanished: 1 });
+  });
+
+  it.runIf(process.platform === "win32")(
+    "finds a home a variable names in another letter case, as Windows reads it",
+    async () => {
+      const made = makeHome();
+      const e = await engine({ home: made.root, env: { openclaw_state_dir: made.dir } });
+      const { homes } = (await ask(e.peer, "read", "import.homes", {})) as {
+        homes: { product: string; readable: boolean }[];
+      };
+      expect(homes).toEqual([expect.objectContaining({ product: "openclaw", readable: true })]);
+    },
+  );
+
   it("brings a chat over once when the source writes copies of its rows, and adds what is new after them", async () => {
     const made = makeHermesHome();
     const e = await engine({ home: made.root, env: {} });
@@ -716,8 +1078,8 @@ describe("bringing bots over", () => {
     const made = makeHome();
     const notes = join(made.mainWorkspace, "skills/brew/notes.md");
     write(notes, "Grind first.\n");
-    chmodSync(notes, 0o000);
-    onTestFinished(() => chmodSync(notes, 0o644));
+    const readable = unreadable(notes, 0o644);
+    onTestFinished(readable);
     const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
     const first = await importAll(e);
     expect(first.bots[0]?.left).toMatchObject({ skillFilesVanished: 1, skillsIncomplete: 1 });
@@ -731,11 +1093,14 @@ describe("bringing bots over", () => {
     };
     expect(preview.bots[0]?.new.skills).toBe(1);
 
-    chmodSync(notes, 0o644);
+    readable();
     const second = await importAll(e);
     expect(second.bots[0]?.came.skills).toBe(1);
     expect(second.bots[0]?.left.skillsIncomplete).toBeUndefined();
-    expect(readdirSync(join(e.botsRoot, pebble, "skills/brew"))).toEqual(["SKILL.md", "notes.md"]);
+    expect(readdirSync(join(e.botsRoot, pebble, "skills/brew")).sort()).toEqual([
+      "SKILL.md",
+      "notes.md",
+    ]);
     expect((await importAll(e)).bots[0]?.came.skills).toBeUndefined();
   });
 
@@ -1485,10 +1850,10 @@ describe("bringing bots over again after Undo", () => {
 
   it("gives the id of a bot it made whose making failed, so Undo can remove it", async () => {
     const { e, home } = await openclawEngine();
-    chmodSync(e.botsRoot, 0o500);
-    onTestFinished(() => chmodSync(e.botsRoot, 0o700));
+    const writable = refuseNewEntries(e.botsRoot);
+    onTestFinished(writable);
     const first = await importAll(e);
-    chmodSync(e.botsRoot, 0o700);
+    writable();
     const failed = e.record.shell().bots;
     expect(failed.map((bot) => bot.status)).toEqual(["failed", "failed"]);
     expect(first.bots.map((bot) => bot.made)).toEqual([true, true]);
@@ -2269,11 +2634,11 @@ describe("what the bring-over panel reads", () => {
     const listed = async () => ((await ask(e.peer, "read", "import.homes", {})) as Homes).homes;
     writeFileSync(join(made.dir, "openclaw.json"), "{ not json5");
     expect(await listed()).toEqual([expect.objectContaining({ readable: false, why: "settings" })]);
-    chmodSync(made.dir, 0o300);
+    const listable = unreadable(made.dir, 0o755);
     try {
       expect(await listed()).toEqual([expect.objectContaining({ readable: false, why: "folder" })]);
     } finally {
-      chmodSync(made.dir, 0o755);
+      listable();
     }
     const text = e.peer.texts.join("\n");
     expect(text).not.toContain(made.dir);

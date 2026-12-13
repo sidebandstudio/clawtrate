@@ -14,9 +14,16 @@ import {
   whyCantReadOpenClawHome,
 } from "../src/index.ts";
 import { makeHermesHome } from "./hermes/make-hermes-home.ts";
-import { all, makeAgentDatabase, makeHome, write } from "./make-home.ts";
+import { all, holdAlone, makeAgentDatabase, makeHome, write } from "./make-home.ts";
 
 const AGENT_DB = "agents/main/agent/openclaw-agent.sqlite";
+
+/** Makes `folder` one that can't be listed until the returned function puts it back. */
+function unlistable(folder: string): () => void {
+  if (process.platform === "win32") return holdAlone(folder);
+  chmodSync(folder, 0o300);
+  return () => chmodSync(folder, 0o700);
+}
 
 /** A home whose settings file holds `settings` as written, with bot `main`'s chats. */
 function homeWith(settings: string): string {
@@ -93,15 +100,13 @@ describe("why a home can't be read", () => {
     expect(whyCantReadOpenClawHome(join(dir, "gone"))).toBe("folder");
     expect(whyCantReadHermesHome(join(dir, "gone"))).toBe("folder");
     const hermes = makeHermesHome().dir;
-    // Searchable, not listable.
-    chmodSync(dir, 0o300);
-    chmodSync(hermes, 0o300);
+    // Searchable, not listable: on Windows, held by another program that shares nothing.
+    const restore = [dir, hermes].map((folder) => unlistable(folder));
     try {
       expect(whyCantReadOpenClawHome(dir)).toBe("folder");
       expect(whyCantReadHermesHome(hermes)).toBe("folder");
     } finally {
-      chmodSync(dir, 0o700);
-      chmodSync(hermes, 0o700);
+      for (const each of restore) each();
     }
   });
 

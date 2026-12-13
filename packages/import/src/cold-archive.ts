@@ -20,6 +20,7 @@ import { createZstdDecompress } from "node:zlib";
 import { WHY } from "./files.ts";
 import { MAX_ARCHIVE_PART_BYTES } from "./limits.ts";
 import { Forward, Refused, lines, openInside, whyOf } from "./streams.ts";
+import type { RootSeen } from "./types.ts";
 
 const NAME = /^[a-f0-9]{64}\.jsonl\.zst$/;
 const BLOCK = 1024 * 1024;
@@ -186,8 +187,11 @@ export function readBlob(db: DatabaseSync, session: string, part: ArchivePart): 
   return (row?.archive_blob as Uint8Array | null | undefined) ?? new Uint8Array();
 }
 
-/** A folder inside a root, read without following a link out of the root. */
-export type Place = { root: string; rel: string };
+/**
+ * A folder inside a root, read without following a link out of the root, and only while the root,
+ * seen as `seen`, still leads where it did (`openInside`).
+ */
+export type Place = { root: string; seen: RootSeen; rel: string };
 
 /** The `sessions/cold` folder beside the bot's `agent` folder, inside the home. */
 export function coldRel(databaseRel: string): string {
@@ -228,7 +232,7 @@ export function checkPart(cold: Place, part: ArchivePart, blob?: Uint8Array): st
   if (!named(part)) return WHY.failedCheck;
   if (blob)
     return blob.length === part.bytes && sha256(blob) === part.sha256 ? undefined : WHY.failedCheck;
-  const opened = openInside(cold.root, join(cold.rel, part.name));
+  const opened = openInside(cold.root, cold.seen, join(cold.rel, part.name));
   if ("why" in opened) return opened.why;
   try {
     return mismatch(opened.fd, opened.size, part);
@@ -250,7 +254,7 @@ export function openPart(
     const why = checkPart(cold, part, blob);
     return why ? { why } : { source: Readable.from([Buffer.from(blob)]) };
   }
-  const opened = openInside(cold.root, join(cold.rel, part.name));
+  const opened = openInside(cold.root, cold.seen, join(cold.rel, part.name));
   if ("why" in opened) return opened;
   let why: string | undefined;
   try {

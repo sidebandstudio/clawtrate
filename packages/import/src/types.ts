@@ -175,6 +175,13 @@ export type OpenClawBot = {
   chats: OpenClawChat[];
 };
 
+/**
+ * Where a folder the reader took as given led when it was read: the folder as the system names it,
+ * and its volume and file id. What is read below it later is read only while it still leads there
+ * (`stillLeads`).
+ */
+export type RootSeen = { real: string; id: string };
+
 export type OpenClawHome = {
   dir: string;
   id: string;
@@ -185,6 +192,11 @@ export type OpenClawHome = {
   /** The bot that runs a schedule naming none, when OpenClaw has one. */
   defaultBot?: string;
   skipped: Skipped[];
+  /**
+   * The folders the reader took as given, by path, with where each led then: the home, and each
+   * bot's workspace and agent folder (a Hermes profile's folder is its workspace).
+   */
+  roots: Record<string, RootSeen>;
 };
 
 /** An OpenClaw home as `readOpenClawHome` returns it, with its counts for a screen. */

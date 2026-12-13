@@ -1,6 +1,14 @@
 // Opening an OpenClaw database without changing it. Every open, the first and each later page's,
-// runs the same checks: no link on the way, a journal state the reader can read, real tables
-// under every name it queries, and a schema it knows or one that still has every column it reads.
+// runs the same checks: a root that still leads where the reader saw it, no link on the way, a
+// journal state the reader can read, real tables under every name it queries, and a schema it
+// knows or one that still has every column it reads.
+//
+// SQLite opens a database by its name, never by a descriptor the reader checked, and opens the
+// `-wal` and `-shm` only when it first reads. So the reader looks at the name before the open, with
+// the connection open before any query, and once a read is done before its result is given, each
+// time comparing the database and the files beside it by volume and file id. What that can't see:
+// a file swapped away and back between two looks, and a `-wal` or `-shm` put in place for a moment
+// inside one read, are read as they were then.
 //
 // What a read touches:
 // - No `-wal` beside the database (OpenClaw is not running, or closed it cleanly): it is opened
@@ -17,7 +25,8 @@ import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
-import { WHY, findInside, isFile } from "./files.ts";
+import { WHY, findInside, isFile, stillLeads } from "./files.ts";
+import type { RootSeen } from "./types.ts";
 
 /**
  * The newest schemas the reader knows: OpenClaw's OPENCLAW_STATE_SCHEMA_VERSION and
@@ -122,11 +131,58 @@ export const RETRY_FOR_MS = 2000;
 /** The pauses between tries, the last one repeated, until `RETRY_FOR_MS` would pass. */
 const RETRY_PAUSES_MS = [50, 100, 200, 400] as const;
 
-/** The size of a file beside the database; NaN when it is a link, which is never followed. */
-const size = (path: string) => {
-  const stat = lstatSync(path, { throwIfNoEntry: false });
-  return stat?.isSymbolicLink() ? NaN : stat?.size;
-};
+/** The database file and the files SQLite keeps beside it, by what follows the database's name. */
+const BESIDE = ["", "-wal", "-shm", "-journal"] as const;
+
+/** A file at the database's name or beside it: its size, and its volume and file id. */
+type FileSeen = { size: number; id: string };
+
+/** What a look at the database found: its path, and each file of `BESIDE` that is there. */
+type Looked = { path: string; files: (FileSeen | undefined)[] };
+
+/**
+ * The database `rel` inside `root`, a folder seen as `seen`, and the files beside it, or why it
+ * can't be read: `root` must still lead where it was seen (`stillLeads`), no part below it may be a
+ * link (`findInside`), and no file of `BESIDE` may be a link, which is never followed, nor have a
+ * second name, as one put there from elsewhere would. Ids are read as bigints: as numbers, two
+ * large file ids can round to one.
+ */
+function look(root: string, seen: RootSeen, rel: string): Looked | { why: string } {
+  if (!stillLeads(root, seen)) return { why: WHY.outside };
+  const found = findInside(root, rel);
+  if (!isFile(found)) return { why: "why" in found ? found.why : WHY.notFile };
+  const files: (FileSeen | undefined)[] = [];
+  for (const end of BESIDE) {
+    const stat = lstatSync(`${found.path}${end}`, { bigint: true, throwIfNoEntry: false });
+    if (stat === undefined && end !== "") {
+      files.push(undefined);
+      continue;
+    }
+    // A volume that gives no file id can't show the file is the one looked at.
+    if (stat === undefined || !stat.isFile() || stat.ino === 0n) return { why: WHY.unreadable };
+    if (stat.nlink !== 1n) return { why: WHY.hardLink };
+    files.push({ size: Number(stat.size), id: `${stat.dev}:${stat.ino}` });
+  }
+  return { path: found.path, files };
+}
+
+/**
+ * Why the database is not as `before` found it, looked at again (`look`): the reason when it can't
+ * be read now, "again" when the database or a file beside it is another file, or is there or gone,
+ * as when OpenClaw starts or ends a write; undefined when each is the same file.
+ */
+function changed(
+  root: string,
+  seen: RootSeen,
+  rel: string,
+  before: Looked,
+): { why: string } | "again" | undefined {
+  const now = look(root, seen, rel);
+  if ("why" in now) return now;
+  return now.files.every((file, index) => file?.id === before.files[index]?.id)
+    ? undefined
+    : "again";
+}
 
 /** Waits `ms` without returning to the event loop: every reader here is synchronous. */
 const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -161,29 +217,38 @@ const gaveUpOn = (gaveUp: GaveUp | undefined, key: string): { why: string } => {
   return { why: WHY.notClosed };
 };
 
-/** Opens `rel` inside `root` for one short read, or says why it can't. */
+/**
+ * Opens `rel` inside `root`, a folder seen as `seen`, for one short read, or says why it can't.
+ * Every try is checked as `withDatabase`'s are, up to its open.
+ */
 export function openDatabase(
   root: string,
+  seen: RootSeen,
   rel: string,
   kind: DatabaseKind,
   gaveUp?: GaveUp,
 ): Opened {
   const key = join(root, rel);
   if (gaveUp?.has(key)) return { why: WHY.notClosed };
-  return retrying(
-    () => openOnce(root, rel, kind),
+  return retrying<Opened>(
+    () => {
+      const opened = openOnce(root, seen, rel, kind);
+      return opened === "again" || "why" in opened ? opened : { db: opened.db, path: opened.path };
+    },
     () => gaveUpOn(gaveUp, key),
   );
 }
 
 /** One try at `openDatabase`; "again" while the database is mid-write or busy. */
-function openOnce(root: string, rel: string, kind: DatabaseKind): Opened | "again" {
-  const found = findInside(root, rel);
-  if (!isFile(found)) return { why: "why" in found ? found.why : WHY.notFile };
-  const wal = size(`${found.path}-wal`);
-  const shm = size(`${found.path}-shm`);
-  const journal = size(`${found.path}-journal`);
-  if ([wal, shm, journal].some(Number.isNaN)) return { why: WHY.unreadable };
+function openOnce(
+  root: string,
+  seen: RootSeen,
+  rel: string,
+  kind: DatabaseKind,
+): { db: DatabaseSync; path: string; before: Looked } | { why: string } | "again" {
+  const before = look(root, seen, rel);
+  if ("why" in before) return before;
+  const [, wal, shm, journal] = before.files.map((file) => file?.size);
   if ((journal ?? 0) > 0) return "again";
   // An empty `-wal` holds no rows, so it reads like none at all.
   const live = wal !== undefined && shm !== undefined;
@@ -191,14 +256,21 @@ function openOnce(root: string, rel: string, kind: DatabaseKind): Opened | "agai
   let db: DatabaseSync;
   try {
     db = live
-      ? new DatabaseSync(found.path, { readOnly: true, timeout: BUSY_TIMEOUT_MS })
-      : new DatabaseSync(`${pathToFileURL(found.path).href}?mode=ro&immutable=1`, {
+      ? new DatabaseSync(before.path, { readOnly: true, timeout: BUSY_TIMEOUT_MS })
+      : new DatabaseSync(`${pathToFileURL(before.path).href}?mode=ro&immutable=1`, {
           readOnly: true,
         });
   } catch (error) {
     return live ? "again" : isBusy(error) ? "again" : { why: WHY.unreadable };
   }
   try {
+    // SQLite opened the database by its name: nothing is queried unless that name still names the
+    // file looked at, below a root that still leads where it was seen.
+    const moved = changed(root, seen, rel, before);
+    if (moved !== undefined) {
+      db.close();
+      return moved;
+    }
     if (!onlyTables(db, NAMES[kind], TRIGGERS_ON_TABLES.has(kind))) {
       db.close();
       return { why: WHY.notTables };
@@ -207,7 +279,7 @@ function openOnce(root: string, rel: string, kind: DatabaseKind): Opened | "agai
       db.close();
       return { why: WHY.newer };
     }
-    return { db, path: found.path };
+    return { db, path: before.path, before };
   } catch (error) {
     db.close();
     return live || isBusy(error) ? "again" : { why: WHY.unreadable };
@@ -215,12 +287,18 @@ function openOnce(root: string, rel: string, kind: DatabaseKind): Opened | "agai
 }
 
 /**
- * Runs `read` on a short connection, closed when it returns; a query that fails is a reason, never
- * a throw. SQLite answering busy starts `read` again on a new connection; the opens and the reads
- * share one bound, `RETRY_FOR_MS`. So `read` must give the same result each time it runs.
+ * Runs `read` on a short connection to `rel` inside `root`, a folder seen as `seen`, closed when it
+ * returns; a query that fails is a reason, never a throw. SQLite answering busy starts `read` again
+ * on a new connection; the opens and the reads share one bound, `RETRY_FOR_MS`. So `read` must give
+ * the same result each time it runs. Every try looks at the database before its open, again with it
+ * open before any query, and again once `read` returns, before its result is given (`changed`): a
+ * root that no longer leads where it was seen, or a link or a file with a second name at the
+ * database's name or beside it, ends the read with the reason and none of what it read. A database
+ * or a file beside it that has become another file is tried again.
  */
 export function withDatabase<T>(
   root: string,
+  seen: RootSeen,
   rel: string,
   kind: DatabaseKind,
   read: (db: DatabaseSync, path: string) => T,
@@ -230,15 +308,18 @@ export function withDatabase<T>(
   if (gaveUp?.has(key)) return { why: WHY.notClosed };
   return retrying<T | { why: string }>(
     () => {
-      const opened = openOnce(root, rel, kind);
+      const opened = openOnce(root, seen, rel, kind);
       if (opened === "again" || "why" in opened) return opened;
+      let value: T;
       try {
-        return read(opened.db, opened.path);
+        value = read(opened.db, opened.path);
       } catch (error) {
         return isBusy(error) ? "again" : { why: WHY.unreadable };
       } finally {
         opened.db.close();
       }
+      const moved = changed(root, seen, rel, opened.before);
+      return moved === undefined ? value : moved;
     },
     () => gaveUpOn(gaveUp, key),
   );

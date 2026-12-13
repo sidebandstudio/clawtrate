@@ -16,6 +16,7 @@ import type {
   OpenClawChat,
   OpenClawMessage,
   OpenClawToolCall,
+  RootSeen,
   Skipped,
   SourceId,
 } from "../types.ts";
@@ -67,20 +68,23 @@ const laterToolCopy = (have: Set<string>) =>
     : "";
 
 /**
- * The chats in the profile's `state.db`; their messages are read later, page by page. `gaveUp`:
- * the databases this reading of the home gave up on.
+ * The chats in the `state.db` of the profile folder `profile`, seen as `seen`; their messages are
+ * read later, page by page, each page only while the folder still leads where it was seen
+ * (`withDatabase`). `gaveUp`: the databases this reading of the home gave up on.
  */
 export function readHermesChats(
   profile: string,
+  seen: RootSeen,
   owner: Owner,
   skipped: Skipped[],
   gaveUp?: GaveUp,
 ): OpenClawChat[] {
   const read = withDatabase(
     profile,
+    seen,
     DB,
     "hermes",
-    (db, path) => listChats(db, path, profile, owner, gaveUp),
+    (db, path) => listChats(db, path, profile, seen, owner, gaveUp),
     gaveUp,
   );
   if (!("why" in read)) return read;
@@ -93,6 +97,7 @@ function listChats(
   db: DatabaseSync,
   path: string,
   profile: string,
+  seen: RootSeen,
   owner: Owner,
   gaveUp: GaveUp | undefined,
 ): OpenClawChat[] {
@@ -113,6 +118,7 @@ function listChats(
   const messageColumns = columnsOf(db, "messages");
   const reading = {
     profile,
+    seen,
     path,
     owner,
     columns: select(messageColumns, ["tool_call_id", "tool_calls", "tool_name"]),
@@ -146,6 +152,7 @@ function listChats(
 
 type Reading = {
   profile: string;
+  seen: RootSeen;
   path: string;
   owner: Owner;
   columns: string;
@@ -159,6 +166,7 @@ type Reading = {
 function page(reading: Reading, sql: string, ...params: (string | number)[]): Row[] {
   const rows = withDatabase(
     reading.profile,
+    reading.seen,
     DB,
     "hermes",
     (db) => db.prepare(sql).all(...params),

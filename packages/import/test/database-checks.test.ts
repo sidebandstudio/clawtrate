@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openDatabase, type DatabaseKind } from "../src/database.ts";
-import { WHY } from "../src/files.ts";
+import { WHY, seeRoot } from "../src/files.ts";
 import { hermesDatabase } from "./hermes/make-hermes-home.ts";
 import { agentDatabase, makeStateDatabase, write } from "./make-home.ts";
 
@@ -18,6 +18,13 @@ type Product = {
   table: string;
   version: { table: string; create: string; newer: string };
 };
+
+/** Opens `rel` inside `dir` as the reader does, with `dir` seen where it leads now. */
+function openIn(dir: string, rel: string, kind: DatabaseKind) {
+  const seen = seeRoot(dir);
+  if (seen === undefined) throw new Error(`${dir} is not a folder`);
+  return openDatabase(dir, seen, rel, kind);
+}
 
 const PRODUCTS: Record<string, Product> = {
   openclaw: {
@@ -54,7 +61,7 @@ function open(product: Product, sql = ""): string {
   const writer = new DatabaseSync(path);
   writer.exec(sql);
   writer.close();
-  const opened = openDatabase(dir, "data.sqlite", product.kind);
+  const opened = openIn(dir, "data.sqlite", product.kind);
   if ("why" in opened) return opened.why;
   opened.db.close();
   return "opened";
@@ -89,7 +96,7 @@ describe.each(Object.entries(PRODUCTS))("a %s database", (_, product) => {
     product.make(join(dir, "data.sqlite"));
     write(join(dir, "elsewhere/empty"), "");
     symlinkSync(join(dir, "elsewhere/empty"), join(dir, "data.sqlite-wal"));
-    const opened = openDatabase(dir, "data.sqlite", product.kind);
+    const opened = openIn(dir, "data.sqlite", product.kind);
     if (!("why" in opened)) opened.db.close();
     expect("why" in opened ? opened.why : "opened").toBe(WHY.unreadable);
   });
@@ -104,7 +111,7 @@ describe("an OpenClaw database newer than the reader knows", () => {
     const writer = new DatabaseSync(path);
     writer.exec(sql);
     writer.close();
-    const opened = openDatabase(dir, "data.sqlite", kind);
+    const opened = openIn(dir, "data.sqlite", kind);
     if ("why" in opened) return opened.why;
     opened.db.close();
     return "opened";
@@ -143,7 +150,7 @@ describe("the first product's shared database", () => {
     const writer = new DatabaseSync(path);
     writer.exec("CREATE TRIGGER t AFTER INSERT ON Cron_Jobs BEGIN SELECT 1; END;");
     writer.close();
-    const opened = openDatabase(dir, "openclaw.sqlite", "state");
+    const opened = openIn(dir, "openclaw.sqlite", "state");
     if (!("why" in opened)) opened.db.close();
     expect("why" in opened ? opened.why : "opened").toBe(WHY.notTables);
   });

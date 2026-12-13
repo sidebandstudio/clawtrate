@@ -5,12 +5,13 @@ import { linkSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } f
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { zstdCompressSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { readOpenClawHome, type OpenClawHome } from "../src/index.ts";
 import {
   agentDatabase,
   all,
+  holdAlone,
   message,
   treeHash,
   write,
@@ -81,14 +82,32 @@ describe("cold archive files", () => {
     expect(text).toContain("a link");
   });
 
-  it("a FIFO in place of an archive does not hang", async () => {
-    const { dir, file } = coldHome();
-    rmSync(file);
-    execFileSync("mkfifo", [file]);
-    const home = readOpenClawHome(dir);
-    const text = await everything(home);
-    expect(text).toContain("not a file");
-  }, 5000);
+  // A folder on Windows can't hold a FIFO; the next test is its own.
+  it.skipIf(process.platform === "win32")(
+    "a FIFO in place of an archive does not hang",
+    async () => {
+      const { dir, file } = coldHome();
+      rmSync(file);
+      execFileSync("mkfifo", [file]);
+      const home = readOpenClawHome(dir);
+      const text = await everything(home);
+      expect(text).toContain("not a file");
+    },
+    5000,
+  );
+
+  it.runIf(process.platform === "win32")(
+    "an archive another program holds open on Windows does not hang, and is not read",
+    async () => {
+      const { dir, file } = coldHome(F(11));
+      const release = holdAlone(file);
+      onTestFinished(release);
+      const text = await everything(readOpenClawHome(dir));
+      expect(text).not.toContain(F(11));
+      expect(text).toContain("could not be read");
+    },
+    5000,
+  );
 
   it("a hard link to a file outside the home is not read", async () => {
     const { dir, file } = coldHome(F(10));

@@ -1,11 +1,21 @@
 // A profile's own skills: every folder with a SKILL.md under `<profile>/skills/`, at any depth
 // (Hermes groups them in category folders), never through a link. The folders Hermes leaves out
-// follow agent/skill_utils.py (EXCLUDED_SKILL_DIRS).
-import { readFileSync } from "node:fs";
+// follow agent/skill_utils.py (EXCLUDED_SKILL_DIRS), by whatever letter case names them where
+// case does not count (`isEntry`).
 import { join } from "node:path";
-import { WHY, entries, findInside, isDir, isFile, skipUnlessMissing } from "../files.ts";
+import {
+  WHY,
+  findInside,
+  isDir,
+  isEntry,
+  isFile,
+  isOneOf,
+  listInside,
+  readInside,
+  skipUnlessMissing,
+} from "../files.ts";
 import { frontMatter } from "../skills.ts";
-import type { OpenClawSkill, Skipped } from "../types.ts";
+import type { OpenClawSkill, RootSeen, Skipped } from "../types.ts";
 import type { SkillSettings } from "./settings.ts";
 import { HERMES_WHY } from "./why.ts";
 
@@ -30,8 +40,10 @@ const EXCLUDED = new Set([
   ".ruff_cache",
 ]);
 
+/** A profile's skills, read only while `profile` still leads where it was seen (`seen`). */
 export function readHermesSkills(
   profile: string,
+  seen: RootSeen,
   settings: SkillSettings,
   skipped: Skipped[],
 ): OpenClawSkill[] {
@@ -49,29 +61,45 @@ export function readHermesSkills(
       why: HERMES_WHY.outsideHome,
     });
   }
-  const walk = (dir: string) => {
-    for (const entry of entries(dir)) {
+  // Each folder is listed, and each entry it gives used, only while it is the one below the
+  // profile it was (`listInside`).
+  const walk = (rel: string) => {
+    const dir = join(profile, rel);
+    const listed = listInside(profile, seen, rel);
+    if (!Array.isArray(listed)) {
+      skipUnlessMissing(skipped, "skills", dir, listed);
+      return;
+    }
+    for (const entry of listed) {
       const path = join(dir, entry.name);
       if (entry.isSymbolicLink()) skipped.push({ what: "skill", where: path, why: WHY.link });
-      else if (!entry.isDirectory() || EXCLUDED.has(entry.name))
+      else if (!entry.isDirectory() || isOneOf(dir, entry.name, EXCLUDED))
         skipped.push({
           what: entry.isDirectory() ? "folder" : "file",
           where: path,
           why: WHY.notTaken,
         });
-      else if (dir === top.path && entry.name === "_org")
+      else if (rel === "skills" && isEntry(dir, entry.name, "_org"))
         skipped.push({ what: "skills", where: path, why: HERMES_WHY.org });
-      else readSkill(path, entry.name);
+      else readSkill(join(rel, entry.name), entry.name);
     }
   };
-  const readSkill = (dir: string, folder: string) => {
-    const file = findInside(dir, "SKILL.md");
-    if ("why" in file && file.why === WHY.missing) return walk(dir);
+  const readSkill = (rel: string, folder: string) => {
+    const dir = join(profile, rel);
+    const file = findInside(profile, join(rel, "SKILL.md"));
+    if ("why" in file && file.why === WHY.missing) return walk(rel);
     if (!isFile(file) || file.stat.size > MAX_SKILL_BYTES) {
       skipped.push({ what: "skill", where: dir, why: "why" in file ? file.why : WHY.unreadable });
       return;
     }
-    const front = frontMatter(readFileSync(file.path, "utf8"));
+    // Read from the profile down, so a folder on the way a link took the place of since the walk
+    // is refused.
+    const read = readInside(profile, seen, join(rel, "SKILL.md"), MAX_SKILL_BYTES);
+    if ("why" in read) {
+      skipped.push({ what: "skill", where: dir, why: read.why });
+      return;
+    }
+    const front = frontMatter(read.toString("utf8"));
     const name = front.name ?? folder;
     if (skills.some((each) => each.name === name)) {
       skipped.push({ what: "skill", where: dir, why: "a skill of the same name comes first" });
@@ -85,6 +113,6 @@ export function readHermesSkills(
       ...(settings.disabled.has(name) ? { disabled: true } : {}),
     });
   };
-  walk(top.path);
+  walk("skills");
   return skills;
 }

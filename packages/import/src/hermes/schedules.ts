@@ -2,10 +2,9 @@
 // interval or on a cron expression. A job that runs a script or watches something is reported
 // with its kind. The file's shapes, the job fields and when a job counts as on follow Hermes's
 // cron/jobs.py. The job belongs to the profile whose folder holds the file.
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { WHY, findInside, isFile, skipUnlessMissing } from "../files.ts";
-import type { OpenClawSchedule, OpenClawScheduleWhen, Skipped } from "../types.ts";
+import { WHY, findInside, isFile, readInside, skipUnlessMissing } from "../files.ts";
+import type { OpenClawSchedule, OpenClawScheduleWhen, RootSeen, Skipped } from "../types.ts";
 import { HERMES_WHY, record, text } from "./why.ts";
 
 const MAX_JOBS_BYTES = 16 * 1024 * 1024;
@@ -38,6 +37,7 @@ function when(schedule: unknown, tz: string | undefined): OpenClawScheduleWhen |
 
 export function readHermesSchedules(
   profile: string,
+  seen: RootSeen,
   owner: { home: string; agent: string },
   skipped: Skipped[],
 ): OpenClawSchedule[] {
@@ -49,8 +49,9 @@ export function readHermesSchedules(
   }
   let data: unknown;
   try {
-    if (found.stat.size > MAX_JOBS_BYTES) throw new Error("too large");
-    data = JSON.parse(readFileSync(found.path, "utf8"));
+    const read = readInside(profile, seen, "cron/jobs.json", MAX_JOBS_BYTES);
+    if ("why" in read) throw new Error(read.why);
+    data = JSON.parse(read.toString("utf8"));
   } catch {
     skipped.push({ what: "schedules", where, why: WHY.unreadable });
     return [];

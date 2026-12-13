@@ -100,7 +100,7 @@ describe("reading a chat's messages later", () => {
     expect(chat.skipped).toEqual([
       {
         what: "messages",
-        where: `${dir}/${DB} (agent:main:main)`,
+        where: `${join(dir, DB)} (agent:main:main)`,
         why: "could not be read",
         left: "unreadableChats",
         count: 1,

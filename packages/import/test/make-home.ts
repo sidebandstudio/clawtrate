@@ -3,8 +3,11 @@
 // never come over.
 import { createHash } from "node:crypto";
 import {
+  closeSync,
+  constants,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readdirSync,
   readlinkSync,
@@ -31,6 +34,22 @@ export type MadeHome = {
 export function write(path: string, content: string | Uint8Array): void {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, content);
+}
+
+/** libuv's UV_FS_O_EXLOCK, which Node does not name: on Windows, an open that shares nothing. */
+const NO_SHARING = 0x10000000;
+
+/**
+ * On Windows, opens `path`, a file or a folder, sharing nothing, as another program can. Until the
+ * returned function closes it, another open of the file fails (EBUSY) and the folder can't be
+ * listed. Calling it again does nothing.
+ */
+export function holdAlone(path: string): () => void {
+  let fd: number | undefined = openSync(path, constants.O_RDONLY | NO_SHARING);
+  return () => {
+    if (fd !== undefined) closeSync(fd);
+    fd = undefined;
+  };
 }
 
 /** Every item of `items`, read to the end. */
