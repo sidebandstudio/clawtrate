@@ -185,7 +185,7 @@ export class AcpSession implements AgentSession {
     if (refused !== undefined) {
       this.#end(turn, { failure: refused });
       // A set left unanswered may still be applied after a later one, in an order nothing proves:
-      // this process is ended, and the conversation is opened again with its settings confirmed.
+      // the process is retired and the session is closed. Reopening is not implemented here.
       if (refused.kind === "no_answer") await this.close();
       return;
     }
