@@ -1434,9 +1434,15 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   /**
    * Of the run's bots, how many went (or were already gone), how many it stopped before, and how
    * many it sent a removal for whose outcome the engine never confirmed. A bot already here went
-   * once each chat the run made for it went, or was `kept`: written in since.
+   * once each chat the run made for it went, or stayed: `kept`, written in since, or `changed`.
    */
-  importUndo: { removed: number; notRemoved: number; unsure: number; kept?: number };
+  importUndo: {
+    removed: number;
+    notRemoved: number;
+    unsure: number;
+    kept?: number;
+    changed?: number;
+  };
   loadModelCatalog: ModelList;
   refreshModels: ModelRefresh;
   checkLock: void;

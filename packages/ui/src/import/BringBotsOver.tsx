@@ -29,6 +29,7 @@ import {
   runEnded,
   runsOn,
   tickedAtFirst,
+  unsureLine,
   type BringOver,
   type BringRun,
   type Found,
@@ -581,14 +582,6 @@ function shown(run: BringRun, bots: readonly Bot[]) {
   return { ids, unsure, rows, counted, left };
 }
 
-/** The bot named in an unconfirmed removal, when there is one bot; null for several. */
-const unsureNameOf = (run: BringRun): string | null => {
-  const unsure = run.unsure ?? [];
-  return unsure.length === 1
-    ? run.bots.find((bot) => bot.source === unsure[0])?.name.trim() || null
-    : null;
-};
-
 /**
  * A start the engine never confirmed, with the sheet open: the bots an earlier run brought are
  * listed as information, and it says the import may still be running; nothing to press but Close.
@@ -647,7 +640,6 @@ function Landed({
   const canUndo =
     run.unconfirmed !== true &&
     (run.bots.some((bot) => !bot.before && ids.has(bot.source)) || addedChats(run) > 0);
-  const unsureName = unsureNameOf(run);
   return (
     <>
       {here.length > 0 && (
@@ -662,7 +654,11 @@ function Landed({
                 <div className="fr-grow">
                   <p className="fr-name">{bot.name}</p>
                   <p className="fr-line">
-                    {unconfirmed ? W.removalUnconfirmed : cameLine(run, bot.source, bot)}
+                    {unconfirmed
+                      ? bot.before
+                        ? W.chatRemovalUnconfirmed
+                        : W.removalUnconfirmed
+                      : cameLine(run, bot.source, bot)}
                   </p>
                 </div>
                 {!run.undoing && openable && (
@@ -683,7 +679,7 @@ function Landed({
       {paused && <p className="other-fine bring-fine">{W.pausedNote(run.product)}</p>}
       {unsure.length > 0 && !run.undoing ? (
         <p className="other-fine bring-fine" role="status" data-testid="bring-undo-unsure">
-          {W.removalUnsure(unsureName)}
+          {unsureLine(run)}
         </p>
       ) : (
         run.undone &&
@@ -856,7 +852,8 @@ export function BringBotsOver({
           void over.undo().then((done) => {
             if (done === false) return;
             over.clear();
-            setRemoved(W.removed(made.length, chats - done.kept, done.kept, run.product));
+            const { kept, changed } = done;
+            setRemoved(W.removed(made.length, chats - kept - changed, kept, changed, run.product));
             setView({ at: "sources" });
             onAgain();
           });

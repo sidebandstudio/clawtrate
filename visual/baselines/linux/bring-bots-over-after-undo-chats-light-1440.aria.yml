@@ -39,7 +39,7 @@
 - dialog "Bring your bots over":
   - heading "Bring your bots over" [level=2]
   - button "Close"
-  - paragraph: Removed the 1 bot and 5 chats brought over, and kept 1 chat that has new messages. Nothing changed in OpenClaw.
+  - paragraph: Removed the 1 bot and 4 chats brought over. Kept 1 chat that has new messages. Kept 1 chat that changed after it was brought over. Nothing changed in OpenClaw.
   - list:
     - listitem:
       - paragraph: OpenClaw

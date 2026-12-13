@@ -88,7 +88,7 @@ const idle: BringOver = {
   run: null,
   start: () => {},
   stop: () => {},
-  undo: async () => ({ kept: 0 }),
+  undo: async () => ({ kept: 0, changed: 0 }),
   clear: () => {},
   retry: () => {},
   startUnsure: false,
@@ -413,7 +413,7 @@ describe("the desk's round 2", () => {
   });
 
   it("after Undo, the sources with what went, in the lede's place", () => {
-    const html = text(sheet({ removed: BRING_WORDS.removed(4, 0, 0, "openclaw") }));
+    const html = text(sheet({ removed: BRING_WORDS.removed(4, 0, 0, 0, "openclaw") }));
     expect(html).toContain(
       "\nBring your bots over\nRemoved the 4 bots brought over. Nothing changed in OpenClaw.\n",
     );
@@ -608,14 +608,17 @@ describe("the desk's round 3", () => {
     expect(text(sheet({ run: { ...filled(2), undone: { removed: 0, total: 0 } } }))).toContain(
       "\nUndo didn't finish. Press Undo to try again.\n",
     );
-    expect(BRING_WORDS.removed(0, 2, 0, "openclaw")).toBe(
+    expect(BRING_WORDS.removed(0, 2, 0, 0, "openclaw")).toBe(
       "Removed the 2 chats brought over. Nothing changed in OpenClaw.",
     );
-    expect(BRING_WORDS.removed(4, 1, 2, "openclaw")).toBe(
-      "Removed the 4 bots and 1 chat brought over, and kept 2 chats that have new messages. Nothing changed in OpenClaw.",
+    expect(BRING_WORDS.removed(4, 1, 2, 0, "openclaw")).toBe(
+      "Removed the 4 bots and 1 chat brought over. Kept 2 chats that have new messages. Nothing changed in OpenClaw.",
     );
-    expect(BRING_WORDS.removed(0, 0, 1, "hermes")).toBe(
-      "Kept 1 chat brought over that has new messages. Nothing changed in Hermes.",
+    expect(BRING_WORDS.removed(0, 0, 1, 1, "hermes")).toBe(
+      "Kept 1 chat that has new messages. Kept 1 chat that changed after it was brought over. Nothing changed in Hermes.",
+    );
+    expect(BRING_WORDS.removed(1, 0, 0, 2, "openclaw")).toBe(
+      "Removed the 1 bot brought over. Kept 2 chats that changed after they were brought over. Nothing changed in OpenClaw.",
     );
   });
 
@@ -694,6 +697,21 @@ describe("the desk's round 3", () => {
     const both = run({ unsure: ["Otto", "Wren"].map((name) => preview(name).source) });
     expect(text(sheet({ run: both }))).toContain(
       "\nWe couldn't confirm which bots were removed. Check the bot list before trying Undo again.\n",
+    );
+    // Otto was here before, and only the chats brought to it were being removed.
+    const chats = run({
+      bots: [
+        { ...preview("Otto"), agent: "claude", before: true },
+        { ...preview("Wren"), agent: "claude" },
+      ],
+      unsure: [preview("Otto").source],
+    });
+    expect(text(sheet({ run: chats }))).toContain("\nOtto\nChat removal unconfirmed\n");
+    expect(text(sheet({ run: chats }))).toContain(
+      "\nWe couldn't confirm whether the chats brought over to Otto were removed. Check Otto before trying Undo again.\n",
+    );
+    expect(text(sheet({ run: { ...chats, unsure: both.unsure ?? [] } }))).toContain(
+      "\nWe couldn't confirm which bots and chats were removed. Check the bot list before trying Undo again.\n",
     );
     expect(text(sheet({ run: run({}) }))).toContain("\nUndo\n");
     expect(text(sheet({ run: run({ unconfirmed: true }) }))).not.toContain("\nUndo\n");

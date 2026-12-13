@@ -920,7 +920,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
       const whole = bridged();
       whole.hold.start("home", "openclaw", [BOT, SCOUT]);
       await settle();
-      expect(await whole.hold.undo()).toEqual({ kept: 0 });
+      expect(await whole.hold.undo()).toEqual({ kept: 0, changed: 0 });
       expect(of(whole.calls, "importUndo")).toEqual([
         "1 importUndo import-1",
         "1 importUndo import-2",
@@ -952,7 +952,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
       expect(await run.hold.undo()).toBe(false);
       run.move(1);
     }
-    expect(await run.hold.undo()).toEqual({ kept: 0 });
+    expect(await run.hold.undo()).toEqual({ kept: 0, changed: 0 });
     expect(of(run.calls, "importUndo")).toEqual(["1 importUndo import-1", "1 importUndo import-1"]);
     // Nothing went to machine 2, and no run started again.
     expect(run.calls.filter((call) => call.startsWith("2 "))).toEqual([]);
@@ -966,7 +966,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
       { ...SCOUT, agent: "claude" as const, before: true },
     ];
     const answers = [
-      { removed: 1, notRemoved: 0, kept: 1 },
+      { removed: 1, notRemoved: 0, kept: 1, changed: 1 },
       { removed: 0, notRemoved: 1 },
       { removed: 1, notRemoved: 0, kept: 1 },
     ];
@@ -993,33 +993,44 @@ describe("where a bringing over is shown, and what it says it did", () => {
     expect(run.hold.run).toMatchObject({
       went: [BOT.source],
       kept: 1,
+      changed: 1,
       undone: { removed: 0, total: 0 },
     });
-    expect(await run.hold.undo()).toEqual({ kept: 2 });
+    expect(await run.hold.undo()).toEqual({ kept: 2, changed: 1 });
     expect(sent).toEqual([[BOT.source], [SCOUT.source], [SCOUT.source]]);
   });
 
-  it("asks again for a chat's removal whose answer the window lost", async () => {
-    let presses = 0;
-    const run = bridged((step) => {
-      if (step.type === "importResult")
-        return Promise.resolve({
-          ...doneAs("import-1"),
-          bots: [{ ...doneAs("import-1").bots[0]!, added: 1 }],
-        });
-      if (step.type !== "importUndo") return undefined;
-      presses += 1;
-      return presses === 1
-        ? Promise.reject(new HostReplyLost())
-        : Promise.resolve({ removed: 1, notRemoved: 0 });
-    });
-    run.hold.start("home", "openclaw", [{ ...BOT, before: true }]);
-    await settle();
-    expect(await run.hold.undo()).toBe(false);
-    expect(run.hold.run?.unsure).toEqual([]);
-    expect(await run.hold.undo()).toEqual({ kept: 0 });
-    expect(presses).toBe(2);
-  });
+  it.each([
+    ["lost on the way to the window", () => Promise.reject(new HostReplyLost())],
+    [
+      "never confirmed by the engine",
+      () => Promise.resolve({ removed: 0, notRemoved: 0, unsure: 1 }),
+    ],
+  ])(
+    "says a chat's removal whose answer was %s is unsure, and never sends it again",
+    async (_, answer) => {
+      let presses = 0;
+      const run = bridged((step) => {
+        if (step.type === "importResult")
+          return Promise.resolve({
+            ...doneAs("import-1"),
+            bots: [{ ...doneAs("import-1").bots[0]!, added: 1 }],
+          });
+        if (step.type !== "importUndo") return undefined;
+        presses += 1;
+        return answer();
+      });
+      run.hold.start("home", "openclaw", [{ ...BOT, before: true }]);
+      await settle();
+      expect(await run.hold.undo()).toBe(false);
+      expect(run.hold.run?.unsure).toEqual([BOT.source]);
+      expect(noticeOf(run.hold.run)?.text).toBe(
+        `We couldn't confirm whether the chats brought over to ${BOT.name} were removed. Check ${BOT.name} before trying Undo again.`,
+      );
+      expect(await run.hold.undo()).toBe(false);
+      expect(presses).toBe(1);
+    },
+  );
 
   it.each(["cleared", "replaced by a new run", "gone with the shell"])(
     "sends no second Undo once the bringing over is %s",
@@ -1158,7 +1169,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
     expect(await run.hold.undo()).toBe(false);
     // Pebble went; the person puts it back; Undo is pressed again: only Scout's removal goes.
     run.on.listed = ["pebble", "scout"];
-    expect(await run.hold.undo()).toEqual({ kept: 0 });
+    expect(await run.hold.undo()).toEqual({ kept: 0, changed: 0 });
     expect(of(run.calls, "importUndo")).toEqual([
       "1 importUndo import-1",
       "1 importUndo import-2",
@@ -1182,7 +1193,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
     expect(run.hold.run).toMatchObject({ unsure: [BOT.source], went: [SCOUT.source] });
     // No longer listed: it went, and Undo is done, sending nothing more.
     run.on.listed = [];
-    expect(await run.hold.undo()).toEqual({ kept: 0 });
+    expect(await run.hold.undo()).toEqual({ kept: 0, changed: 0 });
     expect(of(run.calls, "importUndo")).toEqual(["1 importUndo import-1", "1 importUndo import-2"]);
   });
 
@@ -1231,7 +1242,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
     expect(run.hold.run).toMatchObject({ unsure: [BOT.source] });
     // The current list, read on this connection, no longer has it: it went.
     run.on.listedAt = undefined;
-    expect(await run.hold.undo()).toEqual({ kept: 0 });
+    expect(await run.hold.undo()).toEqual({ kept: 0, changed: 0 });
     expect(of(run.calls, "importUndo")).toEqual(["1 importUndo import-1"]);
   });
 
@@ -1312,7 +1323,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
           expect(run.hold.run?.results.map((each) => each.id)).toEqual(["import-1", "import-2"]);
           expect(runEnded(run.hold.run!)).toBe(true);
           expect(of(run.calls, "importUndo")).toEqual([]);
-          expect(await run.hold.undo()).toEqual({ kept: 0 });
+          expect(await run.hold.undo()).toEqual({ kept: 0, changed: 0 });
           expect(of(run.calls, "importUndo")).toEqual([
             "1 importUndo import-1",
             "1 importUndo import-2",
@@ -1392,7 +1403,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
     );
     run.hold.start("home", "openclaw", [BOT, { ...SCOUT, agent: "claude" }]);
     await settle();
-    expect(await run.hold.undo()).toEqual({ kept: 0 });
+    expect(await run.hold.undo()).toEqual({ kept: 0, changed: 0 });
     expect(of(run.calls, "importUndo")).toEqual(["1 importUndo import-1"]);
   });
 
@@ -1519,7 +1530,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
       expect(of(run.calls, "importStart")).toHaveLength(2);
       if (then === "Undo") {
         // Undo went only once the stopped run ended, and removed both runs' bots.
-        expect(await undone).toEqual({ kept: 0 });
+        expect(await undone).toEqual({ kept: 0, changed: 0 });
         expect(of(run.calls, "importUndo")).toEqual([
           "1 importUndo import-1",
           "1 importUndo import-2",

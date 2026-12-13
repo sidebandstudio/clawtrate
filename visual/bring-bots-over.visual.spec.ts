@@ -711,7 +711,7 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("after-undo"));
       });
 
-      test("after Undo of a run again later: its chats went, one written in since stayed", async ({
+      test("after Undo of a run again later: its chats went, one written in and one changed since stayed", async ({
         page,
       }) => {
         const opened = await choose(page, theme, AGAIN);
@@ -741,7 +741,7 @@ for (const theme of ["dark", "light"] as const) {
           },
           importUndo: {
             each: [
-              { removed: 1, notRemoved: 0, unsure: 0, kept: 1 },
+              { removed: 1, notRemoved: 0, unsure: 0, kept: 1, changed: 1 },
               { removed: 1, notRemoved: 0, unsure: 0 },
             ],
           },
@@ -750,7 +750,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(opened.getByRole("heading", { name: "2 bots are here" })).toBeVisible();
         await opened.getByRole("button", { name: "Undo" }).click();
         await expect(opened.getByTestId("bring-removed")).toHaveText(
-          "Removed the 1 bot and 5 chats brought over, and kept 1 chat that has new messages. Nothing changed in OpenClaw.",
+          "Removed the 1 bot and 4 chats brought over. Kept 1 chat that has new messages. Kept 1 chat that changed after it was brought over. Nothing changed in OpenClaw.",
         );
         await picture(page, name("after-undo-chats"));
       });

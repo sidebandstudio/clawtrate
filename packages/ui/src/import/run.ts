@@ -326,11 +326,26 @@ export type BringRun = {
   went?: string[];
   /** The chats an Undo left, written in since they came: said once Undo is done. */
   kept?: number;
-  /** The bots Undo sent a removal for that the engine never confirmed, by source. */
+  /** The chats an Undo left, changed here since they came: said once Undo is done. */
+  changed?: number;
+  /** The bots Undo sent a removal for, of the bot or a chat, that the engine never confirmed. */
   unsure?: string[];
   /** An Undo that stopped before it finished: how many of the bots it was to remove went. */
   undone?: { removed: number; total: number };
 };
+
+/**
+ * The removals Undo sent that the engine never confirmed: by the bot's name when there is one, and
+ * as chats when one is a bot already here.
+ */
+export function unsureLine(run: BringRun): string {
+  const unsure = run.bots.filter((bot) => (run.unsure ?? []).includes(bot.source));
+  const name = unsure.length === 1 ? unsure[0]!.name.trim() || null : null;
+  return BRING_WORDS.removalUnsure(
+    name,
+    unsure.some((bot) => bot.before),
+  );
+}
 
 /** Whether a bringing over has ended: nothing under way, next, or still starting. */
 export const runEnded = (run: BringRun): boolean =>
@@ -347,14 +362,7 @@ export function noticeOf(run: BringRun | null): { text: string; partway: boolean
   if (run === null || !runEnded(run) || run.stopped || run.unconfirmed === true) return null;
   // An Undo under way, or one that stopped: said as its panel says it, with no total.
   if (run.undoing) return { text: BRING_WORDS.undoing, partway: false };
-  const unsure = run.unsure ?? [];
-  if (unsure.length > 0) {
-    const name =
-      unsure.length === 1
-        ? run.bots.find((bot) => bot.source === unsure[0])?.name.trim() || null
-        : null;
-    return { text: BRING_WORDS.removalUnsure(name), partway: false };
-  }
+  if ((run.unsure ?? []).length > 0) return { text: unsureLine(run), partway: false };
   if (run.undone !== undefined)
     return {
       text: BRING_WORDS.undoStopped(run.undone.removed, run.undone.total),
@@ -475,7 +483,9 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
   /** The shell is gone: nothing is sent any more. */
   const gone = useRef(false);
   /** An Undo pressed while a run was starting: it waits for the bringing over to end. */
-  const undoAfter = useRef<((done: false | { kept: number }) => void) | null>(null);
+  const undoAfter = useRef<((done: false | { kept: number; changed: number }) => void) | null>(
+    null,
+  );
   /** The import the shell shows running, as of the last draw. */
   const shown = useRef(running);
   /** The one read again that waits (`RECHECK_MS`), if any. */
@@ -794,9 +804,10 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
    * going stops it between any two. A bot it removed, or found gone, is never removed again by a
    * later press, even once put back; nor one whose removal the engine never confirmed, which a
    * later press counts as gone only once the bot list no longer has it. Once all of them went, how
-   * many chats it kept; otherwise false, and the run says what went and what isn't known.
+   * many chats it kept, written in or changed since; otherwise false, and the run says what went
+   * and what isn't known.
    */
-  const undo = useCallback(async (): Promise<false | { kept: number }> => {
+  const undo = useCallback(async (): Promise<false | { kept: number; changed: number }> => {
     const was = held.current;
     // Bound to the engine the bringing over ran on, not to its run: an Undo that stopped can be
     // pressed again there, and an Undo never starts a run.
@@ -815,7 +826,9 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     // before going out first, and then removes all it made.
     if (!runEnded(was)) {
       if (undoAfter.current !== null) return false;
-      return new Promise<false | { kept: number }>((done) => (undoAfter.current = done));
+      return new Promise<false | { kept: number; changed: number }>(
+        (done) => (undoAfter.current = done),
+      );
     }
     unbind();
     const mark = {};
@@ -867,6 +880,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
         );
     };
     let kept = was.kept ?? 0;
+    let changed = was.changed ?? 0;
     let whole = true;
     each: for (const importId of was.imports) {
       for (const source of of(importId)) {
@@ -877,7 +891,14 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
           break each;
         }
         let out:
-          { removed: number; notRemoved: number; unsure?: number; kept?: number } | undefined;
+          | {
+              removed: number;
+              notRemoved: number;
+              unsure?: number;
+              kept?: number;
+              changed?: number;
+            }
+          | undefined;
         try {
           out = await bridge.invoke({
             type: "importUndo",
@@ -886,9 +907,8 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
             stamp: stamp(),
           });
         } catch (error) {
-          // The host's answer lost on the way to the window: not known, never asked again. A
-          // chat's removal is asked again: a later press finds it gone if it went.
-          if (error instanceof HostReplyLost && made.includes(source)) unsure = [...unsure, source];
+          // The host's answer lost on the way to the window: not known, never asked again.
+          if (error instanceof HostReplyLost) unsure = [...unsure, source];
           // Otherwise refused before anything was sent (`importUndo` throws only then): not
           // removed, and a later press may ask again.
           whole = false;
@@ -906,16 +926,18 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
         }
         if ((out?.removed ?? 0) > 0) went.add(source);
         kept += out?.kept ?? 0;
+        changed += out?.changed ?? 0;
       }
     }
     if (undoing.current !== mark) return false;
     undoing.current = null;
-    if (whole && unsure.length === 0) return { kept };
+    if (whole && unsure.length === 0) return { kept, changed };
     put({
       ...rest,
       undoing: false,
       went: [...went],
       kept,
+      changed,
       unsure,
       undone: {
         removed: [...went].filter((source) => made.includes(source)).length,

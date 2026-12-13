@@ -10,7 +10,7 @@ import {
   type ImportProduct,
   type ReadStamp,
 } from "@clawtrate/core";
-import { CHAT_WRITTEN_IN } from "@clawtrate/engine/wire";
+import { CHAT_CHANGED, CHAT_WRITTEN_IN } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal } from "../requests.ts";
@@ -89,7 +89,7 @@ interface Result {
     botId: string | null;
     made?: true;
     /** For a bot already here: the tasks that run made for it, by id. */
-    added?: Record<string, number>;
+    added?: Record<string, unknown>;
     came: Counts;
     left: Counts;
   }[];
@@ -223,7 +223,8 @@ export const IMPORT_COMMANDS = {
   // The bots of `sources` the run made, each removed with its chats and routines. Made by the run
   // is the engine's record (`made`), never a screen's. One an earlier run made, which this run only
   // added to, stays, and loses only the chats this run made for it (`added`), but for one written
-  // in since, which it keeps. One the engine no longer has (`BOT_GONE_REFUSALS`) counts as removed.
+  // in or changed since, which it keeps. One the engine no longer has (`BOT_GONE_REFUSALS`) counts
+  // as removed.
   // Each removal is sent only while still on the connection the window wrote on, and Undo stops at
   // the first bot it can't remove: not on that connection, refused (a bot at work), not sent, or
   // sent with no confirmation, which it says as `unsure`. Refused before anything is sent, it throws.
@@ -239,11 +240,13 @@ export const IMPORT_COMMANDS = {
     const total = made.length + filled.length;
     let removed = 0;
     let kept = 0;
+    let changed = 0;
     const stoppedAt = (unsure: number) => ({
       removed,
       notRemoved: total - removed - unsure,
       unsure,
       ...(kept > 0 ? { kept } : {}),
+      ...(changed > 0 ? { changed } : {}),
     });
     for (const bot of made) {
       if (!stillOnIt(client, stamp, signal)) return stoppedAt(0);
@@ -258,23 +261,35 @@ export const IMPORT_COMMANDS = {
       }
       removed += 1;
     }
+    // A bot already here counts once every chat the run added to it went, or stayed as written
+    // in or changed since; each chat's removal is sent and judged as a bot's is above.
     for (const bot of filled) {
       let written = 0;
+      let altered = 0;
       for (const taskId of Object.keys(bot.added!)) {
         if (!stillOnIt(client, stamp, signal)) return stoppedAt(0);
         try {
           await client.command("import.undo.task", { importId, taskId });
         } catch (error) {
-          // Not confirmed, it is sent again by a later press, which finds the chat gone if it went.
-          if (!(error instanceof EngineRefusal)) return stoppedAt(0);
-          if (error.reason === CHAT_WRITTEN_IN) written += 1;
-          else if (error.reason !== TASK_GONE) return stoppedAt(0);
+          const taken = error instanceof OutcomeUnknownError && error.made !== undefined;
+          if (error instanceof OutcomeUnknownError && !taken) return stoppedAt(1);
+          const reason = error instanceof EngineRefusal ? error.reason : undefined;
+          if (reason === CHAT_WRITTEN_IN) written += 1;
+          else if (reason === CHAT_CHANGED) altered += 1;
+          else if (!taken && reason !== TASK_GONE) return stoppedAt(0);
         }
       }
       kept += written;
+      changed += altered;
       removed += 1;
     }
-    return { removed, notRemoved: 0, unsure: 0, ...(kept > 0 ? { kept } : {}) };
+    return {
+      removed,
+      notRemoved: 0,
+      unsure: 0,
+      ...(kept > 0 ? { kept } : {}),
+      ...(changed > 0 ? { changed } : {}),
+    };
   },
 } satisfies Handlers;
 
