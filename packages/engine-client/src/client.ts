@@ -36,6 +36,7 @@ import {
   applyLive,
   fromSnapshot,
   excerptWithoutOwn,
+  runningTurn,
   shownRecord,
   withEarlier,
   withoutOwn,
@@ -757,8 +758,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       // Where the engine will put it, by what the record holds now: into the running turn, after
       // the turns waiting, or a turn of its own.
       const turns = records.get(taskId)?.turns ?? [];
-      const running = turns.find((turn) => turn.status === "running");
-      const steer = running?.canSteer === true && !running.stopRequested ? running : undefined;
+      const running = runningTurn(records.get(taskId));
+      const steer = running?.steers ? running.turn : undefined;
       const busy = turns.some((turn) => turn.status === "running" || turn.status === "queued");
       // A question waiting for its answer holds it, in the place held messages wait.
       const drawn = store.get().transcripts[taskId];

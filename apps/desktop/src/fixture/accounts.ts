@@ -193,10 +193,10 @@ export type AccountParams = {
   picturesave:
     "hold" | "refused" | "unconfirmed" | "release" | "changed" | "nobot" | "config" | null;
   /**
-   * How a name or label typed where a bot is shown is answered (bots.md section 25): never, a label
-   * when the page answers it (`heldLabels.get(label)(refused)`, so held saves land in the order a
-   * test chooses), refused by the gateway, or changed elsewhere first (the bot is then called
-   * "Juniper Two", or labelled "Writing").
+   * How a name or label typed where a bot is shown is answered (bots.md section 25): never, when
+   * the page answers it (`heldSaves.get(text)(refused)`, so held saves land in the order a test
+   * chooses), refused by the gateway, or changed elsewhere first (the bot is then called "Juniper
+   * Two", or labelled "Writing").
    */
   botedit: "hold" | "release" | "refused" | "elsewhere" | null;
   /**
@@ -2501,12 +2501,20 @@ export function accountCommand(
       const state = get();
       const bot = state.bots.find((each) => each.id === command.botId);
       if (!bot) return Promise.reject(new Error("This bot is no longer on the gateway."));
-      if (params.botedit === "refused")
-        return Promise.reject(
-          new Error(
-            `${command.type === "renameBot" ? "agents.update" : "config.patch"}: INVALID_REQUEST (a gateway's own words)`,
-          ),
-        );
+      const refusal = `${command.type === "renameBot" ? "agents.update" : "config.patch"}: INVALID_REQUEST (a gateway's own words)`;
+      if (params.botedit === "refused") return Promise.reject(new Error(refusal));
+      // `release`: held until the page answers it, saved or refused, by the text sent.
+      const answer = <T>(text: string, save: () => T) =>
+        params.botedit === "release"
+          ? new Promise<T>((resolve, reject) => {
+              const page = globalThis as unknown as {
+                heldSaves?: Map<string, (refused: boolean) => void>;
+              };
+              (page.heldSaves ??= new Map()).set(text, (refused) =>
+                refused ? reject(new Error(refusal)) : resolve(save()),
+              );
+            })
+          : Promise.resolve(save());
       if (command.type === "renameBot") {
         const name = command.name.replace(/\s+/g, " ").trim();
         if (params.botedit === "elsewhere" && command.seen !== "Juniper Two") {
@@ -2518,47 +2526,50 @@ export function accountCommand(
           });
           return Promise.reject(new Error(renamedElsewhere(command.seen, "Juniper Two")));
         }
-        const run = runTag(`fixture\n${bot.id}\n${name}`);
-        const at = Date.now();
-        set({
-          ...state,
-          bots: state.bots.map((each) => (each.id === bot.id ? { ...each, name } : each)),
-          botNames: [
-            ...(state.botNames ?? []).filter((each) => each.botId !== bot.id),
-            {
-              botId: bot.id,
-              from: bot.name,
-              to: name,
-              stamp: command.stamp,
-              run,
-              whose: "person",
-              source: null,
-              status: "renamed",
-              reason: null,
-              after: null,
-              error: null,
-            },
-          ],
-          botNameRecord: {
-            stamp: command.stamp,
-            changes: [
-              ...(state.botNameRecord?.changes ?? []),
+        return answer(name, () => {
+          const now = get();
+          const from = now.bots.find((each) => each.id === bot.id)?.name ?? bot.name;
+          const run = runTag(`fixture\n${bot.id}\n${name}`);
+          const at = Date.now();
+          set({
+            ...now,
+            bots: now.bots.map((each) => (each.id === bot.id ? { ...each, name } : each)),
+            botNames: [
+              ...(now.botNames ?? []).filter((each) => each.botId !== bot.id),
               {
-                bot: bot.id,
-                field: "name",
-                from: bot.name,
+                botId: bot.id,
+                from,
                 to: name,
-                at,
+                stamp: command.stamp,
                 run,
                 whose: "person",
                 source: null,
-                file: runTag(bot.name),
-                done: at,
+                status: "renamed",
+                reason: null,
+                after: null,
+                error: null,
               },
             ],
-          },
+            botNameRecord: {
+              stamp: command.stamp,
+              changes: [
+                ...(now.botNameRecord?.changes ?? []),
+                {
+                  bot: bot.id,
+                  field: "name",
+                  from,
+                  to: name,
+                  at,
+                  run,
+                  whose: "person",
+                  source: null,
+                  file: runTag(from),
+                  done: at,
+                },
+              ],
+            },
+          });
         });
-        return Promise.resolve();
       }
       const label = command.label.replace(/\s+/g, " ").trim() || null;
       if (params.botedit === "elsewhere" && command.seen !== "Writing") {
@@ -2570,26 +2581,14 @@ export function accountCommand(
         });
         return Promise.reject(new Error(labelChangedElsewhere("Writing")));
       }
-      const save = () => {
+      return answer(label ?? "", () => {
         const now = get();
         set({
           ...now,
           bots: now.bots.map((each) => (each.id === bot.id ? { ...each, theme: label } : each)),
         });
         return { label, confirmed: true };
-      };
-      if (params.botedit === "release")
-        return new Promise((resolve, reject) => {
-          const page = globalThis as unknown as {
-            heldLabels?: Map<string, (refused: boolean) => void>;
-          };
-          (page.heldLabels ??= new Map()).set(label ?? "", (refused) =>
-            refused
-              ? reject(new Error("config.patch: INVALID_REQUEST (a gateway's own words)"))
-              : resolve(save()),
-          );
-        });
-      return Promise.resolve(save());
+      });
     }
     case "clearBotOrder": {
       // As the engine ends a press (`clearOrder`): the state from the read after it.

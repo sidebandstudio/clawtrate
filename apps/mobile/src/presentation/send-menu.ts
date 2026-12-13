@@ -38,9 +38,17 @@ export const SEND_MENU_WORDS = {
 /** The widest the mode word's pill is: its word shrinks to fit, so the composer stays one row. */
 export const MODE_WORD_MAX = 80;
 
-/** The menu's items, the desktop's (`Composer.tsx`, `menuEntries`); `files`: the draft has some. */
-export function sendMenu(view: Pick<ComposerView, "menu" | "mode">, files: boolean): SendItem[] {
-  const items: SendItem[] =
+/**
+ * The menu's items, the desktop's (`Composer.tsx`, `menuEntries`); `files`: the draft has some. On
+ * the engine a message sent during a run steers or waits as the engine decides (`decided`), so
+ * only that one of the two is offered.
+ */
+export function sendMenu(
+  view: Pick<ComposerView, "menu" | "mode">,
+  files: boolean,
+  decided: "steer" | "queue" | null = null,
+): SendItem[] {
+  const modes: SendItem[] =
     view.menu === "idle"
       ? [{ choice: "send", label: sendName("send"), checked: false }]
       : [
@@ -49,6 +57,10 @@ export function sendMenu(view: Pick<ComposerView, "menu" | "mode">, files: boole
             : { choice: "steer", label: sendName("steer"), checked: view.mode === "steer" },
           { choice: "queue", label: sendName("queue"), checked: view.mode === "queue" },
         ];
+  const items =
+    decided === null
+      ? modes
+      : modes.filter((item) => item.choice !== (decided === "steer" ? "queue" : "steer"));
   if (files) return items;
   return [...items, { choice: "new-task", label: SEND_MENU_WORDS.newTask, checked: false }];
 }

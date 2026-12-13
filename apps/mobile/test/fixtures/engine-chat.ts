@@ -286,6 +286,7 @@ export async function engineChat(
       ({
         client: me.client,
         engine: true,
+        work: me.client,
         send: (command: BridgeCommand) => {
           commands.push(command);
           return session.apply(command);

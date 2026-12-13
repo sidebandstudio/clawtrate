@@ -36,6 +36,19 @@ export interface TaskRecord {
   begun?: Readonly<Record<string, number>>;
 }
 
+/**
+ * The task's running turn, and whether a message sent now steers it, as the engine's
+ * `message.send` and `queued.send-now` decide: its agent program takes one while it works, and no
+ * Stop was asked of it. A message that doesn't steer waits behind the turns there are, or starts
+ * one.
+ */
+export function runningTurn(
+  record: TaskRecord | undefined,
+): { turn: Turn; steers: boolean } | undefined {
+  const turn = record?.turns.find((each) => each.status === "running");
+  return turn && { turn, steers: turn.canSteer && !turn.stopRequested };
+}
+
 type Snapshot = Extract<ServerFrame, { t: "task.snapshot" }>;
 
 /**
