@@ -766,7 +766,7 @@ describe("F-207: a tapped notification", () => {
       const now = client.store.get();
       client.store.set({
         ...now,
-        connection: { ...now.connection, status: "connected", gatewayId: engineId },
+        connection: { ...now.connection, status: "connected", gatewayId: engineId, connectedAt: 1 },
         discovery: {
           ...now.discovery,
           tasksRead: { gatewayId: engineId, target: 0, connectedAt: 1 },
@@ -795,6 +795,20 @@ describe("F-207: a tapped notification", () => {
     await act(async () => native.tapped!(tap));
     expect(host(root, "Chat")[0]!.props.name).toBe(first.key);
     expect(host(root, "Chat")[0]!.props.place).not.toBe(place);
+  });
+
+  it("closes New bot without losing its draft", async () => {
+    const { root } = await shell();
+    await onEngine();
+    const newBot = () => press(host(root, "Home")[0]!, "onNewBot");
+    await newBot();
+    await act(async () => host(root, "NewBotSheet")[0]!.props.draftState.patch({ name: "Ada" }));
+    await act(async () => native.tapped!(tap));
+    expect(host(root, "NewBotSheet")).toHaveLength(0);
+    expect(host(root, "Chat")[0]!.props.name).toBe(first.key);
+    await act(async () => native.tapped!({ ...tap, taskId: "gone" }));
+    await newBot();
+    expect(host(root, "NewBotSheet")[0]!.props.draftState.draft.name).toBe("Ada");
   });
 
   it("from another engine, or for a task that's gone, opens Home", async () => {

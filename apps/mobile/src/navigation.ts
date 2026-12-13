@@ -102,7 +102,13 @@ export function tappedRoute(
   const { connection, discovery } = state;
   if (connection.status !== "connected" || connection.gatewayId === null) return null;
   if (connection.gatewayId !== tap.engineId) return HOME;
-  if (discovery.tasksRead?.gatewayId !== tap.engineId) return null;
+  const read = discovery.tasksRead;
+  if (
+    read?.gatewayId !== connection.gatewayId ||
+    read.target !== connection.target ||
+    read.connectedAt !== connection.connectedAt
+  )
+    return null;
   const listed = state.tasksByBot[tap.botId]?.some((task) => task.key === tap.taskId);
   return listed ? conversationRoute(state, { botId: tap.botId, key: tap.taskId }) : HOME;
 }

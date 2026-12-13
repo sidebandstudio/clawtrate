@@ -331,6 +331,7 @@ function Screens({
   if (tappedTo) {
     setTap(null);
     setSettingsOpen(false);
+    setNewBotOpen(false);
     if (tappedTo.name === "task") {
       selectTask(tappedTo);
       setTapped((count) => count + 1);

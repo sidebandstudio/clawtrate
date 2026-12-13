@@ -167,7 +167,9 @@ const iosTaps: Taps = {
   listen: (listener) => {
     const subscription = addNotificationResponseReceivedListener((response) => {
       const tap = tapIn(response);
-      if (tap) listener(tap);
+      if (!tap) return;
+      listener(tap);
+      clearLastNotificationResponse();
     });
     return () => subscription.remove();
   },

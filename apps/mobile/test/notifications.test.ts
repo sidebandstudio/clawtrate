@@ -52,6 +52,16 @@ const release = () => {
   for (const deliver of held) deliver();
 };
 
+vi.mock("expo", () => ({
+  requireNativeView: vi.fn(),
+  requireNativeModule: () => ({ isSimulator: () => false, sweep: async () => {} }),
+}));
+vi.mock("expo-application", () => ({}));
+vi.mock("expo-crypto", () => ({ randomUUID, getRandomBytes: randomBytes }));
+vi.mock("expo-document-picker", () => ({}));
+vi.mock("expo-file-system", () => ({ Directory: class {}, Paths: {} }));
+vi.mock("expo-image-picker", () => ({}));
+vi.mock("expo-secure-store", () => ({ WHEN_UNLOCKED_THIS_DEVICE_ONLY: 1 }));
 vi.mock("react-native", () => ({ Settings: { get: () => undefined, set: () => {} } }));
 vi.mock("../src/host/index.ts", () => {
   const storage: KeyValueStore = {
@@ -546,7 +556,31 @@ describe("in the background", () => {
 });
 
 describe("F-207: a tapped notification", () => {
-  it("opens the task its ids name once this engine is back and lists it, and Home for another engine or a task that's gone", async () => {
+  it("cannot replay a live tap on the next launch", async () => {
+    const payload = { engineId: "engine", botId: "ada", taskId: "garden" };
+    const response = { notification: { request: { trigger: { payload } } } };
+    let last: typeof response | null = response;
+    let deliver!: (value: typeof response) => void;
+    vi.doMock("expo-notifications", () => ({
+      addNotificationResponseReceivedListener: (listener: typeof deliver) => {
+        deliver = listener;
+        return { remove: vi.fn() };
+      },
+      getLastNotificationResponse: () => last,
+      clearLastNotificationResponse: () => (last = null),
+    }));
+    const { createIosHost } = await vi.importActual<{ createIosHost(): IosHost }>(
+      "../src/host/index.ts",
+    );
+    const listener = vi.fn();
+    const stop = createIosHost().taps.listen(listener);
+    deliver(response);
+    expect(listener).toHaveBeenCalledWith(payload);
+    stop();
+    expect(createIosHost().taps.launched()).toBeNull();
+  });
+
+  it("opens a task made while the phone was away on the first route after reconnecting", async () => {
     host.push = { sender: sender.url, system };
     host.permission = "granted";
     const runtime = await pair();
@@ -569,20 +603,24 @@ describe("F-207: a tapped notification", () => {
       }[];
       expect(listed.some((device) => device.connected)).toBe(false);
     });
-    await asOwner((owner) => owner.command("message.send", { taskId: key, text: "And now?" }));
+    const { made } = await asOwner((owner) =>
+      owner.command("task.create", { botId, text: "Check the roses" }),
+    );
+    const taskId = made[0]!;
     await vi.waitFor(() => expect(sender.pushed).toHaveLength(1));
     // The sender hands APNs these ids as they came (packages/push-sender).
     const tap = tapOf(sender.pushed[0])!;
-    expect(tap).toEqual({ engineId: engine.engineId, botId, taskId: key });
+    expect(tap).toEqual({ engineId: engine.engineId, botId, taskId });
 
     // Tapped before the engine says welcome: nothing opens yet.
     expect(tappedRoute(tap, runtime.client.state)).toBeNull();
-    runtime.away!(false);
-    const state = await whenState(
+    const firstRoute = whenState(
       runtime.client.store,
       (now) => tappedRoute(tap, now) !== null && now,
     );
-    expect(tappedRoute(tap, state)).toEqual({ name: "task", botId, key });
+    runtime.away!(false);
+    const state = await firstRoute;
+    expect(tappedRoute(tap, state)).toEqual({ name: "task", botId, key: taskId });
     expect(tappedRoute({ ...tap, engineId: "another-engine" }, state)).toBe(HOME);
     expect(tappedRoute({ ...tap, taskId: "a-task-that-is-gone" }, state)).toBe(HOME);
     expect(tappedRoute({ ...tap, botId: "a-bot-that-is-gone" }, state)).toBe(HOME);
