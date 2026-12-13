@@ -1446,8 +1446,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         } else {
           await page.keyboard.press("Escape");
           await expect(settings).toHaveCount(0);
+          // Closed Settings hands focus back on the next frame: only then is the person's own
+          // focus theirs to keep, before the late answer comes.
+          await frames(page);
           kept = page.getByTestId("composer-input");
           await kept.focus();
+          await expect(kept).toBeFocused();
           await answerRemoval(page, 0, { outcome: "kept", home: HOME }, false);
           await frames(page);
           await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
