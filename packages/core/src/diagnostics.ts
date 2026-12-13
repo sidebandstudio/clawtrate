@@ -245,7 +245,8 @@ function mapKept<T>(
 /** `value` with each of `held` shown as `HELD_MARK` in every string it holds; itself when none does. */
 function jsonWithoutHeld(value: unknown, held: readonly string[]): unknown {
   if (typeof value === "string") return scrubHeld(value, held, HELD_MARK);
-  if (Array.isArray(value)) return mapKept(value, undefined, (entry) => jsonWithoutHeld(entry, held));
+  if (Array.isArray(value))
+    return mapKept(value, undefined, (entry) => jsonWithoutHeld(entry, held));
   if (value === null || typeof value !== "object") return value;
   let changed = false;
   const out = Object.fromEntries(
@@ -275,24 +276,27 @@ function stepTextWithoutHeld(shown: StepText | null, held: readonly string[]): S
 }
 
 /**
- * A tool step's arguments, output, result, error and raw call with each of `held` shown as
- * `HELD_MARK`. A reasoning step stays as it is: whether a history read is the same step is told
- * from its text (`sameStep`).
+ * A tool step's arguments, output, result, error, raw call and what its card reads of them, with
+ * each of `held` shown as `HELD_MARK`. A reasoning step stays as it is: whether a history read is
+ * the same step is told from its text (`sameStep`).
  */
 function stepWithoutHeld(step: Step, held: readonly string[]): Step {
   if (step.kind !== "tool") return step;
-  const argsText = stepTextWithoutHeld(step.argsText, held);
-  const output = stepTextWithoutHeld(step.output, held);
-  const result = stepTextWithoutHeld(step.result, held);
-  const error = step.error && scrubHeld(step.error, held, HELD_MARK);
-  const raw = step.raw && rawWithoutHeld(step.raw, held);
-  return argsText === step.argsText &&
-    output === step.output &&
-    result === step.result &&
-    error === step.error &&
-    raw === step.raw
+  const shown = {
+    argsText: stepTextWithoutHeld(step.argsText, held),
+    output: stepTextWithoutHeld(step.output, held),
+    result: stepTextWithoutHeld(step.result, held),
+    error: step.error && scrubHeld(step.error, held, HELD_MARK),
+    raw: step.raw && rawWithoutHeld(step.raw, held),
+    args: jsonWithoutHeld(step.args, held) as Step["args"],
+    details: jsonWithoutHeld(step.details, held) as Step["details"],
+  };
+  const changed = (Object.keys(shown) as (keyof typeof shown)[]).filter(
+    (field) => shown[field] !== step[field],
+  );
+  return changed.length === 0
     ? step
-    : { ...step, argsText, output, result, error, raw };
+    : { ...step, ...Object.fromEntries(changed.map((field) => [field, shown[field]])) };
 }
 
 /** Each bot's tasks with each of `held` shown as `HELD_MARK` in their preview line. */

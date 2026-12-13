@@ -1,7 +1,8 @@
 // A message that repeats a credential this device holds, as every viewer gets it from the client
 // (#1955): the credential shows as `HELD_MARK`, whole and as the gateway's redaction shortens it,
 // in history, in reply quotes, in inter-session messages, in a reply as it streams and in a
-// message read whole for Copy.
+// message read whole for Copy; and in an action's tool output and raw call, a task's preview line
+// and a search snippet (#1993).
 import { describe, expect, it } from "vitest";
 import { ClawtrateClient } from "../src/client.ts";
 import { HELD_MARK, withoutHeld } from "../src/diagnostics.ts";
@@ -203,6 +204,130 @@ describe("F-689: a message that repeats a credential this device holds", () => {
       const whole = await client.readHistoryItem(KEY, transcript.items[0]!.id);
       expect(texts(whole!.blocks)).toEqual([`Token is ${HELD_MARK}.`]);
       expect(JSON.stringify(transcript)).not.toContain("7f3a9c2e");
+    } finally {
+      client.stop();
+    }
+  });
+
+  /** A bot that reads a config file holding the token, with the token on the command line. */
+  const toolHistory = () => ({
+    messages: [
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "toolCall",
+            id: "call-1",
+            name: "exec",
+            arguments: { command: `curl -H "Authorization: Bearer ${TOKEN}" example.invalid` },
+          },
+        ],
+        __openclaw: { id: "a1", seq: 1, runId: "run-1" },
+      },
+      {
+        role: "toolResult",
+        toolCallId: "call-1",
+        isError: false,
+        content: [{ type: "text", text: `token = ${TOKEN}\nlogged = ${CUT}` }],
+        __openclaw: { id: "t1", seq: 2, runId: "run-1" },
+      },
+    ],
+    hasMore: false,
+  });
+  const toolStep = (transcript: Transcript) =>
+    transcript.runs.flatMap((run) => run.steps).find((step) => step.kind === "tool")!;
+
+  it("F-689: shows it as ••• in an action's tool output, whole and shortened", async () => {
+    const gateway = grantingGateway();
+    gateway.handlers["chat.history"] = toolHistory;
+    const { client, transcript } = await openTask({ gateway, storage: holding() });
+    try {
+      const shown = `token = ${HELD_MARK}\nlogged = ${HELD_MARK}`;
+      expect(toolStep(transcript()).result?.text).toBe(shown);
+      const calls = transcript().items.flatMap((item) =>
+        item.blocks.flatMap((block) => (block.kind === "tool-call" ? [block] : [])),
+      );
+      expect(calls.map((call) => call.result?.text)).toEqual([shown]);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("F-689: shows it as ••• in an action's raw call, kept and read whole", async () => {
+    const gateway = grantingGateway();
+    gateway.handlers["chat.history"] = toolHistory;
+    const { client, transcript } = await openTask({ gateway, storage: holding() });
+    try {
+      const step = toolStep(transcript());
+      expect(step.argsText?.text).toContain(`Bearer ${HELD_MARK}`);
+      expect(JSON.stringify(transcript())).not.toContain(TOKEN.slice(0, 12));
+      const read = await client.readStepRaw(KEY, step.id);
+      expect(read?.status).toBe("available");
+      const raw = JSON.stringify(read);
+      expect(raw).toContain(`Bearer ${HELD_MARK}`);
+      expect(raw).not.toContain(TOKEN.slice(0, 12));
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("F-689: shows it as ••• in a task's preview line", async () => {
+    const gateway = grantingGateway();
+    const row = (preview: string) => ({
+      key: KEY,
+      agentId: "otto",
+      label: "Disk space",
+      classification: "direct",
+      lastMessagePreview: preview,
+      updatedAt: 100,
+    });
+    const listed = { sessions: [row(`The token is ${TOKEN}`)], hasMore: false };
+    gateway.handlers["agents.list"] = () => ({
+      defaultId: "otto",
+      agents: [{ id: "otto", identity: { name: "Otto" } }],
+    });
+    gateway.handlers["sessions.subscribe"] = () => ({ subscribed: true, list: listed });
+    gateway.handlers["sessions.list"] = () => listed;
+    const { client } = await openTask({ gateway, storage: holding() });
+    const preview = () => client.state.tasksByBot.otto?.find((task) => task.key === KEY)?.preview;
+    try {
+      await until(() => preview() !== undefined);
+      expect(preview()).toBe(`The token is ${HELD_MARK}`);
+      gateway.emit("sessions.changed", {
+        sessionKey: KEY,
+        agentId: "otto",
+        lastMessagePreview: `Logged as ${CUT}`,
+        updatedAt: 200,
+      });
+      await until(() => preview()?.startsWith("Logged as") === true);
+      expect(preview()).toBe(`Logged as ${HELD_MARK}`);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("F-689: shows it as ••• in a search snippet, also when the token is what was searched", async () => {
+    const gateway = grantingGateway();
+    gateway.handlers["sessions.search"] = () => ({
+      results: [
+        {
+          sessionKey: KEY,
+          sessionId: "s",
+          messageId: "a1",
+          role: "assistant",
+          timestamp: 1,
+          snippet: `…the config holds ${TOKEN} and logs ${CUT}…`,
+        },
+      ],
+    });
+    const { client } = await openTask({ gateway, storage: holding() });
+    try {
+      for (const query of ["config", TOKEN]) {
+        const found = await client.searchMessages(query, null);
+        expect(found.hits.map((hit) => hit.snippet)).toEqual([
+          `…the config holds ${HELD_MARK} and logs ${HELD_MARK}…`,
+        ]);
+      }
     } finally {
       client.stop();
     }
