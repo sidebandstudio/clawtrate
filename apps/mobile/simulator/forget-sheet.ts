@@ -27,13 +27,22 @@ const inside = (b: Bounds, outer: Bounds) =>
   b.x1 >= outer.x1 && b.y1 >= outer.y1 && b.x2 <= outer.x2 && b.y2 <= outer.y2;
 const box = (b: Bounds) => `[${b.x1},${b.y1}][${b.x2},${b.y2}]${b.enabled ? "" : " disabled"}`;
 
+type Found = { node: Node; path: Node[] };
+
 /**
- * The confirm titled `title`, explaining `message`, with Forget and Cancel. Each label must be on
- * screen exactly once, counted with or without bounds, must have a box with area, and the
- * explanation and both choices must be inside the titled confirm. The viewport is the nearest view
- * between the confirm and its explanation, inside the confirm and shorter than it (so not the
- * taller scrolling content); views with the same box agree, but none, or two with different boxes,
- * is a problem.
+ * The confirm titled `title`, explaining `message`, with Forget and Cancel.
+ *
+ * The explanation and each choice must be on screen exactly once, counted with or without bounds.
+ * The confirm is the one element with the exact title that holds all three. One more element may
+ * carry the exact title only as the confirm's own heading: a leaf with a box with area, inside the
+ * confirm, above the explanation and outside the choices' part of it. Any other title is a problem.
+ *
+ * The explanation and the confirm need boxes with area; the choices too, inside the confirm's box.
+ * The explanation scrolls, so its box may run above the confirm's: its end is checked against its
+ * viewport, and its left and right edges must be inside the viewport on every reading. The viewport
+ * is the nearest view between the confirm and its explanation, inside the confirm and shorter than
+ * it (so not the taller scrolling content); views with the same box agree, but none, or two with
+ * different boxes, is a problem.
  */
 export function readSheet(hierarchy: string, title: string, message: string): SheetReading {
   let tree: Node;
@@ -42,7 +51,7 @@ export function readSheet(hierarchy: string, title: string, message: string): Sh
   } catch {
     return { problem: "the hierarchy could not be read" };
   }
-  const found: Record<"title" | "text" | "Forget" | "Cancel", { node: Node; path: Node[] }[]> = {
+  const found: Record<"title" | "text" | "Forget" | "Cancel", Found[]> = {
     title: [],
     text: [],
     Forget: [],
@@ -57,14 +66,27 @@ export function readSheet(hierarchy: string, title: string, message: string): Sh
   };
   walk(tree, []);
   const counts = `title ${found.title.length}, explanation ${found.text.length}, Forget ${found.Forget.length}, Cancel ${found.Cancel.length}`;
-  if (Object.values(found).some((each) => each.length !== 1))
-    return { problem: `not exactly one of each: ${counts}` };
-  const [dialogNode, text, forget, cancel] = [
-    found.title[0]!.node,
-    found.text[0]!,
-    found.Forget[0]!,
-    found.Cancel[0]!,
-  ];
+  if (
+    found.text.length !== 1 ||
+    found.Forget.length !== 1 ||
+    found.Cancel.length !== 1 ||
+    found.title.length < 1 ||
+    found.title.length > 2
+  )
+    return {
+      problem: `not one explanation, one Forget, one Cancel and one or two titles: ${counts}`,
+    };
+  const [text, forget, cancel] = [found.text[0]!, found.Forget[0]!, found.Cancel[0]!];
+  // The confirm: the one titled element that holds the explanation and both choices.
+  const holdsAll = (each: Found) =>
+    [text, forget, cancel].every((part) => part.path.includes(each.node));
+  const containers = found.title.filter(holdsAll);
+  if (containers.length !== 1)
+    return {
+      problem: `${containers.length} titled elements hold the explanation and both choices (${counts})`,
+    };
+  const container = containers[0]!;
+  const dialogNode = container.node;
   const boxes = {
     title: boundsOf(dialogNode),
     explanation: boundsOf(text.node),
@@ -76,21 +98,38 @@ export function readSheet(hierarchy: string, title: string, message: string): Sh
     .map(([name, b]) => `${name} ${b ? box(b) : "none"}`);
   if (empty.length > 0) return { problem: `no box with area: ${empty.join(", ")}` };
   const dialog = boxes.title!;
-  // The explanation and both choices are the titled confirm's own; the choices are inside its box.
-  // The explanation scrolls, so its box may run past the confirm's: its end is checked against its
-  // viewport.
+  // A second exact title, if any, is the confirm's heading, and nothing else.
+  const heading = found.title.find((each) => each !== container);
+  if (heading) {
+    // The choices' part of the confirm: below the deepest view the explanation shares with them.
+    const shared = [...text.path].reverse().find((node) => holdsAllNode(node, forget, cancel));
+    const branch = (part: Found) => {
+      const at = part.path.indexOf(shared!);
+      return part.path[at + 1] ?? part.node;
+    };
+    const actions = new Set([branch(forget), branch(cancel)]);
+    const at = boundsOf(heading.node);
+    const leaf = (heading.node.children ?? []).length === 0;
+    const own = heading.path.includes(dialogNode);
+    const inActions = [...actions].some(
+      (node) => node === heading.node || heading.path.includes(node),
+    );
+    const above = at !== null && at.y2 <= boxes.explanation!.y1;
+    if (!own || !leaf || !positive(at) || inActions || !above)
+      return {
+        problem: `a second title that isn't the confirm's heading: ${at ? box(at) : "no box"}, inside the confirm ${own}, a leaf ${leaf}, among the choices ${inActions}, above the explanation ${box(boxes.explanation!)} ${above}`,
+      };
+  }
+  // The explanation and both choices are the confirm's own; the choices are inside its box.
   const strays = [
-    ["explanation", text, boxes.explanation!, false],
-    ["Forget", forget, boxes.Forget!, true],
-    ["Cancel", cancel, boxes.Cancel!, true],
+    ["Forget", boxes.Forget!],
+    ["Cancel", boxes.Cancel!],
   ] as const;
   const outside = strays
-    .filter(
-      ([, each, b, boxed]) => !each.path.includes(dialogNode) || (boxed && !inside(b, dialog)),
-    )
-    .map(([name, , b]) => `${name} ${box(b)}`);
+    .filter(([, b]) => !inside(b, dialog))
+    .map(([name, b]) => `${name} ${box(b)}`);
   if (outside.length > 0)
-    return { problem: `not the confirm's own ${box(dialog)}: ${outside.join(", ")}` };
+    return { problem: `not inside the confirm ${box(dialog)}: ${outside.join(", ")}` };
   // The views from the confirm down to the explanation that clip it, nearest first.
   const clips = text.path
     .slice(text.path.indexOf(dialogNode) + 1)
@@ -111,14 +150,25 @@ export function readSheet(hierarchy: string, title: string, message: string): Sh
     return {
       problem: `more than one view could be the viewport: ${[viewport, ...others].map(box).join(", ")}`,
     };
+  // Scrolling moves the explanation only up and down: edges outside the viewport never come in.
+  const explanation = boxes.explanation!;
+  if (explanation.x1 < viewport.x1 || explanation.x2 > viewport.x2)
+    return {
+      problem: `the explanation ${box(explanation)} runs past its viewport ${box(viewport)} sideways`,
+    };
   return {
     geometry: {
-      text: boxes.explanation!,
+      text: explanation,
       viewport,
       forget: boxes.Forget!,
       cancel: boxes.Cancel!,
     },
   };
+}
+
+/** Whether `node` is on the paths of both choices. */
+function holdsAllNode(node: Node, forget: Found, cancel: Found): boolean {
+  return forget.path.includes(node) && cancel.path.includes(node);
 }
 
 /** The explanation's end is inside its viewport, and both choices are below it and enabled. */
