@@ -6,6 +6,7 @@ import type { ImportView } from "./import/record.ts";
 import type { SettingsView } from "./settings.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
 import type { StoredFile } from "./tools/put.ts";
+import type { Retry } from "./turns/retry.ts";
 import type {
   AgentRequest,
   HandoffStop,
@@ -24,6 +25,8 @@ export type {
   HandoffOutcome,
   HandoffStop,
   Message,
+  RetryWhy,
+  TurnRetry,
   Payload,
   Shell,
   ShellTask,
@@ -59,6 +62,8 @@ export interface NewEffect {
   payload: Payload;
   /** Set for work that runs inside the agent process, so it cannot outlive that process. */
   diesWithAgent?: boolean;
+  /** Held until this time; due at once without it. */
+  availableAt?: number;
 }
 
 export type EffectStatus = "pending" | "running" | "succeeded" | "failed" | "cancelled";
@@ -117,7 +122,20 @@ export interface StateView
   runningTurn(taskId: string): Turn | undefined;
   /** The task's turns running or queued, oldest first. */
   activeTurns(taskId: string): Turn[];
+  /** The message's own turn: never a retry of it, which is kept apart from the message's actions. */
   turnOfMessage(messageId: string): Turn | undefined;
+  /** The task's latest turn, of any status, a retry included. */
+  lastTurn(taskId: string): Turn | undefined;
+  /** A failed turn's retry, if a person asked for one. */
+  retryOf(turnId: string): Retry | undefined;
+  /** The retries not yet run, of a task, of a bot's tasks or of one message, oldest first. */
+  pendingRetries(
+    of: { taskId: string } | { botId: string } | { messageId: string } | { subscriptionId: string },
+  ): Retry[];
+  /** The folder a named subscription was confirmed on when the turn began; null with none kept. */
+  turnHome(turnId: string): string | null;
+  /** Every attempt of a message: its own turn, then each retry of it, in order. */
+  turnsOfMessage(messageId: string): Turn[];
   /** How many calls the turn holds: its work items but its thinking. */
   callCount(turnId: string): number;
   /** The tasks the turn's tools started, as each was bound when made, in the order made. */

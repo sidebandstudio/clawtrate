@@ -7,8 +7,11 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 /** Takes where messages came into their turns back out, for a test that stands in for a record from before it. */
 export const BEFORE_MESSAGE_PLACE = "ALTER TABLE messages DROP COLUMN calls_before;";
 
+/** Takes the retries' table back out, for a test that stands in for a record from before it. */
+export const BEFORE_RETRIES = `${BEFORE_MESSAGE_PLACE} DROP TABLE retries; DROP TABLE turn_homes;`;
+
 /** Takes the work items' times back out, for a test that stands in for a record from before them. */
-export const BEFORE_ITEM_TIMES = `${BEFORE_MESSAGE_PLACE} ALTER TABLE items DROP COLUMN started_at; ALTER TABLE items DROP COLUMN ended_at;`;
+export const BEFORE_ITEM_TIMES = `${BEFORE_RETRIES} ALTER TABLE items DROP COLUMN started_at; ALTER TABLE items DROP COLUMN ended_at;`;
 
 /** Takes the started tasks' bindings back out, for a test that stands in for a record from before them. */
 export const BEFORE_HANDOFFS = `${BEFORE_ITEM_TIMES} DROP TABLE handoffs;`;

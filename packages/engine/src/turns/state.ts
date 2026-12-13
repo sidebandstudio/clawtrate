@@ -7,6 +7,8 @@ import type {
   HandoffOutcome,
   HandoffStop,
   Projector,
+  RetryWhy,
+  TurnRetry,
   StateView,
   StoredEvent,
   Turn,
@@ -33,8 +35,18 @@ const HANDOFFS = `(SELECT json_group_array(json_object('taskId', task_id, 'botId
     'stop', stop)) FROM (SELECT task_id, bot_id, stop FROM handoffs
     WHERE handoffs.source_turn_id = turns.id AND stop IS NOT NULL ORDER BY rowid))`;
 
-/** The turns' rows as `toTurn` reads them, each with its `handed` and its handoffs a Stop reached. */
-export const TURNS = `SELECT turns.*, ${HANDED} AS handed, ${HANDOFFS} AS handoffs_json FROM turns`;
+/** The failed turn's retry, as one JSON object; null with none. */
+const RETRY = `(SELECT json_object('at', at, 'subscriptionId', subscription_id, 'state', state,
+    'why', why, 'retryTurnId', retry_turn_id) FROM retries WHERE retries.turn_id = turns.id)`;
+/** On a retry's own turn, the failed turn it tries again; null on any other. */
+const RETRY_OF = `(SELECT retries.turn_id FROM retries WHERE retries.retry_turn_id = turns.id)`;
+
+/**
+ * The turns' rows as `toTurn` reads them, each with its `handed`, its handoffs a Stop reached, its
+ * retry, and on a retry's turn the turn it tries again.
+ */
+export const TURNS = `SELECT turns.*, ${HANDED} AS handed, ${HANDOFFS} AS handoffs_json,
+  ${RETRY} AS retry_json, ${RETRY_OF} AS retry_of FROM turns`;
 
 /** A row of `TURNS`. */
 export const toTurn = (row: Row): Turn => ({
@@ -56,7 +68,30 @@ export const toTurn = (row: Row): Turn => ({
   stopReason: row.stop_reason === "limit" ? "limit" : null,
   handed: row.handed === 1,
   ...handoffsOfRow(row),
+  ...retryOfRow(row),
+  ...(row.retry_of == null ? {} : { retryOf: String(row.retry_of) }),
 });
+
+/** A row's retry, without the parts it does not have. */
+function retryOfRow(row: Row): { retry?: TurnRetry } {
+  if (row.retry_json == null) return {};
+  const kept = JSON.parse(String(row.retry_json)) as {
+    at: number;
+    subscriptionId: string;
+    state: TurnRetry["state"];
+    why: RetryWhy | null;
+    retryTurnId: string | null;
+  };
+  return {
+    retry: {
+      at: kept.at,
+      subscriptionId: kept.subscriptionId,
+      state: kept.state,
+      ...(kept.why === null ? {} : { why: kept.why }),
+      ...(kept.retryTurnId === null ? {} : { retryTurnId: kept.retryTurnId }),
+    },
+  };
+}
 
 /** A row's handoffs a Stop reached; nothing when none. */
 function handoffsOfRow(row: Row): { handoffs?: HandoffOutcome[] } {
@@ -116,6 +151,8 @@ type TurnView = Pick<
   | "runningTurn"
   | "activeTurns"
   | "turnOfMessage"
+  | "lastTurn"
+  | "turnsOfMessage"
   | "callCount"
   | "handoffsOf"
   | "handoffTo"
@@ -140,7 +177,16 @@ export function turnView(db: DatabaseSync): TurnView {
         .prepare(`${TURNS} WHERE task_id = ? AND status IN ('queued', 'running') ORDER BY rowid`)
         .all(taskId)
         .map(toTurn),
-    turnOfMessage: (messageId) => turn(`${TURNS} WHERE message_id = ?`, messageId),
+    // The message's own turn, the first it had: a retry's turn is never one of its message's.
+    turnOfMessage: (messageId) =>
+      turn(
+        `${TURNS} WHERE message_id = ? AND NOT EXISTS (
+           SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id) ORDER BY rowid LIMIT 1`,
+        messageId,
+      ),
+    lastTurn: (taskId) => turn(`${TURNS} WHERE task_id = ? ORDER BY rowid DESC LIMIT 1`, taskId),
+    turnsOfMessage: (messageId) =>
+      db.prepare(`${TURNS} WHERE message_id = ? ORDER BY rowid`).all(messageId).map(toTurn),
     callCount: (turnId) =>
       Number(
         db
@@ -260,7 +306,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     queueTurn(db, event, value(event, "turnId"), value(event, "messageId"));
   },
   "turn.began"(db, event) {
-    // The subscription it runs on, kept whatever the bot runs on later.
+    // The subscription it runs on, kept whatever the bot runs on later, and, for a named one, the
+    // folder it was confirmed on then: what a retry of this turn may run in.
     const { subscriptionId } = event.payload;
     db.prepare(
       `UPDATE turns SET status = 'running', started_at = ?, can_steer = ?, subscription_id = ?
@@ -271,6 +318,12 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       typeof subscriptionId === "string" ? subscriptionId : null,
       value(event, "turnId"),
     );
+    if (typeof subscriptionId === "string") {
+      db.prepare(
+        `INSERT OR REPLACE INTO turn_homes (turn_id, home_identity)
+         SELECT ?, home_identity FROM subscriptions WHERE id = ? AND home_identity IS NOT NULL`,
+      ).run(value(event, "turnId"), subscriptionId);
+    }
     // Whether this turn was asked to run fast on a model the agent does not say can.
     db.prepare("UPDATE tasks SET fast_unavailable = ? WHERE id = ?").run(
       event.payload.fastUnavailable === true ? 1 : 0,
@@ -321,6 +374,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   "turn.cancelled"(db, event) {
     const messageId = value(event, "messageId");
+    // The folder it began in goes with it.
+    db.prepare("DELETE FROM turn_homes WHERE turn_id = ?").run(value(event, "turnId"));
     db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "turnId"));
     db.prepare("DELETE FROM messages WHERE id = ?").run(messageId);
     // Its files go with it.
