@@ -1,0 +1,211 @@
+// Settings on the engine: General's Show thinking and Show commands, this device's own, bring a
+// running turn's reasoning and its actions into the conversation at once and stay on after a
+// reload; the
+// Turn time limit is the engine's, read back by another page and kept across a restart; and the
+// theme chosen in the rail's menu is kept on this device from before the page draws.
+
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { expect, test, type Page } from "@playwright/test";
+import type { ChildProcess } from "node:child_process";
+import { devRunDir } from "../apps/desktop/src/host/runtime.ts";
+import { stopChild } from "../e2e/global-setup.ts";
+import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
+import { startModelEngine, THOUGHT, THOUGHT_REPLY } from "./model-engine.ts";
+import { seedBot } from "./seed.ts";
+
+const URL = process.env.CLAWTRATE_E2E_URL!;
+const ROOT = join(import.meta.dirname, "..");
+
+/** Settings, open on General. */
+async function general(page: Page) {
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "General", exact: true }).click();
+  return settings;
+}
+
+test("F-551: by default a running turn shows no thinking and no action card; Show thinking and Show commands in General bring them in at once, and stay on after a reload", async ({
+  page,
+}) => {
+  // An engine of this check's own, whose agent reasons and runs a command, then waits.
+  const engine = await startModelEngine({});
+  try {
+    await seedBot(engine.url, "Heather");
+    await page.goto(engine.url);
+    const transcript = page.getByTestId("transcript");
+    const open = () =>
+      page
+        .getByTestId("bot-list")
+        .getByRole("button", { name: /^Heather\b/ })
+        .click();
+    await open();
+    const composer = page.getByTestId("composer-input");
+    await composer.fill("Please think about the beds, then wait");
+    await composer.press("Enter");
+    await expect.poll(() => engine.waiting()).toBe(1);
+    await expect(page.getByTestId("status-line")).toBeVisible();
+
+    const thoughts = transcript.locator("details.thought");
+    const cards = transcript.locator(
+      'details.card.action[data-call="command-1"]:not(.run-line details)',
+    );
+    await expect(thoughts).toHaveCount(0);
+    await expect(cards).toHaveCount(0);
+
+    // Show thinking brings the reasoning in at once, as a Thought line.
+    let settings = await general(page);
+    const thinking = settings.getByRole("switch", { name: "Show thinking" });
+    const commands = settings.getByRole("switch", { name: "Show commands" });
+    await expect(thinking).toHaveAttribute("aria-checked", "false");
+    await expect(commands).toHaveAttribute("aria-checked", "false");
+    await thinking.click();
+    await expect(thinking).toHaveAttribute("aria-checked", "true");
+    await page.keyboard.press("Escape");
+    await expect(settings).toHaveCount(0);
+    await expect(thoughts).toHaveCount(1);
+    await expect(transcript.getByText(THOUGHT, { exact: true })).toHaveCount(1);
+    await expect(cards).toHaveCount(0);
+
+    // Show commands brings the action in as its own card, and the reasoning before it goes inside.
+    const withThought = async () => {
+      await expect(cards).toHaveCount(1);
+      if ((await cards.getAttribute("open")) === null)
+        await cards.locator(":scope > summary").click();
+      await expect(cards.locator('details.thought[data-place="card"]')).toHaveCount(1);
+      await expect(thoughts).toHaveCount(1);
+    };
+    settings = await general(page);
+    await commands.click();
+    await expect(commands).toHaveAttribute("aria-checked", "true");
+    await page.keyboard.press("Escape");
+    await expect(settings).toHaveCount(0);
+    await expect(cards.locator(":scope > summary")).toHaveAccessibleName(/^Ran ls beds\b/);
+    await withThought();
+
+    // Both are this device's, and kept: on after a reload, with the turn drawn as they say.
+    await page.reload();
+    await open();
+    await withThought();
+    settings = await general(page);
+    await expect(settings.getByRole("switch", { name: "Show thinking" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await expect(settings.getByRole("switch", { name: "Show commands" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await page.keyboard.press("Escape");
+
+    // The turn goes on to its reply.
+    engine.release();
+    await expect(transcript.getByText(THOUGHT_REPLY, { exact: true })).toHaveCount(1);
+    await expect(page.getByTestId("status-line")).toHaveCount(0);
+  } finally {
+    await engine.close();
+  }
+});
+
+/** The turn limit the engine's record holds, read once its host has stopped. */
+function keptLimit(run: string): number | null {
+  const path = join(devRunDir(ROOT, `e2e-${run}-engine`), "engine", "record.sqlite");
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const row = db.prepare("SELECT turn_limit_minutes FROM settings WHERE id = 1").get() as
+      { turn_limit_minutes: number } | undefined;
+    return row?.turn_limit_minutes ?? null;
+  } finally {
+    db.close();
+  }
+}
+
+test("F-100: the Turn time limit set in General is the engine's: another page reads it, the engine keeps it, and it is there after a restart", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  // An engine of this check's own: the limit is every turn's on it, and it is started twice.
+  const record = engineRecord();
+  const staticDir = process.env.CLAWTRATE_E2E_STATIC!;
+  let child: ChildProcess | null = null;
+  try {
+    let host = await startEngineHost(record, staticDir);
+    child = host.child;
+    await page.goto(host.url);
+    await expect(page.getByTestId("plus")).toBeVisible();
+    let settings = await general(page);
+    const field = settings.getByRole("spinbutton", { name: "Turn time limit" });
+    await expect(field).toHaveValue("50");
+    await field.fill("7");
+    await field.press("Enter");
+
+    // Another device's page reads the engine's limit.
+    const other = await browser.newPage();
+    try {
+      await other.goto(host.url);
+      await expect(other.getByTestId("plus")).toBeVisible();
+      const theirs = await general(other);
+      await expect(theirs.getByRole("spinbutton", { name: "Turn time limit" })).toHaveValue("7");
+    } finally {
+      await other.close();
+    }
+
+    // The engine's record has it once the host has stopped, and a fresh start reads it.
+    await page.goto("about:blank");
+    await stopChild(child);
+    child = null;
+    expect(keptLimit(record.run)).toBe(7);
+    host = await startEngineHost(record, staticDir);
+    child = host.child;
+    await page.goto(host.url);
+    await expect(page.getByTestId("plus")).toBeVisible();
+    settings = await general(page);
+    await expect(settings.getByRole("spinbutton", { name: "Turn time limit" })).toHaveValue("7");
+  } finally {
+    if (child) await stopChild(child);
+    cleanUpEngine(record);
+  }
+});
+
+test("the theme chosen in the rail's menu opens from the keyboard and is kept on this device across a reload", async ({
+  page,
+}) => {
+  // The web host opens dark on a light system when nothing has been chosen.
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto(URL);
+  const html = page.locator("html");
+  const scheme = () => page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
+  const stored = () => page.evaluate(() => localStorage.getItem("clawtrate.theme"));
+  const trigger = page.locator(".rail-footer .gateway-pill");
+  await expect(trigger).toBeVisible();
+  expect(await scheme()).toBe("dark");
+  const menu = page.getByRole("menu", { name: "Machine and settings" });
+  for (const key of ["ArrowUp", "ArrowDown"]) {
+    await trigger.focus();
+    await page.keyboard.press(key);
+    // Focus starts on the checked theme, the menu's first checked item.
+    await expect(menu.getByRole("menuitemradio", { checked: true }).first()).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+  }
+
+  for (const [label, theme] of [
+    ["Light", "light"],
+    ["Dark", "dark"],
+  ] as const) {
+    await trigger.click();
+    await menu.getByRole("menuitemradio", { name: new RegExp(`^${label}\\b`) }).click();
+    await expect(html).toHaveAttribute("data-theme", theme);
+    expect(await stored()).toBe(theme);
+    await page.reload();
+    await expect(trigger).toBeVisible();
+    await expect(html).toHaveAttribute("data-theme", theme);
+    expect(await scheme()).toBe(theme);
+    await trigger.click();
+    await expect(
+      menu.getByRole("menuitemradio", { name: new RegExp(`^${label}\\b`) }),
+    ).toHaveAttribute("aria-checked", "true");
+    await page.keyboard.press("Escape");
+  }
+});
