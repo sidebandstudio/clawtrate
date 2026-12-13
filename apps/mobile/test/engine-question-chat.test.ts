@@ -128,6 +128,12 @@ const createNodeMock = (element: ReactElement) =>
  */
 const NOTES = Uint8Array.from("Trail map notes\n", (char) => char.charCodeAt(0));
 const NOTES_URI = "file:///cache/DocumentPicker/notes.txt";
+const NOTES_FILE = {
+  uri: NOTES_URI,
+  name: "notes.txt",
+  mimeType: "text/plain",
+  bytes: NOTES.length,
+};
 function fakePickers() {
   const pickers = {
     next: { status: "cancelled" } as Picked,
@@ -146,9 +152,9 @@ function fakePickers() {
 /**
  * The bot answered your first message, and asks in the turn of your second; the chat is drawn
  * with its card open. With `reply`, the second is a reply to the bot's answer, sent from another
- * client, so the answer has a thread.
+ * client, so the answer has a thread. With `file`, the chat opens with a file already attached.
  */
-async function asked(steps = ASKING, reply = false) {
+async function asked(steps = ASKING, reply = false, file = false) {
   const chat = await engineChat([ANSWERED, steps, AFTER]);
   const transcript = () => chat.me.client.state.transcripts[chat.key]!;
   const send = (text: string, replyToId?: string) =>
@@ -170,6 +176,10 @@ async function asked(steps = ASKING, reply = false) {
     pickers: pickers as Pickers,
     attached: createAttached(chat.files, pickers),
   });
+  if (file) {
+    const draft = runtime.drafts.place(chat.me.client.state.connection, chat.key).key;
+    runtime.attached.add(draft, [NOTES_FILE]);
+  }
   const drawn = await drawAppearing(chat, chatScreen(chat), { runtime, createNodeMock });
   // The bot's message drawn in its place, above the card.
   await settle(() => all(drawn.renderer, "turn-bot").length === 1);
@@ -536,6 +546,67 @@ describe("a reply in a thread while a question is open, on the engine", () => {
     await act(() => chat.held.release());
     await act(() => going);
     expect(chat.sent("message.send").at(-1)).toMatchObject({ replyTo: parent });
+  });
+
+  /** The VoiceOver actions on each part of the bot's answer, by name. */
+  const spoken = (renderer: ReactTestRenderer) =>
+    one(renderer, "turn-bot")
+      .findAll(
+        (node) => typeof node.type === "string" && Array.isArray(node.props.accessibilityActions),
+      )
+      .map((node) => node.props as { accessibilityActions: { name: string }[] } & Handlers);
+  type Handlers = { onAccessibilityAction: (event: object) => void };
+  const offersReply = (renderer: ReactTestRenderer) =>
+    spoken(renderer).map((part) => part.accessibilityActions.some((each) => each.name === "reply"));
+  /** The sheet a hold on the bot's answer opens, left open. */
+  async function hold(renderer: ReactTestRenderer) {
+    const bubble = one(renderer, "turn-bot");
+    await act(async () => {
+      bubble.props.onPressIn({ nativeEvent: {} });
+      bubble.props.onLongPress({ nativeEvent: {} });
+    });
+    return native.sheets.at(-1)!;
+  }
+  async function attachNotes(renderer: ReactTestRenderer, pickers: ReturnType<typeof fakePickers>) {
+    pickers.next = { status: "picked", files: [NOTES_FILE] };
+    await press(one(renderer, "attach"));
+    const files = native.sheets.at(-1)!.options.options.indexOf("Files");
+    await act(async () => {
+      native.sheets.at(-1)!.choose(files);
+      await sleep(0);
+    });
+    await settle(() => all(renderer, "answer-bar").length === 0);
+  }
+
+  it("F-067 F-704: a file added while the question waits takes Answer away and brings Reply back to a hold and to VoiceOver", async () => {
+    const { renderer, pickers } = await asked();
+    expect((await hold(renderer)).options.options).not.toContain("Reply");
+    expect(offersReply(renderer)).not.toContain(true);
+    await attachNotes(renderer, pickers);
+    expect((await hold(renderer)).options.options).toContain("Reply");
+    expect(offersReply(renderer)).not.toContain(false);
+    expect(offersReply(renderer).length).toBeGreaterThan(0);
+  });
+
+  it("F-067 F-704: a chat opened with a file, the file removed, brings Answer back and takes Reply from a hold and VoiceOver, and a Reply pressed from before chooses no parent and sends nothing", async () => {
+    const { chat, renderer } = await asked(ASKING, false, true);
+    expect(all(renderer, "answer-bar")).toHaveLength(0);
+    const sheet = await hold(renderer);
+    expect(sheet.options.options).toContain("Reply");
+    const [part] = spoken(renderer);
+    expect(offersReply(renderer)).not.toContain(false);
+    await press(one(renderer, "attached-remove"));
+    await settle(() => all(renderer, "answer-bar").length === 1);
+    expect((await hold(renderer)).options.options).not.toContain("Reply");
+    expect(offersReply(renderer)).not.toContain(true);
+    // The sheet and the VoiceOver action drawn while the file was there, pressed now.
+    await act(async () => sheet.choose(sheet.options.options.indexOf("Reply")));
+    await act(async () => part!.onAccessibilityAction({ nativeEvent: { actionName: "reply" } }));
+    await act(() => sleep(20));
+    expect(all(renderer, "reply-bar")).toHaveLength(0);
+    expect(all(renderer, "answer-bar")).toHaveLength(1);
+    expect(chat.sent("message.send")).toHaveLength(2);
+    expect(chat.sent("request.answer")).toEqual([]);
   });
 
   it("F-067: once the question is answered, the thread's Reply shows its parent above the field and the reply names it", async () => {

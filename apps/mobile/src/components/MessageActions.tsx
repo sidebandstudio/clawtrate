@@ -454,7 +454,10 @@ export function useMessageActions({
   };
   const [last] = useState(() => createLast<object>());
   const canReadWhole = sameGateway && connection.status === "connected";
-  const drawn = last([botName, writes, canReadWhole, transcript?.reactions, quoted], () => ({}));
+  const drawn = last(
+    [botName, writes, replies, canReadWhole, transcript?.reactions, quoted],
+    () => ({}),
+  );
   const env = useCurrent<MessageEnv>(
     transcript
       ? {
