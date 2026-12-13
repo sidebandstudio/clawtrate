@@ -8,7 +8,6 @@
     "test/chat-header.test.ts",
     "test/task-and-chat.test.ts",
     "test/task-computer.test.ts",
-    "test/attachments.test.ts",
     "test/action-cards.test.ts",
     "test/long-chat.test.ts",
     "test/new-bot.test.ts",
