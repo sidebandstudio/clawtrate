@@ -504,8 +504,10 @@ export function Settings({
   );
 
   const accountsSection = useAccountsSection({
-    refreshOnOpen: section !== "updates",
-    shown: section === "accounts",
+    // On the engine, Providers stands in this section's place and looks at the agents itself, once
+    // each time it is opened: this section's own look on opening and its finder ask nothing more.
+    refreshOnOpen: section !== "updates" && !(engine && section === "accounts"),
+    shown: section === "accounts" && !engine,
     accounts,
     bots,
     connection,
