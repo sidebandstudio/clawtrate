@@ -4,8 +4,9 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
-import { usedUpOf } from "./bots/runs-on-words.ts";
-import { UsedUp } from "./bots/UsedUp.tsx";
+import { requestProvidersPage } from "./bots/providers-page.ts";
+import { ranOn, RUNS_ON_WORDS, usedUpOf } from "./bots/runs-on-words.ts";
+import { untilWords, UsedUp } from "./bots/UsedUp.tsx";
 import { useNow } from "./usage/parts.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
@@ -70,7 +71,8 @@ export function OutgoingBubble({
       break;
     case "awaiting-access":
     case "sending":
-      if (!connected) caption = <span>Sends when reconnected</span>;
+      // Only one that waits for the connection: one the engine never answered is not sent again.
+      if (!connected && !message.unanswered) caption = <span>Sends when reconnected</span>;
       break;
     case "checking":
       caption = <span>No answer from the gateway yet. Checking whether it was sent…</span>;
@@ -149,7 +151,7 @@ export function OutgoingBubble({
 /**
  * A run's reply while the engine holds it: while it is written, three dots in its place, its words
  * kept until the gateway reports it complete; then the whole reply takes the dots' place. A reply
- * cut off by a stop or a failure keeps its text and is captioned "Incomplete".
+ * cut off keeps its text. A failure's is captioned "Incomplete"; a stop's note says it for a stop.
  */
 export function RunReply({ run }: { run: Run }) {
   if (!run.text || echoesRunError(run.text, run)) return null;
@@ -397,6 +399,12 @@ export function RunEnding({
       </div>
     );
   }
+  // On the engine, a turn its subscription's moved or changed folder stopped, as the record says:
+  // the engine's own line, which opens the subscription the turn was to run on under Providers.
+  const homeChanged =
+    connection?.engine === true && run.error?.kind === "home-changed"
+      ? ranOn(run, accounts.accounts)
+      : undefined;
   // A message the gateway couldn't run: why, and the ways forward (#663).
   const error = turnErrorOf(run, ending, transcript, taskKey, bot.name, connection ?? undefined);
   // A turn the engine's agent wouldn't run on its model, effort or speed: the engine's words, once.
@@ -404,6 +412,17 @@ export function RunEnding({
   const { notRun, repeated, cause, title, reason, details, resentAway, ...planned } = refused
     ? { ...error, reason: run.error?.message ?? error.reason, details: null }
     : error;
+  // On the engine, a usage-limited turn recorded before turns named their subscription: the reason
+  // the record types, and the reset time it reported while that is still ahead. Nothing is named,
+  // moved or run from it. A turn that names its subscription keeps the card as it was.
+  const limited =
+    connection?.engine === true &&
+    run.error?.kind === "usage-limit" &&
+    run.error.subscription === undefined;
+  const limitResets =
+    limited && run.error?.resetsAt !== undefined && run.error.resetsAt > now
+      ? run.error.resetsAt
+      : null;
   // On the engine, Try again sends the run's own message again, with its links and files, from
   // what the engine holds: what this device still holds of it doesn't matter there.
   const again = connection?.engine === true && run.anchorItemId ? run.anchorItemId : null;
@@ -451,7 +470,7 @@ export function RunEnding({
     connection?.engine === true
       ? accounts.bindings.find((each) => each.botId === bot.id)
       : undefined;
-  const used = binding ? usedUpOf(run, binding, accounts.accounts, now) : null;
+  const used = binding ? usedUpOf(run, accounts.accounts, now) : null;
   if (connection && binding && used) {
     return (
       <UsedUp
@@ -631,7 +650,25 @@ export function RunEnding({
       >
         <CloseIcon />
       </button>
-      <p className="turn-error-reason">{reason}</p>
+      {homeChanged && run.error?.message ? (
+        <p className="turn-error-reason">
+          <button
+            type="button"
+            className="link-button"
+            data-testid="home-changed-line"
+            onClick={() => requestProvidersPage(homeChanged.id)}
+          >
+            {run.error.message}
+          </button>
+        </p>
+      ) : (
+        <p className="turn-error-reason">{limited ? RUNS_ON_WORDS.turnUsageLimit : reason}</p>
+      )}
+      {limitResets !== null && (
+        <p className="turn-error-reason">
+          {RUNS_ON_WORDS.reportedReset(untilWords(limitResets, now))}
+        </p>
+      )}
       {repeated && !computerUseOff && (
         <p className="turn-error-reason">
           This happened on the previous attempt too. Sending again is unlikely to help.

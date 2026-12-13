@@ -200,6 +200,11 @@ export type Step = {
   /** Paths of fields cut to their bound (`bounds.ts`); the transcript or `readStepRaw` holds them whole. */
   cut?: string[];
   /**
+   * On the engine, a `message_bot` call that started a task of another bot: that bot and that task,
+   * which draw the call as its Messaged card (`selectMessageCards`). `raw` stays the engine's record.
+   */
+  messaged?: { botId: string; taskId: string };
+  /**
    * The raw call and result as known so far, inline when its JSON form is at
    * most `RAW_INLINE_LIMIT` characters (set at the tool's start and again when
    * it finishes). Otherwise null; read it with the client's `stepRaw` (bridge
@@ -447,6 +452,11 @@ export type RunError = {
   reason?: FailureReason;
   /** On the engine, a run its subscription's usage limit stopped: when that limit resets. */
   resetsAt?: number;
+  /**
+   * On the engine, the subscription the run ran on, by the engine's id for it (an account's
+   * `subscription`), as the record kept it when the run began. Not there when it isn't known.
+   */
+  subscription?: string;
 };
 
 /** Why a provider refused a run, in the gateway's own classification (`failoverReason`). */
@@ -863,6 +873,11 @@ export type OutgoingMessage = {
    * so, never Failed (#1299). A new id, or a press of a Failed one, clears it.
    */
   earlierDelivery?: "unknown" | "unconfirmed";
+  /**
+   * On the engine: its command went, again under its id, and no answer came. It is never sent
+   * again, nor waits for a connection: the engine's own message takes its place if it has one.
+   */
+  unanswered?: true;
   /**
    * The gateway refused the marker that says it comes from Clawtrate (`send-marker.ts`), so it
    * went without it; sent again, it goes the same way, as the gateway took it.
@@ -4859,12 +4874,21 @@ export function cutRow(
         item.runless !== true &&
         item.blocks.some((block) => block.kind === "text" && block.text.trim()),
     );
-  if (!last) return null;
+  if (!last || stopNoteSaysCut(run)) return null;
   if (run.state === "failed" && echoesError(last, run))
     return last.blocks.every((block) => block.kind === "text")
       ? { kind: "echo", itemId: last.id }
       : null;
   return run.textComplete ? null : { kind: "incomplete", itemId: last.id };
+}
+
+/**
+ * A confirmed stop draws its note, "Stopped after …", under the reply, so the reply needs no
+ * "Incomplete" caption saying so again (#2430). A turn limit's card and an unconfirmed stop don't
+ * say it.
+ */
+export function stopNoteSaysCut(run: Pick<Run, "state" | "outcomeKnown" | "turnLimit">): boolean {
+  return run.state === "stopped" && run.outcomeKnown && (run.turnLimit ?? 0) === 0;
 }
 
 const saidRows = new WeakMap<object, ReadonlySet<string>>();

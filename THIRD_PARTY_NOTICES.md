@@ -12,7 +12,6 @@ Source: https://github.com/openclaw/openclaw, versions 2026.10.6 and 2026.11.13.
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `packages/core/src/desktop.ts`                                     | `src/gateway/desktop/rfb-view-only-filter.ts (v2026.10.6)`                                                                                                         |
 | `packages/core/src/computer-node.ts`                               | `src/plugins/computer-use-registration.ts, ComputerScreenActionExecutor.swift, ScreenSnapshotService.swift (v2026.10.6)`                                           |
-| `apps/desktop/packaging/mac/computer.swift`                        | `ScreenSnapshotService.swift, MacDesktopAvailabilityPlatform.swift, ComputerScreenActionExecutor.swift (v2026.10.6)`                                               |
 | `packages/core/test/task-actions.test.ts`                          | `dist/session-method-scopes-base-CuhU2F_D.mjs write-scope rules (v2026.10.6)`                                                                                      |
 | `apps/desktop/test/fixtures/install-cli-6ea542f/install_node.sh`   | `scripts/install-cli.sh (install_node, v2026.11.13)`                                                                                                               |
 | `apps/desktop/test/fixtures/install-cli-6ea542f/prepare_tmpdir.sh` | `scripts/install-cli.sh (prepare_tmpdir, v2026.11.13)`                                                                                                             |
@@ -68,6 +67,8 @@ Source: https://github.com/pingdotgg/t3code, commit 18d1c4db and thread title lo
 | `packages/ui/src/Composer.tsx`                                                           | `apps/web/src/components/chat/threadContextDrag.ts, threadContextDrop.logic.ts (a task dropped on the composer, commit e82da03f)`                                                                                                                                 |
 | `packages/core/src/composer-menus.ts`                                                    | `apps/web/src/components/ThreadLinkPicker.tsx (tasks in the mention list, commit e82da03f)`                                                                                                                                                                       |
 | `packages/agents/src/claude/launch.ts`                                                   | `apps/server/src/provider/ClaudeAuth.ts (claudeSignInUrl, the sign-in address a sign-in prints, commit c1c461d0)`                                                                                                                                                 |
+| `packages/agents/src/acp/opencode.ts`                                                    | `packages/provider-acp-registry/src/server/opencodeAcp.ts (OpenCode's question form and the content its answer sends, commit c1c461d0)`                                                                                                                           |
+| `packages/agents/test/acp/asks.test.ts`                                                  | `packages/provider-acp-registry/src/server/opencodeAcp.test.ts (the question form's cases, commit c1c461d0)`                                                                                                                                                      |
 | `packages/agents/src/codex/account.ts`                                                   | `apps/server/src/provider/CodexCliAuth.ts (Codex's words when device code sign-in is off, commit c1c461d0)`                                                                                                                                                       |
 | `packages/engine/src/agents/installers.ts`                                               | `packages/shared/src/vendorCliInstall.ts, packages/provider-core/src/server/instanceEnvironment.ts (the installers' lines and folders, commit c1c461d0)`                                                                                                          |
 | `packages/agents/test/recordings/simple/codex_transcript.ndjson`                         | `apps/server/src/orchestration-v2/testkit/fixtures/simple/codex_transcript.ndjson (commit c1c461d0; its home paths replaced by placeholders and its client name by this app's)`                                                                                   |
@@ -130,6 +131,38 @@ Source: https://github.com/pingdotgg/t3code, commit 8ce78ccf427aa58ae0462bad9a33
 MIT License
 
 Copyright (c) 2026 T3 Tools Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### cross-spawn
+
+Source: https://github.com/moxystudio/node-cross-spawn, v7.0.6. Licence: MIT.
+
+| File in this repository              | Ported from                                                                         |
+| ------------------------------------ | ----------------------------------------------------------------------------------- |
+| `packages/agents/src/acp/windows.ts` | `lib/util/escape.js, lib/parse.js (quoting a .cmd's arguments for cmd.exe, v7.0.6)` |
+
+```text
+MIT License
+
+Copyright (c) 2018 Made With MOXY Lda
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -224,18 +257,39 @@ packages/ui/src/setup/machine-icons.tsx draws three of Rune Icons' outline icons
 
 ## Third-party logos
 
-| Source                                                                     | Marks                                                    | File in this repository                       | Licence                                                            |
-| -------------------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------ |
-| T3 Code logo (https://github.com/pingdotgg/t3code)                         | T3 Code                                                  | `packages/ui/src/cards/parts.tsx`             | MIT                                                                |
-| Lobe Icons (https://github.com/lobehub/lobe-icons)                         | OpenAI, xAI                                              | `packages/ui/src/bots/logos/ProviderLogo.tsx` | MIT                                                                |
-| GitHub Primer Octicons (https://primer.style/foundations/icons/copilot-24) | GitHub Copilot                                           | `packages/ui/src/bots/logos/ProviderLogo.tsx` | MIT                                                                |
-| Simple Icons (https://simpleicons.org)                                     | Claude, MiniMax, OpenRouter, OpenCode, Ollama, LM Studio | `packages/ui/src/bots/logos/ProviderLogo.tsx` | CC0 1.0 (MiniMax under MiniMax's own terms, simple-icons PR 13982) |
-| Claude Code logo, from Rune Icons (https://github.com/Runeicons/runeicons) | Claude Code                                              | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
-| Codex logo, from Rune Icons (https://github.com/Runeicons/runeicons)       | Codex                                                    | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
-| Hermes logo, from Rune Icons (https://github.com/Runeicons/runeicons)      | Hermes                                                   | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
-| Tailscale logo, from Rune Icons (https://github.com/Runeicons/runeicons)   | Tailscale                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
-| Anthropic logo, from Rune Icons (https://github.com/Runeicons/runeicons)   | Anthropic                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
-| OpenClaw logo (https://github.com/openclaw/openclaw)                       | OpenClaw                                                 | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
+| Source                                                                                 | Marks                                                    | File in this repository                       | Licence                                                            |
+| -------------------------------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------ |
+| Klaviyo wordmark (https://www.klaviyo.com/)                                            | Klaviyo                                                  | `site/assets/logos/klaviyo.svg`               | Trademark                                                          |
+| Microsoft wordmark (https://commons.wikimedia.org/wiki/File:Microsoft_logo_(2012).svg) | Microsoft                                                | `site/assets/logos/microsoft.svg`             | Trademark                                                          |
+| Zipline wordmark (https://www.zipline.com/)                                            | Zipline                                                  | `site/assets/logos/zipline.svg`               | Trademark                                                          |
+| T3 Code logo (https://github.com/pingdotgg/t3code)                                     | T3 Code                                                  | `packages/ui/src/cards/parts.tsx`             | MIT                                                                |
+| Lobe Icons (https://github.com/lobehub/lobe-icons)                                     | OpenAI, xAI                                              | `packages/ui/src/bots/logos/ProviderLogo.tsx` | MIT                                                                |
+| GitHub Primer Octicons (https://primer.style/foundations/icons/copilot-24)             | GitHub Copilot                                           | `packages/ui/src/bots/logos/ProviderLogo.tsx` | MIT                                                                |
+| Simple Icons (https://simpleicons.org)                                                 | Claude, MiniMax, OpenRouter, OpenCode, Ollama, LM Studio | `packages/ui/src/bots/logos/ProviderLogo.tsx` | CC0 1.0 (MiniMax under MiniMax's own terms, simple-icons PR 13982) |
+| Claude Code logo, from Rune Icons (https://github.com/Runeicons/runeicons)             | Claude Code                                              | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
+| Codex logo, from Rune Icons (https://github.com/Runeicons/runeicons)                   | Codex                                                    | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
+| Hermes logo, from Rune Icons (https://github.com/Runeicons/runeicons)                  | Hermes                                                   | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
+| Tailscale logo, from Rune Icons (https://github.com/Runeicons/runeicons)               | Tailscale                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
+| Anthropic logo, from Rune Icons (https://github.com/Runeicons/runeicons)               | Anthropic                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
+| OpenClaw logo (https://github.com/openclaw/openclaw)                                   | OpenClaw                                                 | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
+
+### Klaviyo wordmark
+
+Source: https://www.klaviyo.com/ (Website header).
+
+The Klaviyo mark belongs to Klaviyo. It appears in the website's team section.
+
+### Microsoft wordmark
+
+Source: https://commons.wikimedia.org/wiki/File:Microsoft_logo_(2012).svg (Microsoft logo (2012) on Wikimedia Commons).
+
+The Microsoft mark belongs to Microsoft. It appears in the website's team section.
+
+### Zipline wordmark
+
+Source: https://www.zipline.com/ (Website header).
+
+The Zipline mark belongs to Zipline. It appears in the website's team section.
 
 ### T3 Code logo
 

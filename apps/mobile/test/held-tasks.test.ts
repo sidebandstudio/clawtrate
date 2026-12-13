@@ -3,8 +3,10 @@
 // keeps its task rows and says each change with `sessions.changed`, as a gateway does. React
 // Native's components are host elements that keep their props, as in composer.test.ts; the
 // system's sheet and its alert are lists of what was asked of them, and a hold is the press-in
-// and the long press iOS reports for it. Beside the list, the chat's real read of the open task
-// (`useGatewayRead`), as on iPhone Duo unfolded.
+// and the long press iOS reports for it, and a swipe is what React Native's responder hears.
+// Beside the list, the chat's real read of the open task (`useGatewayRead`), as on iPhone Duo
+// unfolded; or, in its place, the list of every bot the open Duo shows beside a chat. Rename,
+// Archive and Restore are in engine-held-tasks.test.ts, on the engine.
 
 import {
   ACTIVE_RUN_MESSAGE,
@@ -19,7 +21,7 @@ import {
   type ClawtrateState,
   type TaskNameOutcome,
 } from "@clawtrate/core";
-import { createElement, Fragment, useSyncExternalStore } from "react";
+import { createElement, Fragment, useState, useSyncExternalStore } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { grantingGateway, openTask } from "../../../packages/core/test/client-harness.ts";
@@ -37,11 +39,13 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import { createQuestionDrafts } from "../src/question-drafts.ts";
 import { createAttached } from "../src/attached.ts";
+import { createArrangements } from "../src/arrangements.ts";
 import { useGatewayRead } from "../src/gateway-read.ts";
 import { REGENERATE_NAME_WAIT_MS } from "../src/components/TaskActions.tsx";
 import { REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
+import { ConversationList } from "../src/screens/ConversationList.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { DARK } from "../src/theme/tokens.ts";
 import { TASK_ACTION_WORDS } from "../src/presentation/task-actions.ts";
@@ -82,6 +86,8 @@ const native = vi.hoisted(() => ({
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
   return {
+    FlatList: (await import("./flat-list-native.ts")).FlatList,
+    StyleSheet: { hairlineWidth: 0.5, absoluteFill: {} },
     View: "View",
     Text: "Text",
     ScrollView: "ScrollView",
@@ -93,6 +99,7 @@ vi.mock("react-native", async () => {
         setValue() {}
       },
       timing: () => ({}),
+      spring: () => ({ start: () => {} }),
       sequence: () => ({}),
       loop: () => ({
         start: () => void (native.animationStarts += 1),
@@ -311,10 +318,14 @@ async function phone(
 
 type Drawn = {
   renderer: ReactTestRenderer;
+  /** What a task row's test id starts with: its bot's list's, or the list beside a chat's. */
+  prefix: string;
   commands: BridgeCommand[];
   drafts: Drafts;
   /** Tasks whose open chat went back to the list. */
   gone: string[];
+  /** Tasks the list beside a chat opened. */
+  opened: string[];
 };
 
 /** Otto's task list, drawn from the client's state; `openKey`'s chat beside it reads its task. */
@@ -329,6 +340,10 @@ async function draw(
     answer?: (command: BridgeCommand, result: unknown) => unknown;
     regenerate?: () => Promise<TaskNameOutcome>;
     redact?: (text: string) => string;
+    /** The list beside a chat, with `openKey` the chat's task, in place of Otto's list. */
+    list?: boolean;
+    /** As the open Duo does: the open task gone, its chat closes and Otto's list takes the pane. */
+    closesToTasks?: boolean;
   } = {},
   drafts: Drafts = createDrafts(memoryStorage(), client.store),
 ): Promise<Drawn> {
@@ -353,8 +368,10 @@ async function draw(
       read: async () => "",
       remove: () => {},
     }),
+    arrangements: createArrangements({ get: () => null, set: () => {} }),
   } as unknown as Runtime;
   const gone: string[] = [];
+  const opened: string[] = [];
   function ChatReads({ state, taskKey }: { state: ClawtrateState; taskKey: string }) {
     const task = state.tasksByBot.otto?.find((each) => each.key === taskKey);
     if (!task) return null;
@@ -371,23 +388,40 @@ async function draw(
     return null;
   }
   function Live() {
+    const [list, setList] = useState(screen.list === true);
     const state = useSyncExternalStore(client.store.subscribe, client.store.get);
     const bot = state.bots.find((each) => each.id === "otto")!;
     return createElement(
       Fragment,
       null,
-      createElement(BotTasks, {
-        state,
-        bot,
-        seen: {},
-        now: Date.now(),
-        openKey: screen.openKey ?? null,
-        onBack: () => {},
-        onProfile: () => {},
-        onOpenTask: () => {},
-        onOpenMain: screen.split ? () => {} : undefined,
-        onTaskGone: (key: string) => void gone.push(key),
-      }),
+      list
+        ? createElement(ConversationList, {
+            state,
+            seen: {},
+            now: Date.now(),
+            kept: null,
+            selectedKey: screen.openKey ?? null,
+            onOpen: (target: { key: string }) => void opened.push(target.key),
+            onSearch: () => {},
+            onNewTask: () => {},
+            onProfile: () => {},
+            onTaskGone: (key: string) => {
+              gone.push(key);
+              if (screen.closesToTasks && key === screen.openKey) setList(false);
+            },
+          })
+        : createElement(BotTasks, {
+            state,
+            bot,
+            seen: {},
+            now: Date.now(),
+            openKey: screen.openKey ?? null,
+            onBack: () => {},
+            onProfile: () => {},
+            onOpenTask: () => {},
+            onOpenMain: screen.split ? () => {} : undefined,
+            onTaskGone: (key: string) => void gone.push(key),
+          }),
       screen.openKey ? createElement(ChatReads, { state, taskKey: screen.openKey }) : null,
     );
   }
@@ -406,7 +440,7 @@ async function draw(
     );
   });
   shown.push(renderer);
-  return { renderer, commands, drafts, gone };
+  return { renderer, prefix: screen.list ? "pane-task-" : "task-", commands, drafts, gone, opened };
 }
 
 function textOf(node: ReactTestInstance | string): string {
@@ -419,7 +453,7 @@ const one = (drawn: Drawn, id: string) => {
   expect(found, id).toHaveLength(1);
   return found[0]!;
 };
-const row = (drawn: Drawn, key: string) => one(drawn, `task-${key}`);
+const row = (drawn: Drawn, key: string) => one(drawn, `${drawn.prefix}${key}`);
 const titleOf = (drawn: Drawn, key: string) => textOf(one(drawn, `task-title-${key}`));
 /** The time a row shows, which VoiceOver reads after its title and state (#1901). */
 const timeOf = (drawn: Drawn, key: string) => textOf(one(drawn, `task-time-${key}`));
@@ -460,6 +494,32 @@ const writes = (gateway: FakeGateway) =>
     )
     .map((each) => ({ method: each.method, params: each.params }));
 const notice = (drawn: Drawn) => textOf(one(drawn, "task-notice-text"));
+type Responder = Record<
+  | "onStartShouldSetResponderCapture"
+  | "onMoveShouldSetResponder"
+  | "onResponderGrant"
+  | "onResponderMove"
+  | "onResponderRelease",
+  (touch: { nativeEvent: { pageX: number; pageY: number; timestamp: number } }) => boolean | void
+>;
+/** A swipe left across a task's row, as the responder of the row's swipeable wrapper hears it. */
+async function swipeLeft(drawn: Drawn, key: string) {
+  const handlers = drawn.renderer.root.find(
+    (node) =>
+      (node.type as unknown) === "Animated.View" &&
+      node.findAll((inner) => inner.props.testID === `${drawn.prefix}${key}`).length > 0,
+  ).props as Responder;
+  const at = (pageX: number, timestamp: number) => ({
+    nativeEvent: { pageX, pageY: 100, timestamp },
+  });
+  handlers.onStartShouldSetResponderCapture(at(300, 0));
+  expect(handlers.onMoveShouldSetResponder(at(180, 50))).toBe(true);
+  await act(async () => {
+    handlers.onResponderGrant(at(180, 50));
+    handlers.onResponderMove(at(180, 100));
+    handlers.onResponderRelease(at(180, 150));
+  });
+}
 
 describe("touching and holding a task on iPhone", () => {
   it("F-056 F-022 F-277 F-278: the sheet and VoiceOver actions offer Regenerate name after Rename for a task Clawtrate made", async () => {
@@ -566,131 +626,6 @@ describe("touching and holding a task on iPhone", () => {
       target.props.onLongPress({ nativeEvent: {} });
     });
     expect(native.sheets).toEqual([]);
-    client.stop();
-  });
-});
-
-describe("Rename (F-056)", () => {
-  it("F-056: opens a sheet with the title in the field, focused and selected; Save shows the new name at once and the gateway gets it", async () => {
-    const { client, gateway } = await phone();
-    const reply = deferred<unknown>();
-    const patch = gateway.handlers["sessions.patch"]!;
-    gateway.handlers["sessions.patch"] = (params) => reply.promise.then(() => patch(params));
-    const drawn = await draw(client);
-    await choose((await hold(drawn, DISK))!, "Rename");
-    expect(one(drawn, "rename-field").props).toMatchObject({
-      value: "Disk space",
-      autoFocus: true,
-      selectTextOnFocus: true,
-      maxLength: 512,
-    });
-    for (const id of ["rename-save", "rename-cancel"])
-      expect(Object.assign({}, ...one(drawn, id).props.style({ pressed: false })).minHeight).toBe(
-        44,
-      );
-    await act(async () => one(drawn, "rename-field").props.onChangeText("  Disk\n check "));
-    await press(one(drawn, "rename-save"));
-    // At once, before the gateway answers, and the sheet is gone.
-    expect(all(drawn, "rename-sheet")).toHaveLength(0);
-    expect(titleOf(drawn, DISK)).toBe("Disk check");
-    expect(row(drawn, DISK).props.accessibilityLabel).toBe(`Disk check, ${timeOf(drawn, DISK)}`);
-    reply.resolve(null);
-    await settle(
-      () => client.state.tasksByBot.otto?.find((t) => t.key === DISK)?.title === "Disk check",
-    );
-    expect(gateway.calls("sessions.patch")).toEqual([{ key: DISK, label: "Disk check" }]);
-    expect(titleOf(drawn, DISK)).toBe("Disk check");
-    expect(native.announced).toContain("Renamed to Disk check.");
-    client.stop();
-  });
-
-  it("F-056: refused, the old name comes back with the gateway's words, scrubbed of a credential", async () => {
-    const { client } = await phone();
-    const drawn = await draw(client);
-    await choose((await hold(drawn, DISK))!, "Rename");
-    await act(async () => one(drawn, "rename-field").props.onChangeText("Backups"));
-    await press(one(drawn, "rename-save"));
-    await settle(() => all(drawn, "task-notice-text").length === 1);
-    expect(titleOf(drawn, DISK)).toBe("Disk space");
-    expect(notice(drawn)).toBe(
-      'Couldn\'t rename Disk space. Another task of this bot is already called "Backups".',
-    );
-
-    // The gateway's words carry this device's token: it is not shown.
-    const leaky = await draw(client, {
-      refuse: (command) =>
-        command.type === "renameTask" ? new Error(`rejected for ${SECRET}`) : null,
-    });
-    await choose((await hold(leaky, DISK))!, "Rename");
-    await act(async () => one(leaky, "rename-field").props.onChangeText("Disk check"));
-    await press(one(leaky, "rename-save"));
-    await settle(() => all(leaky, "task-notice-text").length === 1);
-    expect(titleOf(leaky, DISK)).toBe("Disk space");
-    expect(notice(leaky)).toBe(`Couldn't rename Disk space. rejected for ${REDACTED}`);
-    client.stop();
-  });
-
-  it("F-056: a rename sent while an earlier one is on its way keeps its name when the earlier one is refused", async () => {
-    const { client, gateway } = await phone();
-    const first = deferred<void>();
-    const second = deferred<void>();
-    const patch = gateway.handlers["sessions.patch"]!;
-    let patches = 0;
-    gateway.handlers["sessions.patch"] = (params) => {
-      patches += 1;
-      if (patches === 1)
-        return first.promise.then(() => {
-          throw new GatewayError({ code: "INVALID_REQUEST", message: "refused just now" });
-        });
-      return second.promise.then(() => patch(params));
-    };
-    const drawn = await draw(client);
-    const rename = async (label: string) => {
-      await choose((await hold(drawn, DISK))!, "Rename");
-      await act(async () => one(drawn, "rename-field").props.onChangeText(label));
-      await press(one(drawn, "rename-save"));
-    };
-    await rename("Disk check");
-    await settle(() => patches === 1);
-    await rename("Disk report");
-    expect(titleOf(drawn, DISK)).toBe("Disk report");
-    // The first is refused: the second, still on its way, keeps its name.
-    first.resolve();
-    await settle(() => native.announced.some((words) => words.startsWith("Couldn't rename")));
-    expect(notice(drawn)).toBe("Couldn't rename Disk space. refused just now");
-    expect(titleOf(drawn, DISK)).toBe("Disk report");
-    second.resolve();
-    await settle(
-      () => client.state.tasksByBot.otto?.find((t) => t.key === DISK)?.title === "Disk report",
-    );
-    expect(titleOf(drawn, DISK)).toBe("Disk report");
-    client.stop();
-  });
-
-  it("an empty name says so and sends nothing; the same name, or Cancel, closes it and sends nothing", async () => {
-    const { client, gateway } = await phone();
-    const drawn = await draw(client);
-    await choose((await hold(drawn, DISK))!, "Rename");
-    await act(async () => one(drawn, "rename-field").props.onChangeText("   "));
-    await press(one(drawn, "rename-save"));
-    expect(textOf(one(drawn, "rename-error"))).toBe("Name is empty.");
-    await act(async () => one(drawn, "rename-field").props.onChangeText("Disk space "));
-    await press(one(drawn, "rename-save"));
-    expect(all(drawn, "rename-sheet")).toHaveLength(0);
-    await choose((await hold(drawn, DISK))!, "Rename");
-    await press(one(drawn, "rename-cancel"));
-    expect(all(drawn, "rename-sheet")).toHaveLength(0);
-    expect(gateway.calls("sessions.patch")).toEqual([]);
-    client.stop();
-  });
-
-  it("F-056: a rename made elsewhere shows live", async () => {
-    const { client, gateway, rows } = await phone();
-    const drawn = await draw(client);
-    const renamed = { ...rows.get(DISK)!, label: "Renamed on the desktop", updatedAt: 30 };
-    rows.set(DISK, renamed);
-    gateway.emit("sessions.changed", { ...renamed, sessionKey: DISK });
-    await settle(() => titleOf(drawn, DISK) === "Renamed on the desktop");
     client.stop();
   });
 });
@@ -896,111 +831,93 @@ describe("Mark as unread and as read (F-022)", () => {
   });
 });
 
-describe("Archive and Restore (F-277)", () => {
-  it("F-277: archives an idle task at once into the bot's Archived group, which opens on the phone, and Restore brings it back", async () => {
+describe("swiping a task, and holding one beside a chat (F-696)", () => {
+  it("F-696: a swipe left on a task in its bot's list shows Archive; it archives, and the line after offers Restore, which brings it back", async () => {
     const { client, gateway } = await phone();
     const drawn = await draw(client);
-    await choose((await hold(drawn, DISK))!, "Archive");
+    expect(all(drawn, `swipe-archive-${DISK}`)).toHaveLength(0);
+    await swipeLeft(drawn, DISK);
+    expect(textOf(one(drawn, `swipe-archive-${DISK}`))).toBe("Archive");
+    await press(one(drawn, `swipe-archive-${DISK}`));
     await settle(() => all(drawn, `task-${DISK}`).length === 0);
-    expect(native.alerts).toEqual([]);
     expect(gateway.calls("sessions.patch")).toEqual([
       { key: DISK, archived: true, expectedSessionId: "s-disk" },
     ]);
-    expect(native.announced).toContain("Archived Disk space.");
-    // The group, folded, then open: the task with its time.
-    const toggle = one(drawn, "archived-toggle");
-    expect(toggle.props).toMatchObject({
-      accessibilityLabel: "Archived",
-      accessibilityState: { expanded: false },
-    });
-    expect(toggle.props.style({ pressed: false }).minHeight).toBe(44);
-    await press(toggle);
-    await settle(() => all(drawn, `archived-task-${DISK}`).length === 1);
-    const archived = one(drawn, `archived-task-${DISK}`);
-    expect(archived.props.accessibilityLabel).toBe("Disk space, archived");
-    expect(archived.props.accessibilityActions).toEqual([
-      { name: "restore", label: "Restore" },
-      { name: "delete", label: "Delete…" },
-    ]);
-    // Tapped, its sheet: Restore and Delete.
-    await press(archived);
-    const sheet = native.sheets.at(-1)!;
-    expect(sheet.options.options).toEqual(["Restore", "Delete…", "Cancel"]);
-    await choose(sheet, "Restore");
+    expect(notice(drawn)).toBe("Archived Disk space.");
+    expect(native.announced.filter((words) => words === "Archived Disk space.")).toHaveLength(1);
+    await settle(() => all(drawn, "task-notice-restore").length === 1);
+    await press(one(drawn, "task-notice-restore"));
     await settle(() => all(drawn, `task-${DISK}`).length === 1);
-    // Named for the gateway the group was read on, as Archive and Delete are.
-    expect(drawn.commands.filter((command) => command.type === "restoreTask")).toEqual([
-      {
-        type: "restoreTask",
-        key: DISK,
-        stamp: { gatewayId: "gateway-a", target: client.state.connection.target },
-      },
-    ]);
-    expect(all(drawn, `archived-task-${DISK}`)).toHaveLength(0);
     expect(gateway.calls("sessions.patch").at(-1)).toEqual({
       key: DISK,
       archived: false,
       expectedSessionId: "s-disk",
     });
-    expect(native.announced).toContain("Restored Disk space.");
-    client.stop();
   });
 
-  it("F-277: a task with a run going asks Stop and archive or Cancel in the desktop's words; Cancel sends nothing, Stop and archive stops it, then archives", async () => {
+  it("F-696: a swipe's Archive on a task with a run going asks Stop and archive first, and Cancel sends nothing", async () => {
     const { client, gateway } = await phone([{ ...DISK_ROW, hasActiveRun: true }, BACKUPS_ROW]);
     const drawn = await draw(client);
-    const sheet = (await hold(drawn, DISK))!;
-    expect(sheet.options.options).toContain("Stop and archive…");
-    expect(sheet.options.message).toBeUndefined();
-    const read = gateway.calls("sessions.describe").length;
-    await choose(sheet, "Stop and archive…");
-    // Asked at once, as the desktop asks, before anything is asked of the gateway.
-    expect(gateway.calls("sessions.describe")).toHaveLength(read);
-    expect(native.alerts).toEqual([
-      {
-        title: "Stop and archive “Disk space”?",
-        message: "Otto is still working on this task. Archiving it stops its run first.",
-        buttons: [
-          { text: "Cancel", style: "cancel", onPress: expect.any(Function) },
-          { text: "Stop and archive", style: "default", onPress: expect.any(Function) },
-        ],
-        options: { userInterfaceStyle: "light" },
-      },
-    ]);
+    await swipeLeft(drawn, DISK);
+    await press(one(drawn, `swipe-archive-${DISK}`));
+    expect(native.alerts.map((asked) => asked.title)).toEqual(["Stop and archive “Disk space”?"]);
+    expect(gateway.calls("sessions.patch")).toEqual([]);
     await answer("Cancel");
-    expect(writes(gateway)).toEqual([]);
-    expect(gateway.calls("chat.abort")).toEqual([]);
-
-    await choose((await hold(drawn, DISK))!, "Stop and archive…");
-    await answer("Stop and archive");
-    await settle(() => all(drawn, `task-${DISK}`).length === 0);
-    expect(gateway.calls("chat.abort")).toEqual([{ sessionKey: DISK }]);
-    expect(writes(gateway)).toEqual([
-      {
-        method: "sessions.patch",
-        params: { key: DISK, archived: true, expectedSessionId: "s-disk" },
-      },
-    ]);
-    client.stop();
+    expect(gateway.calls("sessions.patch")).toEqual([]);
+    expect(all(drawn, `task-${DISK}`)).toHaveLength(1);
   });
 
-  it("a task that started working since its row was drawn gets the same question, and nothing is archived until it is answered", async () => {
-    const { client, gateway, rows } = await phone();
-    const drawn = await draw(client);
-    // The gateway knows of a run the list doesn't show yet.
-    const working = { ...rows.get(DISK)!, hasActiveRun: true };
-    rows.set(DISK, working);
-    await choose((await hold(drawn, DISK))!, "Archive");
-    await settle(() => native.alerts.length === 1);
-    expect(native.alerts[0]!.title).toBe("Stop and archive “Disk space”?");
-    expect(writes(gateway)).toEqual([]);
-    // The list learns of the run, as the question said: Stop and archive goes.
-    gateway.emit("sessions.changed", { ...working, sessionKey: DISK });
-    await settle(() => client.state.tasksByBot.otto?.[0]?.status === "running");
+  it("F-696: beside a chat, holding a task opens the sheet its bot's list has, and a swipe archives the open one and closes its chat", async () => {
+    const { client, gateway } = await phone();
+    const own = (await hold(await draw(client), BACKUPS))!;
+    const drawn = await draw(client, { list: true, openKey: DISK });
+    const beside = (await hold(drawn, BACKUPS))!;
+    expect(beside.options).toEqual(own.options);
+    expect(row(drawn, BACKUPS).props.accessibilityActions).toEqual(
+      expect.arrayContaining([
+        { name: "archive", label: "Archive: ends anything running in this task." },
+      ]),
+    );
+    await act(async () => beside.choose(beside.options.cancelButtonIndex!));
+    await swipeLeft(drawn, DISK);
+    await press(one(drawn, `swipe-archive-${DISK}`));
+    await settle(() => all(drawn, `pane-task-${DISK}`).length === 0);
+    expect(gateway.calls("sessions.patch")).toEqual([
+      { key: DISK, archived: true, expectedSessionId: "s-disk" },
+    ]);
+    expect(drawn.gone).toEqual([DISK]);
+    await settle(() => all(drawn, "task-notice-restore").length === 1);
+    expect(notice(drawn)).toBe("Archived Disk space.");
+  });
+
+  it("F-696: beside a chat, a tap on the open task's swiped row closes the swipe and opens nothing", async () => {
+    const { client } = await phone();
+    const drawn = await draw(client, { list: true, openKey: DISK });
+    await swipeLeft(drawn, DISK);
+    expect(all(drawn, `swipe-archive-${DISK}`)).toHaveLength(1);
+    await press(row(drawn, DISK));
+    expect(all(drawn, `swipe-archive-${DISK}`)).toHaveLength(0);
+    expect(drawn.opened).toEqual([]);
+  });
+
+  it("F-696: on the open Duo, Stop and archive on the open task closes its chat, and the bot's list shown in its place keeps the line, whose Restore brings the task back", async () => {
+    const { client, gateway } = await phone([{ ...DISK_ROW, hasActiveRun: true }, BACKUPS_ROW]);
+    const drawn = await draw(client, { list: true, openKey: DISK, closesToTasks: true });
+    await swipeLeft(drawn, DISK);
+    await press(one(drawn, `swipe-archive-${DISK}`));
     await answer("Stop and archive");
-    await settle(() => gateway.calls("sessions.patch").length === 1);
-    expect(gateway.calls("chat.abort")).toEqual([{ sessionKey: DISK }]);
-    client.stop();
+    // The list beside the chat went with the chat: Otto's own list is drawn now.
+    await settle(() => all(drawn, `task-${BACKUPS}`).length === 1);
+    expect(all(drawn, "conversation-list")).toHaveLength(0);
+    expect(drawn.gone).toEqual([DISK]);
+    await settle(() => all(drawn, "task-notice-restore").length === 1);
+    await press(one(drawn, "task-notice-restore"));
+    await settle(() => all(drawn, `task-${DISK}`).length === 1);
+    expect(gateway.calls("sessions.patch").at(-1)).toEqual({
+      key: DISK,
+      archived: false,
+      expectedSessionId: "s-disk",
+    });
   });
 });
 

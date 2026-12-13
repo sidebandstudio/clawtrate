@@ -13,9 +13,11 @@ import {
   MAX_MESSAGE_CHARS,
   MAX_MESSAGE_JSON_CHARS,
   MAX_QUOTES,
+  newTaskMade,
   quotedMessage,
   refusedLinkState,
   refusedTaskId,
+  unansweredSend,
   type AttachmentInfo,
   type LinkedThread,
   type Bot,
@@ -178,7 +180,30 @@ const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "")
 export const command = (event: { metaKey: boolean; ctrlKey: boolean }) =>
   isMac() ? event.metaKey : event.ctrlKey;
 
-export type Notice = { id: string; title: string; reason: string | null; retry?: () => void };
+export type Notice = {
+  id: string;
+  title: string;
+  reason: string | null;
+  retry?: () => void;
+  /** Said in full, wrapping where it needs to, rather than cut to one line. */
+  wrap?: true;
+};
+
+/**
+ * What a Start as new task whose answer never came says, once, in the conversation it was sent
+ * from, with no Try again: the message may be in a task already. Whether its task was made comes
+ * from the error's own field (`newTaskMade`), never from its words.
+ */
+export function unconfirmedNewTask(error: unknown, bot: string): Omit<Notice, "id"> {
+  // Where to check is the point of it: it is said in full, never cut.
+  return {
+    title: "Couldn't confirm your message was sent.",
+    reason: newTaskMade(error)
+      ? "Check the new task before sending again."
+      : `Check ${bot}'s tasks before sending again.`,
+    wrap: true,
+  };
+}
 
 /**
  * A message's text as it is sent: a skill's or command's chip first, as its own text (the gateway
@@ -795,6 +820,12 @@ export function Composer({
         if (view.mode === "hold") onAnnounce("Held until you answer");
         else if (how === "queue" || view.stopping) onAnnounce("Queued");
       } catch (error) {
+        // Sent, and no answer came: it stays in the conversation, on its way, and isn't given back
+        // to be sent twice. A new task's says so here, since nothing of it shows in this one.
+        if (unansweredSend(error)) {
+          if (how === "new-task") onNotice(unconfirmedNewTask(error, bot.name));
+          return;
+        }
         putBack();
         send.settle(false);
         const reason = error instanceof Error ? error.message : String(error);
@@ -832,6 +863,7 @@ export function Composer({
       slashRows,
       bridge,
       bot.id,
+      bot.name,
       taskKey,
       draftKey,
       setText,
@@ -1471,7 +1503,13 @@ export function Composer({
   const noticeRows: ReactNode[] = [];
   for (const notice of notices) {
     noticeRows.push(
-      <div className="shelf-row" data-tone="danger" key={notice.id} role="alert">
+      <div
+        className="shelf-row"
+        data-tone="danger"
+        key={notice.id}
+        role="alert"
+        {...(notice.wrap ? { "data-wrap": "" } : {})}
+      >
         <span className="shelf-text">
           <b>{notice.title}</b> {notice.reason && <span>{notice.reason}</span>}
         </span>

@@ -43,6 +43,7 @@ export const toTurn = (row: Row): Turn => ({
   failureMessage: orNull(row.failure_message, String),
   ...(row.failure_detail == null ? {} : { failureDetail: String(row.failure_detail) }),
   resetsAt: orNull(row.resets_at, Number),
+  ...(row.subscription_id == null ? {} : { subscriptionId: String(row.subscription_id) }),
   stopReason: row.stop_reason === "limit" ? "limit" : null,
   handed: row.handed === 1,
 });
@@ -200,9 +201,17 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     queueTurn(db, event, value(event, "turnId"), value(event, "messageId"));
   },
   "turn.began"(db, event) {
+    // The subscription it runs on, kept whatever the bot runs on later.
+    const { subscriptionId } = event.payload;
     db.prepare(
-      "UPDATE turns SET status = 'running', started_at = ?, can_steer = ? WHERE id = ?",
-    ).run(event.occurredAt, event.payload.canSteer === true ? 1 : 0, value(event, "turnId"));
+      `UPDATE turns SET status = 'running', started_at = ?, can_steer = ?, subscription_id = ?
+       WHERE id = ?`,
+    ).run(
+      event.occurredAt,
+      event.payload.canSteer === true ? 1 : 0,
+      typeof subscriptionId === "string" ? subscriptionId : null,
+      value(event, "turnId"),
+    );
     // Whether this turn was asked to run fast on a model the agent does not say can.
     db.prepare("UPDATE tasks SET fast_unavailable = ? WHERE id = ?").run(
       event.payload.fastUnavailable === true ? 1 : 0,
@@ -330,12 +339,13 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   "item.changed"(db, event) {
     const turnId = value(event, "turnId");
     db.prepare(
-      `INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, ordinal,
-         started_task_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?,
+      `INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, input_json,
+         ordinal, started_task_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?,
          (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM items WHERE turn_id = ?), ?)
        ON CONFLICT (turn_id, id) DO UPDATE SET kind = excluded.kind, status = excluded.status,
          title = excluded.title, detail_json = excluded.detail_json,
+         input_json = COALESCE(excluded.input_json, items.input_json),
          started_task_id = COALESCE(excluded.started_task_id, started_task_id)`,
     ).run(
       turnId,
@@ -345,6 +355,11 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       value(event, "status"),
       value(event, "title"),
       JSON.stringify(event.payload.detail ?? null),
+      event.payload.inputCut === true
+        ? "null"
+        : event.payload.input === undefined
+          ? null
+          : JSON.stringify(event.payload.input),
       turnId,
       typeof event.payload.startedTaskId === "string" ? event.payload.startedTaskId : null,
     );

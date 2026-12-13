@@ -390,7 +390,7 @@ export type LookFailure =
 export type LookResult = Looked | LookFailure;
 
 /** The steps the app shows. */
-export type StepId = "connected" | "installing" | "keep-running" | "connect" | "phone" | "remove";
+export type StepId = "connected" | "installing" | "keep-running" | "connect";
 
 // ---------------------------------------------------------------------------------------------
 // The release package the app hands `install` and `update`: made by the app's own release, and

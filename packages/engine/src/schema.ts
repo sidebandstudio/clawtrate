@@ -597,6 +597,82 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE items ADD COLUMN started_task_id TEXT;
     `,
   },
+  {
+    version: 31,
+    // The command whose `message.sent` event wrote a message a client sent; null for every other
+    // message. One from before takes it from its event; when that event was pruned, from the
+    // receipt whose made ids hold the message's id (receipts are never pruned). It stays null when
+    // neither names it.
+    sql: `
+      ALTER TABLE messages ADD COLUMN command_id TEXT;
+      UPDATE messages SET command_id = (
+        SELECT events.command_id FROM events
+        WHERE events.kind = 'message.sent' AND events.task_id = messages.task_id
+          AND json_extract(events.payload_json, '$.messageId') = messages.id
+        ORDER BY events.sequence LIMIT 1)
+      WHERE by_client = 1;
+      UPDATE messages SET command_id = made.command_id
+      FROM (SELECT receipts.command_id, each.value AS message_id
+            FROM receipts, json_each(receipts.made_json) AS each) AS made
+      WHERE messages.by_client = 1 AND messages.command_id IS NULL
+        AND made.message_id = messages.id;
+    `,
+  },
+  {
+    version: 32,
+    // A work item's call as the agent's program gave it, its secrets hidden, as JSON: JSON null
+    // when it was too long to keep, SQL null when it gave none. Read with `task.item` only.
+    sql: `
+      ALTER TABLE items ADD COLUMN input_json TEXT;
+    `,
+  },
+  {
+    version: 33,
+    // What the device chose about its notifications, given with its push address: quiet hours,
+    // the bots switched off and the tasks' own settings, as JSON; null when it gave none.
+    sql: `
+      ALTER TABLE devices ADD COLUMN push_choices_json TEXT;
+    `,
+  },
+  {
+    version: 34,
+    // A turn keeps the subscription it ran on, written when it begins; null for one from before
+    // and one that never began. A turn can fail because its subscription's folder moved or
+    // changed: the turns' table is made again with that kind allowed, as in 12.
+    sql: `
+      PRAGMA defer_foreign_keys = ON;
+      CREATE TABLE turns_old AS SELECT * FROM turns;
+      DROP TABLE turns;
+      CREATE TABLE turns (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('queued', 'running', 'finished', 'stopped', 'failed')),
+        can_steer INTEGER NOT NULL DEFAULT 0,
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        ended_at INTEGER,
+        failure_kind TEXT CHECK (failure_kind IN ('usage-limit', 'not-found', 'not-signed-in',
+          'process-ended', 'engine-restarted', 'model-refused', 'home-changed', 'other')),
+        failure_message TEXT,
+        resets_at INTEGER,
+        stop_reason TEXT CHECK (stop_reason IN ('limit')),
+        failure_detail TEXT,
+        subscription_id TEXT
+      );
+      INSERT INTO turns (id, task_id, message_id, status, can_steer, stop_requested, created_at,
+          started_at, ended_at, failure_kind, failure_message, resets_at, stop_reason,
+          failure_detail)
+        SELECT id, task_id, message_id, status, can_steer, stop_requested, created_at,
+          started_at, ended_at, failure_kind, failure_message, resets_at, stop_reason,
+          failure_detail
+        FROM turns_old;
+      DROP TABLE turns_old;
+      CREATE INDEX turns_by_task ON turns (task_id, status);
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

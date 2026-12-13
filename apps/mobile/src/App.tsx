@@ -593,6 +593,11 @@ function Screens({
       gatewayId: state.connection.gatewayId,
     });
   };
+  // Archived or deleted here, its chat closes for good: a Restore doesn't reopen it.
+  const taskGone = (key: string) => {
+    setRoute((now) => (now.name === "task" && now.key === key ? afterGone(now, under) : now));
+    setArrive((now) => (now?.key === key ? null : now));
+  };
   const botTasks = (
     listedBot: NonNullable<typeof bot>,
     openKey: string | null,
@@ -636,11 +641,7 @@ function Screens({
           gatewayId: state.connection.gatewayId,
         })
       }
-      // Archived or deleted here, its chat closes for good: a Restore doesn't reopen it.
-      onTaskGone={(key) => {
-        setRoute((now) => (now.name === "task" && now.key === key ? afterGone(now, under) : now));
-        setArrive((now) => (now?.key === key ? null : now));
-      }}
+      onTaskGone={taskGone}
       onNewTask={
         canWrite(state.connection) ? () => setRoute((now) => newTask(now, listedBot.id)) : undefined
       }
@@ -692,6 +693,7 @@ function Screens({
           onNew={bot && canWrite(state.connection) ? () => newForBot(bot.id) : undefined}
           onNewTask={newForBot}
           onProfile={(botId) => openProfile(botId)}
+          onTaskGone={taskGone}
         />
       </View>
       {paneSearching && (
@@ -862,7 +864,7 @@ function Screens({
         />
       </SwipeBack>
     ) : show.chat === "task" && (shown.name === "task" || shown.name === "new") && bot && task ? (
-      // Keyed by task: another task beside the list opens at its own start, while
+      // Keyed by task: another task beside the list opens at its own end, while
       // folding or unfolding with the same task keeps its view.
       <Chat
         key={task.key}
@@ -872,7 +874,7 @@ function Screens({
         syncPhase={taskSync.has(task.key) ? "dropped" : "none"}
         now={now}
         duo={shape?.hasHinge === true}
-        // The message Search opened it at is that visit's only: the next opens at the start.
+        // The message Search opened it at is that visit's only: the next opens at the end.
         onBack={onChatBack}
         backSwipe={backSwipe}
         onRead={onRead}
@@ -1105,6 +1107,12 @@ export function App() {
   // A sheet takes its motion as it appears: Reduce Motion is known by then.
   useEffect(keepSheetMotion, []);
   const runtime = useSyncExternalStore(shownRuntime.subscribe, shownRuntime.get);
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (status) => {
+      if (status === "background" || status === "active") runtime.away?.(status === "background");
+    });
+    return () => subscription.remove();
+  }, [runtime]);
   const [sample, setSample] = useState<Runtime | null>(null);
   const openSample = () => {
     if (runtime.gateways.status().busy || runtime.gateways.store.entries().length > 0) return;

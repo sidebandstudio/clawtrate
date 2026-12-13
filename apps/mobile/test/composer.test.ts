@@ -93,8 +93,8 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
 }));
-// The gateway's read mark has tests of its own (access.test.ts).
-// The chat's read on the gateway is access.test.ts's; where it was opened is the real one's.
+// The chat's read of its task has tests of its own (engine-task-read.test.ts).
+// The chat's read is engine-task-read.test.ts's; where it was opened is the real one's.
 vi.mock("../src/gateway-read.ts", async (load) => ({
   ...(await load<typeof GatewayReadModule>()),
   useGatewayRead: () => {},
@@ -436,6 +436,8 @@ describe("the composer at the foot of a task's chat (F-068)", () => {
       view().onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 500 } } }),
     );
     await grow(3_000);
+    // The chat opened at its end; the reader drags back to the top.
+    await act(async () => view().onScrollBeginDrag());
     await at(0, 3_000);
     scroll.scrollToEnd.mockClear();
     // Not at the end: nothing is followed.

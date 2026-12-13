@@ -22,7 +22,6 @@ import { Txt } from "../src/components/ui.tsx";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import type * as ThemeModule from "../src/theme/index.ts";
-import { CHAT_HEADER_FADE } from "../src/presentation/chat-header-layout.ts";
 import { chatRows, type ChatRow } from "../src/transcript.ts";
 
 const LINE = "The gateway started a turn by itself";
@@ -126,8 +125,6 @@ const { Chat } = await vi.importActual<{
     onRead: (task: Task) => void;
   }): NativeElement;
 }>("../src/screens/Chat.tsx");
-const HEADER_HEIGHT = 34;
-const READING_TOP = HEADER_HEIGHT + CHAT_HEADER_FADE;
 
 function renderEvent(line = LINE, text: string | undefined = EXEC): NativeElement {
   return GatewayEvent({ line, text });
@@ -286,8 +283,6 @@ function eventInChat(raw: unknown) {
       if (found) return found;
     }
   };
-  childrenOf(pane(draw())!).find((element) => element.props.testID === "chat-header-overlay")!.props
-    .onLayout!(layout(0, HEADER_HEIGHT));
   const scroller = (childrenOf(pane(draw())!) as ReactElement<ScrollProps>[]).find(
     (element) => element.props.testID === "transcript",
   );
@@ -349,6 +344,8 @@ function inChat(raw: unknown, at: { height: number; offset: number }) {
   body.onLayout!(layout(100, at.height - 100));
   row.onLayout!(layout(1_270, 74));
   sendScroll(at.offset, at.height);
+  // The chat opened at its end, where each case puts the reader.
+  scrollToEnd.mockClear();
   return { scroll, row, event, sendScroll, resize, scrollTo, scrollToEnd, jumpShown };
 }
 
@@ -446,7 +443,7 @@ describe("iPhone gateway events (#699)", () => {
       added: 780,
     });
     expect(scrollToEnd).not.toHaveBeenCalled();
-    expect(scrollTo).toHaveBeenLastCalledWith({ y: 1_400 - READING_TOP, animated: false });
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: 1_400, animated: false });
 
     scroll.onScrollBeginDrag();
     sendScroll(1_780, 2_280);
@@ -492,7 +489,7 @@ describe("iPhone gateway events (#699)", () => {
     );
     // The hold is unchanged: the button stays under the header, with no Jump to latest yet.
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith({
-      y: 1_400 - READING_TOP,
+      y: 1_400,
       animated: false,
     });
     expect(jumpShown()).toBe(false);

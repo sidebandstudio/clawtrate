@@ -853,12 +853,14 @@ export function Shell({
   useEffect(() => {
     if (broughtOver) gatewaySeen();
   }, [broughtOver, gatewaySeen]);
-  // First run closed: back to Settings › Providers when it was opened from there.
+  // First run closed: back to Settings › Providers, or to New bot's draft, when opened from there.
   const closeAgentsPage = useCallback(() => {
     const back = backToProviders(agentsPage);
+    const toNewBot = agentsPage !== false && agentsPage?.from === "new-bot";
     setAgentsPage(false);
     gatewaySeen();
     if (back) onOpenSettings("accounts");
+    else if (toNewBot) setNewBot("regular");
   }, [agentsPage, gatewaySeen, onOpenSettings]);
   // Opened from Providers, it closed by itself once the record showed its agent signed in: back
   // there, once for each such close.
@@ -1893,6 +1895,7 @@ export function Shell({
             connection={state.connection}
             info={info}
             first={newBot === "first"}
+            canSetUp={interactive && engineAgents.length > 0}
             onClose={() => setNewBot(null)}
             // A bot made on the plan, then undone: Delete bot… as anywhere, with its confirmation.
             onDeleteBot={(each) => {

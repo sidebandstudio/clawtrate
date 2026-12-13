@@ -36,6 +36,11 @@ export interface OpenSessionInput {
   /** What the first turn runs on; each turn's `choice` then says its own. */
   readonly model?: string;
   readonly effort?: string;
+  /**
+   * The session's mode, by the value the agent lists for it, for an agent with modes; set again
+   * and confirmed before each prompt, so a restored conversation runs in it too.
+   */
+  readonly mode?: string;
   /** Only true runs the program in its faster, costlier mode; otherwise it is told standard. */
   readonly fast?: boolean;
   readonly permissionMode?: PermissionMode;
@@ -212,8 +217,9 @@ export interface ProgramLaunch {
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
   /**
-   * No adapter sets it: nothing an adapter starts goes through `cmd.exe`, and the engine refuses a
-   * sign-in or an install that sets it.
+   * The arguments are already quoted for `cmd.exe`. Only an ACP agent's start sets it, for a
+   * `.cmd` or `.bat` it runs through `cmd.exe` (`acp/windows.ts`). Claude Code and Codex never go
+   * through `cmd.exe`, and the engine refuses a sign-in or an install that sets it.
    */
   readonly windowsVerbatimArguments?: true;
 }
@@ -327,6 +333,8 @@ export interface WorkItemEvent {
   readonly status: WorkItemStatus;
   readonly title: string;
   readonly detail?: string;
+  /** The call as the program gave it: Claude Code's tool input, Codex's command and folder. */
+  readonly input?: unknown;
   /**
    * A `file_change` item's files. Once it is completed they are what it did; before, the files it
    * is changing, a kind not known yet given as `changed`.

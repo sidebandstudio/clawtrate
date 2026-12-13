@@ -1,7 +1,7 @@
 // A bot's task list beside a task's chat on iPhone Duo unfolded (#53, #54, #57), rendered: the
 // real list with its task actions and the real chat, with a bot's message and a question card,
 // over one core client and bridge session, against the in-memory gateway, as held-tasks.test.ts
-// and questions-with-actions.test.ts draw each. A confirmed delete closes the chat, puts its
+// and question-card.test.ts draw each. A confirmed delete closes the chat, puts its
 // message sheet away and takes the question's answer so far; one that isn't confirmed keeps them.
 // The two panes share the system's one sheet (`system-sheet.ts`): a newer sheet takes the older's
 // place, and putting one away never closes the other's.
@@ -125,7 +125,7 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
 }));
-// The gateway's read mark has tests of its own (access.test.ts, held-tasks.test.ts).
+// The chat's read of its task has tests of its own (engine-task-read.test.ts, held-tasks.test.ts).
 vi.mock("../src/gateway-read.ts", async (load) => ({
   ...(await load<typeof GatewayReadModule>()),
   useGatewayRead: () => {},
@@ -550,6 +550,46 @@ it.each([true, false])(
   },
 );
 
+it.each([true, false])(
+  "F-646: an empty task shows its creature large, and a task with messages a compact header (empty=%s)",
+  async (empty) => {
+    const { client } = await phone({ empty });
+    try {
+      const drawn = await draw(client);
+      expect(all(drawn, "chat-header-overlay")).toHaveLength(empty ? 1 : 0);
+      expect(all(drawn, "chat-header-compact")).toHaveLength(empty ? 0 : 1);
+      const face = one(drawn, "chat-face").find((node) => String(node.type) === "Avatar");
+      expect(face.props.size).toBe(empty ? 76 : 20);
+      expect(one(drawn, "task-line").props.numberOfLines).toBe(empty ? 2 : 1);
+      // The compact header's own padding parts it from the transcript.
+      expect(one(drawn, "transcript").props.contentContainerStyle.paddingTop).toBe(empty ? 8 : 0);
+    } finally {
+      client.stop();
+    }
+  },
+);
+
+it("F-694: a task that isn't its bot's main conversation opens at its latest message, its name in view", async () => {
+  const { client } = await phone();
+  try {
+    const task = client.state.tasksByBot.otto!.find((each) => each.key === KEY)!;
+    expect(task.isMain).not.toBe(true);
+    const drawn = await draw(client);
+    // The transcript's start scrolls away, so the task is named in the header, which stays.
+    expect(one(drawn, "task-line").props.children).toBe(task.title);
+    const transcript = () => one(drawn, "transcript");
+    scroll.scrollToEnd.mockClear();
+    await act(async () => {
+      transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 280 } } });
+      transcript().props.onContentSizeChange(390, 1540);
+    });
+    expect(scroll.scrollToEnd).toHaveBeenLastCalledWith({ animated: false });
+    expect(all(drawn, "jump-to-latest")).toHaveLength(0);
+  } finally {
+    client.stop();
+  }
+});
+
 describe("#2284: a task with history before its latest page", () => {
   const history = (gateway: ReturnType<typeof grantingGateway>) =>
     (gateway.calls("chat.history") as { cursor?: string }[]).filter((each) => each.cursor);
@@ -558,7 +598,7 @@ describe("#2284: a task with history before its latest page", () => {
       item.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join(""),
     );
 
-  it("reads it with the top in view, says so meanwhile, and keeps the reader as far from the end", async () => {
+  it("reads it once the reader reaches the top, says so meanwhile, and keeps the reader as far from the end", async () => {
     const page = Promise.withResolvers<void>();
     const { client, gateway } = await phone({ earlier: page.promise });
     try {
@@ -567,10 +607,18 @@ describe("#2284: a task with history before its latest page", () => {
       expect(all(drawn, "earlier-note")).toHaveLength(0);
       const transcript = () => one(drawn, "transcript");
       scroll.scrollTo.mockClear();
-      // The task opens at its start, so the top is in view: the page before is read by itself.
+      // The task opens at its end, far from its top; the reader drags up to it, and the page before is read.
       await act(async () => {
         transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
         transcript().props.onContentSizeChange(390, 1540);
+        transcript().props.onScrollBeginDrag();
+        transcript().props.onScroll({
+          nativeEvent: {
+            contentOffset: { y: 0 },
+            contentSize: { height: 1540 },
+            layoutMeasurement: { height: 700 },
+          },
+        });
       });
       expect(history(gateway)).toHaveLength(1);
       expect(one(drawn, "earlier-loading").props.children).toBe("Loading earlier messages…");
@@ -586,6 +634,31 @@ describe("#2284: a task with history before its latest page", () => {
       // Nothing is before it now: no line, and no read again.
       expect(client.state.transcripts[KEY]!.hasMore).toBe(false);
       expect(all(drawn, "earlier-note")).toHaveLength(0);
+      expect(history(gateway)).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("reads it with no scroll when the end the task opens at is near the top", async () => {
+    const page = Promise.withResolvers<void>();
+    const { client, gateway } = await phone({ earlier: page.promise });
+    try {
+      const drawn = await draw(client);
+      const transcript = () => one(drawn, "transcript");
+      // A first page a little taller than the chat: at its end, the top is within reach.
+      await act(async () => {
+        transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+        transcript().props.onContentSizeChange(390, 900);
+      });
+      expect(history(gateway)).toHaveLength(1);
+      expect(one(drawn, "earlier-loading").props.children).toBe("Loading earlier messages…");
+      page.resolve();
+      await settle(() => said(client)[0] === "Pack the tent");
+      scroll.scrollToEnd.mockClear();
+      await act(async () => transcript().props.onContentSizeChange(390, 1160));
+      // The reader never left the end, so the page above leaves them there.
+      expect(scroll.scrollToEnd).toHaveBeenLastCalledWith({ animated: false });
       expect(history(gateway)).toHaveLength(1);
     } finally {
       client.stop();

@@ -294,7 +294,6 @@ function rawResult(): RawResult {
       homeMode: "750",
       homeOwnedByAppUser: true,
       homeIsDirectory: true,
-      localGatewayHelper: "added-by-check",
     },
   };
 }

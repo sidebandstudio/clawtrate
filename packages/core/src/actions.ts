@@ -1971,6 +1971,8 @@ export type ActionLine = {
   detail: string;
   /** The detail is a command line. */
   mono: boolean;
+  /** The whole command line, where the line shows it (its program may be the object). */
+  command?: string;
   /** "exit 1": the command's answer, in plain text after the detail. */
   exit: string;
   /** What shows at the right. */
@@ -2188,8 +2190,17 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
     mono = false;
     exit = "";
   }
+  // A command line that starts with its program names it once: "Ran cat AGENTS.md", not
+  // "Ran cat cat AGENTS.md". A path, a wrapper or anything else before it keeps the whole line.
+  // Only the command line itself: a refusal's reason or a warning in its place is left whole.
+  const line = mono && info.kind === "command" && detail === str(call.args.command);
+  const head = line ? /^\s*(\S+)\s*([\s\S]*)$/.exec(detail) : null;
+  const once = head !== null && object !== "" && head[1] === object;
+  const command = line ? detail : null;
+  if (once) detail = head[2]!;
   const mark = stateMark(call, info, o);
   const words = [verb, object].filter(Boolean).join(" ");
+  const said = (gap: string) => `${words}${detail ? `${once ? " " : gap}${detail}` : ""}`;
   const running = (
     ctx.quiet && info.kind === "command" && call.name !== "code_execution"
       ? [runningPair[0], OBJECTS.aCommand]
@@ -2213,9 +2224,10 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
     running,
     problem: problemOf(o.outcome),
     short: shortOf(o.outcome),
-    spoken: `${words}${detail ? `, ${detail}` : ""}${exit ? `, ${exit}` : ""}, ${spokenState(call, mark, o)}`,
-    title: `${words}${detail ? ` · ${detail}` : ""}${exit ? ` · ${exit}` : ""}`,
+    spoken: `${said(", ")}${exit ? `, ${exit}` : ""}, ${spokenState(call, mark, o)}`,
+    title: `${said(" · ")}${exit ? ` · ${exit}` : ""}`,
     ...(uncut !== null ? { uncut } : {}),
+    ...(command !== null ? { command } : {}),
   };
 }
 
@@ -2884,7 +2896,12 @@ export function readableOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): 
     }
     case "command":
       // Without commands shown, what ran is not spelled out; where and what came back are (7.11).
-      if (!ctx.quiet) add(LABELS.command, a.command ?? a.task, true);
+      // Nor is it where the card's line shows it already, whole once opened (rule 16).
+      if (!ctx.quiet) {
+        const shown = lineOf(given, ctx);
+        if ((shown.command ?? shown.detail) !== (a.command ?? a.task))
+          add(LABELS.command, a.command ?? a.task, true);
+      }
       if (call.name !== "code_execution")
         add(LABELS.runsOn, str(a.host) || ctx.runsOn || LABELS.gatewayHost);
       if (!ctx.quiet) add(LABELS.folder, a.workdir ?? a.cwd, true);
@@ -3017,6 +3034,8 @@ export function readableOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): 
       ? quietOutput(received)
       : received;
   if (text) {
+    // The result is there to read: the "call made" sentence would only say it can't be judged.
+    if (o.outcome === "made") view.sentence = null;
     view.block = {
       label: open ? LABELS.outputSoFar : call.isError ? LABELS.error : label,
       text,

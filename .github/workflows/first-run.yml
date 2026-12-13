@@ -137,10 +137,7 @@ jobs:
         if: github.event_name != 'workflow_dispatch'
         run: |
           pnpm package:mac
-          app="$PWD/apps/desktop/dist/mac-arm64/Clawtrate.app"
-          helper_source=$(node e2e-packaged/first-run/add-local-gateway-helper.ts "$app")
-          echo "APP=$app" >> "$GITHUB_ENV"
-          echo "FIRST_RUN_HELPER_SOURCE=$helper_source" >> "$GITHUB_ENV"
+          echo "APP=$PWD/apps/desktop/dist/mac-arm64/Clawtrate.app" >> "$GITHUB_ENV"
       - name: Get and verify the published app
         id: release
         if: github.event_name == 'workflow_dispatch'
@@ -171,8 +168,6 @@ jobs:
           spctl --assess --type execute --verbose=4 /Applications/Clawtrate.app > "$dir/gatekeeper.txt" 2>&1
           grep -Fxq 'source=Notarized Developer ID' "$dir/gatekeeper.txt"
           printf 'Gatekeeper accepted it as a notarized Developer ID app\n' >> "$evidence"
-          test -x /Applications/Clawtrate.app/Contents/Helpers/ClawtrateLocalGateway
-          printf 'Bundled local gateway helper present\n' >> "$evidence"
           echo "APP=/Applications/Clawtrate.app" >> "$GITHUB_ENV"
       - name: Make a disposable keychain the default
         run: |
@@ -217,10 +212,8 @@ jobs:
 
   # The same walk, then the packaged app gives its first bot this Mac (e2e-packaged/first-run/
   # this-mac.ts): the node pairs with the gateway the app set up, a scripted bot's click and typing
-  # land in a test window, and the real pill, its Stop, the helper's end and quitting are shown. A
-  # job of its own: the walk alone uses most of first-run's time. A build from source only: its
-  # helper is the proof build, which serves this ad-hoc app's identifier; a shipped build's helper
-  # serves only the signed app (apps/desktop/packaging/mac/computer.swift).
+  # land in a test window, and the real pill, its Stop and quitting are shown. A job of its own:
+  # the walk alone uses most of first-run's time. A build from source only.
   # Both ways in, each from a new first run: through first run's offer of this Mac, and through
   # the Computer row's press once the offer was skipped.
   # By hand only, from the branch it is run on: on the engine (apps/desktop/src/engine/mode.ts) the
@@ -257,17 +250,11 @@ jobs:
             [[ $HEAD_SHA =~ ^[0-9a-f]{40}$ ]]
             echo "FIRST_RUN_PULL_REQUEST_HEAD=$HEAD_SHA" >> "$GITHUB_ENV"
           fi
-      - name: Build the app from source, with the helper's proof build and the test window
+      - name: Build the app from source and the test window
         run: |
           pnpm package:mac
-          app="$PWD/apps/desktop/dist/mac-arm64/Clawtrate.app"
-          helper_source=$(node e2e-packaged/first-run/add-local-gateway-helper.ts "$app")
-          xcrun swiftc -O -warnings-as-errors -D CLAWTRATE_COMPUTER_PROOF apps/desktop/packaging/mac/computer.swift -o "$app/Contents/Helpers/ClawtrateComputer"
-          codesign --force --deep --sign - "$app"
-          codesign --verify --deep --strict "$app"
           xcrun swiftc -O e2e-packaged/computer/test-window.swift -o "$RUNNER_TEMP/test-window"
-          echo "APP=$app" >> "$GITHUB_ENV"
-          echo "FIRST_RUN_HELPER_SOURCE=$helper_source" >> "$GITHUB_ENV"
+          echo "APP=$PWD/apps/desktop/dist/mac-arm64/Clawtrate.app" >> "$GITHUB_ENV"
       - name: Make a disposable keychain the default
         run: |
           path="$RUNNER_TEMP/first-run.keychain-db"

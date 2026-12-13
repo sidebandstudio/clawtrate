@@ -39,6 +39,7 @@ import {
   Animated,
   Easing,
   Image,
+  Linking,
   Modal,
   Pressable,
   ScrollView,
@@ -75,6 +76,7 @@ import {
 } from "../components/ui.tsx";
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import { useRuntime } from "../runtime.ts";
+import type { Push } from "../push.ts";
 import { Usage, USAGE_TITLE, type UsageSnapshot } from "./Usage.tsx";
 import type { Panes } from "../presentation/panes.ts";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
@@ -82,6 +84,9 @@ import { useReduceMotion, useSheetAnimation } from "../components/motion.ts";
 import { FONTS, S, stacked, type BubblePreference, useTheme } from "../theme/index.ts";
 
 const LICENSES_TITLE = "Licenses";
+const NOTIFICATIONS = "Notifications";
+/** Clawtrate's own notification page in iOS Settings (`openNotificationSettingsURLString`). */
+const NOTIFICATION_SETTINGS_URL = "app-settings:notifications";
 const MESSAGES = "Your messages";
 
 const sheetBody = {
@@ -102,6 +107,42 @@ function FirstLine({ children }: { children: ReactNode }) {
   if (!stacked(fontScale)) return children;
   const line = lineHeight(HEADING_SIZE) * Math.min(fontScale, HEADING_MAX_SCALE);
   return <View style={{ height: line, justifyContent: "center" }}>{children}</View>;
+}
+
+/** What iOS says about Clawtrate's notifications (docs/design/push.md, 4.2), once it has said. */
+function NotificationsGroup({ push }: { push: Push }) {
+  const permission = useSyncExternalStore(push.permission.subscribe, push.permission.get);
+  if (permission === null) return null;
+  if (permission === "denied")
+    return (
+      <SettingsGroup>
+        <SettingsRow label="Notifications are off" testID="notifications-off" />
+        <View style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-3"] }}>
+          <Button
+            label="Open Settings"
+            testID="notifications-open-settings"
+            onPress={() => void Linking.openURL(NOTIFICATION_SETTINGS_URL).catch(() => {})}
+            small
+            style={{ alignSelf: "flex-start" }}
+          />
+        </View>
+      </SettingsGroup>
+    );
+  return (
+    <SettingsGroup>
+      {permission === "granted" ? (
+        <SettingsRow label={NOTIFICATIONS} value="On" testID="notifications" />
+      ) : (
+        <SettingsRow
+          label={NOTIFICATIONS}
+          value="Not asked yet"
+          testID="notifications"
+          onPress={push.ask}
+          navigates={false}
+        />
+      )}
+    </SettingsGroup>
+  );
 }
 
 function SettingsHeading({
@@ -427,7 +468,7 @@ export function Settings({
 }) {
   const { connection } = state;
   const { busy } = useGatewayStatus();
-  const { send, redact, sample, engine, engineSession } = useRuntime();
+  const { send, redact, sample, engine, engineSession, push } = useRuntime();
   const { c } = useTheme();
   const { fontScale } = useWindowDimensions();
   const [page, setPage] = useState<Page | null>(null);
@@ -648,6 +689,7 @@ export function Settings({
             onPress={sample ? undefined : () => openPage("messages")}
           />
         </SettingsGroup>
+        {push && <NotificationsGroup push={push} />}
         {!sample && !engine && (
           <SettingsGroup title="Chats">
             <SettingsRow

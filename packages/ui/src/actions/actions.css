@@ -107,6 +107,18 @@
   font-size: var(--text-xs);
 }
 
+/* Opened, the detail is whole: Readable leaves out a command the line shows (rule 16). */
+.action[open] > summary > .action-detail,
+.step[open] > summary > .step-detail {
+  white-space: normal;
+  user-select: text;
+}
+
+.action[open] > summary > .action-detail > span:first-child,
+.step[open] > summary > .step-detail > span {
+  overflow-wrap: anywhere;
+}
+
 .action-detail[data-tone="danger"] {
   color: var(--danger);
 }
@@ -183,6 +195,11 @@
 .action-body {
   padding: 0 0 4px;
   animation: card-fade-in var(--dur-quick) linear both;
+}
+
+/* An open card that only moved: its body is as it was. */
+.action[data-kept] > .action-body {
+  animation: none;
 }
 
 .action:not([data-fold]) > .action-body > .step-body {
@@ -630,6 +647,15 @@
 
   .step-detail {
     display: none;
+  }
+
+  /* Opened, a row's command shows under its title, since Readable leaves it out. Any other
+     detail, such as a failure's reason, Readable already says. */
+  .step[open][data-command] > summary > .step-detail {
+    display: block;
+    grid-column: 2 / -1;
+    grid-row: 2;
+    padding-bottom: 6px;
   }
 }
 

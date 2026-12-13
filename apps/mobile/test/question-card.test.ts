@@ -68,6 +68,7 @@ const native = vi.hoisted(() => ({
   announced: [] as string[],
   focused: [] as string[],
   gatewayRead: vi.fn(),
+  sheet: [] as Array<{ options: string[]; choose: (index: number) => void }>,
 }));
 
 vi.mock("react-native", async () => ({
@@ -82,7 +83,13 @@ vi.mock("react-native", async () => ({
     addListener: () => ({ remove: () => {} }),
     metrics: () => undefined,
   },
-  ActionSheetIOS: { showActionSheetWithOptions: () => {}, dismissActionSheet: () => {} },
+  ActionSheetIOS: {
+    showActionSheetWithOptions: (
+      { options }: { options: string[] },
+      choose: (index: number) => void,
+    ) => native.sheet.push({ options, choose }),
+    dismissActionSheet: () => {},
+  },
   Image: "Image",
   useWindowDimensions: () => native.window,
   AccessibilityInfo: {
@@ -118,7 +125,7 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
 }));
-// The gateway's read mark has tests of its own (access.test.ts).
+// The chat's read of its task has tests of its own (engine-task-read.test.ts).
 vi.mock("../src/gateway-read.ts", async (load) => ({
   ...(await load<typeof GatewayReadModule>()),
   useGatewayRead: (...args: Parameters<typeof GatewayReadModule.useGatewayRead>) =>
@@ -1934,7 +1941,9 @@ describe("a task's files on iPhone", () => {
     await press(one(drawn, "task-folder-row"));
     await rendered(() => all(drawn, "task-file-row").length === 2);
     expect(all(drawn, "task-file-row").map(textOf).join()).toMatch(/^a\.txt.*,z\.txt/);
-    await press(buttons(drawn, "Sorted by name. Sort by modified time")[0]!);
+    await press(buttons(drawn, "Sort: Name")[0]!);
+    const sort = native.sheet.at(-1)!;
+    await act(async () => sort.choose(sort.options.indexOf("Modified, newest first")));
     expect(all(drawn, "task-file-row").map(textOf).join()).toMatch(/^z\.txt.*,a\.txt/);
     expect(gateway.calls("agents.workspace.get")).toEqual([]);
     await back(drawn, "Otto's workspace");

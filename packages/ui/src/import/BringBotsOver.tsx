@@ -179,7 +179,12 @@ function Sources({
             <div className="fr-grow">
               <p className="fr-name" role="status">
                 {ready ? (
-                  W.noneFoundOn(where)
+                  // OpenClaw is named only where its home was found, empty.
+                  homes.some((home) => home.product === "openclaw") ? (
+                    W.noneFoundOn(where)
+                  ) : (
+                    W.noneFound(where)
+                  )
                 ) : failed ? (
                   W.cantLook(where)
                 ) : (
@@ -210,16 +215,16 @@ function Sources({
                 <AgentLogo logo={home.product} className="fr-mark" />
                 <div className="fr-grow">
                   <p className="fr-name">{homeName(home.product, home.name)}</p>
-                  {looking ? (
-                    // Read again: the wait shows, and its end, when the line comes back.
-                    <p className="fr-line">
+                  {/* Read again: the wait shows, and its end is heard when the line comes back. */}
+                  <p className="fr-line" aria-live="polite">
+                    {looking ? (
                       <span className="fr-shim">{W.lookingAgain}</span>
-                    </p>
-                  ) : home.bots === null ? (
-                    <p className="fr-line">{stop}</p>
-                  ) : (
-                    <p className="fr-line">{W.onThisComputer(home.bots.length, where)}</p>
-                  )}
+                    ) : home.bots === null ? (
+                      stop
+                    ) : (
+                      W.onThisComputer(home.bots.length, where)
+                    )}
+                  </p>
                 </div>
                 <button
                   type="button"

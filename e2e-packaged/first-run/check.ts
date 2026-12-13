@@ -944,11 +944,6 @@ try {
   if (!appAlive() && stepResults.every(({ status }) => status === "passed")) {
     fail(new Stop("app-stopped", "Clawtrate quit during the diagnostics."));
   }
-  const helper = existsSync(join(app, "Contents/Helpers/ClawtrateLocalGateway"))
-    ? process.env.FIRST_RUN_HELPER_SOURCE === "added-by-check"
-      ? "added-by-check"
-      : "bundled"
-    : "missing";
   const at = (moment: number | null) => (moment === null ? null : seconds(moment));
   const result: RawResult = {
     mode,
@@ -991,7 +986,6 @@ try {
       homeMode: homeInfo ? (homeInfo.mode & 0o777).toString(8) : null,
       homeOwnedByAppUser: homeInfo?.uid === process.geteuid?.(),
       homeIsDirectory: homeInfo?.isDirectory() === true,
-      localGatewayHelper: helper,
     },
   };
   // The full messages stay on the runner, beside the app's own output.

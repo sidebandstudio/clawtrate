@@ -28,6 +28,7 @@ import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../wor
 import { checkInText, fromBotText } from "../tools/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
 import {
+  ITEM_INPUT_MAX_BYTES,
   LINE_TOOL_SERVER_CHARS,
   LINE_WARNING_CHARS,
   SKILL_LINES_A_TURN,
@@ -164,7 +165,11 @@ export interface TurnRunner {
   closeBot(botId: string): Promise<void>;
 }
 
-const FAILURE_KINDS: Record<TurnFailure["kind"], FailureKind> = {
+/** How a turn ended badly: as its agent's program said, or the engine's own reason. */
+type Failure = TurnFailure | { readonly kind: "home_changed"; readonly message?: string };
+
+const FAILURE_KINDS: Record<Failure["kind"], FailureKind> = {
+  home_changed: "home-changed",
   usage_limit: "usage-limit",
   not_found: "not-found",
   not_signed_in: "not-signed-in",
@@ -244,6 +249,22 @@ function withoutPaths(
 }
 
 /**
+ * A work item's call's input the first time it is reported, and nothing after. One past
+ * `ITEM_INPUT_MAX_BYTES` is not kept, only that it was too long. A file change keeps none: its
+ * input names the files' full paths and holds their whole contents.
+ */
+function inputOf(
+  turn: Pick<Running, "inputs">,
+  itemId: string,
+  input: unknown,
+): { input: unknown } | { inputCut: true } | Record<string, never> {
+  if (input === undefined || input === null || turn.inputs.has(itemId)) return {};
+  turn.inputs.add(itemId);
+  const fits = Buffer.byteLength(JSON.stringify(input)) <= ITEM_INPUT_MAX_BYTES;
+  return fits ? { input } : { inputCut: true };
+}
+
+/**
  * The linked tasks as the agent is given them: each one's id and name, not what the app shows of
  * it; one the person unlinked is left out.
  */
@@ -255,11 +276,19 @@ const reason = (error: unknown): string => (error instanceof Error ? error.messa
 /** A turn that could not start, in the engine's own line for the person, which is kept as it is. */
 class LineError extends Error {}
 
-/** A turn that could not run: its agent's program is not on this computer, or the error's words. */
-const failureOf = (error: unknown): TurnFailure =>
+/** A turn that did not start because its subscription's folder moved or changed. */
+class HomeChangedError extends LineError {}
+
+/**
+ * A turn that could not run: its agent's program is not on this computer, its subscription's folder
+ * changed, or the error's words.
+ */
+const failureOf = (error: unknown): Failure =>
   error instanceof ProgramNotFoundError
     ? { kind: "not_found", message: error.message }
-    : { kind: "other", message: reason(error) };
+    : error instanceof HomeChangedError
+      ? { kind: "home_changed" }
+      : { kind: "other", message: reason(error) };
 
 /** A task's open agent session, kept for its later turns. */
 interface Held {
@@ -315,6 +344,8 @@ interface Running {
   warnings: { said: number; more: number; agent?: string };
   /** When each streaming message was last written to the record. */
   readonly written: Map<string, number>;
+  /** The items whose call's input has been reported: it goes once, in the first report. */
+  readonly inputs: Set<string>;
   /** Messages stored whole: final, so later pieces for them are dropped. */
   readonly whole: Set<string>;
   /** When it began, by the runner's clock: its time limit counts from then. */
@@ -345,6 +376,7 @@ function newRunning(id: string, taskId: string): Running {
     warnings: { said: 0, more: 0 },
     written: new Map(),
     whole: new Set(),
+    inputs: new Set(),
   };
 }
 
@@ -472,7 +504,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const finish = (
     turn: Running,
     status: "finished" | "stopped" | "failed",
-    failure?: TurnFailure,
+    failure?: Failure,
     line?: string,
   ): void => {
     if (turn.ended) return;
@@ -547,7 +579,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const report = (payload: Payload) =>
       commitAs(turn.taskId, `${turn.id}:home`, "subscription.home", payload);
     if (subscription === undefined || !homeChecked(subscription, report)) {
-      throw new LineError(homeChangedLine(subscription?.name ?? bot.agent, true));
+      throw new HomeChangedError(homeChangedLine(subscription?.name ?? bot.agent, true));
     }
   };
 
@@ -744,6 +776,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           status,
           title,
           detail: detail ?? null,
+          ...inputOf(turn, itemId, files ? undefined : event.input),
           ...changed,
           ...(event.startedTaskId === undefined ? {} : { startedTaskId: event.startedTaskId }),
         });
@@ -874,10 +907,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return stored === null ? null : (JSON.parse(stored) as KeptModel[]);
     });
     const { choice, fastUnavailable } = choiceFor(task, bot, models);
+    // The subscription is kept on the turn as it begins: what it reports, and how it ends, are
+    // that subscription's, whatever the bot runs on later.
     const begun = mustCommit(turn.taskId, `${turn.id}:${++turn.count}`, "turn.begin", {
       turnId: turn.id,
       canSteer,
       fastUnavailable,
+      subscriptionId: subscription,
     });
     if (!begun?.events.length) return;
     active.set(turn.taskId, turn);

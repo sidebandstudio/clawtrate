@@ -16,11 +16,14 @@ import type {
   RequestOption,
   SessionEvent,
   TurnFailure,
+  ToolServer,
   TurnInput,
+  WorkItemEvent,
   WorkItemKind,
   WorkItemStatus,
 } from "./adapter.ts";
 import type { Clock } from "./clock.ts";
+import { startedTaskOf, TOOL_SERVER_NAME } from "./engine-tools.ts";
 import { OpenWork } from "./settle.ts";
 
 export type ScriptStep =
@@ -33,6 +36,7 @@ export type ScriptStep =
       readonly kind: WorkItemKind;
       readonly title: string;
       readonly detail?: string;
+      readonly input?: unknown;
       readonly status?: WorkItemStatus;
       readonly changes?: readonly ChangedFile[];
     }
@@ -52,6 +56,17 @@ export type ScriptStep =
   | { readonly type: "commands"; readonly commands: readonly AgentCommand[] }
   /** Says something of itself: a warning, or a tool server that did not start. */
   | { readonly type: "notice"; readonly notice: NoticeEvent["notice"] }
+  /**
+   * Calls one of the engine's own tools by name, as an agent's program does: over the tool server
+   * the engine gave the session, with its token. Shown as a tool call that completes with the
+   * call's result, or fails with the tool's words; the next step waits for it.
+   */
+  | {
+      readonly type: "tool";
+      readonly id: string;
+      readonly tool: string;
+      readonly input?: Readonly<Record<string, unknown>>;
+    }
   | { readonly type: "end"; readonly outcome: "finished" | "stopped" }
   | { readonly type: "end"; readonly outcome: "failed"; readonly failure: TurnFailure };
 
@@ -102,7 +117,8 @@ export class ScriptedAgent implements AgentAdapter {
     const sessionId = input?.resumeSessionId ?? this.#options.sessionId;
     const { canSteer } = this.capabilities();
     const steered = canSteer ? this.steered : undefined;
-    return new ScriptedSession(this.#options, sessionId, steered, this.started);
+    const server = input?.toolServer;
+    return new ScriptedSession(this.#options, sessionId, steered, this.started, server);
   }
 }
 
@@ -111,6 +127,8 @@ interface Turn {
   messages: number;
   asking: RequestEvent | null;
   wake: (() => void) | null;
+  /** The engine tool call in flight, ended with the turn. */
+  calling: AbortController | null;
 }
 
 type Ending = Extract<ScriptStep, { type: "end" }>;
@@ -120,6 +138,7 @@ class ScriptedSession implements AgentSession {
   /** Where steered text goes; none when it cannot steer. */
   readonly #steered: string[] | undefined;
   readonly #started: TurnInput[];
+  readonly #toolServer: ToolServer | undefined;
   readonly #listeners = new Set<(event: AgentEvent) => void>();
   readonly #open = new OpenWork();
   #state: SessionEvent;
@@ -132,10 +151,12 @@ class ScriptedSession implements AgentSession {
     sessionId: string | undefined,
     steered: string[] | undefined,
     started: TurnInput[],
+    toolServer: ToolServer | undefined,
   ) {
     this.#options = options;
     this.#steered = steered;
     this.#started = started;
+    this.#toolServer = toolServer;
     const id = sessionId ? { agentSessionId: sessionId, ...options.ran } : {};
     this.#state = { type: "session", status: "ready", ...id };
   }
@@ -156,7 +177,13 @@ class ScriptedSession implements AgentSession {
     }
     this.#turnsStarted += 1;
     this.#started.push(input);
-    const turn: Turn = { id: input.turnId, messages: 0, asking: null, wake: null };
+    const turn: Turn = {
+      id: input.turnId,
+      messages: 0,
+      asking: null,
+      wake: null,
+      calling: null,
+    };
     this.#turn = turn;
     this.#emit({ type: "turn_started", turnId: turn.id });
     void this.#run(turn, script);
@@ -195,6 +222,7 @@ class ScriptedSession implements AgentSession {
     if (!turn) return;
     this.#end(turn, { type: "end", outcome: "stopped" });
     turn.wake?.();
+    turn.calling?.abort();
   }
 
   async #run(turn: Turn, script: readonly ScriptStep[]): Promise<void> {
@@ -212,7 +240,7 @@ class ScriptedSession implements AgentSession {
       if (step.type === "end") return this.#end(turn, step);
       if (step.type === "say") this.#say(turn, step);
       else if (step.type === "work") {
-        const { id, kind, title, detail, changes } = step;
+        const { id, kind, title, detail, input, changes } = step;
         const status = step.status ?? "running";
         const shown = {
           type: "work_item",
@@ -222,6 +250,7 @@ class ScriptedSession implements AgentSession {
           status,
           title,
           ...(detail === undefined ? {} : { detail }),
+          ...(input === undefined ? {} : { input }),
           ...(changes === undefined ? {} : { changes }),
         } as const;
         this.#emitFor(turn, shown);
@@ -247,11 +276,52 @@ class ScriptedSession implements AgentSession {
         this.#emit({ type: "commands", commands: step.commands });
       } else if (step.type === "notice") {
         this.#emit({ type: "notice", notice: step.notice });
+      } else if (step.type === "tool") {
+        await this.#call(turn, step);
       } else {
         await this.#options.clock!.sleep(step.ms);
       }
     }
     this.#end(turn, { type: "end", outcome: "finished" });
+  }
+
+  /** One call of the engine's tool, shown as Codex shows a call of a tool server's. */
+  async #call(turn: Turn, step: Extract<ScriptStep, { type: "tool" }>) {
+    const input = step.input ?? {};
+    const item: WorkItemEvent = {
+      type: "work_item",
+      turnId: turn.id,
+      id: step.id,
+      kind: "tool_call",
+      status: "running",
+      title: `${TOOL_SERVER_NAME}: ${step.tool}`,
+      input,
+    };
+    this.#emitFor(turn, item);
+    const server = this.#toolServer;
+    if (server === undefined) {
+      const detail = "The engine gave this session no tool server.";
+      return this.#emitFor(turn, { ...item, status: "failed", detail });
+    }
+    const calling = new AbortController();
+    turn.calling = calling;
+    try {
+      const result = await callTool(server, step.tool, input, calling.signal);
+      if (result.isError) {
+        this.#emitFor(turn, { ...item, status: "failed", detail: result.text });
+      } else {
+        const started = startedTaskOf(result.content);
+        const done = { ...item, status: "completed" } as const;
+        this.#emitFor(turn, started === undefined ? done : { ...done, startedTaskId: started });
+      }
+    } catch (error) {
+      // Ended with the turn: the turn's own end settles the item.
+      if (calling.signal.aborted) return;
+      const detail = error instanceof Error ? error.message : String(error);
+      this.#emitFor(turn, { ...item, status: "failed", detail });
+    } finally {
+      if (turn.calling === calling) turn.calling = null;
+    }
   }
 
   #say(turn: Turn, step: Extract<ScriptStep, { type: "say" }>) {
@@ -290,4 +360,74 @@ class ScriptedSession implements AgentSession {
     if (event.type === "session") this.#state = event;
     for (const listener of [...this.#listeners]) listener(event);
   }
+}
+
+/** The version of MCP a call asks for; the server answers with the one it speaks. */
+const MCP_VERSION = "2025-06-18";
+
+interface ToolCallResult {
+  /** The result's text parts, joined. */
+  readonly text: string;
+  readonly isError: boolean;
+  /** Every part of the result, as the server gave it. */
+  readonly content: readonly unknown[];
+}
+
+/**
+ * One call of a tool over MCP's HTTP transport, as an agent's program makes it: `initialize`, its
+ * `initialized` notice, then `tools/call`, each a POST with the session's bearer token.
+ */
+async function callTool(
+  server: ToolServer,
+  tool: string,
+  input: Readonly<Record<string, unknown>>,
+  signal: AbortSignal,
+): Promise<ToolCallResult> {
+  /** One message; `version`, the one `initialize` agreed, on each after it. */
+  const post = async (
+    body: Record<string, unknown>,
+    version?: string,
+  ): Promise<Record<string, unknown> | null> => {
+    const response = await fetch(server.url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        authorization: `Bearer ${server.bearerToken}`,
+        ...(version === undefined ? {} : { "mcp-protocol-version": version }),
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", ...body }),
+      signal,
+    });
+    if (response.status === 202) return null;
+    if (!response.ok) throw new Error(`The tool server answered ${response.status}.`);
+    const answer = (await response.json()) as Record<string, unknown>;
+    const error = answer.error as { message?: unknown } | undefined;
+    if (error !== undefined) throw new Error(`The tool server refused: ${String(error.message)}`);
+    return (answer.result ?? {}) as Record<string, unknown>;
+  };
+  const opened = await post({
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: MCP_VERSION,
+      capabilities: {},
+      clientInfo: { name: "clawtrate-scripted", version: "0.0.0" },
+    },
+  });
+  const version =
+    typeof opened?.protocolVersion === "string" ? opened.protocolVersion : MCP_VERSION;
+  await post({ method: "notifications/initialized" }, version);
+  const result = await post(
+    { id: 2, method: "tools/call", params: { name: tool, arguments: input } },
+    version,
+  );
+  const content = Array.isArray(result?.content) ? (result.content as unknown[]) : [];
+  const text = content
+    .flatMap((part) => {
+      const { type, text } = (part ?? {}) as { type?: unknown; text?: unknown };
+      return type === "text" && typeof text === "string" ? [text] : [];
+    })
+    .join("\n");
+  return { text, isError: result?.isError === true, content };
 }

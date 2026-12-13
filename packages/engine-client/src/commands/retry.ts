@@ -67,17 +67,28 @@ function personMessage(viewer: Viewer, key: string, id: string): Message {
  * A new message of the same words, the tasks it linked and its files, by the ids the engine holds
  * them under. A file the engine no longer holds refuses the whole send, in its words.
  */
-async function sendCopy(client: EngineClient, key: string, message: Message): Promise<string> {
-  // A link the person took back stays taken back.
-  const keys = message.links.filter((link) => link.state !== "unlinked").map((link) => link.taskId);
-  const links = await checkedLinks(client, botOf(client, key), keys);
-  const { made } = await client.command("message.send", {
-    taskId: key,
-    text: message.text,
-    ...(message.files.length === 0 ? {} : { files: message.files.map((file) => file.id) }),
-    ...links,
+function sendCopy(client: EngineClient, key: string, message: Message): Promise<string> {
+  const attachments = message.files.map((file) => ({
+    fileName: file.name,
+    mimeType: file.type,
+    sizeBytes: file.size,
+  }));
+  const files = message.files.map((file) => ({ fileId: file.id }));
+  return client.sending(key, { text: message.text, attachments, files }, async (outgoing) => {
+    // A link the person took back stays taken back.
+    const keys = message.links
+      .filter((link) => link.state !== "unlinked")
+      .map((link) => link.taskId);
+    const links = await checkedLinks(client, botOf(client, key), keys);
+    const payload = {
+      taskId: key,
+      text: message.text,
+      ...(message.files.length === 0 ? {} : { files: message.files.map((file) => file.id) }),
+      ...links,
+    };
+    const { made } = await client.command("message.send", payload, outgoing);
+    return made[0]!;
   });
-  return made[0]!;
 }
 
 /**

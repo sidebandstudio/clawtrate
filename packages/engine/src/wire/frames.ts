@@ -88,11 +88,23 @@ export interface Message {
   line: TaskLine | null;
   /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
   reactions: string[];
+  /**
+   * The id of the command whose `message.sent` event wrote it, for a message a client sent; null
+   * for every other message: a bot's, a system line, a check-in's, an imported one, one the engine
+   * wrote by itself and one a bot's agent sent with `message_bot`.
+   */
+  commandId: string | null;
   createdAt: number;
   ordinal: number;
 }
 
+/** A message's `commandId` is at most this long, as a command's id is; a client drops a longer one. */
+export const MAX_MESSAGE_COMMAND_ID_CHARS = 256;
+
 /** A reaction is at most this many bytes in UTF-8. */
+/** The most of a call's input, as JSON, a work item keeps (`WorkItem.input`). */
+export const ITEM_INPUT_MAX_BYTES = 64 * 1024;
+
 export const MAX_REACTION_BYTES = 64;
 /** A message has at most this many different reactions. */
 export const MAX_MESSAGE_REACTIONS = 8;
@@ -368,6 +380,10 @@ export interface FolderFilePiece {
 export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";
 /** `not-found`: the bot's agent program is not on the engine's computer. */
 /** `model-refused`: the agent's program would not run the turn's model, effort or speed. */
+/**
+ * `home-changed`: the folder of the subscription the turn was to run on has moved or changed since
+ * it was added, so the program was not started (`homeChangedLine`).
+ */
 export type FailureKind =
   | "usage-limit"
   | "not-found"
@@ -375,6 +391,7 @@ export type FailureKind =
   | "process-ended"
   | "engine-restarted"
   | "model-refused"
+  | "home-changed"
   | "other";
 
 /** Why the engine stopped a turn: `limit`, it ran for the engine's `turnLimitMinutes`. */
@@ -402,6 +419,12 @@ export interface Turn {
   /** When a usage limit resets, in milliseconds since the epoch. */
   resetsAt: number | null;
   /**
+   * The subscription it ran on, kept from when it began, whatever the bot runs on since; on
+   * `turn.began` and `turn.ended` too. Not there for a turn that never began, or one an engine
+   * from before kept: which one it ran on is not known.
+   */
+  subscriptionId?: string;
+  /**
    * Set when the engine stopped it, not a person: kept from its stop being asked for, and on its
    * end when it ended stopped. Null for a person's stop and every other end.
    */
@@ -426,6 +449,11 @@ export interface WorkItem {
   status: string;
   title: string;
   detail: unknown;
+  /**
+   * The call as the agent's program gave it, its secrets hidden: only in `task.item`'s answer,
+   * and only when the program gave one that fits in `ITEM_INPUT_MAX_BYTES`. A file change has none.
+   */
+  input?: unknown;
   ordinal: number;
   /** On a call of `message_bot` or `start_task` that started a task: that task's id. */
   startedTaskId?: string;

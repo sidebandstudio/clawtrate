@@ -83,9 +83,11 @@ import {
   heldByEngine,
   earlierPlace,
   historyEnding,
+  nextRunRow,
   lifecycleWords,
   outgoingBubbles,
   resentCopies,
+  sendingLineFor,
   statusLineFor,
   steersOutside,
   type StatusLineView,
@@ -1232,6 +1234,12 @@ export function buildLive(
     );
   }
 
+  // The live run's block and its status line end its own turn, after its own rows and above the
+  // next run's message, such as one queued behind it (#2485): not in the foot, under them.
+  const liveRun = active ?? options.leaving?.run;
+  const nextAt = liveRun ? nextRunRow(liveRun, transcript) : null;
+  const liveBlock: ReactNode[] = [];
+
   const engineRuns: Run[] = [];
   for (const run of footRuns) {
     // Where the run's block is drawn, whole, when it is not the foot's (`earlierPlace`, #1373).
@@ -1291,16 +1299,19 @@ export function buildLive(
       // under its own rows, in one piece.
       endingsBefore.set(to, [...(endingsBefore.get(to) ?? []), ...foot.splice(start)]);
     }
+    if (run === active && nextAt !== null) liveBlock.push(...foot.splice(start));
   }
   for (const message of outgoingBubbles(transcript)) bubble(message.id);
 
+  const statusRows = nextAt === null ? foot : liveBlock;
   let status: StatusLineView | null = null;
+  const sending = active ? null : sendingLineFor(transcript, options.connected);
   if (active) {
     status = statusLineFor(active, transcript, options);
     const running = status.callId;
     // The gateway reports a wait this tier is not sent: say so, and how to see it.
     if (active.state === "waiting" && !options.interactive) {
-      foot.push(
+      statusRows.push(
         <div className="turn-note" data-testid="read-only-wait" key={`wait-${active.id}`}>
           <span className="glyph" data-state="blocked" aria-hidden="true" />
           <p>
@@ -1311,7 +1322,7 @@ export function buildLive(
       );
     }
     signature.push(status.phrase, status.thought ?? "");
-    foot.push(
+    statusRows.push(
       <StatusLine
         key={`status-${active.id}`}
         bot={bot}
@@ -1320,8 +1331,12 @@ export function buildLive(
         actions={active.steps.filter((step) => step.kind === "tool").length}
       />,
     );
+  } else if (sending) {
+    // Your message on its way where nothing runs: its run's line takes this place once it shows.
+    signature.push(sending.phrase);
+    statusRows.push(<StatusLine key="status-sending" bot={bot} view={sending} onShow={null} />);
   } else if (options.leaving) {
-    foot.push(
+    statusRows.push(
       <LeavingStatusLine
         key={options.leaving.key}
         bot={bot}
@@ -1330,6 +1345,9 @@ export function buildLive(
       />,
     );
   }
+
+  if (nextAt !== null)
+    endingsBefore.set(nextAt, [...(endingsBefore.get(nextAt) ?? []), ...liveBlock]);
 
   const needsYou = oldestPending(transcript, options.may) !== null;
   return {

@@ -247,7 +247,7 @@ export function gatewayPath(
 /**
  * The folder in an instance's state that holds one link, `npm`, to the npm beside the Node its
  * gateway runs on: `plugins.install` runs `npm` by name on both versions. Only a start with
- * `--with-npm` or `--install-plugin` makes it, and `reset` removes it with the state.
+ * `--with-npm` makes it, and `reset` removes it with the state.
  */
 export const npmDirIn = (stateDir: string) => join(stateDir, "npm-path");
 

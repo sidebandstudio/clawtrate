@@ -604,15 +604,21 @@ const PERSON: Record<string, Decider> = {
   },
 };
 
+/** The subscription a turn ran on, as its end repeats it: nothing when that is not known. */
+const ranOn = (turn: Turn): { subscriptionId?: string } =>
+  turn.subscriptionId === undefined ? {} : { subscriptionId: turn.subscriptionId };
+
 /** What the turn runner reports. These kinds are never in the scope table: no client sends them. */
 const RUNNER: Record<string, Decider> = {
   "turn.begin"(state, command) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "queued") return NOTHING;
+    const subscriptionId = text(command, "subscriptionId");
     const payload = {
       turnId: turn.id,
       canSteer: command.payload.canSteer === true,
       fastUnavailable: command.payload.fastUnavailable === true,
+      ...(subscriptionId === undefined ? {} : { subscriptionId }),
       handed: turn.handed,
     };
     return { events: [{ kind: "turn.began", taskId: turn.taskId, payload }], effects: [] };
@@ -662,7 +668,14 @@ const RUNNER: Record<string, Decider> = {
         {
           kind: "turn.ended",
           taskId: turn.taskId,
-          payload: { turnId: turn.id, status, ...failure, ...why, handed: turn.handed },
+          payload: {
+            turnId: turn.id,
+            status,
+            ...failure,
+            ...why,
+            ...ranOn(turn),
+            handed: turn.handed,
+          },
         },
       ],
       effects: [],
@@ -689,7 +702,7 @@ const RUNNER: Record<string, Decider> = {
   "turn.item"(state, command) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
-    const { itemId, kind, status, title, detail, startedTaskId } = command.payload;
+    const { itemId, kind, status, title, detail, input, inputCut, startedTaskId } = command.payload;
     // Only a task this turn's task started is named: the engine's own record says so.
     const started =
       typeof startedTaskId === "string" &&
@@ -712,6 +725,8 @@ const RUNNER: Record<string, Decider> = {
       status,
       title,
       detail: detail ?? null,
+      ...(input === undefined ? {} : { input }),
+      ...(inputCut === true ? { inputCut } : {}),
       ...carried,
       ...started,
     };
@@ -847,6 +862,7 @@ const RUNNER: Record<string, Decider> = {
           turnId,
           status: "stopped",
           failureKind: "engine-restarted",
+          ...ranOn(turn),
           handed: turn.handed,
         },
       });

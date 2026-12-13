@@ -126,7 +126,7 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
 }));
-// The gateway's read mark has tests of its own (access.test.ts).
+// The chat's read of its task has tests of its own (engine-task-read.test.ts).
 vi.mock("../src/gateway-read.ts", async (load) => ({
   ...(await load<typeof GatewayReadModule>()),
   useGatewayRead: () => {},
@@ -437,6 +437,12 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
       open: { label: "Open in Otto", botId: "otto", key: "agent:otto:plans", runId: null },
     });
     expect(JSON.stringify(working)).not.toContain(SECRET);
+    // Queued behind a turn still running: it hasn't started, so no note says how it ended.
+    expect(receivedView(message, run("queued"), env)).toMatchObject({
+      state: { word: "Queued" },
+      spoken: "Message from Otto: Please check the route Queued.",
+      back: null,
+    });
     expect(receivedView(message, run("completed"), env).back).toMatchObject({
       name: "Marlow",
       text: "This run has finished.",
@@ -1010,6 +1016,21 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     client.stop();
   });
 
+  it("F-646: the main conversation with messages has a compact header that names only the bot", async () => {
+    const { client, task: shown } = await chatOn(SENT);
+    const drawn = await draw(client, { ...shown, title: "Main", isMain: true }, OTTO);
+    const header = one(drawn, "chat-header-compact");
+    expect(all(drawn, "chat-header-overlay")).toHaveLength(0);
+    expect(one(drawn, "title-pill", header).props.accessibilityLabel).toBe("Otto");
+    expect(all(drawn, "task-line")).toHaveLength(0);
+    // The first message's stamp starts the transcript: no margin parts it from a message above.
+    const [first, ...later] = all(drawn, "stamp");
+    expect(first!.props.style).toContainEqual(expect.objectContaining({ marginTop: 0 }));
+    for (const stamp of later)
+      expect(stamp.props.style).toContainEqual(expect.objectContaining({ marginTop: 22 }));
+    client.stop();
+  });
+
   it("F-121: opening holds the reader's place: nothing scrolls, and the end isn't followed", async () => {
     const { client, task: shown } = await chatOn(SENT);
     const drawn = await draw(client, shown, OTTO);
@@ -1235,7 +1256,7 @@ describe("where the cards meet how a run ended, on iPhone (#55, #58, #818)", () 
   ];
 
   it.each(["user", "assistant"] as const)(
-    "F-102 F-125 F-433: each run's ending goes to its own run: the run before a bot's message (a %s row) ends above its card, its own reply cut off, and the run the message started ends under it, its error row left to its card",
+    "F-102 F-125 F-433: each run's ending goes to its own run: the run before a bot's message (a %s row) ends above its card, its stop's note saying its reply was cut off, and the run the message started ends under it, its error row left to its card",
     async (role) => {
       const { client, task: shown } = await chatOn(ended(role), "marlow");
       await until(() => client.store.get().transcripts[shown.key]?.runs.length === 2);
@@ -1243,7 +1264,6 @@ describe("where the cards meet how a run ended, on iPhone (#55, #58, #818)", () 
       expect(rows.map((row) => `${row.kind}:${row.id}`)).toEqual([
         "user:u0:0",
         "bot:a0:1:t0",
-        "note:incomplete:a0:1",
         "ending:ending:run-a",
         "received:i1:2",
         "turn-error:turn-error:run-x",

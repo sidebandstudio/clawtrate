@@ -95,12 +95,6 @@ const ALLOWED: { file: string; pattern: string; reason: string }[] = [
       "a GitHub-hosted runner is thrown away after the job, so its global copy is the pinned one",
   },
   {
-    file: ".github/workflows/computer.yml",
-    pattern: "the global npm folder",
-    reason:
-      "the job runs only on a GitHub-hosted runner, thrown away after the job, so its global copy is the pinned one",
-  },
-  {
     file: ".github/workflows/ios.yml",
     pattern: "the global npm folder",
     reason:
@@ -135,12 +129,6 @@ const ALLOWED: { file: string; pattern: string; reason: string }[] = [
     pattern: "openclaw run in a shell",
     reason:
       "runs on a GitHub-hosted runner it updates OpenClaw on, always with a clawtrate-dev-<name> profile",
-  },
-  {
-    file: "apps/desktop/test/ssh/harness.ts",
-    pattern: "the default state folder",
-    reason:
-      "a stand-in openclaw run in the test sshd's session, whose HOME assertSessionHome proves is the test's own",
   },
   {
     file: "tools/openclaw-update-check/src/check.ts",

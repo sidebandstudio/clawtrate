@@ -4,6 +4,7 @@
 // token). React Native's components are host elements that keep their props, as in
 // held-tasks.test.ts; the system's sheet is a list of what was asked of it, a hold is the press-in
 // and the long press iOS reports for it, and a swipe is what React Native's responder hears.
+// Home's rows, New bot and the hidden section on the engine are in engine-held-bots.test.ts.
 
 import {
   createBridgeSession,
@@ -20,6 +21,7 @@ import { GatewayError, until } from "../../../packages/core/test/fake-gateway.ts
 import { READ_SCOPES } from "../../../packages/core/src/scopes.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { ARRANGEMENTS_KEY, createArrangements, type Arrangements } from "../src/arrangements.ts";
+import { FOLDED_KEY } from "../src/folded.ts";
 import { BOT_ACTION_WORDS as W } from "../src/presentation/bot-actions.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
@@ -27,7 +29,7 @@ import { ConversationList } from "../src/screens/ConversationList.tsx";
 import { Home } from "../src/screens/Home.tsx";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
 import type { WindowShape } from "../src/presentation/panes.ts";
-import { FONTS, S, ThemeContext, themeFor } from "../src/theme/index.ts";
+import { S, ThemeContext, themeFor } from "../src/theme/index.ts";
 
 type Sheet = {
   options: { title?: string; message?: string; options: string[]; cancelButtonIndex?: number };
@@ -57,6 +59,8 @@ const native = vi.hoisted(() => ({
   moves: [] as Array<{ how: "set" | "spring"; to: number }>,
   /** Where Home's list was asked to scroll. */
   scrolls: [] as Array<{ index: number; viewPosition?: number }>,
+  /** The phone's settings. */
+  settings: new Map<string, unknown>(),
 }));
 
 vi.mock("react-native", async () => {
@@ -106,6 +110,11 @@ vi.mock("react-native", async () => {
       isReduceMotionEnabled: async () => native.reduceMotion,
     },
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+    Settings: {
+      get: (key: string) => native.settings.get(key),
+      set: (values: Record<string, unknown>) =>
+        Object.entries(values).forEach(([key, value]) => native.settings.set(key, value)),
+    },
   };
 });
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
@@ -144,6 +153,7 @@ beforeEach(() => {
   native.reduceMotion = false;
   native.moves = [];
   native.scrolls = [];
+  native.settings = new Map();
 });
 const shown: ReactTestRenderer[] = [];
 const clients: ClawtrateClient[] = [];
@@ -164,6 +174,8 @@ type GatewayOptions = {
   main?: boolean;
   /** More of Otto's tasks, older than Disk space. */
   ottoTasks?: number;
+  /** Otto's job, the label beside its name. */
+  ottoJob?: string;
 };
 
 /**
@@ -182,7 +194,7 @@ function prefsGateway(options: GatewayOptions = {}) {
     agents: [
       { id: "main", identity: { name: "Juniper" } },
       ...(options.extras ?? []).map((id) => ({ id })),
-      { id: "otto", identity: { name: "Otto" } },
+      { id: "otto", identity: { name: "Otto", theme: options.ottoJob } },
       { id: "pip", identity: { name: "Pip" } },
     ],
   });
@@ -329,6 +341,9 @@ async function draw(
   shape: WindowShape | null = null,
   engine = false,
   list = false,
+  selectedKey: string | null = null,
+  /** Drawn while the gateway has yet to say which it is. */
+  unnamed = false,
 ): Promise<Drawn> {
   const session = createBridgeSession(client);
   const commands: BridgeCommand[] = [];
@@ -349,16 +364,24 @@ async function draw(
   const profiles: string[] = [];
   function Live() {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
-    const state = engine
-      ? { ...live, connection: { ...live.connection, engine: true as const } }
-      : live;
+    const state =
+      engine || unnamed
+        ? {
+            ...live,
+            connection: {
+              ...live.connection,
+              ...(engine ? { engine: true as const } : {}),
+              ...(unnamed ? { gatewayId: null } : {}),
+            },
+          }
+        : live;
     if (list)
       return createElement(ConversationList, {
         state,
         seen: {},
         now: Date.now(),
         kept: null,
-        selectedKey: null,
+        selectedKey,
         onOpen: () => {},
         onSearch: () => {},
         onNewTask: (botId: string) => void newTasks.push(botId),
@@ -487,45 +510,59 @@ async function swipe(drawn: Drawn, botId: string, dx: number, dy = 2): Promise<b
 const prefsSet = (drawn: { gateway: ReturnType<typeof grantingGateway> }) =>
   drawn.gateway.calls("users.prefs.set") as Array<{ entries: Record<string, unknown> }>;
 
-it("F-017: the bot name leads its preview and time on Home", async () => {
-  const { client } = await phone();
-  const drawn = await draw(client);
-  const { c } = themeFor("light");
-  expect(one(drawn, "bot-name-otto").props.style[0]).toMatchObject({
-    fontFamily: FONTS.strong,
-  });
-  expect(one(drawn, "bot-preview-otto").props.style[0]).toMatchObject({
-    fontFamily: FONTS.regular,
-    color: c["text-muted"],
-  });
+it("F-017: a bot's job shows beside its name on Home only when it fits whole", async () => {
+  const JOB = {
+    long: "Keeps the media box tidy and its backups running",
+    short: "Nightly\nbackups",
+  };
   const layout = (width: number) => ({ nativeEvent: { layout: { width } } });
-  const row = one(drawn, "bot-otto");
-  const line = row.find(
-    (node) => String(node.type) === "View" && typeof node.props.onLayout === "function",
-  );
-  const fitAt = async (width: number) => {
-    await act(async () => line.props.onLayout(layout(width)));
-    const measurements = line.findAll(
+  /** Home at 200 points with Otto's name 36 wide, its time 34, and its job as wide as `jobWidth`. */
+  const drawAt = async (job: string, jobWidth: number) => {
+    const { client } = await phone({ ottoJob: job });
+    const drawn = await draw(client);
+    const line = one(drawn, "bot-otto").find(
+      (node) => String(node.type) === "View" && typeof node.props.onLayout === "function",
+    );
+    await act(async () => line.props.onLayout(layout(200)));
+    const measured = line.findAll(
       (node) => String(node.type) === "Text" && typeof node.props.onLayout === "function",
     );
-    expect(measurements).toHaveLength(2);
-    await act(async () => {
-      measurements[0]!.props.onLayout(layout(36));
-      measurements[1]!.props.onLayout(layout(34));
-    });
+    // The name, the time, the job, and the job cut to its first letter where a row may shorten it.
+    const widths = [36, 34, jobWidth, 20];
+    await act(async () => measured.forEach((node, i) => node.props.onLayout(layout(widths[i]!))));
+    return drawn;
   };
-  await fitAt(200);
-  const time = one(drawn, "bot-time-otto");
-  expect(time.props.style[0]).toMatchObject({
-    fontSize: S["text-xs"],
-    color: c["text-faint"],
-  });
-  const words = time.children[0];
-  expect(words).toEqual(expect.any(String));
-  await fitAt(50);
-  expect(all(drawn, "bot-time-otto")).toHaveLength(0);
-  expect(one(drawn, "bot-name-otto").children).toEqual(["Otto"]);
-  expect(row.props.accessibilityLabel).toContain(words);
+  // 114 points are left for the job's pill, 16 of them its padding.
+  const long = await drawAt(JOB.long, 140);
+  expect(all(long, "bot-label-otto")).toHaveLength(0);
+  expect(one(long, "bot-name-otto").children).toEqual(["Otto"]);
+  expect(one(long, "bot-time-otto").props.style[1]).toContainEqual({ marginLeft: "auto" });
+
+  const short = await drawAt(JOB.short, 40);
+  // A line break in the job is a space, so the width measured is the whole job's.
+  expect(one(short, "bot-label-otto").children).toEqual(["Nightly backups"]);
+  let pill = one(short, "bot-label-otto");
+  while (String(pill.type) !== "View") pill = pill.parent!;
+  expect(pill.props.style[1]).toMatchObject({ width: 56 });
+  expect(one(short, "bot-name-otto").children).toEqual(["Otto"]);
+  expect(one(short, "bot-time-otto").props.style[1]).toContainEqual({ marginLeft: "auto" });
+});
+
+it("F-017: at a large text size a bot's job wraps whole in a rounded box under its name", async () => {
+  const job = "Keeps the media box tidy and its backups running";
+  native.window = { ...native.window, fontScale: 2 };
+  try {
+    const { client } = await phone({ ottoJob: job });
+    const drawn = await draw(client);
+    const label = one(drawn, "bot-label-otto");
+    expect(label.children).toEqual([job]);
+    expect(label.props.numberOfLines).toBeUndefined();
+    let box = label;
+    while (String(box.type) !== "View") box = box.parent!;
+    expect(box.props.style).toMatchObject({ borderRadius: S["radius-sm"] });
+  } finally {
+    native.window = { ...native.window, fontScale: 1 };
+  }
 });
 
 it("Home draws its main bot's creature on the centre line, and a row's as cropped", async () => {
@@ -537,13 +574,11 @@ it("Home draws its main bot's creature on the centre line, and a row's as croppe
   expect(face("bot-otto").centred).toBeFalsy();
 });
 
-it("Home lifts the Main Bot on a gateway, and no bot on the engine, whatever its id", async () => {
+// On the engine no bot is lifted: engine-held-bots.test.ts.
+it("Home lifts the Main Bot on a gateway", async () => {
   const { client } = await phone({ extras: ["clawtrate-main-bot"] });
   const gateway = await draw(client);
   expect(has(gateway, "main-bot-face")).toBe(true);
-  const engine = await draw(client, undefined, null, true);
-  expect(has(engine, "main-bot-face")).toBe(false);
-  expect(has(engine, "bot-clawtrate-main-bot")).toBe(true);
 });
 
 describe("copying a main task from Home", () => {
@@ -799,6 +834,65 @@ describe("a bot's tasks in the list beside a chat", () => {
     await press(more());
     expect(native.scrolls).toEqual([{ index: ottoAt, viewPosition: 0 }]);
     expect(textOf(more())).toContain("Show all 5");
+  });
+});
+
+describe("folding a bot's tasks in the list beside a chat (F-695)", () => {
+  it("F-695: a bot's chevron folds and unfolds its tasks, turns, says whether they show, and this phone keeps it for the gateway", async () => {
+    const { client } = await phone({ ottoTasks: 4 });
+    const drawn = await draw(client, undefined, null, false, true);
+    const fold = (on = drawn) => one(on, "pane-fold-otto");
+    const turned = (on = drawn) =>
+      fold(on).findByType("View" as never).props.style.transform[0].rotate as string;
+    expect(fold().props.accessibilityLabel).toBe("Otto's tasks");
+    expect(fold().props.accessibilityState).toEqual({ expanded: true });
+    expect(turned()).toBe("90deg");
+    expect(has(drawn, `pane-task-${OTTO_TASK}`)).toBe(true);
+
+    await press(fold());
+    expect(fold().props.accessibilityState).toEqual({ expanded: false });
+    expect(turned()).toBe("0deg");
+    expect(has(drawn, `pane-task-${OTTO_TASK}`)).toBe(false);
+    expect(has(drawn, "pane-more-otto")).toBe(false);
+    // Pip's tasks stay as they were.
+    expect(has(drawn, "pane-task-agent:pip:plan")).toBe(true);
+    expect(JSON.parse(native.settings.get(FOLDED_KEY) as string)).toEqual({
+      "gateway-a": ["otto"],
+    });
+
+    // Drawn again, as after a relaunch: still folded, until unfolded.
+    const again = await draw(client, undefined, null, false, true);
+    expect(fold(again).props.accessibilityState).toEqual({ expanded: false });
+    expect(has(again, `pane-task-${OTTO_TASK}`)).toBe(false);
+    await press(fold(again));
+    expect(fold(again).props.accessibilityState).toEqual({ expanded: true });
+    expect(has(again, `pane-task-${OTTO_TASK}`)).toBe(true);
+    expect(has(again, "pane-more-otto")).toBe(true);
+    expect(JSON.parse(native.settings.get(FOLDED_KEY) as string)).toEqual({});
+  });
+
+  it("F-695: the open task stays in view while its bot is folded", async () => {
+    const { client } = await phone({ ottoTasks: 4 });
+    const drawn = await draw(client, undefined, null, false, true, "agent:otto:more-3");
+    await press(one(drawn, "pane-fold-otto"));
+    expect(has(drawn, "pane-task-agent:otto:more-3")).toBe(true);
+    expect(has(drawn, `pane-task-${OTTO_TASK}`)).toBe(false);
+    expect(has(drawn, "pane-task-agent:otto:more-0")).toBe(false);
+    expect(has(drawn, "pane-more-otto")).toBe(false);
+  });
+
+  it("F-695: until the gateway says which it is, no bot offers a chevron, so no fold is kept under no gateway", async () => {
+    const { client } = await phone({ ottoTasks: 4 });
+    const drawn = await draw(client, undefined, null, false, true, null, true);
+    expect(has(drawn, "pane-fold-otto")).toBe(false);
+    expect(has(drawn, `pane-task-${OTTO_TASK}`)).toBe(true);
+  });
+
+  it("F-695: Show all on a bot with more tasks than a store holds listeners draws every one", async () => {
+    const { client } = await phone({ ottoTasks: 40 });
+    const drawn = await draw(client, undefined, null, false, true);
+    await press(one(drawn, "pane-more-otto"));
+    expect(has(drawn, "pane-task-agent:otto:more-39")).toBe(true);
   });
 });
 

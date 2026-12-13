@@ -19,6 +19,7 @@ import { startEngine, type Engine } from "../../../packages/engine/src/index.ts"
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createGatewayStore } from "../src/host/gateways.ts";
 import { engineClient } from "../src/engine.ts";
+import { homeModel } from "../src/lists.ts";
 import type { IosHost } from "../src/host/index.ts";
 import type { Runtime } from "../src/runtime.ts";
 
@@ -192,6 +193,12 @@ describe("the app on an engine", () => {
       ["user", "Water the beds"],
       ["assistant", REPLY],
     ]);
+    // Home's row for the bot shows the engine's preview of its newest message, the reply.
+    await until(
+      (state) =>
+        homeModel(state, {}, Date.now()).rows.find((row) => row.bot.id === botId)?.preview ===
+        REPLY,
+    );
 
     await runtime.send({
       type: "sendMessage",

@@ -4,8 +4,23 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
+/**
+ * Takes the turn's subscription's migration back out, for a test that stands in for a record from
+ * before it. The turns' table keeps the failure kind it allows: nothing before it wrote one.
+ */
+export const BEFORE_TURN_SUBSCRIPTION = "ALTER TABLE turns DROP COLUMN subscription_id;";
+
+/** Takes the push choices' migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_PUSH_CHOICES = `${BEFORE_TURN_SUBSCRIPTION} ALTER TABLE devices DROP COLUMN push_choices_json;`;
+
+/** Takes the item input's migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_ITEM_INPUT = `${BEFORE_PUSH_CHOICES} ALTER TABLE items DROP COLUMN input_json;`;
+
+/** Takes the message command's migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_MESSAGE_COMMAND = `${BEFORE_ITEM_INPUT} ALTER TABLE messages DROP COLUMN command_id;`;
+
 /** Takes the started task's migration back out, for a test that stands in for a record from before it. */
-export const BEFORE_STARTED_TASK = "ALTER TABLE items DROP COLUMN started_task_id;";
+export const BEFORE_STARTED_TASK = `${BEFORE_MESSAGE_COMMAND} ALTER TABLE items DROP COLUMN started_task_id;`;
 
 /** Takes the push address's migration back out, for a test that stands in for a record from before it. */
 export const BEFORE_PUSH_ADDRESS = `${BEFORE_STARTED_TASK} ALTER TABLE devices DROP COLUMN push_address;`;

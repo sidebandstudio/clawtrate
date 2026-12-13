@@ -1,9 +1,9 @@
 // One JSON object a line over a child process's standard input and output.
 
 import { spawn as nodeSpawn } from "node:child_process";
+import type { ProgramLaunch } from "../adapter.ts";
 import { stopThenKill } from "../name.ts";
 import type { AgentTransport, ProgramExit } from "../transport.ts";
-import type { CodexLaunch } from "./launch.ts";
 
 /** The running program: its frames, and a way to end it. */
 export interface CodexProcess {
@@ -11,11 +11,15 @@ export interface CodexProcess {
   stop(): void;
 }
 
-export function spawnCodex(launch: CodexLaunch, spawn: typeof nodeSpawn = nodeSpawn): CodexProcess {
+export function spawnCodex(
+  launch: ProgramLaunch,
+  spawn: typeof nodeSpawn = nodeSpawn,
+): CodexProcess {
   const child = spawn(launch.command, [...launch.args], {
     cwd: launch.cwd,
     env: launch.env,
     stdio: ["pipe", "pipe", "ignore"],
+    ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   });
   const frameListeners = new Set<(frame: unknown) => void>();
   const exitListeners = new Set<(exit: ProgramExit) => void>();
