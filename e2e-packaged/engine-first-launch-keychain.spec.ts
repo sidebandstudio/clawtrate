@@ -33,6 +33,7 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { KEYCHAIN_CHECK_SIGNALS } from "../apps/desktop/src/main/secret-box.ts";
 import { MESSAGE_BODIES, timesAcross } from "./message-bodies.ts";
+import { ONE_PANE_BELOW } from "../packages/ui/src/layout.ts";
 import { ScriptedAgent } from "../packages/agents/src/index.ts";
 import { startEngine } from "../packages/engine/src/index.ts";
 import { AGENTS } from "../packages/engine/src/wire/frames.ts";
@@ -327,7 +328,7 @@ test("starts on its engine with real Keychain storage and nothing saved, without
 //   engine in this test's own process, with a scripted agent, on loopback), one exchange there,
 //   left open. The pairing and the kept view are sealed under A.
 // - A2, name A, the paired computer stopped: the kept chat is shown at once, from the sealed
-//   records, while the app says it is still connecting. Nothing waits for a connection.
+//   records, while the app says it syncs. Nothing waits for a connection.
 // - B, a new name B: another key. The sealed records can't be opened, so nothing of the paired
 //   computer shows; This Mac and its control do, and the sealed records are left as they were.
 //   A different key, not a locked Keychain.
@@ -351,7 +352,8 @@ type Shown = {
       status: string;
       gatewayId: string | null;
       target: number;
-      otherComputer?: { current: boolean };
+      computer?: string;
+      otherComputer?: { current: boolean; name: string; here: string };
       saved?: { tasks: string[] };
     };
     bots: { id: string; name: string }[];
@@ -365,6 +367,9 @@ const shownState = (view: Page) => hello(view) as unknown as Promise<Shown>;
  */
 const timesIn = async (view: Page, words: string) =>
   timesAcross(await view.getByTestId("transcript").locator(MESSAGE_BODIES).allInnerTexts(), words);
+
+/** `text` as it reads in a regular expression. */
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** How many times `words` appear anywhere in the chat on screen, its title included. */
 const timesInTranscript = async (view: Page, words: string) =>
@@ -738,12 +743,40 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
         view.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${control}\\b`) }),
         `${label}: nothing of This Mac in the paired computer's view`,
       ).toHaveCount(0);
-      await expect(
-        view.getByTestId("saved-wait"),
-        `${label}: it says it is still connecting`,
-      ).toBeVisible({
-        timeout: MS.connected,
-      });
+      // At once it says the paired computer's view syncs, long before a long wait's line: on that
+      // computer's own button in the rail's foot, or beside the chat's title in one pane.
+      const { connection } = (await shownState(view)).state;
+      const computer = connection.computer ?? "";
+      expect(computer, `${label}: named by the paired computer`).toBe(
+        connection.otherComputer?.name,
+      );
+      expect(computer, `${label}: not This Mac's name`).not.toBe(connection.otherComputer?.here);
+      const onePane = await view.evaluate(
+        (below) => (document.querySelector(".app")?.clientWidth ?? 0) < below,
+        ONE_PANE_BELOW,
+      );
+      if (onePane) {
+        const word = view.getByRole("region", { name: "Conversation" }).locator(".title-pill-sync");
+        await expect(word, `${label}: Syncing… beside the chat's title`).toHaveText("Syncing…", {
+          timeout: MS.visible,
+        });
+        await expect(word, `${label}: when it last synced`).toHaveAttribute(
+          "title",
+          /^Last synced /,
+        );
+      } else {
+        const foot = view.getByRole("button", {
+          name: new RegExp(`^${escaped(computer)}, syncing\\. Last synced `),
+        });
+        await expect(foot, `${label}: Syncing… on the paired computer's button`).toContainText(
+          "Syncing…",
+          { timeout: MS.visible },
+        );
+        await expect(foot.locator(".status-dot"), `${label}: busy`).toHaveAttribute(
+          "data-status",
+          "busy",
+        );
+      }
       // The composer takes words, and Enter keeps them: Send waits for the chat to sync.
       const composer = view.getByTestId("composer-input");
       await expect(composer, `${label}: the composer is editable`).toBeEditable();
@@ -795,6 +828,16 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
       const body = await view.locator("body").innerText();
       for (const plain of [question, reply, remoteBot])
         expect(body.includes(plain), "B: nothing of the paired computer is shown").toBe(false);
+      // Nothing kept to sync: no Syncing…, on a machine's button or beside a chat's title.
+      expect(body.includes("Syncing…"), "B: nothing says it syncs").toBe(false);
+      await expect(
+        view.getByRole("button", { name: /, syncing\. Last synced / }),
+        "B: no machine's button says it syncs",
+      ).toHaveCount(0);
+      await expect(
+        view.locator(".title-pill-sync"),
+        "B: no chat's title says it syncs",
+      ).toHaveCount(0);
       // No wait for a computer it can't open, and no prompt to reconnect one.
       await expect(view.getByTestId("saved-wait"), "B: no wait for a paired computer").toHaveCount(
         0,
