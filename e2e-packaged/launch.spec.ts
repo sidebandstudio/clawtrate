@@ -371,10 +371,9 @@ test("F-307: a PDF the bot hands over is drawn in the Work pane of the built win
   const folder = join(USER_DATA, "engine", "bots", bot!.id, "out");
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, "reviews-draft.pdf"), pdf);
-  await page
-    .getByTestId("bot-list")
-    .getByRole("button", { name: /^Juniper\b/ })
-    .click();
+  // Its row opens its chat; a row already open would close on a second press.
+  const juniper = page.getByTestId("bot-list").getByRole("button", { name: /^Juniper\b/ });
+  if ((await juniper.getAttribute("aria-expanded")) !== "true") await juniper.click();
   const transcript = page.getByTestId("transcript");
   const composer = page.getByTestId("composer-input");
   await composer.fill("Please hand over out/reviews-draft.pdf");
@@ -389,14 +388,23 @@ test("F-307: a PDF the bot hands over is drawn in the Work pane of the built win
   await expect(reader).toHaveAttribute("data-body", "pdf", { timeout: 30_000 });
   await expect(reader.locator(".pdf-page")).toHaveCount(2);
   await expect(reader.locator(".pdf-page").first()).toHaveAttribute("aria-label", "Page 1 of 2");
-  // Each page drawn by this window, on a canvas with pixels of its own.
-  await expect
-    .poll(() =>
-      reader
-        .locator(".pdf-canvas")
-        .evaluateAll((all) => all.map((canvas) => (canvas as HTMLCanvasElement).width > 0)),
-    )
-    .toEqual([true, true]);
+  // Drawn by the reader's worker from the built window's own file:// page, not only sized: the
+  // pages say they are drawn, the first carries its text in dark ink, and nothing says it can't
+  // be shown.
+  await expect(reader.locator(".pdf-page[data-drawn]")).toHaveCount(2, { timeout: 30_000 });
+  const ink = await reader
+    .locator(".pdf-canvas")
+    .first()
+    .evaluate((element) => {
+      const canvas = element as HTMLCanvasElement;
+      const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+      let dark = 0;
+      for (let at = 0; at < data.length; at += 4)
+        if (data[at]! < 128 && data[at + 3]! > 0) dark += 1;
+      return dark;
+    });
+  expect(ink).toBeGreaterThan(50);
+  await expect(reader.getByTestId("artifact-cannot")).toHaveCount(0);
 });
 
 test("starts with the update tracks compiled into the packaged app", async () => {

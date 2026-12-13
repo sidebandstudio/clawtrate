@@ -7,7 +7,7 @@
 // and the Files tab's "Sent in chat" lists all but the pictures.
 
 import { readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   handedList,
   handOver,
@@ -36,6 +36,17 @@ function elsewhere(page: Page): string[] {
       seen.push(request.url());
   });
   return seen;
+}
+
+/** Dark pixels on a PDF page's canvas: its text drawn by the reader's worker, not only sized. */
+async function inked(canvas: Locator): Promise<number> {
+  return canvas.evaluate((element) => {
+    const drawn = element as HTMLCanvasElement;
+    const { data } = drawn.getContext("2d")!.getImageData(0, 0, drawn.width, drawn.height);
+    let dark = 0;
+    for (let at = 0; at < data.length; at += 4) if (data[at]! < 128 && data[at + 3]! > 0) dark += 1;
+    return dark;
+  });
 }
 
 /** The engine's send_file calls the conversation shows, one a file, each ended well. */
@@ -171,14 +182,11 @@ test("F-115: a PDF or a text file the bot handed over opens in the Work pane, Do
   await expect(reader.locator(".pdf-page")).toHaveCount(2);
   await expect(reader.getByTestId("pdf-page-input")).toHaveValue("1");
   await expect(reader.locator(".pdf-page").first()).toHaveAttribute("aria-label", "Page 1 of 2");
-  await expect
-    .poll(() =>
-      reader
-        .locator(".pdf-canvas")
-        .first()
-        .evaluate((canvas) => (canvas as HTMLCanvasElement).width),
-    )
-    .toBeGreaterThan(0);
+  // Both pages drawn by the reader's worker, the first with its text in dark ink, and no "can't
+  // show" in their place.
+  await expect(reader.locator(".pdf-page[data-drawn]")).toHaveCount(2, { timeout: 30_000 });
+  expect(await inked(reader.locator(".pdf-canvas").first())).toBeGreaterThan(50);
+  await expect(reader.getByTestId("artifact-cannot")).toHaveCount(0);
   const [pdfDownload] = await Promise.all([
     page.waitForEvent("download"),
     reader.getByRole("button", { name: "Download reviews-draft.pdf" }).click(),
