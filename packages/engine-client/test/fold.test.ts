@@ -9,6 +9,7 @@ import {
   replyRow,
   retryPlan,
   selectMessageCards,
+  unansweredMessage,
 } from "@clawtrate/core";
 import {
   MAX_MESSAGE_COMMAND_ID_CHARS,
@@ -1008,6 +1009,121 @@ describe("a turn's reply's place", () => {
     const again = transcriptOf("t1", fromSnapshot(frame, record), 5);
     expect(replyRow(again.runs[0]!, again.items)).toEqual({ itemId: "b2", block: 0 });
   });
+
+  it("F-616: a steer the turn ended without answering has the line under it; an answered one has none", () => {
+    const STEER = { steer: "Only the first part" };
+    const unanswered = (steps: Step[]) => {
+      const { transcript } = turn(steps);
+      return unansweredMessage(transcript.runs[0]!, transcript);
+    };
+    expect(unanswered([STEER, END])).toBe("s2");
+    expect(unanswered([STEER, READ, END])).toBe("s2");
+    expect(unanswered([STEER])).toBeNull();
+    expect(unanswered([STEER, REPLY, END])).toBeNull();
+  });
+});
+
+describe("F-616: what a turn gave the person with no message of its own", () => {
+  // Ada's task t1. Ada's message_bot started Pip's task p2; its start_task started Ada's own a1.
+  const bots = [
+    { id: "ada", name: "Ada" },
+    { id: "pip", name: "Pip" },
+  ];
+  const tasks = { ada: [{ key: "t1" }, { key: "a1" }], pip: [{ key: "p2" }] };
+  type Step = "steer" | "command" | "messaged" | "started" | "asked";
+  /** A turn of `steps` in the engine's order, as this client saw them happen, ended. */
+  const ended = (steps: Step[]) => {
+    let n = 1;
+    const call = (title: string, startedTaskId?: string) =>
+      event("item.changed", {
+        turnId: "u1",
+        itemId: `i${n++}`,
+        kind: startedTaskId === undefined ? "command" : "tool_call",
+        status: "completed",
+        title,
+        ...(startedTaskId === undefined ? {} : { startedTaskId }),
+      });
+    const events = [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Sort the photos",
+        ordinal: n++,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: true }),
+      ...steps.flatMap((step) => {
+        if (step === "steer")
+          return [
+            event("message.sent", {
+              messageId: "s1",
+              role: "person",
+              text: "Only this year's",
+              status: "steered",
+              turnId: "u1",
+              ordinal: n++,
+            }),
+          ];
+        if (step === "command") return [call("ls photos")];
+        if (step === "messaged") return [call("message_bot", "p2")];
+        if (step === "started") return [call("start_task", "a1")];
+        const asked = { turnId: "u1", requestId: `q${n++}` };
+        return [
+          event("request.changed", {
+            ...asked,
+            kind: "question",
+            prompt: "Which year?",
+            options: [{ id: "a", label: "This one" }],
+            status: "open",
+          }),
+          event("request.answered", { ...asked, answer: { optionId: "a" } }),
+        ];
+      }),
+      event("turn.ended", { turnId: "u1", status: "finished" }),
+    ];
+    return applyEvents(empty, events);
+  };
+  const lineUnder = (record: TaskRecord) => {
+    const transcript = transcriptOf("t1", record, 5, undefined, bots, tasks);
+    return unansweredMessage(transcript.runs[0]!, transcript);
+  };
+  const GIVEN: Step[] = ["messaged", "started", "asked"];
+
+  it("F-616: a Messaged call, a started task or a question is the turn's reply: no line", () => {
+    const messaged = transcriptOf("t1", ended(["messaged"]), 5, undefined, bots, tasks);
+    expect(messaged.runs[0]!.steps[0]!.messaged).toEqual({ botId: "pip", taskId: "p2" });
+    for (const given of GIVEN) expect(lineUnder(ended([given]))).toBeNull();
+  });
+
+  it("F-616: one after a steer is the steer's reply: no line", () => {
+    for (const given of GIVEN) expect(lineUnder(ended(["steer", given]))).toBeNull();
+  });
+
+  it("F-616: one before a steer does not answer it: the line under the steer", () => {
+    for (const given of GIVEN) expect(lineUnder(ended([given, "steer"]))).toBe("s1");
+  });
+
+  it("F-616: commands alone answer nothing: the line under the message, or under the steer", () => {
+    expect(lineUnder(ended(["command"]))).toBe("m1");
+    expect(lineUnder(ended(["steer", "command"]))).toBe("s1");
+    expect(lineUnder(ended(["command", "steer", "command"]))).toBe("s1");
+  });
+
+  it("F-616: a call read from a snapshot, whose place against the steer is not known, counts: no line", () => {
+    const record = ended(["messaged", "steer"]);
+    const snapshot = fromSnapshot({
+      t: "task.snapshot",
+      taskId: "t1",
+      sequence: record.sequence,
+      task: record.task!,
+      messages: [...record.messages],
+      turns: [...record.turns],
+      items: [...record.items],
+      requests: [...record.requests],
+      earlier: false,
+    });
+    expect(lineUnder(snapshot)).toBeNull();
+  });
 });
 
 describe("who wrote a message", () => {
@@ -1349,6 +1465,16 @@ describe("a routine's message", () => {
     expect(whose(transcript)).toEqual(THEIRS);
     expect(transcript.items[0]?.blocks).toEqual([{ kind: "text", text: "byBot words" }]);
     expect(transcript.interSession).toEqual([]);
+  });
+
+  it("F-616: a routine's turn that ended with no reply has no line; the person's own has one", () => {
+    const transcript = transcriptOf("t1", applyEvents(empty, routines), 5);
+    expect(transcript.runs.map((run) => unansweredMessage(run, transcript))).toEqual([
+      null,
+      null,
+      null,
+      "mine",
+    ]);
   });
 
   it("F-125: the same, read back from the record after a restart", () => {
