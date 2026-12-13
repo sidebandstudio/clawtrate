@@ -83,10 +83,13 @@ const keptOf = (parts: readonly string[]): string =>
     .join("/")
     .toLowerCase();
 
-/** The real folder at `path` now, by its device and inode; undefined for a link or anything else. */
-function realFolder(path: string): { dev: number; ino: number } | undefined {
+/**
+ * The real folder at `path` now, by its device and inode, exactly; undefined for a link or anything
+ * else.
+ */
+function realFolder(path: string): { dev: bigint; ino: bigint } | undefined {
   try {
-    const entry = lstatSync(path);
+    const entry = lstatSync(path, { bigint: true });
     return entry.isDirectory() ? { dev: entry.dev, ino: entry.ino } : undefined;
   } catch {
     return undefined;
@@ -298,7 +301,10 @@ export function changeNamer(folder: string, others: readonly string[]): ChangeNa
     }
     let same: boolean;
     try {
-      const [entry, ownEntry] = [lstatSync(path), lstatSync(join(parent, own))];
+      const [entry, ownEntry] = [
+        lstatSync(path, { bigint: true }),
+        lstatSync(join(parent, own), { bigint: true }),
+      ];
       same = entry.dev === ownEntry.dev && entry.ino === ownEntry.ino;
     } catch {
       same = false;

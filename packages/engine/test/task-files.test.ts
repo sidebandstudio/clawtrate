@@ -75,22 +75,44 @@ vi.mock("../src/wire/scopes.ts", async (importOriginal) => {
 });
 
 // A change a test makes once, just after the entry at a path it names is looked at, or just before;
-// paths a test has another entry looked at for; and each path looked at, or opened, while a test
-// keeps them.
+// paths a test has another entry looked at for; the inode a test has given for the entry at a path,
+// looked at (`ino`) or open (`openIno`); and each path looked at, or opened, while a test keeps
+// them.
 const looking = vi.hoisted(() => ({
   then: new Map<string, () => void>(),
   before: new Map<string, () => void>(),
   instead: new Map<string, string>(),
+  ino: new Map<string, bigint>(),
+  openIno: new Map<string, bigint>(),
   paths: undefined as string[] | undefined,
   opened: undefined as string[] | undefined,
 }));
 vi.mock("node:fs", async (importOriginal) => {
   const original = await importOriginal<typeof Fs>();
+  /** `entry` with the inode `ino`, exact or as a number, as the call asked: a number may round it. */
+  const withIno = (entry: unknown, ino: bigint | undefined): unknown => {
+    if (ino === undefined || entry === undefined) return entry;
+    const stats = entry as Fs.Stats | Fs.BigIntStats;
+    const given = typeof stats.ino === "bigint" ? ino : Number(ino);
+    return Object.assign(Object.create(Object.getPrototypeOf(stats) as object), stats, {
+      ino: given,
+    });
+  };
+  // The path each open file was opened by.
+  const openedAt = new Map<number, string>();
   const open = original.openSync as (path: Fs.PathLike, ...rest: never[]) => number;
   const openSync = ((path: Fs.PathLike, ...rest: never[]) => {
     looking.opened?.push(String(path));
-    return open(path, ...rest);
+    const fd = open(path, ...rest);
+    openedAt.set(fd, String(path));
+    return fd;
   }) as typeof original.openSync;
+  const fileStat = original.fstatSync as (fd: number, ...rest: never[]) => unknown;
+  const fstatSync = ((fd: number, ...rest: never[]) =>
+    withIno(
+      fileStat(fd, ...rest),
+      looking.openIno.get(openedAt.get(fd) ?? ""),
+    )) as typeof original.fstatSync;
   const look = original.lstatSync as (path: Fs.PathLike, ...rest: never[]) => unknown;
   const lstatSync = ((path: Fs.PathLike, ...rest: never[]) => {
     const at = String(path);
@@ -98,13 +120,14 @@ vi.mock("node:fs", async (importOriginal) => {
     looking.before.delete(at);
     before?.();
     looking.paths?.push(at);
-    const entry = look(looking.instead.get(at) ?? path, ...rest);
+    const entry = withIno(look(looking.instead.get(at) ?? path, ...rest), looking.ino.get(at));
     const then = looking.then.get(at);
     looking.then.delete(at);
     then?.();
     return entry;
   }) as typeof original.lstatSync;
-  return { ...original, lstatSync, openSync, default: { ...original, lstatSync, openSync } };
+  const calls = { lstatSync, fstatSync, openSync };
+  return { ...original, ...calls, default: { ...original, ...calls } };
 });
 
 /** Runs `then` once, just after the entry at `path` is looked at the `times`th time from now. */
@@ -1023,6 +1046,141 @@ describe("a task's files", () => {
     expect(looking.paths).toEqual([]);
     looking.paths = undefined;
     putBack();
+  });
+
+  it("reads, lists and tells nothing through a folder or of a file whose inode is another's that a number gives alike", async () => {
+    // Two inodes past 2^53 a number gives alike, as two folders' were on NTFS.
+    const [first, second] = [10414574138338632n, 10414574138338633n];
+    expect(Number(first)).toBe(Number(second));
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const { at } = swappable(folder);
+    const taskId = await newTask(e.peer, botId);
+    e.plan((cwd) => [
+      [
+        changed("w1", [
+          { path: join(cwd, "note.md"), kind: "changed" },
+          { path: join(cwd, "out", "note.md"), kind: "changed" },
+        ]),
+      ],
+    ]);
+    await turn(e.peer, taskId, 1);
+    onTestFinished(() => {
+      looking.then.clear();
+      looking.ino.clear();
+      looking.openIno.clear();
+    });
+    const asked: [string, Frame][] = [
+      ["task.files.file", { taskId, path: "note.md" }],
+      ["bot.workspace.file", { botId, path: "note.md" }],
+      ["bot.workspace", { botId }],
+      ["task.files.file", { taskId, path: "out/note.md" }],
+      ["bot.workspace.file", { botId, path: "out/note.md" }],
+      ["bot.workspace", { botId, path: "out" }],
+    ];
+    const answers = async () => {
+      const given: Frame[] = [];
+      for (const [kind, payload] of asked) given.push(await read(e.peer, kind, payload));
+      return given;
+    };
+    const listed = async () =>
+      (await files(e.peer, taskId)).map((file) => [file.path, file.outside, file.present]).sort();
+    const ours = await answers();
+    const present = [
+      ["note.md", false, true],
+      ["out/note.md", false, true],
+    ];
+    expect(await listed()).toEqual(present);
+    const changedFolder = { refused: "A folder changed while it was in use." };
+    // The bot's folder seen with one, then another there with the other, once the bot is read.
+    const swapTop = () => {
+      looking.ino.set(folder, first);
+      afterLooks(at("bot.json"), 2, () => looking.ino.set(folder, second));
+    };
+    for (const [kind, payload] of asked) {
+      swapTop();
+      expect(await read(e.peer, kind, payload)).toEqual(changedFolder);
+      expect(looking.then.size).toBe(0);
+      looking.ino.clear();
+    }
+    swapTop();
+    expect(await listed()).toEqual(present.map(([path]) => [path, false, false]));
+    expect(looking.then.size).toBe(0);
+    looking.ino.clear();
+    // A search goes into no folder of it.
+    const search = () => read(e.peer, "bot.workspace.search", { botId, query: "note" });
+    const hits = ["note.md", "out/note.md"].map((path) => ({ path, name: "note.md" }));
+    expect(await search()).toEqual({ hits, complete: true });
+    swapTop();
+    expect(await search()).toEqual({ hits: [], complete: true });
+    expect(looking.then.size).toBe(0);
+    looking.ino.clear();
+    // `out` in it seen with one, then another there with the other.
+    const swapOut = () => {
+      looking.ino.set(at("out"), first);
+      afterLooks(at("out"), 1, () => looking.ino.set(at("out"), second));
+    };
+    for (const [index, [kind, payload]] of asked.entries()) {
+      swapOut();
+      expect(await read(e.peer, kind, payload)).toEqual(index < 3 ? ours[index] : changedFolder);
+      looking.then.clear();
+      looking.ino.clear();
+    }
+    swapOut();
+    expect(await listed()).toEqual([present[0], ["out/note.md", false, false]]);
+    looking.ino.clear();
+    // A file opened with one, then another at its path with the other: no bytes of it.
+    looking.openIno.set(at("note.md"), first);
+    looking.ino.set(at("note.md"), second);
+    for (const [kind, payload] of asked.slice(0, 2)) {
+      expect(await read(e.peer, kind, payload)).toEqual({ refused: "The file changed." });
+    }
+    looking.ino.clear();
+    looking.openIno.clear();
+    // With every inode its own, each is read and listed as before.
+    expect(await answers()).toEqual(ours);
+    expect(await listed()).toEqual(present);
+  });
+
+  it("names a path outside once another takes the bot's folder's name, or another name's, with an inode a number gives alike", () => {
+    const [first, second] = [10414574138338632n, 10414574138338633n];
+    const parent = realpathSync.native(tempDir("engine-task-files-"));
+    const real = join(parent, "real");
+    mkdirSync(join(real, "bot"), { recursive: true });
+    symlinkSync(real, join(parent, "via"), "junction");
+    // The bot's folder through a link to the folder above it, and its other name, with no link.
+    const folder = join(parent, "via", "bot");
+    const other = join(real, "bot");
+    onTestFinished(() => {
+      looking.ino.clear();
+      looking.then.clear();
+    });
+    const inside = (path: string) => ({ path, kind: "changed" });
+    const outside = (path: string) => ({ path, kind: "changed", outside: true });
+    const name = (path: string) => named({ path, kind: "changed" });
+    // The folder seen with one as the namer is made, and its other name's walk reaching it.
+    looking.ino.set(folder, first);
+    looking.ino.set(other, first);
+    const named = changeNamer(folder, [other]);
+    expect(name(join(folder, "a.md"))).toEqual(inside("a.md"));
+    expect(name(join(other, "b.md"))).toEqual(inside("b.md"));
+    // The other name's walk reaching a folder with the other.
+    looking.ino.set(other, second);
+    expect(name(join(other, "b.md"))).toEqual(outside("b.md"));
+    expect(name(join(folder, "a.md"))).toEqual(inside("a.md"));
+    // Another folder with the other in the folder's place.
+    looking.ino.set(folder, second);
+    expect(name(join(folder, "a.md"))).toEqual(outside("a.md"));
+    // On Windows, the folder named in another case: the same entry, then another with the other.
+    const plain = join(real, "plain");
+    mkdirSync(plain);
+    looking.ino.set(plain, first);
+    const cased = changeNamer(plain, []);
+    const casedName = () => cased({ path: join(real, "PLAIN", "c.md"), kind: "changed" });
+    looking.ino.set(join(real, "PLAIN"), first);
+    expect(casedName()).toEqual(WINDOWS ? inside("c.md") : outside("c.md"));
+    looking.ino.set(join(real, "PLAIN"), second);
+    expect(casedName()).toEqual(outside("c.md"));
   });
 
   it("names a path in the bot's folder by its path there in either name a link to a folder above it gives", () => {
@@ -2954,7 +3112,7 @@ describe.runIf(WINDOWS)("a task's files and a bot's folder on Windows", () => {
     const other = realpathSync.native(folder);
     expect(other).toBe(join(first, botId));
     for (const name of ["sample.md", "other.md"]) writeFileSync(join(folder, name), NOTES);
-    const own = lstatSync(folder).ino;
+    const own = lstatSync(folder, { bigint: true }).ino;
     // Just after the item's first report looks at its file, the bots' folder takes another name and
     // the link leads there, so the bot's folder stays the same; another folder takes the other name.
     onTestFinished(() => {
@@ -3007,7 +3165,7 @@ describe.runIf(WINDOWS)("a task's files and a bot's folder on Windows", () => {
     expect(looking.paths.filter((path) => path === other).length).toBe(3);
     looking.paths = undefined;
     expect(looking.then.size).toBe(0);
-    expect(lstatSync(folder).ino).toBe(own);
+    expect(lstatSync(folder, { bigint: true }).ino).toBe(own);
     e.peer.send({ t: "follow", stream: "task", taskId });
     const shown = await until(e.peer, (each) => each.t === "task.snapshot");
     e.peer.send({ t: "unfollow", stream: "task", taskId });
@@ -3072,7 +3230,7 @@ describe.runIf(WINDOWS)("a task's files and a bot's folder on Windows", () => {
     const names = ["sample.md", "notes.md", "other.md"];
     mkdirSync(join(folder, "out"));
     for (const name of names) writeFileSync(join(folder, "out", name), NOTES);
-    const own = lstatSync(folder).ino;
+    const own = lstatSync(folder, { bigint: true }).ino;
     // As the program starts, once the session's namer saw the bot's folder, the bots' folder takes
     // another name and the link leads there, so the bot's folder stays the same; another folder
     // takes the other name.
@@ -3115,7 +3273,7 @@ describe.runIf(WINDOWS)("a task's files and a bot's folder on Windows", () => {
     });
     await turn(e.peer, taskId, 1);
     expect(moved).toBe(true);
-    expect(lstatSync(folder).ino).toBe(own);
+    expect(lstatSync(folder, { bigint: true }).ino).toBe(own);
     e.peer.send({ t: "follow", stream: "task", taskId });
     const shown = await until(e.peer, (each) => each.t === "task.snapshot");
     e.peer.send({ t: "unfollow", stream: "task", taskId });

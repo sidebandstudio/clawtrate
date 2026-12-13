@@ -1211,7 +1211,8 @@ const fold = (text: string): string => {
  * engine's own files. `complete` is false when it stopped first: at `limit` with more to find, or
  * past `WORKSPACE_SEARCH_MAX_ENTRIES` entries (`maxEntries` in a test) or `WORKSPACE_SEARCH_MAX_MS`
  * by `now`, or with a folder left out past the depth limit. A folder that cannot be read, or
- * changes as it is read, is passed over.
+ * changes as it is read, is passed over, as is every one once the bot's folder is not the very one
+ * its `bot.json` was read from.
  */
 export async function searchBotFolder(
   root: string,
@@ -1221,7 +1222,7 @@ export async function searchBotFolder(
   bounds: { maxEntries?: number; now?: () => number } = {},
 ): Promise<{ hits: { path: string; name: string }[]; complete: boolean }> {
   const { maxEntries = WORKSPACE_SEARCH_MAX_ENTRIES, now = Date.now } = bounds;
-  const top = guard(label(id), () => openBot(root, id, "read").folder);
+  const top = guard(label(id), () => openBot(root, id, "read").folders[0] as Folder);
   const folded = fold(query);
   const until = now() + WORKSPACE_SEARCH_MAX_MS;
   const hits: { path: string; name: string }[] = [];

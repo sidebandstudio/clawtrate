@@ -4,7 +4,7 @@
 //
 // What this gives. The bot's folder itself (under the bots root) is trusted to stay put; what is
 // under it is not. Each folder on the way down is seen once as a real folder (device and inode,
-// never a link) and checked to be that same folder again after every open, make and rename. The
+// exact, never a link) and checked to be that same folder again after every open, make and rename. The
 // last part of a path is opened with O_NOFOLLOW and O_NONBLOCK, and the file opened must be a
 // plain file with one link (no hard link to a file elsewhere) that is the very file now at its
 // path. Anything made here (a new file, a new folder) gets a random name until it has been
@@ -25,6 +25,7 @@
 // in every part of a path on every platform.
 import { createHash, randomUUID } from "node:crypto";
 import {
+  type BigIntStats,
   closeSync,
   constants,
   fstatSync,
@@ -77,21 +78,34 @@ export function entryAt(path: string): Stats | undefined {
   }
 }
 
+/**
+ * As `entryAt`, with exact numbers, for telling one entry from another: as numbers, two inodes
+ * past 2^53 may round to the same one.
+ */
+function idAt(path: string): BigIntStats | undefined {
+  try {
+    return lstatSync(path, { bigint: true });
+  } catch (error) {
+    if (codeOf(error) === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
 /** A folder as first seen; later checks compare the folder then at `path` with it. */
 export interface Folder {
   path: string;
-  dev: number;
-  ino: number;
+  dev: bigint;
+  ino: bigint;
 }
 
-const same = (seen: { dev: number; ino: number }, entry: Stats | undefined): boolean =>
+const same = (seen: { dev: bigint; ino: bigint }, entry: BigIntStats | undefined): boolean =>
   entry !== undefined && entry.dev === seen.dev && entry.ino === seen.ino;
 
 const lastOf = (folders: readonly Folder[]): Folder => folders[folders.length - 1] as Folder;
 
 /** The real folder at `path`, or undefined when nothing is there. A link or a file is refused. */
 export function seeFolder(path: string): Folder | undefined {
-  const entry = entryAt(path);
+  const entry = idAt(path);
   if (entry === undefined) return undefined;
   if (!entry.isDirectory()) throw new BotError("invalid", "a folder in the way is not a folder");
   return { path, dev: entry.dev, ino: entry.ino };
@@ -100,7 +114,7 @@ export function seeFolder(path: string): Folder | undefined {
 /** Throws unless every folder is still the real folder first seen at its path. */
 function confirm(folders: readonly Folder[]): void {
   for (const folder of folders) {
-    const entry = entryAt(folder.path);
+    const entry = idAt(folder.path);
     if (!entry?.isDirectory() || !same(folder, entry)) {
       throw new BotError("invalid", "a folder changed while it was in use");
     }
@@ -113,9 +127,9 @@ export const confirmFolders = (folders: readonly Folder[]): void => confirm(fold
 const randomName = (name: string): string => `.${name}.${randomUUID()}.tmp`;
 
 /** Removes what this code made at its random name, only while that entry is still the one made. */
-function removeIfMade(path: string, made: Stats | undefined, remove: (path: string) => void) {
+function removeIfMade(path: string, made: BigIntStats | undefined, remove: (path: string) => void) {
   try {
-    if (made !== undefined && same(made, entryAt(path))) remove(path);
+    if (made !== undefined && same(made, idAt(path))) remove(path);
   } catch {
     // The failure that brought us here is the one to report.
   }
@@ -163,15 +177,15 @@ export function walk(
 function makeFolder(folders: readonly Folder[], name: string): Folder {
   const parent = lastOf(folders).path;
   const temp = join(parent, randomName(name));
-  let made: Stats | undefined;
+  let made: BigIntStats | undefined;
   try {
     mkdirSync(temp);
-    made = lstatSync(temp);
+    made = lstatSync(temp, { bigint: true });
     confirm(folders);
     renameSync(temp, join(parent, name));
     confirm(folders);
     const folder = seeFolder(join(parent, name));
-    if (folder === undefined || !same(made, entryAt(folder.path))) {
+    if (folder === undefined || !same(made, idAt(folder.path))) {
       throw new BotError("invalid", "a folder changed while it was made");
     }
     return folder;
@@ -194,14 +208,14 @@ export interface ReadResult {
 function withPlainFile<T>(
   folders: readonly Folder[],
   name: string,
-  use: (fd: number, opened: Stats) => T,
+  use: (fd: number, opened: BigIntStats) => T,
 ): T | undefined {
   const path = join(lastOf(folders).path, name);
-  const entry = entryAt(path);
+  const entry = idAt(path);
   if (entry === undefined) return undefined;
   // A hard link is refused before it is opened, as Windows may refuse to open one while its other
   // name is open; the file opened is checked again.
-  if (!entry.isFile() || entry.nlink !== 1) throw new BotError("invalid", "not a plain file");
+  if (!entry.isFile() || entry.nlink !== 1n) throw new BotError("invalid", "not a plain file");
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -211,10 +225,10 @@ function withPlainFile<T>(
     throw error;
   }
   try {
-    const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.nlink !== 1) throw new BotError("invalid", "not a plain file");
+    const opened = fstatSync(fd, { bigint: true });
+    if (!opened.isFile() || opened.nlink !== 1n) throw new BotError("invalid", "not a plain file");
     confirm(folders);
-    if (!same(opened, entryAt(path))) throw new BotError("invalid", "the file changed");
+    if (!same(opened, idAt(path))) throw new BotError("invalid", "the file changed");
     return use(fd, opened);
   } finally {
     closeSync(fd);
@@ -245,9 +259,9 @@ export function readSteadyBytes(
 ): Uint8Array | undefined {
   return withPlainFile(folders, name, (fd, opened) => {
     if (opened.size > max) throw new BotError("too-large", "the file is too large");
-    const bytes = readAt(fd, 0, opened.size);
-    const after = fstatSync(fd);
-    if (after.size !== opened.size || after.mtimeMs !== opened.mtimeMs) {
+    const bytes = readAt(fd, 0, Number(opened.size));
+    const after = fstatSync(fd, { bigint: true });
+    if (after.size !== opened.size || after.mtimeNs !== opened.mtimeNs) {
       throw new BotError("changed", "the file changed while it was read");
     }
     return bytes;
@@ -262,9 +276,10 @@ export function readBytes(
   cut = false,
 ): { bytes: Uint8Array; cut: boolean } | undefined {
   return withPlainFile(folders, name, (fd, opened) => {
-    if (opened.size > max && !cut) throw new BotError("too-large", "the file is too large");
-    const bytes = readAt(fd, 0, Math.min(opened.size, max));
-    return { bytes, cut: opened.size > bytes.length };
+    const size = Number(opened.size);
+    if (size > max && !cut) throw new BotError("too-large", "the file is too large");
+    const bytes = readAt(fd, 0, Math.min(size, max));
+    return { bytes, cut: size > bytes.length };
   });
 }
 
@@ -293,11 +308,11 @@ export function readPiece(
   max: number,
 ): FilePiece | undefined {
   return withPlainFile(folders, name, (fd, opened) => {
-    const { size, mtimeMs } = opened;
+    const size = Number(opened.size);
     const from = Math.min(offset, size);
     return {
       size,
-      changedAt: Math.floor(mtimeMs),
+      changedAt: Number(opened.mtimeMs),
       head: readAt(fd, 0, Math.min(HEAD_BYTES, size)),
       bytes: size > max ? undefined : readAt(fd, from, Math.min(length, size - from)),
     };
@@ -337,7 +352,7 @@ export function writeFile(
   const entry = entryAt(target);
   if (entry !== undefined && !entry.isFile()) throw new BotError("invalid", "not a plain file");
   const temp = join(parent, randomName(name));
-  let made: Stats | undefined;
+  let made: BigIntStats | undefined;
   try {
     const fd = openSync(
       temp,
@@ -345,9 +360,9 @@ export function writeFile(
       0o666,
     );
     try {
-      made = fstatSync(fd);
+      made = fstatSync(fd, { bigint: true });
       confirm(folders);
-      if (!same(made, entryAt(temp))) throw new BotError("invalid", "a folder changed");
+      if (!same(made, idAt(temp))) throw new BotError("invalid", "a folder changed");
       writeFileSync(fd, data);
       fsyncSync(fd);
     } finally {

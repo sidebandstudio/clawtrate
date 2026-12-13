@@ -2,7 +2,7 @@
 // below the folder is looked at in turn and no link is followed, so a link anywhere on the way,
 // the last part included, is not inside, wherever it leads. And where a path leads as the system
 // resolves it, links followed, for the checks that go by the real file rather than its spelling.
-import { lstatSync, readlinkSync, type Stats } from "node:fs";
+import { type BigIntStats, lstatSync, readlinkSync, type Stats } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 
 /** What is at a path below a folder, looked at without following a link. */
@@ -20,15 +20,21 @@ export interface PathFacts {
   unsure?: true;
 }
 
-/** A folder as first seen, by its device and inode. */
-type SeenFolder = Pick<Stats, "dev" | "ino">;
+/**
+ * A folder as first seen, by its device and inode, exactly: as numbers, two inodes past 2^53 may
+ * round to the same one.
+ */
+type SeenFolder = Pick<BigIntStats, "dev" | "ino">;
 
 const NONE: PathFacts = { size: null, linked: false };
 
-/** The entry at `path` itself, never what a link points at; undefined when there is none. */
-function entryAt(path: string): Stats | undefined {
+/**
+ * The entry at `path` itself, never what a link points at, its numbers exact; undefined when there
+ * is none.
+ */
+function entryAt(path: string): BigIntStats | undefined {
   try {
-    return lstatSync(path);
+    return lstatSync(path, { bigint: true });
   } catch (error) {
     if ((error as { code?: unknown }).code === "ENOENT") return undefined;
     throw error;
@@ -49,8 +55,8 @@ function isSeen(path: string, seen: SeenFolder): boolean {
 function walkPast(
   folder: string,
   parts: readonly string[],
-  folders: { path: string; entry: Stats }[],
-): Stats | "linked" | "unsure" | undefined {
+  folders: { path: string; entry: BigIntStats }[],
+): BigIntStats | "linked" | "unsure" | undefined {
   let at = folder;
   for (const [index, part] of parts.entries()) {
     at = join(at, part);
@@ -87,10 +93,10 @@ function walkTo(
   folder: string,
   parts: readonly string[],
   seen?: SeenFolder,
-): Stats | "linked" | "unsure" | undefined {
+): BigIntStats | "linked" | "unsure" | undefined {
   if (seen !== undefined && !isSeen(folder, seen)) return "unsure";
-  const folders: { path: string; entry: Stats }[] = [];
-  let reached: Stats | "linked" | "unsure" | undefined;
+  const folders: { path: string; entry: BigIntStats }[] = [];
+  let reached: BigIntStats | "linked" | "unsure" | undefined;
   let failed: { error: unknown } | undefined;
   try {
     reached = walkPast(folder, parts, folders);
@@ -100,7 +106,7 @@ function walkTo(
   if (reached === "linked") return reached;
   if (seen !== undefined && !isSeen(folder, seen)) return "unsure";
   for (const { path, entry } of folders) {
-    let now: Stats | undefined;
+    let now: BigIntStats | undefined;
     try {
       now = entryAt(path);
     } catch {
@@ -125,7 +131,7 @@ export function pathFacts(folder: string, parts: readonly string[], seen?: SeenF
   if (entry === "unsure") return { size: null, linked: false, unsure: true };
   if (entry === undefined) return NONE;
   // A hard link's size is the other file's, which a read refuses as it refuses the file.
-  return { size: entry.isFile() && entry.nlink === 1 ? entry.size : null, linked: false };
+  return { size: entry.isFile() && entry.nlink === 1n ? Number(entry.size) : null, linked: false };
 }
 
 /**
@@ -152,7 +158,7 @@ export function isFileInside(folder: string, path: string): boolean {
   if (rest === "" || isAbsolute(rest) || rest === ".." || rest.startsWith(`..${sep}`)) return false;
   try {
     const entry = walkTo(folder, rest.split(sep));
-    return typeof entry === "object" && entry.isFile() && entry.nlink === 1;
+    return typeof entry === "object" && entry.isFile() && entry.nlink === 1n;
   } catch {
     return false;
   }

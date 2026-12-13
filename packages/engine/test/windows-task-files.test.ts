@@ -128,7 +128,7 @@ describe.runIf(process.platform === "win32")("a reported path on Windows", () =>
     const folder = join(via, "bot");
     const other = realpathSync.native(folder);
     expect(other).toBe(join(first, "bot"));
-    const own = lstatSync(folder).ino;
+    const own = lstatSync(folder, { bigint: true }).ino;
     // A short (8.3) name of the folder above the other name, whether or not this volume makes them.
     const short = join(parent, "FIRST~1");
     onTestFinished(() => asked.instead.clear());
@@ -175,7 +175,7 @@ describe.runIf(process.platform === "win32")("a reported path on Windows", () =>
     renameSync(first, second);
     symlinkSync(second, via, "junction");
     mkdirSync(join(first, "bot"), { recursive: true });
-    expect(lstatSync(folder).ino).toBe(own);
+    expect(lstatSync(folder, { bigint: true }).ino).toBe(own);
     // For the same item, it is looked up once in a report, and a path by it in any spelling is
     // outside; one by the bot's folder is in it.
     const r2 = report(
