@@ -196,7 +196,7 @@ test.describe("1440", () => {
     await fillNew(page, "Kept name");
     await save(page).click();
     await expect(editor(page).getByTestId("editor-refused")).toContainText(
-      "This Mac didn't save this. invalid cron.add params: CronPattern",
+      "This Mac didn't save this. That cron schedule cannot be read.",
     );
     await expect(editor(page).getByLabel("Name")).toHaveValue("Kept name");
     await expect(save(page)).toBeEnabled();
@@ -413,6 +413,48 @@ test.describe("1440", () => {
     await expect(editor(page).getByTestId("locked")).toContainText(
       "This schedule can't be changed in this editor.",
     );
+  });
+
+  test("F-189: renaming a routine in another zone sends only its name, and its zone and next run stay", async ({
+    page,
+  }) => {
+    // The viewer is in New York; Plan the week runs on Sundays at 5:00 PM, London time.
+    await openPage(page, "Plan the week");
+    const facts = view(page).getByTestId("routine-facts");
+    await expect(facts).toContainText("Time zoneLondonEurope/London");
+    const next = await view(page).getByTestId("routine-next").textContent();
+    await view(page).getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(editor(page).getByTestId("preview")).toContainText("London time");
+    await editor(page).getByLabel("Name").fill("Plan the week ahead");
+    await save(page).click();
+    await expect(editor(page)).toHaveCount(0);
+    await expect(view(page).getByRole("heading", { name: "Plan the week ahead" })).toBeVisible();
+    // The one write: only the name differs from what the editor opened with.
+    const write = await page.evaluate(() => {
+      const sent = (
+        window as unknown as {
+          clawtrateFixture: {
+            sent: Array<{
+              type: string;
+              original?: Record<string, unknown>;
+              edit?: Record<string, unknown>;
+            }>;
+          };
+        }
+      ).clawtrateFixture.sent.filter((each) => each.type === "updateRoutine");
+      const last = sent.at(-1)!;
+      const changed = Object.keys(last.edit!).filter(
+        (key) => JSON.stringify(last.edit![key]) !== JSON.stringify(last.original![key]),
+      );
+      return { count: sent.length, changed, schedule: last.edit!.schedule };
+    });
+    expect(write).toEqual({
+      count: 1,
+      changed: ["name"],
+      schedule: expect.objectContaining({ expr: "0 17 * * 0", tz: "Europe/London" }),
+    });
+    await expect(facts).toContainText("Time zoneLondonEurope/London");
+    await expect(view(page).getByTestId("routine-next")).toHaveText(next!);
   });
 
   test("F-189: losing admin while editing keeps what was typed, and the next save after it is granted works", async ({

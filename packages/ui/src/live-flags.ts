@@ -1,7 +1,12 @@
 // Where the shell stands after a connection problem, and what the open task may say about its live
 // work then. Pure, so the iPhone app reads it too (apps/mobile/src/screens/Chat.tsx).
 
-import { LIVE_UPDATES_NOT_STARTED, type ClawtrateState } from "@clawtrate/core";
+import {
+  LIVE_UPDATES_NOT_STARTED,
+  type ClawtrateState,
+  type ConnectionState,
+  type Transcript,
+} from "@clawtrate/core";
 
 /**
  * Where the shell is after a connection problem: "dropped" from the moment the
@@ -17,10 +22,22 @@ export type SyncPhase = "none" | "dropped" | "synced";
  */
 export function taskInSync(state: ClawtrateState, taskKey: string | null): boolean {
   if (!taskKey) return true;
-  const transcript = state.transcripts[taskKey];
+  return transcriptInSync(state.connection, state.transcripts[taskKey]);
+}
+
+/**
+ * Whether `transcript` is this connection's: ready, loaded since the connection came, and, on the
+ * engine, its follow on this connection answered (`behind` absent), an answer that changed nothing
+ * included.
+ */
+export function transcriptInSync(
+  connection: Pick<ConnectionState, "connectedAt">,
+  transcript: Pick<Transcript, "status" | "loadedAt" | "behind"> | undefined,
+): boolean {
   return (
     transcript?.status === "ready" &&
-    (transcript.loadedAt ?? 0) >= (state.connection.connectedAt ?? 0)
+    transcript.behind !== true &&
+    (transcript.loadedAt ?? 0) >= (connection.connectedAt ?? 0)
   );
 }
 
@@ -52,6 +69,8 @@ export function liveFlags(
   const connectedAt = state.connection.connectedAt;
   return {
     connected,
-    current: loadedAt === null || connectedAt === null || loadedAt >= connectedAt,
+    current:
+      transcript?.behind !== true &&
+      (loadedAt === null || connectedAt === null || loadedAt >= connectedAt),
   };
 }
