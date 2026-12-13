@@ -1,5 +1,5 @@
 // The shell against a real development gateway: the checks held from the gateway suite until
-// their engine end-to-end replacements land (a bubble's actions, and Stop on a messaged bot's run).
+// their engine end-to-end replacements land (a bubble's actions).
 import { expect, test, type Page } from "@playwright/test";
 import { randomBytes } from "node:crypto";
 import { openInstance } from "../tools/dev-gateway/src/cli.ts";
@@ -159,25 +159,6 @@ async function openNewTask(page: Page, bot: string, title: string): Promise<void
   await expect(page.getByRole("button", { name: `${bot}, ${title}. Show details.` })).toBeVisible();
 }
 
-/** The id of the run the gateway has in flight in a task: the exact run a check acts on. */
-async function inFlightRunId(key: string): Promise<string> {
-  let runId = "";
-  await expect
-    .poll(
-      async () => {
-        const history = await gatewayCall<{ inFlightRun?: { runId?: string } }>("chat.history", {
-          sessionKey: key,
-          limit: 1,
-        });
-        runId = history.inFlightRun?.runId ?? "";
-        return runId;
-      },
-      { timeout: 30_000 },
-    )
-    .not.toBe("");
-  return runId;
-}
-
 /** When the running check began: a check that fails leaves nothing it started after this. */
 let checkStarted = 0;
 /** Tasks the running check made that must be gone when it ends (`ownTaskRemovedAfter`). */
@@ -292,10 +273,6 @@ test.beforeAll(async ({ browser }) => {
   }
 });
 
-/** The stop note of one run, by its id: never another run's note left from earlier. */
-const stopNote = (page: Page, runId: string) =>
-  page.locator(`[data-testid="stop-note"][data-run="${runId}"]`);
-
 // Not serial: the checks run in file order on one worker (playwright.config.ts), each in a
 // task of its own or on seeded tasks it leaves as it found them, so one failing on timing
 // does not keep the others from running.
@@ -395,82 +372,6 @@ test("F-066 F-283 F-067: on a real turn of a progress bubble and a final one, ea
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("reply-quote")).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => gatewayIdle(key), { timeout: 60_000 }).toBe(true);
-});
-
-test("F-296 F-298: Stop also stops the exact run of the bot this run messaged, and the turn the gateway then starts by itself, and the notes name them", async ({
-  page,
-}) => {
-  await openShell(page);
-  const { key } = await ownTaskOf(page, "pip", "Pip", "Stop the messaged bot");
-  // Pip messages Marlow, whose answer takes 15 seconds, then keeps writing.
-  await composer(page).fill("Ask Marlow, then write slowly. #message-slow #slow 30");
-  await page.keyboard.press("Enter");
-  const runId = await inFlightRunId(key);
-  type Row = { role: string; toolName?: string; details?: { runId?: string; sessionKey?: string } };
-  // The recipient's run, as the send's result names it.
-  let recipient: { runId: string; sessionKey: string } | null = null;
-  await expect
-    .poll(
-      async () => {
-        const history = await gatewayCall<{
-          inFlightRun?: {
-            events?: Array<{
-              stream?: string;
-              data?: { phase?: string; name?: string; result?: { details?: Row["details"] } };
-            }>;
-          };
-        }>("chat.history", { sessionKey: key, limit: 5 });
-        const result = (history.inFlightRun?.events ?? []).find(
-          (event) =>
-            event.stream === "tool" &&
-            event.data?.phase === "result" &&
-            event.data.name === "sessions_send",
-        );
-        const details = result?.data?.result?.details;
-        if (details?.runId && details.sessionKey)
-          recipient = { runId: details.runId, sessionKey: details.sessionKey };
-        return recipient !== null;
-      },
-      { timeout: 60_000 },
-    )
-    .toBe(true);
-  const peer = recipient as unknown as { runId: string; sessionKey: string };
-  // Marlow is working on it when Stop is pressed.
-  await expect.poll(() => gatewayIdle(peer.sessionKey), { timeout: 30_000 }).toBe(false);
-  await page.getByRole("button", { name: "Stop Pip" }).click();
-  const note = stopNote(page, runId);
-  await expect(note).toContainText("Completed actions are not undone.", { timeout: 30_000 });
-  await expect(note.getByTestId("stopped-with")).toContainText(
-    "Stopped with it: Marlow's run for this message.",
-    { timeout: 30_000 },
-  );
-  // Marlow's own run, the one the send named, ended on the gateway by an abort request (`rpc`),
-  // long before its 15 seconds.
-  const ended = await gatewayCall<{ runId?: string; stopReason?: string; endedAt?: number }>(
-    "agent.wait",
-    { runId: peer.runId, timeoutMs: 10_000 },
-  );
-  expect(ended).toMatchObject({ runId: peer.runId, stopReason: "rpc" });
-  // Marlow's run ended without a reply, so the gateway starts a turn of Pip's by itself, sent as
-  // Marlow's: the note that the message failed, which a bot may retry (#645). The scripted bot
-  // works on it for twenty seconds; Clawtrate stops it at once, by its id, and both notes say so.
-  const followUp = page
-    .getByTestId("stop-note")
-    .filter({ hasText: "The gateway started this turn on its own after your Stop" });
-  await expect(followUp).toHaveCount(1, { timeout: 30_000 });
-  await expect(note.getByTestId("stopped-with")).toContainText(
-    "Then stopped: the turn the gateway started here on its own once Marlow's run was stopped.",
-  );
-  const followUpRun = await followUp.getAttribute("data-run");
-  expect(followUpRun).not.toBe(runId);
-  expect(
-    await gatewayCall<{ runId?: string; stopReason?: string }>("agent.wait", {
-      runId: followUpRun,
-      timeoutMs: 10_000,
-    }),
-  ).toMatchObject({ runId: followUpRun, stopReason: "rpc" });
-  await expect.poll(() => gatewayIdle(peer.sessionKey), { timeout: 10_000 }).toBe(true);
-  await expect.poll(() => gatewayIdle(key), { timeout: 30_000 }).toBe(true);
 });
 
 /**

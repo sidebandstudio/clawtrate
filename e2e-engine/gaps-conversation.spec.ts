@@ -1344,6 +1344,12 @@ test("F-566 F-587 F-565: a task a bot started with the engine's start_task is a 
   const line = page.getByTestId("started-by");
   await expect(line).toContainText("Scaup started this task from Garden plans");
   await expect(line.getByRole("button", { name: "Open Garden plans" })).toBeVisible();
+  // Back in the task it came from, the started task also opens from the bot's own row.
+  await line.getByRole("button", { name: "Open Garden plans" }).click();
+  await expect(page.locator(".task-line")).toHaveText("Garden plans");
+  await taskRow(page, "Scaup", HEDGE.title).click();
+  await expect(page.locator(".task-line")).toHaveText(HEDGE.title);
+  await expect(line).toContainText("Scaup started this task from Garden plans");
   // Its first turn ran the bot's brief, drawn as the bot's and not as the person's message.
   const brief = transcript(page).getByTestId("task-brief");
   await expect(brief.locator("figcaption")).toHaveText("Scaup's brief");
@@ -1364,6 +1370,13 @@ test("F-566 F-587 F-565: a task a bot started with the engine's start_task is a 
       ),
     ),
   ).toBe(true);
+  // After the reply the bot's brief is still there, once and still the bot's, and Open still
+  // goes back to the task it came from.
+  await expect(brief).toHaveCount(1);
+  await expect(brief.locator("figcaption")).toHaveText("Scaup's brief");
+  await expect(brief).toContainText(HEDGE.brief);
+  await line.getByRole("button", { name: "Open Garden plans" }).click();
+  await expect(page.locator(".task-line")).toHaveText("Garden plans");
 });
 
 // The engine's card has no brief line and no report (packages/core/src/started-task-card.ts:376

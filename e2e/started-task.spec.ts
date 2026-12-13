@@ -1,11 +1,9 @@
-// A task a bot started, against a real development gateway (docs/parity.md F-565): Juniper
-// starts a visible task with the gateway's own sessions_spawn (`#hand-off`) from a task of its
-// own; the interface lists it under Juniper by its label, opens it, says who started it and
-// from where, shows the first message as Juniper's brief, and the person writes there and gets
-// an answer. Then Otto, asked in the conversation, starts one, and the conversation shows it as a
-// card (F-587) that reaches Done, opens that task, and says Otto reported back, and keeps that
-// report as the task's later runs bring reports of their own. The brief is checked on both
-// OpenClaw versions: 2026.11.10 also marks it as sent from the task it came from.
+// A task a bot started, against a real development gateway (docs/parity.md F-587): Otto, asked
+// in the conversation, starts one with the gateway's own sessions_spawn (`#hand-off`), and the
+// conversation shows it as a card that reaches Done, opens that task, and says Otto reported back,
+// and keeps that report as the task's later runs bring reports of their own. F-565, the started
+// task opened under its bot with its line and the bot's brief, is the engine's check in
+// e2e-engine/gaps-conversation.spec.ts.
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -24,8 +22,6 @@ const INSTANCE = process.env.CLAWTRATE_DEV_INSTANCE!;
 const STATIC = process.env.CLAWTRATE_E2E_STATIC!;
 const SINCE = Date.now();
 const STAMP = SINCE.toString(36);
-const PARENT = `agent:clawtrate-main-bot:e2e-started-${STAMP}`;
-const PARENT_TITLE = "Plan the Saturday walk";
 const ASKED = `agent:otto:e2e-card-${STAMP}`;
 const ASKED_TITLE = "Saturday walk maps";
 const PLAIN_REPLY = "Here is a plain reply, streamed in small pieces with no reasoning first.";
@@ -41,7 +37,7 @@ let host: Host | null = null;
 let page: Page;
 let sender: OperatorSession;
 /** Tasks this spec made, removed afterwards. */
-const made = new Set<string>([PARENT, ASKED]);
+const made = new Set<string>([ASKED]);
 
 async function gatewayCall<T>(method: string, params: unknown): Promise<T> {
   const result = await openInstance(INSTANCE).runner.run([
@@ -128,55 +124,6 @@ test.afterAll(async () => {
       .catch(() => {});
   }
   await sender?.close();
-});
-
-test("F-565: a task a bot started opens under the bot with its label, says who started it and from where, shows the bot's brief, and takes the person's message", async () => {
-  test.setTimeout(180_000);
-  // Juniper, in a task of its own, starts a task with a brief: the gateway's sessions_spawn.
-  const sent = (await sender.send(PARENT, "#hand-off")) as { runId: string };
-  await sender.terminal(sent.runId, 60_000);
-  await gatewayCall("sessions.patch", { key: PARENT, label: PARENT_TITLE });
-  const listed = await gatewayCall<{ sessions: Array<Record<string, unknown>> }>("sessions.list", {
-    agentId: "clawtrate-main-bot",
-    excludeCron: true,
-    excludeSubagents: true,
-    limit: 200,
-  });
-  const child = listed.sessions.find((row) => row.spawnedBy === PARENT);
-  expect(child, "the gateway lists the started task").toBeTruthy();
-  made.add(String(child!.key));
-  expect([child!.label, child!.createdVia]).toEqual([HAND_OFF.label, "spawn"]);
-
-  // Listed under Juniper by the label it gave, and opened.
-  await botRow(page, "Juniper").first().click();
-  await expect(taskRow(page, HAND_OFF.label)).toBeVisible({ timeout: 30_000 });
-  await taskRow(page, HAND_OFF.label).click();
-  await expect(page.locator(".task-line")).toHaveText(HAND_OFF.label);
-  await expect(page.getByTestId("started-by")).toHaveText(
-    `Juniper started this task from ${PARENT_TITLE} · Open ${PARENT_TITLE}`,
-    { timeout: 30_000 },
-  );
-  // Its first message is Juniper's brief, not the person's.
-  const brief = page.getByTestId("task-brief");
-  await expect(brief).toBeVisible({ timeout: 30_000 });
-  await expect(brief.locator("figcaption")).toHaveText("Juniper's brief");
-  await expect(brief).toContainText(HAND_OFF.task);
-  await expect(page.locator('.msg[data-role="user"]')).toHaveCount(0);
-
-  // The person writes in it and gets an answer; their message is theirs.
-  await page.getByTestId("composer-input").fill("#text");
-  await page.getByTestId("composer-input").press("Enter");
-  await expect(page.locator('.msg[data-role="user"]').filter({ hasText: "#text" })).toBeVisible({
-    timeout: 30_000,
-  });
-  await expect(page.getByTestId("transcript").getByText(PLAIN_REPLY)).toHaveCount(2, {
-    timeout: 60_000,
-  });
-  await expect(brief).toHaveCount(1);
-
-  // Open goes to the task it was started from.
-  await page.getByRole("button", { name: `Open ${PARENT_TITLE}` }).click();
-  await expect(page.locator(".task-line")).toHaveText(PARENT_TITLE);
 });
 
 test("F-587: a task a bot starts shows as a card where it was asked, reaches Done, opens that task, and says the bot reported back", async () => {
