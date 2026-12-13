@@ -158,14 +158,19 @@ Considered: waiting and running once when the machine is back; running at home; 
 
 ### 4.3 A turn cut off mid-way
 
-**Decided.** "Stopped" is used only for a stop that was confirmed: the person pressed Stop, or the machine's switch turned off, and the working machine reported the program's end before its link closed.
+**Decided: failed, with the failure kind `machine-away`.**
 
-When the home sees a machine's link gone while a turn runs there, it can't know how the turn ended. The turn ends as **failed**, with a new failure kind, `machine-away`, and the task shows a centred line: "MacBook Air disconnected. We couldn't confirm how this run ended." It notifies a closed phone as any failed turn does.
-
+- **"Stopped" means a confirmed stop.** It is used only when the person pressed Stop, or the machine's switch turned off, and the working machine reported the program's end before its link closed.
+- **An end the home can't confirm is `failed`, kind `machine-away`.** When the home loses a machine's link while a turn runs there, it can't know how the turn ended. The task shows a centred line: "MacBook Air disconnected. We couldn't confirm how this run ended."
+- **Its notification says the same, and no more.** A closed phone, and the desktop when it notifies, gets its own fixed sentence: "Disconnected. We couldn't confirm how this run ended." It never uses today's failed-turn sentence, "Couldn't finish.", and never says the run failed or stopped. The title is the bot's name, as for every notification.
 - **It never restarts by itself.** The person sends the next message when they choose.
-- Questions and approvals left open become dismissed, as they do today when a turn ends. An answer sent after that goes to the task as a new message.
-- The working machine ends its own sessions when it loses the home, after the same minute. Otherwise a laptop that wakes would keep a program editing files for a turn the home has already ended.
-- When the machine comes back, events of a turn the home has ended are dropped, as the runner drops them today. The turn's line stays as it is. Changes the bot made to its memory or skills still come home, by the rules of section 5.
+- **The working machine ends its own sessions** when it loses the home, after the same minute. Otherwise a laptop that wakes would keep a program editing files for a turn the home has already ended.
+- **Late events are dropped.** When the machine comes back, events of a turn the home has ended are dropped, as the runner drops them today, and the turn's line stays as it is. Changes the bot made to its memory or skills still come home, by the rules of section 5.
+
+Questions and approvals left open when the turn ends are treated differently.
+
+- **A question stays open** (F-672), after a cut-off too. It settles only when the person answers it or presses Dismiss. A separate message from the person is not an answer. An answer given after the turn ended goes to the task as the answer to that question, as it does today, and the turn it starts runs on the bot's machine, or waits for it like any message.
+- **An approval belongs to the turn that asked.** Once that turn has ended, `machine-away` included, the approval can't be granted: its card no longer offers Approve, and no answer to it lets a later turn act. If the bot still needs to do the thing, it asks again in a later turn, and that request is a new approval.
 
 The failure kinds are a `CHECK` too, so `machine-away` makes that table again.
 
@@ -250,7 +255,7 @@ _Layout B at phone width._
 - It gives each action a place. The sign-ins, Remove and Leave sit on the page of the machine they belong to. B puts grey action pills inside long cards, and on a phone they wrap after a bot list.
 - B's strength is seeing who works where at a glance. A keeps most of that in the list's grey line, with the full list one level down.
 
-**Machines that run bots and paired devices stay apart.** The desktop is adding "Paired devices" under Machines (#43, F-157): the phones and apps that can reach the engine, each with its access. That card manages access to the engine. The machines list manages which computers may run bots. They have different codes, different sessions and different lists, and removing one never removes the other. A machine that runs bots never appears under Paired devices, and a paired device never appears in the machines list.
+**Machines that run bots and paired devices stay apart.** Settings › Machines › Paired devices (F-157) lists the devices paired with the engine, with their state, rename and remove. It manages access to the engine. The machines list manages which computers may run bots. They have different codes, different sessions and different lists, and removing one never removes the other. A machine that runs bots never appears under Paired devices, and a paired device never appears in the machines list.
 
 **Add a machine** becomes a page, not today's SSH sheet. A card of steps holds the work code, with Copy as the page's one filled button, and says where to paste it on the other machine. "Set up over SSH" keeps today's SSH run, which installs Clawtrate on the box. The box joins only with a code confirmed there.
 
@@ -401,7 +406,7 @@ Each sub-issue is rewritten to match these decisions. None is built before the s
 
 **#2531, a bot's turn runs on the machine it works on.** Add the remote adapter at `AgentAdapter`/`AgentSession`, the loopback tool proxy on the working machine, the copy of a turn's files before it starts, and `engineToolCard` as a name table. Keep identity, memory and skills at home and send them for each turn. Bring the bot's changes home as one batch per turn, applied once, kept on the machine until confirmed, with a conflict copy when the home's file changed meanwhile. Files and the changed-files list read the working folder through the machine. Tests run the scripted agent on a second engine: a turn's events land at home, Stop ends it, an approval waits for the person, and a batch survives a dropped link.
 
-**#2532, a bot whose machine is away.** Add the hold-and-wake path, so a message the home accepted waits without a running slot, can be cancelled, and runs on its own machine and subscription when the machine is back. Add the run status `skipped-away` for routines, and the failure kind `machine-away` for a turn whose end couldn't be confirmed, each with its table made again. "Stopped" stays for a confirmed stop. The working machine ends its own sessions when it loses the home. Tests drop a working machine mid-turn, send to one that is away, cancel a waiting message, and let a routine come due.
+**#2532, a bot whose machine is away.** Add the hold-and-wake path, so a message the home accepted waits without a running slot, can be cancelled, and runs on its own machine and subscription when the machine is back. Add the run status `skipped-away` for routines, and the failure kind `machine-away` for a turn whose end couldn't be confirmed, each with its table made again, and the notification sentence "Disconnected. We couldn't confirm how this run ended." "Stopped" stays for a confirmed stop. The working machine ends its own sessions when it loses the home. A question left open stays answerable, and an approval left open can't be granted once its turn has ended. Tests drop a working machine mid-turn, send to one that is away, cancel a waiting message, and let a routine come due.
 
 **#2533, Machines shows where bots live and where they work.** Build layout A: the home first with "Your bots live here", each working machine with its bots and last seen time, Switch and "Not in use" removed, and the list kept apart from Paired devices. Add a machine becomes a page with the work code and "Set up over SSH", which joins only with a code confirmed there. This Mac's page gets the switch, its sign-ins, the permission ceiling and Leave. Remove names the bots and where they go. UI tests and visual records for each state, with pictures dark first at 1440 and phone width.
 
