@@ -12,7 +12,12 @@ import type {
 } from "@clawtrate/core";
 import { OTHER_WORDS, SavedWait, syncHold, WayInRow } from "./OtherComputer.tsx";
 import { confirmedNow, reconnectHold, type Confirmations } from "./reconnect-hold.ts";
-import { adoptLegacyDraft, perEngineSince, provenLegacyScope } from "./legacy-drafts.ts";
+import {
+  adoptLegacyDraft,
+  draftScopeOf,
+  perEngineSince,
+  provenLegacyScope,
+} from "./legacy-drafts.ts";
 import {
   browserUse,
   cutRow,
@@ -1698,15 +1703,7 @@ export function Conversation({
     !connection.error &&
     [...confirmations.values()].some((each) => each.engineId === connection.gatewayId);
   const held = task ? (syncHold(connection, task.key, transcript) ?? reconnecting) : null;
-  // Drafts belong to the engine by its verified id, never to its address alone: another engine at
-  // the same address never sees them, and the same engine on another port still does.
-  const engineId = connection.engine === true ? (connection.gatewayId ?? saved?.engineId) : null;
-  const draftScope =
-    connection.engine === true
-      ? engineId
-        ? `engine:${engineId}`
-        : null
-      : (connection.gatewayUrl ?? saved?.url ?? null);
+  const draftScope = draftScopeOf(connection);
   // An older build's draft of this chat, kept under its address, moves to the engine's own scope
   // only where a machine's kept view from before proves whose it is (`provenLegacyScope`); once a
   // chat, before its composer reads its draft.

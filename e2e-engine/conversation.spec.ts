@@ -252,7 +252,7 @@ test("F-323: a page closed while a turn waits, and opened again, shows the turn 
   await expect(botRow(again, "Eyebright")).not.toHaveAccessibleName(/working|waiting/);
 });
 
-test("F-054: the host restarted under an open page: a finished turn once, and the turn in flight ended by the engine's own line", async ({
+test("F-054 F-073: the host restarted under an open page: a finished turn once, the turn in flight ended by the engine's own line, and the draft still there", async ({
   page,
   context,
 }) => {
@@ -270,6 +270,7 @@ test("F-054: the host restarted under an open page: a finished turn once, and th
     await expect(said(page, HELLO)).toHaveCount(1);
     await send(page, "Please wait");
     await expect(said(page, "Working on it.")).toBeVisible();
+    await field(page).fill("Water the beds after this");
 
     await stopChild(host.child);
     host = null;
@@ -289,6 +290,7 @@ test("F-054: the host restarted under an open page: a finished turn once, and th
     await expect(userRows(page)).toHaveText(["Say hello", "Please wait"]);
     await expect(said(page, HELLO)).toHaveCount(1);
     await expect(said(page, "Working on it.")).toHaveCount(1);
+    await expect(field(page)).toHaveValue("Water the beds after this");
     // The same page works on the new host: a message sent there is answered.
     await send(page, "Say hello again");
     await expect(said(page, HELLO)).toHaveCount(2);
