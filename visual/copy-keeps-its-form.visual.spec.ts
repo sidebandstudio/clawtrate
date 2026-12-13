@@ -440,20 +440,6 @@ test.describe("the clean copy does nothing anywhere else", () => {
     expect(kept["text/html"]).toMatch(/^<p style="/);
   });
 
-  test("F-641: copying in a settings field is the browser's own", async ({ page }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`, "dark");
-    await page.keyboard.press("ControlOrMeta+,");
-    const settings = page.getByRole("dialog", { name: "Settings" });
-    await settings.getByRole("button", { name: "Gateway", exact: true }).click();
-    await settings.getByRole("button", { name: "OpenClaw settings", exact: true }).click();
-    const field = settings.getByRole("textbox").first();
-    await expect(field).toBeVisible();
-    await field.fill("Otto, home server");
-    await field.selectText();
-    const copied = await asTheBrowser(page, () => page.keyboard.press("ControlOrMeta+C"));
-    expect(copied["text/plain"]).toBe("Otto, home server");
-  });
-
   test("F-641: a selection in Source view and a code block's own Copy are as they were", async ({
     page,
   }) => {

@@ -10,6 +10,26 @@ export function negotiatedVersion(answered: unknown): number | undefined {
   return typeof answered === "number" && ACP_VERSIONS.includes(answered) ? answered : undefined;
 }
 
+/**
+ * The program reported a version this adapter was not proven on, or none it can read: it is not
+ * run. A check that could not be made (no answer, the program ended) is another error.
+ */
+export class UnsupportedVersionError extends Error {
+  override readonly name = "UnsupportedVersionError";
+  /** What the program reported, when it reported a string. */
+  readonly version: string | undefined;
+  constructor(message: string, version: string | undefined) {
+    super(message);
+    this.version = version;
+  }
+}
+
+/** The major of a version such as "1.19.6" or "v2.0.1"; undefined when it cannot be read. */
+export function majorOf(version: string): number | undefined {
+  const match = /^v?(\d+)\.\d+/.exec(version.trim());
+  return match ? Number(match[1]) : undefined;
+}
+
 /** The protocol's error codes this adapter tells apart. */
 export const ACP_ERRORS = {
   methodNotFound: -32601,
