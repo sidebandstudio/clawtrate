@@ -16,8 +16,14 @@ function subscriptionOf(client: EngineClient, profileId: string): string {
 }
 
 export const ACCOUNT_COMMANDS = {
-  async refreshAccounts(_command, { client }) {
-    await client.call("agents.look", {});
+  // A person's Check again names one agent: its default subscription is looked at now, even one
+  // looked at a moment ago, asked on the connection open now or not at all. Without it, the engine
+  // answers a look a few seconds old as it was, once connected. With a stamp, it goes to that
+  // engine alone.
+  async refreshAccounts({ again, stamp }, { client }) {
+    if (stamp !== undefined) heldTo(client, stamp);
+    if (again === undefined) await client.call("agents.look", {});
+    else await client.call("agents.look", { subscription: again, again: true }, { now: true });
   },
   async findAccounts(_command, { client }) {
     await client.call("agents.look", {});

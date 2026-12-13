@@ -637,8 +637,13 @@ export type BridgeCommand =
   | { type: "removeRoutine"; id: string; listedOn: number; stamp: GatewayStamp }
   | { type: "readGatewayHooks" }
   // Provider accounts (bots.md sections 3 to 11). Writes need admin.
-  /** Read the accounts, sign-ins, bindings and catalogue again. */
-  | { type: "refreshAccounts" }
+  /**
+   * Read the accounts, sign-ins, bindings and catalogue again. `again`, on the engine: a person
+   * asked to check that agent's program again, so its default subscription is looked at now, even
+   * one looked at a moment ago, and no other agent is. `stamp`, on the engine: the engine the
+   * screen asked (`GatewayStamp`); any other is sent nothing.
+   */
+  | { type: "refreshAccounts"; again?: EngineAgentKind; stamp?: GatewayStamp }
   /** Ask the gateway's finder for model accounts on its computer: admin, once a connection. */
   | { type: "findAccounts" }
   /**
@@ -648,12 +653,13 @@ export type BridgeCommand =
   | { type: "installAgent"; agent: EngineAgentKind }
   /**
    * `away`: for a person at another computer, the sign-in that opens nothing there: its address,
-   * and the device way's code, come in the answer alone, for the screen that asked.
+   * and the device way's code, come in the answer alone, for the screen that asked. `stamp`: the
+   * engine the screen asked, or its sign-in started on (`GatewayStamp`); any other is sent nothing.
    */
-  | { type: "signInAgent"; agent: EngineAgentKind; away?: true }
-  | { type: "stopAgentSignIn"; agent: EngineAgentKind; away?: true }
+  | { type: "signInAgent"; agent: EngineAgentKind; away?: true; stamp?: GatewayStamp }
+  | { type: "stopAgentSignIn"; agent: EngineAgentKind; away?: true; stamp?: GatewayStamp }
   /** The code an away sign-in's page showed, for that sign-in alone: kept nowhere. */
-  | { type: "sendAgentSignInCode"; agent: EngineAgentKind; code: string }
+  | { type: "sendAgentSignInCode"; agent: EngineAgentKind; code: string; stamp?: GatewayStamp }
   /**
    * On the engine, bringing bots over from another product's home on its computer: the homes it
    * found, one home's bots, start bringing the chosen ones over on `agent`, stop, how one ended,
@@ -2579,7 +2585,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : { job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job") }),
         stamp: gatewayStampOf(command.stamp),
       };
-    case "refreshAccounts":
+    case "refreshAccounts": {
+      const stamp = command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) };
+      if (command.again === undefined) return { type: command.type, ...stamp };
+      if (command.again !== "claude" && command.again !== "codex") throw new Error("invalid agent");
+      return { type: command.type, again: command.again, ...stamp };
+    }
     case "findAccounts":
     case "recheckSignIn":
       return { type: command.type };
@@ -2589,11 +2600,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "sendAgentSignInCode": {
       if (command.agent !== "claude" && command.agent !== "codex") throw new Error("invalid agent");
       const { agent } = command;
+      if (command.type === "installAgent") return { type: command.type, agent };
+      const stamp = command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) };
       if (command.type === "sendAgentSignInCode")
-        return { type: command.type, agent, code: secretText(command.code) };
-      if (command.type === "installAgent" || command.away !== true)
-        return { type: command.type, agent };
-      return { type: command.type, agent, away: true };
+        return { type: command.type, agent, code: secretText(command.code), ...stamp };
+      if (command.away !== true) return { type: command.type, agent, ...stamp };
+      return { type: command.type, agent, away: true, ...stamp };
     }
     case "importHomes":
       return { type: "importHomes", ...importPath(command.path) };

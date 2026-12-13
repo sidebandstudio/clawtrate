@@ -75,7 +75,10 @@ import { installLine, signInCommand } from "./installers.ts";
 export const LOOK_DEADLINE_MS = 20_000;
 /** How recent a look at an agent must be for a client that follows the shell to get it without another. */
 export const FOLLOW_LOOK_MS = 60_000;
-/** How recent a look must be for `agents.look` to answer it again without another. */
+/**
+ * How recent a look must be for `agents.look` to answer it again without another; one asked with
+ * `again` always looks.
+ */
 export const LOOK_AGAIN_MS = 5_000;
 /**
  * How long the engine waits for an installer. Then it stops waiting and answers `timed-out`; the
@@ -529,6 +532,8 @@ const NO_CODE_WAITED = { refused: "No sign-in of yours is waiting for a code." }
 const NOT_A_CODE = { refused: "That is not a code the sign-in can take." };
 const NOT_YOURS = { refused: "No sign-in of yours is running." };
 const AWAY_ELSEWHERE = { refused: "A sign-in from another computer is agent.sign-in.away." };
+/** `agents.look`'s `again` is `true`, with the one subscription to look at again. */
+const LOOK_AGAIN_REFUSED = { refused: "Name one subscription to look at again, with again: true." };
 
 /** Who started a call: a device session, or null for the owner. */
 const starterOf = (caller: Caller | undefined): string | null => caller?.deviceId ?? null;
@@ -1197,6 +1202,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     callers: {
       async "agents.look"(payload) {
         if (closed) return CLOSING;
+        if (
+          payload.again !== undefined &&
+          (payload.again !== true || payload.subscription === undefined)
+        )
+          return LOOK_AGAIN_REFUSED;
         if (payload.subscription === undefined) {
           // A target looked at a moment ago is answered as it is, with nothing started.
           await Promise.all(
@@ -1209,7 +1219,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         }
         const target = targetOf(payload.subscription);
         if (typeof target === "string") return { refused: target };
-        const held = recent(target);
+        // Asked again by a person, it never answers what it held: it looks, or joins a look under way.
+        const held = payload.again === true ? undefined : recent(target);
         if (held !== undefined) return { value: subscriptionLook(target, held) };
         const looked = await look(target, true, true);
         if (closed) return CLOSING;

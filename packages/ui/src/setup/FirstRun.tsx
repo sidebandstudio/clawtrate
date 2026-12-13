@@ -9,8 +9,20 @@ import {
   type EngineAgent,
   type EngineAgentKind,
   type GatewayAccount,
+  type GatewayStamp,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+} from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { ENGINE_AGENT_LOGOS } from "../agent-logos.ts";
 import { Creature } from "../Avatar.tsx";
@@ -19,6 +31,7 @@ import { foundByProduct, type ChosenNote, type Found } from "../import/run.ts";
 import { BRING_WORDS as B, foundWords } from "../import/words.ts";
 import { useBridge } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
+import { engineWaitLine } from "../bots/words.ts";
 import { CommandText } from "../CommandText.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { AGENT_FACTS, FIRST_RUN_WORDS as W, INSTALL_ENDS } from "./first-run-words.ts";
@@ -41,34 +54,56 @@ interface Done {
   installerRan?: true | undefined;
   signIn?: "pending" | "started" | "running" | "failed" | undefined;
   command?: boolean;
-  /** Presses of Sign in on another computer: each starts the sign-in by code. */
-  awayPress?: number;
   /**
-   * The engine said it can't start a sign-in by code (`not-supported`, as on Windows): the row
-   * says to sign in inside the program, and none is asked of it again while the page is open.
+   * The last press of Sign in on another computer, counted, and the engine it was made on, as
+   * `engine` names it: each starts the sign-in by code there, once.
    */
-  awayNotSupported?: true;
+  awayPress?: { n: number; on: string };
+  /**
+   * The engines that said they can't start a sign-in by code (`not-supported`, as on Windows), as
+   * `engine` names each, in whatever order they answered: on those alone the row says to sign in
+   * inside the program, and none is asked of them again while the page is open.
+   */
+  awayNotSupported?: readonly string[];
 }
+
+/** What a call carries of the engine it is for, when the page has its stamp. */
+const stamped = (stamp: GatewayStamp | null) => (stamp === null ? {} : { stamp });
+
+/**
+ * The link to the engine is down: nothing the page asks of the engine goes, since its client would
+ * send an install on the next welcome, and refuse a sign-in or a Check again. Its buttons wait
+ * where they are, focus and all.
+ */
+const Offline = createContext(false);
 
 function Button({
   primary,
   onClick,
   disabled,
+  buttonRef,
+  local = false,
   children,
 }: {
   primary: boolean;
   onClick: () => void;
   disabled?: boolean;
+  buttonRef?: Ref<HTMLButtonElement>;
+  /** It asks nothing of the engine, so it works offline too. */
+  local?: boolean;
   children: ReactNode;
 }) {
+  const waits = useContext(Offline) && !local;
   return (
     <button
+      ref={buttonRef}
       type="button"
       className="button"
       data-size="sm"
       data-variant={primary ? "primary" : undefined}
       disabled={disabled}
-      onClick={onClick}
+      aria-disabled={waits || undefined}
+      onClick={waits ? undefined : onClick}
     >
       {children}
     </button>
@@ -82,7 +117,7 @@ export function Code({ line, face }: { line: string; face?: "code" }) {
       <code>
         <CommandText command={line} />
       </code>
-      <Button primary={false} onClick={() => void copy(line)}>
+      <Button primary={false} local onClick={() => void copy(line)}>
         <CopyFace copied={copied}>{W.copy}</CopyFace>
       </Button>
     </div>
@@ -95,6 +130,7 @@ function Step({
   title,
   line,
   action,
+  stepRef,
   children,
 }: {
   n: number;
@@ -102,10 +138,12 @@ function Step({
   title: ReactNode;
   line?: ReactNode;
   action?: ReactNode;
+  stepRef?: Ref<HTMLLIElement>;
   children?: ReactNode;
 }) {
   return (
-    <li className="fr-step" data-at={at}>
+    // A step now in hand can take focus from the press that drew it (`FirstRun`'s handOff).
+    <li className="fr-step" data-at={at} ref={stepRef} tabIndex={at === "now" ? -1 : undefined}>
       <span className="fr-num" aria-hidden="true">
         {at === "done" ? "✓" : n}
       </span>
@@ -138,15 +176,23 @@ type Held =
  * Sign in on another computer (a paired app's), by code: the agent's sign-in runs there and opens
  * nothing; its address, and the device way's code, come in the answer to this step alone. Claude
  * Code's page opens here and its code is pasted back; Codex's code is entered on OpenAI's page.
- * The code goes to that sign-in and nowhere else. After a reconnect the sign-in is stopped and
- * another started; leaving the step stops it.
+ * The code goes to that sign-in and nowhere else. After a reconnect to the same engine the sign-in
+ * is stopped and another started; leaving the step stops it. On another engine, what the last one
+ * answered or held goes, unstopped and never started again, and an answer that comes after another
+ * engine took its place or after the step went opens and changes nothing. Each start, stop and
+ * code carries the stamp of the engine it is for, so one sent after another engine took its place
+ * goes nowhere.
  */
 function AwaySignIn({
   row,
   where,
   primary,
   hello,
+  engine,
+  stamp,
+  engineNow,
   pressed,
+  takenRef,
   checkAgain,
   notSupported,
 }: {
@@ -154,38 +200,77 @@ function AwaySignIn({
   where: string;
   primary: boolean;
   hello: number;
-  /** Raised by each press of the row's Sign in: the sign-in starts, and Claude Code's page opens. */
-  pressed: number;
+  /** The engine the step is drawn for, as `FirstRun`'s `engine` names it. */
+  engine: string;
+  /** That engine's stamp, when the page has one. */
+  stamp: GatewayStamp | null;
+  /** The engine the page is on as last drawn, for what answers or ends after that. */
+  engineNow: RefObject<string>;
+  /** The row's last press of Sign in: once taken, the sign-in starts, and Claude Code's page opens. */
+  pressed: Done["awayPress"];
+  /** Each row's last press a step took, kept by the page, so no step drawn again takes it twice. */
+  takenRef: RefObject<Partial<Record<EngineAgentKind, number>>>;
   checkAgain: () => void;
-  /** The engine can't start a sign-in by code at all: trying again would never start one. */
-  notSupported: () => void;
+  /**
+   * The engine can't start a sign-in by code at all: trying again would never start one.
+   * `focused`: focus was in this step, which goes with that answer.
+   */
+  notSupported: (focused: boolean) => void;
 }) {
   const bridge = useBridge();
   const { agent } = row;
   const facts = AGENT_FACTS[agent];
+  /** The step as it is drawn now: whichever it shows, it is the one `stepRef` is given. */
+  const step = useRef<HTMLLIElement>(null);
   const [held, setHeld] = useState<(Held & { running?: boolean }) | null>(null);
   const [end, setEnd] = useState<"refused" | "expired" | "failed" | null>(null);
   const [code, setCode] = useState("");
-  /** Whether a sign-in this step started may still run there. */
-  const live = useRef(false);
+  /** The engine a sign-in this step started may still run on, and its stamp; null when none may. */
+  const live = useRef<{ on: string; stamp: GatewayStamp | null } | null>(null);
+  /** Whether the step is drawn: an answer after it went is not its own. */
+  const shown = useRef(false);
   /** Set the moment a code goes: a second submit in the same frame sends nothing. */
   const sending = useRef(false);
+  /** The stamp of the engine this step's sign-in started on, else the one it is drawn for. */
+  const startedOn = () => (live.current === null ? stamp : live.current.stamp);
+  // Only to that engine, even once the page has gone with another taking its place.
   const stop = () => {
-    live.current = false;
-    return bridge.invoke({ type: "stopAgentSignIn", agent, away: true }).catch(() => {});
+    const on = startedOn();
+    live.current = null;
+    return bridge
+      .invoke({ type: "stopAgentSignIn", agent, away: true, ...stamped(on) })
+      .catch(() => {});
   };
   /** Ends what is held: what was typed goes with it. */
   const drop = () => {
     setHeld(null);
     setCode("");
   };
+  // Another engine: what the last one answered or held goes with it.
+  const [drawnFor, setDrawnFor] = useState(engine);
+  if (drawnFor !== engine) {
+    setDrawnFor(engine);
+    drop();
+    setEnd(null);
+  }
+  /**
+   * Whether an answer to what was asked of the engine this render is drawn for comes too late to
+   * count here: the step went, or the page is on another engine.
+   */
+  const late = () => !shown.current || engineNow.current !== engine;
+  /** Whether a sign-in this step started may still run on the engine the page is on now. */
+  const liveHere = () => live.current !== null && live.current.on === engineNow.current;
   const start = (open: boolean) => {
     setEnd(null);
     drop();
     sending.current = false;
-    live.current = true;
-    bridge.invoke({ type: "signInAgent", agent, away: true }).then(
+    live.current = { on: engine, stamp };
+    bridge.invoke({ type: "signInAgent", agent, away: true, ...stamped(stamp) }).then(
       (answer) => {
+        // What an engine can't do holds for the engine this start asked, whenever it answers.
+        if (answer.result === "failed" && answer.reason === "not-supported" && late())
+          return notSupported(false);
+        if (late()) return;
         if (answer.result === "started" && "way" in answer) {
           // Only an https page is opened or linked; any other address ends it here.
           const url = httpsPage(answer.url);
@@ -204,29 +289,36 @@ function AwaySignIn({
           }
           return;
         }
-        live.current = false;
+        live.current = null;
         if (answer.result !== "failed") return;
-        if (answer.reason === "not-supported") notSupported();
+        if (answer.reason === "not-supported")
+          notSupported(step.current?.contains(document.activeElement) === true);
         else setEnd("failed");
       },
       () => {
-        live.current = false;
+        if (late()) return;
+        live.current = null;
         setEnd("failed");
       },
     );
   };
-  // Each press starts it once, an effect run again for the same press included.
-  const taken = useRef(0);
+  // Each press starts it once, and only on the engine it was made on: a step drawn again after a
+  // look or for another engine, or an effect run again, never takes it a second time.
   useEffect(() => {
-    if (pressed <= taken.current) return;
-    taken.current = pressed;
+    if (pressed === undefined) return;
+    const was = takenRef.current[agent] ?? 0;
+    takenRef.current[agent] = Math.max(was, pressed.n);
+    if (pressed.n <= was || pressed.on !== engine) return;
     start(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- on a press only
   }, [pressed]);
-  // A reconnect: the sign-in is stopped and another started, whose page opens on a press.
+  // A reconnect to the same engine: the sign-in it holds is stopped and another started, whose
+  // page opens on a press. Another engine's holds nothing; none starts once another takes its place.
   useEffect(() => {
     if (held === null || held.hello === hello) return;
-    void stop().then(() => start(false));
+    void stop().then(() => {
+      if (shown.current && engineNow.current === engine) start(false);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- on a new connection only
   }, [hello]);
   // Past its time the code is gone: the engine ends its sign-in too.
@@ -241,14 +333,14 @@ function AwaySignIn({
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- its own time alone
   }, [expiresAt]);
-  // Leaving the step leaves no sign-in waiting for a code that can't come.
-  // An effect run again at once (React's development check) is not a leaving.
-  const shown = useRef(false);
+  // Leaving the step leaves no sign-in waiting for a code that can't come, on the engine it runs
+  // on; another engine is never asked to stop it. An effect run again at once (React's development
+  // check) is not a leaving.
   useEffect(() => {
     shown.current = true;
     return () => {
       shown.current = false;
-      queueMicrotask(() => void (!shown.current && live.current && stop()));
+      queueMicrotask(() => void (!shown.current && liveHere() && stop()));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on leaving
   }, []);
@@ -268,18 +360,22 @@ function AwaySignIn({
             : "failed",
     );
   }
+  const offline = useContext(Offline);
   const send = (event: FormEvent) => {
     event.preventDefault();
     const given = code.trim();
-    if (sending.current || given === "" || held?.way !== "paste" || held.sent) return;
+    if (offline || sending.current || given === "" || held?.way !== "paste" || held.sent) return;
     sending.current = true;
     setCode("");
     setHeld({ ...held, sent: true });
-    bridge.invoke({ type: "sendAgentSignInCode", agent, code: given }).catch(() => {
-      drop();
-      setEnd("refused");
-      void stop();
-    });
+    bridge
+      .invoke({ type: "sendAgentSignInCode", agent, code: given, ...stamped(startedOn()) })
+      .catch(() => {
+        if (late()) return;
+        drop();
+        setEnd("refused");
+        void stop();
+      });
   };
   const waiting = (words: string) => (
     <span className="fr-state" role="status">
@@ -290,7 +386,13 @@ function AwaySignIn({
   const title = W.signInOn(where);
   if (end === "failed")
     return (
-      <Step n={2} at="now" title={W.signInDidnt} line={W.signInDidntLine(facts.name)}>
+      <Step
+        n={2}
+        at="now"
+        title={W.signInDidnt}
+        line={W.signInDidntLine(facts.name)}
+        stepRef={step}
+      >
         <div className="fr-acts">
           <Button primary={primary} onClick={() => start(true)}>
             {W.tryAgain}
@@ -303,7 +405,7 @@ function AwaySignIn({
     );
   if (end === "expired")
     return (
-      <Step n={2} at="now" title={title} line={W.expired}>
+      <Step n={2} at="now" title={title} line={W.expired} stepRef={step}>
         <div className="fr-acts">
           <Button primary={primary} onClick={() => start(true)}>
             {W.newCode}
@@ -313,7 +415,7 @@ function AwaySignIn({
     );
   if (held?.way === "device")
     return (
-      <Step n={2} at="now" title={title} line={W.deviceLine}>
+      <Step n={2} at="now" title={title} line={W.deviceLine} stepRef={step}>
         <Code line={held.code} face="code" />
         <div className="fr-acts">
           <a
@@ -343,11 +445,12 @@ function AwaySignIn({
             {W.signIn}
           </Button>
         }
+        stepRef={step}
       />
     );
   if (held?.way === "paste" && held.opened)
     return (
-      <Step n={2} at="now" title={title} line={W.pasteLine(facts.name)}>
+      <Step n={2} at="now" title={title} line={W.pasteLine(facts.name)} stepRef={step}>
         {!held.sent && (
           <form className="fr-code" onSubmit={send}>
             <input
@@ -359,7 +462,13 @@ function AwaySignIn({
               value={code}
               onChange={(event) => setCode(event.target.value)}
             />
-            <button type="submit" className="button" data-size="sm" data-variant="primary">
+            <button
+              type="submit"
+              className="button"
+              data-size="sm"
+              data-variant="primary"
+              aria-disabled={offline || undefined}
+            >
               {W.signIn}
             </button>
           </form>
@@ -375,6 +484,7 @@ function AwaySignIn({
       at="now"
       title={title}
       line={end === "refused" ? W.codeRefused : W.pasteLine(facts.name)}
+      stepRef={step}
     >
       <div className="fr-acts">
         <Button
@@ -434,6 +544,9 @@ export function FirstRun({
   computer,
   away = false,
   hello = 0,
+  offline = false,
+  engine = "",
+  stamp = null,
   first = true,
   opened = null,
   machine = null,
@@ -453,6 +566,15 @@ export function FirstRun({
   away?: boolean;
   /** The connection's hello: a new one restarts a sign-in by code. */
   hello?: number;
+  /** The link to the engine dropped and is coming back: the page waits, asking nothing. */
+  offline?: boolean;
+  /**
+   * The engine the page is on, its identity and the host's target, kept across a reconnect to it:
+   * what an engine says it can't do holds for that engine alone.
+   */
+  engine?: string;
+  /** That engine's stamp (`GatewayStamp`): a sign-in by code's calls go to it alone. */
+  stamp?: GatewayStamp | null;
   /** The first run, whose end is Start; opened again later, it ends with Done. */
   first?: boolean;
   /** The row open as the page opens: a chat's agent that couldn't answer. */
@@ -484,6 +606,36 @@ export function FirstRun({
   const mark = (agent: EngineAgentKind, change: Done) =>
     setDone((was) => ({ ...was, [agent]: { ...was[agent], ...change } }));
   const find = (agent: EngineAgentKind) => agents.find((each) => each.agent === agent);
+  /**
+   * A row whose Check again takes focus once it shows, on the engine whose answer put it there:
+   * its step held focus, and went.
+   */
+  const focusCheck = useRef<{ agent: EngineAgentKind; on: string } | null>(null);
+  /**
+   * Each row's last press of Sign in on another computer that a step took: a step drawn again, after
+   * a look or for another engine, never takes it a second time.
+   */
+  const awayTaken = useRef<Partial<Record<EngineAgentKind, number>>>({});
+  /** The engine as the page was last drawn on it, for what answers or ends after a render. */
+  const engineNow = useRef(engine);
+  useLayoutEffect(() => {
+    engineNow.current = engine;
+  }, [engine]);
+  const page = useRef<HTMLDivElement>(null);
+  /**
+   * The row whose Sign in was just pressed. The button goes with the press, as a closed row's does
+   * when the row opens, and focus with it: once drawn, the row's step now in hand takes focus,
+   * unless focus is still somewhere.
+   */
+  const handOff = useRef<EngineAgentKind | null>(null);
+  useLayoutEffect(() => {
+    const agent = handOff.current;
+    handOff.current = null;
+    if (agent === null || document.activeElement !== document.body) return;
+    page.current
+      ?.querySelector<HTMLElement>(`.fr-agent[data-agent="${agent}"] .fr-step[data-at="now"]`)
+      ?.focus();
+  });
 
   // A sign-in the page started shows as waiting until the engine says it runs, then until it ends.
   for (const each of agents) {
@@ -521,13 +673,17 @@ export function FirstRun({
   /** Its sign-in goes by code: on another computer, or where this one can't reach it. */
   const byCode = (agent: EngineAgentKind) =>
     away || find(agent)?.signedOutBecause === "unreachable";
+  // A sign-in's start and stop, and a Check again, go to the engine the page is drawn for, and only
+  // while connected to it.
   const signIn = (agent: EngineAgentKind) => {
+    handOff.current = agent;
     setOpen(agent);
     // Where the engine starts no sign-in, the open row says to sign in inside the program.
     if (!find(agent)?.canSignIn) return;
-    if (byCode(agent)) return mark(agent, { awayPress: (done[agent]?.awayPress ?? 0) + 1 });
+    if (byCode(agent))
+      return mark(agent, { awayPress: { n: (done[agent]?.awayPress?.n ?? 0) + 1, on: engine } });
     mark(agent, { signIn: "pending" });
-    bridge.invoke({ type: "signInAgent", agent }).then(
+    bridge.invoke({ type: "signInAgent", agent, ...stamped(stamp) }).then(
       (start) =>
         mark(agent, {
           signIn:
@@ -542,11 +698,12 @@ export function FirstRun({
   };
   const cancel = (agent: EngineAgentKind) => {
     mark(agent, { signIn: undefined });
-    void bridge.invoke({ type: "stopAgentSignIn", agent }).catch(() => {});
+    void bridge.invoke({ type: "stopAgentSignIn", agent, ...stamped(stamp) }).catch(() => {});
   };
+  // The engine looks at this agent's program now, even one it looked at a moment ago.
   const checkAgain = (agent: EngineAgentKind) => {
     void bridge
-      .invoke({ type: "refreshAccounts" })
+      .invoke({ type: "refreshAccounts", again: agent, ...stamped(stamp) })
       .catch(() => {})
       .then(() => mark(agent, { install: undefined, signIn: undefined }));
   };
@@ -728,11 +885,20 @@ export function FirstRun({
     }
     const waiting = row.signingIn || mine.signIn === "pending" || mine.signIn === "started";
     let second: ReactNode;
-    if (!row.canSignIn || (byCode(agent) && mine.awayNotSupported))
+    if (!row.canSignIn || (byCode(agent) && mine.awayNotSupported?.includes(engine) === true))
       second = (
         <Step n={2} at="now" title={W.signIn} line={W.signInThere(facts.name)}>
           <div className="fr-acts">
-            <Button primary={primary} onClick={() => checkAgain(agent)}>
+            <Button
+              primary={primary}
+              onClick={() => checkAgain(agent)}
+              buttonRef={(button) => {
+                const wanted = focusCheck.current;
+                if (button === null || wanted?.agent !== agent || wanted.on !== engine) return;
+                focusCheck.current = null;
+                button.focus();
+              }}
+            >
               {W.checkAgain}
             </Button>
           </div>
@@ -745,9 +911,22 @@ export function FirstRun({
           where={computer}
           primary={primary}
           hello={hello}
-          pressed={mine.awayPress ?? 0}
+          engine={engine}
+          stamp={stamp}
+          engineNow={engineNow}
+          pressed={mine.awayPress}
+          takenRef={awayTaken}
           checkAgain={() => checkAgain(agent)}
-          notSupported={() => mark(agent, { awayNotSupported: true })}
+          // Kept for the engine this press asked, even when it answers after another took its place,
+          // beside what every other engine answered.
+          notSupported={(focused) => {
+            setDone((was) => {
+              const said = was[agent]?.awayNotSupported ?? [];
+              if (said.includes(engine)) return was;
+              return { ...was, [agent]: { ...was[agent], awayNotSupported: [...said, engine] } };
+            });
+            if (focused) focusCheck.current = { agent, on: engine };
+          }}
         />
       );
     else if (waiting)
@@ -873,74 +1052,81 @@ export function FirstRun({
 
   return (
     <Dialog kind="page" labelledBy="first-run-title" onClose={onClose} testId="first-run">
-      <div className="fr-page">
-        {machine ? (
-          <>
-            <div className="fr-part wbl-first">
-              <h2 id="first-run-title" tabIndex={-1} className="wbl-part">
-                {MACHINE_WORDS.part}
-              </h2>
-              <span className="fr-state fr-ready">
-                <i className="fr-dot" data-tone="ok" />
-                {computer}
-              </span>
-            </div>
-            {machine.lingerCommand !== null && (
-              <div className="fr-card" data-testid="machine-linger">
-                <div className="fr-row wbl-top">
-                  <span className="fr-mark wbl-mark" aria-hidden="true">
-                    <ServerIcon />
-                  </span>
-                  <div className="fr-grow">
-                    <p className="fr-name">{MACHINE_WORDS.ready(computer)}</p>
-                    <p className="fr-line">{MACHINE_WORDS.linger(computer)}</p>
-                    <Code line={machine.lingerCommand} />
+      <Offline.Provider value={offline}>
+        <div className="fr-page" ref={page}>
+          {machine ? (
+            <>
+              <div className="fr-part wbl-first">
+                <h2 id="first-run-title" tabIndex={-1} className="wbl-part">
+                  {MACHINE_WORDS.part}
+                </h2>
+                <span className="fr-state fr-ready">
+                  <i className="fr-dot" data-tone="ok" />
+                  {computer}
+                </span>
+              </div>
+              {machine.lingerCommand !== null && (
+                <div className="fr-card" data-testid="machine-linger">
+                  <div className="fr-row wbl-top">
+                    <span className="fr-mark wbl-mark" aria-hidden="true">
+                      <ServerIcon />
+                    </span>
+                    <div className="fr-grow">
+                      <p className="fr-name">{MACHINE_WORDS.ready(computer)}</p>
+                      <p className="fr-line">{MACHINE_WORDS.linger(computer)}</p>
+                      <Code line={machine.lingerCommand} />
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
+            </>
+          ) : (
+            <Welcome title={W.welcome} lead={W.lead} gateway={gateway} />
+          )}
+          <div className="fr-part">
+            <h3>{W.part}</h3>
+            {away && <span className="fr-note">{W.on(computer)}</span>}
+            {bothAtOnce.length > 1 && !ready && open === null && (
+              <Button primary={false} onClick={setUpBoth}>
+                {W.setUpBoth}
+              </Button>
             )}
-          </>
-        ) : (
-          <Welcome title={W.welcome} lead={W.lead} gateway={gateway} />
-        )}
-        <div className="fr-part">
-          <h3>{W.part}</h3>
-          {away && <span className="fr-note">{W.on(computer)}</span>}
-          {bothAtOnce.length > 1 && !ready && open === null && (
-            <Button primary={false} onClick={setUpBoth}>
-              {W.setUpBoth}
-            </Button>
+          </div>
+          <ul className="fr-card">{agents.map(rowOf)}</ul>
+          {offline && (
+            <p className="fr-line wbl-fine" role="status">
+              {engineWaitLine("reconnecting", computer, null)}
+            </p>
           )}
+          {bring}
+          <div className="fr-foot">
+            {!first ? null : bringLeads ? null : ready ? (
+              <p className="fr-line">{W.set}</p>
+            ) : (
+              <button type="button" className="fr-quiet" onClick={onClose}>
+                {W.skip}
+              </button>
+            )}
+            <span className="fr-sp" />
+            {/* Someone who came to move bots: Start is a quiet Make a new bot beside Bring them over. */}
+            {first && bringLeads ? (
+              <button type="button" className="fr-quiet" onClick={onStart}>
+                {B.makeANewBot}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="button"
+                data-variant="primary"
+                disabled={first && !ready}
+                onClick={first ? onStart : onClose}
+              >
+                {first ? W.start : W.done}
+              </button>
+            )}
+          </div>
         </div>
-        <ul className="fr-card">{agents.map(rowOf)}</ul>
-        {bring}
-        <div className="fr-foot">
-          {!first ? null : bringLeads ? null : ready ? (
-            <p className="fr-line">{W.set}</p>
-          ) : (
-            <button type="button" className="fr-quiet" onClick={onClose}>
-              {W.skip}
-            </button>
-          )}
-          <span className="fr-sp" />
-          {/* Someone who came to move bots: Start is a quiet Make a new bot beside Bring them over. */}
-          {first && bringLeads ? (
-            <button type="button" className="fr-quiet" onClick={onStart}>
-              {B.makeANewBot}
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="button"
-              data-variant="primary"
-              disabled={first && !ready}
-              onClick={first ? onStart : onClose}
-            >
-              {first ? W.start : W.done}
-            </button>
-          )}
-        </div>
-      </div>
+      </Offline.Provider>
     </Dialog>
   );
 }

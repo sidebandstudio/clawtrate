@@ -1,8 +1,23 @@
 // The connection: catching up after a drop, a command sent again with its id, and refusals.
-import type { ClawtrateState } from "@clawtrate/core";
+import {
+  CHANGED_WHILE_CHOOSING,
+  gatewayStamp,
+  type BridgeCommand,
+  type ClawtrateState,
+  type GatewayStamp,
+} from "@clawtrate/core";
+import { ENGINE_PROTOCOL } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
-import { OutcomeUnknownError, RETRY_FIRST_MS, RETRY_MAX_MS } from "../src/index.ts";
-import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
+import {
+  createEngineClient,
+  createEngineSession,
+  NOT_CONNECTED,
+  OutcomeUnknownError,
+  RETRY_FIRST_MS,
+  RETRY_MAX_MS,
+  type EngineSocket,
+} from "../src/index.ts";
+import { bot, connected, engine, manualClock, peer, until, type Peer } from "./engine.ts";
 
 const texts = (me: Peer, key: string) =>
   me.client.state.transcripts[key]?.items.map((item) => [item.id, item.blocks[0]]) ?? [];
@@ -283,5 +298,204 @@ describe("the connection to the engine", () => {
     const name = await until(me.client, (state) => state.connection.gatewayName);
     expect(name).toBe("Ada's Mac");
     expect(me.client.state.connection.computer).toBe("this Mac");
+  });
+});
+
+type Sent = { t: string; id?: string; kind?: string; payload?: unknown };
+
+/** A socket the test opens, answers and drops by hand; `sent` keeps each frame the client sent. */
+class HandSocket implements EngineSocket {
+  readyState = 0;
+  readonly sent: Sent[] = [];
+  onopen: (() => void) | null = null;
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  send(data: string) {
+    this.sent.push(JSON.parse(data) as Sent);
+  }
+  close() {
+    this.drop();
+  }
+  open() {
+    this.readyState = 1;
+    this.onopen?.();
+  }
+  receive(frame: object) {
+    this.onmessage?.({ data: JSON.stringify(frame) });
+  }
+  welcome(engineId: string) {
+    const scopes = ["read", "operate", "manage", "owner"];
+    this.receive({
+      t: "welcome",
+      protocol: ENGINE_PROTOCOL,
+      engineId,
+      startId: "s",
+      version: "0",
+      scopes,
+    });
+  }
+  drop() {
+    if (this.readyState === 3) return;
+    this.readyState = 3;
+    this.onclose?.();
+  }
+  /** The calls sent on this socket, by kind and payload. */
+  calls() {
+    return this.sent
+      .filter((frame) => frame.t === "call")
+      .map((frame) => [frame.kind, frame.payload]);
+  }
+}
+
+describe("a sign-in's start, stop and code, and Check again, while the link is down", () => {
+  const ENGINE = "made-up-engine-7f";
+  const URL = "ws://127.0.0.1:9/engine";
+  /** Each of them, for the engine `stamp` names, or for none. */
+  const asks = (stamp?: GatewayStamp): BridgeCommand[] => {
+    const at = stamp === undefined ? {} : { stamp };
+    return [
+      { type: "signInAgent", agent: "codex", ...at },
+      { type: "signInAgent", agent: "claude", away: true, ...at },
+      { type: "stopAgentSignIn", agent: "codex", ...at },
+      { type: "stopAgentSignIn", agent: "claude", away: true, ...at },
+      { type: "sendAgentSignInCode", agent: "claude", code: "made-up-code-9f", ...at },
+      { type: "refreshAccounts", again: "codex", ...at },
+    ];
+  };
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const hand = (reconnect: boolean) => {
+    const sockets: HandSocket[] = [];
+    const clock = manualClock();
+    const client = createEngineClient({
+      credential: "made-up-owner-secret",
+      reconnect,
+      clock,
+      open: () => {
+        const socket = new HandSocket();
+        sockets.push(socket);
+        return socket;
+      },
+    });
+    /**
+     * Each command from a page of its own, and how each has ended once the client has had its
+     * turn: "pending", "done" or its error's message.
+     */
+    const ask = async (commands: BridgeCommand[]) => {
+      const session = createEngineSession(client);
+      const now = commands.map(() => "pending");
+      commands.forEach((command, at) =>
+        session.apply(command).then(
+          () => (now[at] = "done"),
+          (error: Error) => (now[at] = error.message),
+        ),
+      );
+      await settle();
+      return now;
+    };
+    return { client, session: createEngineSession(client), sockets, clock, ask };
+  };
+  const signInCalls = (socket: HandSocket) =>
+    socket
+      .calls()
+      .filter(([kind, payload]) => kind !== "agents.look" || "again" in Object(payload));
+
+  it("are refused at once with no welcomed socket, and none goes when the host's next target welcomes the same engine", async () => {
+    const { client, session, sockets, ask } = hand(false);
+    await client.connect({ url: URL });
+    sockets[0]!.open();
+    sockets[0]!.welcome(ENGINE);
+    const first = gatewayStamp(client.state.connection);
+
+    // Down after the first target, whose stamp the page still holds.
+    sockets[0]!.drop();
+    expect(client.state.connection.status).toBe("reconnecting");
+    const offline = await ask([...asks(first), ...asks()]);
+    // A look nobody asked for at once waits for the next connection, as before.
+    const passive = await ask([{ type: "refreshAccounts" }]);
+
+    // The host connects again: the second target, the same address and engine.
+    await client.connect({ url: URL });
+    const second = gatewayStamp(client.state.connection);
+    expect(second).toEqual({ gatewayId: ENGINE, target: first.target + 1 });
+    const unopened = await ask([...asks(second), ...asks()]);
+    sockets[1]!.open();
+    const unwelcomed = await ask([...asks(second), ...asks()]);
+    const stale = await ask(asks(first));
+    sockets[1]!.welcome(ENGINE);
+    await settle();
+
+    // Nothing asked while the link was down went on the second target's socket.
+    expect(signInCalls(sockets[1]!)).toEqual([]);
+    expect(sockets[1]!.calls()).toEqual([["agents.look", {}]]);
+    expect(passive).toEqual(["pending"]);
+    for (const refused of [offline, unopened, unwelcomed])
+      expect(refused).toEqual(refused.map(() => NOT_CONNECTED));
+    expect(stale).toEqual(stale.map(() => CHANGED_WHILE_CHOOSING));
+
+    // Connected: the page's own start goes at once on this socket, and its answer comes back.
+    const start = session.apply({ type: "signInAgent", agent: "codex", away: true, stamp: second });
+    await settle();
+    const sent = sockets[1]!.sent.at(-1)!;
+    expect(sent).toMatchObject({
+      t: "call",
+      kind: "agent.sign-in.away",
+      payload: { agent: "codex" },
+    });
+    const value = { result: "started", way: "device", url: "https://example.com/a", code: "AB-12" };
+    sockets[1]!.receive({ t: "answer", id: sent.id, ok: true, value: { ...value, expiresAt: 1 } });
+    await expect(start).resolves.toMatchObject(value);
+  });
+
+  it("are refused at once while its own reconnect is waiting or not yet welcomed, and none goes on the welcome", async () => {
+    const { client, session, sockets, clock, ask } = hand(true);
+    await client.connect({ url: URL });
+    sockets[0]!.open();
+    sockets[0]!.welcome(ENGINE);
+    const here = gatewayStamp(client.state.connection);
+    sockets[0]!.drop();
+    const waiting = await ask([...asks(here), ...asks()]);
+    clock.advance(RETRY_FIRST_MS);
+    expect(sockets).toHaveLength(2);
+    const unopened = await ask([...asks(here), ...asks()]);
+    sockets[1]!.open();
+    const unwelcomed = await ask([...asks(here), ...asks()]);
+    sockets[1]!.welcome(ENGINE);
+    await settle();
+    expect(signInCalls(sockets[1]!)).toEqual([]);
+    for (const refused of [waiting, unopened, unwelcomed])
+      expect(refused).toEqual(refused.map(() => NOT_CONNECTED));
+    // The same engine on the same target: the page asks again, and it goes now.
+    expect(gatewayStamp(client.state.connection)).toEqual(here);
+    void session.apply({ type: "refreshAccounts", again: "claude", stamp: here }).catch(() => {});
+    await settle();
+    expect(signInCalls(sockets[1]!)).toEqual([
+      ["agents.look", { subscription: "claude", again: true }],
+    ]);
+  });
+
+  it("never sends a code again that went before a drop, on the next target or the same engine", async () => {
+    const { client, session, sockets } = hand(false);
+    await client.connect({ url: URL });
+    sockets[0]!.open();
+    sockets[0]!.welcome(ENGINE);
+    const here = gatewayStamp(client.state.connection);
+    const code = session.apply({
+      type: "sendAgentSignInCode",
+      agent: "claude",
+      code: "made-up-code-9f",
+      stamp: here,
+    });
+    await settle();
+    expect(signInCalls(sockets[0]!)).toEqual([
+      ["agent.sign-in.code", { agent: "claude", code: "made-up-code-9f" }],
+    ]);
+    sockets[0]!.drop();
+    await expect(code).rejects.toBeInstanceOf(OutcomeUnknownError);
+    await client.connect({ url: URL });
+    sockets[1]!.open();
+    sockets[1]!.welcome(ENGINE);
+    await settle();
+    expect(signInCalls(sockets[1]!)).toEqual([]);
   });
 });

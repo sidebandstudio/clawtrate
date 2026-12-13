@@ -64,12 +64,16 @@ export function createRequests(prefix: string) {
   };
 
   return {
-    /** A new request; `send` gives it to the socket when one is ready, else it waits for one. */
+    /**
+     * A new request; `send` gives it to the socket when one is ready, else it waits for one. A call
+     * `now` waits for none: it goes on the socket ready now, or fails at once and never goes.
+     */
     add(
       t: Request["t"],
       kind: string,
       payload: Payload,
       send: ((frame: Request) => boolean) | null,
+      now = false,
     ) {
       return new Promise<unknown>((resolve, reject) => {
         if (send === null) return reject(new Error(NOT_CONNECTED));
@@ -77,6 +81,10 @@ export function createRequests(prefix: string) {
         const entry: Pending = { frame, sends: 0, resolve, reject };
         pending.set(frame.id, entry);
         if (send(frame)) entry.sends = 1;
+        else if (now) {
+          pending.delete(frame.id);
+          reject(new Error(NOT_CONNECTED));
+        }
       });
     },
     /** On a new connection: everything still waiting goes (again). */

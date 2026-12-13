@@ -89,7 +89,11 @@ export interface EngineClient extends HostClient {
   disconnect(): void;
   command(kind: string, payload: Payload): Promise<Committed>;
   read(kind: string, payload: Payload): Promise<unknown>;
-  call(kind: string, payload: Payload): Promise<unknown>;
+  /**
+   * `now`: sent at once on the socket the engine welcomed, or refused with `NOT_CONNECTED`; never
+   * kept for the next welcome, which may come after the host moved to another target.
+   */
+  call(kind: string, payload: Payload, options?: { now: true }): Promise<unknown>;
   /** Follows a task for one more opener; the first one asks the engine for it. */
   follow(taskId: string): void;
   /** One opener less; the last one stops following it and drops its transcript. */
@@ -496,7 +500,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     command: (kind, payload) =>
       (requests.add("command", kind, payload, sender()) as Promise<Committed>).then(reached),
     read: (kind, payload) => requests.add("read", kind, payload, sender()),
-    call: (kind, payload) => requests.add("call", kind, payload, sender()),
+    call: (kind, payload, options) =>
+      requests.add("call", kind, payload, sender(), options?.now === true),
     follow(taskId) {
       const openers = follows.get(taskId) ?? 0;
       follows.set(taskId, openers + 1);

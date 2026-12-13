@@ -2479,4 +2479,58 @@ describe("agents.look asked again at once", () => {
     });
     expect(claude.state.calls).toHaveLength(calls + 4);
   });
+
+  it("looks now at the one subscription a person asks again for, a moment after a look said it was signed out", async () => {
+    const { work, folder, claude, codex, clock, call, entry } = setUpWork();
+    placeProgram(folder, "claude");
+    placeProgram(folder, "codex");
+    await call("agents.look");
+    expect(entry("codex").state).toBe("not-signed-in");
+    const looks = codex.state.launches.length;
+    const checks = claude.state.calls.length;
+    // Signed in just now, in the program itself.
+    codex.state.signed = "yes";
+    // Asked as before, the look a moment old is the answer, and nothing starts.
+    await call("agents.look");
+    expect(await call("agents.look", { subscription: "codex" })).toMatchObject({
+      value: { subscription: "codex", state: "not-signed-in" },
+    });
+    expect(codex.state.launches).toHaveLength(looks);
+    // Asked again, it looks now; two asks together share the one look.
+    const [first, second] = await Promise.all([
+      call("agents.look", { subscription: "codex", again: true }),
+      call("agents.look", { subscription: "codex", again: true }),
+    ]);
+    expect(first).toMatchObject({ value: { subscription: "codex", state: "ready" } });
+    expect(second).toEqual(first);
+    expect(codex.state.launches).toHaveLength(looks + 1);
+    expect(entry("codex").state).toBe("ready");
+    // Claude Code's program is not looked at.
+    expect(claude.state.calls).toHaveLength(checks);
+    // That look is what an ask without again then gets, with nothing started.
+    await call("agents.look");
+    expect(await call("agents.look", { subscription: "codex" })).toMatchObject({
+      value: { state: "ready" },
+    });
+    expect(codex.state.launches).toHaveLength(looks + 1);
+    // A look under way, as a follow starts one, is joined rather than started again.
+    clock.advance(FOLLOW_LOOK_MS);
+    work.followed();
+    await call("agents.look", { subscription: "codex", again: true });
+    expect(codex.state.launches).toHaveLength(looks + 2);
+  });
+
+  it("refuses again that is not true, or that names no subscription, and starts nothing", async () => {
+    const { folder, claude, codex, call } = setUpWork();
+    placeProgram(folder, "claude");
+    placeProgram(folder, "codex");
+    const refused = { refused: "Name one subscription to look at again, with again: true." };
+    for (const again of [false, "true", 1, null, {}])
+      expect(await call("agents.look", { subscription: "codex", again })).toEqual(refused);
+    expect(await call("agents.look", { again: true })).toEqual(refused);
+    expect(codex.state.launches).toEqual([]);
+    expect(claude.state.calls).toEqual([]);
+    // A client that sends no again is answered as before.
+    expect(await call("agents.look", {})).toMatchObject({ value: { agents: [{}, {}] } });
+  });
 });

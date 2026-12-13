@@ -17,6 +17,8 @@ import {
   type ScriptStep,
 } from "@clawtrate/agents";
 import {
+  CHANGED_WHILE_CHOOSING,
+  gatewayStamp,
   noDesktopUpdates,
   type ClawtrateBridge,
   type ClawtrateState,
@@ -31,7 +33,12 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { BridgeProvider } from "../../ui/src/bridge.tsx";
 import { RunEnding } from "../../ui/src/LiveTurn.tsx";
 import { FirstRun } from "../../ui/src/setup/FirstRun.tsx";
-import { createEngineClient, createEngineSession, type EngineSocket } from "../src/index.ts";
+import {
+  createEngineClient,
+  createEngineSession,
+  RETRY_FIRST_MS,
+  type EngineSocket,
+} from "../src/index.ts";
 import { connected, engine, manualClock, peer, until } from "./engine.ts";
 
 const SCRIPT = new TextEncoder().encode("#!/bin/sh\nexit 0\n");
@@ -168,16 +175,22 @@ async function setUp(options: { claudeTurns?: (readonly ScriptStep[])[] } = {}) 
   };
 }
 
-/** Another computer's app, paired with a code the owner made: it holds no owner scope. */
+/**
+ * Another computer's app, paired with a code the owner made: it holds no owner scope. `drop` cuts
+ * its connection, which it makes again by itself on its clock.
+ */
 async function pairedApp(address: string, owner: Awaited<ReturnType<typeof peer>>) {
   const { code } = (await owner.client.call("device.code.create", {})) as { code: string };
   const frames: string[] = [];
+  const sockets: WebSocket[] = [];
+  const clock = manualClock();
   const client = createEngineClient({
     pair: { code, name: "Laptop" },
     onPaired() {},
-    clock: manualClock(),
+    clock,
     open(url) {
       const socket = new WebSocket(url);
+      sockets.push(socket);
       const send = socket.send.bind(socket);
       socket.send = ((data: string) => {
         frames.push(data);
@@ -189,7 +202,8 @@ async function pairedApp(address: string, owner: Awaited<ReturnType<typeof peer>
   onTestFinished(() => client.stop());
   void client.connect({ url: address });
   await connected(client);
-  return { client, session: createEngineSession(client), frames };
+  const drop = () => sockets.at(-1)!.terminate();
+  return { client, session: createEngineSession(client), frames, clock, drop };
 }
 
 const row = (state: ClawtrateState, agent: Agent): EngineAgent | undefined =>
@@ -329,6 +343,50 @@ describe("the first-run page on the engine", () => {
     expect(JSON.stringify(app.client.state)).not.toContain(SHORT_CODE);
     await app.session.apply({ type: "stopAgentSignIn", agent: "codex", away: true });
     await until(app.client, (state) => row(state, "codex")?.signingIn === false);
+  });
+
+  it("on a paired connection, a sign-in's start, stop and code stamped for another engine go nowhere, and those for this one go, after a reconnect too", async () => {
+    const run = await setUp();
+    run.place("claude");
+    run.place("codex");
+    run.opened();
+    await until(run.client, (state) => row(state, "codex")?.state === "not-signed-in");
+    const app = await pairedApp(run.address, run);
+    const here = gatewayStamp(app.client.state.connection);
+    const sent = () => app.frames.filter((frame) => frame.includes('"agent.sign-in')).length;
+    const away = { type: "signInAgent", agent: "codex", away: true } as const;
+    expect(await app.session.apply({ ...away, stamp: here })).toMatchObject({ way: "device" });
+    await until(app.client, (state) => row(state, "codex")?.signingIn);
+    // Another engine, or this one's address after the host moved to another target: none is sent.
+    const before = sent();
+    for (const elsewhere of [
+      { gatewayId: "made-up-workshop-engine", target: here.target },
+      { gatewayId: here.gatewayId, target: here.target + 1 },
+    ]) {
+      for (const command of [
+        { type: "stopAgentSignIn", agent: "codex", away: true, stamp: elsewhere },
+        { type: "signInAgent", agent: "claude", away: true, stamp: elsewhere },
+        { type: "sendAgentSignInCode", agent: "claude", code: PASTED, stamp: elsewhere },
+      ] as const)
+        await expect(app.session.apply(command)).rejects.toThrow(CHANGED_WHILE_CHOOSING);
+    }
+    expect(sent()).toBe(before);
+    expect(run.written).toEqual([]);
+    expect(row(app.client.state, "codex")?.signingIn).toBe(true);
+    expect(row(app.client.state, "claude")?.signingIn).toBe(false);
+    // Back on this engine after a drop, the sign-in it holds is stopped by its stamp.
+    const hello = app.client.state.connection.hello;
+    app.drop();
+    await until(app.client, (state) => state.connection.status === "reconnecting");
+    app.clock.advance(RETRY_FIRST_MS);
+    await until(
+      app.client,
+      (state) => state.connection.hello > hello && state.connection.status === "connected",
+    );
+    expect(gatewayStamp(app.client.state.connection)).toEqual(here);
+    await app.session.apply({ type: "stopAgentSignIn", agent: "codex", away: true, stamp: here });
+    await until(app.client, (state) => row(state, "codex")?.signingIn === false);
+    expect(sent()).toBe(before + 1);
   });
 
   it("a turn that ends because the agent is signed out shows the card with Sign in", async () => {
