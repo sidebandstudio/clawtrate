@@ -206,8 +206,10 @@ export function TaskModel({
     const held = running(transcript);
     // The turns there are now: one that starts before the change is written ran on the old model.
     const before = new Set((transcript?.runs ?? []).map((run) => run.id));
-    setStatus({ kind: "saving", held, patch, order });
-    if (held) announce(`Held until ${bot.name}'s turn ends`);
+    // On the engine nothing waits: the change lands at once and the running turn keeps its model.
+    const waits = held && !engine;
+    setStatus({ kind: "saving", held: waits, patch, order });
+    if (waits) announce(`Held until ${bot.name}'s turn ends`);
     try {
       const receipt = await bridge.invoke({
         type: "setTaskModel",

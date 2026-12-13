@@ -7,7 +7,7 @@ import { BOT_MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/sche
 import type { CheckIn } from "../checkins/state.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
-import { checkedMessage, sendToTask } from "../turns/commands.ts";
+import { checkedMessage, sendToTask, whyNotRunnable } from "../turns/commands.ts";
 import type { Decider, NewEvent, Payload, Projector, Reader, StateView } from "../types.ts";
 import { MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 import { shownName } from "../bots/index.ts";
@@ -127,6 +127,9 @@ export function checkInText(name: string | undefined, body: string): string {
   return `${label}\n${marked(body)}`;
 }
 
+/** How a tool's call is refused once a Stop of its turn was decided before it. */
+export const TURN_STOPPED = "This turn was stopped, so it starts no task.";
+
 /** How a task started at a depth past the chain's limit is refused, by every tool. */
 const CHAIN_FULL =
   `This task was started by a chain of ${MAX_TASK_CHAIN} tasks, each started from the ` +
@@ -147,16 +150,34 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     }
     const body = words(text);
     if (body === undefined) return { refused: "A message needs text." };
-    const by = (startedBy ?? {}) as { botId?: unknown; taskId?: unknown };
+    const by = (startedBy ?? {}) as {
+      botId?: unknown;
+      taskId?: unknown;
+      turnId?: unknown;
+      tool?: unknown;
+    };
     const parent = typeof by.taskId === "string" ? state.task(by.taskId) : undefined;
     if (typeof by.botId !== "string" || parent === undefined) {
       return { refused: "A started task names the task that started it." };
+    }
+    // A tool's task is bound to the turn whose call made it, which is still running and not asked
+    // to stop: a Stop decided first leaves nothing for a late call to start.
+    const tool = by.tool === "message_bot" || by.tool === "start_task" ? by.tool : undefined;
+    const source = typeof by.turnId === "string" ? state.turn(by.turnId) : undefined;
+    if (by.turnId !== undefined || by.tool !== undefined) {
+      if (tool === undefined || source === undefined || source.taskId !== parent.id) {
+        return { refused: "A started task names the turn that started it." };
+      }
+      if (source.status !== "running" || source.stopRequested) return { refused: TURN_STOPPED };
     }
     const fromBot = botId === by.botId ? undefined : by.botId;
     // Only a new task is refused: one started before, and its reply, go on.
     if (fromBot !== undefined && isClosedTo(target.closedTo, fromBot)) {
       return { refused: `You can't message ${target.name}.` };
     }
+    // Refused as `message.send` refuses one, before anything is kept: a new task has no model.
+    const unrunnable = whyNotRunnable(state, { botId, model: null });
+    if (unrunnable !== undefined) return { refused: unrunnable };
     const depth = (parent.startedBy?.depth ?? 0) + 1;
     if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
     const taskId = newId();
@@ -169,7 +190,19 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (message === undefined) throw new Error("A sent message has its event.");
     const events: NewEvent[] = [
       { kind: "task.created", taskId, payload: { botId, title: "" } },
-      { kind: "task.origin", taskId, payload: { botId: by.botId, taskId: by.taskId, depth } },
+      {
+        kind: "task.origin",
+        taskId,
+        payload: {
+          botId: by.botId,
+          taskId: by.taskId,
+          depth,
+          // Bound together when made: the turn and tool that started it, and its own first turn.
+          ...(source === undefined
+            ? {}
+            : { turnId: source.id, tool, to: botId, firstTurnId: message.payload.startsTurn }),
+        },
+      },
       fromBot === undefined ? message : { ...message, payload: { ...message.payload, fromBot } },
       ...rest,
       {
@@ -291,6 +324,19 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
         event.taskId,
       );
     if (changed.changes !== 1) throw new Error(`${event.kind} names no task`);
+    const { turnId, tool, to, firstTurnId } = event.payload;
+    if (typeof turnId !== "string") return;
+    db.prepare(
+      `INSERT INTO handoffs (task_id, source_task_id, source_turn_id, tool, bot_id, turn_id)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).run(
+      event.taskId,
+      String(event.payload.taskId),
+      turnId,
+      String(tool),
+      String(to),
+      typeof firstTurnId === "string" ? firstTurnId : null,
+    );
   },
   "file.sent"(db, event) {
     const { messageId, text, ordinal, file, hash } = event.payload as {

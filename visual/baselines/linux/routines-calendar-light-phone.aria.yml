@@ -36,8 +36,6 @@
         - button "Disk space watch, Otto, Mon Nov 16 4:52 PM, ran": Disk space watch
       - listitem:
         - button "Disk space watch, Otto, Mon Nov 16 5:22 PM, ran": Disk space watch
-  - region "Access":
-    - text: Read-only. Creating and changing routines needs admin access.
-    - button "Request admin access"
+  - paragraph: Routines on this Mac run only while Clawtrate is open.
   - status
 - status

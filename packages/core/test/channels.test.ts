@@ -10,7 +10,8 @@ import {
   isMainSession,
   stripChannelMetadata,
 } from "../src/channels.ts";
-import { groupTasks, mapSessionRow, plainPreview } from "../src/mapping.ts";
+import { groupTasks, mapSessionRow } from "../src/mapping.ts";
+import { plainPreview } from "../src/plain-preview.ts";
 
 const discord = {
   key: "agent:pip:discord:channel:1234567890",

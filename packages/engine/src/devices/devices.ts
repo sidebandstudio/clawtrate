@@ -6,6 +6,8 @@ import type { DirectRequest } from "../bots/work.ts";
 import { LAN_HOST, LAN_NO_ADDRESS, type LanShown } from "../lan/lan.ts";
 import type { Payload } from "../types.ts";
 import { isDeviceName, type DeviceSummary, type Scope, type Sharing } from "../wire/frames.ts";
+import { pushKeyFrom, type PushKey } from "./brief.ts";
+import { pushChoicesFrom, type PushChoices } from "./push.ts";
 import type { DeviceRows } from "./rows.ts";
 
 /** A code is good this long after it is made. */
@@ -75,6 +77,9 @@ interface Session {
   claimed: boolean;
   /** Where its notifications go while it has no socket open. */
   pushAddress: string | null;
+  pushChoices: PushChoices | null;
+  /** The key its briefs are sealed to, given with the address. */
+  pushKey: PushKey | null;
 }
 
 /** The time and the timers devices use: the server's own. */
@@ -125,10 +130,18 @@ export interface Devices {
   flush(id: string): void;
   revoke(id: string): boolean;
   rename(id: string, name: string): boolean;
-  /** Keeps `address` (or none) as the live session's push address; false for no such session. */
-  setPush(id: string, address: string | null): boolean;
-  /** The live sessions that keep a push address, with it. */
-  pushTargets(): { id: string; address: string }[];
+  /**
+   * Keeps `address` (or none) as the live session's push address, with what the device chose
+   * about its notifications and the key for its briefs; false for no such session.
+   */
+  setPush(id: string, address: string | null, choices?: PushChoices, key?: PushKey | null): boolean;
+  /** The live sessions that keep a push address, with it, their choices and their key. */
+  pushTargets(): {
+    id: string;
+    address: string;
+    choices: PushChoices | null;
+    key: PushKey | null;
+  }[];
   /** Forgets the session's push address while it is still `address`: the sender said it is no longer valid. */
   dropPush(id: string, address: string): void;
   list(connected: (id: string) => boolean): DeviceSummary[];
@@ -280,6 +293,8 @@ export function createDevices(options: DevicesOptions): Devices {
         lastUse: at,
         claimed: false,
         pushAddress: null,
+        pushChoices: null,
+        pushKey: null,
       };
       rows.insert({ ...session, tokenHash: session.hash.toString("hex") });
       sessions.set(session.id, session);
@@ -323,22 +338,34 @@ export function createDevices(options: DevicesOptions): Devices {
       rows.rename(id, name);
       return true;
     },
-    setPush(id, address) {
+    setPush(id, address, given, givenKey = null) {
       const session = live().find((each) => each.id === id);
       if (session === undefined) return false;
-      // The same address again writes nothing.
-      if (session.pushAddress === address) return true;
+      // An address alone keeps no choices and no key, as before the device could give them.
+      const choices =
+        address === null || given === undefined || Object.keys(given).length === 0 ? null : given;
+      const key = address === null ? null : givenKey;
+      // The same address, choices and key again write nothing.
+      const same =
+        JSON.stringify([session.pushChoices, session.pushKey]) === JSON.stringify([choices, key]);
+      if (session.pushAddress === address && same) return true;
       session.pushAddress = address;
-      rows.setPush(id, address);
+      session.pushChoices = choices;
+      session.pushKey = key;
+      rows.setPush(id, address, choices, key);
       return true;
     },
     pushTargets: () =>
-      live().flatMap(({ id, pushAddress: address }) => (address === null ? [] : [{ id, address }])),
+      live().flatMap(({ id, pushAddress: address, pushChoices: choices, pushKey: key }) =>
+        address === null ? [] : [{ id, address, choices, key }],
+      ),
     dropPush(id, address) {
       const session = sessions.get(id);
       if (session?.pushAddress !== address) return;
       session.pushAddress = null;
-      rows.setPush(id, null);
+      session.pushChoices = null;
+      session.pushKey = null;
+      rows.setPush(id, null, null, null);
     },
     list: (connected) =>
       live().map((session) => ({
@@ -381,6 +408,8 @@ const DEVICE_OWN_HOST = "A device can only name the host it came in by.";
 const HOST_OR_LAN = "A host or the local network may be asked for, not both.";
 const PUSH_NO_DEVICE = "Only a paired device can keep a push address.";
 const PUSH_BAD_ADDRESS = "That push address can't be used.";
+const PUSH_BAD_CHOICES = "Those notification choices can't be used.";
+const PUSH_BAD_KEY = "That notification key can't be used.";
 
 /** A push address: printable ASCII, 1 to `PUSH_ADDRESS_MAX_CHARS` characters. */
 export const isPushAddress = (value: unknown): value is string =>
@@ -473,12 +502,18 @@ export function deviceCalls(
       if (id === undefined || !devices.rename(id, payload.name)) return { refused: NO_SUCH_DEVICE };
       return { value: null };
     },
-    // A device's own push address: only the calling socket's device, never another's. No answer
-    // carries the address back.
+    // A device's own push address and its choices, which replace those it gave before: only the
+    // calling socket's device, never another's. No answer carries the address back.
     "device.push.set"(payload, caller) {
       if (caller.deviceId === undefined) return { refused: PUSH_NO_DEVICE };
       if (!isPushAddress(payload.address)) return { refused: PUSH_BAD_ADDRESS };
-      if (!devices.setPush(caller.deviceId, payload.address)) return { refused: NO_SUCH_DEVICE };
+      const choices = pushChoicesFrom(payload);
+      if (choices === undefined) return { refused: PUSH_BAD_CHOICES };
+      const key = payload.key === undefined ? null : pushKeyFrom(payload.key);
+      if (key === undefined) return { refused: PUSH_BAD_KEY };
+      if (!devices.setPush(caller.deviceId, payload.address, choices, key)) {
+        return { refused: NO_SUCH_DEVICE };
+      }
       return { value: null };
     },
     "device.push.clear"(_payload, caller) {

@@ -1,18 +1,18 @@
 // A bot's task list beside a task's chat on iPhone Duo unfolded (#53, #54, #57), rendered: the
 // real list with its task actions and the real chat, with a bot's message and a question card,
-// over one core client and bridge session, against the in-memory gateway, as held-tasks.test.ts
-// and questions-with-actions.test.ts draw each. A confirmed delete closes the chat, puts its
+// drawn from core's state (fixtures/plain-state.ts), the phone's commands answered as core
+// answers them. A confirmed delete closes the chat, puts its
 // message sheet away and takes the question's answer so far; one that isn't confirmed keeps them.
 // The two panes share the system's one sheet (`system-sheet.ts`): a newer sheet takes the older's
 // place, and putting one away never closes the other's.
 
 import {
   AttachmentStore,
-  createBridgeSession,
   gatewayStamp,
   threadLinkMarkdown,
   type BridgeCommand,
-  type ClawtrateClient,
+  type QuestionCard,
+  type TaskContext,
 } from "@clawtrate/core";
 import {
   createElement,
@@ -24,18 +24,9 @@ import {
 } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  agentEvent,
-  grantingGateway,
-  KEY,
-  openTask,
-} from "../../../packages/core/test/client-harness.ts";
-import {
-  deferred,
-  GatewayError,
-  memoryStorage,
-  until,
-} from "../../../packages/core/test/fake-gateway.ts";
+import { connected, plainBot, plainClient } from "./fixtures/plain-state.ts";
+import { run, said, task, transcript } from "./fixtures/run-model.ts";
+import { deferred, memoryStorage, until } from "./fixtures/waits.ts";
 import { askUserQuestionId } from "../../../packages/core/src/action-feed.ts";
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
@@ -125,7 +116,7 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
 }));
-// The gateway's read mark has tests of its own (access.test.ts, held-tasks.test.ts).
+// The chat's read of its task has tests of its own (engine-task-read.test.ts, held-tasks.test.ts).
 vi.mock("../src/gateway-read.ts", async (load) => ({
   ...(await load<typeof GatewayReadModule>()),
   useGatewayRead: () => {},
@@ -138,6 +129,7 @@ vi.mock("../src/host/index.ts", () => ({
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const KEY = "agent:otto:disk-space";
 const SECRET = "device-token-7f3a9c2e";
 const BACKUPS = "agent:otto:backups";
 const HIDDEN = "agent:main:routing";
@@ -145,41 +137,50 @@ const LINK_GATEWAY = "a".repeat(64);
 const RUN = "run-q";
 const ASKED = askUserQuestionId(RUN, "call_ask");
 const BOT_TEXT = "Saturday looks dry.";
+/** The bot's words, said outside any run. */
+const botSaid = (id: string, text: string) =>
+  said("assistant", id, [{ kind: "text", text, messageId: id.split(":")[0]! }], {
+    messageId: id.split(":")[0]!,
+    runless: true,
+  });
 const HISTORY = [
-  { role: "user", content: "Plan Saturday", __openclaw: { id: "u1", seq: 1 } },
-  {
-    role: "assistant",
-    content: [{ type: "text", text: BOT_TEXT }],
-    __openclaw: { id: "b1", seq: 2 },
-  },
+  said("user", "u1:0", "Plan Saturday", { messageId: "u1" }),
+  botSaid("b1:1", BOT_TEXT),
 ];
 /** The page before `HISTORY`. */
 const EARLIER = [
-  { role: "user", content: "Pack the tent", __openclaw: { id: "u0" } },
-  {
-    role: "assistant",
-    content: [{ type: "text", text: "Tent packed." }],
-    __openclaw: { id: "b0" },
-  },
+  said("user", "u0:0", "Pack the tent", { messageId: "u0" }),
+  botSaid("b0:1", "Tent packed."),
 ];
-const record = {
+/** The question the run asks, as core keeps it. */
+const QUESTION: QuestionCard = {
   id: ASKED,
+  runId: RUN,
+  status: "pending",
   questions: [
     {
-      questionId: "route",
+      id: "route",
       header: "Route",
       question: "Which route should I plan for Saturday?",
-      options: [{ label: "Lake loop" }, { label: "Ridge trail" }],
-      isOther: true,
+      options: [
+        { index: 0, label: "Lake loop", description: null, value: null },
+        { index: 1, label: "Ridge trail", description: null, value: null },
+      ],
+      optionsOmitted: 0,
+      multiSelect: false,
+      allowsOther: true,
     },
   ],
-  agentId: "otto",
-  sessionKey: KEY,
-  runId: RUN,
-  createdAtMs: 1,
-  expiresAtMs: 9_000_000_000_000,
-  status: "pending",
-};
+  createdAt: 1,
+  expiresAt: 9_000_000_000_000,
+  answers: null,
+  submitting: false,
+  error: null,
+  raw: null,
+  ordinary: true,
+  sent: null,
+  settledBy: [],
+} as unknown as QuestionCard;
 
 beforeEach(() => {
   native.sheets = [];
@@ -198,12 +199,11 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-type Row = Record<string, unknown> & { key: string };
-
 /**
- * Otto's two tasks, the first with its history, and with `question` a question its run asks, which
- * the gateway's Stop ends; the gateway keeps the rows as held-tasks.test.ts's does, and deletes
- * only when `deleted` lets it.
+ * Otto's two tasks, the first with its history, and with `question` a question its run asks; the
+ * phone's commands answered here as core answers them: Delete archives the task, which leaves its
+ * list, then deletes it, each step once the test lets it go or refuses it; Archive takes the task
+ * from its list; the page before the history comes once `earlier` settles.
  */
 async function phone(
   options: {
@@ -219,91 +219,103 @@ async function phone(
 ) {
   const deleted = options.deleted ?? (async () => {});
   const archived = options.archived ?? (async () => {});
-  const gateway = grantingGateway();
-  const identity = options.links ? LINK_GATEWAY : "gateway-a";
-  gateway.handlers["gateway.identity.get"] = () => ({ deviceId: identity });
-  const rows = new Map<string, Row>([
-    [KEY, { key: KEY, agentId: "otto", sessionId: "s-disk", label: "Saturday", updatedAt: 20 }],
-    [BACKUPS, { key: BACKUPS, agentId: "otto", sessionId: "s-b", label: "Backups", updatedAt: 10 }],
-  ]);
-  if (options.links)
-    rows.set(HIDDEN, {
-      key: HIDDEN,
-      agentId: "main",
-      sessionId: "s-hidden",
-      label: "Routing",
-      updatedAt: 5,
-    });
-  const listed = () => [...rows.values()].filter((row) => row.archived !== true);
-  gateway.handlers["agents.list"] = () => ({
-    defaultId: "main",
-    agents: [
-      { id: "main", identity: { name: "Juniper" } },
-      { id: "otto", identity: { name: "Otto" } },
-    ],
+  const stamp = { gatewayId: options.links ? LINK_GATEWAY : "gateway-a", target: 1 };
+  const read = { ...stamp, connectedAt: 1 };
+  const base = connected();
+  const items = options.links
+    ? [
+        said("user", "u1:0", options.links.sent, { messageId: "u1" }),
+        botSaid("b1:1", options.links.reply),
+      ]
+    : options.empty
+      ? []
+      : HISTORY;
+  const client = plainClient({
+    ...base,
+    connection: { ...base.connection, ...stamp },
+    discovery: { ...base.discovery, status: "ready", tasksRead: read, botsRead: read },
+    bots: [plainBot("main", "Juniper", { isDefault: true }), plainBot("otto", "Otto")],
+    tasksByBot: {
+      otto: [
+        task({
+          key: KEY,
+          botId: "otto",
+          sessionId: "s-disk",
+          title: "Saturday",
+          updatedAt: 20,
+          ...(options.question
+            ? { status: "waiting", waitingFor: "question", waitingSince: 1 }
+            : {}),
+        }),
+        task({ key: BACKUPS, botId: "otto", sessionId: "s-b", title: "Backups", updatedAt: 10 }),
+      ],
+      ...(options.links && {
+        main: [
+          task({
+            key: HIDDEN,
+            botId: "main",
+            sessionId: "s-hidden",
+            title: "Routing",
+            updatedAt: 5,
+          }),
+        ],
+      }),
+    },
+    transcripts: {
+      [KEY]: transcript(KEY, items, {
+        hasMore: options.earlier !== undefined,
+        ...(options.question && {
+          runs: [run(RUN, { state: "waiting" })],
+          live: { runId: RUN, text: "" },
+          questions: [QUESTION],
+        }),
+      }),
+    },
   });
-  gateway.handlers["sessions.subscribe"] = () => ({
-    subscribed: true,
-    list: { sessions: listed(), hasMore: false },
-  });
-  gateway.handlers["sessions.list"] = () => ({ sessions: listed(), hasMore: false });
-  gateway.handlers["sessions.describe"] = (params) => ({
-    session: rows.get((params as { key: string }).key) ?? null,
-  });
-  gateway.handlers["sessions.patch"] = async (params) => {
-    const asked = params as { key: string; archived?: boolean };
-    if (asked.archived === true) await archived();
-    const next = { ...rows.get(asked.key)!, ...asked };
-    rows.set(asked.key, next);
-    gateway.emit("sessions.changed", { ...next, sessionKey: asked.key });
-    return { ok: true };
+  /** Every command the screens sent, in order. */
+  const sent: BridgeCommand[] = [];
+  /** The task leaves its bot's list. */
+  const leave = (key: string) =>
+    client.store.update((now) => ({
+      ...now,
+      tasksByBot: {
+        ...now.tasksByBot,
+        otto: now.tasksByBot.otto!.filter((each) => each.key !== key),
+      },
+    }));
+  const send = async (command: BridgeCommand): Promise<unknown> => {
+    sent.push(command);
+    switch (command.type) {
+      case "deleteTask":
+        await archived();
+        leave(command.key);
+        await deleted();
+        return {};
+      case "archiveTask":
+        leave(command.key);
+        return { stoppedRun: null };
+      case "loadEarlier":
+        await options.earlier;
+        client.transcript(KEY, (now) => ({
+          ...now,
+          items: [...EARLIER, ...now.items].map((item, i) => ({
+            ...item,
+            id: `${item.messageId}:${i}`,
+          })),
+          hasMore: false,
+        }));
+        return {};
+      default:
+        return undefined;
+    }
   };
-  gateway.handlers["sessions.delete"] = async (params) => {
-    await deleted();
-    const { key } = params as { key: string };
-    rows.delete(key);
-    gateway.emit("sessions.changed", { sessionKey: key, agentId: "otto", reason: "deleted" });
-    return { ok: true };
+  return {
+    client: Object.assign(client, { send }),
+    /** The commands of `type` sent, in order. */
+    sent: (type: BridgeCommand["type"]) => sent.filter((each) => each.type === type),
   };
-  const { earlier } = options;
-  gateway.handlers["chat.history"] = (params) =>
-    earlier && (params as { cursor?: string }).cursor === "older-1"
-      ? earlier.then(() => ({ messages: EARLIER }))
-      : {
-          messages: options.links
-            ? [
-                { ...HISTORY[0], content: options.links.sent },
-                { ...HISTORY[1], content: [{ type: "text", text: options.links.reply }] },
-              ]
-            : options.empty
-              ? []
-              : HISTORY,
-          hasMore: earlier !== undefined,
-          ...(earlier && { olderCursor: "older-1" }),
-        };
-  gateway.handlers["question.list"] = () => ({ questions: options.question ? [record] : [] });
-  gateway.handlers["chat.abort"] = (params) => {
-    const { runId } = params as { runId?: string };
-    if (runId === RUN)
-      setTimeout(() =>
-        gateway.emit("agent", agentEvent(RUN, 9, "lifecycle", { phase: "end", aborted: true })),
-      );
-    return { ok: true, aborted: true, runIds: runId ? [runId] : [] };
-  };
-  const opened = await openTask({ gateway, key: KEY });
-  const { client } = opened;
-  if (options.question) {
-    gateway.emit("agent", agentEvent(RUN, 1, "lifecycle", { phase: "start" }));
-    gateway.emit("question.requested", record);
-  }
-  await until(
-    () =>
-      (!options.question || opened.transcript().questions[0]?.status === "pending") &&
-      client.state.connection.gatewayId === identity &&
-      (client.state.tasksByBot.otto?.length ?? 0) === 2,
-  );
-  return { client, gateway, rows };
 }
+type PhoneClient = Awaited<ReturnType<typeof phone>>["client"];
 
 const scroll = {
   scrollTo: vi.fn(),
@@ -330,11 +342,10 @@ type Drawn = {
 
 /** The list and, beside it, the open task's chat, which goes when the list says its task went. */
 async function draw(
-  client: ClawtrateClient,
+  client: PhoneClient,
   setupAsk: ComponentProps<typeof Chat>["setupAsk"] = null,
 ): Promise<Drawn> {
   const store = new AttachmentStore({ newId: () => "file" });
-  const session = createBridgeSession(client, { attachments: store });
   // The system's pickers: each gives what the test sets, once `wait` lets it, and each copy the
   // app deletes is noted.
   const picks = {
@@ -359,7 +370,7 @@ async function draw(
   } as unknown as Pickers;
   const runtime = {
     client,
-    send: (command: BridgeCommand) => session.apply(command),
+    send: client.send,
     redact: (text: string) => text.replaceAll(SECRET, REDACTED),
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts: createDrafts(memoryStorage(), client.store),
@@ -484,7 +495,7 @@ const choose = (sheet: Sheet, words: string) =>
 const answer = (words: string) =>
   act(async () => native.alerts.at(-1)!.buttons.find((each) => each.text === words)!.onPress!());
 /** The question card's answer so far, where the chat's draft is kept. */
-const entryOf = (drawn: Drawn, client: ClawtrateClient) =>
+const entryOf = (drawn: Drawn, client: PhoneClient) =>
   drawn.runtime.questions.get(
     questionKey(draftKey(gatewayStamp(client.state.connection), KEY), ASKED),
   );
@@ -550,43 +561,114 @@ it.each([true, false])(
   },
 );
 
+it.each([true, false])(
+  "F-646: an empty task shows its creature large, and a task with messages a compact header (empty=%s)",
+  async (empty) => {
+    const { client } = await phone({ empty });
+    try {
+      const drawn = await draw(client);
+      expect(all(drawn, "chat-header-overlay")).toHaveLength(empty ? 1 : 0);
+      expect(all(drawn, "chat-header-compact")).toHaveLength(empty ? 0 : 1);
+      const face = one(drawn, "chat-face").find((node) => String(node.type) === "Avatar");
+      expect(face.props.size).toBe(empty ? 76 : 20);
+      expect(one(drawn, "task-line").props.numberOfLines).toBe(empty ? 2 : 1);
+      // The compact header's own padding parts it from the transcript.
+      expect(one(drawn, "transcript").props.contentContainerStyle.paddingTop).toBe(empty ? 8 : 0);
+    } finally {
+      client.stop();
+    }
+  },
+);
+
+it("F-694: a task that isn't its bot's main conversation opens at its latest message, its name in view", async () => {
+  const { client } = await phone();
+  try {
+    const task = client.state.tasksByBot.otto!.find((each) => each.key === KEY)!;
+    expect(task.isMain).not.toBe(true);
+    const drawn = await draw(client);
+    // The transcript's start scrolls away, so the task is named in the header, which stays.
+    expect(one(drawn, "task-line").props.children).toBe(task.title);
+    const transcript = () => one(drawn, "transcript");
+    scroll.scrollToEnd.mockClear();
+    await act(async () => {
+      transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 280 } } });
+      transcript().props.onContentSizeChange(390, 1540);
+    });
+    expect(scroll.scrollToEnd).toHaveBeenLastCalledWith({ animated: false });
+    expect(all(drawn, "jump-to-latest")).toHaveLength(0);
+  } finally {
+    client.stop();
+  }
+});
+
 describe("#2284: a task with history before its latest page", () => {
-  const history = (gateway: ReturnType<typeof grantingGateway>) =>
-    (gateway.calls("chat.history") as { cursor?: string }[]).filter((each) => each.cursor);
-  const said = (client: ClawtrateClient) =>
+  const words = (client: PhoneClient) =>
     client.state.transcripts[KEY]!.items.map((item) =>
       item.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join(""),
     );
 
-  it("reads it with the top in view, says so meanwhile, and keeps the reader as far from the end", async () => {
+  it("reads it once the reader reaches the top, says so meanwhile, and keeps the reader as far from the end", async () => {
     const page = Promise.withResolvers<void>();
-    const { client, gateway } = await phone({ earlier: page.promise });
+    const { client, sent } = await phone({ earlier: page.promise });
     try {
       const drawn = await draw(client);
       // Nothing says messages may be missing: they come as the top is reached.
       expect(all(drawn, "earlier-note")).toHaveLength(0);
       const transcript = () => one(drawn, "transcript");
       scroll.scrollTo.mockClear();
-      // The task opens at its start, so the top is in view: the page before is read by itself.
+      // The task opens at its end, far from its top; the reader drags up to it, and the page before is read.
       await act(async () => {
         transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
         transcript().props.onContentSizeChange(390, 1540);
+        transcript().props.onScrollBeginDrag();
+        transcript().props.onScroll({
+          nativeEvent: {
+            contentOffset: { y: 0 },
+            contentSize: { height: 1540 },
+            layoutMeasurement: { height: 700 },
+          },
+        });
       });
-      expect(history(gateway)).toHaveLength(1);
+      expect(sent("loadEarlier")).toHaveLength(1);
       expect(one(drawn, "earlier-loading").props.children).toBe("Loading earlier messages…");
       // The line above the messages moves them down by its height: the reader moves with them.
       await act(async () => transcript().props.onContentSizeChange(390, 1560));
       expect(scroll.scrollTo).toHaveBeenLastCalledWith({ y: 20, animated: false });
 
       page.resolve();
-      await settle(() => said(client)[0] === "Pack the tent");
+      await settle(() => words(client)[0] === "Pack the tent");
       expect(all(drawn, "earlier-loading")).toHaveLength(0);
       await act(async () => transcript().props.onContentSizeChange(390, 1800));
       expect(scroll.scrollTo).toHaveBeenLastCalledWith({ y: 260, animated: false });
       // Nothing is before it now: no line, and no read again.
       expect(client.state.transcripts[KEY]!.hasMore).toBe(false);
       expect(all(drawn, "earlier-note")).toHaveLength(0);
-      expect(history(gateway)).toHaveLength(1);
+      expect(sent("loadEarlier")).toHaveLength(1);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it("reads it with no scroll when the end the task opens at is near the top", async () => {
+    const page = Promise.withResolvers<void>();
+    const { client, sent } = await phone({ earlier: page.promise });
+    try {
+      const drawn = await draw(client);
+      const transcript = () => one(drawn, "transcript");
+      // A first page a little taller than the chat: at its end, the top is within reach.
+      await act(async () => {
+        transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+        transcript().props.onContentSizeChange(390, 900);
+      });
+      expect(sent("loadEarlier")).toHaveLength(1);
+      expect(one(drawn, "earlier-loading").props.children).toBe("Loading earlier messages…");
+      page.resolve();
+      await settle(() => words(client)[0] === "Pack the tent");
+      scroll.scrollToEnd.mockClear();
+      await act(async () => transcript().props.onContentSizeChange(390, 1160));
+      // The reader never left the end, so the page above leaves them there.
+      expect(scroll.scrollToEnd).toHaveBeenLastCalledWith({ animated: false });
+      expect(sent("loadEarlier")).toHaveLength(1);
     } finally {
       client.stop();
     }
@@ -595,7 +677,7 @@ describe("#2284: a task with history before its latest page", () => {
   it("waits until the reader nears the top when it isn't in view", async () => {
     const page = Promise.withResolvers<void>();
     page.resolve();
-    const { client, gateway } = await phone({ earlier: page.promise });
+    const { client, sent } = await phone({ earlier: page.promise });
     try {
       const drawn = await draw(client);
       const transcript = () => one(drawn, "transcript");
@@ -612,12 +694,12 @@ describe("#2284: a task with history before its latest page", () => {
         at(840);
         transcript().props.onContentSizeChange(390, 1540);
       });
-      expect(history(gateway)).toHaveLength(0);
+      expect(sent("loadEarlier")).toHaveLength(0);
       await act(async () => at(500));
-      expect(history(gateway)).toHaveLength(0);
+      expect(sent("loadEarlier")).toHaveLength(0);
       await act(async () => at(300));
-      await settle(() => said(client)[0] === "Pack the tent");
-      expect(history(gateway)).toHaveLength(1);
+      await settle(() => words(client)[0] === "Pack the tent");
+      expect(sent("loadEarlier")).toHaveLength(1);
     } finally {
       client.stop();
     }
@@ -625,21 +707,14 @@ describe("#2284: a task with history before its latest page", () => {
 });
 
 it("F-646 MENU: a choice for a replaced session does not open Task details", async () => {
-  const { client, gateway } = await phone();
+  const { client } = await phone();
   try {
     const drawn = await draw(client);
     const offer = one(drawn, "chat-more").props.menu.offer;
-    await act(async () => {
-      gateway.emit("sessions.changed", {
-        sessionKey: KEY,
-        session: { key: KEY, agentId: "otto", sessionId: "replacement", updatedAt: 21 },
-      });
-      await until(
-        () =>
-          client.state.tasksByBot.otto?.find((task) => task.key === KEY)?.sessionId ===
-          "replacement",
-      );
-    });
+    // The key's session is replaced.
+    await act(async () =>
+      client.task("otto", KEY, (task) => ({ ...task, sessionId: "replacement", updatedAt: 21 })),
+    );
     const more = one(drawn, "chat-more");
     const chooseDetails = (offer: number) =>
       act(async () => more.props.onChoose({ nativeEvent: { id: "details", offer } }));
@@ -653,22 +728,18 @@ it("F-646 MENU: a choice for a replaced session does not open Task details", asy
   }
 });
 
-it("F-059: Task details needs both context counts of its own and follows later runs", async () => {
-  const { client, gateway } = await phone();
+it("F-059: Task details shows only the task's own context count and follows later runs", async () => {
+  const { client } = await phone();
   try {
     const drawn = await draw(client);
-    async function report(key: string, updatedAt: number, counts: object) {
-      await act(async () => {
-        gateway.emit("sessions.changed", {
-          sessionKey: key,
-          session: { key, updatedAt, ...counts },
-        });
-        await until(
-          () =>
-            client.state.tasksByBot.otto?.find((task) => task.key === key)?.updatedAt === updatedAt,
-        );
-      });
-    }
+    /** The task's context after a run: tokens used of its window, or none known. */
+    const report = (key: string, updatedAt: number, context?: TaskContext) =>
+      act(async () =>
+        client.task("otto", key, (task) => {
+          const { context: _was, ...rest } = task;
+          return { ...rest, updatedAt, ...(context && { context }) };
+        }),
+      );
     expect(all(drawn, "task-context")).toHaveLength(0);
     const openDetails = async () => {
       const more = one(drawn, "chat-more");
@@ -678,21 +749,21 @@ it("F-059: Task details needs both context counts of its own and follows later r
     };
     await openDetails();
     expect(all(drawn, "task-context")).toHaveLength(0);
-    await report(KEY, 21, { totalTokens: 120 });
-    await report(BACKUPS, 22, { totalTokens: 400, contextTokens: 32_000 });
-    expect(all(drawn, "task-context")).toHaveLength(0);
-    await report(KEY, 23, { totalTokens: null, contextTokens: 128_000 });
+    await report(KEY, 21);
+    // Another task's count isn't this one's.
+    await report(BACKUPS, 22, { used: 400, window: 32_000, fresh: true });
     expect(all(drawn, "task-context")).toHaveLength(0);
     const window = (128_000).toLocaleString();
-    await report(KEY, 24, { totalTokens: 0 });
+    await report(KEY, 24, { used: 0, window: 128_000, fresh: true });
     expect(one(drawn, "task-context").children).toEqual([
       `${(0).toLocaleString()} of ${window} tokens`,
     ]);
-    await report(KEY, 25, { totalTokens: 1_234 });
+    await report(KEY, 25, { used: 1_234, window: 128_000, fresh: true });
     expect(one(drawn, "task-context").children).toEqual([
       `${(1_234).toLocaleString()} of ${window} tokens`,
     ]);
-    await report(KEY, 26, { totalTokens: 2_345, totalTokensFresh: false });
+    // A count from before the latest run is about that much.
+    await report(KEY, 26, { used: 2_345, window: 128_000, fresh: false });
     expect(one(drawn, "task-context").children).toEqual([
       `about ${(2_345).toLocaleString()} of ${window} tokens`,
     ]);
@@ -725,13 +796,13 @@ it("F-627: the setup button can be pressed beside the bot's existing reply", asy
 describe("a task deleted while its chat is open beside the list", () => {
   it("F-278: the chat goes once the list no longer has the task, its message sheet with it, and a late choice on that sheet does nothing", async () => {
     const step = deferred<void>();
-    const { client, gateway } = await phone({ archived: () => step.promise });
+    const { client, sent } = await phone({ archived: () => step.promise });
     const drawn = await draw(client);
     // Delete from the list; while its first step is on its way, a message's sheet opens.
     await hold(one(drawn, `task-${KEY}`));
     await choose(native.sheets.at(-1)!, "Delete…");
     await answer("Delete");
-    await settle(() => gateway.calls("sessions.patch").length === 1);
+    await settle(() => sent("deleteTask").length === 1);
     await hold(one(drawn, "turn-bot"));
     const messageSheet = native.sheets.at(-1)!;
     expect(messageSheet.options.options).toContain("Copy");
@@ -740,7 +811,7 @@ describe("a task deleted while its chat is open beside the list", () => {
     step.resolve();
     await settle(() => all(drawn, "transcript").length === 0);
     expect(native.dismissed).toBe(1);
-    await settle(() => gateway.calls("sessions.delete").length === 1);
+    await settle(() => native.announced.includes("Deleted Saturday."));
     await choose(messageSheet, "Copy");
     expect(native.copied).toEqual([]);
     client.stop();
@@ -749,7 +820,7 @@ describe("a task deleted while its chat is open beside the list", () => {
   it("F-278: a delete the gateway refuses keeps the chat", async () => {
     const { client } = await phone({
       archived: async () => {
-        throw new GatewayError({ code: "UNAVAILABLE", message: "not now" });
+        throw new Error("not now");
       },
     });
     const drawn = await draw(client);
@@ -766,7 +837,7 @@ describe("a task deleted while its chat is open beside the list", () => {
     const { client } = await phone({
       question: true,
       archived: async () => {
-        if (refuse) throw new GatewayError({ code: "UNAVAILABLE", message: "not now" });
+        if (refuse) throw new Error("not now");
       },
     });
     const drawn = await draw(client);
@@ -795,7 +866,7 @@ describe("a task deleted while its chat is open beside the list", () => {
 
 describe("the list's sheet and the chat's share the system's one sheet", () => {
   it("a newer sheet takes the older one's place, and the chat putting its own away never closes the list's", async () => {
-    const { client, gateway } = await phone();
+    const { client, sent } = await phone();
     const drawn = await draw(client);
     // The chat's sheet, then the list's in its place.
     await hold(one(drawn, "turn-bot"));
@@ -810,10 +881,8 @@ describe("the list's sheet and the chat's share the system's one sheet", () => {
     await choose(messageSheet, "Copy");
     expect(native.copied).toEqual([]);
     await choose(taskSheet, "Archive");
-    await settle(() => gateway.calls("sessions.patch").length === 1);
-    expect(gateway.calls("sessions.patch")).toEqual([
-      { key: BACKUPS, archived: true, expectedSessionId: "s-b" },
-    ]);
+    await settle(() => sent("archiveTask").length === 1);
+    expect(sent("archiveTask")).toMatchObject([{ key: BACKUPS }]);
     client.stop();
   });
 
@@ -888,7 +957,7 @@ describe("a deleted task's chosen files (#53, #56)", () => {
   it("F-278: a delete the gateway refuses keeps the chosen files", async () => {
     const { client } = await phone({
       archived: async () => {
-        throw new GatewayError({ code: "UNAVAILABLE", message: "not now" });
+        throw new Error("not now");
       },
     });
     const drawn = await draw(client);
@@ -905,7 +974,7 @@ describe("a deleted task's chosen files (#53, #56)", () => {
   });
 
   it("\"+\"'s sheet shares the one sheet: the list's takes its place, and leaving the chat doesn't close the list's", async () => {
-    const { client, gateway } = await phone();
+    const { client, sent } = await phone();
     const drawn = await draw(client);
     await act(async () => one(drawn, "attach").props.onPress({ nativeEvent: {} }));
     const plus = native.sheets.at(-1)!;
@@ -918,7 +987,7 @@ describe("a deleted task's chosen files (#53, #56)", () => {
     await act(async () => plus.choose(2));
     expect(drawn.picks.opened).toBe(0);
     await choose(taskSheet, "Archive");
-    await settle(() => gateway.calls("sessions.patch").length === 1);
+    await settle(() => sent("archiveTask").length === 1);
     client.stop();
   });
 

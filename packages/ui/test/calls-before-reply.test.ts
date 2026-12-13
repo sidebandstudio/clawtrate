@@ -1,8 +1,8 @@
 // Where a finished run's calls are drawn when no history row holds them, with commands shown: on
-// the engine, whose rows never hold a call, before the reply its record places after them; on a
-// gateway, whose row lost them, after its rows as before, since an absent call says nothing of
-// where it was. The run is the engine client's fold of a turn it saw happen. Every name and text
-// is invented.
+// the engine, whose rows never hold a call, before the message its record places after them, the
+// reply or one between two calls; on a gateway, whose row lost them, after its rows as before,
+// since an absent call says nothing of where it was. The run is the engine client's fold of a turn
+// it saw happen. Every name and text is invented.
 
 import {
   initialState,
@@ -41,6 +41,7 @@ vi.mock("../src/bridge.tsx", async (original) => ({
 
 const KEY = "t1";
 const REPLY = "The beds want water.";
+const NARRATION = "First I read the notes.";
 const COMMAND = "cat AGENTS.md";
 
 let sequence = 0;
@@ -56,8 +57,11 @@ const event = (kind: string, payload: Record<string, unknown>): StoredEvent =>
     payload,
   }) as StoredEvent;
 
-/** A turn that ran a command, then replied, and ended, as this client saw it happen. */
-function turn(): Transcript {
+/** One event of a turn's work, its kind and payload, numbered in the turn's order (`turn`). */
+type Work = [kind: string, payload: Record<string, unknown>];
+
+/** A turn that did `work`, then ended, as this client saw it happen. */
+function turn(work: Work[]): Transcript {
   const empty = fromSnapshot({
     t: "task.snapshot",
     taskId: KEY,
@@ -78,25 +82,32 @@ function turn(): Transcript {
       startsTurn: "u1",
     }),
     event("turn.began", { turnId: "u1", canSteer: false }),
-    event("item.changed", {
-      turnId: "u1",
-      itemId: "i1",
-      kind: "command",
-      status: "completed",
-      title: COMMAND,
-      detail: "# Ada",
-    }),
-    event("bot.message", {
-      messageId: "b1",
-      turnId: "u1",
-      text: REPLY,
-      status: "whole",
-      ordinal: 2,
-    }),
+    ...work.map(([kind, payload]) => event(kind, payload)),
     event("turn.ended", { turnId: "u1", status: "finished" }),
   ]);
   return transcriptOf(KEY, record, 5);
 }
+
+const ran = (itemId: string, title: string): Work => [
+  "item.changed",
+  {
+    turnId: "u1",
+    itemId,
+    kind: "command",
+    status: "completed",
+    title,
+    detail: "# Ada",
+  },
+];
+
+/** A bot message that came into the turn after `callsBefore` of its items, as the engine keeps it. */
+const said = (messageId: string, text: string, ordinal: number, callsBefore: number): Work => [
+  "bot.message",
+  { messageId, turnId: "u1", text, status: "whole", ordinal, callsBefore },
+];
+
+/** A turn that ran a command, then replied. */
+const replied = () => turn([ran("i1", COMMAND), said("b1", REPLY, 2, 1)]);
 
 /** History's rows drawn with the feed, on the engine or on a gateway. */
 function draw(transcript: Transcript, engine: boolean): string {
@@ -126,13 +137,26 @@ function draw(transcript: Transcript, engine: boolean): string {
 
 describe("a finished run's calls that no row holds", () => {
   it("are drawn before the reply on the engine", () => {
-    const html = draw(turn(), true);
+    const html = draw(replied(), true);
     expect(html.indexOf(COMMAND)).toBeGreaterThan(-1);
     expect(html.indexOf(COMMAND)).toBeLessThan(html.indexOf(REPLY));
   });
 
+  it("stay between the two messages the engine recorded them between", () => {
+    const html = draw(
+      turn([said("b1", NARRATION, 2, 0), ran("i1", COMMAND), said("b2", REPLY, 3, 1)]),
+      true,
+    );
+    const order = [NARRATION, COMMAND, REPLY].map((words) => html.indexOf(words));
+    expect(order[0]).toBeGreaterThan(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
   it("stay after the rows on a gateway, as before", () => {
-    const html = draw(turn(), false);
+    // A gateway's rows never say which call a message followed: only the engine's record does.
+    const engine = replied();
+    const items = engine.items.map(({ followsCall: _, ...item }) => item);
+    const html = draw({ ...engine, items }, false);
     expect(html.indexOf(REPLY)).toBeGreaterThan(-1);
     expect(html.indexOf(COMMAND)).toBeGreaterThan(html.indexOf(REPLY));
   });

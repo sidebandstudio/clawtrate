@@ -992,7 +992,8 @@ test.describe("the status line", () => {
     await setRun(page, { state: "stopped", endedAt: Date.now() });
     await expect(turn.getByTestId("reply-writing")).toHaveCount(0);
     await expect(turn).toContainText("Two folders were skipped because they were");
-    await expect(page.getByTestId("incomplete")).toHaveText("Incomplete");
+    await expect(page.getByTestId("stop-note")).toHaveCount(1);
+    await expect(page.getByTestId("incomplete")).toHaveCount(0);
   });
 
   test("F-433: a reply the gateway reported complete is never called Incomplete when the run then fails", async ({
@@ -1009,14 +1010,18 @@ test.describe("the status line", () => {
     await expect(page.getByTestId("incomplete")).toHaveCount(0);
   });
 
-  test("F-433: a reply cut off by a stop or a failure keeps its text, captioned Incomplete", async ({
+  test("F-433: a reply cut off by a stop or a failure keeps its text; a failure's is captioned Incomplete, a stop's ends in its note alone", async ({
     page,
   }) => {
-    for (const scene of ["run-stopped", "run-failed"]) {
+    for (const [scene, incomplete, stopNote] of [
+      ["run-stopped", 0, 1],
+      ["run-failed", 1, 0],
+    ] as const) {
       await open(page, scene);
       const reply = page.getByTestId("live-turn");
       await expect(reply).toContainText("Two folders were skipped because they were");
-      await expect(reply.getByTestId("incomplete")).toHaveText("Incomplete");
+      await expect(reply.getByTestId("incomplete")).toHaveCount(incomplete);
+      await expect(page.getByTestId("stop-note")).toHaveCount(stopNote);
     }
   });
 });
@@ -2415,12 +2420,21 @@ test.describe("the phone", () => {
       await card
         .locator(".turn-error-actions")
         .evaluate((actions) => (actions.style.maxWidth = "160px"));
-      const top = async (name: string) =>
-        (await card.getByRole("button", { name }).boundingBox())!.y;
-      expect(
-        Math.abs((await top("Copy request ID")) - (await top("Details"))),
-        scene,
-      ).toBeLessThanOrEqual(2);
+      // Both read at one moment, as `quietAlone` reads them: the transcript can still scroll after
+      // the step, and two reads apart would each see the pair at another height. Each must be
+      // there and drawn: a hidden one would read a top of 0, as would the other.
+      const [copy, details] = await card.locator(".turn-error-actions").evaluate((actions) =>
+        ["Copy request ID", "Details"].map((name) => {
+          const button = [...actions.querySelectorAll("button")].find(
+            (each) => each.textContent?.trim() === name,
+          );
+          const box = button?.getBoundingClientRect();
+          return box && box.width > 0 && box.height > 0 ? box.y : null;
+        }),
+      );
+      expect(copy, scene).not.toBeNull();
+      expect(details, scene).not.toBeNull();
+      expect(Math.abs(copy! - details!), scene).toBeLessThanOrEqual(2);
     }
   });
 });

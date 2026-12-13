@@ -5,7 +5,13 @@
 // command then names them by id. The gateway's ceilings are checked as they
 // arrive (per image, per file) and again for the whole frame when sending.
 
-import type { OutgoingAttachment } from "./client.ts";
+/** A file sent with a message, as `chat.send` takes it: base64 content. */
+export type OutgoingAttachment = {
+  type: string;
+  mimeType: string;
+  fileName: string;
+  content: string;
+};
 
 /** Decoded image ceiling `chat.send` enforces (6 MiB). */
 export const MAX_IMAGE_BYTES = 6_291_456;

@@ -219,7 +219,6 @@ export type RawResult = {
     homeMode: string | null;
     homeOwnedByAppUser: boolean;
     homeIsDirectory: boolean;
-    localGatewayHelper: string;
   };
 };
 
@@ -431,11 +430,6 @@ export function publicResult(raw: RawResult) {
       homeMode: shaped(d.homeMode, /^[0-7]{3}$/),
       homeOwnedByAppUser: d.homeOwnedByAppUser === true,
       homeIsDirectory: d.homeIsDirectory === true,
-      localGatewayHelper: pick(
-        d.localGatewayHelper,
-        ["added-by-check", "bundled", "missing"],
-        "missing",
-      ),
     },
   };
 }
@@ -479,8 +473,6 @@ const ANYWHERE = new Set<string>([
   "unverified",
   "shown",
   "not-observed",
-  "added-by-check",
-  "bundled",
   "advanced-without-press",
   "closed-without-press",
   "still-open",

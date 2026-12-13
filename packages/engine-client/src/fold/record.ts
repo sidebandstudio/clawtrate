@@ -10,7 +10,8 @@ import type {
   Turn,
   WorkItem,
 } from "@clawtrate/engine/wire";
-import { begin, PROJECT } from "./events.ts";
+import { HELD_MARK } from "@clawtrate/core";
+import { begin, commandIdOf, PROJECT } from "./events.ts";
 
 export interface TaskRecord {
   /** The last event sequence this record reflects. */
@@ -27,19 +28,43 @@ export interface TaskRecord {
   /** A reply's text while it streams, by message id, until the stored message is whole. */
   live: Readonly<Record<string, LivePiece>>;
   /**
-   * For each bot message this client saw begin, in the engine's order of events and stream: the
-   * highest ordinal of its turn's items the record held then (0 for none). A message first known
-   * from a snapshot or an older page is not here: where it began among its turn's items is not
-   * known.
+   * For each bot message this client saw begin, and each steer it saw sent, in the engine's order
+   * of events and stream: the highest ordinal of its turn's items the record held then (0 for
+   * none). A message first known from a snapshot or an older page is not here: where it began
+   * among its turn's items is not known.
    */
   begun?: Readonly<Record<string, number>>;
 }
 
+/**
+ * The task's running turn, and whether a message sent now steers it, as the engine's
+ * `message.send` and `queued.send-now` decide: its agent program takes one while it works, and no
+ * Stop was asked of it. A message that doesn't steer waits behind the turns there are, or starts
+ * one.
+ */
+export function runningTurn(
+  record: TaskRecord | undefined,
+): { turn: Turn; steers: boolean } | undefined {
+  const turn = record?.turns.find((each) => each.status === "running");
+  return turn && { turn, steers: turn.canSteer && !turn.stopRequested };
+}
+
 type Snapshot = Extract<ServerFrame, { t: "task.snapshot" }>;
+
+/**
+ * The messages as the engine read them, each one's command id kept when it is one and null
+ * otherwise (as from an engine that sends none); a row already right is the same row.
+ */
+const withCommandIds = (messages: readonly Message[]): Message[] =>
+  messages.map((message) => {
+    const commandId = commandIdOf(message.commandId);
+    return message.commandId === commandId ? message : { ...message, commandId };
+  });
 
 /** A record from a snapshot; streamed text the snapshot does not hold yet is kept. */
 export function fromSnapshot(frame: Snapshot, held?: TaskRecord): TaskRecord {
-  const { sequence, task, messages, turns, items, requests, earlier } = frame;
+  const { sequence, task, turns, items, requests, earlier } = frame;
+  const messages = withCommandIds(frame.messages);
   const live = held?.live ?? {};
   // What this client saw begin stays known through a snapshot taken again.
   const begun = held?.begun === undefined ? {} : { begun: held.begun };
@@ -62,7 +87,7 @@ const ofTurn = (row: { turnId: string; id: string }) => `${row.turnId}\n${row.id
  */
 export function withEarlier(record: TaskRecord, page: EarlierPage): TaskRecord {
   const messages = [
-    ...missing(record.messages, page.messages, (row) => row.id),
+    ...withCommandIds(missing(record.messages, page.messages, (row) => row.id)),
     ...record.messages,
   ];
   const ordinal = new Map(messages.map((message) => [message.id, message.ordinal]));
@@ -116,4 +141,81 @@ function settleLive(record: TaskRecord): TaskRecord {
   const live = { ...record.live };
   for (const piece of behind) delete live[piece.messageId];
   return { ...record, live };
+}
+
+/** `text` with `own`, this device's own credential for the engine, shown as `HELD_MARK`. */
+export const withoutOwn = (text: string, own: string | null) =>
+  own ? text.replaceAll(own, HELD_MARK) : text;
+
+/**
+ * The shortest piece of the credential taken for one that a cut left at an excerpt's edge, as the
+ * iPhone's own excerpt step takes it (`PIECE_CHARS`): a shorter one can't be told from the end of
+ * an ordinary word, and says next to nothing of a device's token, 43 characters long.
+ */
+export const OWN_PIECE_CHARS = 4;
+
+/**
+ * An excerpt the engine cut from a longer text, a task's preview or a search snippet, with `own`
+ * hidden whole (`withoutOwn`) and also where the cut went through it: its end where the excerpt
+ * starts, its start where the excerpt ends, beside the "…" that marks the cut. Only a piece of
+ * `own` itself, at least `OWN_PIECE_CHARS` long, is taken; nothing is guessed from a key's shape.
+ */
+export function excerptWithoutOwn(text: string, own: string | null): string {
+  const shown = withoutOwn(text, own);
+  if (!own) return shown;
+  const lead = /^\s*…?/u.exec(shown)![0].length;
+  const rest = shown.slice(lead);
+  const trail = /…?\s*$/u.exec(rest)![0].length;
+  let body = rest.slice(0, rest.length - trail);
+  const longest = (fits: (length: number) => boolean) => {
+    for (let length = own.length - 1; length >= OWN_PIECE_CHARS; length -= 1)
+      if (fits(length)) return length;
+    return 0;
+  };
+  const start = longest((length) => body.startsWith(own.slice(-length)));
+  if (start > 0) body = HELD_MARK + body.slice(start);
+  const end = longest((length) => body.endsWith(own.slice(0, length)));
+  if (end > 0) body = body.slice(0, -end) + HELD_MARK;
+  return shown.slice(0, lead) + body + rest.slice(rest.length - trail);
+}
+
+/** `value` with `hide` over its JSON text; the same value when nothing was hidden. */
+function hiddenIn<T>(value: T, hide: (text: string) => string): T {
+  if (value === undefined) return value;
+  const json = JSON.stringify(value);
+  const shown = hide(json);
+  return shown === json ? value : (JSON.parse(shown) as T);
+}
+
+/** A work item with `hide` over what its action shows: its title, its input and its output. */
+export function shownItem(item: WorkItem, hide: (text: string) => string): WorkItem {
+  const title = hide(item.title);
+  const detail = hiddenIn(item.detail, hide);
+  const input = hiddenIn(item.input, hide);
+  return title === item.title && detail === item.detail && input === item.input
+    ? item
+    : { ...item, title, detail, ...(input === undefined ? {} : { input }) };
+}
+
+/**
+ * `record` with `hide` over the text its screens show of a bot's words and work: its messages,
+ * their streaming pieces and its work items. A row with nothing hidden is the same row.
+ */
+export function shownRecord(record: TaskRecord, hide: (text: string) => string): TaskRecord {
+  const text = <R extends { text: string }>(row: R) => {
+    const shown = hide(row.text);
+    return shown === row.text ? row : { ...row, text: shown };
+  };
+  const messages = record.messages.map(text);
+  const items = record.items.map((item) => shownItem(item, hide));
+  const live = Object.fromEntries(
+    Object.entries(record.live).map(([id, piece]) => [id, text(piece)]),
+  );
+  const same = (a: readonly unknown[], b: readonly unknown[]) =>
+    a.every((row, at) => row === b[at]);
+  return same(messages, record.messages) &&
+    same(items, record.items) &&
+    same(Object.values(live), Object.values(record.live))
+    ? record
+    : { ...record, messages, items, live };
 }

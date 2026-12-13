@@ -6,9 +6,19 @@ import { isAbsolute, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
 import { AGENTS, checkPicture } from "../bots/bot.ts";
-import { botWorkWaitingSql, createBot, pictureInput } from "../bots/record.ts";
+import { botWorkWaitingSql, createBot, pictureInput, WORKING } from "../bots/record.ts";
+import { TASK_DECIDERS } from "../tasks/commands.ts";
 import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
-import type { ImportProgress, ShellImport, TaskLine } from "../wire/frames.ts";
+import {
+  CHAT_CHANGED,
+  CHAT_WRITTEN_IN,
+  isKnown,
+  isOffered,
+  NOT_OFFERED_LINE,
+  type ImportProgress,
+  type ShellImport,
+  type TaskLine,
+} from "../wire/frames.ts";
 
 export type { ImportProgress, ShellImport };
 
@@ -20,8 +30,13 @@ export type ImportStatus = "running" | "done" | "failed" | "stopped";
 export const HOME_ID = /^(openclaw|hermes)-[0-9a-f]{16}$/;
 /** The longest path of a folder the person chooses as a home. */
 export const CHOSEN_PATH_MAX_CHARS = 4096;
-/** Why a chosen folder is refused, whichever check it failed. */
+/** Why a chosen folder is refused, for any check but the two below. */
 export const CHOSEN_REFUSED = "That folder isn't an OpenClaw or Hermes home of yours.";
+// Each begins with `CHOSEN_REFUSED`, so a client that knows only that sentence still reads a refusal.
+/** Why a chosen folder is refused when a folder on its path is a link. */
+export const CHOSEN_LINK = `${CHOSEN_REFUSED} A folder on its path is a link.`;
+/** Why a chosen folder is refused when nothing is at its path. */
+export const CHOSEN_MISSING = `${CHOSEN_REFUSED} Nothing is at that path.`;
 
 /** A chosen folder's path as text the engine takes: absolute, resolved, one printable line. */
 export const isChosenPath = (path: unknown): path is string =>
@@ -94,6 +109,12 @@ export interface ImportedBot {
   botId: string | null;
   /** True when this run made the bot (its own `import.bot`); absent when it filled one already here. */
   made?: true;
+  /**
+   * For a bot already here, each task this run made for it, by id, with the last ordinal the run
+   * wrote in it and how it looked when made (`taskLook`). Absent on a run recorded before this
+   * was kept.
+   */
+  added?: Record<string, { ordinal: number; look: string }>;
   came: Counts;
   left: Counts;
 }
@@ -134,6 +155,13 @@ export interface ImportView {
   needsLine(taskId: string): boolean;
   /** Each file and skill brought into the bot, by name, with its hash as copied. */
   importedFiles(botId: string): Record<string, string>;
+  /** Whether the task holds a message no import wrote, or any past `ordinal`. */
+  writtenSince(taskId: string, ordinal: number): boolean;
+  /**
+   * What a person changes of a task besides its messages, as one text: its title and the title's
+   * source, pin, archive, model, effort, speed and files, sent or not. Whether it was read is not.
+   */
+  taskLook(taskId: string): string | undefined;
   /** Each of `sources` the task already has, with the turn its message belongs to or starts. */
   knownMessages(taskId: string, sources: readonly string[]): Map<string, string | undefined>;
   lastOrdinal(taskId: string): number;
@@ -172,7 +200,8 @@ const RUNNING = "SELECT * FROM imports WHERE status = 'running' ORDER BY rowid L
 const HOLDS_SOURCE = `(bots.status <> 'removed' OR ${botWorkWaitingSql("bots.id")})`;
 
 export function importView(db: DatabaseSync): ImportView {
-  const one = (sql: string, ...values: string[]): Row | undefined => db.prepare(sql).get(...values);
+  const one = (sql: string, ...values: (string | number)[]): Row | undefined =>
+    db.prepare(sql).get(...values);
   return {
     importRow(id) {
       const row = one("SELECT * FROM imports WHERE id = ?", id);
@@ -199,6 +228,21 @@ export function importView(db: DatabaseSync): ImportView {
          FROM messages WHERE task_id = ? AND source IS NOT NULL`,
         taskId,
       )?.needs === 1,
+    writtenSince: (taskId, ordinal) =>
+      one(
+        "SELECT 1 FROM messages WHERE task_id = ? AND (ordinal > ? OR source IS NULL) LIMIT 1",
+        taskId,
+        ordinal,
+      ) !== undefined,
+    taskLook: (taskId) =>
+      one(
+        `SELECT json_array(title, title_source, pinned, archived_at, model, effort, fast,
+           (SELECT json_group_array(id) FROM (SELECT id FROM files WHERE task_id = ? ORDER BY id)))
+           AS look
+         FROM tasks WHERE id = ?`,
+        taskId,
+        taskId,
+      )?.look as string | undefined,
     importedFiles(botId) {
       const rows = db.prepare("SELECT name, hash FROM imported_files WHERE bot_id = ?").all(botId);
       return Object.fromEntries(rows.map((row) => [String(row.name), String(row.hash)]));
@@ -355,7 +399,9 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
     ) {
       return { refused: "Choose the bots to bring over." };
     }
-    if (!AGENTS.includes(agent as never)) return { refused: "Choose an agent for the bots." };
+    if (!AGENTS.includes(agent as never)) {
+      return { refused: isKnown(agent) ? NOT_OFFERED_LINE : "Choose an agent for the bots." };
+    }
     if (pictures !== undefined && !isListedPictures(pictures, bots)) {
       return { refused: "A bot's picture isn't one." };
     }
@@ -390,6 +436,30 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
     if (row.stopRequested) return NOTHING;
     return { events: [{ kind: "import.stopping", payload: { importId } }], effects: [] };
   },
+
+  /**
+   * Undo of one task an ended import made for a bot already here: deleted as `task.delete` deletes
+   * it, unless its bot is at work, anything was written in it after the import (`writtenSince`),
+   * or it no longer looks as it did when made (`taskLook`). Each is checked in the deleting commit.
+   */
+  "import.undo.task"(state, command, newId) {
+    const { importId, taskId } = command.payload;
+    const row = typeof importId === "string" ? state.importRow(importId) : undefined;
+    if (row === undefined) return { refused: "No such import." };
+    if (row.status === "running") return { refused: "That import is still running." };
+    if (typeof taskId !== "string") return { refused: "That task does not exist." };
+    const bot = row.bots.find((each) => Object.hasOwn(each.added ?? {}, taskId));
+    const was = bot?.added?.[taskId];
+    if (was === undefined) return { refused: "That import added no such task." };
+    const task = state.task(taskId);
+    if (task === undefined) return { refused: "That task does not exist." };
+    if (task.botId !== bot?.botId) return { refused: "That import added no such task." };
+    if (state.botTurnRunning(task.botId)) return { refused: WORKING };
+    if (state.writtenSince(task.id, was.ordinal)) return { refused: CHAT_WRITTEN_IN };
+    if (state.taskLook(task.id) !== was.look) return { refused: CHAT_CHANGED };
+    const payload = { taskId: task.id };
+    return (TASK_DECIDERS["task.delete"] as Decider)(state, { ...command, payload }, newId);
+  },
 };
 
 /** The import's own commands, never on the wire. */
@@ -398,6 +468,10 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
   "import.bot"(state, command, newId) {
     const source = textOf(command.payload, "source");
     const found = state.botOfSource(source);
+    // A bot a newer build brought over on an agent this one doesn't offer takes nothing more.
+    if (found !== undefined && !isOffered(state.bot(found)?.agent)) {
+      return { refused: NOT_OFFERED_LINE };
+    }
     if (found !== undefined) return { ...NOTHING, made: [found] };
     const { name, label, agent, picture } = command.payload;
     const payload = { name, label: label ?? null, job: "", agent, picture: picture ?? null };
@@ -412,6 +486,7 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
   "import.files"(state, command) {
     const botId = textOf(command.payload, "botId");
     if (state.bot(botId) === undefined) return { refused: "That bot does not exist." };
+    if (!isOffered(state.bot(botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     return { events: [{ kind: "import.files", payload: command.payload }], effects: [] };
   },
 
@@ -422,9 +497,18 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
   "import.task"(state, command, newId) {
     const source = textOf(command.payload, "source");
     const found = state.taskOfSource(source);
-    if (found !== undefined) return { ...NOTHING, made: [found] };
     const botId = textOf(command.payload, "botId");
+    // A task brought over before is given back only when it is this bot's, and its bot can run here.
+    if (found !== undefined) {
+      const of = state.task(found)?.botId;
+      if (of === undefined || !isOffered(state.bot(of)?.agent))
+        return { refused: NOT_OFFERED_LINE };
+      if (of !== botId)
+        return { refused: "This chat was already brought over to a different bot." };
+      return { ...NOTHING, made: [found] };
+    }
     if (state.bot(botId)?.status !== "ready") return { refused: "That bot is not ready." };
+    if (!isOffered(state.bot(botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     const main = command.payload.main === true ? state.mainTask(botId) : undefined;
     if (main !== undefined && state.messages(main.id).length === 0) {
       const claimed: NewEvent = { kind: "import.main", taskId: main.id, payload: { source } };
@@ -448,7 +532,10 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
    */
   "import.messages"(state, command, newId) {
     const taskId = textOf(command.payload, "taskId");
-    if (state.task(taskId) === undefined) return { refused: "That task does not exist." };
+    const task = state.task(taskId);
+    if (task === undefined) return { refused: "That task does not exist." };
+    // Into a task whose bot a newer build made on an agent this one doesn't offer: nothing.
+    if (!isOffered(state.bot(task.botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     const carry = (command.payload.carry ?? {}) as Carry;
     const { placed, end } = newEntries(
       state,
@@ -534,7 +621,9 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
       importId: textOf(command.payload, "importId"),
       product: textOf(command.payload, "product"),
     };
-    if (state.task(taskId) === undefined) return { refused: "That task does not exist." };
+    const task = state.task(taskId);
+    if (task === undefined) return { refused: "That task does not exist." };
+    if (!isOffered(state.bot(task.botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     if (!wantsLine(state, taskId, given, false)) return NOTHING;
     const event = lineEvent(taskId, given, state.lastOrdinal(taskId) + 1, command.at, newId());
     return { events: [event], effects: [] };

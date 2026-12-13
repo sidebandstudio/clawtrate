@@ -1,14 +1,12 @@
 // A file a bot hands over in the iPhone chat (F-115): where its row goes among the chat's rows,
-// what the row says in each state, and Save, which reads the file through core for the gateway
-// whose history drew the row and offers it in the share sheet from a folder of its own that is
-// deleted afterwards. Core's read runs here through a client and its bridge session, as the app
-// runs them, over the iOS host's fetch with a stand-in for its native module. The sheet itself
-// opens only on a device: the Simulator check covers it (simulator/ios.test.ts).
+// what the row says in each state, and Save, which reads the file through core for the
+// connection whose history drew the row and offers it in the share sheet from a folder of its own
+// that is deleted afterwards. The rows are drawn from a task's history as core keeps it, and core's
+// read is answered here as core answers it. The sheet itself opens only on a device: the Simulator
+// check covers it (simulator/ios.test.ts).
 
 import {
-  ClawtrateClient,
   cleanFileName,
-  createBridgeSession,
   MAX_CHAT_FILE_BYTES,
   type BridgeCommand,
   type BridgeResultFor,
@@ -22,18 +20,10 @@ import {
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-// Core keeps its refusal to itself (not in its index): read where it is written.
-import { FILE_FROM_ANOTHER_GATEWAY } from "../../../packages/core/src/client.ts";
-import { FAST, grantingGateway, KEY } from "../../../packages/core/test/client-harness.ts";
-import {
-  memoryStorage,
-  testHost,
-  tokenKey,
-  until,
-} from "../../../packages/core/test/fake-gateway.ts";
+import { said, transcript } from "./fixtures/run-model.ts";
+import { until } from "./fixtures/waits.ts";
 import { shownStamp, type ShownStamp } from "../../../packages/ui/src/stamp.ts";
 import { historyStamps, saveBotFile } from "../src/bot-files.ts";
-import { createHostFetch, type NativeFetch } from "../src/host/fetch.ts";
 import {
   createSharing,
   createViewer,
@@ -53,40 +43,12 @@ import {
 } from "../src/presentation/bot-files.ts";
 import { chatRows } from "../src/transcript.ts";
 
-const PROTECTED = "wss://gateway.example";
+const KEY = "agent:otto:disk-space";
 const PDF = "artifact_managed_media_470797d5-f45d-444a-901d-21a6bd2c2f96";
 const NOTES = "artifact_managed_media_dcdee85c-5f62-4293-9cc5-68c53084eba3";
 const ROW = "d2659f35-1bb5-4140-bdd5-53d9ea49d1da";
 const TEXT = "Both reviews are in this two-page draft.";
-const outgoing = (artifactId: string) =>
-  `/api/chat/media/outgoing/${encodeURIComponent(KEY)}/${artifactId.slice(-36)}/full`;
-/** A download in OpenClaw 2026.11.10's form: a grant's UUID, an encoded slash, 43 characters. Made up. */
-const GRANT = `${outgoing(PDF)}?mediaTicket=6f1c2a9e-3b7d-4e58-a0c4-9d2e81f7b630%2FQm9vay1yZXZpZXdzLWdyYW50LXRva2VuLWZvci10ZXM`;
 const BYTES = Uint8Array.from("%PDF-1.4\nthe two reviews\n%%EOF\n", (char) => char.charCodeAt(0));
-
-const attachment = (artifactId: string, label: string, mimeType: string, sizeBytes: number) => ({
-  type: "attachment",
-  attachment: {
-    artifactId,
-    url: outgoing(artifactId),
-    kind: "document",
-    label,
-    mimeType,
-    sizeBytes,
-  },
-});
-
-/** The person's ask and the bot's answer, its text and files in one row, as the gateway gives them. */
-const history = (files: unknown[]) => [
-  { role: "user", content: "#attach", __openclaw: { id: "u1", seq: 1 } },
-  {
-    role: "assistant",
-    content: [{ type: "text", text: TEXT }, ...files],
-    model: "dev-1",
-    stopReason: "stop",
-    __openclaw: { runId: "probe-attach", id: ROW, seq: 2 },
-  },
-];
 
 const TASK: Task = {
   key: KEY,
@@ -108,61 +70,51 @@ const file = (over: Partial<ChatFile> = {}): ChatFile => ({
   ...over,
 });
 
-/** A stand-in for the native fetch: records each address it is asked for and answers with `body`. */
-function fakeNative(body: Uint8Array = BYTES) {
-  const started: string[] = [];
-  const left = new Map<string, Uint8Array[]>();
-  const native: NativeFetch = {
-    async start(id, url) {
-      started.push(url);
-      left.set(id, body.length === 0 ? [] : [body]);
-      return { status: 200, headers: { "content-type": "application/pdf" } };
-    },
-    async read(id) {
-      return left.get(id)?.shift() ?? null;
-    },
-    async cancel(id) {
-      left.delete(id);
-    },
-  };
-  return { native, started };
+/** The person's ask and the bot's answer, its text and files in one row, as core keeps them. */
+function rows(files: ChatFile[], later?: string): ReturnType<typeof transcript> {
+  return transcript(KEY, [
+    said("user", "u1:0", "#attach", { messageId: "u1" }),
+    said(
+      "assistant",
+      `${ROW}:1`,
+      [
+        { kind: "text", text: TEXT, messageId: ROW },
+        ...(later ? [{ kind: "text" as const, text: later, messageId: "row-later" }] : []),
+      ],
+      {
+        model: "dev-1",
+        runId: "probe-attach",
+        messageId: later ? "row-later" : ROW,
+        files: files.map((each) => ({ ...each, messageId: ROW })),
+      },
+    ),
+  ]);
 }
 
-/** The iPhone's client at a protected address, the task open, its history with the bot's files. */
-async function iphone(
-  native: NativeFetch,
-  files: unknown[] = [attachment(PDF, "reviews-draft.pdf", "application/pdf", 861)],
-  messages: unknown[] = history(files),
-) {
-  const gateway = grantingGateway();
-  gateway.handlers["chat.history"] = () => ({ messages });
-  gateway.handlers["gateway.identity.get"] = () => ({ deviceId: "gateway-1" });
-  gateway.handlers["artifacts.download"] = () => ({
-    url: GRANT,
-    expiresAt: new Date(Date.now() + 300_000).toISOString(),
-  });
-  const storage = memoryStorage({
-    connection: JSON.stringify({ url: PROTECTED, token: null }),
-    [tokenKey(PROTECTED)]: JSON.stringify({
-      token: "device-token",
-      grantedScopes: ["operator.read"],
-      heldScopes: ["operator.read"],
-    }),
-  });
-  const client = new ClawtrateClient(
-    { ...testHost(gateway, storage), fetch: createHostFetch(native) },
-    { ...FAST, readOnly: true },
-  );
-  const session = createBridgeSession(client);
-  const source = { getState: client.store.get, subscribe: client.store.subscribe };
-  const reads = historyStamps(source);
-  await client.start();
-  await until(() => client.state.discovery.status === "ready");
-  await session.apply({ type: "openSession", key: KEY });
-  await until(() => client.state.transcripts[KEY]?.status === "ready");
-  await until(() => client.state.connection.gatewayId === "gateway-1");
-  const send = <C extends BridgeCommand>(command: C) => session.apply(command);
-  return { client, gateway, send, source, reads };
+/**
+ * A read of the connection that drew the rows, and core's answer to a file's read: `body`, whole
+ * in its first part. `sent` is every command, in order.
+ */
+function reading(body: Uint8Array = BYTES) {
+  const drawnOn: ShownStamp = { gatewayId: "gateway-1", target: 1, connectedAt: 1 };
+  const connection = { ...drawnOn } as ConnectionState;
+  const source = {
+    getState: () => ({ connection }) as ClawtrateState,
+    subscribe: () => () => {},
+  };
+  const sent: BridgeCommand[] = [];
+  const send = (async (command: BridgeCommand) => {
+    sent.push(command);
+    if (command.type === "readChatFile")
+      return {
+        status: "content",
+        mimeType: "application/pdf",
+        bytes: body.length,
+        transfer: { id: null, chunks: 1, data: toBase64(body) },
+      };
+    return undefined;
+  }) as <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>>;
+  return { drawnOn, source, send, sent };
 }
 
 /** A row on screen, and one that has left it. */
@@ -185,14 +137,14 @@ function sheetThatCloses(closes: "saved" | "shared" | "dismissed" = "saved") {
 
 describe("F-115: a bot's file among the iPhone chat's rows", () => {
   it("F-115: the files go under the bot's message that carried them, in their order, and the text stays the bot's bubble", async () => {
-    const { client } = await iphone(fakeNative().native, [
-      attachment(PDF, "reviews-draft.pdf", "application/pdf", 861),
-      attachment(NOTES, "reviews.txt", "text/plain", 55),
+    const history = rows([
+      file(),
+      file({ artifactId: NOTES, name: "reviews.txt", mimeType: "text/plain", sizeBytes: 55 }),
     ]);
-    const rows = chatRows(TASK, client.state.transcripts[KEY]!, "Otto", Date.now(), LINK);
-    const at = rows.findIndex((row) => row.kind === "bot" && row.text === TEXT);
+    const shown = chatRows(TASK, history, "Otto", Date.now(), LINK);
+    const at = shown.findIndex((row) => row.kind === "bot" && row.text === TEXT);
     expect(at).toBeGreaterThan(-1);
-    expect(rows[at + 1]).toEqual({
+    expect(shown[at + 1]).toEqual({
       kind: "files",
       id: expect.any(String),
       files: [
@@ -200,103 +152,21 @@ describe("F-115: a bot's file among the iPhone chat's rows", () => {
         expect.objectContaining({ artifactId: NOTES, name: "reviews.txt", sizeBytes: 55 }),
       ],
     });
-    expect(rows.filter((row) => row.kind === "files")).toHaveLength(1);
-    client.stop();
-  });
-
-  it("F-115: a picture block produces a preview row with the gateway's artifact id", async () => {
-    const { client } = await iphone(fakeNative().native, [
-      { type: "image", artifactId: PDF, alt: "../../Lake", mimeType: "image/jpeg", sizeBytes: 3 },
-    ]);
-    try {
-      const rows = chatRows(TASK, client.state.transcripts[KEY]!, "Otto", Date.now(), LINK);
-      const at = rows.findIndex((row) => row.kind === "bot" && row.text === TEXT);
-      expect(at).toBeGreaterThan(-1);
-      expect(rows[at + 1]).toMatchObject({
-        kind: "files",
-        files: [{ artifactId: PDF, name: "Lake.jpg", mimeType: "image/jpeg", sizeBytes: 3 }],
-      });
-    } finally {
-      client.stop();
-    }
-  });
-
-  it("F-535: a mirrored picture appears once after its own caption and before a later action, and a textless turn keeps its own copy", async () => {
-    const picture = {
-      type: "image",
-      artifactId: PDF,
-      mimeType: "image/png",
-      url: "https://unused.example/picture",
-    };
-    const message = (id: string, runId: string, content: unknown[]) => ({
-      role: "assistant",
-      model: "delivery-mirror",
-      provider: "openclaw",
-      content,
-      __openclaw: { id, runId },
-    });
-    const { client } = await iphone(
-      fakeNative().native,
-      [],
-      [
-        message("first", "send", [{ type: "text", text: TEXT }, picture]),
-        message("later", "send", [
-          { type: "toolCall", id: "list", name: "read", arguments: { path: "notes.md" } },
-          picture,
-        ]),
-        message("empty", "following-turn", [picture]),
-      ],
-    );
-    try {
-      const rows = chatRows(TASK, client.state.transcripts[KEY]!, "Otto", Date.now(), LINK);
-      expect(rows.map((row) => row.kind)).toEqual(["bot", "files", "action", "files"]);
-      expect(rows[1]).toMatchObject({
-        files: [{ picture: { artifactId: PDF, messageId: "first" } }],
-      });
-      expect(rows[3]).toMatchObject({
-        files: [{ picture: { artifactId: PDF, messageId: "empty" } }],
-      });
-      expect(JSON.stringify(rows)).not.toContain("unused.example");
-    } finally {
-      client.stop();
-    }
+    expect(shown.filter((row) => row.kind === "files")).toHaveLength(1);
   });
 
   it("F-115: in a turn of two messages, a file goes under the first, the one that carried it, not at the turn's end", async () => {
     const LATER = "And here is what I did next.";
-    const { client } = await iphone(
-      fakeNative().native,
-      [],
-      [
-        { role: "user", content: "#attach", __openclaw: { id: "u1", seq: 1 } },
-        {
-          role: "assistant",
-          content: [
-            { type: "text", text: TEXT },
-            attachment(PDF, "reviews-draft.pdf", "application/pdf", 861),
-          ],
-          model: "dev-1",
-          __openclaw: { runId: "probe-attach", id: ROW, seq: 2 },
-        },
-        {
-          role: "assistant",
-          content: [{ type: "text", text: LATER }],
-          model: "dev-1",
-          stopReason: "stop",
-          __openclaw: { runId: "probe-attach", id: "row-later", seq: 3 },
-        },
-      ],
-    );
-    const rows = chatRows(TASK, client.state.transcripts[KEY]!, "Otto", Date.now(), LINK);
-    const first = rows.findIndex((row) => row.kind === "bot" && row.text === TEXT);
-    const later = rows.findIndex((row) => row.kind === "bot" && row.text === LATER);
-    const files = rows.findIndex((row) => row.kind === "files");
+    const history = rows([file()], LATER);
+    const shown = chatRows(TASK, history, "Otto", Date.now(), LINK);
+    const first = shown.findIndex((row) => row.kind === "bot" && row.text === TEXT);
+    const later = shown.findIndex((row) => row.kind === "bot" && row.text === LATER);
+    const files = shown.findIndex((row) => row.kind === "files");
     // Both messages are in the turn, and the file row sits between them.
     expect(first).toBeGreaterThan(-1);
     expect(later).toBeGreaterThan(first);
     expect(files).toBe(first + 1);
-    expect(rows[files]).toMatchObject({ files: [expect.objectContaining({ artifactId: PDF })] });
-    client.stop();
+    expect(shown[files]).toMatchObject({ files: [expect.objectContaining({ artifactId: PDF })] });
   });
 
   it("F-115: a file of a row with no bubble here goes at the end of the turn; a turn with none has no file row", () => {
@@ -353,9 +223,10 @@ describe("F-115: what a bot's file row says on iPhone", () => {
   });
 
   it("F-115: a failed read says why in core's words and offers Try again", () => {
-    expect(view({ status: "failed", message: FILE_FROM_ANOTHER_GATEWAY })).toEqual({
+    const why = "This file was listed elsewhere, so it wasn't read. Look again, then try again.";
+    expect(view({ status: "failed", message: why })).toEqual({
       state: "failed",
-      note: `Couldn't save it. ${FILE_FROM_ANOTHER_GATEWAY}`,
+      note: `Couldn't save it. ${why}`,
       action: "try-again",
       busy: false,
     });
@@ -417,13 +288,10 @@ describe("F-115: what a bot's file row says on iPhone", () => {
 });
 
 describe("F-115: Save on iPhone", () => {
-  it("F-115: Save reads the file through core for the row's gateway and offers its exact bytes, under its name, in the share sheet; the grant's encoded slash reaches the native fetch as issued", async () => {
-    const fake = fakeNative();
-    const { client, send, source, reads } = await iphone(fake.native);
+  it("F-115: Save reads the file through core for the row's connection and offers its exact bytes, under its name, in the share sheet", async () => {
+    const { send, source, drawnOn, sent } = reading();
     const sheet = sheetThatCloses("saved");
     const phases: BotFilePhase[] = [];
-    const drawnOn = reads.of(client.state.transcripts[KEY]!.items);
-    expect(drawnOn.gatewayId).toBe("gateway-1");
     await saveBotFile(
       send,
       source,
@@ -435,23 +303,21 @@ describe("F-115: Save on iPhone", () => {
       here(),
       (text) => text,
     );
+    expect(sent).toMatchObject([
+      { type: "readChatFile", key: KEY, artifactId: PDF, stamp: { gatewayId: "gateway-1" } },
+    ]);
     expect(phases).toEqual([{ status: "reading" }, { status: "sharing" }, { status: "saved" }]);
     expect(sheet.offered).toEqual([{ name: "reviews-draft.pdf", bytes: BYTES }]);
-    // Byte for byte: `%2F` is neither decoded nor encoded again on its way to the native layer.
-    expect(fake.started).toEqual([`https://gateway.example${GRANT}`]);
-    expect(fake.started[0]).toContain("%2F");
-    client.stop();
   });
 
   it("F-115: an empty file saves", async () => {
-    const fake = fakeNative(new Uint8Array(0));
-    const { client, send, source, reads } = await iphone(fake.native);
+    const { send, source, drawnOn } = reading(new Uint8Array(0));
     const sheet = sheetThatCloses("shared");
     const phases: BotFilePhase[] = [];
     await saveBotFile(
       send,
       source,
-      reads.of(client.state.transcripts[KEY]!.items),
+      drawnOn,
       KEY,
       file({ sizeBytes: 0 }),
       sheet.share,
@@ -461,36 +327,10 @@ describe("F-115: Save on iPhone", () => {
     );
     expect(phases.at(-1)).toEqual({ status: "shared" });
     expect(sheet.offered.map((each) => each.bytes.length)).toEqual([0]);
-    client.stop();
-  });
-
-  it("F-115: a row another gateway listed is refused with core's line, and nothing is fetched or offered", async () => {
-    const fake = fakeNative();
-    const { client, send, source, reads } = await iphone(fake.native);
-    const sheet = sheetThatCloses();
-    const phases: BotFilePhase[] = [];
-    const drawnOn = reads.of(client.state.transcripts[KEY]!.items);
-    await saveBotFile(
-      send,
-      source,
-      { ...drawnOn, gatewayId: "gateway-2" },
-      KEY,
-      file(),
-      sheet.share,
-      (p) => phases.push(p),
-      here(),
-      (text) => text,
-    );
-    expect(phases.at(-1)).toEqual({ status: "failed", message: FILE_FROM_ANOTHER_GATEWAY });
-    expect(fake.started).toEqual([]);
-    expect(sheet.offered).toEqual([]);
-    client.stop();
   });
 
   it("F-115: a closed sheet goes back to ready, and a file the gateway didn't hand over reads nothing", async () => {
-    const fake = fakeNative();
-    const { client, send, source, reads } = await iphone(fake.native);
-    const drawnOn = reads.of(client.state.transcripts[KEY]!.items);
+    const { send, source, drawnOn, sent } = reading();
     const phases: BotFilePhase[] = [];
     await saveBotFile(
       send,
@@ -504,7 +344,7 @@ describe("F-115: Save on iPhone", () => {
       (text) => text,
     );
     expect(phases.at(-1)).toEqual({ status: "ready" });
-    const before = fake.started.length;
+    const before = sent.length;
     const none: BotFilePhase[] = [];
     await saveBotFile(
       send,
@@ -518,8 +358,7 @@ describe("F-115: Save on iPhone", () => {
       (text) => text,
     );
     expect(none).toEqual([]);
-    expect(fake.started).toHaveLength(before);
-    client.stop();
+    expect(sent).toHaveLength(before);
   });
 });
 

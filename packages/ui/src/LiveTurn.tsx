@@ -4,9 +4,9 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
-import { usedUpOf } from "./bots/runs-on-words.ts";
-import { UsedUp } from "./bots/UsedUp.tsx";
-import { useNow } from "./usage/parts.tsx";
+import { requestProvidersPage } from "./bots/providers-page.ts";
+import { ranOn, RUNS_ON_WORDS, usedUpOf } from "./bots/runs-on-words.ts";
+import { untilWords, UsedUp, useNowUntil } from "./bots/UsedUp.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
 import { GetHelpButton, useOpenHelp } from "./GetHelp.tsx";
@@ -22,7 +22,7 @@ import {
   type RunRawRead,
   type Transcript,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { LiveCutNotice, PersonText } from "./whole-text.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { useAnnounce } from "./cards/parts.tsx";
@@ -34,7 +34,9 @@ import {
   endingOf,
   replyCutOff,
   steersMayRun,
+  handoffLines,
   stoppedWithLines,
+  type HandoffLine,
   turnErrorOf,
   type Resend,
 } from "./live.ts";
@@ -43,6 +45,7 @@ import { WithDrafts } from "./cards/DraftCard.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { SentFiles } from "./SentFiles.tsx";
 import { arrivesWhole, seenWriting } from "./whole-reply.ts";
+import { transcriptInSync } from "./live-flags.ts";
 
 /** Your message while the engine holds it, with what is known about its delivery. */
 export function OutgoingBubble({
@@ -70,7 +73,8 @@ export function OutgoingBubble({
       break;
     case "awaiting-access":
     case "sending":
-      if (!connected) caption = <span>Sends when reconnected</span>;
+      // Only one that waits for the connection: one the engine never answered is not sent again.
+      if (!connected && !message.unanswered) caption = <span>Sends when reconnected</span>;
       break;
     case "checking":
       caption = <span>No answer from the gateway yet. Checking whether it was sent…</span>;
@@ -149,7 +153,7 @@ export function OutgoingBubble({
 /**
  * A run's reply while the engine holds it: while it is written, three dots in its place, its words
  * kept until the gateway reports it complete; then the whole reply takes the dots' place. A reply
- * cut off by a stop or a failure keeps its text and is captioned "Incomplete".
+ * cut off keeps its text. A failure's is captioned "Incomplete"; a stop's note says it for a stop.
  */
 export function RunReply({ run }: { run: Run }) {
   if (!run.text || echoesRunError(run.text, run)) return null;
@@ -227,10 +231,73 @@ export { stoppedWithLines };
 export { messageReplyOf, messageTextOf, retryPlan } from "@clawtrate/core";
 
 /**
+ * On the engine, the runs a run's messages to other bots started, each as the engine's record says
+ * what a person's Stop did to it, each keyed by the task it started.
+ */
+function HandoffList({ lines }: { lines: readonly HandoffLine[] }) {
+  return (
+    <ul className="turn-note-list" data-testid="stopped-with">
+      {lines.map((line) =>
+        "stopped" in line ? (
+          <li key="stopped">
+            Stopped with it:{" "}
+            {line.stopped.map((each, index) => (
+              <Fragment key={each.taskId}>
+                {index === 0 ? "" : index === line.stopped.length - 1 ? " and " : ", "}
+                <span data-testid="stop-handoff" data-bot-id={each.botId} data-outcome="stopped">
+                  {each.text}
+                </span>
+              </Fragment>
+            ))}
+            .
+          </li>
+        ) : (
+          <li
+            key={line.taskId}
+            data-testid="stop-handoff"
+            data-bot-id={line.botId}
+            data-outcome={line.stop}
+          >
+            {line.text}
+          </li>
+        ),
+      )}
+    </ul>
+  );
+}
+
+/** A bot's name on the engine, from its exact id: none when no bot with that id has one. */
+const nameOfBot =
+  (bots: readonly Pick<Bot, "id" | "name">[]) =>
+  (id: string): string | undefined =>
+    bots.find((each) => each.id === id)?.name;
+
+/**
+ * How a run ended, and, on the engine, for one that completed or failed with the runs its messages
+ * started recorded, those runs once beside it: its reply or its card stay as they are.
+ */
+export function RunEnding(props: { run: Run; bot: Bot; transcript: Transcript; taskKey: string }) {
+  const { bots } = useClawtrateState();
+  const { run } = props;
+  const ended =
+    (run.state === "completed" || run.state === "failed") && (run.handoffs?.length ?? 0) > 0;
+  if (!ended) return <RunEndingCard {...props} />;
+  return (
+    <>
+      <RunEndingCard {...props} />
+      <div className="turn-note" data-testid="handoff-note" data-run={run.id}>
+        <span aria-hidden="true" />
+        <HandoffList lines={handoffLines(run.handoffs!, nameOfBot(bots), "ended")} />
+      </div>
+    </>
+  );
+}
+
+/**
  * How a run ended, where the transcript says more than its text: the stop
  * note, a finish that beat Stop, a time limit, or a failed turn's card.
  */
-export function RunEnding({
+function RunEndingCard({
   run,
   bot,
   transcript,
@@ -248,8 +315,12 @@ export function RunEnding({
   const [dismissed, setDismissed] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
-  // A used-up card stands only until its reset: then the not-run card shows, with Try again.
-  const now = useNow();
+  // A used-up card stands only until its reset: then the not-run card shows, with Try again. Its
+  // clock wakes at that reset, the turn's or its subscription's own mark's, whichever comes first.
+  const usageLimited = run.error?.kind === "usage-limit";
+  const now = useNowUntil(
+    usageLimited ? [run.error?.resetsAt, ranOn(run, accounts.accounts)?.out?.until] : [],
+  );
   const [computerUseResult, setComputerUseResult] = useState<ComputerUseChange | null>(null);
   const [changingComputerUse, setChangingComputerUse] = useState(false);
   // The latest Computer Use press: a failed Put back or Turn it back on says so while still off.
@@ -298,7 +369,9 @@ export function RunEnding({
   const ending = endingOf(run, transcript);
   if (!ending) return null;
   if (ending.kind === "stopped") {
-    const also = stoppedWithLines(run, (key) => botOfSession(bots, key));
+    // On the engine, from the record: each run by its task, a bot with no name "another bot".
+    const handoffs = run.handoffs ? handoffLines(run.handoffs, nameOfBot(bots)) : null;
+    const also = handoffs ? [] : stoppedWithLines(run, (key) => botOfSession(bots, key));
     return (
       <div className="turn-note" data-testid="stop-note" data-run={run.id}>
         <span className="glyph" data-state="stopped" aria-hidden="true" />
@@ -330,13 +403,15 @@ export function RunEnding({
           {(run.omittedTools ?? 0) > 0 && (
             <p>Some actions are no longer shown. Other bots' work may continue.</p>
           )}
-          {also.length > 0 && (
-            <ul className="turn-note-list" data-testid="stopped-with">
-              {also.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-          )}
+          {handoffs
+            ? handoffs.length > 0 && <HandoffList lines={handoffs} />
+            : also.length > 0 && (
+                <ul className="turn-note-list" data-testid="stopped-with">
+                  {also.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              )}
         </div>
       </div>
     );
@@ -397,6 +472,12 @@ export function RunEnding({
       </div>
     );
   }
+  // On the engine, a turn its subscription's moved or changed folder stopped, as the record says:
+  // the engine's own line, which opens the subscription the turn was to run on under Providers.
+  const homeChanged =
+    connection?.engine === true && run.error?.kind === "home-changed"
+      ? ranOn(run, accounts.accounts)
+      : undefined;
   // A message the gateway couldn't run: why, and the ways forward (#663).
   const error = turnErrorOf(run, ending, transcript, taskKey, bot.name, connection ?? undefined);
   // A turn the engine's agent wouldn't run on its model, effort or speed: the engine's words, once.
@@ -404,6 +485,19 @@ export function RunEnding({
   const { notRun, repeated, cause, title, reason, details, resentAway, ...planned } = refused
     ? { ...error, reason: run.error?.message ?? error.reason, details: null }
     : error;
+  // On the engine, a usage-limited turn the used-up card doesn't take (its reset reached or passed,
+  // or its subscription gone or moved): the reason the record types, never a reading of the
+  // provider's words, whose own detail stays under Details. Nothing is named, moved or run from it.
+  const limited = connection?.engine === true && run.error?.kind === "usage-limit";
+  // One recorded before turns named their subscription also says the reset time it reported, while
+  // that is still ahead.
+  const limitResets =
+    limited &&
+    run.error?.subscription === undefined &&
+    run.error?.resetsAt !== undefined &&
+    run.error.resetsAt > now
+      ? run.error.resetsAt
+      : null;
   // On the engine, Try again sends the run's own message again, with its links and files, from
   // what the engine holds: what this device still holds of it doesn't matter there.
   const again = connection?.engine === true && run.anchorItemId ? run.anchorItemId : null;
@@ -412,8 +506,13 @@ export function RunEnding({
   const retry = again === null ? planned.retry : null;
   if (resentAway) return null;
   // Try again: the run's message sent again, as this card's button and the used-up card's send it.
+  // On the engine nothing is sent again while the connection is away or this chat hasn't caught up
+  // on it: a press then would be kept and go later, without a press.
+  const behind =
+    connection?.engine === true &&
+    (connection.status !== "connected" || !transcriptInSync(connection, transcript));
   const tryAgain = () => {
-    if (!resend) return;
+    if (!resend || behind) return;
     setRetryError(null);
     setRetrying(true);
     const again = notRun
@@ -451,7 +550,7 @@ export function RunEnding({
     connection?.engine === true
       ? accounts.bindings.find((each) => each.botId === bot.id)
       : undefined;
-  const used = binding ? usedUpOf(run, binding, accounts.accounts, now) : null;
+  const used = binding ? usedUpOf(run, accounts.accounts, now) : null;
   if (connection && binding && used) {
     return (
       <UsedUp
@@ -461,7 +560,7 @@ export function RunEnding({
         binding={binding}
         accounts={accounts}
         connection={connection}
-        retry={resend ? { send: tryAgain, busy: retrying, error: retryError } : null}
+        retry={resend ? { send: tryAgain, busy: retrying, error: retryError, held: behind } : null}
       />
     );
   }
@@ -631,7 +730,25 @@ export function RunEnding({
       >
         <CloseIcon />
       </button>
-      <p className="turn-error-reason">{reason}</p>
+      {homeChanged && run.error?.message ? (
+        <p className="turn-error-reason">
+          <button
+            type="button"
+            className="link-button"
+            data-testid="home-changed-line"
+            onClick={() => requestProvidersPage(homeChanged.id)}
+          >
+            {run.error.message}
+          </button>
+        </p>
+      ) : (
+        <p className="turn-error-reason">{limited ? RUNS_ON_WORDS.turnUsageLimit : reason}</p>
+      )}
+      {limitResets !== null && (
+        <p className="turn-error-reason">
+          {RUNS_ON_WORDS.reportedReset(untilWords(limitResets, now))}
+        </p>
+      )}
       {repeated && !computerUseOff && (
         <p className="turn-error-reason">
           This happened on the previous attempt too. Sending again is unlikely to help.
@@ -765,6 +882,7 @@ export function RunEnding({
               disabled={
                 changingComputerUse ||
                 retrying ||
+                behind ||
                 (Boolean(notRun) && (connection?.status !== "connected" || !connection.gatewayId))
               }
               onClick={tryAgain}

@@ -11,6 +11,7 @@ type Widths = Partial<Record<"name" | "time" | "tag" | "shortTag", number>>;
 export function PriorityRow({
   name,
   nameKey,
+  pin,
   time,
   tag,
   gap,
@@ -18,8 +19,17 @@ export function PriorityRow({
 }: {
   name: RowText;
   nameKey: string;
+  pin?: ReactElement | null;
   time: RowText | null;
-  tag?: { text: string; prefix?: string; node: RowText; padding: number; style?: ViewStyle };
+  /** `whole`: the tag shows in full or not at all, never shortened. */
+  tag?: {
+    text: string;
+    prefix?: string;
+    node: RowText;
+    padding: number;
+    style?: ViewStyle;
+    whole?: boolean;
+  };
   gap: number;
   alignTimeRight?: boolean;
 }) {
@@ -32,13 +42,13 @@ export function PriorityRow({
   const fit =
     widths.name !== undefined &&
     (!time || widths.time !== undefined) &&
-    (!tag || (widths.tag !== undefined && widths.shortTag !== undefined))
+    (!tag || (widths.tag !== undefined && (tag.whole || widths.shortTag !== undefined)))
       ? rowWidths(
-          width,
+          width - (pin ? 16 + gap : 0),
           widths.name,
           widths.time ?? 0,
           (widths.tag ?? 0) + padding,
-          (widths.shortTag ?? 0) + padding,
+          ((tag?.whole ? widths.tag : widths.shortTag) ?? 0) + padding,
           gap,
         )
       : null;
@@ -65,6 +75,7 @@ export function PriorityRow({
       style={{ flexDirection: "row", alignItems: "center", gap }}
     >
       {cloneElement(name, { style: [name.props.style, { flexShrink: 1 }] })}
+      {pin}
       {tag && fit && fit.tag > 0 && (
         <View style={[tag.style, { width: fit.tag, paddingHorizontal: tag.padding }]}>
           {tag.node}
@@ -86,7 +97,7 @@ export function PriorityRow({
           {measure(name, "name")}
           {time && measure(time, "time")}
           {tag && measure(tag.node, "tag")}
-          {tag && measure(tag.node, "shortTag", shortTag)}
+          {tag && !tag.whole && measure(tag.node, "shortTag", shortTag)}
         </View>
       )}
     </View>

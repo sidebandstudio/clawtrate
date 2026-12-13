@@ -11,6 +11,7 @@ import {
   type BridgeResultFor,
   type BridgeSession,
   type GatewayStamp,
+  type OutgoingAttachmentInfo,
 } from "@clawtrate/core";
 import type { EngineClient } from "./client.ts";
 import { ACCOUNT_COMMANDS } from "./commands/accounts.ts";
@@ -32,6 +33,7 @@ import { TASK_LIST_COMMANDS } from "./commands/task-list.ts";
 import { TASK_COMMANDS } from "./commands/tasks.ts";
 import { USAGE_COMMANDS } from "./commands/usage.ts";
 import { WORK_FILE_COMMANDS } from "./commands/work-files.ts";
+import { SYSTEM_CLOCK, type EngineClock } from "./clock.ts";
 import { NotAvailable } from "./errors.ts";
 
 const BUSY = "Too many requests are waiting; try again when they finish.";
@@ -56,13 +58,15 @@ export interface Viewer {
    * The files a take-back gave back to the composer: put and not sent again on the engine, and
    * named by their engine ids, so a message sends them without putting them again.
    */
-  taken: Set<string>;
+  taken: Map<string, OutgoingAttachmentInfo>;
   /** Pictures on their way to this viewer, a chunk at a time. */
   transfers: FileTransfers;
   /** The engine's mark for each folder page this viewer may ask for next, on one connection. */
   pages: { stamp: GatewayStamp | null; marks: Map<string, string> };
   /** Aborted once the viewer has gone: what waits for it stops. */
   signal: AbortSignal;
+  /** What times this viewer's waits. */
+  clock: EngineClock;
 }
 
 export type Handlers = {
@@ -95,6 +99,8 @@ export const ANSWERED: Handlers = {
 export function createEngineSession(
   client: EngineClient,
   policy: BridgePolicy = {},
+  /** What times this viewer's waits (a search's turn and its answer); the system's by default. */
+  clock: EngineClock = SYSTEM_CLOCK,
 ): BridgeSession {
   const opened = new Set<string>();
   const limit = Math.min(policy.maxOpenTasks ?? MAX_VIEWER_OPEN_TASKS, MAX_VIEWER_OPEN_TASKS);
@@ -111,6 +117,7 @@ export function createEngineSession(
   const viewer: Viewer = {
     client,
     policy,
+    clock,
     mine(key) {
       if (!opened.has(key)) throw new Error(NOT_OPEN_IN_VIEW);
       return key;
@@ -141,7 +148,7 @@ export function createEngineSession(
       return { key };
     },
     put: new Map(),
-    taken: new Set(),
+    taken: new Map(),
     transfers: new FileTransfers(() => Date.now()),
     pages: { stamp: null, marks: new Map() },
     signal: gone.signal,

@@ -4,6 +4,11 @@ export * from "./store.ts";
 export * from "./gateway-names.ts";
 export * from "./host.ts";
 export * from "./mapping.ts";
+export * from "./auto-label.ts";
+export * from "./plain-preview.ts";
+export * from "./file-names.ts";
+export * from "./cut-note.ts";
+export { historyHoldsRow, quietEnd, tailHoldsRow, taskWithoutQuietLines } from "./quiet-lines.ts";
 export * from "./fast-mode.ts";
 export * from "./origins.ts";
 export * from "./update-notice.ts";
@@ -80,6 +85,7 @@ export * from "./machines.ts";
 export * from "./phone-code.ts";
 export * from "./other-computer.ts";
 export * from "./phone-wifi.ts";
+export * from "./paired-devices.ts";
 export * from "./ssh-machines.ts";
 export * from "./device-approval.ts";
 export * from "./bot-copy.ts";
@@ -105,6 +111,9 @@ export * from "./setup.ts";
 export * from "./setup-code.ts";
 export * from "./bridge.ts";
 export * from "./connect-errors.ts";
+export * from "./connection-settings.ts";
+export * from "./failure-words.ts";
+export * from "./whole-reads.ts";
 export const OPENCLAW_PROFILE_LINE =
   "Add --profile <name> after openclaw if the gateway doesn't use the default profile.";
 export {
@@ -114,19 +123,13 @@ export {
   defaultApprovalInstructions,
   GatewayNotAllowedError,
   MAX_FILE_READS,
-  MAX_FULL_READS,
   MAX_MESSAGE_CHARS,
   DISCOVERY_NOT_READY,
   CHANGED_WHILE_CHOOSING,
-  GATEWAY_CHANGED_MESSAGE,
   GATEWAY_SWITCH_WAITING,
   GatewayChangedError,
-  LIVE_UPDATES_NOT_STARTED,
-  WHOLE_READ_TASK_CHANGED,
-  ADMIN_NEEDS_PROTECTED,
   ADMIN_NEEDS_WRITE,
   CONNECT_REFUSED,
-  CONNECTION_CHANGED,
   LOCAL_ROUTE_ONLY,
   SendTooLargeError,
   SETUP_ENDPOINT_CHANGED,
@@ -138,10 +141,7 @@ export {
   type ProvedRoute,
   type SetupEndpointCheck,
   type ClientOptions,
-  type ConnectOptions,
-  type ConnectionSettings,
   type FileReadOptions,
-  type OutgoingAttachment,
   type SendMode,
   type SendOptions,
 } from "./client.ts";

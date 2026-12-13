@@ -101,9 +101,6 @@ export const CLAUDE_PLAN_WORDS = {
       : cause.kind === "room"
         ? "This Mac doesn't have enough free space for the install."
         : "This Mac didn't allow the installer to start.",
-  /** Claude's tile among the plans, where the host can look; it opens the card (rule 11). */
-  tileName: "Your Claude plan",
-  backToProviders: "Back to providers",
   offerSetupLink: "Claude Code's setup page",
   offerSignInLink: "Signing in to Claude Code",
   /** Said beside each link: where it goes, and that it leaves Clawtrate. */

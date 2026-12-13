@@ -66,7 +66,7 @@
   // being read is marked. On a narrow window the strip under the bar names the same place.
   const rail = document.getElementById("rail");
   const here = document.querySelector("[data-here]");
-  const places = [...document.querySelectorAll(".chapter-head, .sec")].map((el) => {
+  const allPlaces = [...document.querySelectorAll(".chapter-head, .sec")].map((el) => {
     const chapter = el.closest(".chapter");
     const section = el.classList.contains("sec") ? el : null;
     return {
@@ -77,14 +77,36 @@
       section: section ? section.querySelector("h3").firstChild.textContent.trim() : "",
     };
   });
+  // Keep older links working without mixing gateway instructions into engine searches.
+  const switcher = rail.querySelector("[data-switch-guide]");
+  const local = document.getElementById("local-engine");
+  const earlier = document.getElementById("earlier");
+  let places = [];
+  let entries = null;
   let at;
+  function guideFor(target) {
+    const legacy =
+      !!target && (target === earlier || !!target.closest(".begin, .chapter:not(#local-engine)"));
+    if (places.length && legacy === root.hasAttribute("data-earlier")) return;
+    root.toggleAttribute("data-earlier", legacy);
+    switcher.textContent = legacy ? "Current Mac beta" : "Earlier gateway builds";
+    places = allPlaces.filter((place) => local.contains(place.el) !== legacy);
+    entries = null;
+    at = undefined;
+    asked = null;
+    if (target) target.scrollIntoView({ behavior: "instant" });
+  }
+  switcher.addEventListener("click", () => {
+    sheet(false);
+    location.hash = root.hasAttribute("data-earlier") ? local.id : earlier.id;
+  });
   // The place a link asked for. Near the end of the page a heading cannot reach the line the
   // reading is judged by, so a link's place stays the current one while it is on screen, until
   // the reader scrolls by hand.
   let asked = null;
   function follow() {
     const line = window.innerHeight * 0.3;
-    let now = null;
+    let now = root.hasAttribute("data-earlier") ? null : places[0];
     for (const place of places) {
       if (place.el.getBoundingClientRect().top > line) break;
       now = place;
@@ -129,6 +151,7 @@
   window.addEventListener("resize", onScroll);
   for (const byHand of ["wheel", "touchmove", "keydown"])
     window.addEventListener(byHand, () => (asked = null), { passive: true });
+  guideFor(document.getElementById(location.hash.slice(1)));
   follow();
 
   // The chapters' sheet on a narrow window.
@@ -155,6 +178,7 @@
   let arriving = null;
   function arrive() {
     const target = location.hash && document.getElementById(location.hash.slice(1));
+    guideFor(target);
     if (!target) return;
     // A chapter's link names the chapter itself, whose first place is its heading.
     asked = places.find((place) => place.el.contains(target) || target.contains(place.el)) || null;
@@ -233,7 +257,6 @@
   const none = find.querySelector("[data-find-none]");
   const status = find.querySelector("[data-find-status]");
   const noneWords = none.textContent;
-  let entries = null;
   let shown = [];
   let chosen = 0;
 
@@ -257,6 +280,8 @@
   function index() {
     entries = [];
     document.querySelectorAll(".chapter").forEach((chapter) => {
+      if (chapter === local && root.hasAttribute("data-earlier")) return;
+      if (chapter !== local && !root.hasAttribute("data-earlier")) return;
       const name = chapter.querySelector("h2").firstChild.textContent.trim();
       entries.push({
         id: chapter.id,

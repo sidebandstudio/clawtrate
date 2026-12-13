@@ -1,12 +1,64 @@
 // Bringing bots over from another product's home on the engine's computer (`import.*`): the homes
 // it found, one home's bots page by page, start and stop, how a run ended, and undo, which removes
-// the bots that run made. How far a run has come reaches the screens with each shell.
-import { MAX_IMPORT_BOTS, type ImportBotPreview, type ImportProduct } from "@clawtrate/core";
+// the bots that run made and the chats it made for bots already here. How far a run has come
+// reaches the screens with each shell.
+import {
+  gatewayStamp,
+  MAX_IMPORT_BOTS,
+  sameStamp,
+  type ImportBotPreview,
+  type ImportProduct,
+  type ReadStamp,
+} from "@clawtrate/core";
+import { CHAT_CHANGED, CHAT_WRITTEN_IN } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
+import { OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 
 type Counts = Record<string, number>;
+
+/**
+ * The engine's refusals of `bot.remove` for a bot it no longer has (`request` in its bots record):
+ * only these count a bot as gone. A bot at work, or any other refusal, is still there.
+ */
+export const BOT_GONE_REFUSALS: readonly string[] = [
+  "That bot does not exist.",
+  "That bot is removed.",
+];
+
+/** The engine's refusal of a task it no longer has: a chat Undo finds already gone. */
+const TASK_GONE = "That task does not exist.";
+
+/** Why an Undo removed nothing: its import is still running, and adds bots as it goes. */
+export const IMPORT_STILL_RUNNING = "That import is still running, so nothing was removed.";
+
+/** Why a bringing over's start, stop or undo was not sent: the window wrote on another connection. */
+export const IMPORT_MOVED = "That was asked on another connection, so nothing was sent.";
+
+/**
+ * Whether a write the window stamped may go out now: its viewer is still there, and the client is
+ * connected on the very connection the window wrote on. One with no stamp may.
+ */
+function stillOnIt(client: EngineClient, stamp: ReadStamp | undefined, signal: AbortSignal) {
+  if (stamp === undefined) return true;
+  const now = client.state.connection;
+  return (
+    !signal.aborted &&
+    now.status === "connected" &&
+    sameStamp(stamp, gatewayStamp(now)) &&
+    stamp.connectedAt === now.connectedAt
+  );
+}
+
+/**
+ * Refuses a start, stop or undo the window sent while connected elsewhere, or while not connected,
+ * or once its viewer is gone: a window may still be drawing the engine it was on when the host has
+ * moved to another, and a write held for a connection to come back would go out unasked.
+ */
+function onThisConnection(client: EngineClient, stamp: ReadStamp | undefined, signal: AbortSignal) {
+  if (!stillOnIt(client, stamp, signal)) throw new Error(IMPORT_MOVED);
+}
 
 // The engine's reads, as `packages/engine/src/import/work.ts` gives them.
 interface Home {
@@ -32,7 +84,15 @@ interface Result {
   status: "running" | "done" | "failed" | "stopped";
   startedAt: number;
   /** `made` when that run made the bot, absent when it only filled one already here. */
-  bots: { source: string; botId: string | null; made?: true; came: Counts; left: Counts }[];
+  bots: {
+    source: string;
+    botId: string | null;
+    made?: true;
+    /** For a bot already here: the tasks that run made for it, by id. */
+    added?: Record<string, unknown>;
+    came: Counts;
+    left: Counts;
+  }[];
 }
 interface Listed {
   botId: string;
@@ -57,6 +117,17 @@ async function pausedByBot(client: EngineClient): Promise<Map<string, number>> {
   } while (after !== null);
   return paused;
 }
+
+/** A bot the run made that isn't ready (its `left` has a `bot<Status>`): not here to open. */
+const notReady = (left: Counts | undefined) =>
+  Object.keys(left ?? {}).some((code) => /^bot[A-Z]/.test(code));
+
+/**
+ * The one check of which bots a window may see and undo: made by that run, given an id, and
+ * ready. `importResult` shows no other, and `importUndo` removes no other, whatever it is asked.
+ */
+const undoable = (bot: Result["bots"][number]) =>
+  bot.made === true && bot.botId !== null && !notReady(bot.left);
 
 export const IMPORT_COMMANDS = {
   async importHomes({ path }, { client }) {
@@ -93,6 +164,7 @@ export const IMPORT_COMMANDS = {
           chats,
           left,
           before,
+          ...(typeof bot.botId === "string" ? { botId: bot.botId } : {}),
           ...pick(bot.new),
         });
       }
@@ -100,53 +172,125 @@ export const IMPORT_COMMANDS = {
     }
     return { product, bots: bots.slice(0, MAX_IMPORT_BOTS) };
   },
-  async importStart({ home, path, bots, agent, pictures }, { client }) {
-    const { made } = await client.command("import.start", {
-      home,
-      ...(path === undefined ? {} : { path }),
-      bots,
-      agent,
-      ...(pictures === undefined ? {} : { pictures }),
-    });
-    return { importId: made[0] ?? "" };
+  async importStart({ home, path, bots, agent, pictures, stamp }, { client, signal }) {
+    onThisConnection(client, stamp, signal);
+    try {
+      const { made } = await client.command("import.start", {
+        home,
+        ...(path === undefined ? {} : { path }),
+        bots,
+        agent,
+        ...(pictures === undefined ? {} : { pictures }),
+      });
+      return { importId: made[0] ?? "" };
+    } catch (error) {
+      // Sent, and the engine's answer never fully came: said as such, with the import's id when
+      // its answer arrived and only the shell's catching up was lost. Never sent again from here.
+      if (!(error instanceof OutcomeUnknownError)) throw error;
+      const importId = error.made?.[0];
+      return importId === undefined
+        ? { importId: null, unconfirmed: true as const }
+        : { importId, unconfirmed: true as const };
+    }
   },
-  async importStop({ importId }, { client }) {
+  async importStop({ importId, stamp }, { client, signal }) {
+    onThisConnection(client, stamp, signal);
     await client.command("import.stop", { importId });
   },
   async importResult({ importId }, { client }) {
     const result = (await client.read("import.result", { importId })) as Result;
-    const paused = await pausedByBot(client);
+    // Routines are read only once the run has ended: a running one is asked about often.
+    const paused =
+      result.status === "running" ? new Map<string, number>() : await pausedByBot(client);
     return {
       id: result.id,
       status: result.status,
       // A bot the run made but that isn't ready (`left` has its `bot<Status>`) isn't here to open,
       // though the engine gives its id for Undo.
-      bots: result.bots.map(({ source, botId: given, came, left }) => {
-        const botId = Object.keys(left).some((code) => /^bot[A-Z]/.test(code)) ? null : given;
+      bots: result.bots.map(({ source, botId: given, came, left, added }) => {
+        const botId = notReady(left) ? null : given;
+        const chats = Object.keys(added ?? {}).length;
         return {
           source,
           botId,
           came,
           left,
           paused: botId === null ? 0 : (paused.get(botId) ?? 0),
+          ...(chats > 0 ? { added: chats } : {}),
         };
       }),
     };
   },
   // The bots of `sources` the run made, each removed with its chats and routines. Made by the run
   // is the engine's record (`made`), never a screen's. One an earlier run made, which this run only
-  // added to, stays; one already gone is left as it is.
-  async importUndo({ importId, sources }, { client }) {
+  // added to, stays, and loses only the chats this run made for it (`added`), but for one written
+  // in or changed since, which it keeps. One the engine no longer has (`BOT_GONE_REFUSALS`) counts
+  // as removed.
+  // Each removal is sent only while still on the connection the window wrote on, and Undo stops at
+  // the first bot it can't remove: not on that connection, refused (a bot at work), not sent, or
+  // sent with no confirmation, which it says as `unsure`. Refused before anything is sent, it throws.
+  async importUndo({ importId, sources, stamp }, { client, signal }) {
+    onThisConnection(client, stamp, signal);
     const result = (await client.read("import.result", { importId })) as Result;
+    if (result.status === "running") throw new Error(IMPORT_STILL_RUNNING);
     const chosen = new Set(sources);
-    for (const bot of result.bots) {
-      if (bot.made !== true || bot.botId === null || !chosen.has(bot.source)) continue;
+    const made = result.bots.filter((bot) => undoable(bot) && chosen.has(bot.source));
+    const filled = result.bots.filter(
+      (bot) => bot.made !== true && bot.added !== undefined && chosen.has(bot.source),
+    );
+    const total = made.length + filled.length;
+    let removed = 0;
+    let kept = 0;
+    let changed = 0;
+    const stoppedAt = (unsure: number) => ({
+      removed,
+      notRemoved: total - removed - unsure,
+      unsure,
+      ...(kept > 0 ? { kept } : {}),
+      ...(changed > 0 ? { changed } : {}),
+    });
+    for (const bot of made) {
+      if (!stillOnIt(client, stamp, signal)) return stoppedAt(0);
       try {
         await client.command("bot.remove", { botId: bot.botId });
       } catch (error) {
-        if (!(error instanceof EngineRefusal)) throw error;
+        // Answered, and only the shell's catching up lost: the engine took it.
+        const taken = error instanceof OutcomeUnknownError && error.made !== undefined;
+        if (error instanceof OutcomeUnknownError && !taken) return stoppedAt(1);
+        const gone = error instanceof EngineRefusal && BOT_GONE_REFUSALS.includes(error.reason);
+        if (!taken && !gone) return stoppedAt(0);
       }
+      removed += 1;
     }
+    // A bot already here counts once every chat the run added to it went, or stayed as written
+    // in or changed since; each chat's removal is sent and judged as a bot's is above.
+    for (const bot of filled) {
+      let written = 0;
+      let altered = 0;
+      for (const taskId of Object.keys(bot.added!)) {
+        if (!stillOnIt(client, stamp, signal)) return stoppedAt(0);
+        try {
+          await client.command("import.undo.task", { importId, taskId });
+        } catch (error) {
+          const taken = error instanceof OutcomeUnknownError && error.made !== undefined;
+          if (error instanceof OutcomeUnknownError && !taken) return stoppedAt(1);
+          const reason = error instanceof EngineRefusal ? error.reason : undefined;
+          if (reason === CHAT_WRITTEN_IN) written += 1;
+          else if (reason === CHAT_CHANGED) altered += 1;
+          else if (!taken && reason !== TASK_GONE) return stoppedAt(0);
+        }
+      }
+      kept += written;
+      changed += altered;
+      removed += 1;
+    }
+    return {
+      removed,
+      notRemoved: 0,
+      unsure: 0,
+      ...(kept > 0 ? { kept } : {}),
+      ...(changed > 0 ? { changed } : {}),
+    };
   },
 } satisfies Handlers;
 

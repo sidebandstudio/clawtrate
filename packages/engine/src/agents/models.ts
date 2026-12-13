@@ -96,7 +96,8 @@ export const MODELS_EMPTY_KEEP_MS = 60 * 60_000;
 /** What a look found of the program, as the record keeps it with the list it read. */
 export interface ReadFacts {
   version: string | null;
-  signedIn: boolean;
+  /** Null when the look said nothing of the sign-in, which is no evidence either way. */
+  signedIn: boolean | null;
   plan: string | null;
 }
 
@@ -139,12 +140,13 @@ export function whyReadModels(
 /** What a look saw, cleaned as every text from a program is. */
 export const seenOf = (given: {
   readonly version?: string;
-  readonly signedIn: boolean;
+  readonly signedIn?: boolean;
   readonly plan?: string;
 }): ReadFacts => {
   const text = (value: string | undefined) => {
     const cleaned = typeof value === "string" ? cleanText(value) : "";
     return cleaned === "" ? null : cleaned;
   };
-  return { version: text(given.version), signedIn: given.signedIn, plan: text(given.plan) };
+  const signedIn = typeof given.signedIn === "boolean" ? given.signedIn : null;
+  return { version: text(given.version), signedIn, plan: text(given.plan) };
 };

@@ -201,6 +201,8 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
   const engine = await startEngine({
     home,
     ownerSecret: makeSecret(),
+    // Its own unit's variable: the one thing that says no app holds this engine up.
+    runsOnItsOwn: options.env[SERVICE_ENV] === "1",
     ...(port === undefined ? {} : { port }),
     fixedPort: { fallback: DEFAULT_SERVE_PORT, free: portFree },
     agents,

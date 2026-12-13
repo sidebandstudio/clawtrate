@@ -137,9 +137,8 @@ export function messageBoxOptions(confirmation: Confirmation) {
 export type SetupControllerOptions = {
   client: ClawtrateClient;
   /**
-   * Pasted setup codes (setup.md §13, F-508): the socket a code's connect opens, which checks
-   * the address's TLS certificate for its name and never follows a redirect
-   * (`code-socket.ts`). Absent: this host takes no codes.
+   * Pasted setup codes (setup.md §13, F-508): the socket a code's connect opens. Absent: this
+   * host takes no codes.
    */
   codeSocket?: WebSocketFactory;
   /**

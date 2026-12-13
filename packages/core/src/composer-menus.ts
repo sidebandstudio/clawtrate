@@ -24,8 +24,9 @@
 // "@" lists the gateway's bots (`agents.list`, already in the state) and its
 // routines (`cron.list`). OpenClaw's structured `chat.send` `mentions` are
 // human profiles only, so a bot or routine is inserted as text ("@Marlow").
-// Then the threads the list holds (`threadMentionRows`): one chosen is linked, as
-// a thread dragged onto the composer is.
+// Then the threads the list holds (`atMenuRows`), with room kept for the
+// task's own bot's when there are more rows than a menu shows. One chosen is
+// linked, as a thread dragged onto the composer is.
 //
 // What a row shows is scrubbed of the credentials the client holds (`scrub`) before it is cut to
 // its bound, so no part of one is left; a row whose inserted text carries one is left out.
@@ -294,4 +295,38 @@ export function threadMentionRows(
         },
       ];
     });
+}
+
+/** The most rows a composer's menu shows at once. */
+export const MAX_SHOWN = 50;
+/** The most of the bot's own tasks a long "@" menu makes room for among the rows it shows. */
+const OWN_TASKS_SHOWN = 10;
+
+/**
+ * The "@" menu the composer shows: the menu's answer (its bots, routines and files), then the
+ * tasks, as `threadMentionRows` lists them. When that is more than `MAX_SHOWN` rows, the tasks of
+ * the bot the message is for (`botId`) go in among the answer's rows, so that up to
+ * `OWN_TASKS_SHOWN` of them are shown however many bots there are; the other bots' tasks follow.
+ */
+export function atMenuRows(
+  answer: readonly MenuRow[],
+  botId: string,
+  tasks: readonly Pick<Task, "key" | "botId" | "title" | "updatedAt">[],
+  gatewayId: string | null,
+  current: string,
+  botName: (botId: string) => string | null,
+  scrub: Scrub = none,
+): MenuRow[] {
+  const taskRows = (pick: (task: Pick<Task, "botId">) => boolean) =>
+    threadMentionRows(tasks.filter(pick), gatewayId, current, botName, scrub);
+  const rows = [...answer, ...taskRows(() => true)];
+  if (rows.length <= MAX_SHOWN) return rows;
+  const own = taskRows((task) => task.botId === botId);
+  const head = MAX_SHOWN - Math.min(own.length, OWN_TASKS_SHOWN);
+  return [
+    ...answer.slice(0, head),
+    ...own,
+    ...answer.slice(head),
+    ...taskRows((task) => task.botId !== botId),
+  ];
 }

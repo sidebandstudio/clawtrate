@@ -79,8 +79,6 @@
     - button "Instructions How it works, 4 lines · Personality, 1 line"
     - button "Memory"
     - 'button "Usage: 0 tokens this week. Open."': Usage 0 tokens this week
-    - heading "Runs on" [level=3]
-    - 'button "Where Johnny runs: Command setting: not set · Same setting as Quartermaster of the Family Calendar and Errands. Open."': "Where Johnny runs Command setting: not set · Same setting as Quartermaster of the Family Calendar and Errands"
     - heading "Recent changes" [level=4]
     - list:
       - listitem:

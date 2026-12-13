@@ -5,15 +5,19 @@ import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { avatarFor, choiceFromPicture, defaultAvatar } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { listedCreature, listedPictures } from "../../ui/src/import/run.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { makeHome, message, writeChat } from "../../import/test/make-home.ts";
-import { engine, peer, until } from "./engine.ts";
+import { makeHome, message, writeChat, writeEvents } from "../../import/test/make-home.ts";
+import { IMPORT_COMMANDS, IMPORT_MOVED, IMPORT_STILL_RUNNING } from "../src/commands/imports.ts";
+import { RETRY_FIRST_MS } from "../src/index.ts";
+import type { Viewer } from "../src/session.ts";
+import { engine, peer, stamp, until } from "./engine.ts";
 
-async function broughtOver() {
+/** A home's two bots brought over; `turns` scripts what their agent does when given a task. */
+async function broughtOver(turns: Parameters<typeof engine>[0] = []) {
   const made = makeHome();
-  const { address } = await engine([], {
+  const { address } = await engine(turns, {
     importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
   });
   const me = await peer(address);
@@ -42,11 +46,51 @@ async function broughtOver() {
     agent: "codex",
     pictures,
   });
+  if (importId === null) throw new Error("the start was not confirmed");
   // The run's counts are in the state while it runs, and leave it when it ends.
   await until(me.client, (state) => state.engineImport === undefined);
   const result = await me.apply({ type: "importResult", importId });
   expect(result.status).toBe("done");
   return { me, home, importId, result, preview, made };
+}
+
+/** Pebble brought over, then a second run that adds two new chats, "Seven" and "Eight", to it. */
+async function addedLater() {
+  const { me, home, result, made } = await broughtOver();
+  const pebble = result.bots[0]!;
+  const titles = () => (me.client.state.tasksByBot[pebble.botId!] ?? []).map((task) => task.title);
+  const earlier = titles();
+  const path = join(made.dir, "agents/main/agent/openclaw-agent.sqlite");
+  const later = async () => {
+    const run = await me.apply({
+      type: "importStart",
+      home,
+      bots: [pebble.source],
+      agent: "codex",
+    });
+    if (run.importId === null) throw new Error("the start was not confirmed");
+    await until(me.client, (state) => state.engineImport === undefined);
+    return {
+      importId: run.importId,
+      ...(await me.apply({ type: "importResult", importId: run.importId })),
+    };
+  };
+  const db = new DatabaseSync(path, { enableForeignKeyConstraints: false });
+  for (const [n, label] of ["Seven", "Eight"].entries()) {
+    const rows = [
+      { seq: 1, event: message(`c${n}a`, "user", "Ping") },
+      { seq: 2, event: message(`c${n}b`, "assistant", "Pong") },
+    ];
+    const entry = { sessionId: `s-c${n}`, label, updatedAt: 12 + n };
+    writeChat(db, `agent:main:discord:channel:${7 + n}`, entry, [{ id: `s-c${n}`, rows }]);
+  }
+  db.close();
+  const second = await later();
+  expect(second.bots[0]!.botId).toBe(pebble.botId);
+  expect(second.bots[0]!.came.chats).toBe(2);
+  expect(second.bots[0]!.added).toBe(2);
+  await until(me.client, () => titles().length === earlier.length + 2);
+  return { me, pebble, titles, earlier, path, later, second };
 }
 
 describe("bringing bots over through the client", () => {
@@ -110,7 +154,9 @@ describe("bringing bots over through the client", () => {
   it("undoes only the bots that run made", async () => {
     const { me, importId, result } = await broughtOver();
     const [pebble, scout] = result.bots.map((bot) => bot.botId!);
-    await me.apply({ type: "importUndo", importId, sources: [result.bots[0]!.source] });
+    expect(
+      await me.apply({ type: "importUndo", importId, sources: [result.bots[0]!.source] }),
+    ).toEqual({ removed: 1, notRemoved: 0, unsure: 0 });
     const left = await until(
       me.client,
       (state) => !state.bots.some((bot) => bot.id === pebble) && state.bots,
@@ -118,43 +164,42 @@ describe("bringing bots over through the client", () => {
     expect(left.map((bot) => bot.id)).toEqual([scout]);
   });
 
-  it("Undo of a later run that only added chats leaves a bot an earlier run made", async () => {
-    const { me, home, result, made } = await broughtOver();
-    const pebble = result.bots[0]!;
-    // A new chat in Pebble's home since: the second run adds it to the Pebble already here.
-    const db = new DatabaseSync(join(made.dir, "agents/main/agent/openclaw-agent.sqlite"), {
-      enableForeignKeyConstraints: false,
-    });
-    const rows = [
-      { seq: 1, event: message("c1", "user", "Ping") },
-      { seq: 2, event: message("c2", "assistant", "Pong") },
-    ];
-    writeChat(db, "agent:main:discord:channel:7", { sessionId: "s-c", updatedAt: 12 }, [
-      { id: "s-c", rows },
-    ]);
-    db.close();
-    const again = await me.apply({
-      type: "importStart",
-      home,
-      bots: [pebble.source],
-      agent: "codex",
-    });
-    await until(me.client, (state) => state.engineImport === undefined);
-    const second = await me.apply({ type: "importResult", importId: again.importId });
-    expect(second.bots[0]!.botId).toBe(pebble.botId);
-    expect(second.bots[0]!.came.chats).toBe(1);
-    await me.apply({ type: "importUndo", importId: again.importId, sources: [pebble.source] });
-    await me.apply({ type: "refreshAccounts" });
+  it("Undo of a later run that only added chats removes those it can and leaves the bot", async () => {
+    const { me, pebble, titles, earlier, path, later, second } = await addedLater();
+    // One more message in "Seven" since, which a third run brings into its chat here.
+    const more = new DatabaseSync(path, { enableForeignKeyConstraints: false });
+    writeEvents(more, "s-c0", [{ seq: 3, event: message("c0c", "user", "And later") }]);
+    more.close();
+    expect((await later()).bots[0]!.added).toBeUndefined();
+    expect(
+      await me.apply({ type: "importUndo", importId: second.importId, sources: [pebble.source] }),
+    ).toEqual({ removed: 1, notRemoved: 0, unsure: 0, kept: 1 });
+    await until(me.client, () => !titles().includes("Eight"));
+    expect(titles().sort()).toEqual([...earlier, "Seven"].sort());
     expect(me.client.state.bots.map((bot) => bot.id)).toContain(pebble.botId);
   });
 
-  it("a later run shows a bot already here, with only what is new", async () => {
-    const { me, home } = await broughtOver();
+  it("Undo keeps a chat the person changed after it was brought over, and counts it apart", async () => {
+    const { me, pebble, titles, earlier, second } = await addedLater();
+    const eight = me.client.state.tasksByBot[pebble.botId!]!.find(
+      (task) => task.title === "Eight",
+    )!;
+    await me.apply({ type: "pinTask", key: eight.key, pinned: true, stamp: stamp(me.client) });
+    expect(
+      await me.apply({ type: "importUndo", importId: second.importId, sources: [pebble.source] }),
+    ).toEqual({ removed: 1, notRemoved: 0, unsure: 0, changed: 1 });
+    await until(me.client, () => !titles().includes("Seven"));
+    expect(titles().sort()).toEqual([...earlier, "Eight"].sort());
+  });
+
+  it("a later run shows a bot already here, which one it is, with only what is new", async () => {
+    const { me, home, preview, result } = await broughtOver();
+    expect(preview.bots.map((bot) => "botId" in bot)).toEqual([false, false]);
     const again = await me.apply({ type: "importPreview", home });
-    expect(again.bots.map((bot) => [bot.before, bot.new?.chats])).toEqual([
-      [true, 0],
-      [true, 0],
-    ]);
+    expect(again.bots.map((bot) => [bot.before, bot.botId, bot.new?.chats])).toEqual(
+      result.bots.map((bot) => [true, bot.botId, 0]),
+    );
+    expect(result.bots.every((bot) => typeof bot.botId === "string")).toBe(true);
   });
 
   it("brings bots over from a folder the person chose, its path going with each call", async () => {
@@ -176,9 +221,439 @@ describe("bringing bots over through the client", () => {
     const bots = preview.bots.map((bot) => bot.source);
     expect(bots).toHaveLength(2);
     const { importId } = await me.apply({ type: "importStart", home, path, bots, agent: "codex" });
+    if (importId === null) throw new Error("the start was not confirmed");
     await until(me.client, (state) => state.engineImport === undefined);
     expect((await me.apply({ type: "importResult", importId })).status).toBe("done");
     // Without the folder, the engine doesn't know the home.
     await expect(me.apply({ type: "importPreview", home })).rejects.toThrow();
+  });
+});
+
+describe("a bringing over's writes, on the connection they were asked on", () => {
+  /** The client's connection now, as a window would have stamped it. */
+  const stampOf = (state: {
+    connection: { gatewayId: string | null; target: number; connectedAt: number | null };
+  }) => ({
+    gatewayId: state.connection.gatewayId,
+    target: state.connection.target,
+    connectedAt: state.connection.connectedAt,
+  });
+
+  it("refuses a start asked on another connection, and starts nothing", async () => {
+    const made = makeHome();
+    const { address } = await engine([], {
+      importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
+    });
+    const me = await peer(address);
+    const [home] = await me.apply({ type: "importHomes" });
+    const bots = (await me.apply({ type: "importPreview", home: home!.id })).bots.map(
+      (bot) => bot.source,
+    );
+    const now = stampOf(me.client.state);
+    for (const stale of [
+      { ...now, gatewayId: "another-engine" },
+      { ...now, target: now.target + 1 },
+      { ...now, connectedAt: (now.connectedAt ?? 0) - 1 },
+    ]) {
+      await expect(
+        me.apply({ type: "importStart", home: home!.id, bots, agent: "codex", stamp: stale }),
+      ).rejects.toThrow(IMPORT_MOVED);
+    }
+    expect(me.client.state.engineImport).toBeUndefined();
+    expect(me.client.state.bots).toEqual([]);
+    // On the connection it is on, it starts.
+    const { importId } = await me.apply({
+      type: "importStart",
+      home: home!.id,
+      bots,
+      agent: "codex",
+      stamp: now,
+    });
+    expect(importId).not.toBe("");
+  });
+
+  it("refuses an undo or a stop asked on another connection, and removes nothing", async () => {
+    const { me, importId, result } = await broughtOver();
+    const stale = { ...stampOf(me.client.state), gatewayId: "another-engine" };
+    const sources = result.bots.map((bot) => bot.source);
+    await expect(me.apply({ type: "importUndo", importId, sources, stamp: stale })).rejects.toThrow(
+      IMPORT_MOVED,
+    );
+    await expect(me.apply({ type: "importStop", importId, stamp: stale })).rejects.toThrow(
+      IMPORT_MOVED,
+    );
+    const ids = result.bots.map((bot) => bot.botId);
+    expect(ids.every((id) => me.client.state.bots.some((bot) => bot.id === id))).toBe(true);
+  });
+
+  it("refuses a start whose viewer went before it was handled, or sent while not connected", async () => {
+    const made = makeHome();
+    const { address } = await engine([], {
+      importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
+    });
+    const me = await peer(address);
+    const [home] = await me.apply({ type: "importHomes" });
+    const bots = (await me.apply({ type: "importPreview", home: home!.id })).bots.map(
+      (bot) => bot.source,
+    );
+    const start = { type: "importStart", home: home!.id, bots, agent: "codex" } as const;
+    // Its viewer gone between the window's write and its handling: nothing goes out.
+    const gone = me.apply({ ...start, stamp: stampOf(me.client.state) });
+    me.session.dispose();
+    await expect(gone).rejects.toThrow(IMPORT_MOVED);
+    // While the connection is down, its stamp unchanged: refused, not held to go out later.
+    const other = await peer(address);
+    const stamp = stampOf(other.client.state);
+    other.sockets.at(-1)!.socket.terminate();
+    await until(other.client, (state) => state.connection.status !== "connected");
+    await expect(other.apply({ ...start, stamp })).rejects.toThrow(IMPORT_MOVED);
+    const sent = [...me.sockets, ...other.sockets].flatMap((socket) => socket.sent);
+    expect(sent.filter((frame) => frame.kind === "import.start")).toEqual([]);
+  });
+
+  it("leaves a bot at work alone and says it wasn't removed, and a later press removes it once idle", async () => {
+    const waits = [{ type: "ask", id: "w", kind: "question", prompt: "Still there?" }] as const;
+    const { me, importId, result } = await broughtOver([[...waits]]);
+    const [pebble, scout] = result.bots.map((bot) => bot.botId!);
+    const here = (botId: string | undefined) =>
+      me.client.state.bots.some((bot) => bot.id === botId);
+    const undo = (sources: string[]) =>
+      me.apply({ type: "importUndo", importId, sources, stamp: stampOf(me.client.state) });
+    const both = result.bots.map((bot) => bot.source);
+    // Scout is at work on a task, waiting on a question.
+    const { key } = await me.apply({
+      type: "createTask",
+      botId: scout!,
+      text: "Wait for an answer.",
+      label: null,
+    });
+    const question = await until(me.client, (state) => state.transcripts[key]?.questions[0]);
+    // Alone, it isn't removed, and it is still there.
+    expect(await undo([result.bots[1]!.source])).toEqual({
+      removed: 0,
+      notRemoved: 1,
+      unsure: 0,
+    });
+    expect(here(scout)).toBe(true);
+    // With Pebble, Pebble goes and Scout stays: one of two.
+    expect(await undo(both)).toEqual({ removed: 1, notRemoved: 1, unsure: 0 });
+    await until(me.client, () => !here(pebble));
+    expect(here(scout)).toBe(true);
+    // Pressed again while Scout still works: Pebble, which the engine no longer has, counts as gone.
+    expect(await undo(both)).toEqual({ removed: 1, notRemoved: 1, unsure: 0 });
+    // Once its task is done, a press removes it.
+    await me.apply({
+      type: "answerQuestion",
+      key,
+      questionId: question.id,
+      answers: { answer: ["Yes"] },
+    });
+    await until(me.client, (state) => {
+      const run = state.transcripts[key]?.runs[0]?.state;
+      return run !== undefined && run !== "running" && run !== "waiting";
+    });
+    expect(await undo(both)).toEqual({ removed: 2, notRemoved: 0, unsure: 0 });
+    await until(me.client, () => !here(scout));
+  });
+
+  it.each([
+    ["never came", false],
+    ["came, and only the shell was lost", true],
+  ])(
+    "says a start whose answer %s is unconfirmed, with the import's id only when its answer came",
+    async (_, answered) => {
+      const made = makeHome();
+      const { address } = await engine([], {
+        importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
+      });
+      const me = await peer(address, { reconnect: false });
+      const [home] = await me.apply({ type: "importHomes" });
+      const bots = (await me.apply({ type: "importPreview", home: home!.id })).bots.map(
+        (bot) => bot.source,
+      );
+      let taken: string | undefined;
+      // Held from the window: the start's answer, or every shell after it.
+      me.hold.when = (frame) => {
+        if (frame.t === "result" && frame.ok === true) taken = (frame.made as string[])[0];
+        return answered ? frame.t === "shell" : frame.t === "result";
+      };
+      const outcome = me.apply({
+        type: "importStart",
+        home: home!.id,
+        bots,
+        agent: "codex",
+        stamp: stampOf(me.client.state),
+      });
+      await vi.waitFor(() => expect(answered ? taken : me.hold.frames.length > 0).toBeTruthy());
+      me.session.dispose();
+      me.client.stop();
+      // The engine did take it: its import ran, sent once.
+      expect(await outcome).toEqual(
+        answered ? { importId: taken, unconfirmed: true } : { importId: null, unconfirmed: true },
+      );
+      const sent = me.sockets.flatMap((socket) => socket.sent);
+      expect(sent.filter((frame) => frame.kind === "import.start")).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ["never came", { removed: 0, notRemoved: 1, unsure: 1 }],
+    ["came, and only the shell was lost", { removed: 1, notRemoved: 1, unsure: 0 }],
+  ])("says a removal whose answer %s is unsure, or taken, and sends no other", async (_, said) => {
+    const { me, importId, result } = await broughtOver();
+    const sources = result.bots.map((bot) => bot.source);
+    const stamp = stampOf(me.client.state);
+    let answered = false;
+    me.hold.when = (frame) => {
+      if (frame.t === "result") answered = true;
+      return said.unsure === 1 ? frame.t === "result" : frame.t === "shell";
+    };
+    const undo = me.apply({ type: "importUndo", importId, sources, stamp });
+    await vi.waitFor(() => expect(answered).toBe(true));
+    me.session.dispose();
+    me.client.stop();
+    expect(await undo).toEqual(said);
+    const sent = me.sockets.flatMap((socket) => socket.sent);
+    expect(sent.filter((frame) => frame.kind === "bot.remove")).toHaveLength(1);
+  });
+
+  it.each([
+    ["never came", { removed: 0, notRemoved: 0, unsure: 1 }],
+    ["came, and only the shell was lost", { removed: 1, notRemoved: 0, unsure: 0 }],
+  ])("says a bot's last chat removal whose answer %s is unsure, or taken", async (_, said) => {
+    const { me, pebble, second } = await addedLater();
+    const sent = () =>
+      me.sockets
+        .flatMap((socket) => socket.sent)
+        .filter((frame) => frame.kind === "import.undo.task");
+    let answered = false;
+    // The first chat's removal goes through; the second's answer, or every shell after it, is held.
+    me.hold.when = (frame) => {
+      const next = sent()[1]?.id;
+      if (frame.t === "result" && next !== undefined && frame.id === next) answered = true;
+      return said.unsure === 1
+        ? frame.t === "result" && frame.id === next
+        : frame.t === "shell" && next !== undefined;
+    };
+    const undo = me.apply({
+      type: "importUndo",
+      importId: second.importId,
+      sources: [pebble.source],
+      stamp: stampOf(me.client.state),
+    });
+    await vi.waitFor(() => expect(answered).toBe(true));
+    me.session.dispose();
+    me.client.stop();
+    expect(await undo).toEqual(said);
+    expect(sent()).toHaveLength(2);
+  });
+
+  it("stops between two chats of one bot once the viewer goes, and says the bot wasn't removed", async () => {
+    const { me, pebble, titles, earlier, second } = await addedLater();
+    const sent = () =>
+      me.sockets
+        .flatMap((socket) => socket.sent)
+        .filter((frame) => frame.kind === "import.undo.task");
+    me.hold.when = (frame) => frame.t === "result" && frame.id === sent()[0]?.id;
+    const undo = me.apply({
+      type: "importUndo",
+      importId: second.importId,
+      sources: [pebble.source],
+      stamp: stampOf(me.client.state),
+    });
+    await until(me.client, () => me.hold.frames.length > 0);
+    me.session.dispose();
+    me.hold.when = null;
+    for (const held of me.hold.frames.splice(0)) held.deliver();
+    expect(await undo).toEqual({ removed: 0, notRemoved: 1, unsure: 0 });
+    expect(sent()).toHaveLength(1);
+    await until(me.client, () => titles().length === earlier.length + 1);
+  });
+
+  it.each([
+    ["confirmed", { removed: 0, notRemoved: 1, unsure: 0 }],
+    ["taken, with only its shell update lost", { removed: 0, notRemoved: 1, unsure: 0 }],
+    ["never answered", { removed: 0, notRemoved: 0, unsure: 1 }],
+  ])(
+    "sends a bot's second chat to no other machine when the app switches after its first was %s",
+    async (how, said) => {
+      const { me, titles, earlier, pebble, second } = await addedLater();
+      const elsewhere = await engine([]);
+      const here = me.client.state.connection.gatewayUrl!;
+      const sent = () =>
+        me.sockets
+          .flatMap((socket) => socket.sent)
+          .filter((frame) => frame.kind === "import.undo.task");
+      let answered = false;
+      let shellSince = false;
+      // The first chat's answer is held, or the shell after it, so the switch lands before the
+      // second chat would go.
+      me.hold.when = (frame) => {
+        if (frame.t === "result") answered = true;
+        if (frame.t === "shell" && answered) shellSince = true;
+        return how === "never answered" ? frame.t === "result" : frame.t === "shell";
+      };
+      const undo = me.apply({
+        type: "importUndo",
+        importId: second.importId,
+        sources: [pebble.source],
+        stamp: stampOf(me.client.state),
+      });
+      await vi.waitFor(() => expect(how === "confirmed" ? shellSince : answered).toBe(true));
+      // Confirmed: the shell reaches the client, and the switch comes before Undo goes on.
+      if (how === "confirmed") for (const held of me.hold.frames.splice(0)) held.deliver();
+      void me.client.connect({ url: elsewhere.address });
+      me.hold.when = null;
+      expect(await undo).toEqual(said);
+      expect(sent()).toHaveLength(1);
+      // Back on the first machine, where what waits would go again on the welcome: nothing does,
+      // and the second chat is still there.
+      await me.client.connect({ url: here });
+      await until(me.client, () => titles().length === earlier.length + 1);
+      expect(sent()).toHaveLength(1);
+    },
+  );
+
+  it("refuses an Undo of an import that is still running, before removing anything", async () => {
+    const commands: string[] = [];
+    const client = {
+      state: { connection: { status: "connected", gatewayId: "e", target: 1, connectedAt: 1 } },
+      read: async () => ({
+        id: "i1",
+        status: "running",
+        startedAt: 1,
+        bots: [{ source: "s", botId: "b", made: true, came: {}, left: {} }],
+      }),
+      command: async (kind: string) => {
+        commands.push(kind);
+        return { sequence: 1, made: [] };
+      },
+    };
+    const viewer = { client, signal: new AbortController().signal } as unknown as Viewer;
+    const stamp = { gatewayId: "e", target: 1, connectedAt: 1 };
+    await expect(
+      IMPORT_COMMANDS.importUndo(
+        { type: "importUndo", importId: "i1", sources: ["s"], stamp },
+        viewer,
+      ),
+    ).rejects.toThrow(IMPORT_STILL_RUNNING);
+    expect(commands).toEqual([]);
+  });
+
+  it.each([
+    ["one it couldn't make", { botFailed: 1 }, ["pebble"]],
+    ["two ready ones", {}, ["pebble", "scout"]],
+  ])(
+    "removes only bots a window may see, %s included, whatever it is asked",
+    async (_, left, removed) => {
+      const commands: string[] = [];
+      const bots = [
+        { source: "a", botId: "pebble", made: true, came: {}, left: {} },
+        { source: "b", botId: "scout", made: true, came: {}, left },
+        { source: "c", botId: "already", came: {}, left: {} },
+      ];
+      const client = {
+        state: { connection: { status: "connected", gatewayId: "e", target: 1, connectedAt: 1 } },
+        read: async () => ({ id: "i1", status: "done", startedAt: 1, bots }),
+        command: async (_kind: string, payload: { botId: string }) => {
+          commands.push(payload.botId);
+          return { sequence: 1, made: [] };
+        },
+      };
+      const viewer = { client, signal: new AbortController().signal } as unknown as Viewer;
+      const stamp = { gatewayId: "e", target: 1, connectedAt: 1 };
+      await IMPORT_COMMANDS.importUndo(
+        { type: "importUndo", importId: "i1", sources: ["a", "b", "c"], stamp },
+        viewer,
+      );
+      expect(commands).toEqual(removed);
+    },
+  );
+
+  it("is the same import when the transport sends a cut-off start again under its id", async () => {
+    const made = makeHome();
+    const { address } = await engine([], {
+      importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
+    });
+    const me = await peer(address);
+    const [home] = await me.apply({ type: "importHomes" });
+    const bots = (await me.apply({ type: "importPreview", home: home!.id })).bots.map(
+      (bot) => bot.source,
+    );
+    // Cut right after the start goes: the engine may have taken it, the answer is lost.
+    me.cut.after = (frame) => frame.kind === "import.start";
+    const starting = me.apply({
+      type: "importStart",
+      home: home!.id,
+      bots,
+      agent: "codex",
+      stamp: stampOf(me.client.state),
+    });
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.clock.advance(2 * RETRY_FIRST_MS);
+    const { importId } = await starting;
+    // Sent twice under one id; the engine's record gives back its one receipt: one import.
+    const ids = me.sockets
+      .flatMap(({ sent }) => sent)
+      .filter((frame) => frame.kind === "import.start")
+      .map((frame) => frame.id);
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).toBe(ids[0]);
+    expect(importId).not.toBeNull();
+    await until(me.client, (state) => state.engineImport === undefined && state.bots.length === 2);
+    expect((await me.apply({ type: "importResult", importId: importId! })).status).toBe("done");
+    expect(me.client.state.bots).toHaveLength(2);
+  });
+
+  it("sends a cut-off start to no other engine at the same address, and says it is unconfirmed", async () => {
+    const made = makeHome();
+    const importFrom = { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } };
+    const old = await engine([], { importFrom });
+    const me = await peer(old.address);
+    const [home] = await me.apply({ type: "importHomes" });
+    const bots = (await me.apply({ type: "importPreview", home: home!.id })).bots.map(
+      (bot) => bot.source,
+    );
+    me.cut.after = (frame) => frame.kind === "import.start";
+    const starting = me.apply({
+      type: "importStart",
+      home: home!.id,
+      bots,
+      agent: "codex",
+      stamp: stampOf(me.client.state),
+    });
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    await old.close();
+    await engine([], { port: old.port, importFrom });
+    me.clock.advance(2 * RETRY_FIRST_MS);
+    expect(await starting).toEqual({ importId: null, unconfirmed: true });
+    expect(me.sockets.at(-1)!.sent.some((frame) => frame.kind === "import.start")).toBe(false);
+  });
+
+  it("removes each bot only while still on the connection, and says how many went when it stops", async () => {
+    const { me, importId, result } = await broughtOver();
+    const sources = result.bots.map((bot) => bot.source);
+    const removes = () =>
+      me.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.kind === "bot.remove");
+    // The first removal's answer is held, and the viewer goes meanwhile.
+    me.hold.when = (frame) => frame.t === "result";
+    const undo = me.apply({
+      type: "importUndo",
+      importId,
+      sources,
+      stamp: stampOf(me.client.state),
+    });
+    await until(me.client, () => me.hold.frames.length > 0);
+    me.session.dispose();
+    me.hold.when = null;
+    for (const held of me.hold.frames.splice(0)) held.deliver();
+    expect(await undo).toEqual({ removed: 1, notRemoved: 1, unsure: 0 });
+    expect(removes()).toHaveLength(1);
+    // The other bot is still there.
+    const ids = result.bots.map((bot) => bot.botId);
+    await until(
+      me.client,
+      (state) => ids.filter((id) => state.bots.some((bot) => bot.id === id)).length === 1,
+    );
   });
 });

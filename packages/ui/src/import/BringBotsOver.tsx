@@ -19,14 +19,17 @@ import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AGENT_FACTS, FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import { requestBringOver } from "./door.ts";
 import {
+  addedChats,
   botStates,
   connectedEngine,
   listedCreature,
   foundByProduct,
   noticeOf,
   readyAgents,
+  runEnded,
   runsOn,
   tickedAtFirst,
+  unsureLine,
   type BringOver,
   type BringRun,
   type Found,
@@ -92,25 +95,26 @@ function Head({
 }
 
 /**
- * A bot's face: the creature it is listed and brought over as, then its own once it is here and its
+ * A bot's face. One already here (`listed.before`) is drawn as the bots list draws it. One this
+ * bringing over makes is the creature it is listed and brought over as, then its own once its
  * picture is read, so it never shows another creature in between.
  */
 function Face({
-  source,
+  listed,
   bot,
   landed,
 }: {
-  source: string;
+  listed: ImportBotPreview;
   bot?: Bot | undefined;
   landed?: boolean;
 }) {
   return (
     <span className="bring-face" data-landed={landed ? "" : undefined}>
-      {bot?.avatarUrl ? (
+      {bot !== undefined && (bot.avatarUrl || listed.before) ? (
         <Avatar bot={bot} className="bring-avatar" />
       ) : (
         <span className="avatar bring-avatar" aria-hidden="true">
-          <Creature choice={listedCreature(source)} />
+          <Creature choice={listedCreature(listed.source)} />
         </span>
       )}
     </span>
@@ -179,7 +183,12 @@ function Sources({
             <div className="fr-grow">
               <p className="fr-name" role="status">
                 {ready ? (
-                  W.noneFoundOn(where)
+                  // OpenClaw is named only where its home was found, empty.
+                  homes.some((home) => home.product === "openclaw") ? (
+                    W.noneFoundOn(where)
+                  ) : (
+                    W.noneFound(where)
+                  )
                 ) : failed ? (
                   W.cantLook(where)
                 ) : (
@@ -210,16 +219,16 @@ function Sources({
                 <AgentLogo logo={home.product} className="fr-mark" />
                 <div className="fr-grow">
                   <p className="fr-name">{homeName(home.product, home.name)}</p>
-                  {looking ? (
-                    // Read again: the wait shows, and its end, when the line comes back.
-                    <p className="fr-line">
+                  {/* Read again: the wait shows, and its end is heard when the line comes back. */}
+                  <p className="fr-line" aria-live="polite">
+                    {looking ? (
                       <span className="fr-shim">{W.lookingAgain}</span>
-                    </p>
-                  ) : home.bots === null ? (
-                    <p className="fr-line">{stop}</p>
-                  ) : (
-                    <p className="fr-line">{W.onThisComputer(home.bots.length, where)}</p>
-                  )}
+                    ) : home.bots === null ? (
+                      stop
+                    ) : (
+                      W.onThisComputer(home.bots.length, where)
+                    )}
+                  </p>
                 </div>
                 <button
                   type="button"
@@ -313,11 +322,17 @@ export function FolderNote({ note, typed = false }: { note: ChosenNote | null; t
         ? typed
           ? W.folderRefusedTyped
           : W.folderRefused
-        : note === "failed"
-          ? W.folderFailed
-          : note === "interrupted"
-            ? W.folderInterrupted
-            : W.folderEmpty}
+        : note === "link"
+          ? typed
+            ? W.folderLinkTyped
+            : W.folderLink
+          : note === "missing"
+            ? W.folderMissing
+            : note === "failed"
+              ? W.folderFailed
+              : note === "interrupted"
+                ? W.folderInterrupted
+                : W.folderEmpty}
     </p>
   );
 }
@@ -326,11 +341,14 @@ export function FolderNote({ note, typed = false }: { note: ChosenNote | null; t
 function Choose({
   home,
   ready,
+  bots,
   where,
   onBring,
 }: {
   home: FoundHome & { bots: ImportBotPreview[] };
   ready: readonly EngineAgentKind[];
+  /** The bots here: one a source was brought over to before is drawn as itself. */
+  bots: readonly Bot[];
   where: string;
   onBring: (bots: BringRun["bots"]) => void;
 }) {
@@ -369,7 +387,7 @@ function Choose({
                 aria-label={bot.name}
                 onChange={() => toggle(bot.source)}
               />
-              <Face source={bot.source} />
+              <Face listed={bot} bot={bots.find((each) => each.id === bot.botId)} />
               <div className="fr-grow">
                 <p className="fr-name">{bot.name}</p>
                 <p className="fr-line">{chooseLine(bot, anyBefore)}</p>
@@ -442,15 +460,25 @@ function Bringing({
   run,
   running,
   bots,
+  where,
   onStop,
+  onCheckAgain,
 }: {
   run: BringRun;
   running: EngineImport | undefined;
   bots: readonly Bot[];
+  where: string;
   onStop: () => void;
+  onCheckAgain: () => void;
 }) {
   const states = botStates(run, running);
   const ids = botIds(run);
+  // For its face alone, until its result names it: a bot brought over before, by the preview's id.
+  // Whether it is here, and everything said or done about it, waits for the result.
+  const faceId = (bot: ImportBotPreview) =>
+    ids.get(bot.source) ?? (bot.before ? bot.botId : undefined);
+  // Its end not known: only a bot a read confirmed is said to be here; nothing is next.
+  const unknown = run.unsettled !== undefined;
   return (
     <>
       <ul className="fr-card">
@@ -461,17 +489,13 @@ function Bringing({
             <li
               key={bot.source}
               className="fr-row bring-row"
-              data-next={state === "next" ? "" : undefined}
+              data-next={state === "next" && !unknown ? "" : undefined}
               data-testid="bring-landing"
             >
-              <Face
-                source={bot.source}
-                bot={bots.find((each) => each.id === ids.get(bot.source))}
-                landed={here}
-              />
+              <Face listed={bot} bot={bots.find((each) => each.id === faceId(bot))} landed={here} />
               <div className="fr-grow">
                 <p className="fr-name">{bot.name}</p>
-                {typeof state === "object" ? (
+                {unknown && !here ? null : typeof state === "object" ? (
                   <>
                     <p className="fr-line">{W.chatsOf(state.done, state.total)}</p>
                     <div className="bring-bar" aria-hidden="true">
@@ -492,9 +516,24 @@ function Bringing({
           );
         })}
       </ul>
+      {run.stopNote && (
+        <p className="other-fine bring-fine" role="status" data-testid="bring-stop-note">
+          {run.stopNote === "running" ? W.stopStillRunning : W.stopUnsure}
+        </p>
+      )}
+      {run.unsettled !== undefined && (
+        <p className="other-fine bring-fine" role="status" data-testid="bring-check-failed">
+          {W.checkFailed(where)}
+        </p>
+      )}
       <div className="bring-foot">
-        <p className="fr-line">{W.canClose}</p>
+        {!unknown && <p className="fr-line">{W.canClose}</p>}
         <span className="fr-sp" />
+        {run.unsettled !== undefined && (
+          <button type="button" className="button" data-size="sm" onClick={onCheckAgain}>
+            {W.checkAgain}
+          </button>
+        )}
         <button
           type="button"
           className="button"
@@ -517,6 +556,75 @@ const botIds = (run: BringRun): Map<string, string> =>
       .flatMap((bot) => (bot.botId === null ? [] : [[bot.source, bot.botId] as const])),
   );
 
+/** Whether an Undo stopped before it was sure of every bot: it removed some, or isn't sure. */
+const undoStopped = (run: BringRun): boolean =>
+  !run.undoing && (run.undone !== undefined || (run.unsure?.length ?? 0) > 0);
+
+/** Whether the bringing over still holds an Undo's outcome a later press settles. */
+const owesUndo = (run: BringRun): boolean => undoStopped(run) || (run.went?.length ?? 0) > 0;
+
+/**
+ * What the landed panel and its drill-down show. Once an Undo has run or is running, one set:
+ * a bot it isn't sure of, by name alone, and the bots the bot list still has; only those still
+ * listed give the totals, the routines' note and what stayed behind. Otherwise every bot the run
+ * brought, as it landed.
+ */
+function shown(run: BringRun, bots: readonly Bot[]) {
+  const ids = botIds(run);
+  const went = new Set(run.went ?? []);
+  const unsure = run.unsure ?? [];
+  const guarded = run.undoing || owesUndo(run);
+  const listed = new Set(bots.map((bot) => bot.id));
+  const rows = run.bots.filter((bot) => {
+    const botId = ids.get(bot.source);
+    if (botId === undefined || went.has(bot.source)) return false;
+    return !guarded || unsure.includes(bot.source) || listed.has(botId);
+  });
+  const counted = run.results
+    .flatMap((each) => each.bots)
+    .filter(
+      (bot) =>
+        !guarded || (rows.some((row) => row.source === bot.source) && !unsure.includes(bot.source)),
+    );
+  const left: Record<string, number> = {};
+  for (const bot of counted)
+    for (const [code, n] of Object.entries(bot.left)) left[code] = (left[code] ?? 0) + n;
+  return { ids, unsure, rows, counted, left };
+}
+
+/**
+ * A start the engine never confirmed, with the sheet open: the bots an earlier run brought are
+ * listed as information, and it says the import may still be running; nothing to press but Close.
+ */
+function StartUnsure({ run, bots, where }: { run: BringRun; bots: readonly Bot[]; where: string }) {
+  const ids = botIds(run);
+  const here = run.bots.filter((bot) => ids.has(bot.source));
+  return (
+    <>
+      {here.length > 0 && (
+        <ul className="fr-card">
+          {here.map((bot) => (
+            <li key={bot.source} className="fr-row bring-row" data-testid="bring-here">
+              <Face
+                listed={bot}
+                bot={bots.find((each) => each.id === ids.get(bot.source))}
+                landed
+              />
+              <div className="fr-grow">
+                <p className="fr-name">{bot.name}</p>
+                <p className="fr-line">{cameLine(run, bot.source, bot)}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="other-fine bring-fine" role="status" data-testid="bring-start-unsure">
+        {W.startUnsure(where)}
+      </p>
+    </>
+  );
+}
+
 /** Panel 5: the bots that are here, Open each; what stayed behind; Undo while the sheet is open. */
 function Landed({
   run,
@@ -533,29 +641,37 @@ function Landed({
   onUndo: () => void;
   onDone: () => void;
 }) {
-  const ids = botIds(run);
-  const here = run.bots.filter((bot) => ids.has(bot.source));
-  const results = run.results.flatMap((each) => each.bots);
-  const left: Record<string, number> = {};
-  for (const bot of results)
-    for (const [code, n] of Object.entries(bot.left)) left[code] = (left[code] ?? 0) + n;
+  // An Undo that stopped or runs: the bots it removed are gone from the list, one it isn't sure of
+  // is said by its name alone, and only a bot the bot list still has is shown, counted or opened.
+  const { ids, unsure, rows: here, counted, left } = shown(run, bots);
   const { total } = leftGroups(left, run.product);
-  const paused = results.some((bot) => (bot.came.schedules ?? 0) > 0 && bot.paused > 0);
-  const canUndo = run.bots.some((bot) => !bot.before && ids.has(bot.source));
+  const paused = counted.some((bot) => (bot.came.schedules ?? 0) > 0 && bot.paused > 0);
+  // An agent's run whose start was never confirmed leaves nothing this sheet may undo.
+  const canUndo =
+    run.unconfirmed !== true &&
+    (run.bots.some((bot) => !bot.before && ids.has(bot.source)) || addedChats(run) > 0);
   return (
     <>
       {here.length > 0 && (
         <ul className="fr-card">
           {here.map((bot) => {
             const botId = ids.get(bot.source)!;
+            const unconfirmed = unsure.includes(bot.source);
+            const openable = !unconfirmed;
             return (
               <li key={bot.source} className="fr-row bring-row" data-testid="bring-here">
-                <Face source={bot.source} bot={bots.find((each) => each.id === botId)} landed />
+                <Face listed={bot} bot={bots.find((each) => each.id === botId)} landed />
                 <div className="fr-grow">
                   <p className="fr-name">{bot.name}</p>
-                  <p className="fr-line">{cameLine(run, bot.source, bot)}</p>
+                  <p className="fr-line">
+                    {unconfirmed
+                      ? bot.before
+                        ? W.chatRemovalUnconfirmed
+                        : W.removalUnconfirmed
+                      : cameLine(run, bot.source, bot)}
+                  </p>
                 </div>
-                {!run.undoing && (
+                {!run.undoing && openable && (
                   <button
                     type="button"
                     className="button"
@@ -571,6 +687,18 @@ function Landed({
         </ul>
       )}
       {paused && <p className="other-fine bring-fine">{W.pausedNote(run.product)}</p>}
+      {unsure.length > 0 && !run.undoing ? (
+        <p className="other-fine bring-fine" role="status" data-testid="bring-undo-unsure">
+          {unsureLine(run)}
+        </p>
+      ) : (
+        run.undone &&
+        !run.undoing && (
+          <p className="other-fine bring-fine" role="status" data-testid="bring-undo-stopped">
+            {W.undoStopped(run.undone.removed, run.undone.total)}
+          </p>
+        )
+      )}
       {total > 0 && (
         <button type="button" className="bring-unfold" onClick={onLeft}>
           {W.stayedBehind(total)}
@@ -596,10 +724,16 @@ function Landed({
  * Panel 6: what stayed behind, in plain groups with their counts; a chat from a newer version has
  * Check for updates in its count's place, where the app can check.
  */
-function Left({ run, onUpdates }: { run: BringRun; onUpdates: (() => void) | undefined }) {
-  const left: Record<string, number> = {};
-  for (const bot of run.results.flatMap((each) => each.bots))
-    for (const [code, n] of Object.entries(bot.left)) left[code] = (left[code] ?? 0) + n;
+function Left({
+  run,
+  bots,
+  onUpdates,
+}: {
+  run: BringRun;
+  bots: readonly Bot[];
+  onUpdates: (() => void) | undefined;
+}) {
+  const { left } = shown(run, bots);
   return (
     <ul className="fr-card">
       {leftGroups(left, run.product).groups.map((group) => (
@@ -671,19 +805,33 @@ export function BringBotsOver({
   const choosing =
     view.at === "choose" ? found.homes.find((home) => home.id === view.home) : undefined;
   // A run under way, or ended and not closed, is what the sheet shows.
-  const ended = run !== null && run.current === null && run.queue.length === 0;
+  const ended = run !== null && runEnded(run);
   const landed = run === null ? 0 : botIds(run).size;
   let title: string;
   let body: ReactNode;
   let back: (() => void) | undefined;
-  if (run !== null && !ended) {
-    title = W.bringing(run.bots.length);
-    body = <Bringing run={run} running={running} bots={bots} onStop={over.stop} />;
+  if (run !== null && run.unconfirmed === true) {
+    // Whether its start went through isn't known: said at once, with nothing to press but Close.
+    title = W.importStatus;
+    body = <StartUnsure run={run} bots={bots} where={where} />;
+  } else if (run !== null && !ended) {
+    title = run.unsettled === undefined ? W.bringing(run.bots.length) : W.importStatus;
+    body = (
+      <Bringing
+        run={run}
+        running={running}
+        bots={bots}
+        where={where}
+        onStop={over.stop}
+        onCheckAgain={over.checkAgain}
+      />
+    );
   } else if (run !== null && view.at === "left") {
     title = W.whatStayed;
     body = (
       <Left
         run={run}
+        bots={bots}
         onUpdates={
           onUpdates &&
           (() => {
@@ -695,23 +843,27 @@ export function BringBotsOver({
     );
     back = () => setView({ at: "sources" });
   } else if (run !== null) {
-    title = W.areHere(landed);
+    title = run.undoing ? W.undoing : undoStopped(run) ? W.undoStoppedTitle : W.areHere(landed);
     body = (
       <Landed
         run={run}
         bots={bots}
         onOpen={(botId) => {
-          over.clear();
+          // A bringing over that still owes an Undo's outcome is kept, to be shown again.
+          if (!owesUndo(run)) over.clear();
           onOpen(botId);
         }}
         onLeft={() => setView({ at: "left" })}
         // Back to the sources, saying what went; the line goes when the sheet closes.
         onUndo={() => {
           const made = run.bots.filter((bot) => !bot.before && botIds(run).has(bot.source));
-          const removed = W.removed(made.length, run.product);
-          void over.undo().then(() => {
+          const chats = addedChats(run);
+          // Said only once every bot went: an Undo that stopped says so on this panel instead.
+          void over.undo().then((done) => {
+            if (done === false) return;
             over.clear();
-            setRemoved(removed);
+            const { kept, changed } = done;
+            setRemoved(W.removed(made.length, chats - kept - changed, kept, changed, run.product));
             setView({ at: "sources" });
             onAgain();
           });
@@ -728,6 +880,7 @@ export function BringBotsOver({
       <Choose
         home={{ ...choosing, bots: choosing.bots }}
         ready={ready}
+        bots={bots}
         where={where}
         onBring={(chosen) => over.start(choosing.id, choosing.product, chosen, choosing.path)}
       />
@@ -779,12 +932,61 @@ export function BringNotice({
   onShow,
   onRetry,
   onClose,
+  startUnsureOn = null,
+  onCloseStartUnsure = () => {},
+  where = "this computer",
+  onCheckAgain = () => {},
+  onDismiss = onClose,
 }: {
   run: BringRun | null;
   onShow: () => void;
   onRetry: () => void;
   onClose: () => void;
+  /** Where the bringing over runs, for a run whose end couldn't be read. */
+  where?: string;
+  onCheckAgain?: () => void;
+  /** Close on a run whose end couldn't be read: the notice goes, the run and its id stay. */
+  onDismiss?: () => void;
+  /** Where a start went whose outcome is unknown, on that machine only: its notice, until closed. */
+  startUnsureOn?: string | null;
+  onCloseStartUnsure?: () => void;
 }) {
+  if (startUnsureOn !== null)
+    return (
+      <div className="bring-notice" role="status" data-testid="bring-notice">
+        <p>{W.startUnsure(startUnsureOn)}</p>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={W.close}
+          title={W.close}
+          onClick={onCloseStartUnsure}
+        >
+          <CloseIcon />
+        </button>
+      </div>
+    );
+  // A run whose end couldn't be read: said, with Check again, until it is known or put away.
+  if (run?.unsettled !== undefined) {
+    if (run.noticeHidden === true) return null;
+    return (
+      <div className="bring-notice" role="status" data-testid="bring-notice">
+        <p>{W.checkFailed(where)}</p>
+        <button type="button" className="button" data-size="sm" onClick={onCheckAgain}>
+          {W.checkAgain}
+        </button>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={W.close}
+          title={W.close}
+          onClick={onDismiss}
+        >
+          <CloseIcon />
+        </button>
+      </div>
+    );
+  }
   const notice = noticeOf(run);
   if (notice === null) return null;
   return (

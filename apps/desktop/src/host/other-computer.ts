@@ -32,8 +32,9 @@ import {
   type PairedDevice,
 } from "@clawtrate/engine-client";
 import { isDeviceName } from "@clawtrate/engine/wire";
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { windowSession } from "./engine-runtime.ts";
+import type { DevicesOn } from "./paired-devices.ts";
 import type { EngineHostRuntime } from "./runtime.ts";
 
 /** A code lasts five minutes from when its computer made it: one held longer has surely expired. */
@@ -83,6 +84,18 @@ export function sealedComputerStore(path: string, box: SecretBox | null): Comput
   const sealed = async () => box !== null && (await box.available().catch(() => false));
   return {
     async load() {
+      // With no secure storage there is nothing to unseal: kept only while the app runs.
+      if (box === null) return held;
+      // Nothing held and no file saved: nothing to unseal, so secure storage is not asked, as it
+      // can wait on the person. A file there, or one that cannot be looked at, is read as before.
+      if (held === null) {
+        // Only "not found" says no file is there; any other error is no answer, and is read on.
+        const missing = await stat(path).then(
+          () => false,
+          (error: NodeJS.ErrnoException) => error.code === "ENOENT",
+        );
+        if (missing) return null;
+      }
       if (!(await sealed())) return held;
       try {
         const kept: unknown = JSON.parse(await box!.decrypt(await readFile(path)));
@@ -145,6 +158,8 @@ export type OtherComputerRuntime = EngineHostRuntime & {
     state: ClawtrateState | null;
     here: string | null;
   } | null;
+  /** Paired devices: the client in use, and this app's device there while that is the kept one's. */
+  devicesOn(): DevicesOn | null;
 };
 
 export async function withOtherComputer(
@@ -440,6 +455,12 @@ export async function withOtherComputer(
         here: localClient.state.connection.gatewayId,
       };
     },
+    devicesOn: () =>
+      current() === localClient
+        ? { client: localClient, self: null }
+        : remoteFor === kept?.device.id
+          ? { client: current(), self: kept.device.id }
+          : null,
     async phoneCode() {
       if (!kept?.current || remote?.state.connection.status !== "connected")
         return { kind: "failed" };

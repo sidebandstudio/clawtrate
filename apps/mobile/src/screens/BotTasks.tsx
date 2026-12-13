@@ -3,18 +3,20 @@
 // mark. Back returns to the bot’s conversation. "New task", shown only where the connection
 // writes, opens the bot's empty chat. Beside the chat (iPhone Duo unfolded),
 // the open task's row is marked as the selected one. Touching and holding a
-// task offers its actions, and the bot's archived tasks are under the list,
-// where the connection writes (components/TaskActions.tsx).
+// task offers its actions, a swipe left offers Archive, and the bot's archived
+// tasks are under the list, where the connection writes (components/TaskActions.tsx).
 
 import { actionWords, type Bot, type ClawtrateState } from "@clawtrate/core";
 import { noTasksBody, taskLabel, TASK_WORDS } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
+import { useState } from "react";
 import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { Avatar } from "../components/Avatar.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import { TaskTitleRow } from "../components/PriorityRow.tsx";
 import { StateMark } from "../components/StateMark.tsx";
+import { SwipeRow } from "../components/SwipeRow.tsx";
 import { useTaskActions } from "../components/TaskActions.tsx";
 import { barAction, barBack } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
@@ -63,25 +65,31 @@ export function BotTasks({
   backLabel?: string;
 }) {
   const { c } = useTheme();
-  const { redact } = useRuntime();
+  const { redact, drafts } = useRuntime();
+  const saved = state.connection.engine ? drafts.list(state.connection.gatewayId) : undefined;
   const current = state.connection.status === "connected" && state.discovery.status === "ready";
   const tasks = state.tasksByBot[bot.id] ?? [];
   const actions = useTaskActions({ state, bot, now, openKey, onTaskGone });
+  // The row swiped open: one at a time, closed by a scroll or a tap on any row.
+  const [swiped, setSwiped] = useState<string | null>(null);
   const rows = taskRows(
     tasksForBotList(bot, tasks, onOpenMain !== undefined),
     seen,
     now,
     current,
     unreadSeenOnPhone(state, seen),
+    state.connection.engine,
   ).map((row) => {
     const regenerating = actions.regenerating(row.task);
     const rowState = regenerating ? "working" : row.state;
     const title = actions.title(row.task);
     const label = taskLabel({ ...row.task, title }, rowState, row.unread);
     // With the time the row shows, as `taskRows` reads it (#1901).
-    const spoken = row.time ? `${label}, ${row.time}` : label;
-    return { ...row, regenerating, state: rowState, title, spoken };
+    const draft = saved?.get(row.task.key);
+    const spoken = [label, row.time, draft && `Draft ${draft.text}`].filter(Boolean).join(", ");
+    return { ...row, regenerating, state: rowState, title, spoken, draft };
   });
+  if (swiped !== null && !rows.some((row) => row.task.key === swiped)) setSwiped(null);
   const stack = stacked(useWindowDimensions().fontScale);
   const vertical = useVerticalBar();
   const back = redact(backLabel);
@@ -123,6 +131,7 @@ export function BotTasks({
         testID={`bot-tasks-${redact(bot.id)}`}
         accessibilityLabel={redact(`${bot.name}'s tasks`)}
         onScroll={actions.scrolled}
+        onScrollBeginDrag={() => setSwiped(null)}
         scrollEventThrottle={100}
         contentContainerStyle={{ paddingHorizontal: S["space-2"], paddingBottom: S["space-8"] }}
       >
@@ -208,7 +217,8 @@ export function BotTasks({
               {row.time}
             </Txt>
           ) : null;
-          return (
+          const swipe = actions.swipe(row.task, () => setSwiped(null));
+          const drawn = (
             <Pressable
               key={row.task.key}
               testID={`task-${key}`}
@@ -219,7 +229,11 @@ export function BotTasks({
                 busy: row.regenerating || actions.busy(row.task.key),
               }}
               {...actions.row(row.task, row.unread)}
-              onPress={() => (row.task.isMain ? onOpenMain?.() : onOpenTask(row.task.key))}
+              onPress={() => {
+                if (swiped !== null) return setSwiped(null);
+                if (row.task.isMain) onOpenMain?.();
+                else onOpenTask(row.task.key);
+              }}
               style={({ pressed }) => ({
                 minHeight: TOUCH.taskRow,
                 flexDirection: "row",
@@ -255,6 +269,11 @@ export function BotTasks({
                 ) : (
                   <TaskTitleRow name={name} time={time} gap={S["space-3"]} />
                 )}
+                {row.draft && (
+                  <Txt color="text-muted" size={S["text-md"]} numberOfLines={1}>
+                    Draft {redact(row.draft.text)}
+                  </Txt>
+                )}
               </View>
               {!waiting && (
                 <View style={{ width: 12, alignItems: "center" }}>
@@ -266,6 +285,18 @@ export function BotTasks({
                 </View>
               )}
             </Pressable>
+          );
+          return swipe.length === 0 ? (
+            drawn
+          ) : (
+            <SwipeRow
+              key={row.task.key}
+              actions={swipe}
+              open={swiped === row.task.key}
+              onOpenChange={(opened) => setSwiped(opened ? row.task.key : null)}
+            >
+              {drawn}
+            </SwipeRow>
           );
         })}
         {rows.every((row) => row.task.isMain) &&

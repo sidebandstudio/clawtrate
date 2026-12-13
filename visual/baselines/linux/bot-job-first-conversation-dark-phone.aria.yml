@@ -5,8 +5,7 @@
   - button "Show work panel"
   - region "Transcript":
     - heading "Wren" [level=1]
-    - paragraph: "What you're for: Keeps my reading list and tells me what to read next."
-    - paragraph: Please set yourself up for this. Say back in a few lines what you understood, ask me what you still need to know, and keep your job in your own files.
+    - paragraph: Set yourself up for the job you were made for.
     - group "Wren, thinking.": Thinking
     - status
   - button "Attach files"

@@ -268,8 +268,12 @@ describe("the first-run page on the engine", () => {
     await until(run.client, (state) => row(state, "codex")?.state === "not-signed-in");
     expect(await run.apply({ type: "signInAgent", agent: "claude" })).toEqual({
       result: "started",
+      id: expect.any(String),
     });
-    expect(await run.apply({ type: "signInAgent", agent: "codex" })).toEqual({ result: "started" });
+    expect(await run.apply({ type: "signInAgent", agent: "codex" })).toEqual({
+      result: "started",
+      id: expect.any(String),
+    });
     await until(
       run.client,
       (state) => row(state, "codex")?.signingIn && row(state, "claude")?.signingIn,

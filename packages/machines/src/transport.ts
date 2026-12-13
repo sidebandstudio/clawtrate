@@ -212,6 +212,11 @@ export interface SettingsFile {
   /** Where the transport read it. The package never opens a path. */
   readonly path: string;
   readonly text: string;
+  /**
+   * The `Include` line that names it: the file at `file` in the list, before this one, and the
+   * line counted from 0 as `text.split("\n")` gives them. Absent for `~/.ssh/config`.
+   */
+  readonly from?: { readonly file: number; readonly line: number };
 }
 
 /** The most bytes of Tailscale's status the transport hands over: 1 MiB. Past it, `peersText` is null. */
@@ -270,8 +275,9 @@ export interface Transport {
   forward(name: string, remotePort: number, options: CallOptions): Promise<Forward | ForwardFailed>;
   /**
    * The person's SSH settings files: `~/.ssh/config` first, then each file its `Include` lines
-   * name, followed as `ssh` follows them, in the order it reads them. An empty list when there is
-   * none. The package only parses the texts.
+   * name, followed as `ssh` follows them, in the order it reads them, each with the line that
+   * includes it (`from`). A file included from two lines is listed twice. An empty list when there
+   * is none. The package only parses the texts.
    */
   settingsText(options: CallOptions): Promise<readonly SettingsFile[]>;
   /**
@@ -279,6 +285,11 @@ export interface Transport {
    * not, the call failed, or the text is over `PEERS_LIMIT_BYTES`.
    */
   peersText(options: CallOptions): Promise<string | null>;
+  /**
+   * This computer's account name, the user `ssh` signs in as when the settings name none. Without
+   * it, a name with no `User` is listed apart from one whose `User` is this account.
+   */
+  readonly localUser?: string;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -390,7 +401,7 @@ export type LookFailure =
 export type LookResult = Looked | LookFailure;
 
 /** The steps the app shows. */
-export type StepId = "connected" | "installing" | "keep-running" | "connect" | "phone" | "remove";
+export type StepId = "connected" | "installing" | "keep-running" | "connect";
 
 // ---------------------------------------------------------------------------------------------
 // The release package the app hands `install` and `update`: made by the app's own release, and

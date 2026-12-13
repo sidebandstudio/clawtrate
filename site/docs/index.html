@@ -6,7 +6,7 @@
     <title>Clawtrate docs</title>
     <meta
       name="description"
-      content="Install the Clawtrate Mac beta, connect an OpenClaw gateway, add provider accounts and work with your bots."
+      content="Set up Codex and Claude Code, import bots from OpenClaw or Hermes and give them work on your Mac."
     />
     <meta name="color-scheme" content="dark light" />
     <meta name="theme-color" content="#0b0c0d" />
@@ -17,7 +17,7 @@
     <meta property="og:title" content="Clawtrate docs" />
     <meta
       property="og:description"
-      content="Install the Clawtrate Mac beta, connect an OpenClaw gateway, add provider accounts and work with your bots."
+      content="Set up Codex and Claude Code, import bots from OpenClaw or Hermes and give them work on your Mac."
     />
     <meta property="og:image" content="https://clawtrate.dev/social.png" />
     <meta property="og:image:type" content="image/png" />
@@ -66,6 +66,9 @@
         </a>
         <nav aria-label="Site">
           <a href="../">Overview</a>
+          <a href="../#cloud">Cloud</a>
+          <a href="../#enterprise">Enterprise</a>
+          <a href="../#pricing">Pricing</a>
           <a href="../use-cases/">Use cases</a>
           <a href="./" aria-current="page">Docs</a>
           <a href="https://github.com/sidebandstudio/clawtrate">GitHub</a>
@@ -119,6 +122,23 @@
           <span class="keys" aria-hidden="true" data-keys><kbd>⌘</kbd><kbd>K</kbd></span>
         </button>
         <ol class="rail-list">
+          <li class="rail-bot" data-chapter="local-engine">
+            <a class="rail-row" href="#local-engine"
+              ><img src="../logo.webp" width="36" height="36" alt="" />Mac beta</a
+            >
+            <div class="rail-fold">
+              <ol class="rail-tasks">
+                <li><a href="#start-local">Start on a Mac</a></li>
+                <li><a href="#make-a-bot">Make your first bot</a></li>
+                <li><a href="#import-bots">Import from OpenClaw or Hermes</a></li>
+                <li><a href="#agent-tools">Agent tools and T3 Code</a></li>
+                <li><a href="#daily-work">Tasks, files and routines</a></li>
+                <li><a href="#other-machines">Use another machine</a></li>
+                <li><a href="#update-mac">Update Clawtrate</a></li>
+              </ol>
+            </div>
+          </li>
+          <li><button type="button" data-switch-guide>Earlier gateway builds</button></li>
           <li class="rail-bot" data-chapter="getting-started">
             <a class="rail-row" href="#getting-started"
               ><svg
@@ -1946,11 +1966,192 @@
         <header class="lead">
           <h1>Clawtrate docs</h1>
           <p class="lead-say">
-            Install the Mac beta, connect an OpenClaw gateway, add your provider accounts and work
-            with your bots.
+            Run your first bot, move existing work over and connect your tools.
           </p>
         </header>
-
+        <article id="local-engine" class="chapter" aria-labelledby="local-engine-title">
+          <header class="chapter-head">
+            <h2 id="local-engine-title">Mac beta</h2>
+            <p class="chapter-say">
+              Clawtrate now runs its own engine on your computer. Choose Codex or Claude Code. You
+              don’t need an OpenClaw gateway.
+            </p>
+          </header>
+          <section class="sec" id="start-local" aria-labelledby="start-local-title">
+            <h3 id="start-local-title">
+              Start on a Mac<a class="mark" href="#start-local" aria-label="Link to Start on a Mac"
+                >#</a
+              >
+            </h3>
+            <p>
+              The free Mac beta runs on macOS 13 or later, on Apple silicon and Intel.
+              <a href="../download/mac/">Download the zip for your Mac</a>, open it and drag
+              Clawtrate into Applications.
+            </p>
+            <p>
+              Open Clawtrate. Under <b>What your bots run on</b>, look for Codex or Claude Code. If
+              the program you want is missing, choose <b>Set up</b>. Sign in with that program when
+              prompted. Once it says <b>Ready</b>, you can use it for a bot.
+            </p>
+            <figure class="engine-shot">
+              <img
+                class="screen-dark"
+                src="../shots/engine-launch-dark.webp"
+                width="656"
+                height="570"
+                alt="Claude Code is ready on this Mac. Codex offers Set up. Below, Clawtrate offers to copy six bots found in OpenClaw and Hermes."
+                loading="lazy"
+              /><img
+                class="screen-light"
+                src="../shots/engine-launch-light.webp"
+                width="656"
+                height="570"
+                alt="Claude Code is ready on this Mac. Codex offers Set up. Below, Clawtrate offers to copy six bots found in OpenClaw and Hermes."
+                loading="lazy"
+              />
+            </figure>
+            <p>
+              The agent program uses its own settings and sign-in. The engine keeps your bots, tasks
+              and messages on the computer running it. The agent still sends requests to its
+              provider.
+            </p>
+          </section>
+          <section class="sec" id="make-a-bot" aria-labelledby="make-a-bot-title">
+            <h3 id="make-a-bot-title">
+              Make your first bot<a
+                class="mark"
+                href="#make-a-bot"
+                aria-label="Link to Make your first bot"
+                >#</a
+              >
+            </h3>
+            <p>
+              Choose <b>Make a new bot</b>. Name it, choose an account and create the bot. For
+              example, give a bot the job of reading release notes. Send it the notes and ask which
+              changes matter to your team.
+            </p>
+            <p>
+              Press <kbd>⌘</kbd> <kbd>N</kbd> for another bot. Give this one a different job and
+              choose the same account or another one. To work together, ask the first bot to message
+              the second with a specific task.
+            </p>
+          </section>
+          <section class="sec" id="import-bots" aria-labelledby="import-bots-title">
+            <h3 id="import-bots-title">
+              Import from OpenClaw or Hermes<a
+                class="mark"
+                href="#import-bots"
+                aria-label="Link to Import from OpenClaw or Hermes"
+                >#</a
+              >
+            </h3>
+            <p>
+              If Clawtrate finds bots on this computer, choose <b>Bring them over</b>. Select the
+              source, review the counts for each bot and choose which to copy. Check the program
+              under <b>Runs on</b> before you start.
+            </p>
+            <figure class="engine-shot">
+              <img
+                class="screen-dark"
+                src="../shots/engine-choose-dark.webp"
+                width="520"
+                height="526"
+                alt="An OpenClaw import preview listing four bots with their chats, routines and skills. Claude Code will run them here."
+                loading="lazy"
+              /><img
+                class="screen-light"
+                src="../shots/engine-choose-light.webp"
+                width="520"
+                height="526"
+                alt="An OpenClaw import preview listing four bots with their chats, routines and skills. Claude Code will run them here."
+                loading="lazy"
+              />
+            </figure>
+            <p>
+              Clawtrate leaves the originals alone. The main chat becomes a conversation and other
+              chats arrive as finished tasks. Check the summary for anything left behind. Sign-ins
+              and keys stay behind. Imported routines arrive paused so you can check their
+              instructions before turning them on.
+            </p>
+          </section>
+          <section class="sec" id="agent-tools" aria-labelledby="agent-tools-title">
+            <h3 id="agent-tools-title">
+              Agent tools and T3 Code<a
+                class="mark"
+                href="#agent-tools"
+                aria-label="Link to Agent tools and T3 Code"
+                >#</a
+              >
+            </h3>
+            <p>
+              Your bot can use the tools you’ve connected to Codex or Claude Code. To hand work to
+              T3 Code, configure its MCP server in the agent program and make sure the agent can see
+              the thread tools. Start a new task and ask the bot to report which T3 Code tools are
+              available.
+            </p>
+            <p>
+              Ask the bot to start a thread for a specific project. With the corresponding tools
+              available it can send a follow-up, read the result and report back.
+              <a href="../use-cases/#coding">Try a coding handoff</a>.
+            </p>
+          </section>
+          <section class="sec" id="daily-work" aria-labelledby="daily-work-title">
+            <h3 id="daily-work-title">
+              Tasks, files and routines<a
+                class="mark"
+                href="#daily-work"
+                aria-label="Link to Tasks, files and routines"
+                >#</a
+              >
+            </h3>
+            <p>
+              Start a new task under the bot for each piece of work. Attach files to the message or
+              drag them into the chat. Open the Work pane to read files beside the conversation. To
+              refer to another task, drag it into the message or pick it with <b>@</b>.
+            </p>
+            <p>
+              For a recurring task, open <b>Routines</b>, choose <b>New routine</b>, pick a bot and
+              set the instruction and schedule. The computer running it needs to be available. Open
+              a past run to read its result.
+            </p>
+          </section>
+          <section class="sec" id="other-machines" aria-labelledby="other-machines-title">
+            <h3 id="other-machines-title">
+              Use another machine<a
+                class="mark"
+                href="#other-machines"
+                aria-label="Link to Use another machine"
+                >#</a
+              >
+            </h3>
+            <p>
+              Add a machine you can reach over SSH. Check the computer and account in the setup
+              screen, then follow the steps to start the engine there. Set up Codex or Claude Code
+              on that machine. A bot there uses that machine’s programs, files and sign-in.
+            </p>
+          </section>
+          <section class="sec" id="update-mac" aria-labelledby="update-mac-title">
+            <h3 id="update-mac-title">
+              Update Clawtrate<a
+                class="mark"
+                href="#update-mac"
+                aria-label="Link to Update Clawtrate"
+                >#</a
+              >
+            </h3>
+            <p>
+              In <b>Settings</b>, open <b>Updates</b> to check for a new beta. You can also find the
+              current build and release notes on the <a href="../download/mac/">download page</a>.
+            </p>
+          </section>
+        </article>
+        <div class="legacy-guide" id="earlier">
+          <h2>Earlier gateway builds</h2>
+          <p>
+            These instructions are for earlier versions that connect to OpenClaw. For the current
+            Mac beta, <a href="#local-engine">read the Mac setup guide</a>.
+          </p>
+        </div>
         <section class="begin" aria-labelledby="begin-title" data-begin data-claw-zone>
           <button
             class="claw lead-claw"
@@ -7245,7 +7446,7 @@
             <a href="../fonts/OFL.txt">Font license</a>
             <a href="https://github.com/sidebandstudio/clawtrate/blob/main/SECURITY.md">Security</a>
           </nav>
-          <p>Not affiliated with OpenClaw or xAI. No analytics on this site.</p>
+          <p>Independent of OpenClaw, OpenAI and Anthropic. No analytics on this site.</p>
         </footer>
       </main>
     </div>

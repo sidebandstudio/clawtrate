@@ -1,77 +1,42 @@
-// The iPhone chat while a run is live and a history read has brought in its reply's row (#952):
-// the reply is drawn once, as the live row, where it was read. History's block of it is known by
-// the run and the row's place (`replyRow`), never by its words, as on the desktop. The same through a
-// gateway's client is in live-reply-gateway.test.ts; on the engine, in engine-reply-stays.test.ts.
-// Every name and text is invented.
+// The iPhone chat while a run is live and the task's record already holds its reply's row
+// (#952): the reply is drawn once, as the live row, where it was read. The record's block of it is
+// known by the run and the row's place (`replyRow`), never by its words, as on the desktop. The
+// runs and rows are plain fixtures of core's run model; on the engine, the same is in
+// engine-reply-stays.test.ts. Every name and text is invented.
 
 import {
-  applyAgentEvent,
-  emptyActivity,
   enforceState,
   initialState,
-  mapHistory,
   MAX_ITEM_TOOL_CHARS,
   MAX_TEXT_BLOCK_CHARS,
-  RawTable,
   unfollowed,
-  type Task,
-  type TaskActivity,
+  type Run,
   type Transcript,
+  type TranscriptBlock,
+  type TranscriptItem,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { chatRows, type ChatRow } from "../src/transcript.ts";
+import {
+  run,
+  said as message,
+  stepText,
+  task,
+  toolStep,
+  transcript,
+} from "./fixtures/run-model.ts";
 
 const KEY = "agent:otto:disk-space";
 const RUN = "run-1";
 const LINK = { connected: true, closed: false };
-const TASK: Task = {
-  key: KEY,
-  botId: "otto",
-  sessionId: null,
-  title: "Old notes",
-  preview: null,
-  updatedAt: null,
-  status: "running",
-  unread: false,
-};
+const TASK = task({ key: KEY, botId: "otto", title: "Old notes", status: "running" });
 const ANSWER = "That file does not exist, so the step failed. I will carry on without it.";
 const BESIDE = "I thought it over first. This is the answer that follows the reasoning.";
 
-type Frame = [string, Record<string, unknown>];
-
-/** The task as the engine holds it after these `agent` frames of the run, with these rows, within the state's bounds. */
-function transcriptOf(frames: Frame[], rows: unknown[], keyed = true): Transcript {
-  const raw = new RawTable();
-  let activity: TaskActivity = emptyActivity;
-  frames.forEach(([stream, data], i) => {
-    const payload = { runId: RUN, seq: i + 1, stream, ts: 1_000 + i, sessionKey: KEY, data };
-    activity = applyAgentEvent(activity, payload, { sessionKey: KEY, now: 5_000, raw }).activity;
-  });
-  const items = mapHistory(rows);
-  const transcript: Transcript = {
-    ...activity,
-    // The run keyed to the person's last row, as this client's own message is once history holds it.
-    runs: activity.runs.map((run) =>
-      keyed
-        ? {
-            ...run,
-            anchorItemId: items.findLast((item) => item.role === "user")?.id ?? null,
-            anchorKeyed: true as const,
-          }
-        : run,
-    ),
-    sessionKey: KEY,
-    status: "ready",
-    items,
-    error: null,
-    hasMore: false,
-    live: null,
-    linkedRuns: {},
-    interSession: [],
-    mcpTools: {},
-    loadedAt: 1,
-  };
-  return enforceState({ ...initialState, transcripts: { [KEY]: transcript } }).transcripts[KEY]!;
+/** The task with this live run and these rows, within the state's bounds. */
+function transcriptOf(live: Run | null, items: TranscriptItem[]): Transcript {
+  const held = transcript(KEY, items, { runs: live ? [live] : [], loadedAt: 1 });
+  return enforceState({ ...initialState, transcripts: { [KEY]: held } }).transcripts[KEY]!;
 }
 
 const rowsOf = (transcript: Transcript): ChatRow[] => chatRows(TASK, transcript, "Otto", 0, LINK);
@@ -80,61 +45,84 @@ const said = (rows: ChatRow[], text: string) =>
   rows.filter((row) => row.kind === "bot" && row.text === text).length;
 const bubbles = (rows: ChatRow[]) => rows.filter((row) => row.kind === "bot").map((row) => row.id);
 
-const start: Frame[] = [["lifecycle", { phase: "start" }]];
-const model: Frame[] = [["lifecycle", { phase: "model", provider: "scripted", model: "dev-1" }]];
-const text = (itemId: string, value: string): Frame[] => [
-  ["assistant", { text: value, delta: value, itemId }],
-];
-/** A read that fails, as each version sends its frames. */
-const failedRead = (id: string): Frame[] => [
-  ["item", { itemId: `tool:${id}`, toolCallId: id, name: "read", kind: "tool", phase: "start" }],
-  ["tool", { toolCallId: id, name: "read", phase: "start", args: { path: "missing/old.md" } }],
-  ["tool", { toolCallId: id, name: "read", phase: "result", isError: true, result: {} }],
-  ["item", { itemId: `tool:${id}`, toolCallId: id, name: "read", kind: "tool", phase: "end" }],
-];
-
-const user = {
-  role: "user",
-  content: "Look for my old notes.",
-  __openclaw: { id: "u-1", seq: 1 },
-};
-const row = (id: string, seq: number, content: unknown[]) => ({
-  role: "assistant",
-  content,
-  api: "openai-completions",
-  provider: "scripted",
-  model: "dev-1",
-  __openclaw: { id, seq, runId: RUN },
+/** The person's message the run is keyed to. */
+const user = message("user", "u-1:0", "Look for my old notes.", { messageId: "u-1" });
+/** Text of the row `messageId`. */
+const words = (text: string, messageId: string): TranscriptBlock => ({
+  kind: "text",
+  text,
+  messageId,
 });
-const words = (value: string) => ({ type: "text", text: value });
-const call = (id: string) => ({
-  type: "toolCall",
-  id,
+const ARGS = { path: "missing/old.md" };
+/** The run's call to read a file that isn't there, with its failed result. */
+const READ: TranscriptBlock = {
+  kind: "tool-call",
+  callId: "c1",
   name: "read",
-  arguments: { path: "missing/old.md" },
-});
-const failed = (id: string, seq: number) => ({
-  role: "toolResult",
-  toolCallId: id,
-  toolName: "read",
-  content: [{ type: "text", text: '{"status":"error","tool":"read","error":"File not found."}' }],
-  isError: true,
-  __openclaw: { id: `r-${seq}`, seq, runId: RUN },
-});
+  argumentsText: JSON.stringify(ARGS, null, 2),
+  result: {
+    isError: true,
+    text: '{"status":"error","tool":"read","error":"File not found."}',
+  },
+};
+/** The run's rows, one item of the bot's turn, named by its last row with text. */
+const turn = (id: string, blocks: TranscriptBlock[], fields: Partial<TranscriptItem> = {}) => {
+  const last = blocks.findLast((block) => block.kind === "text");
+  return message("assistant", id, blocks, {
+    model: "dev-1",
+    runId: RUN,
+    ...(last?.messageId === undefined ? {} : { messageId: last.messageId }),
+    ...fields,
+  });
+};
+
+/**
+ * The run as this connection follows it: its text, the item it streams in, and its read. Its text
+ * began after the call `after`, or after its start, unless it is its `second` item.
+ */
+const live = (
+  text: string,
+  textItemId: string,
+  fields: Partial<Run> & { after?: string | null; second?: true } = {},
+): Run => {
+  const { after = null, second, ...rest } = fields;
+  return run(RUN, {
+    text,
+    textSource: "agent",
+    textItemId,
+    ...(second ? {} : { textAfter: { call: after } }),
+    followed: { call: after, items: second ? 2 : 1 },
+    anchorItemId: user.id,
+    anchorKeyed: true,
+    ...(after === null
+      ? {}
+      : {
+          steps: [
+            toolStep("c1", "read", {
+              status: "failed",
+              result: stepText(""),
+              error: "The tool reported an error.",
+              args: ARGS,
+            }),
+          ],
+        }),
+    ...rest,
+  });
+};
 
 describe("#952: the reply history already holds is drawn once while its run goes on", () => {
   it("text only: the live reply alone, and the chat as it was before its row came in", () => {
-    const frames = [...start, ...text("s:0", ANSWER)];
     // An earlier turn, its reply at the same place in its row: read already, and kept.
     const earlier = [
-      { role: "user", content: "Anything new?", __openclaw: { id: "u-0", seq: 1 } },
-      {
-        ...row("a-0", 2, [words("Nothing new today.")]),
-        __openclaw: { id: "a-0", seq: 2, runId: "run-0" },
-      },
+      message("user", "u-0:0", "Anything new?", { messageId: "u-0" }),
+      turn("a-0:1", [words("Nothing new today.", "a-0")], { runId: "run-0" }),
     ];
-    const before = rowsOf(transcriptOf(frames, [...earlier, user]));
-    const after = rowsOf(transcriptOf(frames, [...earlier, user, row("a-4", 4, [words(ANSWER)])]));
+    const asked = { ...user, id: "u-1:2" };
+    const running = live(ANSWER, "s:0", { anchorItemId: asked.id });
+    const before = rowsOf(transcriptOf(running, [...earlier, asked]));
+    const after = rowsOf(
+      transcriptOf(running, [...earlier, asked, turn("a-4:3", [words(ANSWER, "a-4")])]),
+    );
     expect(said(after, ANSWER)).toBe(1);
     expect(bubbles(after)).toEqual(["a-0:1:t0", `live:${RUN}`]);
     // The same rows with the same ids: nothing above the reply moves, and its row is the one
@@ -143,23 +131,16 @@ describe("#952: the reply history already holds is drawn once while its run goes
   });
 
   it("2026.11.10, text after a call: one row holds the reasoning, the text beside the call and the call; the answer is drawn once", () => {
-    const frames = [
-      ...start,
-      ...model,
-      ...text("s:1", BESIDE),
-      ...failedRead("c1"),
-      ...model,
-      ...text("s:2", ANSWER),
+    const running = live(ANSWER, "s:2", { after: "c1", model: "dev-1" });
+    const first: TranscriptBlock[] = [
+      { kind: "reasoning", text: "The user wants to see reasoning first." },
+      words(BESIDE, "a-2"),
+      { kind: "reasoning", text: "I will read my old notes. They may not exist." },
+      READ,
     ];
-    const first = row("a-2", 2, [
-      { type: "thinking", thinking: "The user wants to see reasoning first." },
-      words(BESIDE),
-      { type: "thinking", thinking: "I will read my old notes. They may not exist." },
-      call("c1"),
-    ]);
-    const before = rowsOf(transcriptOf(frames, [user, first, failed("c1", 3)]));
+    const before = rowsOf(transcriptOf(running, [user, turn("a-2:1", first)]));
     const after = rowsOf(
-      transcriptOf(frames, [user, first, failed("c1", 3), row("a-4", 4, [words(ANSWER)])]),
+      transcriptOf(running, [user, turn("a-2:1", [...first, words(ANSWER, "a-4")])]),
     );
     expect(said(after, ANSWER)).toBe(1);
     expect(said(after, BESIDE)).toBe(1);
@@ -168,34 +149,13 @@ describe("#952: the reply history already holds is drawn once while its run goes
   });
 
   it("2026.10.6: the text beside the call is a row of its own and a preamble item; the answer is drawn once", () => {
-    const preamble = (phase: string): Frame => [
-      "item",
-      {
-        itemId: "commentary-0-a1",
-        kind: "preamble",
-        title: "Preamble",
-        phase,
-        progressText: BESIDE,
-      },
-    ];
-    const frames = [
-      ...start,
-      ...model,
-      ...text("s:1", BESIDE),
-      preamble("update"),
-      preamble("end"),
-      ...failedRead("c1"),
-      ...model,
-      ...text("s:2", ANSWER),
-    ];
-    const held = [
-      user,
-      row("a-1", 2, [words(BESIDE)]),
-      row("a-2", 3, [call("c1")]),
-      failed("c1", 4),
-    ];
-    const before = rowsOf(transcriptOf(frames, held));
-    const after = rowsOf(transcriptOf(frames, [...held, row("a-5", 5, [words(ANSWER)])]));
+    const running = live(ANSWER, "s:2", { after: "c1", model: "dev-1" });
+    // The text beside the call is a row of its own, before the call's; the run's rows are one turn.
+    const held = [words(BESIDE, "a-1"), READ];
+    const before = rowsOf(transcriptOf(running, [user, turn("a-1:1", held)]));
+    const after = rowsOf(
+      transcriptOf(running, [user, turn("a-1:1", [...held, words(ANSWER, "a-5")])]),
+    );
     expect(said(after, ANSWER)).toBe(1);
     expect(said(after, BESIDE)).toBe(1);
     expect(after).toEqual(before);
@@ -204,8 +164,9 @@ describe("#952: the reply history already holds is drawn once while its run goes
   it("two messages in one run: the first drawn from history, the second live, each once", () => {
     const first = "First the logs: both are clean.";
     const second = "Then the cache: it is empty.";
-    const frames = [...start, ...text("s:1", first), ...model, ...text("s:2", second)];
-    const rows = rowsOf(transcriptOf(frames, [user, row("a-2", 2, [words(first)])]));
+    // The live text is the run's second item: no call it began after, two items followed.
+    const running = live(second, "s:2", { model: "dev-1", second: true });
+    const rows = rowsOf(transcriptOf(running, [user, turn("a-2:1", [words(first, "a-2")])]));
     // The first message's row is the first after the person's row, but the live text is a later
     // item's: that row is not taken for the reply's.
     expect(said(rows, first)).toBe(1);
@@ -215,16 +176,16 @@ describe("#952: the reply history already holds is drawn once while its run goes
 
   it("the rest of the reply's row is drawn once and in order: a file it carried, and a run's earlier text, actions and the running line", () => {
     const file = {
-      type: "attachment",
-      attachment: { artifactId: "f-1", label: "notes.pdf", mimeType: "application/pdf" },
+      artifactId: "f-1",
+      name: "notes.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: null,
+      messageId: "a-4",
     };
-    const frames = [...start, ...text("s:1", BESIDE), ...failedRead("c1"), ...text("s:2", ANSWER)];
     const rows = rowsOf(
-      transcriptOf(frames, [
+      transcriptOf(live(ANSWER, "s:2", { after: "c1" }), [
         user,
-        row("a-2", 2, [words(BESIDE), call("c1")]),
-        failed("c1", 3),
-        row("a-4", 4, [words(ANSWER), file]),
+        turn("a-2:1", [words(BESIDE, "a-2"), READ, words(ANSWER, "a-4")], { files: [file] }),
       ]),
     );
     expect(rows.map((each) => each.kind)).toEqual([
@@ -245,9 +206,9 @@ describe("#952: a reply cut by this app's bounds", () => {
   it("cut live: the live reply keeps its cut mark when the history arrives", () => {
     // Past the live text's bound and the history block's.
     const long = `${"Line by line, every log. ".repeat(800)}The end.`;
-    const frames = [...start, ...text("s:0", long)];
-    const before = rowsOf(transcriptOf(frames, [user]));
-    const after = rowsOf(transcriptOf(frames, [user, row("a-2", 2, [words(long)])]));
+    const running = live(long, "s:0");
+    const before = rowsOf(transcriptOf(running, [user]));
+    const after = rowsOf(transcriptOf(running, [user, turn("a-2:1", [words(long, "a-2")])]));
     expect(after.map((each) => [each.kind, each.id])).toEqual([
       ["user", "u-1:0"],
       ["bot", `live:${RUN}`],
@@ -259,11 +220,14 @@ describe("#952: a reply cut by this app's bounds", () => {
 
   it("whole live, cut in history: the whole live reply, and no note for words that are on screen", () => {
     const long = `${"Line by line, every log. ".repeat(120)}The end.`;
-    const frames = [...start, ...text("s:0", long)];
-    const before = rowsOf(transcriptOf(frames, [user]));
-    // The gateway clipped history's row (an older OpenClaw, or a lower `maxChars`): its block
-    // holds only the start of the words, and is marked cut, while the live reply came whole.
-    const clipped = transcriptOf(frames, [user, row("a-2", 2, [words(long.slice(0, 2_000))])]);
+    const running = live(long, "s:0");
+    const before = rowsOf(transcriptOf(running, [user]));
+    // The record's row holds only the start of the words, and is marked cut, while the live reply
+    // came whole.
+    const clipped = transcriptOf(running, [
+      user,
+      turn("a-2:1", [words(long.slice(0, 2_000), "a-2")]),
+    ]);
     const held: Transcript = {
       ...clipped,
       items: clipped.items.map((item, index) =>
@@ -282,20 +246,16 @@ describe("#952: a reply cut by this app's bounds", () => {
   });
 
   it("F-665: a cut tool call and a clipped tool result leave the whole reply unmarked", () => {
-    const tool = {
-      ...call("c1"),
-      arguments: { path: "a".repeat(MAX_ITEM_TOOL_CHARS + 1) },
+    // A call past this app's bound, and a result its row says was cut.
+    const tool: TranscriptBlock = {
+      ...READ,
+      argumentsText: JSON.stringify({ path: "a".repeat(MAX_ITEM_TOOL_CHARS + 1) }, null, 2),
+      result: { isError: true, text: "File not found.", clipped: true },
     };
-    const result = failed("c1", 3);
-    const transcript = transcriptOf(
-      [],
-      [
-        user,
-        row("a-2", 2, [tool]),
-        { ...result, __openclaw: { ...result.__openclaw, truncated: true } },
-        row("a-4", 4, [words(ANSWER)]),
-      ],
-    );
+    const transcript = transcriptOf(null, [
+      user,
+      turn("a-2:1", [tool, words(ANSWER, "a-4")], { truncated: true }),
+    ]);
     expect(transcript.items[1]).toMatchObject({
       truncated: true,
       cut: expect.arrayContaining(["blocks[0].argumentsText"]),
@@ -313,11 +273,11 @@ describe("#952: a reply cut by this app's bounds", () => {
 
   it("another block of the row cut: only that bubble keeps its cut mark", () => {
     const long = `${"Line by line, every log. ".repeat(Math.ceil(MAX_TEXT_BLOCK_CHARS / 25) + 1)}The end.`;
-    const frames = [...start, ...text("s:1", long), ...failedRead("c1"), ...text("s:2", ANSWER)];
-    const first = row("a-2", 2, [words(long), call("c1")]);
-    const before = rowsOf(transcriptOf(frames, [user, first, failed("c1", 3)]));
+    const running = live(ANSWER, "s:2", { after: "c1" });
+    const first = [words(long, "a-2"), READ];
+    const before = rowsOf(transcriptOf(running, [user, turn("a-2:1", first)]));
     const after = rowsOf(
-      transcriptOf(frames, [user, first, failed("c1", 3), row("a-4", 4, [words(ANSWER)])]),
+      transcriptOf(running, [user, turn("a-2:1", [...first, words(ANSWER, "a-4")])]),
     );
     expect(after.filter((each) => each.kind === "bot" && each.cut)).toMatchObject([
       { id: "a-2:1:t0", cut: "local" },
@@ -329,12 +289,9 @@ describe("#952: a reply cut by this app's bounds", () => {
 
 describe("#952: where the reply's row can't be placed, it is drawn as before: twice until the run ends", () => {
   it("a run this connection did not follow whole (a reconnect, a reload): history's bubble in its place, the live one at the end", () => {
-    const frames = [...start, ...failedRead("c1"), ...text("s:1", ANSWER)];
-    const transcript = transcriptOf(frames, [
+    const transcript = transcriptOf(live(ANSWER, "s:1", { after: "c1" }), [
       user,
-      row("a-2", 2, [call("c1")]),
-      failed("c1", 3),
-      row("a-4", 4, [words(ANSWER)]),
+      turn("a-2:1", [READ, words(ANSWER, "a-4")]),
     ]);
     const rows = rowsOf({ ...transcript, runs: transcript.runs.map(unfollowed) });
     expect(rows.map((each) => [each.kind, each.id])).toEqual([
@@ -349,9 +306,9 @@ describe("#952: where the reply's row can't be placed, it is drawn as before: tw
   it("a later message's live text after an earlier one with no call between: both rows held, the last drawn twice", () => {
     const first = "First the logs: both are clean.";
     const second = "Then the cache: it is empty.";
-    const frames = [...start, ...text("s:1", first), ...model, ...text("s:2", second)];
+    const running = live(second, "s:2", { model: "dev-1", second: true });
     const rows = rowsOf(
-      transcriptOf(frames, [user, row("a-2", 2, [words(first)]), row("a-3", 3, [words(second)])]),
+      transcriptOf(running, [user, turn("a-2:1", [words(first, "a-2"), words(second, "a-3")])]),
     );
     expect(said(rows, first)).toBe(1);
     expect(said(rows, second)).toBe(2);

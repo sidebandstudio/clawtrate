@@ -50,6 +50,7 @@ import { isNotAvailable, NOT_YET } from "../not-available.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
 import { useMachine } from "../machine.ts";
 import { notConnected } from "../presentation/gateway-state.ts";
+import { dismissSheet, showSheet } from "../system-sheet.ts";
 import {
   changeMarks,
   fileConnection,
@@ -272,6 +273,7 @@ function ListingControls({
   busy,
   refresh,
   command,
+  empty = false,
 }: {
   sort: Sort;
   setSort: (sort: Sort) => void;
@@ -280,25 +282,47 @@ function ListingControls({
   busy: boolean;
   refresh: () => void;
   command: boolean;
+  /** Nothing listed: no order to choose. */
+  empty?: boolean;
 }) {
   const machine = useMachine();
+  const { scheme } = useTheme();
+  const sheet = useRef({});
+  useEffect(() => {
+    const owner = sheet.current;
+    return () => dismissSheet(owner);
+  }, []);
   return (
     <>
-      <View style={styles.controls}>
-        <Button
-          label={sort === "name" ? "Name" : "Modified"}
-          spoken={
-            sort === "name"
-              ? "Sorted by name. Sort by modified time"
-              : "Sorted by modified time. Sort by name"
-          }
-          onPress={() => setSort(sort === "name" ? "modified" : "name")}
-          style={target}
-        />
-        {online && (
-          <Button label="Refresh" busy={busy} disabled={busy} onPress={refresh} style={target} />
-        )}
-      </View>
+      {/* Empty and offline there is no button: no row, so no gap above the status line. */}
+      {(!empty || online) && (
+        <View testID="task-files-controls" style={styles.controls}>
+          {!empty && (
+            <Button
+              label={`Sort: ${sort === "name" ? "Name" : "Modified"}`}
+              spoken={`Sort: ${sort === "name" ? "Name" : "Modified, newest first"}`}
+              onPress={() =>
+                showSheet(
+                  sheet.current,
+                  {
+                    title: "Sort",
+                    options: ["Name", "Modified, newest first", "Cancel"],
+                    cancelButtonIndex: 2,
+                    userInterfaceStyle: scheme,
+                  },
+                  (index) => {
+                    if (index < 2) setSort(index === 0 ? "name" : "modified");
+                  },
+                )
+              }
+              style={target}
+            />
+          )}
+          {online && (
+            <Button label="Refresh" busy={busy} disabled={busy} onPress={refresh} style={target} />
+          )}
+        </View>
+      )}
       <Txt color="text-muted">
         {busy
           ? "Checking…"
@@ -451,7 +475,7 @@ function Reader({
   list: TaskFileList | null;
   transcript: Transcript | undefined;
 }) {
-  const { redact, send, shareFile, previews } = useRuntime();
+  const { redact, send, shareFile, previews, engine } = useRuntime();
   const machine = useMachine();
   const load = useCallback<Loader<Preview>>(
     (current) => readPreview(send, file, taskKey, bot.id, current),
@@ -486,8 +510,8 @@ function Reader({
     value?.status === "content" && value.mimeType === "image/gif",
   );
   const body = useMemo(
-    () => (value ? previewBody(value, file.name, bot.name, reduceMotion) : null),
-    [value, file.name, bot.name, reduceMotion],
+    () => (value ? previewBody(value, file.name, bot.name, reduceMotion, engine === true) : null),
+    [value, file.name, bot.name, reduceMotion, engine],
   );
   const lastHash = useRef<string | null>(null);
   useEffect(() => {
@@ -746,6 +770,9 @@ export function TaskInfo({
     setFolders((previous) => [...previous, { path, name }]);
   const marks = changeMarks(transcript);
   const sorted = sortFiles(list?.files ?? [], sort);
+  const emptyList = !!list && sorted.length === 0;
+  // Null: a command with no time (the engine's, #2504) may have run since the check.
+  const commandsRan = list && transcript ? commandsSince(transcript, list.checkedAt) : false;
   const handedOver = transcript?.items
     .map((item) => ({
       id: item.id,
@@ -873,15 +900,20 @@ export function TaskInfo({
                 {NOT_YET.taskFiles}
               </Txt>
             ) : (
-              <ListingControls
-                sort={sort}
-                setSort={setSort}
-                online={online}
-                checkedAt={list?.checkedAt ?? null}
-                busy={listing.loading}
-                refresh={() => listing.refresh()}
-                command={!!(list && transcript && commandsSince(transcript, list.checkedAt))}
-              />
+              // With no files, Refresh shows unless no command can have run since the check (F-448);
+              // offline, the line still says when the list was last checked.
+              (!emptyList || commandsRan !== false || !online) && (
+                <ListingControls
+                  sort={sort}
+                  setSort={setSort}
+                  online={online}
+                  checkedAt={list?.checkedAt ?? null}
+                  busy={listing.loading}
+                  refresh={() => listing.refresh()}
+                  command={commandsRan === true}
+                  empty={emptyList}
+                />
+              )
             )}
             {listing.error !== null && !listing.notYet && (
               <Trouble
@@ -891,7 +923,7 @@ export function TaskInfo({
                 online={online}
               />
             )}
-            {list && sorted.length === 0 && <Txt>No files yet</Txt>}
+            {emptyList && <Txt>No files yet</Txt>}
             {(["modified", "read"] as const).map((kind) => {
               const entries = sorted.filter((entry) => entry.kind === kind);
               if (entries.length === 0) return null;
