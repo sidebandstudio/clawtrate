@@ -52,13 +52,13 @@ export function useSubscriptionLine(): (
 export function SubscriptionRow({
   account,
   bindings,
-  siblings = [],
+  siblings,
   onOpen,
 }: {
   account: GatewayAccount | null;
   bindings: readonly BotBinding[];
   /** Every subscription, so the agent's own is never named like a named one. */
-  siblings?: readonly GatewayAccount[];
+  siblings: readonly GatewayAccount[];
   onOpen: () => void;
 }) {
   const lineOf = useSubscriptionLine();

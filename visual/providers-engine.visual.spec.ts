@@ -816,6 +816,48 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ]);
     });
 
+    /** Work renamed `name`, as the engine keeps a name. */
+    const renameWork = (page: Page, name: string) =>
+      page.evaluate((name) => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "claude:work" ? { ...each, label: name } : each,
+            ),
+          },
+        }));
+      }, name);
+
+    for (const [out, label] of [
+      ["the agent's own (plan Max) used up, Work named Max", "claude:claude"],
+      ["Work, named Max, used up, the agent's own (plan Max) free", "claude:work"],
+    ] as const) {
+      test(`used up, ${out}: the two named apart, and Move writes to the one it names`, async ({
+        page,
+      }) => {
+        await usedUp(page, [label], label === "claude:work" ? { movedTo: "claude:work" } : {});
+        await renameWork(page, "Max");
+        const card = page.getByTestId("used-up");
+        const [from, to, target] =
+          label === "claude:claude"
+            ? ["Claude Code · Default", "Claude Code · Max", "claude:work"]
+            : ["Claude Code · Max", "Claude Code · Default", "claude:claude"];
+        await expect(card.locator(".fr-name")).toHaveText(`${from} is used up until 7:20 PM.`);
+        const move = card.getByTestId("move-to");
+        await expect(move).toHaveText(`Move to ${to}`);
+        await keepCommands(page, true);
+        await move.click();
+        expect(await commands(page)).toEqual([
+          expect.objectContaining({ type: "changeBotAccount", botId: "otto", account: target }),
+        ]);
+      });
+    }
+
     test("used up, left on screen while its reset passes: it hit a usage limit, with nothing sent", async ({
       page,
     }) => {

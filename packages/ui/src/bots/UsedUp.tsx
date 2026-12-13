@@ -53,7 +53,7 @@ export function UsedUp({
   const now = useNow();
   const [moving, setMoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const name = subscriptionName(used.account);
+  const name = subscriptionName(used.account, accounts.accounts);
   // Moved off it since: the bot's subscription is another now.
   const movedTo =
     binding.account === used.account.id

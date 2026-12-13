@@ -126,7 +126,7 @@ export const agentName = (account: GatewayAccount): string =>
  */
 export function subscriptionName(
   account: GatewayAccount,
-  accounts: readonly GatewayAccount[] = [],
+  accounts: readonly GatewayAccount[],
 ): string {
   const name = shortName(account, accounts);
   return name === null ? agentName(account) : `${agentName(account)}\u00a0·\u00a0${name}`;
@@ -135,14 +135,18 @@ export function subscriptionName(
 /** The part of its name after its agent's ("Work", "Plus", "Default"); null when it has none. */
 export function shortName(
   account: GatewayAccount,
-  accounts: readonly GatewayAccount[] = [],
+  accounts: readonly GatewayAccount[],
 ): string | null {
   const own = ownName(account);
   if (!isAgentsOwn(account)) return own;
   const taken =
     own !== null &&
     accounts.some(
-      (each) => each.provider === account.provider && !isAgentsOwn(each) && each.label === own,
+      // As the engine tells names apart: trimmed, whatever their case.
+      (each) =>
+        each.provider === account.provider &&
+        !isAgentsOwn(each) &&
+        each.label?.trim().toLowerCase() === own.toLowerCase(),
     );
   return own === null || taken ? DEFAULT_NAME : own;
 }

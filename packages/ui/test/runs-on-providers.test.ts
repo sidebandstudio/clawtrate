@@ -231,7 +231,8 @@ describe("a subscription's words", () => {
   });
 
   it("never breaks a name at its dot: no-break spaces on both sides", () => {
-    const name = subscriptionName(byId(folded(), "claude:work"));
+    const state = folded();
+    const name = subscriptionName(byId(state, "claude:work"), state.accounts.accounts);
     expect(name).toBe("Claude Code\u00a0·\u00a0Work");
     expect(name).not.toMatch(/[ \t\n]·|·[ \t\n]/);
   });
@@ -612,12 +613,12 @@ describe("where new bots start, and where a removed one's bots move", () => {
     const work = byId(state, "claude:work");
     const to = movesTo(work, state.accounts.accounts)!;
     expect(to.id).toBe("claude:claude");
-    expect(RUNS_ON_WORDS.movesTo(["Juniper"], subscriptionName(to))).toBe(
+    expect(RUNS_ON_WORDS.movesTo(["Juniper"], subscriptionName(to, state.accounts.accounts))).toBe(
       "Juniper moves to Claude Code\u00a0·\u00a0Max.",
     );
-    expect(RUNS_ON_WORDS.movesTo(["Juniper", "Otto"], subscriptionName(to))).toBe(
-      "Juniper and Otto move to Claude Code\u00a0·\u00a0Max.",
-    );
+    expect(
+      RUNS_ON_WORDS.movesTo(["Juniper", "Otto"], subscriptionName(to, state.accounts.accounts)),
+    ).toBe("Juniper and Otto move to Claude Code\u00a0·\u00a0Max.");
   });
 
   it("joins the last two names with and, no comma before it; Bots on it stays a list", () => {
@@ -1084,5 +1085,119 @@ describe("a bot whose subscription is used up", () => {
     expect(
       buttons(card(recordWith({ work: UNTIL }), { on: { ...connection, canAdmin: false } })),
     ).toEqual([]);
+  });
+});
+
+describe("the agent's own and a named one of the same name (#2631)", () => {
+  const HOUR = 60 * 60_000;
+  const until = NOW + HOUR;
+  /**
+   * Claude Code's own (plan Max) and Work, renamed `name`; `out` is used up until an hour from now.
+   * Otto runs on the agent's own, Juniper on Work.
+   */
+  const named = (name: string, out: "claude:claude" | "claude:work"): ClawtrateState => {
+    const state = folded();
+    return {
+      ...state,
+      accounts: {
+        ...state.accounts,
+        accounts: state.accounts.accounts.map((each) => ({
+          ...each,
+          ...(each.id === "claude:work" ? { label: name } : {}),
+          ...(each.id === out ? { out: { until } } : {}),
+        })),
+      },
+    };
+  };
+  const account = (state: ClawtrateState, id: string) =>
+    state.accounts.accounts.find((each) => each.id === id)!;
+  const bound = (state: ClawtrateState, botId: string, to?: string) => {
+    const held = state.accounts.bindings.find((each) => each.botId === botId)!;
+    return to === undefined ? held : { ...held, account: to };
+  };
+  const usedUpCard = (state: ClawtrateState, botId: string, out: string, to?: string) =>
+    draw(
+      state,
+      createElement(UsedUp, {
+        runId: "run-1",
+        botName: botId === "otto" ? "Otto" : "Juniper",
+        used: { account: account(state, out), until },
+        binding: bound(state, botId, to),
+        accounts: state.accounts,
+        connection,
+        retry: { send: () => {}, busy: false, error: null },
+      }),
+    );
+  const text = (html: string) => html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
+  const sheetNames = (state: ClawtrateState, botId: string) =>
+    [
+      ...draw(
+        state,
+        createElement(RunsOnSheet, {
+          botId,
+          botName: botId,
+          binding: bound(state, botId),
+          accounts: state.accounts,
+          connection,
+          admin: true,
+          announce: () => {},
+          onClose: () => {},
+        }),
+      ).matchAll(/<span class="b-choice-name">([^<]+)<\/span>/g),
+    ]
+      .map((m) => m[1])
+      .slice(0, 2);
+  const providerNames = (state: ClawtrateState) =>
+    [
+      ...draw(
+        state,
+        createElement(Settings, {
+          connection,
+          info,
+          accounts: state.accounts,
+          bots: BOTS,
+          waitingMessages: "",
+          initialSection: "accounts",
+          updateReading: {} as never,
+          onClose: () => {},
+        }),
+      ).matchAll(/<span class="b-choice-name">([^<]+)<\/span>/g),
+    ]
+      .map((m) => m[1])
+      .slice(0, 2);
+  const at = untilWords(until, NOW);
+
+  for (const name of ["Max", "max", " max "]) {
+    it(`the agent's own used up, Work named ${JSON.stringify(name)}: the own one is Default everywhere`, () => {
+      const state = named(name, "claude:claude");
+      const card = text(usedUpCard(state, "otto", "claude:claude"));
+      expect(card).toContain(`|Claude Code\u00a0·\u00a0Default is used up until ${at}.|`);
+      expect(card).toContain(`|Move to Claude Code\u00a0·\u00a0${name}|`);
+      const after = text(usedUpCard(state, "otto", "claude:claude", "claude:work"));
+      expect(after).toContain(`|Otto now runs on Claude Code\u00a0·\u00a0${name}.|`);
+      expect(tab(state, BOTS[0]!)).toMatch(
+        /aria-label="Runs on, Claude Code\u00a0·\u00a0Default[,.]/,
+      );
+      expect(sheetNames(state, "otto")).toEqual(["Default", name]);
+      expect(providerNames(state)).toEqual([
+        "Claude Code\u00a0·\u00a0Default",
+        `Claude Code\u00a0·\u00a0${name}`,
+      ]);
+    });
+  }
+
+  it("Work named Max used up, the agent's own free: Move to Default, and the confirmation says so", () => {
+    const state = named("Max", "claude:work");
+    const card = text(usedUpCard(state, "juniper", "claude:work"));
+    expect(card).toContain(`|Claude Code\u00a0·\u00a0Max is used up until ${at}.|`);
+    expect(card).toContain("|Move to Claude Code\u00a0·\u00a0Default|");
+    const after = text(usedUpCard(state, "juniper", "claude:work", "claude:claude"));
+    expect(after).toContain("|Juniper now runs on Claude Code\u00a0·\u00a0Default.|");
+    expect(tab(state, BOTS[1]!)).toMatch(/aria-label="Runs on, Claude Code\u00a0·\u00a0Max[,.]/);
+    expect(sheetNames(state, "juniper")).toEqual(["Default", "Max"]);
+    expect(providerNames(state)).toEqual([
+      "Claude Code\u00a0·\u00a0Default",
+      "Claude Code\u00a0·\u00a0Max",
+    ]);
   });
 });
