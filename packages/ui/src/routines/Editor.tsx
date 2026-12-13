@@ -1,7 +1,6 @@
 // The routine editor (automation.md section 9): a dialog that creates a
 // routine or changes one. It is opened only with admin access; if access goes
-// while it is open, the access bar takes Save's place and what was typed
-// stays. Every way a save can end is said: saved (only from the engine's
+// while it is open, Save goes and what was typed stays. Every way a save can end is said: saved (only from the engine's
 // answer), refused with the engine's reason, changed or deleted elsewhere,
 // and not known, which offers a check that only reads and a separate retry.
 
@@ -27,7 +26,7 @@ import {
 import { useBridge } from "../bridge.tsx";
 import { CheckIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
-import { AdminBar, Note } from "../bots/parts.tsx";
+import { Note } from "../bots/parts.tsx";
 import {
   draftOf,
   fieldsOfDraft,
@@ -51,7 +50,6 @@ export type EditorTarget =
 
 /** How long Save waits before saying the answer hasn't come; a later answer still counts. */
 const ANSWER_MS = 30_000;
-export const ADMIN_NEED = "Creating and changing routines needs admin access.";
 
 const KINDS: Array<[WhenKind, string]> = [
   ["daily", "Every day"],
@@ -995,7 +993,7 @@ export function Editor({
           )}
         </div>
         <footer className="b-foot">
-          {admin ? (
+          {admin && (
             <div className="b-actions">
               <button
                 type="button"
@@ -1018,12 +1016,6 @@ export function Editor({
                 </button>
               )}
             </div>
-          ) : (
-            <AdminBar
-              connection={connection}
-              info={info}
-              need="Admin access was lost: saving needs it again. What you typed is kept."
-            />
           )}
         </footer>
       </div>
