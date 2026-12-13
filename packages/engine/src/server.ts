@@ -115,7 +115,7 @@ export interface EngineServerOptions {
    * The agents' programs as last looked at, sent in the shell, which is sent again on a change; told
    * when a client follows the shell, which is when they are first looked at.
    */
-  programs?: Pick<AgentWork, "list" | "subscribe" | "followed">;
+  programs?: Pick<AgentWork, "list" | "signInOf" | "subscribe" | "followed">;
   /** Told in the shell: the engine runs under its own service, whether or not Clawtrate is open. */
   runsOnItsOwn?: boolean;
   /**
@@ -329,15 +329,23 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * The shell; `full` for the owner and a device on the local network, which are told its port and
    * the computer's addresses there. Any other device is told only whether it is on.
    */
-  const shellFrame = (full: boolean): ServerFrame => ({
-    t: "shell",
-    ...record.shell(clock.now()),
-    ...(programs === undefined ? {} : { agents: programs.list() }),
-    runsOnItsOwn: options.runsOnItsOwn === true,
-    sharing: devices.sharing(),
-    ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
-    ...(lan === undefined ? {} : { lan: lan.shell(full) }),
-  });
+  const shellFrame = (full: boolean): ServerFrame => {
+    const shell = record.shell(clock.now());
+    return {
+      t: "shell",
+      ...shell,
+      // Each subscription with its own sign-in, from the looks of it alone.
+      subscriptions: shell.subscriptions.map((each) => ({
+        ...each,
+        ...programs?.signInOf(each),
+      })),
+      ...(programs === undefined ? {} : { agents: programs.list() }),
+      runsOnItsOwn: options.runsOnItsOwn === true,
+      sharing: devices.sharing(),
+      ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
+      ...(lan === undefined ? {} : { lan: lan.shell(full) }),
+    };
+  };
   const seesLan = (connection: Connection): boolean =>
     connection.deviceId === undefined || connection.lan;
 

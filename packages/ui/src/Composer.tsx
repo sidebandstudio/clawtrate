@@ -45,6 +45,7 @@ import {
   type ReactNode,
 } from "react";
 import { useBridge } from "./bridge.tsx";
+import { keepFiles, keptFilesOf } from "./kept-files.ts";
 import { holdFiles } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
 import { ArrowUpIcon, ChevronIcon, CloseIcon, FileIcon, PlusIcon } from "./icons.tsx";
@@ -357,12 +358,16 @@ export function Composer({
     Readonly<Record<string, { reason: string; state: RefusedLinkState | null }>>
   >({});
   useEffect(() => setRefusedLinks({}), [draftKey]);
-  const [files, setFiles] = useState<Attached[]>([]);
-  // Files live only in this window: a restart asks first while any wait here.
+  // An engine draft's files stay with it while this composer is away (Settings, Routines, another
+  // task, a reconnect), until they are sent or removed: in this window's memory only (`kept-files`).
+  const [files, setFiles] = useState<Attached[]>(() => keptFilesOf<Attached>(gateway, taskKey));
+  useEffect(() => keepFiles(gateway, taskKey, files), [gateway, taskKey, files]);
+  // Files live only in this window: a restart asks first while any wait here, also while this
+  // composer is away and an engine draft's files are kept for its return.
   useEffect(() => {
     holdFiles(draftKey, files.length);
-    return () => holdFiles(draftKey, 0);
-  }, [draftKey, files.length]);
+    return () => holdFiles(draftKey, keptFilesOf(gateway, taskKey).length);
+  }, [draftKey, gateway, taskKey, files.length]);
   // Passages from "Ask about this", sent above the words; they stay with this task and gateway.
   // The task's session, once its history named one: a task that later takes this key is another.
   const sessionId = transcript?.sessionId || undefined;
@@ -510,6 +515,7 @@ export function Composer({
   const view: ComposerView = composerFor(transcript, {
     bot: bot.name,
     connected,
+    holding: holding !== null,
     chosen: chosen && chosen.run === runId ? chosen.mode : null,
   });
 
@@ -1061,6 +1067,12 @@ export function Composer({
   };
   const choose = (row: MenuRow) => {
     if (!picker) return;
+    // A skill attaches as it is chosen: while nothing is written (held, or offline), choosing it
+    // changes nothing in the draft, its words and chips as they were.
+    if (row.attach && !connected) {
+      setPicker(null);
+      return;
+    }
     const caret = focusRef.current?.selectionStart ?? text.length;
     // A mention stays where it was typed, as text; a skill or command becomes a chip (`chosenText`).
     const chosen = chosenText(text, picker, caret, row);
@@ -1080,6 +1092,9 @@ export function Composer({
   // The person chose the skill, so it is attached without asking; its chip sends the command the
   // gateway's answer gives, and its line offers Undo.
   const attach = (row: MenuRow, { skillId, revision }: NonNullable<MenuRow["attach"]>) => {
+    // Nothing is written while the connection is away or this chat not caught up: a row from a
+    // menu read before that attaches nothing.
+    if (!connected) return;
     const choice = ++attachChoice.current;
     void bridge.invoke({ type: "attachLibrarySkill", key: taskKey, skillId, revision }).then(
       ({ command }) => {
@@ -1396,6 +1411,7 @@ export function Composer({
         asking={asking}
         act={act}
         engine={threadLinks?.engine === true}
+        offline={!connected}
         onTakenBack={(back) => {
           // Its passages come back as chips, ahead of any added since.
           const taken = recalled(back.text);
@@ -1514,7 +1530,14 @@ export function Composer({
           <b>{notice.title}</b> {notice.reason && <span>{notice.reason}</span>}
         </span>
         {notice.retry && (
-          <button type="button" className="button" data-size="sm" onClick={notice.retry}>
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            // Nothing is written while the connection is away or this chat not caught up.
+            {...(connected ? {} : { "aria-disabled": true as const })}
+            onClick={() => connected && notice.retry?.()}
+          >
             Try again
           </button>
         )}
@@ -2008,11 +2031,17 @@ export function ShelfRow({
   onTakenBack,
   onNotice,
   engine = false,
+  offline = false,
 }: {
   message: OutgoingMessage;
   taskKey: string;
   stopping: boolean;
   asking: boolean;
+  /**
+   * Nothing written now: the connection is away or its chat not caught up. Send, Try again, Send
+   * now, Edit and Cancel do nothing and say so; nothing pressed is kept to go later.
+   */
+  offline?: boolean;
   /** On the engine a queued message offers Edit too. */
   engine?: boolean;
   /** Runs an action whose control then goes away, keeping focus somewhere useful. */
@@ -2022,8 +2051,13 @@ export function ShelfRow({
   onNotice: (notice: Omit<Notice, "id">) => void;
 }) {
   const bridge = useBridge();
-  const send = (type: "retryMessage" | "deleteMessage" | "cancelQueued" | "sendQueuedNow") =>
+  const writes = (type: string) => type !== "deleteMessage";
+  const send = (type: "retryMessage" | "deleteMessage" | "cancelQueued" | "sendQueuedNow") => {
+    if (offline && writes(type)) return;
     act(() => bridge.send({ type, key: taskKey, messageId: message.id }));
+  };
+  /** A write control while nothing is written: shown, not pressable. */
+  const writing = offline ? { "aria-disabled": true as const } : {};
   if (message.status === "not-sent") {
     return (
       <div
@@ -2043,6 +2077,7 @@ export function ShelfRow({
             type="button"
             className="button"
             data-size="sm"
+            {...writing}
             onClick={() => send("retryMessage")}
           >
             Send
@@ -2075,6 +2110,7 @@ export function ShelfRow({
           type="button"
           className="button"
           data-size="sm"
+          {...writing}
           onClick={() => send("retryMessage")}
         >
           Try again
@@ -2097,8 +2133,10 @@ export function ShelfRow({
       type="button"
       className="button"
       data-size="sm"
+      {...writing}
       onClick={() =>
         // The message comes back as one record: its words and its files.
+        !offline &&
         act(() =>
           bridge
             .invoke({ type: "takeBackMessage", key: taskKey, messageId: message.id })
@@ -2126,12 +2164,19 @@ export function ShelfRow({
           type="button"
           className="button"
           data-size="sm"
+          {...writing}
           onClick={() => send("sendQueuedNow")}
         >
           Send now
         </button>
       )}
-      <button type="button" className="button" data-size="sm" onClick={() => send("cancelQueued")}>
+      <button
+        type="button"
+        className="button"
+        data-size="sm"
+        {...writing}
+        onClick={() => send("cancelQueued")}
+      >
         Cancel
       </button>
     </div>

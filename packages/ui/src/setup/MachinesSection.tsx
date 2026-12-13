@@ -14,7 +14,6 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { ConnectPhoneButton, phoneOffered } from "../ConnectPhone.tsx";
 import { PhoneCodeSheet, PHONE_SHEET_WORDS, type ShownPhoneCode } from "../PhoneCodeSheet.tsx";
 import { joinedWith, ThisMacPhoneCards, ThisMacSharing, wifiOffered } from "../ThisMacPhone.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
@@ -518,11 +517,7 @@ export function MachinePage({
             <MachinePhone name={machine.name} />
           ) : (
             <div className="facts settings-card">
-              {machine.kind === "here" && phoneOffered(bridge.info ?? {}, connection) ? (
-                <ConnectPhoneButton />
-              ) : (
-                <NotYetRow />
-              )}
+              <NotYetRow />
             </div>
           )}
         </>

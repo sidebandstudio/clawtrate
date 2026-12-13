@@ -53,6 +53,7 @@ const host = vi.hoisted(() => ({
   forgetHeld: undefined as Promise<void> | undefined,
   /** The phone's settings (UserDefaults). */
   settings: new Map<string, unknown>(),
+  storage: new Map<string, string>(),
 }));
 
 vi.mock("react-native", () => ({
@@ -65,9 +66,9 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("../src/host/index.ts", () => {
   const storage: KeyValueStore = {
-    get: async () => null,
-    set: async () => {},
-    delete: async () => {},
+    get: async (key) => host.storage.get(key) ?? null,
+    set: async (key, value) => void host.storage.set(key, value),
+    delete: async (key) => void host.storage.delete(key),
   };
   const unused = () => {
     throw new Error("not on a gateway");
@@ -592,6 +593,37 @@ describe("joining an engine by its link", () => {
       (await import("../src/runtime.ts")).shownRuntime.get().client.stop();
     } finally {
       runtime.client.stop();
+      host.opened = [];
+      host.settings.clear();
+      vi.resetModules();
+    }
+  });
+
+  it("F-704: a paired phone restores an answer on launch and removes it on Forget", async () => {
+    const pair = codes();
+    expect(await redeem(pair.setup, await newLink())).toBe("paired");
+    host.session = pair.joined[0]!;
+    const launch = async () => (await import("../src/runtime.ts")).startRuntime();
+    let runtime = await launch();
+    try {
+      await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      await runtime.drafts.ready;
+      const { key } = runtime.drafts.place(runtime.client.state.connection, "walk");
+      runtime.drafts.set(key, "Coast weekend", null, [], "trip-name");
+      runtime.client.stop();
+      vi.resetModules();
+      runtime = await launch();
+      await runtime.drafts.ready;
+      expect(runtime.drafts.get(key)).toBe("Coast weekend");
+      expect(runtime.drafts.questionId(key)).toBe("trip-name");
+      await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      await runtime.engineSession!.forget();
+      await vi.waitFor(() => expect(host.storage.size).toBe(0));
+      (await import("../src/runtime.ts")).shownRuntime.get().client.stop();
+    } finally {
+      runtime.client.stop();
+      host.session = null;
+      host.storage.clear();
       host.opened = [];
       host.settings.clear();
       vi.resetModules();

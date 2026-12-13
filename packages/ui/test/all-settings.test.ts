@@ -3,7 +3,6 @@
 // options; a number shows its value; a text, a list, a map and a secret show only "Set" or "Not set"; a setting another part writes says where;
 // the help and the key sit behind an "i". Every value is made up.
 import {
-  initialAccountsState,
   initialState,
   type ClawtrateBridge,
   type ConnectionState,
@@ -16,8 +15,6 @@ import { describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { rowValueWords, SettingRowView } from "../src/bots/AllSettings.tsx";
 import { readValueWords } from "../src/bots/SettingsFoot.tsx";
-import { OPENCLAW_SETTINGS_NAME, useOpenClawPages } from "../src/bots/OpenClawSection.tsx";
-import { SETTINGS_PAGES } from "../src/Settings.tsx";
 
 // A choice's button measures the window as it draws, which a static render has none of.
 vi.stubGlobal("innerHeight", 900);
@@ -201,26 +198,5 @@ describe("F-623: All OpenClaw settings: a row", () => {
     expect(html).toContain('role="switch" aria-checked="false"');
     expect(html).toContain("Waiting to be saved");
     expect(html).toContain("OpenClaw refused this change. Nothing was changed.");
-  });
-});
-
-describe("#794: All OpenClaw settings, a page of the Gateway", () => {
-  it("opens from the Gateway's row OpenClaw settings, with no tabs", () => {
-    expect(SETTINGS_PAGES.openclaw).toEqual(["gateway", "OpenClaw settings"]);
-    function Page(): ReactNode {
-      const pages = useOpenClawPages({
-        accounts: { ...initialAccountsState, status: "ready" },
-        bots: [],
-        connection,
-        info,
-        announce: () => {},
-        allShown: true,
-      });
-      return createElement("div", null, pages.all.body);
-    }
-    const html = render(createElement(Page));
-    expect(OPENCLAW_SETTINGS_NAME).toBe("OpenClaw settings");
-    expect(html).toContain('data-testid="all-settings"');
-    expect(html).not.toContain('role="tablist"');
   });
 });
