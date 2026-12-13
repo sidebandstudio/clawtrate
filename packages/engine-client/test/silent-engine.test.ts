@@ -22,10 +22,18 @@ import { bot, connected, engine, manualClock, peer, SECRET, until, type Peer } f
 /** A turn of the event loop and then some: what was sent on a real socket has gone. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
-/** Resolves once a frame `pick` finds is held from the engine. */
-async function heldFrame(me: Peer, pick: (frame: Record<string, unknown>) => boolean) {
+/**
+ * Resolves with the first frame `pick` finds held from the engine, among those held at index
+ * `from` or later (those held since a test noted `me.hold.frames.length`).
+ */
+async function heldFrame(
+  me: Peer,
+  pick: (frame: Record<string, unknown>) => boolean,
+  from = 0,
+): Promise<Peer["hold"]["frames"][number]> {
   for (let i = 0; i < 500; i++) {
-    if (me.hold.frames.some(({ frame }) => pick(frame))) return;
+    const held = me.hold.frames.slice(from).find(({ frame }) => pick(frame));
+    if (held !== undefined) return held;
     await settle();
   }
   throw new Error("No such frame was held.");
@@ -49,6 +57,7 @@ const sends = (text: string) => (frame: Record<string, unknown>) =>
 const isPing = (frame: Record<string, unknown>) => frame.t === "ping";
 const isRead = (frame: Record<string, unknown>) =>
   frame.t === "read" && frame.kind === "bot.commands";
+const isCreate = (frame: Record<string, unknown>) => frame.kind === "task.create";
 
 /** A task of a new bot named `name`, with its first turn ended, and the engine's frames flowing. */
 async function taskOf(me: Peer, name = "Ada") {
@@ -102,9 +111,18 @@ describe("an engine that stops answering on an open connection", () => {
     const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
     const me = await peer(address, { liveness: true });
     await connected(me.client);
-    await pass(me, 3 * SILENT_MS);
+    // Each pong is held until it has come, then handed to the client before the clock moves on:
+    // the client hears it when it arrives, not when the engine sent it.
+    me.hold.when = (frame) => frame.t === "pong";
+    const rounds = Math.ceil((3 * SILENT_MS) / PING_AFTER_MS);
+    for (let round = 1; round <= rounds; round++) {
+      me.clock.advance(PING_AFTER_MS);
+      expect(sentBy(me, isPing)[0]).toHaveLength(round);
+      const pong = await heldFrame(me, (frame) => frame.t === "pong");
+      me.hold.frames.splice(me.hold.frames.indexOf(pong), 1);
+      pong.deliver();
+    }
     expect(me.client.state.connection.status).toBe("connected");
-    expect(sentBy(me, isPing)[0]!.length).toBeGreaterThan(0);
     expect(me.sockets).toHaveLength(1);
   });
 
@@ -192,11 +210,18 @@ describe("what waits, by the kind of drop", () => {
     for (const how of ["closed", "silent"] as const) {
       const me = await peer(address, { liveness: true });
       const botId = await bot(me, how === "closed" ? "Ada" : "Bea");
-      // The command's answer comes; the shell that reaches it is held.
-      me.hold.when = (frame) => frame.t !== "result";
+      // Everything from the engine held; the command's own result is handed over, and the shell
+      // that would reach it never is.
+      me.hold.when = () => true;
       const committed = me.client.command("task.create", { botId, title: "Kept" });
+      const created = (id: unknown) =>
+        sentBy(me, isCreate)
+          .flat()
+          .some((frame) => frame.id === id);
+      const result = await heldFrame(me, (frame) => frame.t === "result" && created(frame.id));
       await heldFrame(me, (frame) => frame.t === "shell");
-      await settle();
+      me.hold.frames.splice(me.hold.frames.indexOf(result), 1);
+      result.deliver();
       if (how === "closed") me.sockets.at(-1)!.socket.terminate();
       else {
         freeze(me);
@@ -208,6 +233,12 @@ describe("what waits, by the kind of drop", () => {
       me.clock.advance(RETRY_FIRST_MS);
       const { made } = await committed;
       expect(made).toHaveLength(1);
+      expect(made).toEqual(result.frame.made);
+      // One task.create in all, on the socket it went on: no later socket sent it again.
+      expect(sentBy(me, isCreate).map((frames) => frames.length)).toEqual([
+        1,
+        ...me.sockets.slice(1).map(() => 0),
+      ]);
       await until(me.client, (state) =>
         state.tasksByBot[botId]?.some((task) => task.key.endsWith(made[0]!)),
       );
@@ -273,8 +304,10 @@ describe("dials after the first welcome", () => {
       [1, RETRY_FIRST_MS],
       [2, 2 * RETRY_FIRST_MS],
     ] as const) {
+      const from = me.hold.frames.length;
       me.clock.advance(wait);
-      await heldFrame(me, (frame) => frame.t === "welcome" && me.sockets.length === dial + 1);
+      expect(me.sockets).toHaveLength(dial + 1);
+      await heldFrame(me, (frame) => frame.t === "welcome", from);
       await pass(me, SILENT_MS - 5_000);
       expect(me.sockets).toHaveLength(dial + 1);
       expect(me.client.state.connection.status).not.toBe("connected");
@@ -298,33 +331,44 @@ describe("dials after the first welcome", () => {
     const { address } = await engine([]);
     const clock = manualClock();
     const sockets: WebSocket[] = [];
+    const sent: Record<string, unknown>[] = [];
     const client = createEngineClient({
       credential: SECRET,
       clock,
       liveness: true,
       open(url) {
-        // A socket that opens and that nothing is ever heard from.
+        // A socket that opens, says hello to the engine, and that nothing is ever heard from.
         const socket = new WebSocket(url);
         socket.on("error", () => {});
         sockets.push(socket);
-        return {
+        const shown = {
           get readyState() {
             return socket.readyState;
           },
-          send() {},
+          send(data: string) {
+            sent.push(JSON.parse(data) as Record<string, unknown>);
+            socket.send(data);
+          },
           close: () => socket.terminate(),
-          onopen: null,
+          onopen: null as (() => void) | null,
           onmessage: null,
           onclose: null,
           onerror: null,
-        } as unknown as EngineSocket;
+        };
+        socket.on("open", () => shown.onopen?.());
+        return shown as unknown as EngineSocket;
       },
     });
     onTestFinished(() => client.stop());
     await client.connect({ url: address });
+    for (let i = 0; i < 500 && sent.length === 0; i++) await settle();
+    expect(sent.map((frame) => frame.t)).toEqual(["hello"]);
+    expect(sockets[0]!.readyState).toBe(WebSocket.OPEN);
     clock.advance(3 * SILENT_MS);
     expect(client.state.connection.status).toBe("connecting");
     expect(sockets).toHaveLength(1);
+    expect(sockets[0]!.readyState).toBe(WebSocket.OPEN);
+    expect(sent.map((frame) => frame.t)).toEqual(["hello"]);
   });
 });
 
@@ -454,10 +498,15 @@ describe("the one resend a closed socket leaves a command, across dials never we
     for (const [at, gap] of gaps.entries()) {
       await unwelcomedDial(me, at + 2, 4 * RETRY_FIRST_MS * 2 ** at);
       const dial = me.sockets.at(-1)!;
+      const before = me.client.state.connection.retryAt;
       if (gap === "close") dial.socket.terminate();
       else await pass(me, SILENT_MS);
+      // The client has scheduled its next dial: the clock may move on.
+      await until(me.client, ({ connection }) => {
+        const { status, retryAt } = connection;
+        return status === "reconnecting" && retryAt !== null && retryAt !== before;
+      });
       await dial.closed;
-      await settle();
       me.hold.frames.splice(0);
     }
     // The same engine welcomes the next dial.
@@ -517,14 +566,26 @@ describe("silence by elapsed time: the waits, a stall, and the wall clock", () =
   /**
    * A local owner's client, welcomed once on a first socket that then closed, and a second dial
    * open: welcomed (`welcomed`) or not. Time moves only by `pass` (in steps no timer is late by more
-   * than 5 s) or `jump` (at once, as over a stall); `wall` steps only the wall clock.
+   * than 5 s) or `jump` (at once, as over a stall); `wall` steps only the wall clock. `pauseAt`
+   * stalls the process where a look is under way, before it sets its next wait: right after the
+   * look reads the clock (`"look"`), or while its ping is being sent (`"ping"`).
    */
   async function dialled(welcomed: boolean) {
     const clock = manualClock();
     const wires: Wire[] = [];
+    const paused = { look: 0, ping: 0 };
     const client = createEngineClient({
       credential: SECRET,
-      clock,
+      clock: {
+        ...clock,
+        elapsed() {
+          const at = clock.elapsed!();
+          const ms = paused.look;
+          paused.look = 0;
+          if (ms > 0) clock.advance(ms);
+          return at;
+        },
+      },
       reconnect: false,
       liveness: true,
       open() {
@@ -533,7 +594,11 @@ describe("silence by elapsed time: the waits, a stall, and the wall clock", () =
           closes: 0,
           readyState: 0,
           send(data: string) {
-            wire.sent.push(JSON.parse(data) as Record<string, unknown>);
+            const frame = JSON.parse(data) as Record<string, unknown>;
+            wire.sent.push(frame);
+            const ms = frame.t === "ping" ? paused.ping : 0;
+            paused.ping = 0;
+            if (ms > 0) clock.advance(ms);
           },
           close() {
             wire.closes += 1;
@@ -595,7 +660,84 @@ describe("silence by elapsed time: the waits, a stall, and the wall clock", () =
       pass(90_000);
       expect([wire.closes, pings()]).toEqual([1, sent]);
     };
-    return { clock, wire, pass, jump: (ms: number) => clock.advance(ms), pings, goneAt };
+    const pauseAt = (where: "look" | "ping", ms: number) => {
+      paused[where] = ms;
+    };
+    return { clock, wire, pass, jump: (ms: number) => clock.advance(ms), pings, goneAt, pauseAt };
+  }
+
+  /**
+   * Where a stall that starts at a look falls: after the look set its next wait (the wait then
+   * comes late), or before, while it reads the clock or sends its ping (the wait is then set late,
+   * for a time already gone). All are the same stall, measured from the time the look was due.
+   */
+  const sides = [
+    { side: "after the look set its next wait", at: null },
+    { side: "inside the look, before it set its next wait", at: "look" },
+    { side: "inside the look's ping, before it set its next wait", at: "ping" },
+  ] as const;
+  /** Moves the clock `upTo` the look at `upTo` ms, with a stall of `ms` that starts there. */
+  const stallAt = (
+    dial: Awaited<ReturnType<typeof dialled>>,
+    at: (typeof sides)[number]["at"],
+    upTo: number,
+    ms: number,
+  ) => {
+    if (at === null) {
+      dial.pass(upTo);
+      dial.jump(ms);
+      return;
+    }
+    dial.pass(upTo - PING_AFTER_MS);
+    dial.pauseAt(at, ms);
+    dial.pass(PING_AFTER_MS);
+    // The look's wait was set for a time already gone: it comes at the next turn of the clock.
+    dial.jump(0);
+  };
+
+  for (const welcomed of [true, false]) {
+    const phase = welcomed ? "welcomed and silent" : "a dial never welcomed";
+    const pinged = (count: number) => (welcomed ? count : 0);
+    // A dial never welcomed sends no ping, so it has no stall inside one.
+    for (const { side, at } of sides.filter(({ at }) => welcomed || at !== "ping")) {
+      it(`${phase}, stalled from the 10 s look to 60 s ${side}: asked at 60 s, let go at 70 s`, async () => {
+        const dial = await dialled(welcomed);
+        stallAt(dial, at, PING_AFTER_MS, 50_000);
+        expect([dial.wire.closes, dial.pings()]).toEqual([0, pinged(2)]);
+        dial.goneAt(70_000);
+        expect(dial.pings()).toBe(pinged(2));
+      });
+
+      it(`${phase}, stalled from the 10 s look to 60 s ${side}: a frame at 61 s gives it until 106 s`, async () => {
+        const dial = await dialled(welcomed);
+        stallAt(dial, at, PING_AFTER_MS, 50_000);
+        dial.pass(1_000);
+        // Welcomed, any frame answers; before a welcome, only the welcome does.
+        if (welcomed) dial.wire.give({ t: "pong" });
+        else dial.wire.welcome();
+        dial.goneAt(106_000);
+      });
+
+      it(`${phase}, stalled from the 10 s look to 60 s ${side}: a second stall, to 110 s, is let go then`, async () => {
+        const dial = await dialled(welcomed);
+        stallAt(dial, at, PING_AFTER_MS, 50_000);
+        expect(dial.wire.closes).toBe(0);
+        dial.jump(50_000);
+        dial.goneAt(110_000);
+        expect(dial.pings()).toBe(pinged(2));
+      });
+
+      it(`${phase}, stalled from the 40 s look ${side}: to 50 s, exactly 5 s past the deadline, let go then; to 50.001 s, until 60.001 s`, async () => {
+        const exact = await dialled(welcomed);
+        stallAt(exact, at, 40_000, 10_000);
+        exact.goneAt(50_000);
+        expect(exact.pings()).toBe(pinged(4));
+        const over = await dialled(welcomed);
+        stallAt(over, at, 40_000, 10_001);
+        expect([over.wire.closes, over.pings()]).toEqual([0, pinged(5)]);
+        over.goneAt(60_001);
+      });
+    }
   }
 
   for (const welcomed of [true, false]) {

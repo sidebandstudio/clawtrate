@@ -568,8 +568,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     const next = () => {
       const now = elapsed();
       // It looks as often before a welcome as after, so a stall is seen as soon: it only pings after.
-      const due = Math.max(now, Math.min(nextPing, deadline));
-      cancel = clock.after(due - now, () => {
+      // The look keeps its real due time, so a pause before this registers is measured like one
+      // after: only the wait is clamped.
+      const due = Math.min(nextPing, deadline);
+      cancel = clock.after(Math.max(0, due - now), () => {
         if (on !== socket) return;
         const at = elapsed();
         let probe = false;
