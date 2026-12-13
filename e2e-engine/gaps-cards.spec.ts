@@ -291,6 +291,44 @@ test.describe("a message to another bot", () => {
     await expect(messaged).toHaveAttribute("open", "");
   });
 
+  test("F-124 F-587: one turn that starts a task and messages another bot draws each card once, live and from the record, and Open on each goes to its own task", async ({
+    page,
+  }) => {
+    await seedBot(own.url, "Godwit");
+    await seedBot(own.url, "Dunlin");
+    await openMain(page, "Godwit");
+    await send(
+      page,
+      "Please start a task to water the beans, then message Dunlin about the gate latch",
+    );
+    await expect(said(page, "I started a task and messaged Dunlin.")).toHaveCount(1);
+    const started = transcript(page).getByTestId("started-task-card");
+    const messaged = transcript(page).getByTestId("messaged-card");
+    for (const live of [true, false]) {
+      if (!live) await openMain(page, "Godwit");
+      await expect(started).toHaveCount(1);
+      await expect(messaged).toHaveCount(1);
+      await expect(started.locator(".started-title")).toHaveText("water the beans");
+      await expect(messaged.locator(":scope > summary")).toHaveAttribute(
+        "aria-label",
+        "Messaged Dunlin. Sent.",
+      );
+    }
+
+    await started.getByRole("button", { name: "Open water the beans" }).click();
+    await expect(
+      page.getByRole("button", { name: "Godwit, water the beans. Show details." }),
+    ).toBeVisible();
+
+    await openMain(page, "Godwit");
+    await messaged.locator(":scope > summary").click();
+    await messaged.getByRole("button", { name: "Open this message in Dunlin's task" }).click();
+    const received = page.getByTestId("received-card");
+    await expect(received).toContainText("the gate latch");
+    await expect(received).toHaveAttribute("open", "");
+    await expect(received.locator(":scope > summary")).toBeFocused();
+  });
+
   test("F-122: the other bot asks its own person: its question is answered in its task, and its turn goes on there", async ({
     page,
   }) => {
