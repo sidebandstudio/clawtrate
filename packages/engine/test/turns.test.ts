@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type AgentAdapter } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
@@ -11,7 +12,7 @@ import {
   type EngineRecord,
   type StoredEvent,
 } from "../src/index.ts";
-import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { BEFORE_ITEM_TIMES, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { manualClock, owner, serve } from "./socket.ts";
 
 const BOT: BotSetup = { folder: "/bots/ada", agent: "scripted", instructions: "Be brief." };
@@ -285,6 +286,78 @@ describe("turns", () => {
     expect(again.events).toEqual([]);
     await worker.drain();
     expect(record.snapshot(taskId).sequence).toBe(before);
+  });
+
+  it("F-448: keeps when a work item started and ended, by the engine's clock", async () => {
+    const agent = new ScriptedAgent({
+      turns: [
+        [
+          { type: "work", id: "w1", kind: "command", title: "Run the tests" },
+          { type: "ask", id: "q1", kind: "question", prompt: "Which branch?", options: YES_NO },
+          { type: "work", id: "w1", kind: "command", title: "Run the tests", status: "completed" },
+          { type: "say", pieces: ["Done"] },
+        ],
+      ],
+    });
+    const { record, clock, worker } = engine(agent);
+    const taskId = taskIdOf(createTask(record));
+    const waiting = asked(record, taskId);
+    const turnId = turnOf(send(record, taskId));
+    await waiting;
+    const started = clock.now();
+    const [running] = record.snapshot(taskId).items;
+    expect(running).toMatchObject({ status: "running", startedAt: started });
+    expect(running).not.toHaveProperty("endedAt");
+
+    clock.jump(1_000);
+    answer(record, turnId, "q1");
+    await worker.drain();
+    expect(record.snapshot(taskId).items).toMatchObject([
+      { status: "completed", startedAt: started, endedAt: started + 1_000 },
+    ]);
+  });
+
+  it("F-448: a work item first reported already done keeps its end and no start", async () => {
+    const agent = new ScriptedAgent({
+      turns: [
+        [
+          { type: "work", id: "w1", kind: "command", title: "ls", status: "completed" },
+          { type: "say", pieces: ["Done"] },
+        ],
+      ],
+    });
+    const { record, clock, worker } = engine(agent);
+    const taskId = taskIdOf(createTask(record));
+    send(record, taskId);
+    await worker.drain();
+    const [item] = record.snapshot(taskId).items;
+    expect(item).toMatchObject({ status: "completed", endedAt: clock.now() });
+    expect(item).not.toHaveProperty("startedAt");
+  });
+
+  it("F-448: a work item its turn's stop interrupted ends when the turn ended", async () => {
+    const agent = new ScriptedAgent({
+      turns: [
+        [
+          { type: "work", id: "w1", kind: "command", title: "Deploy" },
+          { type: "ask", id: "a1", kind: "approval", prompt: "Deploy now?", options: YES_NO },
+        ],
+      ],
+    });
+    const { record, clock, worker } = engine(agent);
+    const taskId = taskIdOf(createTask(record));
+    const waiting = asked(record, taskId);
+    const turnId = turnOf(send(record, taskId));
+    await waiting;
+    const started = clock.now();
+    clock.jump(2_000);
+    command(record, "turn.stop", { turnId });
+    await worker.drain();
+    const shown = record.snapshot(taskId);
+    expect(shown.turns[0]?.endedAt).toBe(started + 2_000);
+    expect(shown.items).toMatchObject([
+      { status: "interrupted", startedAt: started, endedAt: started + 2_000 },
+    ]);
   });
 
   it("steers a running turn when the agent can, else queues the message, which can be cancelled", async () => {
@@ -579,5 +652,37 @@ describe("turns", () => {
     expect(shown.turns).toMatchObject([{ status: "finished" }]);
     expect(shown.messages.map((message) => message.text)).toEqual(["Hello", "One"]);
     expect(shown.task?.status).toBe("done");
+  });
+});
+
+describe("migration 38", () => {
+  it("F-448: keeps every work item from before, with no times: none were kept", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = taskIdOf(createTask(record));
+    record.close();
+    const db = new DatabaseSync(path);
+    db.exec(`
+      ${BEFORE_ITEM_TIMES}
+      INSERT INTO turns (id, task_id, message_id, status, created_at)
+        VALUES ('u1', '${taskId}', 'm1', 'finished', 1);
+      INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, ordinal)
+        VALUES ('u1', 'w1', '${taskId}', 'command', 'completed', 'ls', 'null', 1);
+      UPDATE meta SET value = '37' WHERE key = 'schema_version';
+    `);
+    const before = db.prepare("SELECT * FROM items").all();
+    db.close();
+
+    const reopened = testRecord(path);
+    onTestFinished(() => reopened.close());
+    const [item] = reopened.snapshot(taskId).items;
+    expect(item).toMatchObject({ id: "w1", status: "completed" });
+    expect(item).not.toHaveProperty("startedAt");
+    expect(item).not.toHaveProperty("endedAt");
+    const after = new DatabaseSync(path);
+    onTestFinished(() => after.close());
+    expect(after.prepare("SELECT * FROM items").all()).toEqual(
+      before.map((row) => ({ ...row, started_at: null, ended_at: null })),
+    );
   });
 });
