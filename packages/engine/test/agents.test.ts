@@ -86,13 +86,13 @@ const BACKGROUND_KEYCHAINS =
   '    "/Library/Keychains/System.keychain"\n    "/Library/Keychains/System.keychain"\n';
 
 /**
- * A file named like the program as this computer looks for it (on Windows `.exe`, starting with
- * `MZ` as a program does), which nothing runs.
+ * A file named like the program as this computer looks for it (on Windows `.exe`, starting as a
+ * program does, `PROGRAM`), which nothing runs.
  */
 function placeProgram(folder: string, name: string): string {
   const windows = process.platform === "win32";
   const path = join(folder, windows ? `${name}.exe` : name);
-  writeFileSync(path, windows ? "MZ, not a program\n" : "#!/bin/sh\nexit 3\n");
+  writeFileSync(path, windows ? PROGRAM : "#!/bin/sh\nexit 3\n");
   chmodSync(path, 0o755);
   return path;
 }
@@ -907,13 +907,13 @@ describe("the look at the agents' programs", () => {
       await work.lookAll();
       expect([entry("claude").state, entry("codex").state]).toEqual(["not-found", "not-found"]);
       const [claudeFolder, codexFolder] = env.Path!.split(";");
-      // Each starts with `MZ`, as a program does; nothing runs it.
+      // Each starts as a program does; nothing runs it.
       for (const [folder, name] of [
         [claudeFolder!, "claude.exe"],
         [codexFolder!, "codex.exe"],
       ] as const) {
         mkdirSync(folder, { recursive: true });
-        writeFileSync(join(folder, name), "MZ, not a program");
+        writeFileSync(join(folder, name), PROGRAM);
       }
       await work.lookAll();
       expect([entry("claude").state, entry("codex").state]).toEqual([
@@ -1980,7 +1980,11 @@ describe("a sign-in on Windows", () => {
       exists: (path: string) => real(path) !== undefined,
       read: () => undefined,
       // Each file starts as a Windows program does.
-      head: (path: string) => (real(path) === undefined ? undefined : "MZ"),
+      withFile: <T>(path: string, use: (at: (position: number, length: number) => Buffer) => T) => {
+        if (real(path) === undefined) return undefined;
+        const bytes = Buffer.from(PROGRAM, "latin1");
+        return use((position, length) => bytes.subarray(position, position + length));
+      },
       real,
     };
     const env = { Path: "C:\\Tools", PATHEXT: ".COM;.EXE;.BAT;.CMD" };
@@ -2183,9 +2187,9 @@ describe("a sign-in on Windows", () => {
           value: { result: "failed", reason: "not-found" },
         });
       expect(stand.launches).toEqual([]);
-      // Then programs, starting with `MZ` as every Windows program does; none ever runs.
-      place(claudePath, "MZ, not a program");
-      place(codexPath, "MZ, not a program");
+      // Then programs, starting as every Windows program does; none ever runs.
+      place(claudePath, PROGRAM);
+      place(codexPath, PROGRAM);
       expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
         value: { result: "started" },
       });
@@ -2244,8 +2248,8 @@ describe("a sign-in on Windows", () => {
           : ["codex-win32-x64", "x86_64-pc-windows-msvc"];
       const other = join(folder, "node_modules", "other");
       place(join(other, "package.json"), "{}");
-      place(join(other, "bin", "claude.exe"), "MZ, not a program");
-      place(join(other, "vendor", triple, "bin", "codex.exe"), "MZ, not a program");
+      place(join(other, "bin", "claude.exe"), PROGRAM);
+      place(join(other, "vendor", triple, "bin", "codex.exe"), PROGRAM);
       // Claude Code's package, and Codex's package for this processor, each a junction to it.
       const junction = (from: string) => {
         mkdirSync(dirname(from), { recursive: true });
@@ -2313,10 +2317,7 @@ describe("a sign-in on Windows", () => {
           join(platform, "package.json"),
           JSON.stringify({ name: "@openai/codex", version, os: ["win32"], cpu: [process.arch] }),
         );
-        const program = place(
-          join(platform, "vendor", triple, "bin", "codex.exe"),
-          "MZ, not a program",
-        );
+        const program = place(join(platform, "vendor", triple, "bin", "codex.exe"), PROGRAM);
         junction(join(dirname(codex), `codex-${tag}`), platform);
         return { env: { PATH: join(home, "bin") }, program, codex };
       };
@@ -2395,10 +2396,7 @@ describe("a sign-in on Windows", () => {
             cpu: [process.arch],
           }),
         );
-        const program = place(
-          join(processor, "vendor", triple, "bin", "codex.exe"),
-          "MZ, not a program",
-        );
+        const program = place(join(processor, "vendor", triple, "bin", "codex.exe"), PROGRAM);
         symlinkSync(processor, join(dirname(codex), `codex-${tag}`), "junction");
         return { env: { PATH: join(modules, ".bin") }, program, codex };
       };

@@ -30,6 +30,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { PROGRAM } from "../../agents/test/windows-host.ts";
 import { BridgeProvider } from "../../ui/src/bridge.tsx";
 import { RunEnding } from "../../ui/src/LiveTurn.tsx";
 import { FirstRun } from "../../ui/src/setup/FirstRun.tsx";
@@ -58,9 +59,9 @@ async function setUp(options: { claudeTurns?: (readonly ScriptStep[])[] } = {}) 
   const signed: Record<Agent, boolean> = { claude: false, codex: false };
   let opened!: () => void;
   const firstLook = new Promise<void>((resolve) => (opened = resolve));
-  // On Windows it starts with `MZ`, as a program does; nothing runs it.
+  // On Windows it starts as a program does; nothing runs it.
   const place = (agent: Agent) => {
-    const text = process.platform === "win32" ? "MZ, not a program\n" : "#!/bin/sh\nexit 3\n";
+    const text = process.platform === "win32" ? PROGRAM : "#!/bin/sh\nexit 3\n";
     writeFileSync(join(folder, programFile(agent)), text);
     chmodSync(join(folder, programFile(agent)), 0o755);
   };

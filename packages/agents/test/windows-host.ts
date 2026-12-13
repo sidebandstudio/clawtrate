@@ -9,7 +9,7 @@ import type { LaunchHost } from "../src/find.ts";
  * link, from its path to its target's) is followed as Windows follows one. A drive's path written
  * with `\\?\` before it is that path, as the file system resolves it, when it holds no `.` or `..`
  * that Windows would read as a name there. `reads` keeps each path whose text was asked for, as
- * asked, in order.
+ * asked, in order. A file read by its bytes gives one for each character of its text.
  */
 export function windowsHost(
   files: Readonly<Record<string, string>>,
@@ -53,17 +53,32 @@ export function windowsHost(
       const found = file(path);
       return found === undefined ? undefined : files[found];
     },
-    head: (path, length) => {
+    // A file's text, one byte a character.
+    withFile: (path, use) => {
       const found = file(path);
-      return found === undefined ? undefined : files[found]!.slice(0, length);
+      if (found === undefined) return undefined;
+      const bytes = Buffer.from(files[found]!, "latin1");
+      return use((position, length) => bytes.subarray(position, position + length));
     },
     real,
     reads,
   };
 }
 
-/** A program's text as far as a look reads it: it starts with `MZ`, as every Windows program does. */
-export const PROGRAM = "MZ, a program";
+/**
+ * A program's start as far as a look reads it, made up and inert: the DOS header's `MZ` and, at
+ * 0x40 where it points, `PE\0\0`, an empty file header (no processor, section or flag) and a 64-bit
+ * optional header's magic, then words; nothing a computer could run. Each of its bytes is below
+ * 0x80, so the text is the same bytes whichever way it is written.
+ */
+export const PROGRAM = (() => {
+  const image = Buffer.alloc(64 + 26);
+  image.write("MZ", 0, "latin1");
+  image.writeUInt32LE(64, 0x3c);
+  image.write("PE", 64, "latin1");
+  image.writeUInt16LE(0x20b, 64 + 24);
+  return `${image.toString("latin1")}made up, not a program\n`;
+})();
 
 /** What npm writes as a launcher for a package's program, `target` under the launcher's folder. */
 export const npmProgramLauncher = (target: string): string =>

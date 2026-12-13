@@ -13,10 +13,11 @@ import {
 } from "../../src/index.ts";
 import type { HoldPoint } from "../../src/replay/player.ts";
 import { loadRecording } from "../recordings.ts";
+import { PROGRAM } from "../windows-host.ts";
 
 /**
- * A folder holding a file named `claude` (on Windows `claude.exe`, starting with `MZ` as a program
- * does) that may be executed, for the adapter to find on a PATH. Nothing ever runs it: every test
+ * A folder holding a file named `claude` (on Windows `claude.exe`, starting as a program does,
+ * `PROGRAM`) that may be executed, for the adapter to find on a PATH. Nothing ever runs it: every test
  * hands the adapter a stand-in for the SDK's `query`.
  */
 export function fakeClaudeFolder(): {
@@ -27,7 +28,7 @@ export function fakeClaudeFolder(): {
   const dir = mkdtempSync(join(tmpdir(), "claude-adapter-test-"));
   const windows = process.platform === "win32";
   const path = join(dir, windows ? "claude.exe" : "claude");
-  writeFileSync(path, windows ? "MZ, not a program\n" : "#!/bin/sh\nexit 1\n");
+  writeFileSync(path, windows ? PROGRAM : "#!/bin/sh\nexit 1\n");
   chmodSync(path, 0o755);
   return { dir, path, remove: () => rmSync(dir, { recursive: true, force: true }) };
 }

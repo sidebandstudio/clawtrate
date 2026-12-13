@@ -22,6 +22,7 @@ import {
 } from "../src/index.ts";
 import type { RunQuery } from "../src/claude/launch.ts";
 import { AsyncQueue } from "../src/claude/queue.ts";
+import { PROGRAM } from "./windows-host.ts";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
   query: () => {
@@ -31,13 +32,13 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
 
 /**
  * A folder with files named `claude` and `codex` (on Windows `claude.exe` and `codex.exe`,
- * starting with `MZ` as a program does) that nothing runs: they are only found.
+ * starting as a program does, `PROGRAM`) that nothing runs: they are only found.
  */
 const folder = mkdtempSync(join(tmpdir(), "speed-test-"));
 for (const name of ["claude", "codex"]) {
   const windows = process.platform === "win32";
   const path = join(folder, windows ? `${name}.exe` : name);
-  writeFileSync(path, windows ? "MZ, not a program\n" : "#!/bin/sh\nexit 1\n");
+  writeFileSync(path, windows ? PROGRAM : "#!/bin/sh\nexit 1\n");
   chmodSync(path, 0o755);
 }
 afterAll(() => rmSync(folder, { recursive: true, force: true }));

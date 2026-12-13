@@ -13,6 +13,7 @@ import {
   type StartProgram,
 } from "../src/index.ts";
 import { claude } from "./claude/harness.ts";
+import { PROGRAM } from "./windows-host.ts";
 
 afterAll(() => claude.remove());
 
@@ -70,11 +71,11 @@ const ADAPTERS = {
 
 const env = { PATH: claude.dir, HOME: "/nonexistent", TOKEN: SECRET };
 /**
- * The `codex` a call starts: on Windows, only a program found on that PATH, starting with `MZ` as
- * a program does, which nothing runs.
+ * The `codex` a call starts: on Windows, only a program found on that PATH, starting as a program
+ * does (`PROGRAM`), which nothing runs.
  */
 const CODEX = process.platform === "win32" ? join(claude.dir, "codex.exe") : "codex";
-if (process.platform === "win32") writeFileSync(CODEX, "MZ, not a program\n");
+if (process.platform === "win32") writeFileSync(CODEX, PROGRAM);
 const input = { text: "Person: why does login fail?", env, cwd: "/bots/ada" };
 
 const CLAUDE_ARGS = [

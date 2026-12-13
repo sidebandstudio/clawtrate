@@ -36,6 +36,12 @@ export async function programOnPath(
   return undefined;
 }
 
+/**
+ * Bytes of one open file: `length` of them from `position`, fewer where the file ends; undefined
+ * when they can't be read.
+ */
+export type ReadAt = (position: number, length: number) => Uint8Array | undefined;
+
 /** Where a program is looked for on Windows: this computer's files, or a test's made-up ones. */
 export interface LaunchHost {
   readonly platform: NodeJS.Platform;
@@ -45,8 +51,11 @@ export interface LaunchHost {
   readonly arch?: string;
   /** A launcher's or a manifest's text, at most `LAUNCHER_MAX_BYTES`; undefined when it can't be read. */
   readonly read?: (path: string) => string | undefined;
-  /** A file's first `length` bytes or fewer, one character each; undefined when it can't be read. */
-  readonly head?: (path: string, length: number) => string | undefined;
+  /**
+   * What `use` makes of a file read through one handle, closed once it returns; undefined when the
+   * file can't be opened.
+   */
+  readonly withFile?: <T>(path: string, use: (at: ReadAt) => T) => T | undefined;
   /**
    * The path as the file system resolves it, links followed and each name as on disk; undefined
    * when nothing is there.
@@ -88,12 +97,25 @@ export const THIS_HOST: LaunchHost = {
       return undefined;
     }
   },
-  head: (path, length) => {
+  // Each read is as long as asked, never as the file says; a short read is read on from.
+  withFile: (path, use) => {
     try {
       const file = openSync(path, "r");
       try {
-        const bytes = Buffer.alloc(length);
-        return bytes.toString("latin1", 0, readSync(file, bytes, 0, length, 0));
+        return use((position, length) => {
+          try {
+            const bytes = Buffer.alloc(length);
+            let got = 0;
+            while (got < length) {
+              const read = readSync(file, bytes, got, length - got, position + got);
+              if (read === 0) break;
+              got += read;
+            }
+            return bytes.subarray(0, got);
+          } catch {
+            return undefined;
+          }
+        });
       } finally {
         closeSync(file);
       }
@@ -333,8 +355,34 @@ function launcherFences(
   return `\\${launched.target}`.toLowerCase().endsWith(`\\${entry}`) ? [folder] : undefined;
 }
 
-/** What a Windows program's file starts with; text left in a program's place does not. */
-const IMAGE_MARK = "MZ";
+/** A Windows program's DOS header: `MZ`, and at 0x3C where its PE header starts. */
+const DOS_HEADER_BYTES = 64;
+/** What a look reads of the PE header: `PE\0\0`, the file header, the optional header's magic. */
+const PE_START_BYTES = 4 + 20 + 2;
+/** A PE header further into its file than this is not taken for a program's. */
+const PE_HEADER_FURTHEST = 64 * 1024;
+
+/**
+ * Whether a file starts as a Windows program does: the DOS header's `MZ`, then, where that header
+ * says, past its end and no further than `PE_HEADER_FURTHEST`, `PE\0\0` and the magic of a 32-bit
+ * or a 64-bit program's optional header. Two reads of a fixed length through one handle, the
+ * second only where the first says; nothing is run. Only those bytes are looked at: not the rest of
+ * the program, its processor, or a signature.
+ */
+function isProgramImage(path: string, host: LaunchHost): boolean {
+  const read = host.withFile?.(path, (at) => {
+    const dos = at(0, DOS_HEADER_BYTES);
+    if (dos?.length !== DOS_HEADER_BYTES || dos[0] !== 0x4d || dos[1] !== 0x5a) return false;
+    const header = new DataView(dos.buffer, dos.byteOffset, dos.length).getUint32(0x3c, true);
+    if (header < DOS_HEADER_BYTES || header > PE_HEADER_FURTHEST) return false;
+    const pe = at(header, PE_START_BYTES);
+    if (pe?.length !== PE_START_BYTES) return false;
+    const view = new DataView(pe.buffer, pe.byteOffset, pe.length);
+    const magic = view.getUint16(24, true);
+    return view.getUint32(0, true) === 0x4550 && (magic === 0x10b || magic === 0x20b);
+  });
+  return read === true;
+}
 
 /**
  * The launcher that led to a program: whether npm or pnpm wrote it, and the package whose script
@@ -394,8 +442,8 @@ export function windowsFind(
  * read. Its script or program is a file in its own package, that package is `pkg`'s
  * (`isPackage`), and it, any other package `pkg` reads a file of, and the program it leads to are
  * inside its fences (`launcherFences`); each is compared where the file system resolves it. The
- * program's first bytes are Windows' mark for one (`IMAGE_MARK`), so a package whose program was
- * never put in place does not hide a later one; nothing is run.
+ * program starts as one does (`isProgramImage`), so a package whose program was never put in
+ * place, or was cut short, does not hide a later one; nothing is run.
  */
 function programAt(found: string, host: LaunchHost, pkg: WindowsPackage): FoundProgram | undefined {
   if (PROGRAM.test(found)) {
@@ -423,7 +471,7 @@ function programAt(found: string, host: LaunchHost, pkg: WindowsPackage): FoundP
   const started = host.real?.(program);
   if (started === undefined || !isPlainWindowsPath(started) || !PROGRAM.test(started))
     return undefined;
-  if (host.head?.(started, IMAGE_MARK.length) !== IMAGE_MARK) return undefined;
+  if (!isProgramImage(started, host)) return undefined;
   const manager = launched.pnpm ? "pnpm" : "npm";
   return { command: started, launcher: { manager, root: packageRoot } };
 }
@@ -431,14 +479,14 @@ function programAt(found: string, host: LaunchHost, pkg: WindowsPackage): FoundP
 /**
  * A program found as itself, in its one plain spelling: as found, or, for a spelling Windows reads
  * in more than one way (`\\?\`, a folder's name ending in a dot), the path the file system resolves
- * it to, when that is plain and named as a program. Its first bytes are Windows' mark for one
- * (`IMAGE_MARK`), so text left in a program's place does not hide a later one; nothing is run.
+ * it to, when that is plain and named as a program. It starts as one does (`isProgramImage`), so
+ * text left in a program's place, or a program cut short, does not hide a later one; nothing is run.
  */
 function directProgram(found: string, host: LaunchHost): string | undefined {
   const program = isPlainWindowsPath(found) ? found : host.real?.(found);
   if (program === undefined || !isPlainWindowsPath(program) || !PROGRAM.test(program))
     return undefined;
-  return host.head?.(program, IMAGE_MARK.length) === IMAGE_MARK ? program : undefined;
+  return isProgramImage(program, host) ? program : undefined;
 }
 
 /**

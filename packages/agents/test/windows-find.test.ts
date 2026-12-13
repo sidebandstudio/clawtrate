@@ -37,6 +37,7 @@ import {
   sameProgram,
   THIS_HOST,
   type LaunchHost,
+  type ReadAt,
 } from "../src/find.ts";
 import {
   npmProgramLauncher,
@@ -112,6 +113,52 @@ const npmCodex = () => ({
 });
 
 const notFound = (found: Promise<unknown>) => expect(found).rejects.toThrow(ProgramNotFoundError);
+
+/** The furthest from its start a program's PE header is taken. */
+const PE_HEADER_FURTHEST = 64 * 1024;
+
+/**
+ * A made-up program's start, its PE header at `at` as its DOS header says, for `machine`'s
+ * processor, its optional header's magic `magic`; nothing is ever run.
+ */
+const programWithHeaderAt = (at: number, { machine = 0, magic = 0x20b } = {}) => {
+  const image = Buffer.alloc(at + 26);
+  image.write("MZ", 0, "latin1");
+  image.writeUInt32LE(at, 0x3c);
+  image.write("PE", at, "latin1");
+  image.writeUInt16LE(machine, at + 4);
+  image.writeUInt16LE(magic, at + 24);
+  return image.toString("latin1");
+};
+
+/** `PROGRAM` with `change` made to its bytes. */
+const changed = (change: (bytes: Buffer) => unknown) => {
+  const bytes = Buffer.from(PROGRAM, "latin1");
+  change(bytes);
+  return bytes.toString("latin1");
+};
+
+/** Files that are no program's start, though most start with `MZ` as one does, each named for how. */
+const NOT_PROGRAMS: Readonly<Record<string, string>> = {
+  "MZ alone": "MZ",
+  "no MZ, its PE header where it says": changed((bytes) => bytes.write("ZM", 0, "latin1")),
+  "cut short in its DOS header": PROGRAM.slice(0, 0x3c + 2),
+  "cut short where its PE header starts": PROGRAM.slice(0, 64),
+  "cut short in its PE header": PROGRAM.slice(0, 64 + 25),
+  "its PE header in its DOS header": changed((bytes) => {
+    bytes.writeUInt32LE(16, 0x3c);
+    bytes.write("PE", 16, "latin1");
+    bytes.writeUInt16LE(0x20b, 16 + 24);
+  }),
+  "its PE header said to be past its end": changed((bytes) => bytes.writeUInt32LE(4096, 0x3c)),
+  "its PE header said to be gigabytes in": changed((bytes) =>
+    bytes.writeUInt32LE(0xffff_fff0, 0x3c),
+  ),
+  "no PE signature where it says": changed((bytes) => bytes.write("NE", 64, "latin1")),
+  "an optional header for neither 32 nor 64 bits": changed((bytes) =>
+    bytes.writeUInt16LE(0x107, 64 + 24),
+  ),
+};
 
 /** `windowsHost`, with the first folder of `moved` a junction to its second and all under it there. */
 const movedHost = (
@@ -1105,6 +1152,64 @@ describe("the first program on the PATH, on Windows, with the platform passed in
     }
   });
 
+  it("is past a file that is no program's start, though it starts with MZ, itself or through a launcher, but not for a path given", async () => {
+    const env = pathOf(NPM, NATIVE);
+    const input = { cwd: "C:\\work\\bot", instructions: "", env };
+    for (const [how, text] of Object.entries(NOT_PROGRAMS)) {
+      const direct = windowsHost({
+        [`${NPM}\\claude.exe`]: text,
+        [`${NPM}\\codex.exe`]: text,
+        [`${NATIVE}\\claude.exe`]: PROGRAM,
+        [`${NATIVE}\\codex.exe`]: PROGRAM,
+      });
+      const launched = windowsHost({
+        ...stale(),
+        ...npmClaude(),
+        ...npmCodex(),
+        [`${NPM}\\${CLAUDE_ENTRY}`]: text,
+        [`${CODEX_PLATFORMS}\\codex-win32-x64\\${CODEX_X64}`]: text,
+      });
+      for (const host of [direct, launched]) {
+        expect(await findClaude(env, undefined, host), how).toBe(`${NATIVE}\\claude.exe`);
+        expect(await findCodex(env, undefined, host), how).toBe(`${NATIVE}\\codex.exe`);
+        expect((await codexSessionLaunch(input, undefined, host)).command, how).toBe(
+          `${NATIVE}\\codex.exe`,
+        );
+        expect(codexNameProgram({ text: "Name it.", ...input }, undefined, host), how).toEqual({
+          command: `${NATIVE}\\codex.exe`,
+        });
+      }
+      // Given by its path, it is none, though a program is on the PATH.
+      await notFound(findClaude(env, `${NPM}\\claude.exe`, direct));
+      expect(await findCodex(env, `${NPM}\\codex.exe`, direct), how).toBeUndefined();
+      await notFound(findClaude(env, `${NPM}\\claude.cmd`, launched));
+      expect(await findCodex(env, `${NPM}\\codex.cmd`, launched), how).toBeUndefined();
+      await notFound(codexSessionLaunch(input, `${NPM}\\codex.exe`, direct));
+    }
+    // The program itself, ahead on the PATH, is taken, as it is through its launcher.
+    const first = windowsHost({ [`${NPM}\\claude.exe`]: PROGRAM, ...stale() });
+    expect(await findClaude(env, undefined, first)).toBe(`${NPM}\\claude.exe`);
+    expect(await findClaude(env, undefined, windowsHost({ ...stale(), ...npmClaude() }))).toBe(
+      `${NPM}\\${CLAUDE_ENTRY}`,
+    );
+  });
+
+  it("takes a program's PE header wherever its DOS header puts it, up to a bound, for any processor", async () => {
+    const env = pathOf(NPM, NATIVE);
+    for (const [text, found] of [
+      [programWithHeaderAt(64), true],
+      [programWithHeaderAt(PE_HEADER_FURTHEST), true],
+      [programWithHeaderAt(PE_HEADER_FURTHEST + 8), false],
+      [programWithHeaderAt(64, { machine: 0xaa64 }), true],
+      [programWithHeaderAt(64, { machine: 0x14c, magic: 0x10b }), true],
+    ] as const) {
+      const host = windowsHost({ [`${NPM}\\claude.exe`]: text, ...stale() });
+      expect(await findClaude(env, undefined, host)).toBe(
+        found ? `${NPM}\\claude.exe` : `${NATIVE}\\claude.exe`,
+      );
+    }
+  });
+
   it("is in its plain spelling when found through a PATH folder written with \\\\?\\", async () => {
     const host = windowsHost({ "C:\\Tools\\claude.exe": PROGRAM, "C:\\Tools\\codex.exe": PROGRAM });
     const env = pathOf("\\\\?\\C:\\Tools");
@@ -1170,16 +1275,45 @@ describe("the first program on the PATH, on Windows, with the platform passed in
       await notFound(findClaude(env, `${NPM}\\claude.cmd`, host));
       expect(await findCodex(env, `${NPM}\\codex.cmd`, host)).toBeUndefined();
     }
-    // A look reads a program's first two bytes and no more; one it can't read is not a program.
-    const found = windowsHost(npmClaude());
-    const asked: number[] = [];
-    const counting: LaunchHost = {
-      ...found,
-      head: (path, length) => (asked.push(length), found.head!(path, length)),
+    // A look reads a program through one handle: its DOS header, then the start of its PE header
+    // where that says, and no more; none past a PE header said to be out of bounds. One it can't
+    // open or read is not a program.
+    const reading = (files: Record<string, string>) => {
+      const found = windowsHost(files);
+      const handles: [number, number][][] = [];
+      const host: LaunchHost = {
+        ...found,
+        withFile: (path, use) =>
+          found.withFile!(path, (at) => {
+            const reads: [number, number][] = [];
+            handles.push(reads);
+            return use(
+              (position, length) => (reads.push([position, length]), at(position, length)),
+            );
+          }),
+      };
+      return { host, handles };
     };
-    expect(await findClaude(pathOf(NPM), undefined, counting)).toBe(`${NPM}\\${CLAUDE_ENTRY}`);
-    expect(asked).toEqual([2]);
-    await notFound(findClaude(pathOf(NPM), undefined, { ...found, head: () => undefined }));
+    const good = reading(npmClaude());
+    expect(await findClaude(pathOf(NPM), undefined, good.host)).toBe(`${NPM}\\${CLAUDE_ENTRY}`);
+    expect(good.handles).toEqual([
+      [
+        [0, 64],
+        [64, 26],
+      ],
+    ]);
+    const far = reading({
+      ...npmClaude(),
+      [`${NPM}\\${CLAUDE_ENTRY}`]: NOT_PROGRAMS["its PE header said to be gigabytes in"]!,
+    });
+    await notFound(findClaude(pathOf(NPM), undefined, far.host));
+    expect(far.handles).toEqual([[[0, 64]]]);
+    const found = windowsHost(npmClaude());
+    for (const withFile of [
+      () => undefined,
+      <T>(_: string, use: (at: ReadAt) => T) => use(() => undefined),
+    ])
+      await notFound(findClaude(pathOf(NPM), undefined, { ...found, withFile }));
   });
 
   it("never looks on the PATH for a path given, and takes only the file it names with its extension", async () => {
@@ -1816,6 +1950,74 @@ describe("a launcher's or a manifest's text, as this computer reads it", () => {
   });
 });
 
+describe("a program's start, as this computer reads it", () => {
+  /** `node:fs` itself: what is set on it reaches every module's named imports once synced. */
+  const fs = createRequire(import.meta.url)("node:fs") as {
+    openSync: typeof openSync;
+    readSync: typeof readSync;
+    closeSync: typeof closeSync;
+  };
+  const real = { openSync, readSync, closeSync };
+  /**
+   * What `use` makes of `path` through `THIS_HOST`, each read given at most `most` bytes or, with
+   * `fails`, failing; with the handles opened and closed, and each read's buffer size and position.
+   */
+  const through = <T>(path: string, use: (at: ReadAt) => T, most = Infinity, fails = false) => {
+    const opened: number[] = [];
+    const closed: number[] = [];
+    const reads: [number, number][] = [];
+    Object.assign(fs, {
+      openSync: ((...args: Parameters<typeof openSync>) => {
+        const fd = real.openSync(...args);
+        opened.push(fd);
+        return fd;
+      }) as typeof openSync,
+      readSync: ((fd: number, buffer: Buffer, offset: number, length: number, at: number) => {
+        reads.push([buffer.length, at]);
+        if (fails) throw new Error("made-up read failure");
+        return real.readSync(fd, buffer, offset, Math.min(length, most), at);
+      }) as typeof readSync,
+      closeSync: ((fd: number) => {
+        closed.push(fd);
+        real.closeSync(fd);
+      }) as typeof closeSync,
+    });
+    syncBuiltinESMExports();
+    try {
+      return { made: THIS_HOST.withFile!(path, use), opened, closed, reads };
+    } finally {
+      Object.assign(fs, real);
+      syncBuiltinESMExports();
+    }
+  };
+  const program = () => {
+    const path = join(tempDir("program-read-"), "claude.exe");
+    writeFileSync(path, PROGRAM);
+    return path;
+  };
+  const bytes = Buffer.from(PROGRAM, "latin1");
+
+  it("is read through one handle, closed after, each read as long as asked and no longer, past short reads", () => {
+    const read = through(program(), (at) => [at(0, 64), at(64, 26), at(4096, 26)], 5);
+    expect(read.made).toEqual([bytes.subarray(0, 64), bytes.subarray(64, 90), Buffer.alloc(0)]);
+    expect(read.opened).toHaveLength(1);
+    expect(read.closed).toEqual(read.opened);
+    // Five bytes at most a read: 13 for the first 64, 6 for the next 26, and one past the end.
+    expect(read.reads).toHaveLength(20);
+    expect(new Set(read.reads.map(([size]) => size))).toEqual(new Set([64, 26]));
+    expect(read.reads.at(-1)).toEqual([26, 4096]);
+  });
+
+  it("is none where it can't be opened, and a read that fails is none, the file closed", () => {
+    const missing = through(join(tempDir("program-read-"), "missing.exe"), () => "used");
+    expect(missing).toMatchObject({ made: undefined, opened: [], closed: [], reads: [] });
+    const failing = through(program(), (at) => [at(0, 64), at(64, 26)], Infinity, true);
+    expect(failing.made).toEqual([undefined, undefined]);
+    expect(failing.opened).toHaveLength(1);
+    expect(failing.closed).toEqual(failing.opened);
+  });
+});
+
 describe.runIf(process.platform === "win32")("on this Windows computer", () => {
   /** A file at `path`, its folders made; nothing ever runs it. */
   const place = (path: string, text = PROGRAM) => {
@@ -2072,9 +2274,37 @@ describe.runIf(process.platform === "win32")("on this Windows computer", () => {
     expect(await findCodex(pathOf(native), join(npm, "codex.cmd"))).toBeUndefined();
 
     // A program as large as a real one is read no further than its start.
-    writeFileSync(claude, Buffer.concat([Buffer.from("MZ"), Buffer.alloc(4 * LAUNCHER_MAX_BYTES)]));
-    expect(THIS_HOST.head!(claude, 2)).toBe("MZ");
+    writeFileSync(
+      claude,
+      Buffer.concat([Buffer.from(PROGRAM), Buffer.alloc(4 * LAUNCHER_MAX_BYTES)]),
+    );
     expect(await findClaude(pathOf(npm, native))).toBe(claude);
+  });
+
+  it("passes a program cut short, or whose PE header is not where it says, ahead on the PATH or behind npm's launcher, but not for a path given", async () => {
+    const root = realpathSync.native(tempDir("windows-find-"));
+    const claude = place(join(root, "native", "claude.exe"));
+    const codex = place(join(root, "native", "codex.exe"));
+    const native = dirname(claude);
+    for (const [index, [how, text]] of Object.entries(NOT_PROGRAMS).entries()) {
+      const ahead = join(root, `ahead-${index}`);
+      mkdirSync(ahead);
+      for (const name of ["claude.exe", "codex.exe"])
+        writeFileSync(join(ahead, name), Buffer.from(text, "latin1"));
+      expect(await findClaude(pathOf(ahead, native)), how).toBe(claude);
+      expect(await findCodex(pathOf(ahead, native)), how).toBe(codex);
+      await notFound(findClaude(pathOf(native), join(ahead, "claude.exe")));
+      expect(await findCodex(pathOf(native), join(ahead, "codex.exe")), how).toBeUndefined();
+      const npm = withNpm(join(root, `launched-${index}`));
+      writeFileSync(npm.claude, Buffer.from(text, "latin1"));
+      writeFileSync(npm.codex, Buffer.from(text, "latin1"));
+      expect(await findClaude(pathOf(npm.npm, native)), how).toBe(claude);
+      expect(await findCodex(pathOf(npm.npm, native)), how).toBe(codex);
+    }
+    // Each program itself, behind its launcher, is taken.
+    const npm = withNpm(join(root, "launched"));
+    expect(await findClaude(pathOf(npm.npm, native))).toBe(npm.claude);
+    expect(await findCodex(pathOf(npm.npm, native))).toBe(npm.codex);
   });
 
   it("passes npm's stale launchers for the programs in a later folder, but not for a path given", async () => {

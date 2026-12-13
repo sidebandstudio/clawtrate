@@ -18,6 +18,7 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { PROGRAM } from "../../agents/test/windows-host.ts";
 import {
   awayStarter,
   createAgentWork,
@@ -119,13 +120,13 @@ function claudeScript(
 }
 
 /**
- * A file named `codex` (on Windows `codex.exe`, starting with `MZ` as a program does), which
+ * A file named `codex` (on Windows `codex.exe`, starting as a program does, `PROGRAM`), which
  * nothing runs: the adapter's stand-in transport is started instead.
  */
 function placeCodex(folder: string) {
   const windows = process.platform === "win32";
   const path = join(folder, windows ? "codex.exe" : "codex");
-  writeFileSync(path, windows ? "MZ, not a program\n" : "#!/bin/sh\nexit 3\n");
+  writeFileSync(path, windows ? PROGRAM : "#!/bin/sh\nexit 3\n");
   chmodSync(path, 0o755);
 }
 
