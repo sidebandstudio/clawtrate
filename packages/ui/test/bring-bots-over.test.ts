@@ -812,8 +812,36 @@ describe("the desk's round 3", () => {
     expect(shown).toContain("\nWren\nRemoval unconfirmed\n");
     expect(shown.match(/\bOpen\b/g)).toHaveLength(1);
     expect(shown).toContain("\nPip\n");
-    expect(shown).toContain("\nIvy\n");
+    // Not in the bot list: not shown as here, and nothing of it counted, until the list has it.
+    expect(shown).not.toContain("\nIvy\n");
     expect(shown).toContain("\nUndo\n");
+    // While another Undo runs: Undoing…, on the sheet and its notice, with no Open.
+    const undoing = { ...run, undoing: true };
+    const during = text(sheet({ run: undoing, bots: listed }));
+    expect(during).toContain("\nUndoing…\n");
+    expect(during).not.toMatch(/bots are here|\bOpen\b|Undo stopped/);
+    expect(noticeOf(undoing)?.text).toBe("Undoing…");
+    // What stayed behind, in its drill-down too, counts only the bots still listed.
+    const both = [...listed, { id: "ivy", name: "Ivy" } as Bot];
+    const detail = sheet({
+      run: {
+        ...run,
+        results: run.results.map((each) => ({
+          ...each,
+          bots: each.bots.map((bot) =>
+            bot.botId === "pip"
+              ? { ...bot, left: { workspacesNotFound: 2 } }
+              : bot.botId === "ivy"
+                ? { ...bot, left: { linkedFiles: 4 } }
+                : bot,
+          ),
+        })),
+      },
+      bots: both,
+      left: true,
+    });
+    const counts = [...detail.matchAll(/class="bring-num">(\d+)</g)].map((m) => Number(m[1]));
+    expect(counts.reduce((a, b) => a + b, 0)).toBe(6);
     // Its notice, the sheet closed, says the same, with no total of what is here.
     expect(noticeOf(run)?.text).toBe(
       "We couldn't confirm whether Wren was removed. Check the bot list before trying Undo again.",

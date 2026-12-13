@@ -107,6 +107,8 @@ export const BRING_WORDS = {
   importStatus: "Import status",
   /** The landed panel's title once an Undo stopped before it was sure of every bot. */
   undoStoppedTitle: "Undo stopped",
+  /** The sheet's title, and its notice, while Undo removes bots. */
+  undoing: "Undoing…",
   /** A bot's line when Undo sent its removal and never heard whether it went. */
   removalUnconfirmed: "Removal unconfirmed",
   /** A Stop the engine didn't take, while the import still runs. */

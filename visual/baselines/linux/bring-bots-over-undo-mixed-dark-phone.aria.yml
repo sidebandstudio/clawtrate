@@ -13,6 +13,7 @@
     - listitem:
       - paragraph: Marlow
       - paragraph: 9 chats
+      - button "Open"
     - listitem:
       - paragraph: Pip
       - paragraph: 2 routines, paused · 1 skill

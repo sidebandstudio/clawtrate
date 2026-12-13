@@ -182,6 +182,20 @@ async function running(page: Page, value: EngineImport | null) {
   }, value);
 }
 
+/** The bot list as the engine's shell carries it, holding these of the brought bots. */
+async function listed(page: Page, names: string[]) {
+  await page.evaluate((names) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      bots: [
+        ...state.bots,
+        ...names.map((name) => ({ ...state.bots[0]!, id: name.toLowerCase(), name })),
+      ],
+    }));
+  }, names);
+}
+
 const OC_CLAWTRATE = "openclaw-1123456789abcdef";
 
 const homes = (hermes: boolean, readable = true, two = false, why?: "folder" | "settings") => [
@@ -474,6 +488,7 @@ for (const theme of ["dark", "light"] as const) {
 
       test("Undo that stopped partway says how many went", async ({ page }) => {
         const opened = await landed(page, theme);
+        await listed(page, ["Juniper", "Marlow", "Pip"]);
         await answers(page, {
           importUndo: {
             each: [
@@ -491,6 +506,7 @@ for (const theme of ["dark", "light"] as const) {
 
       test("Undo the engine never confirmed, for one bot and for several", async ({ page }) => {
         const opened = await landed(page, theme);
+        await listed(page, ["Juniper", "Marlow", "Pip"]);
         await answers(page, { importUndo: { removed: 0, notRemoved: 0, unsure: 1 } });
         await opened.getByRole("button", { name: "Undo" }).click();
         await expect(opened.getByTestId("bring-undo-unsure")).toHaveText(
@@ -605,14 +621,8 @@ for (const theme of ["dark", "light"] as const) {
         page,
       }) => {
         const opened = await landed(page, theme);
-        // Pip is in the bot list; the others' entries aren't read on this screen.
-        await page.evaluate(() => {
-          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-          clawtrateFixture.setState((state) => ({
-            ...state,
-            bots: [...state.bots, { ...state.bots[0]!, id: "pip", name: "Pip" }],
-          }));
-        });
+        // Marlow and Pip are in the bot list.
+        await listed(page, ["Marlow", "Pip"]);
         await answers(page, {
           importUndo: {
             each: [
@@ -625,11 +635,26 @@ for (const theme of ["dark", "light"] as const) {
         await expect(opened.getByRole("heading", { name: "Undo stopped" })).toBeVisible();
         await expect(opened.getByTestId("bring-here")).toHaveText([
           /^Juniper\s*Removal unconfirmed$/,
-          /^Marlow/,
+          /^Marlow.*Open$/,
           /^Pip.*Open$/,
         ]);
-        await expect(opened.getByRole("button", { name: "Open" })).toHaveCount(1);
+        await expect(opened.getByRole("button", { name: "Open" })).toHaveCount(2);
+        await expect(opened.getByRole("button", { name: "6 things stayed behind" })).toBeVisible();
         await picture(page, name("undo-mixed"));
+        // A real Open on a bot still here: the sheet goes, to that bot.
+        await opened.getByTestId("bring-here").nth(1).getByRole("button", { name: "Open" }).click();
+        await expect(opened).toHaveCount(0);
+      });
+
+      test("Undoing: no Open and no second Undo while it runs", async ({ page }) => {
+        const opened = await landed(page, theme);
+        await listed(page, ["Otto", "Juniper", "Marlow", "Pip"]);
+        await answers(page, { importUndo: "hold" });
+        await opened.getByRole("button", { name: "Undo" }).click();
+        await expect(opened.getByRole("heading", { name: "Undoing…" })).toBeVisible();
+        await expect(opened.getByRole("button", { name: "Open" })).toHaveCount(0);
+        await expect(opened.getByRole("button", { name: "Undo" })).toBeDisabled();
+        await picture(page, name("undoing"));
       });
 
       test("6: what stayed behind, in plain groups", async ({ page }) => {

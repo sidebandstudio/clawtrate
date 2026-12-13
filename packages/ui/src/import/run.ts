@@ -340,7 +340,8 @@ export const runEnded = (run: BringRun): boolean =>
  */
 export function noticeOf(run: BringRun | null): { text: string; partway: boolean } | null {
   if (run === null || !runEnded(run) || run.stopped || run.unconfirmed === true) return null;
-  // An Undo that stopped: said as its panel says it, with no total of what is here.
+  // An Undo under way, or one that stopped: said as its panel says it, with no total.
+  if (run.undoing) return { text: BRING_WORDS.undoing, partway: false };
   const unsure = run.unsure ?? [];
   if (unsure.length > 0) {
     const name =
