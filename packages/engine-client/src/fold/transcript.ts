@@ -121,12 +121,11 @@ function senderOf(message: Message): NonNullable<TranscriptItem["sender"]> | nul
 const items = new WeakMap<Message, TranscriptItem>();
 
 /**
- * The last call of its turn a bot message began after, as this client saw the engine's record
- * then (`TaskRecord.begun`): never its time. Undefined when no call came first, or where it began
- * is not known.
+ * The last call of its turn a bot message began after, as the engine kept it (`afterItems`), never
+ * by its time. Undefined when no call came first, or where it began was not kept.
  */
 function followsOf(record: TaskRecord, message: Message): string | undefined {
-  const began = record.begun?.[message.id];
+  const began = message.afterItems;
   if (began === undefined || message.role !== "bot") return undefined;
   return record.items
     .filter(
@@ -268,7 +267,7 @@ function writing(record: TaskRecord, turn: Turn): { messageId: string; text: str
 /**
  * The turn's reply as the run draws it: what it is writing now, which no row holds yet; else its
  * last message, whole, only where history's row of it is known to be the reply's (`replyRow`):
- * the engine's order shows it began after every item of its turn (`TaskRecord.begun`), and no
+ * the engine kept that it began after every item of its turn (`Message.afterItems`), and no
  * message the conversation draws (`drawn`) stands between the turn's own message and it. Any other
  * message is drawn from history alone, once.
  */
@@ -283,7 +282,7 @@ function replyOf(
     (message) => message.turnId === turn.id && message.role === "bot",
   );
   if (last === undefined || !drawn.has(turn.messageId)) return null;
-  const began = record.begun?.[last.id];
+  const began = last.afterItems;
   const afterCalls =
     began !== undefined &&
     record.items.every((item) => item.turnId !== turn.id || item.ordinal <= began);

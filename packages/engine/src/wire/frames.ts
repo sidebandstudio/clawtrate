@@ -96,6 +96,12 @@ export interface Message {
   commandId: string | null;
   createdAt: number;
   ordinal: number;
+  /**
+   * On a message in a turn, a bot's or a person's steer: how many of its turn's items there were
+   * when it came into the turn, so the items with an ordinal up to it came before it. Absent on any
+   * other message, and on one from before the engine kept it (schema 38).
+   */
+  afterItems?: number;
 }
 
 /** A message's `commandId` is at most this long, as a command's id is; a client drops a longer one. */

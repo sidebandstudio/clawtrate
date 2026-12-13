@@ -757,6 +757,13 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX handoffs_by_turn ON handoffs (turn_id);
     `,
   },
+  {
+    version: 38,
+    // How many items its turn held when a message came into it, a bot's or a person's steer: the
+    // calls before it. Null for any other message, and for one from before, whose place among its
+    // turn's calls was never kept.
+    sql: "ALTER TABLE messages ADD COLUMN after_items INTEGER;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

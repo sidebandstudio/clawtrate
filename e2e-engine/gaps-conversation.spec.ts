@@ -518,7 +518,7 @@ test("F-017 F-020: a turn started on the engine shows its bot working, then not 
   }
 });
 
-test("F-088: narration between a turn's actions is a bubble of its own, and the words before an action are beside it from the moment it starts and after the turn ends", async ({
+test("F-088: narration between a turn's actions is a bubble of its own, and the words before an action are beside it from the moment it starts, after the turn ends and when the task is opened again", async ({
   page,
 }) => {
   await botWithTask(page, "Wryneck", "Narrated");
@@ -551,15 +551,17 @@ test("F-088: narration between a turn's actions is a bubble of its own, and the 
   await expect(cards.nth(0)).toHaveAccessibleName(/^Ran ls notes\b/);
   await expect(cards.nth(1)).toHaveAccessibleName(/^Edited scratch\.md\b/);
   // Once the turn ends, each action stays between the words written before and after it (#2616).
-  await expect
-    .poll(parts)
-    .toEqual([
-      SAID.narrationFirst,
-      "[Ran ls notes]",
-      SAID.narrationMiddle,
-      "[Edited scratch.md]",
-      SAID.narrationLast,
-    ]);
+  const ended = [
+    SAID.narrationFirst,
+    "[Ran ls notes]",
+    SAID.narrationMiddle,
+    "[Edited scratch.md]",
+    SAID.narrationLast,
+  ];
+  await expect.poll(parts).toEqual(ended);
+  // Opened again in a new page load, where nothing was seen happen: the engine's record says.
+  await openTask(page, "Wryneck", "Narrated");
+  await expect.poll(parts).toEqual(ended);
 });
 
 test("F-082 F-087 F-091: the status line says the running card and brings it into view without opening it, and the turn ends with a run line counting its actions", async ({

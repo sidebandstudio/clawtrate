@@ -118,6 +118,8 @@ export interface StateView
   /** The task's turns running or queued, oldest first. */
   activeTurns(taskId: string): Turn[];
   turnOfMessage(messageId: string): Turn | undefined;
+  /** How many work items the turn holds. */
+  itemCount(turnId: string): number;
   /** The tasks the turn's tools started, as each was bound when made, in the order made. */
   handoffsOf(turnId: string): Handoff[];
   /** The started task whose first turn this is, if a tool started one with it. */

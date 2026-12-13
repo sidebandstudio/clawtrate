@@ -11,6 +11,7 @@ import {
   type EngineRecord,
   type StoredEvent,
 } from "../src/index.ts";
+import type { Message } from "../src/wire/frames.ts";
 import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { manualClock, owner, serve } from "./socket.ts";
 
@@ -490,6 +491,62 @@ describe("turns", () => {
     expect(shown.turns.map((turn) => turn.status)).toEqual(["stopped"]);
     expect(shown.requests).toMatchObject([{ status: "closed", answer: { optionId: "yes" } }]);
     expect(shown.messages).toHaveLength(1);
+  });
+
+  it("keeps how many items its turn held when each message came into it, after the record is opened again", async () => {
+    const path = recordPath();
+    const before = engine(
+      new ScriptedAgent({
+        capabilities: { canSteer: true },
+        turns: [
+          [
+            { type: "say", pieces: ["First"] },
+            { type: "work", id: "w1", kind: "command", title: "ls", status: "completed" },
+            { type: "ask", id: "q1", kind: "approval", prompt: "Go?", options: YES_NO },
+            { type: "say", pieces: ["Then"] },
+            { type: "work", id: "w2", kind: "file_change", title: "a.md", status: "completed" },
+            { type: "say", pieces: ["Done"] },
+          ],
+        ],
+      }),
+      path,
+    );
+    const taskId = taskIdOf(createTask(before.record));
+    const waiting = asked(before.record, taskId);
+    const turnId = turnOf(send(before.record, taskId));
+    await waiting;
+    const steered = before.handled("turn.steer");
+    send(before.record, taskId, "Use the staging server");
+    await steered;
+    answer(before.record, turnId, "q1");
+    await before.worker.drain();
+    const placed = [
+      ["Hello", undefined],
+      ["First", 0],
+      ["Use the staging server", 1],
+      ["Then", 1],
+      ["Done", 2],
+    ];
+    // Each event a client folds live says it, as the stored message does.
+    const events = before.record
+      .eventsAfter(0, { taskId })
+      .filter((event) => event.kind === "bot.message" || event.kind === "message.sent");
+    expect(
+      new Set(events.map((event) => [event.payload.text, event.payload.afterItems].join())),
+    ).toEqual(new Set(placed.map((each) => each.join())));
+    before.record.close();
+
+    const after = testRecord(path);
+    onTestFinished(() => after.close());
+    const { messages } = after.snapshot(taskId);
+    const said = (read: readonly Message[]) => read.map((each) => [each.text, each.afterItems]);
+    expect(said(messages)).toEqual(placed);
+    const history = after.readers()["task.history"]!({
+      taskId,
+      before: messages.at(-1)!.id,
+      limit: 5,
+    }) as { value: { messages: Message[] } };
+    expect(said(history.value.messages)).toEqual(placed.slice(0, -1));
   });
 
   it("keeps a whole message final: later pieces for it are neither sent nor stored", async () => {

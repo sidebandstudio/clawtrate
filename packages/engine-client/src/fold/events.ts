@@ -80,12 +80,15 @@ function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
   };
 }
 
+/** Where a message came into its turn among the calls (`Message.afterItems`), when the engine says. */
+const afterItemsOf = (value: unknown) => (typeof value === "number" ? { afterItems: value } : {});
+
 /** A turn for the message; a message that could not steer the turn it was sent to has its own. */
 function queue(record: TaskRecord, event: StoredEvent, turnId: string, messageId: string) {
   const messages = change(
     record.messages,
     (message) => message.id === messageId && message.status === "steered",
-    (message) => ({ ...message, status: "sent", turnId: null }),
+    ({ afterItems: _, ...message }) => ({ ...message, status: "sent", turnId: null }),
   );
   return { ...record, messages, turns: [...record.turns, queuedTurn(event, turnId, messageId)] };
 }
@@ -121,21 +124,6 @@ function lineUndone(record: TaskRecord, match: (line: NonNullable<Message["line"
   };
 }
 
-/**
- * A bot message begins now, after every item its turn holds (`TaskRecord.begun`), unless the
- * record already knows the message: then where it began is known already, or not at all.
- */
-export function begin(record: TaskRecord, messageId: string, turnId: string): TaskRecord {
-  if (
-    record.begun?.[messageId] !== undefined ||
-    record.live[messageId] !== undefined ||
-    record.messages.some((message) => message.id === messageId)
-  )
-    return record;
-  const items = record.items.filter((item) => item.turnId === turnId).map((item) => item.ordinal);
-  return { ...record, begun: { ...record.begun, [messageId]: Math.max(0, ...items) } };
-}
-
 /** One an event kind; the kinds a transcript doesn't draw are left out. */
 export const PROJECT: Record<string, Projector> = {
   "message.sent"(record, event) {
@@ -161,6 +149,7 @@ export const PROJECT: Record<string, Projector> = {
       commandId: payload.byClient === true ? commandIdOf(event.commandId) : null,
       createdAt: event.occurredAt,
       ordinal: Number(payload.ordinal),
+      ...afterItemsOf(payload.afterItems),
     };
     const next = { ...record, messages: [...record.messages, message].sort(byOrdinal) };
     const { startsTurn } = payload;
@@ -371,7 +360,12 @@ export const PROJECT: Record<string, Projector> = {
       messages: change(
         record.messages,
         (message) => message.id === messageId,
-        (message) => ({ ...message, status: "steered", turnId: text(payload, "turnId") }),
+        (message) => ({
+          ...message,
+          status: "steered",
+          turnId: text(payload, "turnId"),
+          ...afterItemsOf(payload.afterItems),
+        }),
       ),
     };
   },
@@ -402,7 +396,6 @@ export const PROJECT: Record<string, Projector> = {
     const id = text(payload, "messageId");
     const known = record.messages.find((message) => message.id === id);
     if (known?.status === "whole") return record;
-    const begun = begin(record, id, text(payload, "turnId"));
     const message: Message = {
       id,
       taskId: event.taskId ?? "",
@@ -420,9 +413,10 @@ export const PROJECT: Record<string, Projector> = {
       commandId: null,
       createdAt: known?.createdAt ?? event.occurredAt,
       ordinal: known?.ordinal ?? Number(payload.ordinal),
+      ...afterItemsOf(payload.afterItems ?? known?.afterItems),
     };
     const others = record.messages.filter((each) => each.id !== id);
-    return { ...begun, messages: [...others, message].sort(byOrdinal) };
+    return { ...record, messages: [...others, message].sort(byOrdinal) };
   },
   "item.changed"(record, event) {
     const { payload } = event;

@@ -100,13 +100,14 @@ const ran = (itemId: string, title: string): Work => [
   },
 ];
 
-const said = (messageId: string, text: string, ordinal: number): Work => [
+/** A bot message that came into the turn after `afterItems` of its items, as the engine keeps it. */
+const said = (messageId: string, text: string, ordinal: number, afterItems: number): Work => [
   "bot.message",
-  { messageId, turnId: "u1", text, status: "whole", ordinal },
+  { messageId, turnId: "u1", text, status: "whole", ordinal, afterItems },
 ];
 
 /** A turn that ran a command, then replied. */
-const replied = () => turn([ran("i1", COMMAND), said("b1", REPLY, 2)]);
+const replied = () => turn([ran("i1", COMMAND), said("b1", REPLY, 2, 1)]);
 
 /** History's rows drawn with the feed, on the engine or on a gateway. */
 function draw(transcript: Transcript, engine: boolean): string {
@@ -143,7 +144,7 @@ describe("a finished run's calls that no row holds", () => {
 
   it("stay between the two messages the engine recorded them between", () => {
     const html = draw(
-      turn([said("b1", NARRATION, 2), ran("i1", COMMAND), said("b2", REPLY, 3)]),
+      turn([said("b1", NARRATION, 2, 0), ran("i1", COMMAND), said("b2", REPLY, 3, 1)]),
       true,
     );
     const order = [NARRATION, COMMAND, REPLY].map((words) => html.indexOf(words));
