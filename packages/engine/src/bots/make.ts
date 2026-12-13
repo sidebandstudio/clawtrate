@@ -169,9 +169,22 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     const subscription = state.newBotSubscription(agent) ?? maker.subscription;
     const payload = { name, job, agent, subscription, model, effort, fast, permissions };
     const create = BOT_DECIDERS["bot.create"] as Decider;
-    const created = create(state, { ...command, payload }, newId);
-    if ("refused" in created) return created;
-    const bot = created.events[0]?.payload.bot as Bot;
+    const made$ = create(state, { ...command, payload }, newId);
+    if ("refused" in made$) return made$;
+    // Its model is the maker's, so its choice is the maker's as kept, not one made now.
+    const [reserved, ...others] = made$.events;
+    if (reserved === undefined) throw new Error("A new bot is reserved first.");
+    const created = {
+      ...made$,
+      events: [
+        {
+          ...reserved,
+          payload: { ...reserved.payload, modelSubscription: maker.modelSubscription },
+        },
+        ...others,
+      ],
+    };
+    const bot = reserved.payload.bot as Bot;
     const makeId = newId();
     const messageId = newId();
     const made = { makeId, botId: bot.id, makerId: maker.id, taskId: task.id, turnId: turn.id };

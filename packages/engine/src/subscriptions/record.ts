@@ -11,6 +11,9 @@ import { AGENTS, type BotAgent } from "../bots/bot.ts";
 import { readMeta, writeMeta } from "../schema.ts";
 import type { Command, Decider, Decision, Payload, Projector } from "../types.ts";
 import {
+  isKnown,
+  isOffered,
+  NOT_OFFERED_LINE,
   SUBSCRIPTION_NAME_MAX_CHARS,
   type LimitWindow,
   type ShellSubscription,
@@ -201,6 +204,8 @@ function ownSubscription(state: Parameters<Decider>[0], command: Command): Subsc
   const found = typeof subscriptionId === "string" ? state.subscription(subscriptionId) : undefined;
   if (found === undefined) throw new Refusal("That subscription does not exist.");
   if (found.isDefault) throw new Refusal("The default subscription cannot be changed.");
+  // One a newer build added for an agent this one doesn't offer is never changed here.
+  if (!isOffered(found.agent)) throw new Refusal(NOT_OFFERED_LINE);
   return found;
 }
 
@@ -333,6 +338,14 @@ export interface SubscriptionOptions {
   engineHome?: string;
 }
 
+/** Refuses an agent this engine doesn't offer; one it knows and doesn't offer yet says so. */
+function checkAgent(agent: unknown): asserts agent is BotAgent {
+  if (AGENTS.includes(agent as BotAgent)) return;
+  throw new Refusal(
+    isKnown(agent) ? NOT_OFFERED_LINE : `The agent is one of ${AGENTS.join(", ")}.`,
+  );
+}
+
 /**
  * The subscription commands. `subscription.add` resolves the home as the system does and looks at
  * what it names, the one thing here that reads outside the record; it opens nothing inside the
@@ -344,9 +357,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
     "subscription.add": (state, command, newId) =>
       decide(() => {
         const { agent, home } = command.payload;
-        if (!AGENTS.includes(agent as BotAgent)) {
-          throw new Refusal(`The agent is one of ${AGENTS.join(", ")}.`);
-        }
+        checkAgent(agent);
         const name = nameOf(command.payload.name);
         const all = state.subscriptions();
         checkFreeName(all, agent as BotAgent, name);
@@ -446,9 +457,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
     "subscription.default.set": (state, command) =>
       decide(() => {
         const { agent, subscription } = command.payload;
-        if (!AGENTS.includes(agent as BotAgent)) {
-          throw new Refusal(`The agent is one of ${AGENTS.join(", ")}.`);
-        }
+        checkAgent(agent);
         const found =
           typeof subscription === "string" ? state.subscription(subscription) : undefined;
         if (found === undefined) throw new Refusal("That subscription does not exist.");
