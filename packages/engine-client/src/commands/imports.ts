@@ -164,6 +164,7 @@ export const IMPORT_COMMANDS = {
           chats,
           left,
           before,
+          ...(typeof bot.botId === "string" ? { botId: bot.botId } : {}),
           ...pick(bot.new),
         });
       }

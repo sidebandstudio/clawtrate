@@ -192,13 +192,14 @@ describe("bringing bots over through the client", () => {
     expect(titles().sort()).toEqual([...earlier, "Eight"].sort());
   });
 
-  it("a later run shows a bot already here, with only what is new", async () => {
-    const { me, home } = await broughtOver();
+  it("a later run shows a bot already here, which one it is, with only what is new", async () => {
+    const { me, home, preview, result } = await broughtOver();
+    expect(preview.bots.map((bot) => "botId" in bot)).toEqual([false, false]);
     const again = await me.apply({ type: "importPreview", home });
-    expect(again.bots.map((bot) => [bot.before, bot.new?.chats])).toEqual([
-      [true, 0],
-      [true, 0],
-    ]);
+    expect(again.bots.map((bot) => [bot.before, bot.botId, bot.new?.chats])).toEqual(
+      result.bots.map((bot) => [true, bot.botId, 0]),
+    );
+    expect(result.bots.every((bot) => typeof bot.botId === "string")).toBe(true);
   });
 
   it("brings bots over from a folder the person chose, its path going with each call", async () => {

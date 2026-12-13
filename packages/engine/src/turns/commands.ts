@@ -20,8 +20,10 @@ import {
   LINK_UNLINKED,
   MAX_MESSAGE_LINKS,
   MAX_MESSAGE_REACTIONS,
+  type MessageReply,
   REACTION_NOT_ONE,
   REACTION_TOO_MANY,
+  REPLY_PREVIEW_CHARS,
   TOO_MUCH_WAITING,
   isReaction,
   type TaskLine,
@@ -34,6 +36,7 @@ import type {
   Handoff,
   HandoffStop,
   LinkState,
+  Message,
   NewEffect,
   NewEvent,
   Payload,
@@ -188,6 +191,7 @@ export function sendToTask(
     files?: NamedFile[];
     links?: TaskLink[];
     byClient?: true;
+    replyTo?: MessageReply;
   } = {},
   task: Pick<Task, "id" | "titleSource"> | undefined = state.task(taskId),
 ): Decided {
@@ -480,6 +484,44 @@ export const ALREADY_READ = "The bot has already read this message.";
 const NO_MESSAGE = "That message does not exist.";
 const NOT_WAITING = "That message is not waiting.";
 const NOT_YOURS_TO_CHANGE = "That message is not yours to change.";
+export const NOT_IN_TASK = "That message is not in this task.";
+
+/**
+ * The bot that wrote a message of `task`, by id, or null for the person's own: a bot's message is
+ * its task's bot's; a routine's is no bot's, though it names its own bot in `fromBot`; another
+ * bot's message names it in `fromBot`. A bot's brief for a task it started with `start_task` is
+ * stored in the person's place: it is the message whose first turn the task's handoff is bound
+ * to, written by the bot that started the task. A task the bot started for itself before handoffs
+ * were kept has none: its brief is the message of the exact accepted `task.start` that made the
+ * task, that message and its first turn. Anything less names no bot.
+ */
+function writerOf(state: StateView, task: Task, message: Message): string | null {
+  if (message.role === "bot") return task.botId;
+  if (message.checkInId !== null) return null;
+  if (message.fromBot !== null) return message.fromBot;
+  const turn = state.turnOfMessage(message.id);
+  if (turn === undefined) return null;
+  const starter = task.startedBy?.botId ?? null;
+  if (state.handoffTo(turn.id)?.taskId === task.id) return starter;
+  if (starter !== task.botId) return null;
+  const made = state.startOf(message.id);
+  return made?.[0] === task.id && made[2] === turn.id ? starter : null;
+}
+
+/**
+ * The message of `task` a reply answers, as the reply keeps it: undefined when it answers none,
+ * null when `id` names no message of that task.
+ */
+function repliedTo(state: StateView, task: Task, id: unknown): MessageReply | null | undefined {
+  if (id === undefined) return undefined;
+  const message = typeof id === "string" ? state.message(id) : undefined;
+  if (message === undefined || message.taskId !== task.id) return null;
+  const files = message.file === null ? message.files : [message.file];
+  const words = message.text.trim() || files.map((file) => file.name).join(", ");
+  const by = writerOf(state, task, message);
+  const from = by === null ? null : (state.bot(by)?.name ?? null);
+  return { messageId: message.id, text: cleanText(words, REPLY_PREVIEW_CHARS), from };
+}
 
 /** A message's turn, message, files and links removed in one write, as a cancel removes them. */
 const removed = (turn: Turn): NewEvent => ({
@@ -501,8 +543,10 @@ const PERSON: Record<string, Decider> = {
     const checked = checkedMessage(state, taskId, command.payload, true);
     if ("refused" in checked) return checked;
     const { body } = checked;
+    const replyTo = repliedTo(state, task, command.payload.replyTo);
+    if (replyTo === null) return { refused: NOT_IN_TASK };
     // Sent by a client: the one kind of message that can run one of the agent's commands.
-    const carries = { byClient: true as const, ...checked.carries };
+    const carries = { byClient: true as const, ...checked.carries, ...(replyTo && { replyTo }) };
     const running = state.runningTurn(taskId);
     if (running === undefined || !running.canSteer || running.stopRequested) {
       return sendToTask(state, taskId, body, newId, carries);
