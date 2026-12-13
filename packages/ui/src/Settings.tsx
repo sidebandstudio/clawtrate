@@ -91,7 +91,7 @@ export const SETTINGS_SECTIONS: Array<[Section, string, string]> = [
   ["general", "General", "Thinking, commands, the turn time limit and quiet hours"],
   ["computer", "Computer", "The machines the bots run on, and paired devices"],
   ["usage", "Usage", "Tokens, cost and warning budgets"],
-  ["gateway", "Gateway", "The connection to the gateway"],
+  ["gateway", "Gateway", "Device access requests"],
   ["updates", "Updates", "Clawtrate's own updates, and OpenClaw's on the gateway"],
 ];
 

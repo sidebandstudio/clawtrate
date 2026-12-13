@@ -35,6 +35,7 @@ describe("Settings' sections", () => {
     expect(found("thinking")).toEqual(["general"]);
     expect(found("machines")).toEqual(["computer"]);
     expect(found("quiet")).toEqual(["general"]);
+    expect(found("device access")).toEqual(["gateway"]);
   });
 
   it("move a page in and back, and cross-fade between sections", () => {

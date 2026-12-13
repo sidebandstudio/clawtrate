@@ -4,6 +4,7 @@
     - button "Close settings"
     - button "Back to settings"
     - heading "Gateway" [level=3]
+    - status: Requests from devices asking for access appear here.
   - status
 - region "Conversation":
   - button "Back to bots"

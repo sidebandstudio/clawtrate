@@ -13,6 +13,7 @@
   - region "Gateway":
     - button "Close settings"
     - heading "Gateway" [level=3]
+    - status: Requests from devices asking for access appear here.
   - status
 - navigation "Bots":
   - button "Routines"
