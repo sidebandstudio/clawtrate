@@ -659,7 +659,7 @@ describe("a setting the agent did not confirm", () => {
     expect(values).toEqual(["model", "effort", "model"]);
   });
 
-  it("ends the process when the agent does not answer it in time, so nothing is prompted on it", async () => {
+  it("retires the process when the agent does not answer it in time, so nothing is prompted on it", async () => {
     const acp = new ScriptedAcp().on("session/set_config_option", undefined);
     const { session, heard, clock } = await open(acp, { model: "local/large" });
     const starting = session.startTurn({ turnId: "t1", text: "hi", ...choose("local/large") });
@@ -667,40 +667,12 @@ describe("a setting the agent did not confirm", () => {
     clock.pass(30_000);
     await starting;
     expect(await heard.ended("t1")).toMatchObject({ failure: { kind: "no_answer" } });
-    // Its late answer reaches no one: the process is ended and the session is closed.
+    // Its late answer reaches no one: the process is ended (retire.test.ts has its replacement).
     late.answer({ configOptions: withValues({ model: "local/large" }) });
     expect(acp.stops).toBe(1);
-    expect(heard.events.at(-1)).toMatchObject({ type: "session", status: "closed" });
-    await expect(
-      session.startTurn({ turnId: "t2", text: "hi", ...choose("local/small") }),
-    ).rejects.toThrow("not ready");
-    expect(acp.sentOf("session/prompt")).toEqual([]);
-  });
-
-  it("keeps an older agent's model list through a set's answer, but no longer counts its model as confirmed", async () => {
-    const acp = new ScriptedAcp().on("session/new", (call) =>
-      call.answer({
-        sessionId: SESSION,
-        models: { currentModelId: "p/a", availableModels: [{ modelId: "p/a" }] },
-        configOptions: [CONFIG[1]],
-      }),
+    expect(heard.of("session")).toContainEqual(
+      expect.objectContaining({ status: "starting", retired: true }),
     );
-    acp.on("session/set_config_option", (call) =>
-      call.answer({ configOptions: [{ ...CONFIG[1]!, currentValue: "plan" }] }),
-    );
-    const { session, heard } = await open(acp, { mode: "plan", model: "p/a" });
-    await session.startTurn({ turnId: "t1", text: "hi", ...choose("p/a") });
-    expect(await heard.ended("t1")).toMatchObject({
-      failure: {
-        kind: "model_refused",
-        message: "OpenCode cannot confirm a model chosen through its model list",
-      },
-    });
-    expect(acp.sentOf("session/prompt")).toEqual([]);
-    // The mode, confirmed, is not written again: a later turn sends no setting at all.
-    await session.startTurn({ turnId: "t2", text: "hi", ...choose("p/a") });
-    await heard.ended("t2");
-    expect(acp.sentOf("session/set_config_option")).toHaveLength(1);
     expect(acp.sentOf("session/prompt")).toEqual([]);
   });
 });

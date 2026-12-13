@@ -81,7 +81,10 @@ export class AcpAdapter implements AgentAdapter {
       // eslint-disable-next-line preserve-caught-error -- a cause would carry the text unhidden.
       throw new Error(`${agent.name} could not be started: ${secrets.text(message)}`);
     }
-    const session = new AcpSession(agent, process, input, this.#options.clock);
+    const start = this.#options.start ?? spawnStdio;
+    // A retired process is replaced by the same program, started the same way.
+    const restart = () => start(launch);
+    const session = new AcpSession(agent, process, input, this.#options.clock, restart);
     await session.open(this.#options.version);
     return session;
   }

@@ -1,4 +1,9 @@
-// One conversation with an ACP agent over one process of its program.
+// One conversation with an ACP agent over one process of its program at a time.
+//
+// A setting the agent left unanswered may still be applied after a later one, in an order nothing
+// proves: that process is retired at once (nothing it says reaches the session any more) and the
+// same conversation is opened again on a new process, by load or resume, before anything else is
+// written or prompted. Nothing is resent, and no new conversation is started in its place.
 //
 // A turn's events come only from updates that arrive while its prompt is in flight: a replay of
 // the conversation while it loads, and anything said after a turn ended, belong to no turn and
@@ -78,10 +83,15 @@ type Wanted = readonly (readonly [SettingName, string | undefined])[];
 
 export class AcpSession implements AgentSession {
   readonly #agent: AcpAgent;
-  readonly #process: AgentProcess;
+  #process: AgentProcess;
   readonly #input: OpenSessionInput;
   readonly #clock: Clock;
-  readonly #rpc: AcpRpc;
+  #rpc: AcpRpc;
+  /** Starts the program again, for a retired process. */
+  readonly #restart: (() => AgentProcess) | undefined;
+  #version = "";
+  /** The opening of the conversation on a new process, while the old one is retired. */
+  #restoring: Promise<void> | null = null;
   readonly #listeners = new Set<(event: AgentEvent) => void>();
   readonly #open = new OpenWork();
   readonly #asks = new OpenAsks();
@@ -102,15 +112,27 @@ export class AcpSession implements AgentSession {
   /** The session's mode as the person chose it, set again before each prompt. */
   #mode: string | undefined;
 
-  constructor(agent: AcpAgent, process: AgentProcess, input: OpenSessionInput, clock?: Clock) {
+  constructor(
+    agent: AcpAgent,
+    process: AgentProcess,
+    input: OpenSessionInput,
+    clock?: Clock,
+    restart?: () => AgentProcess,
+  ) {
     this.#agent = agent;
     this.#process = process;
     this.#input = input;
     this.#clock = clock ?? SYSTEM_CLOCK;
+    this.#restart = restart;
     this.#mode = input.mode;
     this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
-    this.#rpc = new AcpRpc(
-      agent.name,
+    this.#rpc = this.#connect(process);
+  }
+
+  /** The protocol over `process`; it reaches the session only while it is the current one. */
+  #connect(process: AgentProcess): AcpRpc {
+    return new AcpRpc(
+      this.#agent.name,
       process.transport,
       {
         notification: (method, params) => this.#onNotification(method, params),
@@ -128,23 +150,9 @@ export class AcpSession implements AgentSession {
 
   /** The handshake, then a new, loaded or resumed conversation. */
   async open(version: string): Promise<void> {
+    this.#version = version;
     try {
-      const init = await this.#rpc.request<InitializeResult>("initialize", {
-        protocolVersion: Math.max(...ACP_VERSIONS),
-        clientCapabilities: {
-          fs: { readTextFile: false, writeTextFile: false },
-          terminal: false,
-          ...(this.#agent.questionForm ? { elicitation: { form: {} } } : {}),
-        },
-        clientInfo: { name: "clawtrate", title: "Clawtrate", version },
-      });
-      if (negotiatedVersion(init?.protocolVersion) === undefined) {
-        const said = JSON.stringify(init?.protocolVersion ?? null);
-        throw new Error(
-          `${this.#agent.name} answered with ACP version ${said}; Clawtrate speaks version ${ACP_VERSIONS.join(", ")}`,
-        );
-      }
-      this.#capabilities = isRecord(init.agentCapabilities) ? init.agentCapabilities : {};
+      await this.#handshake();
       const { setup, gone } = await this.#startConversation();
       this.#settings = readSettings(setup);
       const model = this.#settings.model?.current;
@@ -161,7 +169,98 @@ export class AcpSession implements AgentSession {
     }
   }
 
-  /** Sets the agent's mode, as one of the values its mode setting lists. */
+  /** `initialize`, and the agent's capabilities, on the current process. */
+  async #handshake(): Promise<void> {
+    const init = await this.#rpc.request<InitializeResult>("initialize", {
+      protocolVersion: Math.max(...ACP_VERSIONS),
+      clientCapabilities: {
+        fs: { readTextFile: false, writeTextFile: false },
+        terminal: false,
+        ...(this.#agent.questionForm ? { elicitation: { form: {} } } : {}),
+      },
+      clientInfo: { name: "clawtrate", title: "Clawtrate", version: this.#version },
+    });
+    if (negotiatedVersion(init?.protocolVersion) === undefined) {
+      const said = JSON.stringify(init?.protocolVersion ?? null);
+      throw new Error(
+        `${this.#agent.name} answered with ACP version ${said}; Clawtrate speaks version ${ACP_VERSIONS.join(", ")}`,
+      );
+    }
+    this.#capabilities = isRecord(init.agentCapabilities) ? init.agentCapabilities : {};
+  }
+
+  /**
+   * Ends the current process for good, before anything else happens: nothing it says reaches the
+   * session again, and no setting it reported counts. The same conversation is then opened on a
+   * new process; once, as nothing loops.
+   */
+  #retire() {
+    if (this.#restoring || this.#state.status === "closed") return;
+    this.#rpc.detach();
+    this.#process.stop();
+    this.#forgetAll();
+    this.#emit({ ...this.#state, status: "starting", retired: true });
+    this.#restoring = this.#restore().finally(() => (this.#restoring = null));
+  }
+
+  /**
+   * The same conversation on a new process, by load or resume as the new process offers, its
+   * settings read afresh from that answer. When it cannot be, the session closes: no new
+   * conversation is started, and nothing is resent.
+   */
+  async #restore(): Promise<void> {
+    const sessionId = this.#sessionId;
+    try {
+      if (!this.#restart || !sessionId) throw new Error("nothing to open again");
+      this.#process = this.#restart();
+      this.#rpc = this.#connect(this.#process);
+      await this.#handshake();
+      const caps = this.#capabilities;
+      const method =
+        caps.loadSession === true
+          ? "session/load"
+          : caps.sessionCapabilities?.resume != null
+            ? "session/resume"
+            : undefined;
+      if (method === undefined) throw new Error("it no longer offers to load or resume");
+      const { cwd } = this.#input;
+      const params = { cwd, mcpServers: this.#toolServers(), ...this.#systemPrompt(), sessionId };
+      const setup = await this.#rpc.request<SessionSetup>(method, params);
+      if (this.#state.status === "closed") throw new Error("the session was closed");
+      this.#settings = readSettings(setup);
+      const model = this.#settings.model?.current;
+      this.#emit({
+        type: "session",
+        status: "ready",
+        agentSessionId: sessionId,
+        retired: true,
+        ...(model === undefined ? {} : { model }),
+      });
+    } catch {
+      this.#rpc.detach();
+      this.#process.stop();
+      if (this.#turn) this.#end(this.#turn, { failure: this.#notRestored() });
+      this.#emit({ ...this.#state, status: "closed", retired: true });
+    }
+  }
+
+  #notRestored(): TurnFailure {
+    return {
+      kind: "process_ended",
+      message: `${this.#agent.name} was restarted after a setting went unanswered, and the conversation could not be opened again`,
+    };
+  }
+
+  /**
+   * Waits for a retired process's replacement, and only then: with none under way nothing is
+   * awaited, so a check made after it still sees what arrives before the prompt. Fails when the
+   * session is closed.
+   */
+  async #onCurrent(): Promise<void> {
+    if (this.#restoring) await this.#restoring;
+    if (this.#state.status === "closed") throw new Error("the session is closed");
+  }
+
   /**
    * Sets the session's mode, as one of the values its mode setting lists. While a turn is starting
    * or running it is only kept, and the next turn sets and confirms it before its prompt.
@@ -170,7 +269,10 @@ export class AcpSession implements AgentSession {
     if (!this.#settings.mode) throw new Error(`${this.#agent.name} offers no mode to set`);
     this.#mode = value;
     if (this.#turn) return;
-    await this.#serially(() => this.#set("mode", value));
+    await this.#serially(async () => {
+      if (this.#restoring || this.#state.status === "closed") await this.#onCurrent();
+      await this.#set("mode", value);
+    });
   }
 
   subscribe(listener: (event: AgentEvent) => void): () => void {
@@ -181,21 +283,19 @@ export class AcpSession implements AgentSession {
   }
 
   async startTurn(input: TurnInput): Promise<void> {
-    if (this.#state.status !== "ready" || !this.#sessionId)
-      throw new Error("the session is not ready");
+    // While a retired process is being replaced, a turn waits for the new one.
+    const { status } = this.#state;
+    const ready = status === "ready" || (status === "starting" && this.#restoring !== null);
+    if (!ready || !this.#sessionId) throw new Error("the session is not ready");
     if (this.#turn) throw new Error(`turn ${this.#turn.id} is still running`);
     const turn = newTurn(input.turnId);
     this.#turn = turn;
     this.#emit({ type: "turn_started", turnId: turn.id });
     const plan = this.#wanted(input);
     if ("refused" in plan) return this.#end(turn, { failure: plan.refused });
+    // A set left unanswered retires the process before this turn ends; the next turn waits for
+    // its replacement.
     const failed = await this.#serially(() => this.#applyChoice(plan.wanted, turn));
-    if (failed?.kind === "no_answer") {
-      // A set left unanswered may still be applied after a later one, in an order nothing proves:
-      // this process is ended, and the conversation is opened again with its settings confirmed.
-      this.#end(turn, { failure: failed });
-      return this.close();
-    }
     // Stopped, or closed, while it was being set up.
     if (this.#turn !== turn) return;
     if (failed !== undefined) return this.#end(turn, { failure: failed });
@@ -257,6 +357,7 @@ export class AcpSession implements AgentSession {
 
   async close(): Promise<void> {
     if (this.#state.status === "closed") return;
+    // A restore under way finds the session closed and ends its new process.
     const turn = this.#turn;
     if (turn) {
       if (turn.dispatched) this.#rpc.notify("session/cancel", { sessionId: this.#sessionId });
@@ -358,10 +459,16 @@ export class AcpSession implements AgentSession {
   /** Sets what the turn runs on where the agent says otherwise; the refusal when it cannot. */
   async #applyChoice(wanted: Wanted, turn: Turn): Promise<TurnFailure | undefined> {
     try {
-      for (const [name, value] of wanted) {
-        if (this.#turn !== turn) return undefined;
-        if (value !== undefined && value !== this.#settings[name]?.current)
-          await this.#set(name, value);
+      if (this.#restoring || this.#state.status === "closed") await this.#onCurrent();
+      await this.#setEach(wanted, turn);
+      // An older agent's model list is not updated by a write: its model is known again only from
+      // a new load. Once a turn, the conversation is opened again on a new process for it.
+      const model = wanted.find(([name]) => name === "model")?.[1];
+      const listed = this.#settings.model;
+      if (model !== undefined && listed?.route === "model-list" && listed.current === undefined) {
+        this.#retire();
+        if (this.#restoring || this.#state.status === "closed") await this.#onCurrent();
+        await this.#setEach(wanted, turn);
       }
     } catch (error) {
       const { message } = this.#error(error);
@@ -373,6 +480,19 @@ export class AcpSession implements AgentSession {
   }
 
   /**
+   * Writes each wanted value the agent says otherwise of, in order, while the turn is the one. An
+   * older agent's model list is never written: its model is checked before the prompt.
+   */
+  async #setEach(wanted: Wanted, turn: Turn): Promise<void> {
+    for (const [name, value] of wanted) {
+      if (this.#turn !== turn) return;
+      if (name === "model" && this.#settings.model?.route === "model-list") continue;
+      if (value !== undefined && value !== this.#settings[name]?.current)
+        await this.#set(name, value);
+    }
+  }
+
+  /**
    * Whether each wanted value is in force and still listed, as the agent last said: a later
    * setting can change an earlier one, as an effort can reset the model, and a value in force can
    * stop being offered. Called with nothing awaited between it and the prompt's write.
@@ -381,6 +501,14 @@ export class AcpSession implements AgentSession {
     for (const [name, value] of wanted) {
       if (value === undefined) continue;
       const setting = this.#settings[name];
+      if (setting?.route === "model-list" && setting.current !== value)
+        return {
+          kind: "model_refused",
+          message:
+            setting.current === undefined
+              ? `${this.#agent.name} names its model only when a conversation opens, and changing its other settings left the model unconfirmed even after opening it again. Nothing was sent. Keep the mode it opens in to use it.`
+              : `${this.#agent.name} cannot confirm a model chosen through its model list`,
+        };
       if (setting?.current !== value)
         return { kind: "model_refused", message: this.#unconfirmed(name, value, setting?.current) };
       if (!setting.values.includes(value))
@@ -411,6 +539,9 @@ export class AcpSession implements AgentSession {
       // It may have taken the value without saying so, and a mode or an effort can move the
       // model: none of them is known until each is set again and confirmed.
       this.#forgetAll();
+      // Unanswered, it may still be applied after a later write: the process is retired now,
+      // before the caller hears of it.
+      if (error instanceof AcpNoAnswerError) this.#retire();
       throw error;
     }
     if (
