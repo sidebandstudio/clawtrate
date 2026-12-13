@@ -159,7 +159,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       await open(page, [...fillers(250), "Needle-ledger"], { foreign: true });
       await page.keyboard.type("@Needle");
-      await expect(menu(page).getByRole("alert")).toContainText("Couldn't load the list:");
+      // The whole line, seen and read: why it failed stays the engine's.
+      await expect(menu(page).getByRole("alert")).toHaveText("Couldn't load the list.");
+      await expect(menu(page)).toMatchAriaSnapshot(`- alert: Couldn't load the list.`);
+      await expect(menu(page)).not.toContainText("another machine");
       await expect(menu(page).getByRole("option")).toHaveCount(0);
     });
 

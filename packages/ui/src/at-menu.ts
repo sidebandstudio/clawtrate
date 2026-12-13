@@ -18,11 +18,23 @@ export const LINK_GROUPS_AT_ONCE = 2;
 
 /** Why a read of the groups stopped without an answer. */
 export const FOREIGN_ANSWER = "An answer came for another machine.";
+
+/**
+ * A group answered for another engine than the one asked: the menu says only that it couldn't load
+ * the list (`AT_MENU_WORDS.unavailable`); the reason is the engine's affair, kept for tests.
+ */
+export class ForeignAnswerError extends Error {
+  constructor() {
+    super(FOREIGN_ANSWER);
+    this.name = "ForeignAnswerError";
+  }
+}
 export const NO_LONGER_ASKED = "This menu was read again.";
 
 /** What the menu says when more rows match than it shows (`shown`: how many it shows). */
 export const AT_MENU_WORDS = {
   more: (shown: number) => `Showing ${shown} matches. Type more to narrow the list.`,
+  unavailable: "Couldn't load the list.",
 } as const;
 
 /**
@@ -53,7 +65,7 @@ export async function linkableInBatches(
       const at = next++;
       try {
         const answer = await invoke({ type: "linkTasks", keys: groups[at]! });
-        if (answer.some(({ link }) => link.gateway !== engine)) throw new Error(FOREIGN_ANSWER);
+        if (answer.some(({ link }) => link.gateway !== engine)) throw new ForeignAnswerError();
         answers[at] = answer;
       } catch (error) {
         stopped = true;

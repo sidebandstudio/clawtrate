@@ -59,7 +59,7 @@ import {
   type ComposerView,
   type SendMode,
 } from "./live.ts";
-import { AT_MENU_WORDS, linkableInBatches, shownAt } from "./at-menu.ts";
+import { AT_MENU_WORDS, ForeignAnswerError, linkableInBatches, shownAt } from "./at-menu.ts";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import {
   chipTag,
@@ -266,7 +266,11 @@ type MenuState = {
 export function MenuFailed({ error, failure }: { error: string; failure?: unknown }) {
   return (
     <p className="composer-menu-note" role="alert">
-      {isNotAvailable(failure) ? notAvailableWords("This menu") : MENU_WORDS.failed(error)}
+      {failure instanceof ForeignAnswerError
+        ? AT_MENU_WORDS.unavailable
+        : isNotAvailable(failure)
+          ? notAvailableWords("This menu")
+          : MENU_WORDS.failed(error)}
     </p>
   );
 }
