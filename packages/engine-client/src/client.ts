@@ -4,7 +4,6 @@
 import {
   activeRun,
   createStore,
-  HELD_MARK,
   initialState,
   MAX_HISTORY_ITEMS,
   questionPending,
@@ -38,6 +37,7 @@ import {
   fromSnapshot,
   shownRecord,
   withEarlier,
+  withoutOwn,
   type EarlierPage,
   type TaskRecord,
 } from "./fold/record.ts";
@@ -211,7 +211,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   /** Whether this client speaks for a device session, not the owner. */
   const device = !("credential" in options);
   const store = createStore<ClawtrateState>(initialState);
-  const hideOwn = (text: string) => (credential ? text.replaceAll(credential, HELD_MARK) : text);
+  const hideOwn = (text: string) => withoutOwn(text, credential);
   const shownPreview = (task: ShellTask) => {
     const preview = hideOwn(task.preview);
     return preview === task.preview ? task : { ...task, preview };

@@ -10,6 +10,7 @@ import type {
   Turn,
   WorkItem,
 } from "@clawtrate/engine/wire";
+import { HELD_MARK } from "@clawtrate/core";
 import { begin, commandIdOf, PROJECT } from "./events.ts";
 
 export interface TaskRecord {
@@ -128,6 +129,10 @@ function settleLive(record: TaskRecord): TaskRecord {
   for (const piece of behind) delete live[piece.messageId];
   return { ...record, live };
 }
+
+/** `text` with `own`, this device's own credential for the engine, shown as `HELD_MARK`. */
+export const withoutOwn = (text: string, own: string | null) =>
+  own ? text.replaceAll(own, HELD_MARK) : text;
 
 /** `value` with `hide` over its JSON text; the same value when nothing was hidden. */
 function hiddenIn<T>(value: T, hide: (text: string) => string): T {
