@@ -39,6 +39,12 @@ async function ownTask(page: Page, first: string) {
     .click();
   await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
   await page.getByRole("menuitem", { name: "New task for Otto" }).click();
+  // The main chat's composer has focus too: only the new task's row says it has opened.
+  await expect(
+    page
+      .getByRole("list", { name: "Otto's tasks" })
+      .locator('[data-testid="task"][aria-current="true"]'),
+  ).toHaveCount(1);
   await expect(composer(page)).toBeFocused();
   await composer(page).fill(first);
   await composer(page).press("Enter");
@@ -47,6 +53,7 @@ async function ownTask(page: Page, first: string) {
 /** The skill `typed` picks, chosen from the "/" menu: its chip is in the composer. */
 async function chooseSkill(page: Page, typed: string, name: string) {
   await composer(page).click();
+  await expect(composer(page)).toBeFocused();
   await page.keyboard.type(`/${typed}`);
   await expect(slashRows(page)).toHaveCount(1);
   await page.keyboard.press("Enter");
@@ -61,6 +68,7 @@ test("F-071 F-070: / lists the bot's skills by name and its agent's commands, a 
     transcript(page).getByText("Hello from the scripted bot.", { exact: true }),
   ).toHaveCount(1);
   await composer(page).click();
+  await expect(composer(page)).toBeFocused();
   await page.keyboard.type("/");
   const rows = slashRows(page);
   await expect(rows).toHaveCount(3);
@@ -91,6 +99,7 @@ test("F-071 F-070: / lists the bot's skills by name and its agent's commands, a 
   ).toHaveCount(2);
 
   await composer(page).click();
+  await expect(composer(page)).toBeFocused();
   await page.keyboard.type("Ask @");
   const mentions = page
     .getByRole("listbox", { name: "Mention a bot, routine or task" })
@@ -134,4 +143,6 @@ test("F-097 F-071: Stop now typed behind a chosen skill is that skill's message,
       .getByTestId("task")
       .filter({ hasText: "Please wait" }),
   ).not.toHaveAttribute("data-status", "stopped");
+  // The engine never asked the agent to stop a turn.
+  expect(own.interrupts()).toBe(0);
 });

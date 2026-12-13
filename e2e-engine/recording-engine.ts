@@ -1,7 +1,7 @@
 // A web host on an engine of its own, in this process, for a check that needs to hear what the
 // engine gave its agent: the web host's scripted agents (apps/desktop/src/engine/scripted-agents.ts),
-// each turn playing the script its message picks, with what each session was opened with and each
-// turn was given kept. A turn that waits ("wait") waits until the check lets it end. Given
+// each turn playing the script its message picks, with what each session was opened with, each
+// turn was given and each stop it was asked for kept. A turn that waits ("wait") waits until the check lets it end. Given
 // `commands`, every turn first reports them, as an agent's program reports its skills and commands.
 import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -26,6 +26,8 @@ export type RecordingEngine = {
   instructions: string[];
   /** Each turn's text, as the agent was given it. */
   turns: string[];
+  /** How many times the engine asked the agent to stop a turn. */
+  interrupts(): number;
   /** Ends every turn that waits now. */
   release(): void;
   stop(): Promise<void>;
@@ -36,6 +38,7 @@ export async function startRecordingEngine(
 ): Promise<RecordingEngine> {
   const instructions: string[] = [];
   const turns: string[] = [];
+  let interrupts = 0;
   let release = () => {};
   let held = new Promise<void>((resolve) => (release = resolve));
   const clock = { sleep: () => held };
@@ -56,7 +59,10 @@ export async function startRecordingEngine(
           return session.startTurn(turn);
         },
         steerTurn: (steer) => session.steerTurn(steer),
-        interruptTurn: () => session.interruptTurn(),
+        interruptTurn() {
+          interrupts += 1;
+          return session.interruptTurn();
+        },
         respond: (answer) => session.respond(answer),
         close: () => session.close(),
       };
@@ -97,6 +103,7 @@ export async function startRecordingEngine(
       home: join(dir, "engine"),
       instructions,
       turns,
+      interrupts: () => interrupts,
       release() {
         release();
         held = new Promise<void>((resolve) => (release = resolve));

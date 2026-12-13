@@ -36,7 +36,11 @@ async function openMemory(page: Page) {
     .getByRole("button", { name: /^Otto\b/ })
     .click();
   const pane = page.getByTestId("work-panel");
-  if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
+  // The conversation's own button says whether the panel is open, once the bot's page is drawn.
+  const toggle = page.getByRole("button", { name: /^(Show|Hide) work panel$/ });
+  await expect(toggle).toBeVisible();
+  if ((await toggle.getAttribute("aria-label")) === "Show work panel") await toggle.click();
+  await expect(pane).toBeVisible();
   await pane.getByRole("tab", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Memory", exact: true }).click();
   const memory = page.getByTestId("memory-page");
@@ -127,6 +131,12 @@ test("F-216 F-375: a new task's agent is given the memory the bot holds, without
   await page.getByRole("button", { name: "Hide work panel" }).click();
   await page.locator(".rail-top").getByRole("button", { name: "New", exact: true }).click();
   await page.getByRole("menuitem", { name: "New task for Otto" }).click();
+  // The main chat's composer has focus too: only the new task's row says it has opened.
+  await expect(
+    page
+      .getByRole("list", { name: "Otto's tasks" })
+      .locator('[data-testid="task"][aria-current="true"]'),
+  ).toHaveCount(1);
   const composer = page.getByTestId("composer-input");
   await expect(composer).toBeFocused();
   const opened = own.instructions.length;
