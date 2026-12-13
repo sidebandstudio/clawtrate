@@ -608,9 +608,23 @@ export function FirstRun({
   const find = (agent: EngineAgentKind) => agents.find((each) => each.agent === agent);
   /**
    * A row whose Check again takes focus once it shows, on the engine whose answer put it there:
-   * its step held focus, and went.
+   * its step held focus, and went; or Check again held it as the engine began looking at that
+   * agent again, and comes back with the look. Focus going anywhere meanwhile, the row showing
+   * anything else, or another engine forgets it.
    */
   const focusCheck = useRef<{ agent: EngineAgentKind; on: string } | null>(null);
+  useEffect(() => {
+    const moved = () => {
+      focusCheck.current = null;
+    };
+    document.addEventListener("focusin", moved);
+    return () => document.removeEventListener("focusin", moved);
+  }, []);
+  useLayoutEffect(() => {
+    const wanted = focusCheck.current;
+    if (wanted !== null && (wanted.on !== engine || find(wanted.agent)?.state !== "looking"))
+      focusCheck.current = null;
+  });
   /**
    * Each row's last press of Sign in on another computer that a step took: a step drawn again, after
    * a look or for another engine, never takes it a second time.
@@ -894,9 +908,15 @@ export function FirstRun({
               onClick={() => checkAgain(agent)}
               buttonRef={(button) => {
                 const wanted = focusCheck.current;
-                if (button === null || wanted?.agent !== agent || wanted.on !== engine) return;
-                focusCheck.current = null;
-                button.focus();
+                if (button !== null && wanted?.agent === agent && wanted.on === engine) {
+                  focusCheck.current = null;
+                  if (document.activeElement === document.body) button.focus();
+                }
+                // Drawn again, or gone with its row's look, it takes focus back if it had it.
+                return () => {
+                  if (button !== null && document.activeElement === button)
+                    focusCheck.current = { agent, on: engine };
+                };
               }}
             >
               {W.checkAgain}

@@ -1003,16 +1003,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(codexSignIn).toBeFocused();
     });
 
-    test("through a drop and the next welcome on the same engine, the step to sign in inside the program stays with focus, and Enter while down asks nothing", async ({
+    test("through a drop, the next welcome on the same engine and the look that welcome starts, the step to sign in inside the program keeps focus, and Enter while down asks nothing", async ({
       page,
     }) => {
       test.skip(size.name !== "1440", "Through a reconnect, checked at 1440.");
-      const shown = await firstRun(
-        page,
-        [row("claude", "not-signed-in"), row("codex", "not-signed-in")],
-        "studio",
-        false,
-      );
+      const rows = (state: EngineAgent["state"]) => [row("claude", state), row("codex", state)];
+      const shown = await firstRun(page, rows("not-signed-in"), "studio", false);
       await opens(page);
       await waiting(page, ["signInAgent"]);
       const codex = agentRow(page, "codex");
@@ -1045,6 +1041,19 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(await calls(page)).toEqual([
         { type: "signInAgent", agent: "codex", away: true, stamp: studio },
       ]);
+      // The engine looks at each agent again for the new connection (`followed`): each row says
+      // so and offers nothing, then the same step comes back, and Check again with focus.
+      await agents(page, rows("looking"), "studio", false);
+      await expect(codex).toContainText("Looking on studio…");
+      await expect(check).toHaveCount(0);
+      await expect(shown.getByRole("button", { name: "Check again" })).toHaveCount(0);
+      await agents(page, rows("not-signed-in"), "studio", false);
+      await expect(codex).toContainText(there);
+      await expect(check).toBeFocused();
+      expect(await ringed(page)).toBe(true);
+      expect(await calls(page)).toEqual([
+        { type: "signInAgent", agent: "codex", away: true, stamp: studio },
+      ]);
       // The Enter pressed while it was down went nowhere; one now looks once.
       await page.keyboard.press("Enter");
       await expect
@@ -1053,6 +1062,168 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           { type: "signInAgent", agent: "codex", away: true, stamp: studio },
           { type: "refreshAccounts", again: "codex", stamp: studio },
         ]);
+      expect(await opened(page)).toEqual([]);
+    });
+
+    test("Enter on Check again looks again: its step back from the look on the same engine takes focus back, and another row's look moves it nowhere", async ({
+      page,
+    }) => {
+      test.skip(size.name !== "1440", "Where focus goes, checked at 1440.");
+      const rows = (
+        claude: EngineAgent["state"],
+        codex: EngineAgent["state"] = "not-signed-in",
+      ) => [row("claude", claude), row("codex", codex)];
+      await firstRun(page, rows("not-signed-in"), "studio", false);
+      await opens(page);
+      await waiting(page, ["signInAgent"]);
+      const claude = agentRow(page, "claude");
+      const codex = agentRow(page, "codex");
+      const check = claude.getByRole("button", { name: "Check again" });
+      const studio = await engineStamp(page);
+      await tabTo(page, claude.getByRole("button", { name: "Sign in" }));
+      await page.keyboard.press("Enter");
+      await answer(page, { result: "failed", reason: "not-supported" });
+      await expect(check).toBeFocused();
+      // Enter asks the engine to look at Claude Code; Codex's row looks too while it does.
+      await page.keyboard.press("Enter");
+      await agents(page, rows("looking"), "studio", false);
+      await expect(claude).toContainText("Looking on studio…");
+      await expect(check).toHaveCount(0);
+      await agents(page, rows("looking", "looking"), "studio", false);
+      await agents(page, rows("looking"), "studio", false);
+      await agents(page, rows("not-signed-in"), "studio", false);
+      await expect(check).toBeFocused();
+      expect(await ringed(page)).toBe(true);
+      // Codex's row looking again leaves focus where it is.
+      await agents(page, rows("not-signed-in", "looking"), "studio", false);
+      await expect(codex).toContainText("Looking on studio…");
+      await expect(check).toBeFocused();
+      await agents(page, rows("not-signed-in"), "studio", false);
+      await expect(check).toBeFocused();
+      expect(await calls(page)).toEqual([
+        { type: "signInAgent", agent: "claude", away: true, stamp: studio },
+        { type: "refreshAccounts", again: "claude", stamp: studio },
+      ]);
+      expect(await opened(page)).toEqual([]);
+    });
+
+    test("focus moved while a row looks again stays where it went, and none comes back once that control goes in turn", async ({
+      page,
+    }) => {
+      test.skip(size.name !== "1440", "Where focus goes, checked at 1440.");
+      const rows = (
+        claude: EngineAgent["state"],
+        codex: EngineAgent["state"] = "not-signed-in",
+      ) => [row("claude", claude), row("codex", codex)];
+      await firstRun(page, rows("not-signed-in"), "studio", false);
+      await opens(page);
+      await waiting(page, ["signInAgent"]);
+      const claude = agentRow(page, "claude");
+      const check = claude.getByRole("button", { name: "Check again" });
+      const codexSignIn = agentRow(page, "codex").getByRole("button", { name: "Sign in" });
+      const nowhere = () => page.evaluate(() => document.activeElement === document.body);
+      await tabTo(page, claude.getByRole("button", { name: "Sign in" }));
+      await page.keyboard.press("Enter");
+      await answer(page, { result: "failed", reason: "not-supported" });
+      await expect(check).toBeFocused();
+      // Claude Code's row looks again; Tab goes on to Codex's Sign in meanwhile, and stays there.
+      await agents(page, rows("looking"), "studio", false);
+      await expect(check).toHaveCount(0);
+      await page.keyboard.press("Tab");
+      await expect(codexSignIn).toBeFocused();
+      await agents(page, rows("not-signed-in"), "studio", false);
+      await expect(check).toBeVisible();
+      await expect(codexSignIn).toBeFocused();
+      // Again, and Codex's row looks too before Claude Code's is back: focus went with Codex's
+      // Sign in, and neither row's control takes it.
+      await page.keyboard.press("Shift+Tab");
+      await expect(check).toBeFocused();
+      await agents(page, rows("looking"), "studio", false);
+      await page.keyboard.press("Tab");
+      await expect(codexSignIn).toBeFocused();
+      await agents(page, rows("looking", "looking"), "studio", false);
+      await expect(codexSignIn).toHaveCount(0);
+      await agents(page, rows("not-signed-in", "looking"), "studio", false);
+      await expect(check).toBeVisible();
+      expect(await nowhere()).toBe(true);
+      await agents(page, rows("not-signed-in"), "studio", false);
+      await expect(codexSignIn).toBeVisible();
+      expect(await nowhere()).toBe(true);
+      expect(await calls(page)).toEqual([
+        { type: "signInAgent", agent: "claude", away: true, stamp: await engineStamp(page) },
+      ]);
+    });
+
+    test("a row looking again that comes back to another step, or as another engine takes the page's place, as write access goes, or as the page is closed takes no focus back and asks nothing", async ({
+      page,
+    }) => {
+      test.skip(size.name !== "1440", "Across engines, checked at 1440.");
+      // Where the engine starts no sign-in, on any engine, the step is to sign in inside the program.
+      const rows = (state: EngineAgent["state"], codex: EngineAgent["state"] = "not-signed-in") => [
+        row("claude", state, { canSignIn: false }),
+        row("codex", codex),
+      ];
+      const shown = await firstRun(page, rows("not-signed-in"), "studio", false);
+      await opens(page);
+      const claude = agentRow(page, "claude");
+      const check = claude.getByRole("button", { name: "Check again" });
+      const there = "Sign in inside Claude Code itself, then press Check again.";
+      const nowhere = () => page.evaluate(() => document.activeElement === document.body);
+      const openStep = async () => {
+        await tabTo(page, claude.getByRole("button", { name: "Sign in" }));
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("Tab");
+        await expect(check).toBeFocused();
+      };
+      await openStep();
+      // The look finds no Claude Code: the row shows Set up, and the step coming back after a later
+      // look takes no focus.
+      await agents(page, rows("looking"), "studio", false);
+      await expect(check).toHaveCount(0);
+      await agents(page, rows("not-found"), "studio", false);
+      await expect(claude.getByRole("button", { name: "Set up" })).toBeVisible();
+      await agents(page, rows("looking"), "studio", false);
+      await agents(page, rows("not-signed-in"), "studio", false);
+      await expect(claude).toContainText(there);
+      expect(await nowhere()).toBe(true);
+      // Nor does Codex's row looking again draw it once more into focus it never had.
+      await agents(page, rows("not-signed-in", "looking"), "studio", false);
+      await agents(page, rows("not-signed-in"), "studio", false);
+      await expect(agentRow(page, "codex").getByRole("button", { name: "Sign in" })).toBeVisible();
+      expect(await nowhere()).toBe(true);
+      // Another engine takes the page's place while the row looks: its same step takes no focus.
+      await tabTo(page, check);
+      await agents(page, rows("looking"), "studio", false);
+      await expect(check).toHaveCount(0);
+      await reconnect(
+        page,
+        { gatewayId: "made-up-workshop-engine", computer: "workshop" },
+        rows("not-signed-in"),
+      );
+      await expect(claude).toContainText(there);
+      expect(await nowhere()).toBe(true);
+      // Write access goes while the row looks: the page goes, and opens anew with write access
+      // back, no step of the old one's open.
+      await tabTo(page, check);
+      await agents(page, rows("looking"), "workshop", false);
+      await expect(check).toHaveCount(0);
+      await drop(page);
+      await welcome(page, ["read", "manage"], "workshop");
+      await expect(shown).toHaveCount(0);
+      await drop(page);
+      await welcome(page, ["read", "operate", "manage"], "workshop");
+      await agents(page, rows("not-signed-in"), "workshop", false);
+      await expect(shown).toBeVisible();
+      await expect(shown.locator(".fr-step")).toHaveCount(0);
+      // Closed while the row looks: the look's end opens nothing.
+      await openStep();
+      await agents(page, rows("looking"), "workshop", false);
+      await expect(check).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(shown).toHaveCount(0);
+      await agents(page, rows("not-signed-in"), "workshop", false);
+      await expect(shown).toHaveCount(0);
+      expect(await calls(page)).toEqual([]);
       expect(await opened(page)).toEqual([]);
     });
 
