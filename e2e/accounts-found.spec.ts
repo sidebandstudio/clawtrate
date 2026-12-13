@@ -1,12 +1,8 @@
 // Accounts found for the person, against the gateway's real finder (`openclaw.setup.detect`): a
-// fresh gateway whose own environment has a made-up Anthropic key (the config's `env.vars`, which
-// OpenClaw applies to its process on every config read), whose `PATH` starts with a stand-in
-// `codex` and a stand-in `claude` that both answer `--version`, and whose own home has a made-up
-// Codex sign-in file. First setup's Connect an account then offers the key and Codex above the
-// providers, under the gateway's name, never Claude Code, and never as ready. A second gateway's
-// finder finds the scripted Claude Code stand-in, installed as a package as the gateway's activation
-// needs it: a bot's Connect an account offers its sign-in on Claude's tile, and the press switches
-// the bot through the gateway (#934).
+// gateway's finder finds the scripted Claude Code stand-in, installed as a package as the gateway's
+// activation needs it: a bot's Connect an account offers its sign-in on Claude's tile, and the press
+// switches the bot through the gateway (#934). Held from the gateway suite until its engine
+// end-to-end replacement lands.
 //
 // The finder runs every agent tool's version check it can find and, on macOS, the Codex inside
 // apps under /Applications: on a person's computer those are their own, signed-in tools. So this
@@ -25,7 +21,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { callGateway, openInstance } from "../tools/dev-gateway/src/cli.ts";
-import { gatewayHome } from "../tools/dev-gateway/src/env.ts";
 import { newRunId, ownIdentity, processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
 import type { BridgeServerMessage } from "../packages/core/src/bridge.ts";
 import type { ClawtrateState } from "../packages/core/src/types.ts";
@@ -39,8 +34,6 @@ import {
 import { cleanUp, saveRecord, TEMP_PREFIX, type RunRecord } from "./run-record.ts";
 
 const RECORDS = join(import.meta.dirname, "../tools/dev-gateway/.run/e2e");
-/** A made-up key, of no provider's form. */
-const KEY = `made-up-anthropic-${randomBytes(6).toString("hex")}`;
 
 const hosted =
   process.env.GITHUB_ACTIONS === "true" &&
@@ -73,11 +66,11 @@ function hostCommand(page: Page, command: Record<string, unknown>) {
 }
 
 /** A run of the test's own, recorded before anything starts, with one instance and a folder. */
-function newRun(test: "found" | "claude"): RunRecord {
+function newRun(): RunRecord {
   const run = randomBytes(4).toString("hex");
   // Each name is written out whole: a run cut short is recovered only by a suffix in
   // INSTANCE_SUFFIXES, and e2e-record.test.ts reads them from here.
-  const name = test === "found" ? `e2e-${run}-found` : `e2e-${run}-claude`;
+  const name = `e2e-${run}-claude`;
   const record: RunRecord = {
     run,
     runner: { pid: process.pid, identity: ownIdentity() },
@@ -179,77 +172,9 @@ async function openWithAdmin(page: Page, record: RunRecord): Promise<() => Clawt
   return () => latest;
 }
 
-test("first setup offers the key and the Codex the gateway's finder found", async ({ page }) => {
-  test.setTimeout(420_000);
-  const record = newRun("found");
-  try {
-    // The stand-ins, first on the gateway's PATH: each answers `--version` and nothing else.
-    const dev = startGateway(
-      record,
-      (dir) => {
-        for (const tool of ["codex", "claude"]) {
-          writeFileSync(
-            join(dir, tool),
-            `#!/bin/sh\n[ "$1" = "--version" ] && { echo "${tool} 0.0.0-stand-in"; exit 0; }\nexit 1\n`,
-          );
-          chmodSync(join(dir, tool), 0o755);
-        }
-      },
-      "--first-bot",
-    );
-
-    // A Codex sign-in saved in the gateway's own home, made up, as Codex writes `auth.json`.
-    const codexHome = join(gatewayHome(dev.stateDir), ".codex");
-    mkdirSync(codexHome, { recursive: true });
-    writeFileSync(
-      join(codexHome, "auth.json"),
-      JSON.stringify({
-        auth_mode: "chatgpt",
-        tokens: { access_token: "made-up-access", refresh_token: "made-up-refresh" },
-      }),
-    );
-    // The key, in the gateway's own environment.
-    const set = await dev.runner.run(["config", "set", "env.vars.ANTHROPIC_API_KEY", KEY]);
-    expect(set.status, set.stderr).toBe(0);
-
-    // The real finder sees all three; the app is checked against what it answered.
-    await finderFinds(dev, ["anthropic-api-key", "codex-cli", "claude-cli"]);
-
-    const latest = await openWithAdmin(page, record);
-    await expect(page.getByTestId("bot")).toHaveCount(1);
-
-    const dialog = page.getByTestId("new-bot");
-    await expect(dialog.getByRole("heading", { name: "Connect an account" })).toBeVisible({
-      timeout: 30_000,
-    });
-    // The providers show whether or not the finder has answered; the found rows come first.
-    await expect(dialog.getByRole("list", { name: "Providers" })).toBeVisible();
-    const found = dialog.getByTestId("found");
-    await expect(found).toBeVisible({ timeout: 60_000 });
-    await expect(found.locator("[data-found]")).toHaveCount(2);
-    await expect(found.locator('[data-found="anthropic-api-key"]')).toHaveText(
-      /^\s*Anthropic\s*API key\s*$/,
-    );
-    await expect(found.locator('[data-found="codex-cli"]')).toHaveText(/^\s*OpenAI\s*Codex\s*$/);
-    await expect(dialog.getByRole("heading", { name: /^Found on / })).toBeVisible();
-    await expect(found.locator('[data-found="claude-cli"]')).toHaveCount(0);
-    await expect(found).not.toContainText(/Claude Code|connected|ready|signed in/i);
-    const rows = latest()?.accounts.found?.rows ?? [];
-    expect(rows.map((row) => row.kind).sort()).toEqual(["anthropic-api-key", "codex-cli"]);
-    // A found row is a hint: nothing about it is an account the gateway lists.
-    expect(latest()?.accounts.accounts).toEqual([]);
-
-    // Pressed, the key goes on the way an Anthropic key connects today.
-    await found.locator('[data-found="anthropic-api-key"]').click();
-    await expect(dialog.getByTestId("api-key")).toBeVisible();
-  } finally {
-    expect(cleanUp(RECORDS, record, resetInstance)).toEqual([]);
-  }
-});
-
 test("a bot's Claude tile switches it to the Claude Code the finder found", async ({ page }) => {
   test.setTimeout(420_000);
-  const record = newRun("claude");
+  const record = newRun();
   try {
     // The scripted Claude Code, as a package with `claude` linked to it: the gateway's activation
     // runs only a program it can bind to one installed package.
