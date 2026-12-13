@@ -480,7 +480,8 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
       decide(() => {
         const found = ownSubscription(state, command);
         const { was } = command.payload;
-        if (was !== undefined && was !== found.name) throw new Refusal(renamedMeanwhile(found.name));
+        if (was !== undefined && was !== found.name)
+          throw new Refusal(renamedMeanwhile(found.name));
         const name = nameOf(command.payload.name);
         checkFreeName(state.subscriptions(), found.agent, name, found.id);
         const payload = { subscriptionId: found.id, name };
