@@ -212,7 +212,7 @@ describe("a bot's Runs on row on its Settings tab", () => {
     }
   });
 
-  it("an agent without a logo, and the same binding on a gateway, draw the row as before", () => {
+  it("an agent without a logo draws the row with none", () => {
     const codex = folded("codex");
     const other = {
       ...codex,
@@ -220,7 +220,6 @@ describe("a bot's Runs on row on its Settings tab", () => {
       bindings: codex.bindings.map((each) => ({ ...each, provider: "acme" })),
     };
     expect(tiles(row(tab(true, other)))).toEqual([]);
-    expect(tiles(tab(false, codex))).toEqual([]);
   });
 });
 

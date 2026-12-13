@@ -328,7 +328,7 @@ describe("a bot's Runs on row", () => {
         '<span class="b-open-value"><span>Claude Code\u00a0·\u00a0Max</span></span>' +
         '<small class="b-runs-on-line">62% left, resets in 2 h 14 min</small></span>',
     );
-    expect(html).not.toContain('data-bs="account"');
+    expect(html).not.toContain('aria-label="Account:');
     expect(html).not.toContain(">Account<");
   });
 

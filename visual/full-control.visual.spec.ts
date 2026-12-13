@@ -222,13 +222,13 @@ test("F-522: a full pairing granted read, write, approvals and questions is offe
     `scene=access-narrowed&${OTTO_DISK}&access=write&panel=open&tab=settings`,
     "dark",
   );
-  // Bot settings' admin bar says so and asks for nothing.
-  const admin = page.getByTestId("admin-bar");
-  await expect(admin).toContainText("OpenClaw granted less than full control.");
-  await expect(admin.getByRole("button", { name: /Request/ })).toHaveCount(0);
+  // A bot's settings ask for nothing (the engine gives a device its access when it is let in).
+  await expect(
+    page.getByTestId("bot-settings").getByRole("button", { name: /Request/ }),
+  ).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
-  // Nor do Accounts' admin bar and Machines' device bar.
+  // Nor do Accounts' admin bar and Machines' device bar, which say why.
   await settings.getByRole("button", { name: "Accounts", exact: true }).click();
   await expect(settings.getByTestId("admin-bar")).toContainText(
     "OpenClaw granted less than full control.",
