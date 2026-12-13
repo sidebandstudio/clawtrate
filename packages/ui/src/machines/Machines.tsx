@@ -9,7 +9,6 @@
 import {
   choiceOf,
   DEFAULTS_CHOICES,
-  UPGRADE_STOPPED,
   type ApprovalsFile,
   type Bot,
   type ConnectionState,
@@ -20,12 +19,11 @@ import {
   type MachinesView,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { useBridge, useCommand } from "../bridge.tsx";
-import { CopyValue } from "../AccessBar.tsx";
+import { useBridge } from "../bridge.tsx";
 import { clockTime, stampTime } from "../format.ts";
-import { BackIcon, CheckIcon, ChevronIcon, EyeIcon, WarnIcon } from "../icons.tsx";
+import { BackIcon, CheckIcon, ChevronIcon, WarnIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { AdminBar, CommandBlock, GrantedBar, useGranted } from "../bots/parts.tsx";
+import { AdminBar, GrantedBar, useGranted } from "../bots/parts.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
 import { connectionKey, Mark } from "./RunsOn.tsx";
@@ -53,98 +51,6 @@ const PAIRING = "operator.pairing";
 const holdsPairing = (connection: ConnectionState) =>
   connection.status === "connected" &&
   (connection.scopes.includes(PAIRING) || connection.scopes.includes("operator.admin"));
-
-/**
- * The access bar asking for device access only (`operator.pairing`), the
- * request's progress in the same words as the admin bar's.
- */
-export function DeviceBar({ connection, info }: { connection: ConnectionState; info: HostInfo }) {
-  const send = useCommand();
-  const ask = () => void send({ type: "requestAccess", tier: "pairing" }).catch(() => {});
-  const upgrade = connection.upgrade;
-  const mine = upgrade.scopes.includes(PAIRING);
-  const status = mine ? upgrade.status : "idle";
-  let body: ReactNode;
-  let action: ReactNode = null;
-  // A full pairing the gateway granted less: its limit stands, and nothing asks again (§2).
-  // Said only while connected: a drop clears the scopes until the next hello.
-  if (connection.status === "connected" && connection.fullPairing && !info.readOnly)
-    body = <b>OpenClaw granted less than full control.</b>;
-  else if (info.readOnly)
-    body = (
-      <>
-        <b>Read-only.</b> This connection only reads.
-      </>
-    );
-  else if (status === "requesting") body = "Asking the gateway…";
-  else if (status === "pending")
-    body = (
-      <>
-        <b>Waiting for the gateway's owner.</b> Approve this request on the gateway's machine:
-      </>
-    );
-  else if (status === "approved")
-    body = (
-      <>
-        <b>Approved.</b> Connecting again with the new access…
-      </>
-    );
-  else if (status === "rejected" || status === "expired" || status === "error") {
-    body =
-      status === "rejected" ? (
-        <>
-          <b>The request was denied.</b> Nothing changed.
-        </>
-      ) : status === "expired" ? (
-        <>
-          <b>The request expired</b> before it was approved.
-        </>
-      ) : (
-        <>
-          <b>{upgrade.stopped ? UPGRADE_STOPPED : "Couldn't send the request."}</b> {upgrade.error}
-        </>
-      );
-    action = (
-      <button type="button" className="button" data-size="sm" onClick={ask}>
-        Request again
-      </button>
-    );
-  } else {
-    body = <b>Device access needed.</b>;
-    action = (
-      <button type="button" className="button" data-variant="primary" data-size="sm" onClick={ask}>
-        Request access
-      </button>
-    );
-  }
-  if (connection.status !== "connected" || info.readOnly || connection.fullPairing) action = null;
-  return (
-    <section
-      className="access-bar"
-      role="region"
-      aria-label="Access"
-      data-status={info.readOnly ? "pinned" : status}
-      data-testid="device-bar"
-    >
-      <div className="access-row">
-        <EyeIcon />
-        <span className="shelf-text" aria-live="polite">
-          {body}
-        </span>
-        {action}
-      </div>
-      {status === "pending" && upgrade.approveCommand && (
-        <CommandBlock command={upgrade.approveCommand} label="Copy approve command" />
-      )}
-      {status === "pending" && upgrade.requestId && (
-        <div className="access-id">
-          <span className="mono">Request {upgrade.requestId.slice(0, 8)}</span>
-          <CopyValue value={upgrade.requestId} label="Copy request id" />
-        </div>
-      )}
-    </section>
-  );
-}
 
 /** A radio group of the four defaults: one tab stop, arrows move and choose. */
 function DefaultsChoices({
@@ -473,8 +379,6 @@ export function useMachinesSection({
 
   const foot = granted ? (
     <GrantedBar />
-  ) : !holdsPairing(connection) ? (
-    <DeviceBar connection={connection} info={info} />
   ) : !connection.canAdmin ? (
     <AdminBar
       connection={connection}

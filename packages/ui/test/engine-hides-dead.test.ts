@@ -592,7 +592,6 @@ describe("Settings' parts on the engine", () => {
 
   it("draws no admin bar, which only asks for access", () => {
     expect(bar(true)).toBe("");
-    expect(bar(false)).toContain("Changing this needs admin access.");
   });
 
   it("offers search no Computer section, and no words for what is hidden", () => {

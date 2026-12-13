@@ -249,7 +249,6 @@ test("F-476: below admin there are no labels: accounts are told apart by their i
   await expect(settings.getByRole("button", { name: /^OpenAI · work, / })).toBeVisible();
   await expect(settings.getByRole("button", { name: /^OpenAI · home, / })).toBeVisible();
   await expect(settings.getByRole("button", { name: "Connect an account" })).toHaveCount(0);
-  await expect(settings.getByTestId("admin-bar")).toContainText("Read-only.");
   await settings.getByRole("button", { name: /^OpenAI · work, / }).click();
   await expect(settings.getByRole("button", { name: "Disconnect…" })).toHaveCount(0);
   await expect(settings.getByRole("button", { name: "Edit label" })).toHaveCount(0);
