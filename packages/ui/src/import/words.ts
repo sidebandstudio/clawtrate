@@ -235,7 +235,7 @@ export const LEFT_GROUPS: readonly { title: string; line: string | null; codes: 
   },
   {
     title: "Files not found",
-    line: "Not where OpenClaw said they were. The bot and its chats came over.",
+    line: "Clawtrate couldn't find or read the workspace folder.",
     codes: ["workspacesNotFound"],
   },
 ];
