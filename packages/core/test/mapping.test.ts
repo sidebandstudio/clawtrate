@@ -7,11 +7,11 @@ import {
   mapHistory,
   mapSessionRow,
   mergeSessionRow,
-  plainPreview,
   safeAvatarUrl,
   sessionChangeRow,
   sessionRowsFromList,
 } from "../src/mapping.ts";
+import { plainPreview } from "../src/plain-preview.ts";
 import { agentsList, chatHistory, sessionsList } from "./fixtures.ts";
 
 describe("mapAgents", () => {

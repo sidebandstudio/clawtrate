@@ -5,10 +5,10 @@ import { describe, expect, it } from "vitest";
 import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
 import {
   ClawtrateClient,
-  CONNECTION_CHANGED,
   CONNECTION_CHANGED_AFTER_SEND,
   MAX_DEFERRED_STOPS,
 } from "../src/client.ts";
+import { CONNECTION_CHANGED } from "../src/failure-words.ts";
 import { gatewayStamp, type GatewayStamp } from "../src/types.ts";
 import { INTERACTIVE_SCOPES, READ_SCOPES } from "../src/scopes.ts";
 import { SIDEBAR_PREF_KEY } from "../src/sidebar.ts";
