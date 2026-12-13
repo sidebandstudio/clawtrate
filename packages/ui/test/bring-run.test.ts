@@ -663,13 +663,34 @@ describe("where a bringing over is shown, and what it says it did", () => {
    * agent's import, a read as done, a stop or undo as all went. `calls` says where each went.
    */
   function bridged(answer: Answer = () => undefined) {
-    const on = { at: 1, since: 1 };
+    /**
+     * The machine (0: none connected), since when, the connection's target when not the machine's
+     * own number, and the bots its list holds, read on this connection, when it was read.
+     */
+    const on = {
+      at: 1,
+      since: 1,
+      target: undefined as number | undefined,
+      listed: null as string[] | null,
+    };
     const calls: string[] = [];
+    const state = () => {
+      const { connection } = connectedTo(on.at === 0 ? 1 : on.at, on.since);
+      const now = {
+        ...connection,
+        ...(on.at === 0 ? { status: "reconnecting" } : {}),
+        ...(on.target === undefined ? {} : { target: on.target }),
+      };
+      return {
+        connection: now,
+        bots: (on.listed ?? []).map((id) => ({ id })),
+        discovery: {
+          botsRead: on.listed === null ? null : { gatewayId: now.gatewayId, target: now.target },
+        },
+      };
+    };
     const bridge = {
-      getState: () =>
-        on.at === 0
-          ? { connection: { ...connectedTo(1, on.since).connection, status: "reconnecting" } }
-          : connectedTo(on.at, on.since),
+      getState: state,
       invoke(step: Step) {
         calls.push(`${on.at} ${step.type} ${step.agent ?? step.importId}`);
         const given = answer(step);
@@ -691,6 +712,7 @@ describe("where a bringing over is shown, and what it says it did", () => {
       harness.redraw();
     };
     return {
+      on,
       calls,
       move,
       get hold() {
@@ -888,6 +910,231 @@ describe("where a bringing over is shown, and what it says it did", () => {
     },
   );
 
+  it.each([
+    ["stopped partway", "partial"],
+    ["was refused", "refused"],
+    ["stopped, and the app went to another machine and back", "away"],
+  ])("finishes on a second press an Undo that %s, starting no run", async (_, how) => {
+    let presses = 0;
+    const run = bridged((step) => {
+      if (step.type !== "importUndo") return undefined;
+      presses += 1;
+      if (presses === 1 && how === "refused") return Promise.reject(new Error("not connected"));
+      return Promise.resolve(
+        presses === 1 ? { removed: 0, notRemoved: 1 } : { removed: 1, notRemoved: 0 },
+      );
+    });
+    run.hold.start("home", "openclaw", [BOT]);
+    await settle();
+    expect(await run.hold.undo()).toBe(false);
+    expect(run.hold.run).toMatchObject({ undoing: false, undone: { removed: 0, total: 1 } });
+    if (how === "away") {
+      run.move(2);
+      expect(run.hold.run).toBeNull();
+      expect(await run.hold.undo()).toBe(false);
+      run.move(1);
+    }
+    expect(await run.hold.undo()).toBe(true);
+    expect(of(run.calls, "importUndo")).toEqual(["1 importUndo import-1", "1 importUndo import-1"]);
+    // Nothing went to machine 2, and no run started again.
+    expect(run.calls.filter((call) => call.startsWith("2 "))).toEqual([]);
+    expect(of(run.calls, "importStart")).toHaveLength(1);
+    expect(of(run.calls, "importResult")).toHaveLength(1);
+  });
+
+  it.each(["cleared", "replaced by a new run", "gone with the shell"])(
+    "sends no second Undo once the bringing over is %s",
+    async (how) => {
+      const run = bridged((step) =>
+        step.type === "importUndo" ? Promise.resolve({ removed: 0, notRemoved: 1 }) : undefined,
+      );
+      run.hold.start("home", "openclaw", [BOT]);
+      await settle();
+      expect(await run.hold.undo()).toBe(false);
+      const hold = run.hold;
+      if (how === "cleared") hold.clear();
+      if (how === "gone with the shell") harness.unmount();
+      if (how === "replaced by a new run") {
+        hold.start("home", "openclaw", [SCOUT]);
+        await settle();
+      }
+      const before = of(run.calls, "importUndo").length;
+      const again = await hold.undo();
+      if (how === "replaced by a new run") {
+        // The press is the new run's own Undo, of its own import only.
+        expect(of(run.calls, "importUndo").slice(before)).toEqual(["1 importUndo import-2"]);
+      } else {
+        expect(again).toBe(false);
+        expect(of(run.calls, "importUndo")).toHaveLength(before);
+      }
+    },
+  );
+
+  it("says a start it can't confirm on the machine it went to, after Done too, and sends nothing more for it", async () => {
+    const run = bridged((step) =>
+      step.type === "importStart"
+        ? Promise.resolve({ importId: null, unconfirmed: true })
+        : undefined,
+    );
+    run.hold.start("home", "openclaw", [BOT, SCOUT]);
+    await settle();
+    expect(run.hold.run).toMatchObject({ unconfirmed: true, current: null, queue: [] });
+    expect(run.hold.startUnsure).toBe(true);
+    // No Stop, Undo, Try again or next agent's run for it, and no notice of its own.
+    expect(noticeOf(run.hold.run)).toBeNull();
+    run.hold.stop();
+    run.hold.retry();
+    expect(await run.hold.undo()).toBe(false);
+    run.hold.clear();
+    await settle();
+    expect(run.calls).toEqual(["1 importStart claude"]);
+    // Its notice stays on that machine after Done, and only there, until it is closed.
+    expect(run.hold.startUnsure).toBe(true);
+    run.move(2);
+    expect(run.hold.startUnsure).toBe(false);
+    run.move(1);
+    expect(run.hold.startUnsure).toBe(true);
+    run.hold.dismissStartUnsure();
+    expect(run.hold.startUnsure).toBe(false);
+  });
+
+  it("goes on with a start whose answer came though the shell never confirmed it", async () => {
+    const run = bridged((step) =>
+      step.type === "importStart" && step.agent === "claude"
+        ? Promise.resolve({ importId: "import-1", unconfirmed: true })
+        : undefined,
+    );
+    run.hold.start("home", "openclaw", [BOT, SCOUT]);
+    await settle();
+    expect(run.hold.run?.results.map((each) => each.id)).toEqual(["import-1", "import-2"]);
+    expect(run.hold.startUnsure).toBe(false);
+  });
+
+  it("starts nothing, and shows nothing anywhere, with no engine connected", async () => {
+    const run = bridged();
+    run.move(0);
+    run.hold.start("home", "openclaw", [BOT]);
+    await settle();
+    expect(run.hold.run).toBeNull();
+    run.move(1);
+    expect(run.hold.run).toBeNull();
+    expect(run.calls).toEqual([]);
+  });
+
+  it("knows the run again on its engine through another connection to it, and sends the Stop owed there", async () => {
+    let stopped = false;
+    const run = bridged((step) => {
+      if (step.type === "importStop") stopped = true;
+      if (step.type === "importResult")
+        return Promise.resolve({
+          ...doneAs(step.importId!),
+          status: stopped ? "stopped" : "running",
+        });
+      return undefined;
+    });
+    run.hold.start("home", "openclaw", [BOT]);
+    await settle();
+    run.move(0);
+    run.hold.stop();
+    await settle();
+    expect(of(run.calls, "importStop")).toEqual([]);
+    // The same engine, reached anew: another target and another connection.
+    run.on.target = 7;
+    run.move(1, 2);
+    await settle();
+    expect(run.hold.run).not.toBeNull();
+    expect(of(run.calls, "importStop")).toEqual(["1 importStop import-1"]);
+    run.hold.clear();
+  });
+
+  it("stops an Undo when the connection changes while it removes, the same engine's included", async () => {
+    const first = held<{ removed: number; notRemoved: number; unsure: number }>();
+    const run = bridged((step) =>
+      step.type === "importUndo" && step.importId === "import-1" ? first.promise : undefined,
+    );
+    run.hold.start("home", "openclaw", [BOT, SCOUT]);
+    await settle();
+    const undone = run.hold.undo();
+    run.on.target = 7;
+    run.move(1);
+    first.give({ removed: 1, notRemoved: 0, unsure: 0 });
+    expect(await undone).toBe(false);
+    expect(of(run.calls, "importUndo")).toEqual(["1 importUndo import-1"]);
+    expect(run.hold.run).toMatchObject({ went: [BOT.source], undone: { removed: 1, total: 2 } });
+  });
+
+  it("never removes again a bot an earlier press removed, even once it is put back", async () => {
+    let presses = 0;
+    const run = bridged((step) => {
+      if (step.type !== "importUndo" || step.importId !== "import-2") return undefined;
+      presses += 1;
+      return Promise.resolve(
+        presses === 1
+          ? { removed: 0, notRemoved: 1, unsure: 0 }
+          : { removed: 1, notRemoved: 0, unsure: 0 },
+      );
+    });
+    run.hold.start("home", "openclaw", [BOT, SCOUT]);
+    await settle();
+    expect(await run.hold.undo()).toBe(false);
+    // Pebble went; the person puts it back; Undo is pressed again: only Scout's removal goes.
+    run.on.listed = ["pebble", "scout"];
+    expect(await run.hold.undo()).toBe(true);
+    expect(of(run.calls, "importUndo")).toEqual([
+      "1 importUndo import-1",
+      "1 importUndo import-2",
+      "1 importUndo import-2",
+    ]);
+  });
+
+  it("says a removal the engine never confirmed, never sends it again, and counts it gone once the bot list no longer has it", async () => {
+    const run = bridged((step) =>
+      step.type === "importUndo" && step.importId === "import-1"
+        ? Promise.resolve({ removed: 0, notRemoved: 0, unsure: 1 })
+        : undefined,
+    );
+    run.hold.start("home", "openclaw", [BOT, SCOUT]);
+    await settle();
+    expect(await run.hold.undo()).toBe(false);
+    expect(run.hold.run).toMatchObject({ unsure: [BOT.source], went: [] });
+    // Still listed: it stays unknown, and only Scout's removal goes.
+    run.on.listed = ["pebble", "scout"];
+    expect(await run.hold.undo()).toBe(false);
+    expect(run.hold.run).toMatchObject({ unsure: [BOT.source], went: [SCOUT.source] });
+    // No longer listed: it went, and Undo is done, sending nothing more.
+    run.on.listed = [];
+    expect(await run.hold.undo()).toBe(true);
+    expect(of(run.calls, "importUndo")).toEqual(["1 importUndo import-1", "1 importUndo import-2"]);
+  });
+
+  it.each([
+    ["still runs", "running", () => Promise.resolve({ ...ended("running"), id: "import-1" })],
+    ["can't be read", "unsure", () => Promise.reject(new Error("no answer"))],
+  ])(
+    "offers Stop again when the engine didn't take it and the import %s",
+    async (_, note, read) => {
+      let stops = 0;
+      const run = bridged((step) => {
+        if (step.type === "importStop") {
+          stops += 1;
+          return Promise.reject(new Error("refused"));
+        }
+        if (step.type === "importResult")
+          return stops === 0 ? Promise.resolve({ ...ended("running"), id: "import-1" }) : read();
+        return undefined;
+      });
+      run.hold.start("home", "openclaw", [BOT]);
+      await settle();
+      run.hold.stop();
+      await settle();
+      expect(run.hold.run).toMatchObject({ stopped: false, stopNote: note });
+      run.hold.stop();
+      await settle();
+      expect(stops).toBe(2);
+      run.hold.clear();
+    },
+  );
+
   it("says no bots went, and sends nothing, when Undo is pressed away from the run's engine", async () => {
     const run = bridged();
     run.hold.start("home", "openclaw", [BOT]);
@@ -958,9 +1205,15 @@ describe("where a bringing over is shown, and what it says it did", () => {
     "keeps a Stop pressed while a start is out through %s (on another machine meanwhile: %s), and sends it once to that run on its engine",
     async (then, away) => {
       const start = held<{ importId: string }>();
-      const run = bridged((step) =>
-        step.type === "importStart" && step.agent === "codex" ? start.promise : undefined,
-      );
+      // The second agent's run reads as running until it is asked to stop.
+      let stopped = false;
+      const run = bridged((step) => {
+        if (step.type === "importStart" && step.agent === "codex") return start.promise;
+        if (step.type === "importStop") stopped = true;
+        if (step.type === "importResult" && step.importId === "import-2" && !stopped)
+          return Promise.resolve({ ...doneAs("import-2"), status: "running" });
+        return undefined;
+      });
       run.hold.start("home", "openclaw", [BOT, SCOUT]);
       await settle();
       run.hold.stop();

@@ -1382,11 +1382,18 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   sendAgentSignInCode: void;
   importHomes: ImportHome[];
   importPreview: ImportPreview;
-  importStart: { importId: string };
+  /**
+   * The import started, by its id. `unconfirmed` when the engine's answer never fully came: with
+   * an id, the engine took it and made that import; with none, whether it started is unknown.
+   */
+  importStart: { importId: string; unconfirmed?: true } | { importId: null; unconfirmed: true };
   importStop: void;
   importResult: ImportResult;
-  /** How many of the run's bots went, and how many it stopped before. */
-  importUndo: { removed: number; notRemoved: number };
+  /**
+   * Of the run's bots, how many went (or were already gone), how many it stopped before, and how
+   * many it sent a removal for whose outcome the engine never confirmed.
+   */
+  importUndo: { removed: number; notRemoved: number; unsure: number };
   loadModelCatalog: ModelList;
   refreshModels: ModelRefresh;
   checkLock: void;

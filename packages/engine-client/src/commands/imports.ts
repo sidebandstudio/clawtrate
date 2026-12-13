@@ -10,10 +10,20 @@ import {
   type ReadStamp,
 } from "@clawtrate/core";
 import type { EngineClient } from "../client.ts";
+import { OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 
 type Counts = Record<string, number>;
+
+/**
+ * The engine's refusals of `bot.remove` for a bot it no longer has (`request` in its bots record):
+ * only these count a bot as gone. A bot at work, or any other refusal, is still there.
+ */
+export const BOT_GONE_REFUSALS: readonly string[] = [
+  "That bot does not exist.",
+  "That bot is removed.",
+];
 
 /** Why a bringing over's start, stop or undo was not sent: the window wrote on another connection. */
 export const IMPORT_MOVED = "That was asked on another connection, so nothing was sent.";
@@ -136,14 +146,24 @@ export const IMPORT_COMMANDS = {
   },
   async importStart({ home, path, bots, agent, pictures, stamp }, { client, signal }) {
     onThisConnection(client, stamp, signal);
-    const { made } = await client.command("import.start", {
-      home,
-      ...(path === undefined ? {} : { path }),
-      bots,
-      agent,
-      ...(pictures === undefined ? {} : { pictures }),
-    });
-    return { importId: made[0] ?? "" };
+    try {
+      const { made } = await client.command("import.start", {
+        home,
+        ...(path === undefined ? {} : { path }),
+        bots,
+        agent,
+        ...(pictures === undefined ? {} : { pictures }),
+      });
+      return { importId: made[0] ?? "" };
+    } catch (error) {
+      // Sent, and the engine's answer never fully came: said as such, with the import's id when
+      // its answer arrived and only the shell's catching up was lost. Never sent again from here.
+      if (!(error instanceof OutcomeUnknownError)) throw error;
+      const importId = error.made?.[0];
+      return importId === undefined
+        ? { importId: null, unconfirmed: true as const }
+        : { importId, unconfirmed: true as const };
+    }
   },
   async importStop({ importId, stamp }, { client, signal }) {
     onThisConnection(client, stamp, signal);
@@ -173,9 +193,10 @@ export const IMPORT_COMMANDS = {
   },
   // The bots of `sources` the run made, each removed with its chats and routines. Made by the run
   // is the engine's record (`made`), never a screen's. One an earlier run made, which this run only
-  // added to, stays; one already gone is left as it is, and counts as removed. Each removal is sent
-  // only while still on the connection the window wrote on: when it isn't, or a removal fails,
-  // Undo stops and says how many went. With none gone, a refusal or the failure is the answer.
+  // added to, stays. One the engine no longer has (`BOT_GONE_REFUSALS`) counts as removed. Each
+  // removal is sent only while still on the connection the window wrote on, and Undo stops at the
+  // first bot it can't remove: not on that connection, refused (a bot at work), not sent, or sent
+  // with no confirmation, which it says as `unsure`. Refused before anything is sent, it throws.
   async importUndo({ importId, sources, stamp }, { client, signal }) {
     onThisConnection(client, stamp, signal);
     const result = (await client.read("import.result", { importId })) as Result;
@@ -184,19 +205,25 @@ export const IMPORT_COMMANDS = {
       (bot) => bot.made === true && bot.botId !== null && chosen.has(bot.source),
     );
     let removed = 0;
+    const stoppedAt = (unsure: number) => ({
+      removed,
+      notRemoved: made.length - removed - unsure,
+      unsure,
+    });
     for (const bot of made) {
+      if (!stillOnIt(client, stamp, signal)) return stoppedAt(0);
       try {
-        onThisConnection(client, stamp, signal);
         await client.command("bot.remove", { botId: bot.botId });
       } catch (error) {
-        if (!(error instanceof EngineRefusal)) {
-          if (removed === 0) throw error;
-          return { removed, notRemoved: made.length - removed };
-        }
+        // Answered, and only the shell's catching up lost: the engine took it.
+        const taken = error instanceof OutcomeUnknownError && error.made !== undefined;
+        if (error instanceof OutcomeUnknownError && !taken) return stoppedAt(1);
+        const gone = error instanceof EngineRefusal && BOT_GONE_REFUSALS.includes(error.reason);
+        if (!taken && !gone) return stoppedAt(0);
       }
       removed += 1;
     }
-    return { removed, notRemoved: 0 };
+    return { removed, notRemoved: 0, unsure: 0 };
   },
 } satisfies Handlers;
 

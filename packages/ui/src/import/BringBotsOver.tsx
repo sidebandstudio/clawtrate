@@ -498,6 +498,11 @@ function Bringing({
           );
         })}
       </ul>
+      {run.stopNote && (
+        <p className="other-fine bring-fine" role="status" data-testid="bring-stop-note">
+          {run.stopNote === "running" ? W.stopStillRunning : W.stopUnsure}
+        </p>
+      )}
       <div className="bring-foot">
         <p className="fr-line">{W.canClose}</p>
         <span className="fr-sp" />
@@ -547,7 +552,14 @@ function Landed({
     for (const [code, n] of Object.entries(bot.left)) left[code] = (left[code] ?? 0) + n;
   const { total } = leftGroups(left, run.product);
   const paused = results.some((bot) => (bot.came.schedules ?? 0) > 0 && bot.paused > 0);
-  const canUndo = run.bots.some((bot) => !bot.before && ids.has(bot.source));
+  // An agent's run whose start was never confirmed leaves nothing this sheet may undo.
+  const canUndo =
+    run.unconfirmed !== true && run.bots.some((bot) => !bot.before && ids.has(bot.source));
+  const unsure = run.unsure ?? [];
+  const unsureName =
+    unsure.length === 1
+      ? run.bots.find((bot) => bot.source === unsure[0])?.name.trim() || null
+      : null;
   return (
     <>
       {here.length > 0 && (
@@ -577,10 +589,17 @@ function Landed({
         </ul>
       )}
       {paused && <p className="other-fine bring-fine">{W.pausedNote(run.product)}</p>}
-      {run.undone && !run.undoing && (
-        <p className="other-fine bring-fine" role="status" data-testid="bring-undo-stopped">
-          {W.undoStopped(run.undone.removed, run.undone.total)}
+      {unsure.length > 0 && !run.undoing ? (
+        <p className="other-fine bring-fine" role="status" data-testid="bring-undo-unsure">
+          {W.removalUnsure(unsureName)}
         </p>
+      ) : (
+        run.undone &&
+        !run.undoing && (
+          <p className="other-fine bring-fine" role="status" data-testid="bring-undo-stopped">
+            {W.undoStopped(run.undone.removed, run.undone.total)}
+          </p>
+        )
       )}
       {total > 0 && (
         <button type="button" className="bring-unfold" onClick={onLeft}>
@@ -792,12 +811,32 @@ export function BringNotice({
   onShow,
   onRetry,
   onClose,
+  startUnsureOn = null,
+  onCloseStartUnsure = () => {},
 }: {
   run: BringRun | null;
   onShow: () => void;
   onRetry: () => void;
   onClose: () => void;
+  /** Where a start went whose outcome is unknown, on that machine only: its notice, until closed. */
+  startUnsureOn?: string | null;
+  onCloseStartUnsure?: () => void;
 }) {
+  if (startUnsureOn !== null)
+    return (
+      <div className="bring-notice" role="status" data-testid="bring-notice">
+        <p>{W.startUnsure(startUnsureOn)}</p>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={W.close}
+          title={W.close}
+          onClick={onCloseStartUnsure}
+        >
+          <CloseIcon />
+        </button>
+      </div>
+    );
   const notice = noticeOf(run);
   if (notice === null) return null;
   return (

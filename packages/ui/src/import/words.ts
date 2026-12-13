@@ -89,6 +89,21 @@ export const BRING_WORDS = {
     removed === 0
       ? "Undo didn't finish, and no bots were removed. Press Undo to try again."
       : `Undo stopped after removing ${removed} of ${many(total, "bot")}. Press Undo to remove the rest.`,
+  /**
+   * A removal Undo sent that the engine never confirmed: by the bot's name when there is one bot,
+   * else all of them. A later press never sends it again.
+   */
+  removalUnsure: (name: string | null) =>
+    name === null
+      ? "We couldn't confirm which bots were removed. Check the bot list before trying Undo again."
+      : `We couldn't confirm whether ${name} was removed. Check the bot list before trying Undo again.`,
+  /** A start the engine never confirmed, on the machine it went to, until the notice is closed. */
+  startUnsure: (where: string) =>
+    `We couldn't confirm whether the import started on ${where}. It may still be running there.`,
+  /** A Stop the engine didn't take, while the import still runs. */
+  stopStillRunning: "The import is still running. Try Stop again.",
+  /** A Stop the engine didn't take, when what became of the import can't be read. */
+  stopUnsure: "We couldn't confirm whether the import stopped.",
   /** The notice when a run ends with the sheet closed. */
   noticeDone: (n: number, product: ImportProduct, left: number) =>
     `${n === 1 ? "1 bot is here" : `${n} bots are here`} from ${PRODUCT_NAMES[product]}.${left > 0 ? ` ${many(left, "thing")} stayed behind.` : ""}`,

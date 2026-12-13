@@ -1993,6 +1993,10 @@ export function Shell({
             onShow={openBring}
             onRetry={bringOver.retry}
             onClose={bringOver.clear}
+            startUnsureOn={
+              bringOver.startUnsure ? (state.connection.computer ?? "this computer") : null
+            }
+            onCloseStartUnsure={bringOver.dismissStartUnsure}
           />
         )}
         {botComputer !== null && (

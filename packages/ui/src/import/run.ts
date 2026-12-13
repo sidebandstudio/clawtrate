@@ -3,7 +3,9 @@
 // agent a run, so bots on two agents go over as two runs, one after the other.
 import {
   defaultAvatar,
+  gatewayStamp,
   pictureWithChoice,
+  sameStamp,
   type AvatarChoice,
   type ClawtrateBridge,
   type ConnectionState,
@@ -303,6 +305,17 @@ export type BringRun = {
   starting?: boolean;
   /** The engine it is on: its choices are that engine's homes and bots. */
   on?: string | null;
+  /**
+   * An agent's run was asked to start and the engine never confirmed whether it did, nor gave its
+   * id: nothing more is done for this bringing over, and the shell's notice says so.
+   */
+  unconfirmed?: boolean;
+  /** A Stop the engine didn't take: the run still running, or not known whether it stopped. */
+  stopNote?: "running" | "unsure";
+  /** The bots Undo removed, or found gone, by source: never removed again by a later press. */
+  went?: string[];
+  /** The bots Undo sent a removal for that the engine never confirmed, by source. */
+  unsure?: string[];
   /** An Undo that stopped before it finished: how many of the bots it was to remove went. */
   undone?: { removed: number; total: number };
 };
@@ -316,7 +329,7 @@ export const runEnded = (run: BringRun): boolean =>
  * behind; or that it stopped partway, offering Try again. Nothing after Stop, the person's own.
  */
 export function noticeOf(run: BringRun | null): { text: string; partway: boolean } | null {
-  if (run === null || !runEnded(run) || run.stopped) return null;
+  if (run === null || !runEnded(run) || run.stopped || run.unconfirmed === true) return null;
   const results = run.results.flatMap((result) => result.bots);
   const here = results.filter((bot) => bot.botId !== null).length;
   // Each agent's group ends with one result: a group without one never started or never ended.
@@ -374,6 +387,13 @@ export const RECHECK_LIMIT = 30;
 export const FAILED_READ_LIMIT = 5;
 
 /**
+ * The engine the app is connected to now, by its own id alone: a bringing over is the same one
+ * there again whichever connection reaches it. Each write still carries the whole connection.
+ */
+const engineOf = (connection: ConnectionState): string | null =>
+  connection.engine && connection.status === "connected" ? connection.gatewayId : null;
+
+/**
  * What a run is bound to: the engine it began on, and which run it is, with its own read under way
  * and ask to read again, so a read left from another run never holds this one up.
  */
@@ -406,11 +426,11 @@ const madeHere = (run: BringRun): number => {
  */
 export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | undefined) {
   const [run, setRun] = useState<BringRun | null>(null);
+  /** The engine a start went to whose outcome is unknown, until the person closes its notice. */
+  const [startUnsureOn, setStartUnsureOn] = useState<string | null>(null);
   const held = useRef<BringRun | null>(null);
   const bound = useRef<Bound | null>(null);
   const runs = useRef(0);
-  /** The engine the app was last connected to. */
-  const lastOn = useRef<string | null>(null);
   /** The Undo under way; another, or none, once it is no longer this run's. */
   const undoing = useRef<object | null>(null);
   /**
@@ -418,6 +438,8 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
    * each is asked once the app is on that engine, whether or not the bringing over is still held.
    */
   const owedStops = useRef(new Map<string, string>());
+  /** The shell is gone: nothing is sent any more. */
+  const gone = useRef(false);
   /** An Undo pressed while a run was starting: it waits for the bringing over to end. */
   const undoAfter = useRef<((done: boolean) => void) | null>(null);
   /** The import the shell shows running, as of the last draw. */
@@ -428,7 +450,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
   const rechecks = useRef(0);
   const failures = useRef(0);
   const { connection } = bridge.getState();
-  const engine = connectedEngine(connection);
+  const engine = engineOf(connection);
   const connectedAt = connection.connectedAt ?? null;
 
   const put = useCallback((next: BringRun | null) => {
@@ -444,7 +466,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     (mine: Bound | null): mine is Bound =>
       mine !== null &&
       bound.current === mine &&
-      connectedEngine(bridge.getState().connection) === mine.engine,
+      engineOf(bridge.getState().connection) === mine.engine,
     [bridge],
   );
   /** Where a write is sent: the engine receiving it refuses it unless it is still this one. */
@@ -460,23 +482,54 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     bound.current = null;
     stopRecheck();
   }, [stopRecheck]);
+  /**
+   * A Stop the engine didn't take, for the run still held: the import is read again, and while it
+   * runs, or when that can't be told, Stop can be pressed again, saying which.
+   */
+  const stopFailed = useCallback(
+    async (importId: string) => {
+      const ours = () => held.current?.current === importId && held.current.stopped;
+      if (!ours()) return;
+      let note: "running" | "unsure";
+      try {
+        const now = await bridge.invoke({ type: "importResult", importId });
+        if (now.status !== "running") return;
+        note = "running";
+      } catch {
+        note = "unsure";
+      }
+      if (ours()) put({ ...held.current!, stopped: false, stopNote: note });
+    },
+    [bridge, put],
+  );
   /** Asks `importId`, on `on`, to stop once: now when the app is there, else once it is back. */
   const stopOnce = useCallback(
     (importId: string, on: string) => {
-      if (connectedEngine(bridge.getState().connection) !== on) {
+      if (engineOf(bridge.getState().connection) !== on) {
         owedStops.current.set(importId, on);
         return;
       }
       owedStops.current.delete(importId);
-      void bridge.invoke({ type: "importStop", importId, stamp: stamp() }).catch(() => {});
+      void bridge
+        .invoke({ type: "importStop", importId, stamp: stamp() })
+        .catch(() => stopFailed(importId));
     },
-    [bridge, stamp],
+    [bridge, stamp, stopFailed],
   );
-  /** Each Stop owed to the engine the app is on now, sent. */
+  /** Each Stop owed to the engine the app is on now: read first, and sent while it still runs. */
   const payStops = useCallback(() => {
-    const on = connectedEngine(bridge.getState().connection);
-    for (const [importId, engine] of owedStops.current)
-      if (engine === on) stopOnce(importId, engine);
+    const on = engineOf(bridge.getState().connection);
+    for (const [importId, engine] of owedStops.current) {
+      if (engine !== on) continue;
+      owedStops.current.delete(importId);
+      void bridge.invoke({ type: "importResult", importId }).then(
+        (now) => {
+          if (now.status === "running") stopOnce(importId, engine);
+        },
+        // Not read: still owed, and asked again on the next return.
+        () => owedStops.current.set(importId, engine),
+      );
+    }
   }, [bridge, stopOnce]);
   /** An Undo waiting on the run's end, told it did nothing. */
   const dropUndo = useCallback(() => {
@@ -494,7 +547,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
       const pictures = listedPictures(bots);
       // Not ended while it starts: Undo and Done wait for its answer.
       put({ ...was, starting: true });
-      let importId: string;
+      let importId: string | null;
       try {
         ({ importId } = await bridge.invoke({
           type: "importStart",
@@ -510,6 +563,14 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
         // again by itself. Wherever the app is now, while this is still the run.
         if (bound.current === mine && held.current !== null)
           put({ ...held.current, queue: [], current: null, starting: false });
+        return;
+      }
+      if (importId === null) {
+        // Sent, and whether it started is unknown: it is never sent again, nothing more is done
+        // for this bringing over, and the notice says so on that engine until it is closed.
+        if (!gone.current) setStartUnsureOn(mine.engine);
+        if (bound.current === mine && held.current !== null)
+          put({ ...held.current, queue: [], current: null, starting: false, unconfirmed: true });
         return;
       }
       if (bound.current !== mine || held.current === null) {
@@ -602,7 +663,6 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
   useEffect(() => {
     // Back on the run's engine, or connected to it again: what was left unread is read again, and
     // a Stop that couldn't reach it is sent.
-    if (engine !== null) lastOn.current = engine;
     rechecks.current = 0;
     failures.current = 0;
     payStops();
@@ -612,21 +672,24 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     if (run?.current != null && running?.id !== run.current && live(bound.current)) void check();
   }, [running, run, check, live, engine, connectedAt]);
 
-  // Gone with the shell: nothing the run left waiting acts, an Undo under way included.
-  useEffect(
-    () => () => {
+  // Gone with the shell: nothing the run left waiting acts, an Undo under way included, and no
+  // press acts later.
+  useEffect(() => {
+    gone.current = false;
+    const owed = owedStops.current;
+    return () => {
+      gone.current = true;
       undoing.current = null;
       dropUndo();
-      owedStops.current.clear();
+      owed.clear();
       unbind();
-    },
-    [unbind, dropUndo],
-  );
+    };
+  }, [unbind, dropUndo]);
 
   const start = useCallback(
     (home: string, product: ImportProduct, bots: BringRun["bots"], path?: string) => {
       const queue = ORDER.filter((agent) => bots.some((bot) => bot.agent === agent));
-      const on = connectedEngine(bridge.getState().connection);
+      const on = engineOf(bridge.getState().connection);
       const was: BringRun = {
         home,
         ...(path === undefined ? {} : { path }),
@@ -638,14 +701,13 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
         stopped: false,
         results: [],
         undoing: false,
-        // Its choices are of the engine last shown, which it stays on.
-        on: on ?? lastOn.current,
+        on,
       };
+      // Not connected: nothing starts, and no bringing over is shown anywhere.
+      if (on === null) return;
       unbind();
       undoing.current = null;
       dropUndo();
-      // Not connected: nothing can start, and the bringing over ends partway.
-      if (on === null) return put({ ...was, queue: [] });
       const mine: Bound = {
         engine: on,
         run: ++runs.current,
@@ -665,20 +727,30 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
   const stop = useCallback(() => {
     const was = held.current;
     if (was === null) return;
-    put({ ...was, stopped: true, queue: [] });
+    const { stopNote: _, ...rest } = was;
+    put({ ...rest, stopped: true, queue: [] });
     const mine = bound.current;
     if (mine !== null) mine.stopped = true;
     if (was.current !== null && mine !== null) stopOnce(was.current, mine.engine);
   }, [put, stopOnce]);
   /**
    * Undo removes the bots this bringing over made, with their chats and routines, and nothing
-   * else, only on the engine the run was on. True once all of them went; otherwise the run says how
-   * many did, unless it was cleared or the shell went, when nothing more is sent or said.
+   * else, only on the engine the run was on, one bot a request so that Done, Open, a new run or
+   * the shell going stops it between any two. A bot it removed, or found gone, is never removed
+   * again by a later press, even once put back; nor one whose removal the engine never confirmed,
+   * which a later press counts as gone only once the bot list no longer has it. True once all of
+   * them went; otherwise the run says what went and what isn't known.
    */
   const undo = useCallback(async (): Promise<boolean> => {
     const was = held.current;
-    const mine = bound.current;
-    if (was === null || was.undoing || mine === null) return false;
+    // Bound to the engine the bringing over ran on, not to its run: an Undo that stopped can be
+    // pressed again there, and an Undo never starts a run.
+    const on = was?.on;
+    if (was === null || was.undoing || on == null || gone.current || was.unconfirmed) return false;
+    if (engineOf(bridge.getState().connection) !== on) {
+      put({ ...was, undone: { removed: (was.went ?? []).length, total: madeHere(was) } });
+      return false;
+    }
     // A run still starting may make bots: Undo waits for the bringing over to end, a Stop pressed
     // before going out first, and then removes all it made.
     if (!runEnded(was)) {
@@ -688,40 +760,93 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     unbind();
     const mark = {};
     undoing.current = mark;
+    // On the connection it was pressed on: another one, the same engine's included, stops it.
+    const at = stamp();
+    const same = () => {
+      const now = stamp();
+      return (
+        engineOf(bridge.getState().connection) === on &&
+        now.gatewayId === at.gatewayId &&
+        now.target === at.target &&
+        now.connectedAt === at.connectedAt
+      );
+    };
     const { undone: _, ...rest } = was;
+    const botIdOf = new Map(
+      was.results.flatMap((result) => result.bots.map((bot) => [bot.source, bot.botId] as const)),
+    );
+    // What a press before left unknown is read first, from the bot list read on this connection:
+    // gone from it, it went. With no such list, it stays unknown.
+    const state = bridge.getState();
+    const read = state.discovery?.botsRead;
+    const listed = sameStamp(read, gatewayStamp(state.connection))
+      ? new Set(state.bots.map((bot) => bot.id))
+      : null;
+    const went = new Set(was.went ?? []);
+    let unsure = (was.unsure ?? []).filter((source) => {
+      const botId = botIdOf.get(source);
+      if (listed !== null && botId != null && !listed.has(botId)) {
+        went.add(source);
+        return false;
+      }
+      return true;
+    });
     put({ ...rest, undoing: true });
     const made = was.bots.filter((bot) => !bot.before).map((bot) => bot.source);
-    let removed = 0;
+    const of = (importId: string) => {
+      const result = was.results.find((each) => each.id === importId);
+      const its = new Set(result?.bots.map((bot) => bot.source) ?? made);
+      return made.filter((source) => its.has(source));
+    };
     let whole = true;
-    for (const importId of was.imports) {
-      if (undoing.current !== mark) return false;
-      if (connectedEngine(bridge.getState().connection) !== mine.engine) {
-        whole = false;
-        break;
-      }
-      try {
-        const went = await bridge.invoke({
-          type: "importUndo",
-          importId,
-          sources: made,
-          stamp: stamp(),
-        });
-        removed += went?.removed ?? 0;
-        if ((went?.notRemoved ?? 0) > 0) {
+    each: for (const importId of was.imports) {
+      for (const source of of(importId)) {
+        if (went.has(source) || unsure.includes(source)) continue;
+        if (undoing.current !== mark) return false;
+        if (!same()) {
           whole = false;
-          break;
+          break each;
         }
-      } catch {
-        whole = false;
-        break;
+        let out: { removed: number; notRemoved: number; unsure?: number } | undefined;
+        try {
+          out = await bridge.invoke({
+            type: "importUndo",
+            importId,
+            sources: [source],
+            stamp: stamp(),
+          });
+        } catch {
+          // Refused before anything was sent (`importUndo` throws only then): not removed, and a
+          // later press may ask again. What was sent and never confirmed comes back as `unsure`.
+          whole = false;
+          break each;
+        }
+        if (undoing.current !== mark) return false;
+        if ((out?.unsure ?? 0) > 0) {
+          unsure = [...unsure, source];
+          whole = false;
+          break each;
+        }
+        if ((out?.notRemoved ?? 0) > 0) {
+          whole = false;
+          break each;
+        }
+        if ((out?.removed ?? 0) > 0) went.add(source);
       }
     }
     if (undoing.current !== mark) return false;
     undoing.current = null;
-    if (whole) return true;
-    // Stopped before it finished: what went is said, and Undo can be pressed again for the rest.
-    const total = madeHere(was);
-    put({ ...rest, undoing: false, undone: { removed: Math.min(removed, total), total } });
+    if (whole && unsure.length === 0) return true;
+    put({
+      ...rest,
+      undoing: false,
+      went: [...went],
+      unsure,
+      undone: {
+        removed: [...went].filter((source) => made.includes(source)).length,
+        total: madeHere(was),
+      },
+    });
     return false;
   }, [bridge, put, unbind, stamp]);
   const clear = useCallback(() => {
@@ -734,8 +859,9 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
   // the ones already here are no longer this run's to undo. Only on the engine the run was on.
   const retry = useCallback(() => {
     const was = held.current;
-    const on = connectedEngine(bridge.getState().connection);
-    if (was === null || on === null || on !== was.on) return;
+    const on = engineOf(bridge.getState().connection);
+    // Never for a bringing over whose start was never confirmed: it may still be running there.
+    if (was === null || on === null || on !== was.on || was.unconfirmed === true) return;
     const here = new Set(
       was.results.flatMap((result) =>
         result.bots.filter((bot) => bot.botId !== null).map((bot) => bot.source),
@@ -756,8 +882,19 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     void undo().then(waiting);
   }, [run, undo]);
   // Shown only on the engine it is on: another engine's bots aren't this one's to open or undo.
-  const away = engine !== null && run?.on != null && engine !== run.on;
-  return { run: away ? null : run, start, stop, undo, clear, retry };
+  const away = run !== null && (run.on == null || (engine !== null && engine !== run.on));
+  const dismissStartUnsure = useCallback(() => setStartUnsureOn(null), []);
+  return {
+    run: away ? null : run,
+    start,
+    stop,
+    undo,
+    clear,
+    retry,
+    /** A start whose outcome is unknown, on the engine the app is on now: its notice shows. */
+    startUnsure: engine !== null && startUnsureOn === engine,
+    dismissStartUnsure,
+  };
 }
 
 export type BringOver = ReturnType<typeof useBringOver>;

@@ -91,6 +91,8 @@ const idle: BringOver = {
   undo: async () => true,
   clear: () => {},
   retry: () => {},
+  startUnsure: false,
+  dismissStartUnsure: () => {},
 };
 
 function sheet(options: {
@@ -608,6 +610,86 @@ describe("the desk's round 3", () => {
     for (const run of [landed({ removed: 1, total: 2 }), landed()])
       expect(text(sheet({ run }))).not.toContain("Removed the");
     expect(sheet({ run: landed() })).not.toContain("bring-undo-stopped");
+  });
+
+  it("a removal the engine never confirmed is said by the bot's name, or for all of them, and an unconfirmed start offers no Undo", () => {
+    const run = (more: Partial<BringRun>): BringRun => ({
+      home: HOME,
+      product: "openclaw",
+      bots: [
+        { ...preview("Otto"), agent: "claude" },
+        { ...preview("Wren"), agent: "claude" },
+      ],
+      queue: [],
+      imports: ["i1"],
+      current: null,
+      stopped: false,
+      results: [
+        {
+          id: "i1",
+          status: "done",
+          bots: ["Otto", "Wren"].map((name) => ({
+            source: preview(name).source,
+            botId: name.toLowerCase(),
+            came: {},
+            left: {},
+            paused: 0,
+          })),
+        },
+      ],
+      undoing: false,
+      ...more,
+    });
+    const one = run({ unsure: [preview("Otto").source], undone: { removed: 0, total: 2 } });
+    expect(text(sheet({ run: one }))).toContain(
+      "\nWe couldn't confirm whether Otto was removed. Check the bot list before trying Undo again.\n",
+    );
+    expect(text(sheet({ run: one }))).not.toContain("Undo stopped");
+    const both = run({ unsure: ["Otto", "Wren"].map((name) => preview(name).source) });
+    expect(text(sheet({ run: both }))).toContain(
+      "\nWe couldn't confirm which bots were removed. Check the bot list before trying Undo again.\n",
+    );
+    expect(text(sheet({ run: run({}) }))).toContain("\nUndo\n");
+    expect(text(sheet({ run: run({ unconfirmed: true }) }))).not.toContain("\nUndo\n");
+  });
+
+  it("a Stop the engine didn't take says whether the import still runs, and Stop can be pressed again", () => {
+    const running = (stopNote: "running" | "unsure"): BringRun => ({
+      home: HOME,
+      product: "openclaw",
+      bots: [{ ...preview("Otto"), agent: "claude" }],
+      queue: [],
+      imports: ["i1"],
+      current: "i1",
+      stopped: false,
+      results: [],
+      undoing: false,
+      stopNote,
+    });
+    expect(text(sheet({ run: running("running") }))).toContain(
+      "\nThe import is still running. Try Stop again.\n",
+    );
+    expect(text(sheet({ run: running("unsure") }))).toContain(
+      "\nWe couldn't confirm whether the import stopped.\n",
+    );
+    expect(sheet({ run: running("running") })).not.toMatch(/<button[^>]*disabled[^>]*>Stop</);
+  });
+
+  it("a start that wasn't confirmed has its own notice, with Close only", () => {
+    const html = renderToStaticMarkup(
+      createElement(BringNotice, {
+        run: null,
+        onShow: () => {},
+        onRetry: () => {},
+        onClose: () => {},
+        startUnsureOn: "homelab",
+      }),
+    );
+    expect(text(html)).toContain(
+      "We couldn't confirm whether the import started on homelab. It may still be running there.",
+    );
+    expect(text(html)).not.toContain("Try again");
+    expect(html).toContain('aria-label="Close"');
   });
 
   it("Choose folder only where the app can choose one: under the sources, and on an empty OpenClaw", () => {
