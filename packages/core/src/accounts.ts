@@ -148,7 +148,8 @@ export type GatewayAccount = {
   type: string | null;
   /**
    * `ok`, `expiring`, `expired`, `missing` or `static`; on the engine also `not-found`, its
-   * agent's program not on the computer, where `missing` is signed out.
+   * agent's program not on the computer, where `missing` is signed out, `unchecked`, no look at it
+   * finished, and `unknown`, its program there with nothing to say whether it is signed in.
    */
   status: string | null;
   expiresAt: number | null;

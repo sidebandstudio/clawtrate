@@ -39,7 +39,13 @@ import type {
   TaskLink,
   Turn,
 } from "../types.ts";
-import type { StopReason } from "../wire/frames.ts";
+import {
+  CHOICE_NEEDED_LINE,
+  CHOICE_REQUIRED,
+  isOffered,
+  NOT_OFFERED_LINE,
+  type StopReason,
+} from "../wire/frames.ts";
 
 type SkillLine = Extract<TaskLine, { kind: "skill-left" | "skills-left" }>;
 const SKILL_REASONS = new Set<unknown>(["in-the-way", "place"]);
@@ -406,6 +412,9 @@ const PERSON: Record<string, Decider> = {
     const task = taskId === undefined ? undefined : state.task(taskId);
     if (taskId === undefined || task === undefined) return { refused: "That task does not exist." };
     if (task.archivedAt !== null) return { refused: ARCHIVED };
+    // Refused before anything is kept, so the person's words stay where they wrote them.
+    const unsendable = whyNotRunnable(state, task);
+    if (unsendable !== undefined) return { refused: unsendable };
     const checked = checkedMessage(state, taskId, command.payload, true);
     if ("refused" in checked) return checked;
     const { body } = checked;
@@ -604,6 +613,23 @@ const PERSON: Record<string, Decider> = {
   },
 };
 
+/**
+ * Why a task's bot can't run a turn now, or undefined when it can: its agent isn't one this engine
+ * offers (a record a newer build wrote), or it needs a chosen model and has none for the
+ * subscription it runs on, the task's own aside.
+ */
+export function whyNotRunnable(
+  state: StateView,
+  task: Pick<Task, "botId" | "model">,
+): string | undefined {
+  const bot = state.bot(task.botId);
+  if (bot === undefined) return undefined;
+  if (!isOffered(bot.agent)) return NOT_OFFERED_LINE;
+  if (!CHOICE_REQUIRED[bot.agent] || task.model !== null) return undefined;
+  const chosen = bot.model !== null && bot.modelSubscription === bot.subscription;
+  return chosen ? undefined : CHOICE_NEEDED_LINE;
+}
+
 /** The subscription a turn ran on, as its end repeats it: nothing when that is not known. */
 const ranOn = (turn: Turn): { subscriptionId?: string } =>
   turn.subscriptionId === undefined ? {} : { subscriptionId: turn.subscriptionId };
@@ -653,13 +679,20 @@ const RUNNER: Record<string, Decider> = {
     if (turn === undefined || (turn.status !== "queued" && turn.status !== "running")) {
       return NOTHING;
     }
-    const { status, failureKind, failureMessage, failureDetail, resetsAt } = command.payload;
+    const { status, failureKind, failureMessage, failureDetail, failureChoice, resetsAt } =
+      command.payload;
     if (status !== "finished" && status !== "stopped" && status !== "failed") {
       return { refused: "A turn ends finished, stopped or failed." };
     }
     const detail =
       failureKind === "model-refused" && typeof failureDetail === "string" ? { failureDetail } : {};
-    const failure = status === "failed" ? { failureKind, failureMessage, ...detail, resetsAt } : {};
+    // The choice an authentication was asked for, on that failure alone.
+    const choice =
+      failureKind === "auth-required" && typeof failureChoice === "string" && failureChoice !== ""
+        ? { failureChoice }
+        : {};
+    const failure =
+      status === "failed" ? { failureKind, failureMessage, ...detail, ...choice, resetsAt } : {};
     // A stop the engine asked for says why on the turn's end.
     const why =
       status === "stopped" && turn.stopReason !== null ? { stopReason: turn.stopReason } : {};

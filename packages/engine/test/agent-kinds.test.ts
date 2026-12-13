@@ -1,0 +1,449 @@
+// The agents this engine knows and the ones it offers: a kind known and not offered has its own
+// install line and sign-in, is refused wherever it is named, and is never listed, made or run; a
+// record a newer build wrote that names one keeps it, and runs nothing for it. Then what a look and
+// a turn say of an agent's sign-in: `unknown` when nothing says, why a look did not finish, and a
+// turn the agent refused, typed for one model choice or not typed at all, which signs nothing out.
+import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import {
+  COULD_NOT_LOOK,
+  ScriptedAgent,
+  type AgentAdapter,
+  type AgentLook,
+  type ProgramLaunch,
+  type ScriptStep,
+} from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { installedBy, installLine, signInCommand } from "../src/agents/installers.ts";
+import { createAgentWork, LOOK_DEADLINE_MS, SIGN_INS } from "../src/agents/setup.ts";
+import {
+  botEffectHandlers,
+  createBotResolver,
+  createTurnRunner,
+  Live,
+  subscriptionDeciders,
+  type EngineRecord,
+  type Payload,
+} from "../src/index.ts";
+import {
+  AGENTS,
+  CHOICE_REQUIRED,
+  isOffered,
+  KNOWN_AGENTS,
+  NOT_OFFERED_LINE,
+} from "../src/wire/frames.ts";
+import { recordPath, testRecord } from "./helpers.ts";
+import { manualClock } from "./socket.ts";
+
+const commit = (record: EngineRecord, kind: string, payload: Payload) =>
+  record.commit({ id: randomUUID(), kind, payload, at: 5000 });
+const refusal = (result: ReturnType<typeof commit>) => result.receipt.error;
+const madeId = (result: ReturnType<typeof commit>) => result.receipt.made[0] as string;
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+/** A kind this engine knows and does not offer. */
+const UNOFFERED = KNOWN_AGENTS.filter((kind) => !isOffered(kind));
+
+describe("the agents an engine knows and the ones it offers", () => {
+  it("offers Claude Code and Codex alone, and knows OpenCode besides", () => {
+    expect([...AGENTS].sort()).toEqual(["claude", "codex"]);
+    expect(UNOFFERED).toEqual(["opencode"]);
+    expect(AGENTS.some((kind) => kind === ("opencode" as string))).toBe(false);
+  });
+
+  it("gives every known kind its own install line and sign-in, never another program's", () => {
+    const programs = Object.values(SIGN_INS).map((each) => each.program);
+    expect(new Set(programs).size).toBe(KNOWN_AGENTS.length);
+    for (const kind of KNOWN_AGENTS) {
+      const own = SIGN_INS[kind].program;
+      expect(signInCommand(kind).split(" ")[0]).toBe(own);
+      for (const other of KNOWN_AGENTS.filter((each) => each !== kind)) {
+        expect(signInCommand(kind)).not.toContain(SIGN_INS[other].program);
+        for (const platform of ["darwin", "linux", "win32"] as const) {
+          expect(installLine(kind, platform)).not.toBe(installLine(other, platform));
+        }
+      }
+    }
+    // OpenCode's: its own sign-in, and a line the person runs, never Codex's.
+    expect(signInCommand("opencode")).toBe("opencode auth login");
+    expect(SIGN_INS.opencode).toEqual({
+      program: "opencode",
+      args: ["auth", "login"],
+      homeVariable: null,
+    });
+    expect(installLine("opencode", "darwin")).toContain("opencode");
+    expect(installLine("opencode", "darwin")).not.toContain("codex");
+    expect(installedBy("opencode")).toBe("person");
+    expect(installedBy("claude")).toBe("engine");
+    expect(installedBy("codex")).toBe("engine");
+  });
+
+  it("says which kinds need a chosen model: OpenCode, and neither offered one", () => {
+    expect(CHOICE_REQUIRED).toEqual({ codex: false, claude: false, opencode: true });
+  });
+
+  it("refuses a subscription, a bot or a change naming a kind it doesn't offer, saying so", async () => {
+    const record = testRecord(recordPath(), {
+      deciders: subscriptionDeciders({ engineHome: tempDir("engine-home-") }),
+    });
+    const home = realpathSync(tempDir("opencode-home-"));
+    for (const [kind, payload] of [
+      ["subscription.add", { agent: "opencode", name: "Work", home }],
+      ["subscription.default.set", { agent: "opencode", subscription: "opencode" }],
+      ["bot.create", { name: "Ada", job: "Helps.", agent: "opencode" }],
+      ["bot.update", { botId: "bot-1", agent: "opencode" }],
+    ] as const) {
+      const result = commit(record, kind, payload);
+      expect(refusal(result), kind).toContain(NOT_OFFERED_LINE);
+      expect(result.events, kind).toEqual([]);
+    }
+    // Nothing of it was made, and the bot that was named runs on Codex as it did.
+    const shell = record.shell();
+    expect(shell.subscriptions.map((each) => each.agent).sort()).toEqual(["claude", "codex"]);
+    expect(shell.bots.map((each) => [each.id, each.agent])).toEqual([["bot-1", "codex"]]);
+    // A kind nobody knows keeps its own refusal.
+    expect(
+      refusal(commit(record, "bot.create", { name: "Bo", job: "Helps.", agent: "x" })),
+    ).not.toContain(NOT_OFFERED_LINE);
+  });
+});
+
+/** An engine's agent work over stand-in adapters, with a stand-in for the programs it starts. */
+function agentWork(agents: ReadonlyMap<string, AgentAdapter>) {
+  const cwd = tempDir("engine-home-");
+  const path = recordPath();
+  const record = testRecord(path, { deciders: subscriptionDeciders({ engineHome: cwd }) });
+  const launches: ProgramLaunch[] = [];
+  const clock = manualClock();
+  const work = createAgentWork({
+    record,
+    agents,
+    env: { PATH: tempDir("agents-path-") },
+    cwd,
+    clock,
+    setUp: {
+      start: (launch) => {
+        launches.push(launch);
+        return { exited: new Promise(() => {}), end: async () => {} };
+      },
+      platform: "darwin",
+      home: realpathSync(tempDir("person-")),
+      fetch: () => Promise.reject(new Error("nothing is fetched here")),
+      canRun: () => true,
+    },
+  });
+  onTestFinished(() => work.close());
+  const call = (kind: string, payload: Record<string, unknown>) =>
+    work.callers[kind]!(payload, new AbortController().signal);
+  const row = (agent: string) => work.list().find((each) => each.agent === agent);
+  return { record, path, work, launches, clock, call, row };
+}
+
+/** A Codex stand-in whose look answers `look`, and whose sign-in is Codex's own. */
+const codexLooking = (look: () => Promise<AgentLook>): AgentAdapter => ({
+  kind: "codex",
+  capabilities: () => ({
+    canSteer: false,
+    canResumeAfterRestart: true,
+    permissionModes: [],
+    hasSpeedOption: false,
+  }),
+  openSession: () => Promise.reject(new Error("no session here")),
+  look,
+  signInLaunch: async () => undefined,
+});
+
+/** An OpenCode stand-in that would say it is ready, if anything asked. */
+const opencodeReady: AgentAdapter = {
+  ...codexLooking(async () => ({ found: true, signedIn: true })),
+  kind: "opencode",
+};
+
+describe("an agent the engine knows and doesn't offer, at its own work", () => {
+  it("lists no row for it, looks at nothing of it, and refuses its install and sign-in", async () => {
+    let looked = 0;
+    const counting: AgentAdapter = {
+      ...opencodeReady,
+      look: async () => (looked++, { found: true, signedIn: true }),
+    };
+    const { work, launches, call, row } = agentWork(
+      new Map([
+        ["codex", codexLooking(async () => ({ found: true, signedIn: true }))],
+        ["opencode", counting],
+      ]),
+    );
+    await work.lookAll();
+    expect(work.list().map((each) => each.agent)).toEqual(["codex"]);
+    expect(row("opencode")).toBeUndefined();
+    expect(looked).toBe(0);
+    for (const kind of ["agent.install", "agent.sign-in", "agent.sign-in.away"]) {
+      expect(await call(kind, { agent: "opencode" }), kind).toEqual({ refused: NOT_OFFERED_LINE });
+    }
+    await settle();
+    // Nothing started, Codex's sign-in or installer least of all.
+    expect(launches).toEqual([]);
+  });
+
+  it("refuses to look at or sign in to a subscription of it that a newer build wrote", async () => {
+    const { path, call, launches } = agentWork(
+      new Map([["codex", codexLooking(async () => ({ found: true, signedIn: true }))]]),
+    );
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    db.prepare(
+      "INSERT INTO subscriptions (id, agent, name, home, created_at) VALUES ('oc', 'opencode', 'Work', ?, 1)",
+    ).run(realpathSync(tempDir("opencode-home-")));
+    for (const kind of ["agents.look", "agent.sign-in"]) {
+      expect(await call(kind, { subscription: "oc" }), kind).toEqual({ refused: NOT_OFFERED_LINE });
+    }
+    expect(launches).toEqual([]);
+  });
+});
+
+describe("what a look says of a sign-in", () => {
+  it("is unknown when the program is there and gives no answer on its sign-in", async () => {
+    const { work, row } = agentWork(
+      new Map([["codex", codexLooking(async () => ({ found: true }) as unknown as AgentLook)]]),
+    );
+    await work.lookAll();
+    // Neither ready nor signed out: the program's own sign-in is offered, as for a signed-out one.
+    expect(row("codex")).toMatchObject({ state: "unknown", canSignIn: true });
+    expect(row("codex")).not.toHaveProperty("checkFailed");
+  });
+
+  it("keeps why a look didn't finish apart from every sign-in state, and drops it once one does", async () => {
+    let answer: () => Promise<AgentLook> = async () => COULD_NOT_LOOK;
+    const { work, row, clock } = agentWork(new Map([["codex", codexLooking(() => answer())]]));
+    await work.lookAll();
+    expect(row("codex")).toMatchObject({ state: "unchecked", checkFailed: "could-not-look" });
+
+    answer = () => Promise.reject(new Error("it broke"));
+    await work.lookAll();
+    expect(row("codex")).toMatchObject({ state: "unchecked", checkFailed: "failed" });
+
+    answer = async () => ({ found: true, signedIn: false });
+    await work.lookAll();
+    expect(row("codex")).toMatchObject({ state: "not-signed-in" });
+    expect(row("codex")).not.toHaveProperty("checkFailed");
+
+    // Cut by its deadline: the state the last finished look gave, and why this one didn't.
+    answer = () => new Promise(() => {});
+    const looking = work.lookAll();
+    await settle();
+    clock.advance(LOOK_DEADLINE_MS);
+    await looking;
+    expect(row("codex")).toMatchObject({ state: "not-signed-in", checkFailed: "timed-out" });
+  });
+});
+
+const SAY: ScriptStep = { type: "say", pieces: ["Hi."] };
+
+/** A record, a turn runner over a scripted Codex playing `turns`, and their worker. */
+function engine(turns: (readonly ScriptStep[])[]) {
+  const record = testRecord(recordPath(), { newId: randomUUID });
+  const root = tempDir("bots-");
+  const clock = manualClock();
+  clock.advance(10_000);
+  const scripted = new ScriptedAgent({ turns, sessionId: "session-1" });
+  const adapter: AgentAdapter = {
+    kind: "codex",
+    capabilities: () => scripted.capabilities(),
+    openSession: (input) => scripted.openSession(input),
+  };
+  const resolveBot = createBotResolver({ record, botsRoot: root, rules: "" });
+  const runner = createTurnRunner({
+    record,
+    agents: new Map([["codex", adapter]]),
+    resolveBot,
+    live: new Live(),
+    clock,
+    env: { ENGINE_TEST: "yes" },
+  });
+  onTestFinished(() => runner.close());
+  const worker = record.startWorker({
+    handlers: { ...runner.handlers, ...botEffectHandlers(record, root) },
+    now: clock.now,
+  });
+  const task = async () => {
+    const made = commit(record, "bot.create", { name: "Ada", job: "Helps.", agent: "codex" });
+    await worker.drain();
+    return madeId(commit(record, "task.create", { botId: madeId(made), title: "Plan" }));
+  };
+  return { record, worker, scripted, task };
+}
+
+describe("a turn the agent refused", () => {
+  it("typed for one model choice: that choice kept on the turn, nothing signed out or used up", async () => {
+    const refused = {
+      type: "end",
+      outcome: "failed",
+      failure: { kind: "auth_required", choice: "bravo/small", message: "Sign in to bravo." },
+    } as unknown as ScriptStep;
+    const e = engine([[refused], [SAY]]);
+    const taskId = await e.task();
+    commit(e.record, "message.send", { taskId, text: "Hello" });
+    await e.worker.drain();
+    const [turn] = e.record.snapshot(taskId).turns;
+    expect(turn).toMatchObject({
+      status: "failed",
+      failureKind: "auth-required",
+      failureChoice: "bravo/small",
+      failureMessage: "Sign in to bravo.",
+      subscriptionId: "codex",
+    });
+    expect(e.record.shell().subscriptions.find((each) => each.id === "codex")?.out).toBeNull();
+    // The next message runs as before, on the same subscription.
+    commit(e.record, "message.send", { taskId, text: "Again" });
+    await e.worker.drain();
+    expect(e.record.snapshot(taskId).turns.map((each) => each.status)).toEqual([
+      "failed",
+      "finished",
+    ]);
+  });
+
+  it("with no type: its own words kept for that turn and subscription, and nothing more done", async () => {
+    const refused: ScriptStep = {
+      type: "end",
+      outcome: "failed",
+      failure: { kind: "other", message: "The provider refused this request." },
+    };
+    const e = engine([[refused]]);
+    const taskId = await e.task();
+    commit(e.record, "message.send", { taskId, text: "Hello" });
+    await e.worker.drain();
+    const { turns, messages } = e.record.snapshot(taskId);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]).toMatchObject({
+      status: "failed",
+      failureKind: "other",
+      failureMessage: "The provider refused this request.",
+      subscriptionId: "codex",
+    });
+    expect(turns[0]).not.toHaveProperty("failureChoice");
+    // Not used up, not signed out, not moved, and not run again.
+    const shell = e.record.shell();
+    expect(shell.subscriptions.find((each) => each.id === "codex")?.out).toBeNull();
+    expect(shell.bots.find((each) => each.agent === "codex")?.subscription).toBe("codex");
+    expect(e.scripted.started).toHaveLength(1);
+    expect(messages.filter((message) => message.role === "person")).toHaveLength(1);
+    const live = e.record
+      .eventsAfter(0, { taskId })
+      .find((event) => event.kind === "turn.ended")?.payload;
+    expect(live).toMatchObject({
+      failureKind: "other",
+      failureMessage: "The provider refused this request.",
+      subscriptionId: "codex",
+    });
+  });
+});
+
+describe("a record a newer build wrote, naming a kind this engine doesn't offer", () => {
+  it("keeps its bot and task, and sends nothing to it", () => {
+    const path = recordPath();
+    const record = testRecord(path, { newId: randomUUID });
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    db.prepare(
+      `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
+       VALUES ('oc-bot', 'Otto', 'null', 'opencode', 'full', 1, 'ready', 'opencode')`,
+    ).run();
+    const taskId = madeId(commit(record, "task.create", { botId: "oc-bot", title: "Plan" }));
+    expect(record.shell().bots.find((each) => each.id === "oc-bot")).toMatchObject({
+      agent: "opencode",
+      status: "ready",
+    });
+    const sent = commit(record, "message.send", { taskId, text: "Hello" });
+    expect(refusal(sent)).toBe(NOT_OFFERED_LINE);
+    expect(record.snapshot(taskId).messages.filter((each) => each.role === "person")).toEqual([]);
+    expect(record.snapshot(taskId).turns).toEqual([]);
+  });
+});
+
+describe("the model a bot's agent runs on, kept with the subscription it was chosen under", () => {
+  it("is the bot's subscription when it is chosen, and stays that one when the bot moves", () => {
+    const cwd = tempDir("engine-home-");
+    const record = testRecord(recordPath(), {
+      newId: randomUUID,
+      deciders: subscriptionDeciders({ engineHome: cwd }),
+    });
+    const home = realpathSync(tempDir("codex-work-"));
+    const work = madeId(commit(record, "subscription.add", { agent: "codex", name: "Work", home }));
+    const shellBot = () => record.shell().bots.find((each) => each.id === "bot-1")!;
+    expect(shellBot()).not.toHaveProperty("modelSubscription");
+    commit(record, "bot.update", { botId: "bot-1", model: "m1" });
+    expect(shellBot()).toMatchObject({ model: "m1", modelSubscription: "codex" });
+    // Moved: the choice is still the one made on Codex's own.
+    commit(record, "bot.update", { botId: "bot-1", subscription: work });
+    expect(shellBot()).toMatchObject({ subscription: work, modelSubscription: "codex" });
+    // Chosen again, it is Work's; no model, none.
+    commit(record, "bot.update", { botId: "bot-1", model: "m2" });
+    expect(shellBot()).toMatchObject({ model: "m2", modelSubscription: work });
+    commit(record, "bot.update", { botId: "bot-1", model: null });
+    expect(shellBot()).not.toHaveProperty("modelSubscription");
+  });
+});
+
+describe("migration 35", () => {
+  it("keeps every turn and bot as it was, naming no choice, and takes the two new kinds", () => {
+    const path = recordPath();
+    testRecord(path).close();
+    const db = new DatabaseSync(path);
+    // The turns' table as schema 34 had it, and its bots without the model's subscription.
+    db.exec(`
+      PRAGMA foreign_keys = OFF;
+      DROP TABLE turns;
+      CREATE TABLE turns (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('queued', 'running', 'finished', 'stopped', 'failed')),
+        can_steer INTEGER NOT NULL DEFAULT 0,
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        ended_at INTEGER,
+        failure_kind TEXT CHECK (failure_kind IN ('usage-limit', 'not-found', 'not-signed-in',
+          'process-ended', 'engine-restarted', 'model-refused', 'home-changed', 'other')),
+        failure_message TEXT,
+        resets_at INTEGER,
+        stop_reason TEXT CHECK (stop_reason IN ('limit')),
+        failure_detail TEXT,
+        subscription_id TEXT
+      );
+      CREATE INDEX turns_by_task ON turns (task_id, status);
+      ALTER TABLE bots DROP COLUMN model_subscription;
+      UPDATE bots SET model = 'm1' WHERE id = 'bot-1';
+      INSERT INTO tasks (id, bot_id, title, status, created_at, updated_at, last_sequence)
+        VALUES ('t1', 'bot-1', 'Plan', 'idle', 1, 1, 0);
+      INSERT INTO turns (id, task_id, message_id, status, created_at, failure_kind, failure_message,
+          resets_at, subscription_id)
+        VALUES
+          ('u1', 't1', 'm1', 'failed', 1, 'home-changed', 'Moved.', NULL, 'codex'),
+          ('u2', 't1', 'm2', 'running', 2, NULL, NULL, NULL, 'codex'),
+          ('u3', 't1', 'm3', 'queued', 3, NULL, NULL, NULL, NULL);
+      UPDATE meta SET value = '34' WHERE key = 'schema_version';
+    `);
+    const before = db.prepare("SELECT * FROM turns ORDER BY id").all();
+    db.close();
+
+    testRecord(path).close();
+    const after = new DatabaseSync(path);
+    onTestFinished(() => after.close());
+    expect(after.prepare("SELECT * FROM turns ORDER BY id").all()).toEqual(
+      before.map((row) => ({ ...row, failure_choice: null })),
+    );
+    // A model chosen before is kept, the subscription it was chosen under unknown.
+    expect(
+      after.prepare("SELECT model, model_subscription FROM bots WHERE id = 'bot-1'").get(),
+    ).toEqual({ model: "m1", model_subscription: null });
+    for (const kind of ["auth-required", "choice-needed"]) {
+      after.prepare("UPDATE turns SET failure_kind = ? WHERE id = 'u1'").run(kind);
+    }
+    expect(() =>
+      after.prepare("UPDATE turns SET failure_kind = 'made-up' WHERE id = 'u1'").run(),
+    ).toThrow();
+  });
+});

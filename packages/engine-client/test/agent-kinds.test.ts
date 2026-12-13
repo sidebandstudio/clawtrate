@@ -1,0 +1,191 @@
+// What this app takes of an engine that knows more agents than the app offers: a row or a
+// subscription of a kind the app doesn't offer is never listed, a bot on one stays, its account
+// missing, and an agent that is there with nothing said of its sign-in reads as unknown, neither
+// signed out nor missing. A turn the agent refused for one model choice carries that choice.
+import { initialState, type ClawtrateState } from "@clawtrate/core";
+import type { Shell, StoredEvent } from "@clawtrate/engine/wire";
+import { describe, expect, it } from "vitest";
+import { foldAccounts } from "../src/fold/accounts.ts";
+import { applyEvents, fromSnapshot } from "../src/fold/record.ts";
+import { foldShell } from "../src/fold/shell.ts";
+import { transcriptOf } from "../src/fold/transcript.ts";
+
+const READ = { gatewayId: "gw", target: 1, connectedAt: 9 };
+
+const agentRow = (agent: string, state: string, more: Record<string, unknown> = {}) => ({
+  agent,
+  state,
+  models: [],
+  modelsListed: false,
+  modelsAt: null,
+  lookedAt: 1,
+  canInstall: false,
+  canSignIn: true,
+  installCommand: null,
+  signInCommand: `${agent} login`,
+  installing: false,
+  installUnfinished: false,
+  signingIn: false,
+  lastSignIn: null,
+  ...more,
+});
+const subscription = (id: string, agent: string) => ({
+  id,
+  agent,
+  name: "Default",
+  isDefault: id === agent,
+  homeChanged: false,
+  limits: null,
+  out: null,
+  models: [],
+  modelsListed: false,
+  modelsAt: null,
+});
+const bot = (id: string, agent: string) => ({
+  id,
+  name: id,
+  label: null,
+  picture: null,
+  agent,
+  model: null,
+  effort: null,
+  fast: false,
+  permissions: "full",
+  subscription: agent,
+  createdAt: 1,
+  status: "ready",
+  failure: null,
+  nameBy: null,
+  previousName: null,
+  renameId: null,
+  commandsRev: 0,
+  pictureRev: 0,
+});
+
+/** A newer engine's shell: Codex unknown, Claude Code ready, and OpenCode with a bot on it. */
+const SHELL = {
+  sequence: 1,
+  tasks: [],
+  bots: [bot("ada", "codex"), bot("otto", "opencode")],
+  agents: [
+    agentRow("codex", "unknown"),
+    agentRow("claude", "ready", { checkFailed: "timed-out" }),
+    agentRow("opencode", "ready"),
+  ],
+  subscriptions: [
+    subscription("codex", "codex"),
+    subscription("claude", "claude"),
+    subscription("opencode", "opencode"),
+  ],
+} as unknown as Shell;
+
+const folded = (): ClawtrateState => {
+  const start: ClawtrateState = {
+    ...initialState,
+    connection: { ...initialState.connection, engine: true as const },
+  };
+  return foldAccounts(foldShell(start, SHELL, READ), SHELL, READ, 10);
+};
+
+describe("an engine that knows an agent this app doesn't offer", () => {
+  it("never lists its row or its subscription", () => {
+    const state = folded();
+    expect(state.engineAgents?.map((each) => each.agent)).toEqual(["codex", "claude"]);
+    expect(state.accounts.accounts.map((each) => each.id)).toEqual([
+      "codex:codex",
+      "claude:claude",
+    ]);
+    expect(JSON.stringify(state.accounts.models)).not.toContain("opencode");
+  });
+
+  it("keeps a bot on it, shown with its account missing", () => {
+    const state = folded();
+    expect(state.bots.map((each) => each.id)).toEqual(["ada", "otto"]);
+    const binding = state.accounts.bindings.find((each) => each.botId === "otto");
+    expect(binding).toMatchObject({ provider: "opencode", accountMissing: true });
+  });
+});
+
+describe("an agent's sign-in, as the app reads it", () => {
+  it("is unknown when the engine says so: neither signed out nor missing", () => {
+    const state = folded();
+    expect(state.engineAgents?.find((each) => each.agent === "codex")?.state).toBe("unknown");
+    expect(state.accounts.accounts.find((each) => each.id === "codex:codex")?.status).toBe(
+      "unknown",
+    );
+  });
+
+  it("carries why a look didn't finish, apart from the state the last finished one gave", () => {
+    const claude = folded().engineAgents?.find((each) => each.agent === "claude");
+    expect(claude).toMatchObject({ state: "ready", checkFailed: "timed-out" });
+  });
+});
+
+describe("a turn the agent refused for one model choice", () => {
+  let sequence = 0;
+  const event = (kind: string, payload: Record<string, unknown>): StoredEvent => ({
+    sequence: ++sequence,
+    eventId: `e${sequence}`,
+    commandId: `c${sequence}`,
+    taskId: "t1",
+    kind,
+    occurredAt: 100 + sequence,
+    payload,
+  });
+  const empty = fromSnapshot({
+    t: "task.snapshot",
+    taskId: "t1",
+    sequence: 0,
+    task: { id: "t1", botId: "ada" } as never,
+    messages: [],
+    turns: [],
+    items: [],
+    requests: [],
+    earlier: false,
+  });
+  const ended = (payload: Record<string, unknown>) =>
+    transcriptOf(
+      "t1",
+      applyEvents(empty, [
+        event("message.sent", {
+          messageId: "m1",
+          role: "person",
+          text: "Hi",
+          ordinal: 1,
+          startsTurn: "u1",
+        }),
+        event("turn.began", { turnId: "u1", canSteer: false, subscriptionId: "codex" }),
+        event("turn.ended", { turnId: "u1", status: "failed", ...payload }),
+      ]),
+      5,
+    ).runs[0]?.error;
+
+  it("names that choice on the run, and its subscription", () => {
+    expect(
+      ended({
+        failureKind: "auth-required",
+        failureMessage: "Sign in to bravo.",
+        failureChoice: "bravo/small",
+      }),
+    ).toEqual({
+      message: "Sign in to bravo.",
+      kind: "auth-required",
+      choice: "bravo/small",
+      subscription: "codex",
+    });
+  });
+
+  it("keeps an untyped refusal's words, for that turn and subscription, with no choice", () => {
+    expect(
+      ended({
+        failureKind: "other",
+        failureMessage: "The provider refused this request.",
+        failureChoice: "bravo/small",
+      }),
+    ).toEqual({
+      message: "The provider refused this request.",
+      kind: "other",
+      subscription: "codex",
+    });
+  });
+});

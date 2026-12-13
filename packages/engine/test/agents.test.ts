@@ -1603,13 +1603,18 @@ describe("a look cut short", () => {
     const looked = work.lookAll();
     clock.advance(LOOK_DEADLINE_MS);
     await looked;
-    expect(entry("claude")).toEqual({ ...ready, lookedAt: clock.now() });
+    // Each says why it didn't finish, and nothing else changes.
+    expect(entry("claude")).toEqual({ ...ready, lookedAt: clock.now(), checkFailed: "timed-out" });
     look.next = failing;
     await work.lookAll();
-    expect(entry("claude")).toEqual({ ...ready, lookedAt: clock.now() });
+    expect(entry("claude")).toEqual({ ...ready, lookedAt: clock.now(), checkFailed: "failed" });
     look.next = async () => COULD_NOT_LOOK;
     await work.lookAll();
-    expect(entry("claude")).toEqual({ ...ready, lookedAt: clock.now() });
+    expect(entry("claude")).toEqual({
+      ...ready,
+      lookedAt: clock.now(),
+      checkFailed: "could-not-look",
+    });
   });
 
   it("keeps not signed in, or not found, through a look that does not finish", async () => {
@@ -1626,10 +1631,10 @@ describe("a look cut short", () => {
       const looked = work.lookAll();
       clock.advance(LOOK_DEADLINE_MS);
       await looked;
-      expect(entry("claude")).toEqual({ ...kept, lookedAt: clock.now() });
+      expect(entry("claude")).toEqual({ ...kept, lookedAt: clock.now(), checkFailed: "timed-out" });
       look.next = failing;
       await work.lookAll();
-      expect(entry("claude")).toEqual({ ...kept, lookedAt: clock.now() });
+      expect(entry("claude")).toEqual({ ...kept, lookedAt: clock.now(), checkFailed: "failed" });
     }
   });
 
@@ -1669,9 +1674,12 @@ describe("a look cut short", () => {
     look.next = never;
     const cut = call("agents.look", { subscription: named.id });
     clock.advance(LOOK_DEADLINE_MS);
-    expect(await cut).toEqual(ready);
+    const keptWith = (checkFailed: string) => ({
+      value: { ...(ready as { value: object }).value, checkFailed },
+    });
+    expect(await cut).toEqual(keptWith("timed-out"));
     look.next = failing;
-    expect(await call("agents.look", { subscription: named.id })).toEqual(ready);
+    expect(await call("agents.look", { subscription: named.id })).toEqual(keptWith("failed"));
   });
 
   it("finds nothing and clears no start record, at its deadline or at the close", async () => {

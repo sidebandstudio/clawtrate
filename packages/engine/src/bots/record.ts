@@ -47,6 +47,8 @@ import {
 } from "./bot.ts";
 import {
   BOT_CONTENT_TOO_LARGE,
+  isKnown,
+  NOT_OFFERED_LINE,
   type BotFailure,
   type BotStatus,
   type ShellBot,
@@ -67,6 +69,8 @@ export interface BotRow {
   picture: BotPicture | null;
   agent: BotAgent;
   model: string | null;
+  /** The subscription `model` was chosen under; null with no model, or one chosen before it was kept. */
+  modelSubscription: string | null;
   effort: string | null;
   fast: boolean;
   permissions: BotPermissions;
@@ -116,6 +120,7 @@ const toBot = (row: Row): BotRow => ({
   picture: JSON.parse(String(row.picture_json)) as BotPicture | null,
   agent: String(row.agent) as BotAgent,
   model: row.model === null ? null : String(row.model),
+  modelSubscription: row.model_subscription == null ? null : String(row.model_subscription),
   effort: row.effort === null ? null : String(row.effort),
   fast: row.fast === 1,
   permissions: String(row.permissions) as BotPermissions,
@@ -135,7 +140,7 @@ const toBot = (row: Row): BotRow => ({
 });
 
 /** The columns a bot's row is read from: not its agent's list, which only `bot.commands` reads. */
-const BOT_COLUMNS = `id, name, label, picture_json, agent, model, effort, fast, permissions,
+const BOT_COLUMNS = `id, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions,
   closed_to_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
   previous_name, rename_id, commands_rev, picture_rev`;
 
@@ -155,6 +160,7 @@ export const toShellBot = (row: BotRow): ShellBot => {
     picture,
     agent,
     model,
+    ...(row.modelSubscription === null ? {} : { modelSubscription: row.modelSubscription }),
     effort,
     fast,
     permissions,
@@ -384,6 +390,13 @@ function line(
   return { kind: "message.sent", taskId, payload: shown ? { ...payload, line: shown } : payload };
 }
 
+/** The agent a command names, which this engine offers; one it knows and doesn't offer says so. */
+function agentOf(value: unknown): BotAgent {
+  if (isKnown(value) && !AGENTS.includes(value as BotAgent))
+    throw new BotError("invalid", NOT_OFFERED_LINE);
+  return checkOneOf(AGENTS, value, "agent");
+}
+
 /** The subscription a command names for a bot of `agent`: its default when it names none. */
 function subscriptionFor(state: StateView, value: unknown, agent: BotAgent): string {
   if (value === undefined || value === null) return agent;
@@ -572,7 +585,7 @@ export function createBot(
     if (carried > BOT_CREATE_CONTENT_MAX_BYTES) {
       throw new BotError("too-large", asMessage(BOT_CONTENT_TOO_LARGE));
     }
-    const agent = checkOneOf(AGENTS, payload.agent, "agent");
+    const agent = agentOf(payload.agent);
     const subscription = subscriptionFor(state, payload.subscription, agent);
     const bot: Bot = {
       id: freeId((id) => idTaken(state, id), folderFor(name)),
@@ -702,7 +715,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const { payload } = command;
       const change: Payload = {};
       if ("label" in payload) change.label = checkLabel(payload.label);
-      if ("agent" in payload) change.agent = checkOneOf(AGENTS, payload.agent, "agent");
+      if ("agent" in payload) change.agent = agentOf(payload.agent);
       if ("model" in payload) change.model = checkSetting(payload.model, "model");
       if ("effort" in payload) change.effort = checkSetting(payload.effort, "effort");
       if ("fast" in payload) change.fast = checkFast(payload.fast);
@@ -906,15 +919,24 @@ function setColumns(db: DatabaseSync, id: string, set: Payload): void {
 /** The bot's tasks, for the statements that clear them. */
 const TASKS = "SELECT id FROM tasks WHERE bot_id = ?";
 
+/**
+ * A model chosen now is kept with the subscription the bot runs on now (its agent's default when
+ * the row names none, as `toBot` reads it); no model, none.
+ */
+const keepChoice = (db: DatabaseSync, botId: string): void => {
+  db.prepare(
+    `UPDATE bots SET model_subscription =
+       CASE WHEN model IS NULL THEN NULL ELSE COALESCE(subscription, agent) END
+     WHERE id = ?`,
+  ).run(botId);
+};
+
 export const BOT_PROJECTORS: Record<string, Projector> = {
   "bot.reserved": (db, event) => {
     const { subscription } = event.payload;
-    insertBot(
-      db,
-      botOf(event),
-      "creating",
-      typeof subscription === "string" ? subscription : undefined,
-    );
+    const bot = botOf(event);
+    insertBot(db, bot, "creating", typeof subscription === "string" ? subscription : undefined);
+    keepChoice(db, bot.id);
   },
   "bot.rename.undone"(db, event) {
     db.prepare(
@@ -937,8 +959,10 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   /** A person's `bot.update`: the settings it names, in its own commit. */
   "bot.set"(db, event) {
     const id = String(event.payload.botId);
-    setColumns(db, id, event.payload.set as Payload);
+    const set = event.payload.set as Payload;
+    setColumns(db, id, set);
     keepSubscription(db, id);
+    if ("model" in set) keepChoice(db, id);
     forgetCommandsOf(db, id);
   },
   /** A person's `bot.update` naming `closedTo`, or an id taken off a list: the only writes of it. */

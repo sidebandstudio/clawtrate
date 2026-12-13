@@ -457,6 +457,11 @@ export type RunError = {
    * `subscription`), as the record kept it when the run began. Not there when it isn't known.
    */
   subscription?: string;
+  /**
+   * On the engine, for an `auth-required` run: the model choice the agent said needs signing in.
+   * It is about that choice alone; no subscription is signed out by it.
+   */
+  choice?: string;
 };
 
 /** Why a provider refused a run, in the gateway's own classification (`failoverReason`). */

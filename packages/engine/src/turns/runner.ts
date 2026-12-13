@@ -28,12 +28,15 @@ import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../wor
 import { checkInText, fromBotText } from "../tools/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
 import {
+  CHOICE_NEEDED_LINE,
   ITEM_INPUT_MAX_BYTES,
   LINE_TOOL_SERVER_CHARS,
   LINE_WARNING_CHARS,
+  MODEL_TEXT_MAX_CHARS,
   SKILL_LINES_A_TURN,
   WARNING_LINES_A_TURN,
 } from "../wire/frames.ts";
+import { whyNotRunnable } from "./commands.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
 import type { TaskFiles } from "./files.ts";
@@ -165,11 +168,20 @@ export interface TurnRunner {
   closeBot(botId: string): Promise<void>;
 }
 
-/** How a turn ended badly: as its agent's program said, or the engine's own reason. */
-type Failure = TurnFailure | { readonly kind: "home_changed"; readonly message?: string };
+/**
+ * How a turn ended badly: as its agent's program said, or the engine's own reason. `auth_required`
+ * is the agent's typed answer that the model choice it tried (`choice`) needs signing in: about that
+ * choice alone, never the subscription's sign-in.
+ */
+type Failure =
+  | TurnFailure
+  | { readonly kind: "home_changed" | "choice_needed"; readonly message?: string }
+  | { readonly kind: "auth_required"; readonly choice?: string; readonly message?: string };
 
 const FAILURE_KINDS: Record<Failure["kind"], FailureKind> = {
   home_changed: "home-changed",
+  choice_needed: "choice-needed",
+  auth_required: "auth-required",
   usage_limit: "usage-limit",
   not_found: "not-found",
   not_signed_in: "not-signed-in",
@@ -513,12 +525,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const resetsAt = failure?.kind === "usage_limit" ? zonedTime(failure.resetsAt) : NaN;
     // A refused model's own words, beside the engine's line, so a wrong reading of them shows.
     const detail = failure?.kind === "model_refused" ? failureText(failure.message) : null;
+    // The model choice an authentication is asked for, one line.
+    const choice =
+      failure?.kind === "auth_required" ? failureText(failure.choice, MODEL_TEXT_MAX_CHARS) : null;
     const failed = failure && {
       failureKind: FAILURE_KINDS[failure.kind],
       failureMessage:
         line ??
         (failure.kind === "model_refused" ? MODEL_REFUSED_LINE : failureText(failure.message)),
       ...(detail === null ? {} : { failureDetail: detail }),
+      ...(choice === null ? {} : { failureChoice: choice }),
       resetsAt: Number.isFinite(resetsAt) ? resetsAt : null,
     };
     if (turn.warnings.more > 0) {
@@ -896,6 +912,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         kind: "other",
         message: `No agent "${bot.agent}" is set up.`,
       });
+    }
+    // An agent that needs a chosen model, with none for this subscription: never started on a
+    // default of its own.
+    if (record.view((state) => whyNotRunnable(state, task)) === CHOICE_NEEDED_LINE) {
+      return finish(turn, "failed", { kind: "choice_needed" }, CHOICE_NEEDED_LINE);
     }
     const { canSteer } = adapter.capabilities();
     const subscription = bot.subscription ?? bot.agent;
