@@ -1,0 +1,330 @@
+// Files and pictures a bot hands over on the engine (docs/parity.md F-535, F-115, F-635). The bot's
+// agent made each in the bot's own folder; asked, the web host's scripted agent hands each over
+// with the engine's `send_file` tool, called over the engine's tool server with its session's
+// token, as an agent's program calls it. The conversation shows each call, and each file as a
+// message of its own, read back from the engine's store: a picture drawn, any other file a row
+// that saves it or opens it in the Work pane, a page or code also drawn under its message (#1370),
+// and the Files tab's "Sent in chat" lists all but the pictures.
+
+import { readFileSync } from "node:fs";
+import { expect, test, type Page } from "@playwright/test";
+import {
+  handedList,
+  handOver,
+  LEGS,
+  madeByBot,
+  MEADOW,
+  NOTE,
+  openTask,
+  RIDGE_PAGE,
+  STOPS,
+  twoPagePdf,
+} from "./handed.ts";
+import { seedBot, seedTask } from "./seed.ts";
+
+const HOST = process.env.CLAWTRATE_E2E_URL!;
+const PICTURE = "A picture the bot handed over";
+const PDF = twoPagePdf();
+
+/** Every request the page makes to any address but its own host's, from now on. */
+function elsewhere(page: Page): string[] {
+  const own = new URL(HOST).origin;
+  const seen: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.protocol !== "data:" && url.protocol !== "blob:" && url.origin !== own)
+      seen.push(request.url());
+  });
+  return seen;
+}
+
+/** The engine's send_file calls the conversation shows, one a file, each ended well. */
+async function expectCalls(page: Page, count: number): Promise<void> {
+  const calls = page.getByTestId("transcript").getByTestId("tool-call");
+  await expect(calls).toHaveCount(count);
+  const ids = await calls.evaluateAll((all) => all.map((call) => call.getAttribute("data-call")));
+  expect(ids).toEqual(Array.from({ length: count }, (_, index) => `send-file-${index + 1}`));
+  for (const call of await calls.all())
+    await expect(call).not.toHaveAttribute("data-status", /^(running|waiting|failed|skipped)$/);
+}
+
+test("F-535: a picture the bot hands over shows in the conversation as its exact bytes, opens larger and zooms", async ({
+  page,
+}) => {
+  const botId = await seedBot(HOST, "Pennywort");
+  await seedTask(HOST, botId, "Meadow picture");
+  madeByBot(botId, { "out/meadow.png": MEADOW });
+  const outside = elsewhere(page);
+  await openTask(page, HOST, "Pennywort", "Meadow picture");
+  await handOver(page, ["out/meadow.png"]);
+  await expectCalls(page, 1);
+
+  const picture = page.getByTestId("transcript").getByRole("img", { name: PICTURE });
+  await expect(picture).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("transcript").getByTestId("picture")).toHaveCount(1);
+  const drawn = await picture.evaluate((img: HTMLImageElement) => ({
+    src: img.src,
+    width: img.naturalWidth,
+  }));
+  expect(drawn.width).toBe(1600);
+  expect(drawn.src).toBe(`data:image/png;base64,${MEADOW.toString("base64")}`);
+
+  // Larger, fitted to the window below its actual size; Actual size and back; Escape gives it back.
+  await page.getByTestId("transcript").getByRole("button", { name: PICTURE }).click();
+  const viewer = page.getByRole("dialog", { name: PICTURE });
+  await expect(viewer.getByRole("img", { name: PICTURE })).toBeVisible();
+  const zoom = viewer.getByRole("group", { name: "Zoom" });
+  const level = zoom.locator("output");
+  await expect(zoom.getByRole("button", { name: "Fit" })).toHaveAttribute("aria-pressed", "true");
+  const fitted = Number((await level.textContent())!.replace("%", ""));
+  expect(fitted).toBeLessThan(100);
+  await zoom.getByRole("button", { name: "Actual size" }).click();
+  await expect(level).toHaveText("100%");
+  await expect(zoom.getByRole("button", { name: "Actual size" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await zoom.getByRole("button", { name: "Fit" }).click();
+  await expect(level).toHaveText(`${fitted}%`);
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+  await expect(page.getByTestId("transcript").getByRole("button", { name: PICTURE })).toBeFocused();
+
+  // Dark is the default; light and the phone width show it too, within the screen.
+  for (const theme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await expect(picture).toBeVisible();
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(picture).toBeVisible();
+  const box = (await page.getByTestId("transcript").getByTestId("picture").boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  await page.emulateMedia({ colorScheme: null });
+  expect(outside).toEqual([]);
+});
+
+test("F-115: a PDF and a text file the bot hands over show as rows that save their exact bytes, and are still there after a reload", async ({
+  page,
+}) => {
+  const botId = await seedBot(HOST, "Samphire");
+  await seedTask(HOST, botId, "Loop reviews");
+  madeByBot(botId, { "out/reviews-draft.pdf": PDF, "out/reviews.txt": NOTE });
+  await openTask(page, HOST, "Samphire", "Loop reviews");
+  await handOver(page, ["out/reviews-draft.pdf", "out/reviews.txt"]);
+  await expectCalls(page, 2);
+
+  const rows = page.getByTestId("transcript").getByTestId("bot-file");
+  await expect(rows.locator(".bot-file-name")).toHaveText(["reviews-draft.pdf", "reviews.txt"]);
+  const pdf = rows.filter({ hasText: "reviews-draft.pdf" });
+  // Its kind in words, then its size; never its media type.
+  await expect(pdf).toContainText(/PDF · \d+ (B|KB)/);
+  await expect(pdf).not.toContainText("application/");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    pdf.getByRole("button", { name: "Save reviews-draft.pdf" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("reviews-draft.pdf");
+  expect(readFileSync((await download.path())!)).toEqual(PDF);
+  await expect(pdf.getByRole("status")).toHaveText("Handed to your browser's downloads.");
+
+  // Opened again in a new page: the rows come from the engine's record.
+  await page.reload();
+  await openTask(page, HOST, "Samphire", "Loop reviews");
+  const again = page.getByTestId("transcript").getByTestId("bot-file");
+  await expect(again.locator(".bot-file-name")).toHaveText(["reviews-draft.pdf", "reviews.txt"]);
+
+  // Dark is the default; light and the phone width show it too, within the screen.
+  for (const theme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await expect(again.first()).toBeVisible();
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await again.first().scrollIntoViewIfNeeded();
+  const box = (await again.first().boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  await page.emulateMedia({ colorScheme: null });
+});
+
+test("F-115: a PDF or a text file the bot handed over opens in the Work pane, Download there gives its exact bytes, and the page fetches nothing elsewhere", async ({
+  page,
+}) => {
+  const botId = await seedBot(HOST, "Tormentil");
+  await seedTask(HOST, botId, "Loop reviews in the pane");
+  madeByBot(botId, { "out/reviews-draft.pdf": PDF, "out/reviews.txt": NOTE });
+  const outside = elsewhere(page);
+  await openTask(page, HOST, "Tormentil", "Loop reviews in the pane");
+  await handOver(page, ["out/reviews-draft.pdf", "out/reviews.txt"]);
+  const opener = (name: string) =>
+    page.getByTestId("transcript").getByRole("button", {
+      name: new RegExp(`^${name.replace(".", "\\.")}, .*Open in the Work pane\\.$`),
+    });
+
+  // The PDF: its pages, drawn on this device, one under another.
+  await opener("reviews-draft.pdf").click();
+  const reader = page.getByTestId("work-panel").getByTestId("artifact-reader");
+  await expect(reader).toHaveAttribute("data-body", "pdf", { timeout: 30_000 });
+  await expect(reader.getByRole("heading", { name: "reviews-draft.pdf" })).toBeVisible();
+  await reader.getByRole("button", { name: "About reviews-draft.pdf" }).click();
+  await expect(reader.locator(".info-tip-card")).toContainText("By Tormentil");
+  await expect(reader.locator(".pdf-page")).toHaveCount(2);
+  await expect(reader.getByTestId("pdf-page-input")).toHaveValue("1");
+  await expect(reader.locator(".pdf-page").first()).toHaveAttribute("aria-label", "Page 1 of 2");
+  await expect
+    .poll(() =>
+      reader
+        .locator(".pdf-canvas")
+        .first()
+        .evaluate((canvas) => (canvas as HTMLCanvasElement).width),
+    )
+    .toBeGreaterThan(0);
+  const [pdfDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    reader.getByRole("button", { name: "Download reviews-draft.pdf" }).click(),
+  ]);
+  expect(pdfDownload.suggestedFilename()).toBe("reviews-draft.pdf");
+  expect(readFileSync((await pdfDownload.path())!)).toEqual(PDF);
+
+  // The whole window, and Escape gives it back.
+  await reader.getByRole("button", { name: "Show in the whole window" }).click();
+  await expect(page.locator(".shell")).toHaveAttribute("data-wide", "true");
+  await expect(page.getByTestId("bot-list")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".shell")).not.toHaveAttribute("data-wide", "true");
+  await expect(reader.getByRole("button", { name: "Show in the whole window" })).toBeFocused();
+
+  // The text file: the code view with its lines, and its bytes as they came.
+  await opener("reviews.txt").click();
+  await expect(reader).toHaveAttribute("data-body", "code", { timeout: 30_000 });
+  await expect(reader.locator(".code-line .lc")).toHaveText(NOTE.trimEnd().split("\n"));
+  const [textDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    reader.getByRole("button", { name: "Download reviews.txt" }).click(),
+  ]);
+  expect(readFileSync((await textDownload.path())!, "utf8")).toBe(NOTE);
+
+  expect(outside).toEqual([]);
+});
+
+test("F-635: Sent in chat lists the files the bot handed over as the engine lists them, without its pictures, and opens each in the reader", async ({
+  page,
+}) => {
+  const botId = await seedBot(HOST, "Wormwood");
+  const key = await seedTask(HOST, botId, "Loop reviews sent in chat");
+  madeByBot(botId, {
+    "out/reviews-draft.pdf": PDF,
+    "out/meadow.png": MEADOW,
+    "out/reviews.txt": NOTE,
+  });
+  await openTask(page, HOST, "Wormwood", "Loop reviews sent in chat");
+  await handOver(page, ["out/reviews-draft.pdf", "out/meadow.png", "out/reviews.txt"]);
+  await expectCalls(page, 3);
+  await expect(page.getByTestId("transcript").getByTestId("bot-file")).toHaveCount(2);
+  await expect(page.getByTestId("transcript").getByRole("img", { name: PICTURE })).toBeVisible();
+
+  // The engine's own list of the task's handed files: the picture opens from the conversation.
+  const listed = await handedList(HOST, key);
+  expect(listed.total).toBe(2);
+  expect(listed.files.map(({ name, mimeType }) => [name, mimeType]).sort()).toEqual([
+    ["reviews-draft.pdf", "application/pdf"],
+    ["reviews.txt", "text/plain"],
+  ]);
+
+  // Sent in chat, in the Files tab, names what the engine listed, in its order.
+  const pane = page.getByTestId("work-panel");
+  if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
+  await pane.getByRole("tab", { name: "Files" }).click();
+  const group = page.getByTestId("sent-in-chat");
+  await expect(group.locator(".file-name")).toHaveText(listed.files.map((file) => file.name));
+
+  // A row opens the reader; Back comes back to it.
+  await group.getByRole("button", { name: /^reviews\.txt, / }).click();
+  const reader = pane.getByTestId("artifact-reader");
+  await expect(reader).toHaveAttribute("data-body", "code", { timeout: 30_000 });
+  await expect(reader.locator(".code-line .lc")).toHaveText(NOTE.trimEnd().split("\n"));
+  await reader.getByRole("button", { name: "Back to this task's files" }).click();
+  await expect(group.getByRole("button", { name: /^reviews\.txt, / })).toBeFocused();
+});
+
+test("#1370: a page, JSON and a table the bot hands over: the page drawn in its fence under its message with its script never run, the JSON coloured, each opening in its viewer in the pane", async ({
+  page,
+}) => {
+  const botId = await seedBot(HOST, "Bladderwort");
+  await seedTask(HOST, botId, "Ridge loop pages");
+  madeByBot(botId, {
+    "pages/ridge-loop.html": RIDGE_PAGE,
+    "pages/legs.json": LEGS,
+    "pages/stops.csv": STOPS,
+  });
+  const outside = elsewhere(page);
+  let windows = 0;
+  page.context().on("page", () => windows++);
+  await openTask(page, HOST, "Bladderwort", "Ridge loop pages");
+  await handOver(page, ["pages/ridge-loop.html", "pages/legs.json", "pages/stops.csv"]);
+  await expectCalls(page, 3);
+  const transcript = page.getByTestId("transcript");
+  await expect(transcript.getByTestId("bot-file").locator(".bot-file-name")).toHaveText([
+    "ridge-loop.html",
+    "legs.json",
+    "stops.csv",
+  ]);
+
+  // The page, under its message: drawn in a frame that allows nothing, its script not run.
+  const block = transcript.getByTestId("handed-page");
+  await block.scrollIntoViewIfNeeded();
+  await expect(block).toHaveAttribute("data-state", "drawn", { timeout: 30_000 });
+  await expect(block.getByTitle("Page: ridge-loop.html")).toHaveAttribute("sandbox", "");
+  const drawn = page.frameLocator('iframe[title="Page: ridge-loop.html"]').first();
+  await expect(drawn.getByRole("heading", { name: "Ridge loop" })).toBeVisible();
+  expect(await drawn.locator("body").getAttribute("data-ran")).toBeNull();
+  // Its link keeps its words and goes nowhere: no window opens, and nothing is fetched outside.
+  await drawn.getByText("trail's own page").click();
+
+  // The legs, as JSON: coloured, cut at 15 lines, and every line a press away.
+  const code = transcript.getByTestId("handed-code");
+  await code.scrollIntoViewIfNeeded();
+  await expect(code).toHaveAttribute("data-state", "shown", { timeout: 30_000 });
+  await expect(code.locator(".hljs-attr").first()).toBeVisible();
+  await expect(code.locator(".code-line")).toHaveCount(15);
+  const lines = LEGS.trimEnd().split("\n");
+  await code.getByRole("button", { name: `Show all ${lines.length} lines` }).click();
+  await expect(code.locator(".code-line")).toHaveCount(lines.length);
+
+  // In the pane: the page in the same fence with Source beside it, the JSON laid out, the table.
+  const reader = page.getByTestId("work-panel").getByTestId("artifact-reader");
+  await block.getByRole("button", { name: "Open ridge-loop.html in the Work pane" }).click();
+  await expect(reader).toHaveAttribute("data-body", "html", { timeout: 30_000 });
+  await expect(reader.getByTitle("Page: ridge-loop.html")).toHaveAttribute("sandbox", "");
+  await expect(
+    page.frameLocator(".artifact-page iframe").getByRole("heading", { name: "Ridge loop" }),
+  ).toBeVisible();
+  await reader.getByRole("tab", { name: "Source" }).click();
+  await expect(reader.locator(".code-view")).toContainText("trails.example/ridge-loop");
+
+  await transcript
+    .getByRole("button", { name: /^legs\.json, JSON, .* Open in the Work pane\.$/ })
+    .click();
+  await expect(reader).toHaveAttribute("data-body", "json", { timeout: 30_000 });
+  await expect(reader.getByRole("tab", { name: "Preview" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(reader.locator(".code-view[data-highlighted]")).toBeVisible();
+  await expect(reader.locator(".code-line")).toHaveCount(lines.length);
+  await reader.getByRole("tab", { name: "Source" }).click();
+  await expect(reader.locator(".code-line .lc").nth(1)).toHaveText(lines[1]!);
+
+  await transcript
+    .getByRole("button", { name: /^stops\.csv, CSV, .* Open in the Work pane\.$/ })
+    .click();
+  await expect(reader).toHaveAttribute("data-body", "table", { timeout: 30_000 });
+  await expect(reader.locator("thead th")).toHaveText(["stop", "km", "note"]);
+  await expect(reader.locator("tbody tr").nth(1).locator("td").nth(2)).toHaveText(
+    'Best view, "windy"',
+  );
+  await expect(reader.locator("tbody tr").nth(2).locator("td").nth(2)).toHaveText("");
+
+  expect(windows).toBe(0);
+  expect(outside).toEqual([]);
+});

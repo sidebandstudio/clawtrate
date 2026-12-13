@@ -7,6 +7,8 @@ import { AGENTS } from "@clawtrate/engine/wire";
 
 /** Long enough that only Stop ends the turn. */
 const WAIT_MS = 10 * 60_000;
+/** What the bot says once it has handed its files over. */
+export const HANDED_OVER = "That's everything I made.";
 
 /** The script a turn plays, by a word in its message. */
 export function scriptFor(text: string): ScriptStep[] {
@@ -42,6 +44,19 @@ export function scriptFor(text: string): ScriptStep[] {
     return [
       { type: "say", pieces: ["Working on it."] },
       { type: "pause", ms: WAIT_MS },
+    ];
+  // "hand over out/chart.png out/notes.txt": each file of the bot's folder handed to the person
+  // with the engine's `send_file`, one call after another, then a line.
+  const handed = /\bhand over\s+(\S.*)$/i.exec(text)?.[1]?.trim().split(/\s+/);
+  if (handed !== undefined)
+    return [
+      ...handed.map((path, index): ScriptStep => ({
+        type: "tool",
+        id: `send-file-${index + 1}`,
+        tool: "send_file",
+        input: { path },
+      })),
+      { type: "say", pieces: [HANDED_OVER] },
     ];
   return [{ type: "say", pieces: ["Hello", " from", " the", " scripted", " bot."] }];
 }

@@ -41,6 +41,7 @@ import { ON_ENGINE } from "../apps/desktop/src/engine/mode.ts";
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { processIdentity } from "../tools/dev-gateway/src/state-guard.ts";
+import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
 import { debuggingPort } from "./desktop-driver.ts";
 import { quitWithin, withCleanup } from "./quit.ts";
 import { dictionaryRequests, requestsSoFar } from "./net-log.ts";
@@ -359,6 +360,43 @@ test("makes a bot, gets its reply and makes a task on its engine, from its windo
   await expect
     .poll(async () => (await hello()).state.tasksByBot[botId]?.map((task) => task.key) ?? [])
     .toContain(key);
+});
+
+test("F-307: a PDF the bot hands over is drawn in the Work pane of the built window", async () => {
+  // Made in Juniper's own folder under the engine's home, as its agent writes a file; the scripted
+  // agent hands it over with the engine's send_file, over the engine's tool server.
+  const bot = (await hello()).state.bots.find((each) => each.name === "Juniper");
+  expect(bot, "the bot the test before made").toBeDefined();
+  const pdf = twoPagePdf();
+  const folder = join(USER_DATA, "engine", "bots", bot!.id, "out");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "reviews-draft.pdf"), pdf);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Juniper\b/ })
+    .click();
+  const transcript = page.getByTestId("transcript");
+  const composer = page.getByTestId("composer-input");
+  await composer.fill("Please hand over out/reviews-draft.pdf");
+  await composer.press("Enter");
+  await expect(transcript.getByText(HANDED_OVER, { exact: true })).toHaveCount(1, {
+    timeout: 30_000,
+  });
+  await transcript
+    .getByRole("button", { name: /^reviews-draft\.pdf, .*Open in the Work pane\.$/ })
+    .click();
+  const reader = page.getByTestId("work-panel").getByTestId("artifact-reader");
+  await expect(reader).toHaveAttribute("data-body", "pdf", { timeout: 30_000 });
+  await expect(reader.locator(".pdf-page")).toHaveCount(2);
+  await expect(reader.locator(".pdf-page").first()).toHaveAttribute("aria-label", "Page 1 of 2");
+  // Each page drawn by this window, on a canvas with pixels of its own.
+  await expect
+    .poll(() =>
+      reader
+        .locator(".pdf-canvas")
+        .evaluateAll((all) => all.map((canvas) => (canvas as HTMLCanvasElement).width > 0)),
+    )
+    .toEqual([true, true]);
 });
 
 test("starts with the update tracks compiled into the packaged app", async () => {
