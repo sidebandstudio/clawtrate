@@ -1230,6 +1230,8 @@ While any refusal shows, Send is disabled and its tooltip and description give t
 
 **Phone.** One row: attach, the text, the mode word when there is text, Stop, Send, each with a 44 px hit area. The mode word keeps its place and its menu opens as a sheet from the foot of the screen; touch and hold on Send opens the same sheet. The sheet is a `menu` with the same items, 52 px rows; tapping outside it or Escape closes it and returns focus to Send.
 
+**Phone, on the engine.** The engine decides what a message sent during a run does, so nothing is chosen from the sheet. The message steers the running turn when that turn takes one: its agent program can steer, and no Stop was asked. Otherwise it waits behind the turn. The mode word reads "Steer" or "Queue" to match, and the sheet offers only "Request a steer" or only "Queue after this turn", then "Start as new task". While a question is pending it offers "Hold until you answer", and "Queue after this turn" only when the turn takes no message. A queued row offers "Send now" only where the engine accepts it: no turn runs, or the running turn takes a message. A queued row without files also offers "Edit": the engine takes the message back, and its words and the tasks it links return to the field, only when the field is empty. Once the engine has started the message, it refuses, and nothing comes back. A queued message with files offers no "Edit", because the phone's draft holds only its own copies of files. (F-061, F-096, F-280)
+
 ## 16. Stop
 
 1. Pressing Stop, ⌘., or Escape in the composer, asks the gateway to stop the run and moves it to stopping. The phrase reads "Stopping…", Stop leaves the composer, and a message sent now is queued. (F-097, F-421)
