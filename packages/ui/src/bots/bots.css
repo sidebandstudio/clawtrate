@@ -3212,3 +3212,40 @@ pre.instructions-text {
 .settings-card-text > small[data-tone="warn"] {
   color: var(--warn);
 }
+
+.b-job-fact dd:has(> .b-job-document) {
+  flex-basis: 100%;
+  text-align: left;
+}
+
+.b-job-document {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+}
+
+.instructions-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.instructions-preview-head .b-group {
+  margin: 0;
+}
+
+.instructions-preview {
+  min-width: 0;
+  max-height: 50dvh;
+  padding: 14px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-md);
+  background: var(--bg-inset);
+  line-height: 1.55;
+}
+
+.instructions-preview .md > :is(h1, h2) {
+  font-size: var(--text-lg);
+}

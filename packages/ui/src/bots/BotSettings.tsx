@@ -43,7 +43,7 @@ import {
 } from "./words.ts";
 import { engineMachine } from "../format.ts";
 
-type View = "main" | "account" | "change" | "memory" | "instructions";
+type View = "main" | "account" | "change" | "memory" | "instructions" | "personality";
 
 export function BotSettings({
   bot,
@@ -265,7 +265,7 @@ export function BotSettings({
         {usagePage}
       </div>
     );
-  if (view === "instructions") {
+  if (view === "instructions" || view === "personality") {
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
         <BotInstructions
@@ -277,6 +277,7 @@ export function BotSettings({
           info={info}
           visible={visible}
           announce={announce}
+          personalityFirst={view === "personality"}
           onBack={() => go("main", "[data-bs='instructions']")}
         />
       </div>
@@ -404,6 +405,7 @@ export function BotSettings({
         {instructionsRow}
         <JobRow
           bot={bot}
+          onPersonality={() => go("personality")}
           connection={connection}
           info={info}
           visible={onScreen}

@@ -4,6 +4,10 @@ import {
   cleanJob,
   CHANGED_WHILE_CHOOSING,
   JOB_CHANGED,
+  isJobDocument,
+  MAX_INSTRUCTION_EDIT_BYTES,
+  utf8Bytes,
+  EDIT_PERSONALITY,
   jobDigest,
   NEEDS_A_JOB,
   gatewayStamp,
@@ -148,7 +152,8 @@ async function instruction(client: EngineClient, botId: string, name: Instructio
     hash,
     guide: "",
     text,
-    tooLong: false,
+    // The engine holds larger files than the editor can send. Keep their full text readable.
+    tooLong: utf8Bytes(text).length > MAX_INSTRUCTION_EDIT_BYTES,
     lines: text === "" ? 0 : text.split("\n").length,
     updatedAt: null,
   };
@@ -258,6 +263,7 @@ export const BOT_COMMANDS = {
     ) {
       throw new Error(JOB_CHANGED);
     }
+    if (isJobDocument(jobOf(text))) throw new Error(EDIT_PERSONALITY);
     if ((await writeFile(client, command.botId, JOB, `${job}\n`, hash)) === "changed") {
       throw new Error(JOB_CHANGED);
     }

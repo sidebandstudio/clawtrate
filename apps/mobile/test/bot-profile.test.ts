@@ -1111,6 +1111,13 @@ it("F-040 F-211 #2433: an empty job is one grey line, no job heading stands alon
     expect(texts()).toContain("What Pip remembers");
     expect(texts()).not.toContain("No notes yet");
 
+    // A full personality has its own reader. Never open it in the short job editor.
+    job = "# Trail planner\n\nPlan day hikes for our walking group.";
+    await draw();
+    expect(texts()).toContain("View personality");
+    expect(texts()).not.toContain(job);
+    expect(view!.root.findAllByProps({ testID: "bot-job-value" })).toHaveLength(0);
+
     // With the bot list not read on this connection, there's no job to show, and no heading.
     await draw({ ...client.state, discovery: { ...client.state.discovery, botsRead: null } });
     expect(texts()).not.toContain("What it's for");

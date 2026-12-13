@@ -6,14 +6,17 @@
 
 import {
   MAX_BOT_JOB_CHARS,
+  isJobDocument,
+  jobDigest,
   NEEDS_A_JOB,
   type Bot,
   type ConnectionState,
   type GatewayStamp,
   type HostInfo,
 } from "@clawtrate/core";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useBridge } from "../bridge.tsx";
+import { personalityExcerpt } from "./Personality.tsx";
 import { InPlaceField } from "./InPlace.tsx";
 import {
   askWords,
@@ -47,12 +50,14 @@ export function JobRow({
   info,
   visible,
   announce,
+  onPersonality,
 }: {
   bot: Bot;
   connection: ConnectionState;
   info: HostInfo;
   visible: boolean;
   announce: (text: string) => void;
+  onPersonality?: () => void;
 }) {
   const bridge = useBridge();
   const online = connection.status === "connected";
@@ -69,6 +74,11 @@ export function JobRow({
   const shown = read?.botId === bot.id && read.at === at ? read : null;
   const canEdit = canChangeJob(connection, info.readOnly) && shown !== null;
   const value = shown?.job ?? null;
+  const document = connection.engine && isJobDocument(value);
+  const excerpt = useMemo(
+    () => (document && value ? personalityExcerpt(value) : null),
+    [document, value],
+  );
   const scope = offerScope(shown?.stamp);
   const offer = useSetupOffer(scope, bot, value);
   return (
@@ -77,7 +87,22 @@ export function JobRow({
         <dt>{JOB_ROW}</dt>
         {/* A job longer than the row goes under its name, left-aligned (rule 6). */}
         <dd className="b-wrap-value">
-          {editing && shown ? (
+          {document ? (
+            <div className="b-job-document">
+              {excerpt && <span className="b-job-text">{excerpt}</span>}
+              {onPersonality && (
+                <button
+                  type="button"
+                  className="button"
+                  data-bs-job=""
+                  data-size="sm"
+                  onClick={onPersonality}
+                >
+                  View personality
+                </button>
+              )}
+            </div>
+          ) : editing && shown ? (
             <InPlaceField
               value={value ?? ""}
               label={`What ${bot.name} is for`}
@@ -91,6 +116,7 @@ export function JobRow({
                   botId: bot.id,
                   job: text,
                   stamp: shown.stamp,
+                  ...(connection.engine ? { expected: jobDigest(shown.job) } : {}),
                 });
                 // A first job is offered; an offer still standing follows the job's new text.
                 if (scope && offeredAfterSave(shown.job, offer)) offerSetup(scope, bot, job);

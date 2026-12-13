@@ -519,6 +519,7 @@ export function BotProfile({
                 bot={bot}
                 connection={state.connection}
                 scope={jobScope}
+                onPersonality={() => setDetail({ kind: "instruction", name: "SOUL.md" })}
                 load={() =>
                   ask("job", async () => {
                     const result = await send({ type: "readBotJob", botId: bot.id });

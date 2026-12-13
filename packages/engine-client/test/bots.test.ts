@@ -2,7 +2,9 @@
 import {
   canRemoveFolder,
   JOB_CHANGED,
+  EDIT_PERSONALITY,
   jobDigest,
+  MAX_INSTRUCTION_EDIT_BYTES,
   PICTURE_REFUSED,
   pictureDigest,
   PictureSaveRefused,
@@ -76,6 +78,46 @@ describe("a bot's files on the engine", () => {
       stamp: at,
     });
     expect(changed.outcome).toBe("changed");
+  });
+
+  it("F-627: a short edit cannot overwrite a full personality, even with its current digest", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me, "Wren", "Plans walks.");
+    const at = stamp(me.client);
+    const read = () => me.apply({ type: "readBotInstructions", botId, stamp: at });
+    const save = { type: "setBotJob", botId, stamp: at, job: "Plans hikes." } as const;
+    for (const job of ["# Trail guide\n\nRemember the weather.", "Long notes. ".repeat(60)]) {
+      const original = (await read())[1]!;
+      const content = job + "\n";
+      await me.apply({
+        type: "writeBotInstruction",
+        botId,
+        stamp: at,
+        name: "SOUL.md",
+        content,
+        expectedHash: original.hash,
+      });
+      await expect(me.apply({ ...save, expected: jobDigest("Plans walks.") })).rejects.toThrow(
+        JOB_CHANGED,
+      );
+      await expect(me.apply({ ...save, expected: jobDigest(job) })).rejects.toThrow(
+        EDIT_PERSONALITY,
+      );
+      await expect(me.apply(save)).rejects.toThrow(EDIT_PERSONALITY);
+      expect((await read())[1]!.text).toBe(content);
+    }
+  });
+
+  it("F-040: instructions larger than the editor can send stay readable in full", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me, "Wren", "Plans walks.");
+    const read = () => me.apply({ type: "readBotInstructions", botId, stamp: stamp(me.client) });
+    const { hash } = (await read())[1]!;
+    const text = "é".repeat(MAX_INSTRUCTION_EDIT_BYTES / 2) + "\nThe last line.";
+    await me.client.call("bot.file.write", { botId, name: "SOUL.md", text, hash });
+    expect((await read())[1]).toMatchObject({ tooLong: true, text });
   });
 
   it("saves a bot's picture held to the one Edit picture opened on, and deletes a bot with its files", async () => {
