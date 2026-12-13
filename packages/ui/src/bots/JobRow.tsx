@@ -5,6 +5,8 @@
 // Saving alone sends nothing.
 
 import {
+  JOB_CHANGED,
+  jobDigest,
   MAX_BOT_JOB_CHARS,
   NEEDS_A_JOB,
   type Bot,
@@ -57,14 +59,16 @@ export function JobRow({
   const bridge = useBridge();
   const online = connection.status === "connected";
   const [read, setRead] = useState<Read | null>(null);
-  const [editing, setEditing] = useState(false);
+  // The read the field opened on: its save is held to that job, never to one read since.
+  const [editing, setEditing] = useState<Read | null>(null);
+  const [reads, setReads] = useState(0);
   const at = connection.connectedAt;
   useEffect(() => {
     if (!visible || !online) return;
     return readBotJob(bridge, bot.id, ({ job, stamp }) =>
       setRead({ botId: bot.id, at, job, stamp }),
     );
-  }, [bridge, bot.id, at, visible, online]);
+  }, [bridge, bot.id, at, visible, online, reads]);
   // A read counts for the bot and the connection it was made on.
   const shown = read?.botId === bot.id && read.at === at ? read : null;
   const canEdit = canChangeJob(connection, info.readOnly) && shown !== null;
@@ -79,26 +83,33 @@ export function JobRow({
         <dd className="b-wrap-value">
           {editing && shown ? (
             <InPlaceField
-              value={value ?? ""}
+              value={editing.job ?? ""}
               label={`What ${bot.name} is for`}
               maxLength={MAX_BOT_JOB_CHARS}
               emptyWords={NEEDS_A_JOB}
               className="b-job-field"
               testId="bot-job-field"
               onSave={async (text) => {
-                const { job } = await bridge.invoke({
-                  type: "setBotJob",
-                  botId: bot.id,
-                  job: text,
-                  stamp: shown.stamp,
-                });
+                const { job } = await bridge
+                  .invoke({
+                    type: "setBotJob",
+                    botId: bot.id,
+                    job: text,
+                    stamp: editing.stamp,
+                    expected: jobDigest(editing.job),
+                  })
+                  .catch((error: unknown) => {
+                    // The other edit stays: read it, so the field opens on it next time.
+                    if (error instanceof Error && error.message === JOB_CHANGED) setReads(reads + 1);
+                    throw error;
+                  });
                 // A first job is offered; an offer still standing follows the job's new text.
-                if (scope && offeredAfterSave(shown.job, offer)) offerSetup(scope, bot, job);
+                if (scope && offeredAfterSave(editing.job, offer)) offerSetup(scope, bot, job);
                 setRead({ ...shown, job });
                 noteJobSaved(scope, bot.id, job);
                 announce("Saved");
               }}
-              onDone={() => setEditing(false)}
+              onDone={() => setEditing(null)}
             />
           ) : canEdit ? (
             <button
@@ -107,7 +118,7 @@ export function JobRow({
               data-bs-job=""
               data-empty={value === null || undefined}
               aria-label={`${JOB_ROW}: ${value ?? NOT_SET_YET}. Change`}
-              onClick={() => setEditing(true)}
+              onClick={() => setEditing(shown)}
             >
               {value ?? NOT_SET_YET}
             </button>
