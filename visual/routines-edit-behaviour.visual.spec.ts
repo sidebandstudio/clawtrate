@@ -860,6 +860,105 @@ test.describe("1440", () => {
     expect(await sentTypes(page, ROUTINE_WRITES)).toEqual(["updateRoutine"]);
   });
 
+  /**
+   * Every command the window invokes is logged by type and stamp, and the first reply of `type`
+   * is held until `releaseHeld()`: the host has answered, the window hasn't heard yet.
+   */
+  const holdFirstReply = (page: Page, type: string) =>
+    page.evaluate((type) => {
+      const w = window as unknown as {
+        clawtrateFixture: { invoke: (command: { type: string }) => Promise<unknown> };
+        invoked: { type: string; stamp?: unknown }[];
+        releaseHeld?: () => void;
+      };
+      w.invoked = [];
+      const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+      let held = false;
+      w.clawtrateFixture.invoke = (command) => {
+        w.invoked.push({ type: command.type, stamp: (command as { stamp?: unknown }).stamp });
+        const answer = invoke(command);
+        if (command.type !== type || held) return answer;
+        held = true;
+        return new Promise((resolve, reject) => {
+          w.releaseHeld = () => void answer.then(resolve, reject);
+        });
+      };
+    }, type);
+  const invoked = (page: Page, type: string) =>
+    page.evaluate(
+      (type) =>
+        (window as unknown as { invoked: { type: string; stamp?: unknown }[] }).invoked.filter(
+          (each) => each.type === type,
+        ),
+      type,
+    );
+  /** The held reply answers, and what waited on it runs to its end. */
+  const releaseAndDrain = async (page: Page) => {
+    await page.evaluate(() => (window as unknown as { releaseHeld(): void }).releaseHeld());
+    await page.waitForTimeout(500);
+  };
+  const zoneOf = (page: Page, id: string) =>
+    page.evaluate(
+      (id) =>
+        (window as unknown as { clawtrateFixture: { getState(): ClawtrateState } }).clawtrateFixture
+          .getState()
+          .routines.routines.find((each) => each.id === id)?.schedule.tz ?? null,
+      id,
+    );
+
+  for (const back of [false, true]) {
+    test(`F-196: a zone Save whose first read answers after another identity confirmed${back ? ", and the first again," : ""} writes nothing`, async ({
+      page,
+    }) => {
+      await open(page);
+      const gatewayId = await connectionValue(page, "gatewayId");
+      await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Otto" });
+      await view(page)
+        .getByTestId("routines-zone")
+        .getByRole("button", { name: "Change…" })
+        .click();
+      const dialog = page.getByTestId("routines-zone-dialog");
+      await dialog.getByLabel("Time zone").selectOption("Europe/Berlin");
+      await holdFirstReply(page, "readBotRoutines");
+      await dialog.getByRole("button", { name: "Save" }).click();
+      await expect.poll(async () => (await invoked(page, "readBotRoutines")).length).toBe(1);
+      await setConnection(page, { gatewayId: "another-gateway" });
+      await expect(dialog).toHaveCount(0);
+      if (back) await setConnection(page, { gatewayId });
+      await releaseAndDrain(page);
+      // Not one write from the closed dialog, sent or refused; the zone as it was; nothing said.
+      expect(await invoked(page, "updateRoutine")).toEqual([]);
+      expect(await zoneOf(page, "routine-backup")).toBe("America/New_York");
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByText(/Changed the time zone/)).toHaveCount(0);
+    });
+  }
+
+  test("F-196: a zone Save left when its first write is out: that one write, with its stamp, and no next", async ({
+    page,
+  }) => {
+    await open(page);
+    const before = {
+      gatewayId: await connectionValue(page, "gatewayId"),
+      target: await connectionTarget(page),
+    };
+    // Pip has two routines a zone change rewrites.
+    await view(page).getByRole("combobox", { name: "Bots" }).selectOption({ label: "Pip" });
+    await view(page).getByTestId("routines-zone").getByRole("button", { name: "Change…" }).click();
+    const dialog = page.getByTestId("routines-zone-dialog");
+    await dialog.getByLabel("Time zone").selectOption("Europe/Berlin");
+    await holdFirstReply(page, "updateRoutine");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect.poll(async () => (await invoked(page, "updateRoutine")).length).toBe(1);
+    await setConnection(page, { gatewayId: "another-gateway" });
+    await expect(dialog).toHaveCount(0);
+    await releaseAndDrain(page);
+    const writes = await invoked(page, "updateRoutine");
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.stamp).toEqual(before);
+    await expect(page.getByText(/Changed the time zone/)).toHaveCount(0);
+  });
+
   test("F-196: another identity on the same target closes an unsaved zone dialog, with nothing sent", async ({
     page,
   }) => {
