@@ -117,6 +117,13 @@ function senderOf(message: Message): NonNullable<TranscriptItem["sender"]> | nul
   return message.fromBot !== null ? "bot" : null;
 }
 
+/** What a reply answers, as the engine kept it when the reply was sent. */
+const answered = ({ messageId, text, from }: NonNullable<Message["replyTo"]>) => ({
+  id: messageId,
+  text: text === "" ? null : text,
+  sender: from,
+});
+
 /**
  * In a task its own bot started (`start_task`), the message that started it: the bot's brief,
  * which the engine stores in the person's place without `fromBot`. Only the task's first message,
@@ -161,6 +168,7 @@ function itemOf(message: Message, brief = false): TranscriptItem {
     ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
+    ...(message.replyTo === undefined ? {} : { replyTo: answered(message.replyTo) }),
     ...handedOf(message),
     // A line is drawn from its fields alone, never its fallback text.
     ...(line === null ? {} : { blocks: [], engineLine: line }),
@@ -263,6 +271,7 @@ function outgoing(message: Message, turn: Turn): OutgoingMessage {
     createdAt: message.createdAt,
     error: null,
     attachments: attachmentsOf(message),
+    ...(message.replyTo && { replyToId: message.replyTo.messageId }),
   };
 }
 
