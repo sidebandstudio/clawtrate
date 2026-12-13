@@ -5,7 +5,6 @@ import {
   type BridgeResultFor,
   type ClawtrateState,
   type Routine,
-  type RoutineRun,
   type RoutineWrite,
 } from "@clawtrate/core";
 import type { Read } from "../../../../packages/ui/src/routines/read.ts";
@@ -89,15 +88,6 @@ export function runTime(at: number, now: number, zone: string) {
     .formatToParts(at)
     .find((part) => part.type === "timeZoneName")?.value;
   return `${when(at, now, zone)} ${offset ?? zone}`;
-}
-
-export function runTask(state: ClawtrateState, run: RoutineRun) {
-  if (!run.sessionKey || state.discovery.status !== "ready") return undefined;
-  for (const bot of state.bots) {
-    const task = state.tasksByBot[bot.id]?.find((task) => task.key === run.sessionKey);
-    if (task) return task;
-  }
-  return undefined;
 }
 
 /** Include the connection's hello and the live cron changes that affect history. */
