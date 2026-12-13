@@ -5,6 +5,7 @@ import { WebSocket, WebSocketServer, type RawData } from "ws";
 import type { AgentWork } from "./agents/setup.ts";
 import type { DirectRequest } from "./bots/work.ts";
 import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
+import { briefOf } from "./devices/brief.ts";
 import { createPushNotifier, pushAllowed, pushKindOf } from "./devices/push.ts";
 import { LAN_HOST, type Lan } from "./lan/lan.ts";
 import { FOLLOW_PAGE } from "./log.ts";
@@ -922,10 +923,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const moment = record.view((state) => {
         const kind = pushKindOf(event, state);
         const botId = state.task(taskId)?.botId;
-        const bot = botId === undefined ? undefined : state.bot(botId);
-        return kind === undefined || bot === undefined
-          ? undefined
-          : { kind, botId: bot.id, botName: bot.name };
+        if (kind === undefined || botId === undefined || state.bot(botId) === undefined) {
+          return undefined;
+        }
+        const brief = targets.some(({ key }) => key !== null)
+          ? briefOf(event, state, kind)
+          : undefined;
+        return { kind, botId, ...(brief !== undefined && { brief }) };
       });
       if (moment === undefined) return;
       const now = clock.now();

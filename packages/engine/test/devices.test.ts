@@ -605,6 +605,7 @@ function narrowSession(record: EngineRecord, scopes: Scope[]): string {
     claimed: true,
     pushAddress: null,
     pushChoices: null,
+    pushKey: null,
   });
   return token;
 }

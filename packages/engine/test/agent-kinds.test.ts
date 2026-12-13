@@ -497,7 +497,7 @@ describe("migration 35", () => {
       before.map((row) => ({ ...row, failure_choice: null })),
     );
     // Migration 38 gives each item its times, none for one from before, 40 each message its
-    // reply, none, and 41 each item its changes, none.
+    // reply, none, and 42 each item its changes, none.
     const [messages, items, requests] = others;
     const unreplied = messages?.map((row) => ({ ...row, reply_json: null }));
     const untimed = items?.map((row) => ({

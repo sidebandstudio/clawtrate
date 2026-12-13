@@ -804,6 +804,14 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 41,
+    // The device's key for its notifications' briefs, given with its push address: its P-256
+    // public key and auth secret, base64url, as JSON; null when it gave none.
+    sql: `
+      ALTER TABLE devices ADD COLUMN push_key_json TEXT;
+    `,
+  },
+  {
+    version: 42,
     // A file-change work item's files as its last event carried them, which its step names; null
     // for any other item, and for one from before.
     sql: `

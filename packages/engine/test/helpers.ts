@@ -7,8 +7,11 @@ import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.
 /** Takes the work items' changes back out, for a test that stands in for a record from before them. */
 export const BEFORE_ITEM_CHANGES = "ALTER TABLE items DROP COLUMN changes_json;";
 
+/** Takes the push key's migration back out, for a test that stands in for a record from before it. */
+export const BEFORE_PUSH_KEY = `${BEFORE_ITEM_CHANGES} ALTER TABLE devices DROP COLUMN push_key_json;`;
+
 /** Takes the replies' references back out, for a test that stands in for a record from before them. */
-export const BEFORE_REPLIES = `${BEFORE_ITEM_CHANGES} ALTER TABLE messages DROP COLUMN reply_json; DROP INDEX receipts_by_started_message;`;
+export const BEFORE_REPLIES = `${BEFORE_PUSH_KEY} ALTER TABLE messages DROP COLUMN reply_json; DROP INDEX receipts_by_started_message;`;
 
 /** Takes the retries' table back out, for a test that stands in for a record from before it. */
 export const BEFORE_RETRIES = `${BEFORE_REPLIES} DROP TABLE retries; DROP TABLE turn_homes;`;
