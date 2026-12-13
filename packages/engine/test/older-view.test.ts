@@ -5,14 +5,31 @@
 // checked: a follow's snapshot, its catch-up, the live events, and a page of history.
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it } from "vitest";
-import type { EngineRecord, StoredEvent } from "../src/index.ts";
+import { describe, expect, it, vi } from "vitest";
+import { ENGINE_PROTOCOL, type EngineRecord, type StoredEvent } from "../src/index.ts";
 import { olderEvent, olderTurn, olderTurns } from "../src/older-view.ts";
 import type { Turn } from "../src/wire/frames.ts";
+import type * as Scopes from "../src/wire/scopes.ts";
 import { recordPath, testRecord } from "./helpers.ts";
-import { owner, serve, type Frame, type Peer } from "./socket.ts";
+import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
 
 const RESET = 50_000;
+
+// Two more credentials: one that may only read, one that may read and operate.
+const READER = "reader-secret-0c3e-4b1a-9d27-58f6";
+const OPERATOR = "operator-secret-3b8e-4f02-a6d1-7c95";
+vi.mock("../src/wire/scopes.ts", async (actual) => {
+  const real = await actual<typeof Scopes>();
+  return {
+    ...real,
+    credentialScopes: (credential: string, ownerSecret: string) =>
+      credential === READER
+        ? ["read"]
+        : credential === OPERATOR
+          ? ["read", "operate"]
+          : real.credentialScopes(credential, ownerSecret),
+  };
+});
 
 /** A record with Ada on Codex's own subscription, and the person's, runner's and worker's commits. */
 function engine(path = recordPath()) {
@@ -60,7 +77,16 @@ function engine(path = recordPath()) {
     record = testRecord(path, { newId: randomUUID });
     return record;
   };
-  return { record: () => record, ok, turns, stopOnLimit, failed, retry, reopen };
+  /** How many events the record holds. */
+  const written = () => {
+    const read = new DatabaseSync(path, { readOnly: true });
+    try {
+      return Number((read.prepare("SELECT count(*) AS n FROM events").get() as { n: number }).n);
+    } finally {
+      read.close();
+    }
+  };
+  return { record: () => record, ok, turns, stopOnLimit, failed, retry, reopen, written };
 }
 
 /** The next frame of `kind`, skipping the shell. */
@@ -317,5 +343,67 @@ describe("each delivery, to an older and a declared connection on one engine", (
     const bad = await understands(older, { retries: "yes" });
     expect(bad).toMatchObject({ ok: false, reason: "Bad call." });
     expect((await understands(older, {})).value).toEqual({ retries: false });
+  });
+});
+
+describe("saying it understands retries gives nothing", () => {
+  /** A connection with `credential`, welcomed with `scopes`. */
+  async function as(port: number, credential: string, scopes: string[]) {
+    const peer = await connect(port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+    expect(await peer.next()).toMatchObject({ t: "welcome", scopes });
+    return peer;
+  }
+  const command = async (peer: Peer, kind: string, payload: Record<string, unknown>) => {
+    peer.send({ t: "command", id: `c${++calls}`, kind, payload });
+    return next(peer, "result");
+  };
+
+  it("a connection that may only read, having said it, still may not cancel a pending retry: nothing changes", async () => {
+    const e = engine();
+    const f = e.failed();
+    const queued = e.retry(f.turnId, f.taskId);
+    const { port } = await serve(e.record());
+    const reader = await as(port, READER, ["read"]);
+    expect((await understands(reader, { retries: true })).value).toEqual({ retries: true });
+    const before = { snapshot: e.record().snapshot(f.taskId), written: e.written() };
+    expect(
+      await command(reader, "turn.retry.cancel", { turnId: f.turnId, retryTurnId: queued.id }),
+    ).toMatchObject({ ok: false, reason: "not allowed" });
+    expect(e.record().snapshot(f.taskId)).toEqual(before.snapshot);
+    expect(e.written()).toBe(before.written);
+  });
+
+  it("a connection that may operate, having said nothing, cancels it", async () => {
+    const e = engine();
+    const f = e.failed();
+    const queued = e.retry(f.turnId, f.taskId);
+    const { port } = await serve(e.record());
+    const operator = await as(port, OPERATOR, ["read", "operate"]);
+    expect(
+      await command(operator, "turn.retry.cancel", { turnId: f.turnId, retryTurnId: queued.id }),
+    ).toMatchObject({ ok: true });
+    expect(e.turns(f.taskId).map((turn) => turn.id)).toEqual([f.turnId]);
+    expect(e.turns(f.taskId)[0]?.retry).toMatchObject({ state: "cancelled", why: "cancelled" });
+  });
+
+  it("the owner, having said it, can't schedule or move a retry: unknown commands, nothing written", async () => {
+    const e = engine();
+    const f = e.failed();
+    const { port } = await serve(e.record());
+    const declared = await owner(port);
+    expect((await understands(declared, { retries: true })).value).toEqual({ retries: true });
+    const written = e.written();
+    for (const [kind, payload] of [
+      ["turn.retry.schedule", { turnId: f.turnId }],
+      ["turn.retry.move", { turnId: f.turnId, subscriptionId: "codex" }],
+    ] as const) {
+      expect(await command(declared, kind, payload)).toMatchObject({
+        ok: false,
+        reason: "unknown command",
+      });
+    }
+    expect(e.written()).toBe(written);
+    expect(e.turns(f.taskId)[0]?.retry).toBeUndefined();
   });
 });

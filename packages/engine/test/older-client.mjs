@@ -3,10 +3,12 @@
 // lines on stdin with JSON lines on stdout. Nothing here is the current client's.
 //   look         what the conversation draws: history, the outbox, and each run
 //   stop <run>   the app's Stop of a run
-//   again <id>   the app's Try again of a message
+//   again <id>   the app's Try again of a message; refused by the app itself before anything is
+//                sent, it says so by the release's own refusal (`NOT_TO_RETRY`), not by its words
 //   sent         every frame the app has sent, by `t` and `kind`
 import { createInterface } from "node:readline";
 import { WebSocket } from "ws";
+import { NOT_TO_RETRY } from "./packages/engine-client/src/commands/retry.ts";
 import { createEngineClient, createEngineSession } from "./packages/engine-client/src/index.ts";
 
 const [url, credential, taskId] = process.argv.slice(2);
@@ -52,8 +54,15 @@ for await (const line of createInterface({ input: process.stdin })) {
       await session.apply({ type: "stopRun", key: taskId, runId: arg });
       out({ done: true });
     } else if (what === "again") {
-      await session.apply({ type: "sendAgain", key: taskId, messageId: arg });
-      out({ done: true });
+      try {
+        await session.apply({ type: "sendAgain", key: taskId, messageId: arg });
+        out({ done: true });
+      } catch (error) {
+        out({
+          refused:
+            error instanceof Error && error.message === NOT_TO_RETRY ? "not-to-retry" : "other",
+        });
+      }
     } else out({ error: `Unknown line: ${line}` });
   } catch (error) {
     out({ error: error instanceof Error ? error.message : String(error) });

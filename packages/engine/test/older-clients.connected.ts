@@ -2,12 +2,28 @@
 // client, from its own sources, says its own hello, follows a task and folds it with its own code.
 // A retry of a turn stopped on a usage limit must leave it a truthful conversation: the original
 // message once, in its place, never waiting to be sent; no queued run left behind a cancellation;
-// the retry's run, once begun, with its Stop on that run alone; its Try again refused with nothing
-// written; and a message queued in the ordinary way waiting with its controls as ever. The pinned
-// releases are only checked here: no promise is made of which apps pair.
+// the retry's run, once begun, with its Stop on that run alone; its Try again refused by the app
+// itself before anything is sent; and a message queued in the ordinary way waiting with its controls as ever. The pinned
+// releases are only checked here: no promise is made of which apps pair. What is read is each
+// client's own record (history, outbox, runs, a Stop asked), not where the app draws its controls.
+//
+// Not part of `pnpm test`: it needs each release's sources prepared first, which needs the network.
+// CI prepares them and runs this once (the `test` job's first shard). To run it here:
+//   bash packages/engine/test/older-clients-prepare.sh /tmp/older-clients
+//   CLAWTRATE_OLDER_CLIENTS=/tmp/older-clients pnpm test:older-clients
+// The first line reads only the four packages each pinned commit needs (older-releases.json) into
+// that folder, from this checkout's remote; nothing is written into the checkout.
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { copyFileSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
+import {
+  cpSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
@@ -21,30 +37,36 @@ import { SECRET, serve } from "./socket.ts";
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const RESET = 50_000;
 
-/** The latest release when this was written, and an older one, by tag and commit. */
-const RELEASES = [
-  { tag: "v0.2.25", commit: "80c02e592050cd2eaf9ddfbaa063398798b046d9" },
-  { tag: "v0.2.18", commit: "08705c5dfd3488ba4cbff7f95221a01f18c662cb" },
-];
-
-const git = (...args: string[]) =>
-  execFileSync("git", args, { cwd: ROOT, maxBuffer: 256 * 1024 * 1024 });
+/** The latest release when this was written, and an older one, by tag and full commit. */
+const RELEASES = JSON.parse(
+  readFileSync(new URL("./older-releases.json", import.meta.url), "utf8"),
+) as { tag: string; commit: string }[];
 
 /**
- * A release's own packages, from its commit's tree alone, in a folder of their own: each finds
- * the others by name there, and the outside packages they need as installed here.
+ * A release's own packages, as `older-clients-prepare.sh` read them from its commit alone, copied
+ * into a folder of their own: each finds the others by name there, and the outside packages they
+ * need as installed here. Nothing is fetched here: sources not prepared, or of another commit,
+ * fail.
  */
-function release(commit: string): string {
-  try {
-    git("cat-file", "-e", `${commit}^{commit}`);
-  } catch {
-    // A shallow checkout, as CI's: that commit alone.
-    git("fetch", "--no-tags", "--depth=1", "origin", commit);
+function release(tag: string, commit: string): string {
+  const prepared = process.env.CLAWTRATE_OLDER_CLIENTS;
+  if (prepared === undefined) {
+    throw new Error("Set CLAWTRATE_OLDER_CLIENTS to the folder older-clients-prepare.sh made.");
+  }
+  const from = join(prepared, commit);
+  const head = existsSync(from)
+    ? execFileSync("git", ["-C", from, "rev-parse", "HEAD"], { encoding: "utf8" }).trim()
+    : null;
+  if (head !== commit) {
+    throw new Error(
+      `${tag} is not prepared as ${commit} in ${prepared} (found ${head ?? "none"}).`,
+    );
   }
   const dir = tempDir(`older-client-${commit.slice(0, 9)}-`);
   const packages = ["agents", "core", "engine", "engine-client"];
-  const tree = git("archive", commit, ...packages.map((name) => `packages/${name}`));
-  execFileSync("tar", ["-x", "-C", dir], { input: tree });
+  for (const name of packages) {
+    cpSync(join(from, "packages", name), join(dir, "packages", name), { recursive: true });
+  }
   const link = (name: string, to: string) => {
     mkdirSync(dirname(join(dir, "node_modules", name)), { recursive: true });
     symlinkSync(to, join(dir, "node_modules", name));
@@ -175,9 +197,9 @@ const once = (ids: string[], id: string) => ids.filter((each) => each === id).le
 describe.each(RELEASES)(
   "the app released as $tag, connected to this engine",
   { timeout: 120_000 },
-  ({ commit }) => {
+  ({ tag, commit }) => {
     it("keeps the original once and never waiting through a queued retry, its cancellation and a restart; ordinary queueing as ever", async () => {
-      const dir = release(commit);
+      const dir = release(tag, commit);
       const e = engine();
       const f = e.failed();
       const { port } = await serve(e.record());
@@ -221,8 +243,8 @@ describe.each(RELEASES)(
       expect(reread.outbox).toEqual([ordinary]);
     });
 
-    it("a begun retry's run has its Stop, on that run alone; its failure's Try again is refused with nothing written", async () => {
-      const dir = release(commit);
+    it("a begun retry's run has its Stop, on that run alone; its failure's Try again is refused by the app before anything is sent", async () => {
+      const dir = release(tag, commit);
       const e = engine();
       const f = e.failed();
       const retried = e.retry(f.turnId, f.taskId);
@@ -255,8 +277,21 @@ describe.each(RELEASES)(
         seen.runs.some((run) => run.id === retried.id && run.state === "failed"),
       );
       const anchor = ended.runs.find((run) => run.id === retried.id)!.anchor!;
+      // A known order, pinned rather than silent: the ended retry's run is the client's second,
+      // anchored on its own id, which no message has. Such a release draws an ended run with an
+      // unmatched anchor above the conversation's first message.
+      expect(ended.runs.map((run) => run.id)).toEqual([f.turnId, retried.id]);
+      expect(anchor).toBe(retried.id);
+      expect(ended.history).not.toContain(anchor);
+      // Its Try again: refused by the app itself, by its own refusal, before anything is sent.
+      const frames = async () =>
+        ((await older.ask("sent")) as { sent: { t: string }[] }).sent.filter(
+          (frame) => frame.t === "command",
+        ).length;
+      const commands = await frames();
       const written = e.written();
-      expect(await older.ask(`again ${anchor}`)).toMatchObject({ error: expect.any(String) });
+      expect(await older.ask(`again ${anchor}`)).toEqual({ refused: "not-to-retry" });
+      expect(await frames()).toBe(commands);
       expect(e.written()).toBe(written);
       expect(once(ended.history, f.messageId)).toBe(1);
     });
