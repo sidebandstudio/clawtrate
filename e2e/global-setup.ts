@@ -325,10 +325,7 @@ export default async function globalSetup() {
       if (cleaned) return reject(new Error("the run was interrupted"));
       child = spawn(process.execPath, [CLI, ...args, "--instance", instance], {
         cwd: ROOT,
-        env: {
-          ...cliEnv(),
-          ...(args.includes("clawtrate-memory") ? { FS_SAFE_NATIVE_MODE: "require" } : {}),
-        },
+        env: cliEnv(),
         stdio: ["ignore", "inherit", "inherit"],
       });
       child.once("error", reject);
@@ -388,8 +385,6 @@ export default async function globalSetup() {
     // Its desktop port is left free: e2e/computer-desktop.spec.ts serves it, in both sign-in kinds.
     await startInstance(
       name,
-      "--with-plugin",
-      "clawtrate-memory",
       "--with-images",
       "--with-message-tool",
       "--with-t3-code",

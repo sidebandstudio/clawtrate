@@ -28,8 +28,8 @@ import {
   type BotVoiceAnswer,
   type BridgeCommand,
   type GatewayStamp,
+  VOICE_GUIDE,
 } from "@clawtrate/core";
-import guide from "../../../../plugins/clawtrate-voice/voice.md?raw";
 
 export type VoiceParams = { voice: string | null; save: string | null };
 export const voiceParams = (params: URLSearchParams): VoiceParams => ({
@@ -58,7 +58,7 @@ export function voiceCommands(
       allowConversationAccess: params.voice !== "blocked" && params.voice !== "bothoff",
     },
     lastRanAt: params.voice === "blocked" || params.voice === "bothoff" ? null : now - 5 * 60_000,
-    guide: guide.trim(),
+    guide: VOICE_GUIDE,
   };
   const seed: BotVoice =
     params.voice === "missing"
