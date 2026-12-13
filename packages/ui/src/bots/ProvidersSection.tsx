@@ -92,9 +92,18 @@ export function useProvidersSection({
     );
   // The page shown now, for an answer that comes after the person moved on.
   const shownNow = useRef(shown);
+  // Whether Providers is the section on screen now, and Settings still open: false once it isn't.
+  const openNow = useRef(open);
   useEffect(() => {
     shownNow.current = shown;
+    openNow.current = open;
   });
+  useEffect(
+    () => () => {
+      openNow.current = false;
+    },
+    [],
+  );
   // Another engine connected: a removal sent to the one before, said or still waiting for its
   // answer, ends here, and holds nothing on this one.
   const placeSeen = useRef<Place>(connection);
@@ -130,6 +139,21 @@ export function useProvidersSection({
         document.querySelector<HTMLElement>("#b-section-title")
       )?.focus(),
     );
+  };
+
+  // A removal's answer, while the removed subscription's page is still the one chosen: back to the
+  // list. Focus moves only when it was left nowhere, as when the confirmation went with the page;
+  // wherever the person has put it since, it stays.
+  const leaveRemoved = () => {
+    setShown(null);
+    setEditing(false);
+    setAsking(false);
+    setError(null);
+    requestAnimationFrame(() => {
+      const at = document.activeElement;
+      if (at !== null && at !== document.body && at.isConnected) return;
+      document.querySelector<HTMLElement>("#b-section-title")?.focus();
+    });
   };
 
   const failed = (failure: unknown) => {
@@ -301,6 +325,8 @@ export function useProvidersSection({
       // connected: never on another machine's screen, its page or its focus.
       const ours = () =>
         removals.current === mine && samePlace(place, bridge.getState().connection);
+      // The removed subscription's page is still the one chosen, in Providers, on screen.
+      const stillOnIt = () => openNow.current && shownNow.current === account.id;
       setBusy(true);
       setRemoval(null);
       try {
@@ -315,9 +341,11 @@ export function useProvidersSection({
         if (!ours()) return;
         const folder = removed ? removed.folder : undefined;
         if (folder !== undefined) setRemoval({ folder, machine, place });
-        go(null);
+        if (stillOnIt()) leaveRemoved();
       } catch (failure) {
         if (!ours()) return;
+        // Said on its own page; once the person has moved on, only announced.
+        if (!stillOnIt()) return announce(errorText(failure));
         setAsking(false);
         failed(failure);
       } finally {
@@ -519,6 +547,9 @@ export function useProvidersSection({
     };
   }
 }
+
+const errorText = (failure: unknown) =>
+  failure instanceof Error ? failure.message : String(failure);
 
 /** The engine a screen's write went to: the host's target, and the engine's own id once known. */
 type Place = Pick<ConnectionState, "target" | "gatewayId">;

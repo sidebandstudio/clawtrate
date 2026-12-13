@@ -350,10 +350,10 @@ const HOME = "/srv/clawtrate/subscriptions/w";
 
 type Removals = {
   clawtrateFixture: {
-    invoke(command: { type: string }): Promise<unknown>;
+    invoke(command: { type: string; profileId?: string }): Promise<unknown>;
     setState(change: (state: ClawtrateState) => ClawtrateState): void;
   };
-  removals: ((answer: unknown) => void)[];
+  removals: { profileId: string; answer: (answer: unknown) => void }[];
 };
 
 /** Every removal from here on waits for its answer, given by `answerRemoval`, in pressed order. */
@@ -363,22 +363,47 @@ async function holdRemovals(page: Page) {
     held.removals = [];
     held.clawtrateFixture.invoke = (command) =>
       command.type === "disconnectAccount"
-        ? new Promise((resolve) => held.removals.push(resolve))
+        ? new Promise((answer) => held.removals.push({ profileId: command.profileId!, answer }))
         : Promise.resolve(undefined);
   });
 }
 
-/** The `index`-th removal pressed answers, its folder's outcome as given. */
+/** The `index`-th removal's subscription leaves the list, as the shell says once it is removed. */
+async function shellDrops(page: Page, index: number) {
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as Removals).removals.length))
+    .toBeGreaterThan(index);
+  await page.evaluate((index) => {
+    const held = window as unknown as Removals;
+    const { profileId } = held.removals[index]!;
+    held.clawtrateFixture.setState((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        accounts: state.accounts.accounts.filter((each) => each.id !== profileId),
+      },
+    }));
+  }, index);
+}
+
+/**
+ * The `index`-th removal pressed answers, its folder's outcome as given. As the client does, the
+ * answer comes after the shell has dropped the subscription, unless `shell` is false: an answer
+ * from a machine no longer connected changes nothing this one lists.
+ */
 async function answerRemoval(
   page: Page,
   index: number,
   folder: { outcome: string; home?: string },
+  shell = true,
 ) {
+  if (shell) await shellDrops(page, index);
   await expect
     .poll(() => page.evaluate(() => (window as unknown as Removals).removals.length))
     .toBeGreaterThan(index);
   await page.evaluate(
-    ([index, folder]) => (window as unknown as Removals).removals[index as number]!({ folder }),
+    ([index, folder]) =>
+      (window as unknown as Removals).removals[index as number]!.answer({ folder }),
     [index, folder] as const,
   );
 }
@@ -1124,6 +1149,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           said + (shown ? ` ${HOME}` : ""),
         );
         await expect(settings.getByTestId("removed-folder")).not.toContainText(/signed out/i);
+        // The list is the shell's: the subscription removed is no longer in it.
+        await expect(settings.locator('[data-account="codex:side"]')).toHaveCount(0);
         await picture(page, `providers-removed-${outcome}-dark-${size.name}.png`);
       }
     });
@@ -1153,7 +1180,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(title).toBeFocused();
       await expect(title).not.toHaveText("Providers");
       const before = await title.textContent();
-      await answerRemoval(page, 0, { outcome: "kept", home: HOME });
+      await answerRemoval(page, 0, { outcome: "kept", home: HOME }, false);
       await frames(page);
       await expect(title).toHaveText(before!);
       await expect(title).toBeFocused();
@@ -1189,9 +1216,70 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await answerRemoval(page, 1, { outcome: "deleted", home: HOME });
       const note = settings.getByTestId("removed-folder");
       await expect(note).toHaveText(FOLDER_LINES.deleted.replace("this Mac", "Ben's Mac"));
-      await answerRemoval(page, 0, { outcome: "kept", home: HOME });
+      await answerRemoval(page, 0, { outcome: "kept", home: HOME }, false);
       await frames(page);
       await expect(note).toHaveText(FOLDER_LINES.deleted.replace("this Mac", "Ben's Mac"));
+    });
+
+    test("a late answer on the same machine leaves the page the person went on to, its typed name and its focus", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page);
+      await holdRemovals(page);
+      await removeSide(page, settings);
+      // The shell drops the subscription before its answer comes, as the client waits for it.
+      await shellDrops(page, 0);
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+      await settings.locator('[data-account="claude:work"]').click();
+      await settings.locator('[data-bs="rename"]').click();
+      const field = settings.getByRole("textbox", { name: "Name" });
+      await field.fill("Studio");
+      await expect(field).toBeFocused();
+      await answerRemoval(page, 0, { outcome: "kept", home: HOME }, false);
+      await frames(page);
+      await expect(settings.locator("#b-section-title")).not.toHaveText("Providers");
+      await expect(field).toHaveValue("Studio");
+      await expect(field).toBeFocused();
+      await expect(settings.getByTestId("removed-folder")).toHaveCount(0);
+    });
+
+    test("a late answer after the person went to another section, or left Settings, changes nothing there", async ({
+      page,
+    }) => {
+      for (const away of ["section", "closed"] as const) {
+        const settings = await openProviders(page);
+        await holdRemovals(page);
+        await removeSide(page, settings);
+        await shellDrops(page, 0);
+        let kept: Locator;
+        if (away === "section") {
+          // At a narrow width the sections are listed behind Back.
+          const back = settings.getByRole("button", { name: "Back to settings" });
+          if (await back.isVisible()) await back.click();
+          await settings
+            .getByRole("button", { name: /^General/ })
+            .first()
+            .click();
+          kept = settings.locator("#b-section-title");
+          await expect(kept).not.toHaveText("Providers");
+          const general = await kept.textContent();
+          await kept.focus();
+          await answerRemoval(page, 0, { outcome: "kept", home: HOME }, false);
+          await frames(page);
+          await expect(kept).toHaveText(general!);
+          await expect(settings.getByTestId("removed-folder")).toHaveCount(0);
+        } else {
+          await page.keyboard.press("Escape");
+          await expect(settings).toHaveCount(0);
+          kept = page.getByTestId("composer-input");
+          await kept.focus();
+          await answerRemoval(page, 0, { outcome: "kept", home: HOME }, false);
+          await frames(page);
+          await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+          await expect(page.getByTestId("removed-folder")).toHaveCount(0);
+        }
+        await expect(kept).toBeFocused();
+      }
     });
 
     test("one with no bot on it asks once, then is removed in one write; an agent's own is never", async ({

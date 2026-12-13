@@ -20,8 +20,6 @@
         - button "Claude Code · Work, Team · 1 bot. Open.": Claude Code · Work Team · 1 bot
       - listitem:
         - button "Codex · Plus, 1 bot. Open.": Codex · Plus 1 bot
-      - listitem:
-        - button "Codex · Side project, No bots yet. Open.": Codex · Side project No bots yet
   - status
 - navigation "Bots":
   - button "Routines"
