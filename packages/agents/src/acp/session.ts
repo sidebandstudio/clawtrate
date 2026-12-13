@@ -52,8 +52,6 @@ interface Turn {
   readonly updates: TurnUpdates;
   /** Its prompt was sent: updates from now on are its own. */
   dispatched: boolean;
-  /** Stop was asked before the prompt was sent: it is not sent. */
-  stopWanted: boolean;
   /** `session/cancel` was sent. */
   stopping: boolean;
   readonly ended: Promise<void>;
@@ -67,7 +65,6 @@ const newTurn = (id: string): Turn => {
     id,
     updates: new TurnUpdates(id),
     dispatched: false,
-    stopWanted: false,
     stopping: false,
     ended,
     settle,
@@ -75,6 +72,9 @@ const newTurn = (id: string): Turn => {
 };
 
 type Ending = { outcome: "finished" | "stopped" } | { failure: TurnFailure };
+
+/** What a turn runs on, setting by setting; a value left out is not asked for. */
+type Wanted = readonly (readonly [SettingName, string | undefined])[];
 
 export class AcpSession implements AgentSession {
   readonly #agent: AcpAgent;
@@ -94,6 +94,9 @@ export class AcpSession implements AgentSession {
   #instructions: string | undefined;
   #turn: Turn | null = null;
   #unheard: AgentEvent[] = [];
+  /** The settings being written, one after another: a later write waits for those before it. */
+  #writing: Promise<unknown> = Promise.resolve();
+  #inFlight = 0;
   /** How many `config_option_update`s arrived: an answer to a set they overtook is older. */
   #configUpdates = 0;
   /** The session's mode as the person chose it, set again before each prompt. */
@@ -159,10 +162,15 @@ export class AcpSession implements AgentSession {
   }
 
   /** Sets the agent's mode, as one of the values its mode setting lists. */
+  /**
+   * Sets the session's mode, as one of the values its mode setting lists. While a turn is starting
+   * or running it is only kept, and the next turn sets and confirms it before its prompt.
+   */
   async setMode(value: string): Promise<void> {
     if (!this.#settings.mode) throw new Error(`${this.#agent.name} offers no mode to set`);
-    await this.#set("mode", value);
     this.#mode = value;
+    if (this.#turn) return;
+    await this.#serially(() => this.#set("mode", value));
   }
 
   subscribe(listener: (event: AgentEvent) => void): () => void {
@@ -179,17 +187,21 @@ export class AcpSession implements AgentSession {
     const turn = newTurn(input.turnId);
     this.#turn = turn;
     this.#emit({ type: "turn_started", turnId: turn.id });
-    const refused = await this.#applyChoice(input);
-    // The person's Stop while the turn was being set up wins over what the setting came to.
-    if (turn.stopWanted) return this.#end(turn, { outcome: "stopped" });
-    if (refused !== undefined) {
-      this.#end(turn, { failure: refused });
+    const plan = this.#wanted(input);
+    if ("refused" in plan) return this.#end(turn, { failure: plan.refused });
+    const failed = await this.#serially(() => this.#applyChoice(plan.wanted, turn));
+    if (failed?.kind === "no_answer") {
       // A set left unanswered may still be applied after a later one, in an order nothing proves:
-      // the process is retired and the session is closed. Reopening is not implemented here.
-      if (refused.kind === "no_answer") await this.close();
-      return;
+      // this process is ended, and the conversation is opened again with its settings confirmed.
+      this.#end(turn, { failure: failed });
+      return this.close();
     }
+    // Stopped, or closed, while it was being set up.
     if (this.#turn !== turn) return;
+    if (failed !== undefined) return this.#end(turn, { failure: failed });
+    // From here to the prompt's write nothing is awaited, so no update can come between them.
+    const refused = this.#confirmed(plan.wanted);
+    if (refused !== undefined) return this.#end(turn, { failure: refused });
     const prompt: TextBlock[] = [];
     const instructions = this.#instructions;
     if (instructions) {
@@ -218,10 +230,8 @@ export class AcpSession implements AgentSession {
   async interruptTurn(): Promise<void> {
     const turn = this.#turn;
     if (!turn) return;
-    if (!turn.dispatched) {
-      turn.stopWanted = true;
-      return turn.ended;
-    }
+    // Before its prompt is sent it ends now, and no further setting is written for it.
+    if (!turn.dispatched) return this.#end(turn, { outcome: "stopped" });
     if (!turn.stopping) {
       turn.stopping = true;
       this.#rpc.notify("session/cancel", { sessionId: this.#sessionId });
@@ -319,22 +329,37 @@ export class AcpSession implements AgentSession {
   }
 
   /**
-   * Sets what the turn runs on, then checks that the agent says it is in force: the refusal when
-   * the agent has no way to set it, does not list it, says no, or does not confirm it. Nothing is
-   * prompted on a refusal.
+   * What a turn runs on, or why it cannot run: the session's mode; the turn's model, else the
+   * session's (a bound agent runs on the session's alone, as its process is held to it); the
+   * turn's effort, else the session's. With no model anywhere, nothing is sent.
    */
-  async #applyChoice(input: TurnInput): Promise<TurnFailure | undefined> {
-    const { model, effort, fast } = input.choice ?? this.#input;
-    if (fast === true)
-      return { kind: "model_refused", message: `${this.#agent.name} has no faster mode` };
+  #wanted(input: TurnInput): { wanted: Wanted } | { refused: TurnFailure } {
+    const agent = this.#agent.name;
+    const refused = (message: string) => ({ refused: { kind: "model_refused" as const, message } });
+    const { choice } = input;
+    if (choice?.fast === true) return refused(`${agent} has no faster mode`);
+    const model = choice?.model ?? this.#input.model;
+    if (model === undefined) return refused(`No model is chosen for ${agent}, so nothing was sent`);
+    const bound = this.#agent.bind === undefined ? undefined : this.#input.model;
+    if (bound !== undefined && model !== bound)
+      return refused(
+        `${agent} is held to "${bound}" in this process: "${model}" needs a new session`,
+      );
     // The mode first: a mode, like an effort, can change the model.
-    const wanted: [SettingName, string | undefined][] = [
-      ["mode", this.#mode],
-      ["model", model],
-      ["effort", effort],
-    ];
+    return {
+      wanted: [
+        ["mode", this.#mode],
+        ["model", model],
+        ["effort", choice?.effort ?? this.#input.effort],
+      ],
+    };
+  }
+
+  /** Sets what the turn runs on where the agent says otherwise; the refusal when it cannot. */
+  async #applyChoice(wanted: Wanted, turn: Turn): Promise<TurnFailure | undefined> {
     try {
       for (const [name, value] of wanted) {
+        if (this.#turn !== turn) return undefined;
         if (value !== undefined && value !== this.#settings[name]?.current)
           await this.#set(name, value);
       }
@@ -344,8 +369,15 @@ export class AcpSession implements AgentSession {
         return { kind: "no_answer", step: error.step, message };
       return { kind: "model_refused", message };
     }
-    // A later setting can change an earlier one, as an effort can reset the model; and a value
-    // in force can stop being offered. Each must be in force and still listed.
+    return undefined;
+  }
+
+  /**
+   * Whether each wanted value is in force and still listed, as the agent last said: a later
+   * setting can change an earlier one, as an effort can reset the model, and a value in force can
+   * stop being offered. Called with nothing awaited between it and the prompt's write.
+   */
+  #confirmed(wanted: Wanted): TurnFailure | undefined {
     for (const [name, value] of wanted) {
       if (value === undefined) continue;
       const setting = this.#settings[name];
@@ -392,6 +424,17 @@ export class AcpSession implements AgentSession {
       this.#forgetAll();
       throw new Error(this.#unconfirmed(name, value, current));
     }
+  }
+
+  /** Runs `write` once every setting written before it is answered; at once when none is. */
+  #serially<T>(write: () => Promise<T>): Promise<T> {
+    const run = this.#inFlight === 0 ? write() : this.#writing.then(write);
+    this.#inFlight += 1;
+    this.#writing = run.then(
+      () => void (this.#inFlight -= 1),
+      () => void (this.#inFlight -= 1),
+    );
+    return run;
   }
 
   /** Takes what the agent says of its settings; a config option list says nothing of a model list. */

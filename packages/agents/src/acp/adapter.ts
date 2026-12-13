@@ -12,6 +12,7 @@ import { Secrets } from "../codex/scrub.ts";
 import { spawnCodex as spawnStdio, type CodexProcess } from "../codex/transport.ts";
 import { ProgramNotFoundError } from "../find.ts";
 import type { ProgramLaunch } from "../adapter.ts";
+import { THIS_HOST, type LaunchHost } from "../codex/launch.ts";
 import { acpLaunch, findAcpProgram, type AcpAgent } from "./launch.ts";
 import { AcpSession } from "./session.ts";
 
@@ -25,6 +26,8 @@ export interface AcpAdapterOptions {
   readonly start?: (launch: ProgramLaunch) => CodexProcess;
   /** Times each request's deadline and a stopped turn's wait; tests give their own. */
   readonly clock?: Clock;
+  /** The system the program runs on; tests give their own. */
+  readonly host?: LaunchHost;
 }
 
 export class AcpAdapter implements AgentAdapter {
@@ -57,15 +60,17 @@ export class AcpAdapter implements AgentAdapter {
     const { agent } = this.#options;
     if (input.permissionMode !== undefined)
       throw new Error(`${agent.name} does not offer the permission mode "${input.permissionMode}"`);
+    const host = this.#options.host ?? THIS_HOST;
+    const env = { ...input.env, ...this.#binding(input, host) };
     const scripted = this.#options.start !== undefined;
     const program = scripted
       ? (this.#options.programPath ?? agent.program)
-      : await findAcpProgram(agent, input.env, this.#options.programPath);
+      : await findAcpProgram(agent, env, this.#options.programPath, host);
     if (program === undefined)
       throw new ProgramNotFoundError(
         `${agent.name} is not installed: there is no \`${agent.program}\` on the PATH`,
       );
-    const launch = acpLaunch(agent, program, input);
+    const launch = acpLaunch(agent, program, { ...input, env }, host);
     let process: CodexProcess;
     try {
       process = (this.#options.start ?? spawnStdio)(launch);
@@ -79,5 +84,25 @@ export class AcpAdapter implements AgentAdapter {
     const session = new AcpSession(agent, process, input, this.#options.clock);
     await session.open(this.#options.version);
     return session;
+  }
+
+  /**
+   * The environment that binds every model call of the program to the session's model, for an
+   * agent that is bound. Without a model nothing is bound, and the session sends no prompt. A
+   * model that cannot be bound, or a setup of the program's own that could undo the binding, and
+   * the program is not started.
+   */
+  #binding(input: OpenSessionInput, host: LaunchHost): Readonly<Record<string, string>> {
+    const { agent } = this.#options;
+    if (agent.bind === undefined || input.model === undefined) return {};
+    const override = agent.bindingOverride?.(input.env, host);
+    if (override !== undefined)
+      throw new Error(
+        `${agent.name} is not started: its setup at ${override} can send a call to another model than the one chosen`,
+      );
+    const binding = agent.bind(input.model);
+    if (binding === undefined)
+      throw new Error(`${agent.name} cannot be held to the model "${input.model}"`);
+    return binding;
   }
 }

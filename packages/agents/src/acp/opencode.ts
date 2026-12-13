@@ -5,7 +5,10 @@
 // The reading is written from T3 Code's (packages/provider-acp-registry/src/server/opencodeAcp.ts,
 // commit c1c461d0, MIT): the same form it recognises, and the same content it sends back.
 
+import { userInfo } from "node:os";
+import { posix, win32 } from "node:path";
 import type { RequestAnswer, RequestOption } from "../adapter.ts";
+import type { LaunchHost } from "../codex/launch.ts";
 import { cleanText } from "../text.ts";
 import { ASK_LABEL_MAX_CHARS, type FormQuestion, type QuestionForm } from "./asks.ts";
 import type { AcpAgent } from "./launch.ts";
@@ -99,11 +102,84 @@ export function openCodeQuestions(request: unknown): QuestionForm | undefined {
   };
 }
 
+/** The variable OpenCode reads a configuration from, merged over the person's own files. */
+export const OPENCODE_BINDING_VARIABLE = "OPENCODE_CONFIG_CONTENT";
+
+/** OpenCode's own agents, each of which can name a model of its own. */
+export const OPENCODE_AGENTS: readonly string[] = [
+  "build",
+  "plan",
+  "general",
+  "explore",
+  "compaction",
+  "title",
+  "summary",
+];
+
+/**
+ * Every model call of this OpenCode process on `model` ("provider/model"): the main and the small
+ * model, each of its own agents, only that provider, and only that model of it, so an agent of the
+ * person's that names another model finds none. Nothing in the person's files changes.
+ */
+export function openCodeBinding(model: string): Record<string, string> | undefined {
+  const slash = model.indexOf("/");
+  if (slash <= 0 || slash === model.length - 1) return undefined;
+  const provider = model.slice(0, slash);
+  const agent = Object.fromEntries(OPENCODE_AGENTS.map((name) => [name, { model }]));
+  const binding = {
+    model,
+    small_model: model,
+    enabled_providers: [provider],
+    provider: { [provider]: { whitelist: [model.slice(slash + 1)] } },
+    agent,
+  };
+  return { [OPENCODE_BINDING_VARIABLE]: JSON.stringify(binding) };
+}
+
+const variable = (env: Readonly<Record<string, string>>, name: string) =>
+  Object.entries(env).find(([key]) => key.toUpperCase() === name.toUpperCase())?.[1];
+
+/**
+ * OpenCode reads an administrator's setup after the binding, which can change where a call goes:
+ * the first such file there is, by its path alone. Its folder is the one OpenCode names for this
+ * system, or the one its variable names.
+ */
+export function openCodeOverride(
+  env: Readonly<Record<string, string>>,
+  host: LaunchHost,
+  user: () => string = () => userInfo().username,
+): string | undefined {
+  const windows = host.platform === "win32";
+  const join = windows ? win32.join : posix.join;
+  const folder =
+    variable(env, "OPENCODE_TEST_MANAGED_CONFIG_DIR") ??
+    (windows
+      ? join(variable(env, "ProgramData") ?? "C:\\ProgramData", "opencode")
+      : host.platform === "darwin"
+        ? "/Library/Application Support/opencode"
+        : "/etc/opencode");
+  const files = [join(folder, "opencode.json"), join(folder, "opencode.jsonc")];
+  if (host.platform === "darwin") {
+    const plist = "ai.opencode.managed.plist";
+    let name: string | undefined;
+    try {
+      name = user();
+    } catch {
+      name = undefined;
+    }
+    if (name) files.push(join("/Library/Managed Preferences", name, plist));
+    files.push(join("/Library/Managed Preferences", plist));
+  }
+  return files.find((file) => host.exists(file));
+}
+
 export const OPENCODE: AcpAgent = {
   kind: "opencode",
   name: "OpenCode",
   program: "opencode",
   args: ["acp"],
   canResumeAfterRestart: true,
+  bind: openCodeBinding,
+  bindingOverride: openCodeOverride,
   questionForm: openCodeQuestions,
 };
