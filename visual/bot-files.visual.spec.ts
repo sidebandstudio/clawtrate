@@ -2,8 +2,8 @@
 // row with a document icon, the file's name and size, and Save. Each state
 // matches its baseline at 1440 and phone width in both themes: ready, too
 // large, not handed over, failed, saving and saved. The scene is written in the
-// gateway's own shapes (apps/desktop/src/fixture/bot-files.ts); the live check
-// is e2e/ui-bot-files.spec.ts.
+// gateway's own shapes (apps/desktop/src/fixture/bot-files.ts); the live check,
+// on the engine, is e2e-engine/handed-files.spec.ts.
 import { test, type Page } from "@playwright/test";
 import { reviewsDraftPdf } from "../tools/dev-gateway/src/scripted-files.ts";
 import {
