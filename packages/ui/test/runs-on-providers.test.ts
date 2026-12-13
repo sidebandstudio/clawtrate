@@ -624,7 +624,29 @@ describe("where new bots start, and where a removed one's bots move", () => {
     expect(RUNS_ON_WORDS.removeTitle("Claude Code\u00a0·\u00a0Work")).toBe(
       "Remove Claude Code\u00a0·\u00a0Work?",
     );
-    expect(RUNS_ON_WORDS.signInAgain).toBe("Adding it back means signing in again.");
+    expect(RUNS_ON_WORDS.keepsFolders).toBe(
+      "Clawtrate keeps folders that may contain your files. Sign-in data may stay on this machine.",
+    );
+    // What became of the folder, one line an outcome, on the machine named: none says signed out.
+    const said = Object.fromEntries(
+      Object.entries(RUNS_ON_WORDS.folderAfter).map(([outcome, line]) => [
+        outcome,
+        line("Ada's Mac"),
+      ]),
+    );
+    expect(said).toEqual({
+      deleted:
+        "Subscription removed. Clawtrate deleted the empty folder on Ada's Mac. You may still be signed in.",
+      gone: "Subscription removed. Its folder on Ada's Mac was already gone. You may still be signed in.",
+      kept: "Subscription removed. Clawtrate kept the folder on Ada's Mac because it may contain your files. Sign-in data may still be there.",
+      given:
+        "Subscription removed. Clawtrate left the folder you chose on Ada's Mac untouched. Sign-in data may still be there.",
+      unchecked:
+        "Subscription removed. Clawtrate couldn't check the folder on Ada's Mac. You may still be signed in.",
+      unknown:
+        "Subscription removed. Clawtrate couldn't confirm whether the folder on Ada's Mac was removed. You may still be signed in.",
+    });
+    for (const line of Object.values(said)) expect(line).not.toMatch(/signed out|signs? you out/i);
   });
 
   it("moves them to the agent's own when it is the one new bots start on", () => {
