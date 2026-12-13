@@ -53,6 +53,8 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.remove": "manage",
   "checkin.run": "operate",
   "settings.set": "manage",
+  // Settles an import.start whose answer never came, by its own id: see `import.started`.
+  "import.settle": "manage",
 };
 
 /** The scope each read kind needs. A kind not here is refused, as for commands. */
@@ -71,6 +73,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "import.homes": "manage",
   "import.preview": "manage",
   "import.result": "manage",
+  // What became of an import.start, by its command's exact id: started, refused, settled or none yet.
+  "import.started": "manage",
   "task.file": "read",
   "checkins.list": "read",
   "checkin.get": "read",

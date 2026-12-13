@@ -7,7 +7,7 @@ import type { ClawtrateBridge } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import type * as React from "react";
 import { createElement } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   pairedDevicesHost,
   type DevicesOn,
@@ -40,6 +40,17 @@ vi.mock("../src/bots/Dialog.tsx", async () => {
   };
 });
 const { PairedDevices } = await import("../src/setup/PairedDevices.tsx");
+
+// The component reads where the keyboard is (`document.activeElement`); no page here, so nothing is
+// focused. Where focus goes is checked in paired-devices-focus.test.ts.
+const hadDocument = "document" in globalThis;
+beforeAll(() => {
+  if (!hadDocument)
+    (globalThis as { document?: unknown }).document = { body: {}, activeElement: null };
+});
+afterAll(() => {
+  if (!hadDocument) delete (globalThis as { document?: unknown }).document;
+});
 
 const AT = Date.UTC(2026, 0, 1, 12, 11, 10);
 
