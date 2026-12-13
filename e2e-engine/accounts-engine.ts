@@ -132,9 +132,10 @@ export async function startAccountsEngine(signedIn: Record<Agent, boolean>) {
       end: async () => ended({ code: null, signal: "SIGTERM", started: true }),
       address: Promise.resolve(pick(SIGN_IN_ADDRESS)),
       write(text) {
+        // Every write is kept, a second one too: the check sees it, though it goes nowhere.
+        written.push(text);
         if (took) return false;
         took = true;
-        written.push(text);
         // As the program does: a code it takes signs it in, then it ends.
         if (paste.takes) signed.claude = true;
         queueMicrotask(() => ended({ code: paste.takes ? 0 : 1, signal: null, started: true }));

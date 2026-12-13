@@ -21,6 +21,9 @@ import {
 import { STARTER_BOTS } from "../packages/core/src/starter-bots.ts";
 import { command } from "./seed.ts";
 
+/** The ask New bot sends a bot made with a job, as its first message (`MADE_SETUP_ASK`). */
+const SETUP_ASK = "Set yourself up for the job you were made for.";
+
 /** A bot made as New bot makes one, on the agent's default subscription; its id. */
 async function makeBot(url: string, name: string, provider: "claude" | "codex") {
   const { botId } = await command<{ botId: string }>(url, ({ connection }) => ({
@@ -62,7 +65,9 @@ test("a bot moved to Claude Code from its Runs on sheet is on Claude Code's defa
   try {
     const url = await engine.openAsOwner(page);
     const botId = await makeBot(url, "Tamsin", "codex");
-    expect(engine.owner.bot(botId)).toMatchObject({ agent: "codex", subscription: "codex" });
+    await expect
+      .poll(() => engine.owner.bot(botId))
+      .toMatchObject({ agent: "codex", subscription: "codex" });
 
     await page
       .getByTestId("bot-list")
@@ -150,9 +155,19 @@ test("F-034 F-472: New bot lists two named subscriptions of one agent, makes the
     const botId = wrenna()!.id;
     expect(engine.owner.bot(botId)).toMatchObject({ agent: "claude", subscription: added.Work });
 
-    // Its first turn: Claude Code, in Work's own folder, which the engine made in its home.
+    // Its first turn is the ask New bot sends a bot made with a job, and nothing else is sent.
+    await expect(
+      page.getByTestId("bot-list").getByRole("button", { name: /^Wrenna\b/ }),
+    ).toHaveAttribute("aria-current", "true");
+    const transcript = page.getByTestId("transcript");
+    await expect(transcript.locator('.msg[data-role="user"]')).toHaveText([SETUP_ASK]);
+    await expect(transcript.getByText(REPLY, { exact: true })).toHaveCount(1);
+    // Settled in the engine: its one task's turn has ended.
+    await expect
+      .poll(() => (engine.owner.state.tasksByBot[botId] ?? []).map((task) => task.status))
+      .toEqual(["done"]);
+    // It ran on Claude Code, in Work's own folder, which the engine made in its home.
     const folder = join(realpathSync(engine.home), "subscriptions", added.Work!);
-    await say(page, "What's on this week?");
     expect(engine.opened).toEqual([{ agent: "claude", home: folder }]);
 
     await engine.close();
@@ -171,7 +186,15 @@ test("F-034 F-472: New bot lists two named subscriptions of one agent, makes the
       },
       { name: "Work", home: folder, home_made: 1 },
     ]);
-    expect(turnsOf(engine, botId)).toEqual([{ status: "finished", subscription: added.Work }]);
+    // One turn, finished on Work, for the ask New bot sent.
+    expect(
+      engine.record(
+        `SELECT turns.status, turns.subscription_id AS subscription, messages.role, messages.text
+           FROM turns JOIN tasks ON tasks.id = turns.task_id
+           JOIN messages ON messages.id = turns.message_id WHERE tasks.bot_id = ?`,
+        botId,
+      ),
+    ).toEqual([{ status: "finished", subscription: added.Work, role: "person", text: SETUP_ASK }]);
   } finally {
     await engine.remove();
   }
@@ -257,6 +280,11 @@ test("F-474: from a paired app, the code pasted back reaches Claude Code's sign-
 }) => {
   const engine = await startAccountsEngine({ claude: false, codex: false });
   try {
+    // Every frame the page receives, from before it opens.
+    const received: string[] = [];
+    page.on("websocket", (socket) =>
+      socket.on("framereceived", (frame) => received.push(String(frame.payload))),
+    );
     const { rows, frames } = await pairedFirstRun(page, engine);
     await rows.claude.getByRole("button", { name: "Sign in", exact: true }).click();
     const field = rows.claude.getByRole("textbox", { name: "Paste the code" });
@@ -286,6 +314,9 @@ test("F-474: from a paired app, the code pasted back reaches Claude Code's sign-
     await expect(rows.claude).toHaveAttribute("data-state", "ready");
     await expect(rows.claude.getByRole("status")).toHaveText("Ready");
     await expect(rows.claude.getByText("Your Claude plan", { exact: true })).toBeVisible();
+    // Nothing sent the code back to the page.
+    expect(received.length).toBeGreaterThan(0);
+    expect(received.filter((frame) => frame.includes(PASTED))).toEqual([]);
   } finally {
     await engine.remove();
   }
@@ -415,8 +446,15 @@ test("F-676: the first New bot with Sol and Keeper ticked makes three bots, each
       })) as { text: string };
       expect(job.text.replace(/\n$/, "")).toBe(starter.job);
     }
-    // Nothing was sent to any of them: no agent session was opened.
+    // Settled, and nothing started on its own: no agent session, and in the engine no task of
+    // theirs is busy or has a message.
     expect(engine.opened).toEqual([]);
+    for (const id of Object.values(ids)) {
+      for (const task of engine.owner.state.tasksByBot[id] ?? []) {
+        expect(task.status).toBe("idle");
+        expect(task.preview ?? "").toBe("");
+      }
+    }
 
     // Keeper's empty conversation says what to ask it, from its starter's job.
     await page
