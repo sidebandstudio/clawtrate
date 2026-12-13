@@ -3,15 +3,13 @@
 // for real over a real engine session and test socket, with one added subscription; what crosses
 // the socket is the count. A reconnect while it is open asks nothing more, a closed Settings asks
 // nothing, and one opened while the engine is away asks once it is back.
-import { mkdtempSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { createElement } from "react";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { parseBridgeCommand, type ClawtrateBridge, type ClawtrateState } from "@clawtrate/core";
 import { createEngineSession, RETRY_FIRST_MS } from "../../engine-client/src/index.ts";
 import { engine, peer, until, type Peer } from "../../engine-client/test/engine.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Settings, type SettingsSection } from "../src/Settings.tsx";
 
@@ -63,7 +61,7 @@ async function engineWithWork() {
   await me.client.sendingNew("subscription.add", {
     agent: "codex",
     name: "Work",
-    home: mkdtempSync(join(tmpdir(), "providers-work-")),
+    home: tempDir("providers-work-"),
   });
   const work = await until(
     me.client,
