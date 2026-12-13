@@ -280,9 +280,20 @@ function TaskTranscript({
   children: ReactNode;
 }) {
   const normal = state === "normal";
+  // Leaving the messages, the scroller lets go of where they were followed or read to, before the
+  // state is drawn: its floor and its scroll would keep a long chat's height and put the state,
+  // and what it offers, above the view. The messages, when they come back, put themselves.
+  const scroller = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!element || normal) return;
+    element.style.removeProperty("--follow-floor");
+    element.scrollTop = 0;
+  }, [normal]);
   return (
     <div className="transcript-wrap" ref={wrap}>
       <div
+        ref={scroller}
         className="transcript"
         tabIndex={normal ? 0 : undefined}
         role={normal ? "region" : undefined}
