@@ -296,8 +296,14 @@ test("F-282: Start as new task runs the message in a new task under the same bot
   await expect(made).toHaveCount(1);
   await made.click();
   await expect(made).toHaveAttribute("aria-current", "true");
-  await expect(said(page, "Plan the next restore test.")).toHaveCount(1);
   await expect(said(page, HELLO)).toHaveCount(1);
+  // The task is named from its message, so its heading has the same words as the message.
+  await expect(transcript(page).getByRole("heading", { level: 1 })).toHaveText(
+    "Plan the next restore test.",
+  );
+  await expect(transcript(page).locator('.msg[data-role="user"]')).toHaveText([
+    "Plan the next restore test.",
+  ]);
 });
 
 test("F-058: two tasks of one bot run at the same time", async ({ page }) => {
