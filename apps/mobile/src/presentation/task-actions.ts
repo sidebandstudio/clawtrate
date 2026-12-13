@@ -6,7 +6,6 @@
 // components/TaskActions.tsx draws it. Pure, so the unit tests cover it.
 
 import {
-  namedInAutoLabel,
   type ArchivedTask,
   type ConnectionState,
   type GatewayStamp,
@@ -30,17 +29,19 @@ export type HeldTaskAction = "rename" | "regenerate" | "mark" | "copy" | "archiv
 
 /**
  * Copy link is available for a conversation the gateway lists, including on read access.
- * Regenerate name follows Rename for tasks Clawtrate made. A bot's main row offers only Copy link.
+ * Regenerate name follows Rename on the engine (`engine`, the connection's own word), as on the
+ * desktop: every task there is one Clawtrate made, and its session is its id. A bot's main row
+ * offers only Copy link.
  */
 export function heldTaskActions(
   task: Task,
   writes: boolean,
   liveWrite: boolean,
   listed: readonly Task[],
+  engine: boolean,
 ): HeldTaskAction[] {
   return taskMenuItems(task, writes && !task.isMain).flatMap<HeldTaskAction>((item) => {
-    if (item === "rename" && liveWrite && task.sessionId && namedInAutoLabel(task.key))
-      return ["rename", "regenerate"];
+    if (item === "rename" && engine && liveWrite && task.sessionId) return ["rename", "regenerate"];
     if (item === "pin" || (item === "copy" && !linkOffered(task, listed))) return [];
     return [item];
   });

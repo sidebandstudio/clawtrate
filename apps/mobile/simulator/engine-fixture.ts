@@ -14,6 +14,7 @@ import {
   type AgentLook,
   type AgentModel,
   type AgentSession,
+  type NameTaskInput,
   type OpenSessionInput,
   type ScriptStep,
   type ToolServer,
@@ -104,6 +105,10 @@ function goneOn(cwd: string): number {
     return 0;
   }
 }
+
+/** The person's message of the one task the bots' agent names (F-648), and the name it gives. */
+export const ENGINE_NAME_FROM = "Which beds get the spring compost first?";
+export const ENGINE_NEW_NAME = "Spring compost order";
 
 /** The job of a bot whose sessions answer with `ENGINE_DRAFT_REPLY`. */
 export const ENGINE_DRAFTER = "Drafts replies about the garden for other places.";
@@ -504,6 +509,14 @@ function askingLate(session: AgentSession, server: ToolServer): AgentSession {
  * a bot with the holder's or the brief job holds each turn's reply (`holding`).
  */
 class LookedAgent extends ScriptedAgent {
+  /**
+   * Names only a task from `ENGINE_NAME_FROM`, as `ENGINE_NEW_NAME` (F-648). Any other task gets no
+   * name from it, as with no `nameTask` at all: the engine keeps its title (`noModel`).
+   */
+  override readonly nameTask = async (input: NameTaskInput): Promise<string> => {
+    if (input.text.includes(ENGINE_NAME_FROM)) return ENGINE_NEW_NAME;
+    throw new Error("This agent names no other task.");
+  };
   readonly #talker = new ScriptedAgent({
     turns: [
       [

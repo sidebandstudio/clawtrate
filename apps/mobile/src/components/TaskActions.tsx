@@ -173,6 +173,7 @@ export function useTaskActions({
   const { scheme } = useTheme();
   const writes = canWrite(state.connection);
   const liveWrite = state.connection.status === "connected" && state.connection.canWrite;
+  const engineConnection = state.connection.engine === true;
   // The gateway this list was opened on: its sheets act there and nowhere else.
   const opened = useOpenedOn(state.connection);
   // The list shown came from that gateway, which is the one named now.
@@ -635,7 +636,7 @@ export function useTaskActions({
 
   /** A listed task's row: held, its sheet; with VoiceOver, the same choices as actions. */
   const row = (task: Task, unread: boolean): HeldRow => {
-    const actions = heldTaskActions(task, writes, liveWrite, tasks);
+    const actions = heldTaskActions(task, writes, liveWrite, tasks, engineConnection);
     // Nothing to offer while the list isn't the opened gateway's, or a delete of it is out.
     if (actions.length === 0 || !here || busy.has(task.key)) return {};
     const at = opened;
@@ -672,7 +673,7 @@ export function useTaskActions({
   const swipe = (task: Task, done: () => void): SwipeAction[] =>
     here &&
     !busy.has(task.key) &&
-    heldTaskActions(task, writes, liveWrite, tasks).includes("archive")
+    heldTaskActions(task, writes, liveWrite, tasks, engineConnection).includes("archive")
       ? [
           {
             testID: `swipe-archive-${redact(task.key)}`,

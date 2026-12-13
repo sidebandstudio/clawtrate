@@ -328,11 +328,14 @@ describe("the pattern for one check, by the start of its title (#1198)", () => {
           (error: { code: number; stdout: string; stderr: string }) => error,
         );
       const [one, none, several] = await Promise.all([
-        run("F-648:"),
+        run("on the engine: F-648:"),
         run("Gone:"),
         run("on the engine: F-115:"),
       ]);
-      expect(one).toMatchObject({ code: 0, stdout: `${checkPattern("F-648:", titles)}\n` });
+      expect(one).toMatchObject({
+        code: 0,
+        stdout: `${checkPattern("on the engine: F-648:", titles)}\n`,
+      });
       expect(none).toMatchObject({ code: 1, stdout: "" });
       expect(none.stderr).toContain(`"Gone:" starts no iOS check's title`);
       expect(several).toMatchObject({ code: 1, stdout: "" });

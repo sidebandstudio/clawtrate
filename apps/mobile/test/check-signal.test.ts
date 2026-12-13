@@ -192,8 +192,7 @@ describe("the Simulator check stopped early", () => {
   it.each([
     ["the focused picture check", "F-535:", true],
     ["another focused check", "F-059:", false],
-    ["a numbered shard", jobPattern(1), false],
-    ["the remaining checks shard", jobPattern(2), false],
+    ["the one numbered shard", jobPattern(1), false],
   ] as const)(
     "starts the gateway with the tools selected for %s",
     async (_case, pattern, withPictures) => {

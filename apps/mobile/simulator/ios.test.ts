@@ -5,7 +5,6 @@
 // the largest text size, and Settings with the app switcher and a reinstall.
 // Each title starts with the parity rows it proves on iOS.
 
-import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -35,16 +34,7 @@ import {
   type AvatarChoice,
   type Task,
 } from "@clawtrate/core";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  onTestFinished,
-} from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import {
   CONNECT_WORDS,
   ENGINE_CODE_WORDS,
@@ -93,13 +83,10 @@ import {
   backWhereItWas,
   containerHits,
   countAttempts,
-  devGateway,
-  devices,
   displays,
   env,
   expectNoLogTokens,
   frame,
-  gatewayCall,
   holdUntilShown,
   keepAppWarnings,
   launch,
@@ -114,7 +101,6 @@ import {
   pasteboard,
   setPasteboard,
   simctlOnce,
-  protectedFront,
   Proxy,
   quit,
   reduceMotion,
@@ -156,7 +142,6 @@ import {
   type Step,
 } from "./harness.ts";
 import { loadOrTryAgain, triedAgain } from "./held-runs.ts";
-import { startsOnItsOwn } from "./jobs.ts";
 import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts";
 import { EngineProxy } from "./engine-proxy.ts";
 import {
@@ -193,6 +178,8 @@ import {
   engineMessages,
   engineMessagedBot,
   ENGINE_PASSED,
+  ENGINE_NAME_FROM,
+  ENGINE_NEW_NAME,
   ENGINE_MADE,
   ENGINE_RENAMED,
   enginePicture,
@@ -251,41 +238,6 @@ import {
   engineQuestionOpen,
 } from "./engine-fixture.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
-import { instanceReads, ranOn } from "./openclaw-version.ts";
-
-type SessionRow = {
-  key: string;
-  sessionId?: string;
-  agentId?: string;
-  label?: string;
-  derivedTitle?: string;
-  updatedAt?: number | null;
-  lastInteractionAt?: number;
-  lastActivityAt?: number;
-  createdAt?: number;
-  lastMessagePreview?: string;
-  archived?: boolean;
-  isMain?: boolean;
-  hasActiveRun?: boolean;
-  status?: string;
-  totalTokens?: number;
-  contextTokens?: number;
-  totalTokensFresh?: boolean;
-};
-
-const SESSION_LIST = {
-  limit: 500,
-  includeDerivedTitles: true,
-  includeLastMessage: true,
-  excludeCron: true,
-  excludeSubagents: true,
-};
-
-async function sessions(): Promise<SessionRow[]> {
-  return (
-    await gatewayCall<{ sessions: SessionRow[] }>("sessions.list", SESSION_LIST)
-  ).sessions.filter((row) => !row.archived);
-}
 
 /** `bot`'s working avatar on Home, if `shown` has one: an `avatar-working` in the bot's row. */
 function workingAvatar(shown: Awaited<ReturnType<typeof layout>>, bot: string) {
@@ -478,13 +430,7 @@ function expectNoCover(snapshot: Awaited<ReturnType<typeof switcherSnapshot>>) {
   if (off) expect(off.background).toBeGreaterThan(snapshot.width * snapshot.height * 0.01);
 }
 
-let proxy: Proxy;
-/** The gateway as the app reaches it: through the check's proxy, which can drop it. */
-let gateway = "";
-let deviceId = "";
 let started = 0;
-/** Which OpenClaw this job runs on, read once from the gateway and said once (#1115). */
-let openclawRun: Promise<ReportLine> | null = null;
 const LATER_NOTE = "A later note from the check.";
 const FAR_CELL = "Far corner";
 const WIDE_TABLE = [
@@ -539,47 +485,15 @@ const browser = createServer((req, res) => {
   res.end("Clawtrate link check");
 });
 
-beforeAll(async () => {
+beforeAll(() => {
   keepAppWarnings();
   started = Date.now();
-  // The checks on the engine have no gateway.
-  if (env.engine) return;
-  // Read while the rest is set up; it never throws.
-  openclawRun = ranOn(instanceReads());
-  proxy = new Proxy(Number(new URL(env.gateway).port));
-  gateway = await proxy.start();
-  await new Promise<void>((resolve, reject) => {
-    browser.once("error", reject);
-    browser.listen(0, "127.0.0.1", resolve);
-  });
-  const address = browser.address();
-  if (!address || typeof address === "string") throw new Error("No browser fixture address");
-  browserUrl = `http://127.0.0.1:${address.port}/clawtrate-link-check`;
 });
 
 afterAll(async () => {
   textSize("large");
-  await proxy?.stop();
   browser.closeAllConnections();
   await new Promise<void>((resolve) => browser.close(() => resolve()));
-});
-
-// A run without the pairing check (one of CI's jobs, jobs.ts) pairs first, as that check does.
-beforeEach(async ({ task, annotate }) => {
-  // The job's first check says which OpenClaw the job ran on: a notice on CI, a line in the log.
-  if (openclawRun) {
-    const line = await openclawRun;
-    openclawRun = null;
-    console.log(line.message);
-    await annotate(line.message, line.type);
-  }
-  // On the engine there is no gateway to pair with: each check there launches the app itself.
-  if (!env.engine && !deviceId && !startsOnItsOwn(task.name)) await pairedSession();
-}, 15 * 60_000);
-// A check that set the app up itself leaves it on another gateway, with a new identity: the next
-// check pairs again.
-afterEach(({ task }) => {
-  if (startsOnItsOwn(task.name)) deviceId = "";
 });
 
 describe("the iOS app", () => {
@@ -1738,132 +1652,6 @@ describe("the iOS app", () => {
       await shoot("handed-over-files");
     },
   );
-
-  it("F-648: on iPhone, Regenerate name replaces a task's name", async () => {
-    const isIPhoneSE = process.env.CLAWTRATE_IOS_DEVICE_TYPE === "iPhone SE (3rd generation)";
-    type Provider = { models: Record<string, unknown>[] };
-    type Config = { hash: string; config: { models: { providers: Record<string, Provider> } } };
-    const config = await gatewayCall<Config>("config.get", {});
-    const models = config.config.models.providers.scripted!.models;
-    const utility = { ...models[0]!, id: "dev-2", name: "Scripted small model" };
-    await gatewayCall("config.patch", {
-      baseHash: config.hash,
-      raw: JSON.stringify({
-        models: { providers: { scripted: { models: [...models, utility] } } },
-        agents: { defaults: { utilityModel: "scripted/dev-2" } },
-      }),
-    });
-    onTestFinished(async () => {
-      const latest = await gatewayCall<Config>("config.get", {});
-      await gatewayCall("config.patch", {
-        baseHash: latest.hash,
-        raw: JSON.stringify({
-          models: { providers: { scripted: { models } } },
-          agents: { defaults: { utilityModel: null } },
-        }),
-        replacePaths: ["models.providers.scripted.models"],
-      });
-    });
-
-    const key = `agent:marlow:dashboard:${randomBytes(6).toString("hex")}`;
-    const title = "Weekend garden plan";
-    await gatewayCall("sessions.create", { key, agentId: "marlow", label: title });
-    onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
-    await gatewayCall("chat.send", {
-      sessionKey: key,
-      message: "Plan the spring garden beds. #text",
-      idempotencyKey: key,
-    });
-    await until(
-      "Marlow's scripted reply",
-      async () => {
-        const row = (await sessions()).find((each) => each.key === key);
-        return row?.status === "done" && row.lastMessagePreview;
-      },
-      180_000,
-    );
-
-    const front = await protectedFront(Number(new URL(env.gateway).port));
-    onTestFinished(() => front.close());
-    launch({ fresh: true, devGateway: front.url });
-    await steps("regenerate-name-connect", [
-      waitFor({ id: "welcome" }),
-      ...(isIPhoneSE ? [scrollTo({ id: "connect-a-gateway" }, "DOWN")] : []),
-      tap({ id: "connect-a-gateway" }),
-      ...typeAddress(front.url, env.token),
-      waitFor({ id: "pairing" }, 90_000),
-    ]);
-    await until("the app's pairing request", async () =>
-      (await devices()).pending.find((each) => each.displayName === "Clawtrate iPhone"),
-    );
-    devGateway("approve");
-    const row = { id: `task-${lit(key)}` };
-    const titleId = `task-title-${lit(key)}`;
-    const showTask = (step: string) =>
-      steps(step, [
-        waitFor({ id: "home" }, 120_000),
-        waitFor({ id: "bot-marlow" }, 60_000),
-        ...openBotTasks("marlow"),
-        waitFor({ id: titleId, text: lit(title) }, 60_000),
-      ]);
-    const showLargeText = (step: string) => {
-      textSize("accessibility-extra-extra-extra-large");
-      return steps(step, [scrollTo(row, "DOWN", LARGEST_TEXT_SCROLL_MS)]);
-    };
-    await showTask("regenerate-name-open");
-    if (isIPhoneSE) {
-      onTestFinished(() => textSize("large"));
-      await showLargeText("regenerate-name-large-text");
-    }
-    await shoot("regenerate-name-before");
-    const openMenu = (step: string) =>
-      steps(step, [{ longPressOn: row }, waitFor("Regenerate name", 10_000), see("Rename")]);
-    await openMenu("regenerate-name-menu");
-    if (await shoot("regenerate-name-menu", "light")) {
-      // The native action sheet takes the app's appearance when it opens.
-      if (!isIPhoneSE) {
-        await steps("regenerate-name-close-menu", [tap("Cancel"), waitGone("Regenerate name")]);
-      }
-      simctlOnce(["ui", env.device, "appearance", "dark"]);
-      onTestFinished(() => {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
-      });
-      await pause(1_500);
-      if (isIPhoneSE) {
-        // At AX5, the native sheet puts Cancel below the visible options.
-        textSize("large");
-        launch({ devGateway: front.url });
-        await showTask("regenerate-name-reopen-task");
-        await showLargeText("regenerate-name-dark-large-text");
-      }
-      await openMenu("regenerate-name-dark-menu");
-      await shoot("regenerate-name-menu", "dark");
-    }
-    await steps("regenerate-name-choose", [tap("Regenerate name")]);
-    const name = await until(
-      "the regenerated name on the gateway",
-      async () => {
-        const { session } = await gatewayCall<{ session?: { autoLabel?: string; label?: string } }>(
-          "sessions.describe",
-          { key },
-        );
-        return session?.autoLabel && !session.label ? session.autoLabel : null;
-      },
-      60_000,
-    );
-    await steps("regenerate-name-renamed", [
-      waitFor({ id: titleId, text: lit(name) }, 30_000),
-      notSee({ id: "task-notice-text" }),
-    ]);
-    if (isIPhoneSE) {
-      await steps("regenerate-name-show-row", [
-        { swipe: { start: "50%,70%", end: "50%,60%", duration: 1_000 } },
-        still,
-        see({ id: titleId, text: lit(name) }),
-      ]);
-    }
-    await shoot("regenerate-name-renamed");
-  });
 
   async function tapFastSwitch(id: string) {
     const boxes = (await layout()).get(id);
@@ -6667,6 +6455,62 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: F-648: on iPhone, Regenerate name on a task with a typed name and a reply gives it the name the bot's agent writes, the same task in the engine and in its list, with no notice",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const sorrel = (await engineBots(url, credential, ["Sorrel"]))[0]!;
+      const typed = "Compost plan";
+      // Its first message is the one the fixture's agent writes a name from (`ENGINE_NAME_FROM`).
+      const key = await engineTask(url, credential, sorrel, ENGINE_NAME_FROM, typed);
+      const place = () => engineTaskPlace(url, credential, sorrel, key);
+      onTestFinished(async () => {
+        if ((await place()).place !== "gone")
+          await engineCommand(url, credential, "task.delete", { taskId: key });
+      });
+      await until("the task's first reply", async () => (await place()).status === "done", 120_000);
+      // The typed name holds before the press, so no naming of the engine's own passes this check.
+      expect(await place()).toMatchObject({ place: "listed", title: typed });
+      const row = { id: `task-${key}` };
+      const titleId = `task-title-${key}`;
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-regenerate-name-open", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${sorrel}` }, 60_000),
+          ...openBotTasks(sorrel),
+          waitFor({ id: `bot-tasks-${sorrel}` }, 20_000),
+          waitFor({ id: titleId, text: lit(typed) }, 60_000),
+        ]);
+        expect(await place()).toMatchObject({ place: "listed", title: typed });
+        await steps("engine-regenerate-name-menu", [
+          { longPressOn: row },
+          waitFor("Regenerate name", 10_000),
+          see("Rename"),
+        ]);
+        await shoot("engine-regenerate-name-menu", "dark");
+        await steps("engine-regenerate-name-choose", [tap("Regenerate name")]);
+        await until(
+          "the new name on the engine",
+          async () => (await place()).title === ENGINE_NEW_NAME,
+          60_000,
+        );
+        await steps("engine-regenerate-name-renamed", [
+          waitFor({ id: titleId, text: lit(ENGINE_NEW_NAME) }, 30_000),
+          notSee({ id: "task-notice-text" }),
+        ]);
+        expect(await place()).toMatchObject({ place: "listed", title: ENGINE_NEW_NAME });
+        await shoot("engine-regenerate-name-renamed", "dark");
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
     "on the engine: F-045: on iPhone, a task's fast mode and model change in Task details, the engine keeps each on the task alone, and the chat shows one line for each",
     { tags: ["engine"] },
     async () => {
@@ -8845,48 +8689,3 @@ describe("the iOS app", () => {
     },
   );
 });
-
-/**
- * Pair the app read-only through the check's proxy and open Home, where the pairing check leaves
- * it, for a run that leaves that check out. The gateway's owner approves with the dev tool.
- */
-async function pairedSession(): Promise<void> {
-  launch({
-    fresh: true,
-    devGateway: gateway,
-  });
-  await steps("session-connect", [
-    waitFor({ id: "welcome" }),
-    tap({ id: "connect-a-gateway" }),
-    ...typeAddress(gateway, env.token),
-    waitFor({ id: "pairing" }, 90_000),
-  ]);
-  const request = await until("the app's pairing request", async () =>
-    (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
-  );
-  expect(request.scopes).toEqual(["operator.read"]);
-  devGateway("approve");
-  await steps("session-home", [
-    waitFor({ id: "home" }, 120_000),
-    waitFor({ id: "bot-pip" }, 60_000),
-  ]);
-  deviceId = request.deviceId!;
-}
-
-/**
- * Type a gateway's address and token, each confirmed in its field, and connect
- * with the keyboard's Go key. iOS offers to save what a secure field held; the
- * app gives it nothing to offer, so no sheet comes, and the check would fail
- * rather than dismiss one.
- */
-function typeAddress(url: string, token: string): Step[] {
-  return [
-    waitFor({ id: "address-field" }, 30_000),
-    typeInto("address-field", url),
-    typeInto("token-field", token, { secret: true, from: "address-field" }),
-    { pressKey: "Enter" },
-    { extendedWaitUntil: { visible: "Save Password\\?", timeout: 5_000, optional: true } },
-    notSee("Save Password\\?"),
-    notSee("(Not Now|Save Password)"),
-  ];
-}

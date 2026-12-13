@@ -205,7 +205,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
       "check: ${{ steps.check.outputs.check }}",
       "if: inputs.check",
       "CHECK: ${{ inputs.check }}",
-      `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '[1, 2, "duo"]')) }}`,
+      `job: \${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '[1, "duo"]')) }}`,
       "if: matrix.job == 'duo' || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)",
       "if: needs.resolve.outputs.check",
       "CHECK: ${{ needs.resolve.outputs.check }}",
@@ -215,7 +215,7 @@ describe("the iOS workflow's pictures and one-check runs (#1198)", () => {
     ]);
   });
 
-  it("runs one named check, the short set for a pull request, and two jobs and Duo otherwise", () => {
+  it("runs one named check, the short set for a pull request, and one job and Duo otherwise", () => {
     const matrix =
       /^\$\{\{ fromJSON\(needs\.resolve\.outputs\.check && '([^']+)' \|\| \(github\.event_name == 'pull_request' && '([^']+)' \|\| '([^']+)'\)\) \}\}$/.exec(
         simulator.strategy.matrix.job,

@@ -45,14 +45,15 @@ const task = (change: Partial<Task> = {}): Task => ({
   unread: false,
   ...change,
 });
+/** A task as the engine lists it: its key and its session are its id. */
 const dashboard = (change: Partial<Task> = {}) =>
-  task({ key: "agent:otto:dashboard:disk", ...change });
+  task({ key: "4b6f0c1e-disk", sessionId: "4b6f0c1e-disk", ...change });
 
 describe("a held task's choices, as the desktop's menu decides them", () => {
   const listed = (task: Task, writes: boolean, liveWrite: boolean) =>
-    heldTaskActions(task, writes, liveWrite, [task]);
+    heldTaskActions(task, writes, liveWrite, [task], true);
 
-  it("F-056 F-022 F-277 F-278: the phone adds Regenerate name after Rename and offers Copy link", () => {
+  it("F-056 F-022 F-277 F-278 F-648: the phone adds Regenerate name after Rename on an engine task and offers Copy link", () => {
     expect(taskMenuItems(task(), true)).toEqual([
       "rename",
       "pin",
@@ -69,7 +70,15 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
       "archive",
       "delete",
     ]);
-    expect(listed(task(), true, true)).toEqual(["rename", "mark", "copy", "archive", "delete"]);
+    // As on the desktop on the engine, the task's key decides nothing: every one is Clawtrate's.
+    expect(listed(task(), true, true)).toEqual([
+      "rename",
+      "regenerate",
+      "mark",
+      "copy",
+      "archive",
+      "delete",
+    ]);
   });
 
   it("F-670: read access offers Copy link for a listed task", () => {
@@ -77,7 +86,27 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
     expect(archivedMenuItems(false)).toEqual([]);
   });
 
-  it("requires a live write grant and a held session for Regenerate name", () => {
+  it("F-648: offers Regenerate name only on a connection the engine says is its own", () => {
+    expect(heldTaskActions(dashboard(), true, true, [dashboard()], false)).toEqual([
+      "rename",
+      "mark",
+      "copy",
+      "archive",
+      "delete",
+    ]);
+  });
+
+  it("F-648: a sample bot's task, which has no session, offers no Regenerate name", () => {
+    expect(listed(task({ key: "agent:otto:sample-disk", sessionId: null }), true, true)).toEqual([
+      "rename",
+      "mark",
+      "copy",
+      "archive",
+      "delete",
+    ]);
+  });
+
+  it("F-648: requires a live write grant (connected, with write) and a held session for Regenerate name", () => {
     expect(listed(dashboard(), true, false)).toEqual([
       "rename",
       "mark",
@@ -94,10 +123,10 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
     ]);
   });
 
-  it("F-424 F-670: a bot's main task offers Copy link once the gateway lists it", () => {
+  it("F-424 F-670 F-648: a bot's main task offers Copy link once the gateway lists it, and no Regenerate name", () => {
     const main = task({ key: "agent:otto:main", isMain: true });
     expect(listed(main, true, true)).toEqual(["copy"]);
-    expect(heldTaskActions(main, true, true, [task()])).toEqual([]);
+    expect(heldTaskActions(main, true, true, [task()], true)).toEqual([]);
   });
 
   it("the sheet: the whole title, the choices and Cancel, Delete in red, and what Archive does when it doesn't ask", () => {

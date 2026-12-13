@@ -25,11 +25,8 @@ export const SUITE = "the iOS app";
  * slow one, so the lists even out the medians rather than one run's times.
  */
 export const JOBS: readonly (readonly string[])[] = [
-  // F-648's only iPhone check, on a development gateway, until the engine's tasks offer
-  // Regenerate name on iPhone.
-  ["F-648:"],
-  // The last job, which also runs every check no list names: the checks on the engine.
-  ["on the engine: F-003 F-009:"],
+  // One job, which also runs every check no list names: every check is on the engine.
+  ["on the engine: F-003 F-009:", "on the engine: F-648:"],
 ];
 
 export const DUO_CHECKS = [
@@ -79,7 +76,7 @@ export function prPattern(pr = PR_CHECKS): string {
  * check's proxy, on Home, and pairs that way first (ios.test.ts).
  */
 export const OWN_START: readonly string[] = [
-  "F-648:", // pairs with write at a protected address of its own
+  "on the engine: F-648:", // runs on an engine, with no gateway
   "on the engine: on iPhone, Home lists", // runs on an engine, with no gateway
   "on the engine: hidden controls:", // runs on an engine, with no gateway
   "on the engine: F-002:", // runs on an engine, with no gateway
