@@ -137,6 +137,16 @@ export function stateView(db: DatabaseSync): StateView {
             made: JSON.parse(String(row.made_json)) as string[],
           };
     },
+    startOf(messageId) {
+      // Read through the partial index migration 40 made, never a scan of the receipts.
+      const row = db
+        .prepare(
+          `SELECT made_json FROM receipts WHERE kind = 'task.start' AND status = 'accepted'
+             AND json_extract(made_json, '$[1]') = ?`,
+        )
+        .get(messageId);
+      return row === undefined ? undefined : (JSON.parse(String(row.made_json)) as string[]);
+    },
     personWrote(id) {
       return (
         db.prepare(`SELECT 1 FROM messages WHERE id = ? AND ${PERSON_WROTE}`).get(id) !== undefined

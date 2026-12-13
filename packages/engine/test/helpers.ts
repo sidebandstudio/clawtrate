@@ -5,7 +5,8 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
 /** Takes the replies' references back out, for a test that stands in for a record from before them. */
-export const BEFORE_REPLIES = "ALTER TABLE messages DROP COLUMN reply_json;";
+export const BEFORE_REPLIES =
+  "ALTER TABLE messages DROP COLUMN reply_json; DROP INDEX receipts_by_started_message;";
 
 /** Takes the retries' table back out, for a test that stands in for a record from before it. */
 export const BEFORE_RETRIES = `${BEFORE_REPLIES} DROP TABLE retries; DROP TABLE turn_homes;`;

@@ -1,10 +1,11 @@
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
-import type { EngineRecord } from "../src/index.ts";
+import { EVENT_RETENTION_MS, type EngineRecord } from "../src/index.ts";
 import { SCHEMA_VERSION } from "../src/schema.ts";
 import { NOT_IN_TASK } from "../src/turns/commands.ts";
 import { REPLY_PREVIEW_CHARS } from "../src/wire/frames.ts";
 import {
+  BEFORE_HANDOFFS,
   BEFORE_REPLIES,
   createTask,
   recordPath,
@@ -136,6 +137,75 @@ describe("a reply in a thread", () => {
       expect(refused.events).toEqual([]);
     }
     expect(record.snapshot(taskId).messages).toHaveLength(2);
+  });
+});
+
+/**
+ * A task the bot started for itself with `start_task`, written by today's writers into a record
+ * taken back to before handoffs were kept, every event pruned, then opened at the current schema.
+ * `before` runs on the old record first, `after` on its raw database before it is taken back.
+ */
+function startedBeforeHandoffs(
+  before: (record: EngineRecord, taskId: string, brief: string) => void = () => {},
+  after = "",
+) {
+  const path = recordPath();
+  const old = testRecord(path);
+  const parent = taskIdOf(createTask(old));
+  const turnId = String(sendMessage(old, parent, "send-1").events[0]?.payload.startsTurn);
+  run(old, "turn.begin", { turnId });
+  const startedBy = { botId: "bot-1", taskId: parent, turnId, tool: "start_task" };
+  const started = run(old, "task.start", { botId: "bot-1", text: "Water the beds", startedBy });
+  const taskId = String(started.events[0]?.taskId);
+  const brief = old.snapshot(taskId).messages[0]!.id;
+  before(old, taskId, brief);
+  expect(old.prune(3000 + EVENT_RETENTION_MS + 1)).toBeGreaterThan(0);
+  old.close();
+  const db = new DatabaseSync(path);
+  db.exec(`${after} ${BEFORE_HANDOFFS} UPDATE meta SET value = '36' WHERE key = 'schema_version';`);
+  db.close();
+  const record = testRecord(path);
+  onTestFinished(() => record.close());
+  return { record, taskId, brief, messages: () => record.snapshot(taskId).messages };
+}
+
+describe("a reply to a started task's brief from before handoffs were kept", () => {
+  it("names the bot from the exact task start that sent it, with every event pruned, and no bot on the person's later message", () => {
+    let later = "";
+    const { record, taskId, brief } = startedBeforeHandoffs((old, taskId) => {
+      const sent = run(old, "message.send", { taskId, text: "Also the roses" });
+      later = String(sent.events[0]?.payload.messageId);
+    });
+    expect(reply(record, taskId, brief).events[0]?.payload.replyTo).toEqual({
+      messageId: brief,
+      text: "Water the beds",
+      from: "Bot",
+    });
+    expect(reply(record, taskId, later).events[0]?.payload.replyTo).toMatchObject({ from: null });
+  });
+
+  it("names no bot on the same words the person sent in the cancelled brief's place", () => {
+    const { record, taskId, brief, messages } = startedBeforeHandoffs((old, taskId, brief) => {
+      expect(run(old, "queued.cancel", { messageId: brief }).receipt.error).toBeNull();
+      run(old, "message.send", { taskId, text: "Water the beds" });
+    });
+    const [again] = messages();
+    expect(again?.text).toBe("Water the beds");
+    expect(reply(record, taskId, again!.id).events[0]?.payload.replyTo).toMatchObject({
+      from: null,
+    });
+    expect(reply(record, taskId, brief).receipt.error).toBe(NOT_IN_TASK);
+  });
+
+  it("names no bot when the task start's receipt kept no ids", () => {
+    const { record, taskId, brief } = startedBeforeHandoffs(
+      undefined,
+      "UPDATE receipts SET made_json = '[]' WHERE kind = 'task.start';",
+    );
+    expect(reply(record, taskId, brief).events[0]?.payload.replyTo).toMatchObject({
+      messageId: brief,
+      from: null,
+    });
   });
 });
 

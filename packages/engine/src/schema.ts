@@ -794,8 +794,13 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   {
     version: 40,
     // The message of its task a person's message replies to, as it was when sent. Messages sent
-    // before have none.
-    sql: `ALTER TABLE messages ADD COLUMN reply_json TEXT;`,
+    // before have none. And the accepted task starts by the message each sent, which names a
+    // started task's brief from before handoffs were kept.
+    sql: `
+      ALTER TABLE messages ADD COLUMN reply_json TEXT;
+      CREATE INDEX receipts_by_started_message ON receipts (json_extract(made_json, '$[1]'))
+        WHERE kind = 'task.start' AND status = 'accepted';
+    `,
   },
 ];
 

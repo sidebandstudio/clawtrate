@@ -491,15 +491,21 @@ export const NOT_IN_TASK = "That message is not in this task.";
  * its task's bot's; a routine's is no bot's, though it names its own bot in `fromBot`; another
  * bot's message names it in `fromBot`. A bot's brief for a task it started with `start_task` is
  * stored in the person's place: it is the message whose first turn the task's handoff is bound
- * to, written by the bot that started the task. A task started before handoffs were kept has none.
+ * to, written by the bot that started the task. A task the bot started for itself before handoffs
+ * were kept has none: its brief is the message of the exact accepted `task.start` that made the
+ * task, that message and its first turn. Anything less names no bot.
  */
 function writerOf(state: StateView, task: Task, message: Message): string | null {
   if (message.role === "bot") return task.botId;
   if (message.checkInId !== null) return null;
   if (message.fromBot !== null) return message.fromBot;
   const turn = state.turnOfMessage(message.id);
-  const handoff = turn === undefined ? undefined : state.handoffTo(turn.id);
-  return handoff?.taskId === task.id ? (task.startedBy?.botId ?? null) : null;
+  if (turn === undefined) return null;
+  const starter = task.startedBy?.botId ?? null;
+  if (state.handoffTo(turn.id)?.taskId === task.id) return starter;
+  if (starter !== task.botId) return null;
+  const made = state.startOf(message.id);
+  return made?.[0] === task.id && made[2] === turn.id ? starter : null;
 }
 
 /**
