@@ -2045,7 +2045,7 @@ describe("a sign-in on Windows", () => {
     };
     for (const same of ["C:\\Tools\\claude.exe", "c:\\TOOLS\\Claude.EXE"]) {
       const { answer, spawned, cwd } = await signIn(same);
-      expect(answer).toEqual({ value: { result: "started" } });
+      expect(answer).toEqual({ value: { result: "started", id: expect.any(String) } });
       // The program the engine found, not the adapter's spelling of it, with no shell and every
       // stream ignored.
       expect(spawned).toEqual([
@@ -2072,7 +2072,7 @@ describe("a sign-in on Windows", () => {
     // starts; the adapter's `\\?\` spelling of it still doesn't.
     const verbatim = { Path: "\\\\?\\C:\\Tools", PATHEXT: env.PATHEXT };
     const plain = await signIn("C:\\Tools\\claude.exe", verbatim);
-    expect(plain.answer).toEqual({ value: { result: "started" } });
+    expect(plain.answer).toEqual({ value: { result: "started", id: expect.any(String) } });
     expect(plain.spawned.map(([command]) => command)).toEqual(["C:\\Tools\\claude.exe"]);
     expect(await signIn("\\\\?\\C:\\Tools\\claude.exe", verbatim)).toMatchObject({
       ...refused,
@@ -2140,7 +2140,7 @@ describe("a sign-in on Windows", () => {
       return { answer: await asked, launches: stand.launches, cwd };
     };
     const started = await signIn();
-    expect(started.answer).toEqual({ value: { result: "started" } });
+    expect(started.answer).toEqual({ value: { result: "started", id: expect.any(String) } });
     expect(started.launches).toEqual([
       { command: program, args: ["login"], cwd: started.cwd, env: managed },
     ]);
@@ -2222,10 +2222,10 @@ describe("a sign-in on Windows", () => {
       place(claudePath, PROGRAM);
       place(codexPath, PROGRAM);
       expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
-        value: { result: "started" },
+        value: { result: "started", id: expect.any(String) },
       });
       expect(await call("agent.sign-in", { agent: "codex" })).toEqual({
-        value: { result: "started" },
+        value: { result: "started", id: expect.any(String) },
       });
       // Codex with what its launcher's script would hand it: its package, and npm's mark.
       const managed = {
@@ -2248,7 +2248,7 @@ describe("a sign-in on Windows", () => {
       const { cwd, stand, call } = setUpWork({ platform: "win32", env });
       const program = placeProgram(folder, "claude");
       expect(await call("agent.sign-in", { agent: "claude" })).toEqual({
-        value: { result: "started" },
+        value: { result: "started", id: expect.any(String) },
       });
       expect(stand.launches).toEqual([{ command: program, args: ["auth", "login"], cwd, env }]);
     },
@@ -2356,7 +2356,7 @@ describe("a sign-in on Windows", () => {
       const declared = pnpm11(`0.177.3-${tag}`);
       const { cwd, stand, call } = setUpWork({ platform: "win32", env: declared.env });
       expect(await call("agent.sign-in", { agent: "codex" })).toEqual({
-        value: { result: "started" },
+        value: { result: "started", id: expect.any(String) },
       });
       // With what Codex's script would hand it: its package where the store keeps it, and pnpm's mark.
       const env = {
@@ -2435,7 +2435,7 @@ describe("a sign-in on Windows", () => {
       const local = project();
       const { cwd, stand, call } = setUpWork({ platform: "win32", env: local.env });
       expect(await call("agent.sign-in", { agent: "codex" })).toEqual({
-        value: { result: "started" },
+        value: { result: "started", id: expect.any(String) },
       });
       // With what Codex's script would hand it: its package in the project's store, and pnpm's mark.
       const env = {
