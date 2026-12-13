@@ -469,6 +469,50 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
     await until(me.client, () => titles().length === earlier.length + 1);
   });
 
+  it.each([
+    ["confirmed", { removed: 0, notRemoved: 1, unsure: 0 }],
+    ["taken, with only its shell update lost", { removed: 0, notRemoved: 1, unsure: 0 }],
+    ["never answered", { removed: 0, notRemoved: 0, unsure: 1 }],
+  ])(
+    "sends a bot's second chat to no other machine when the app switches after its first was %s",
+    async (how, said) => {
+      const { me, titles, earlier, pebble, second } = await addedLater();
+      const elsewhere = await engine([]);
+      const here = me.client.state.connection.gatewayUrl!;
+      const sent = () =>
+        me.sockets
+          .flatMap((socket) => socket.sent)
+          .filter((frame) => frame.kind === "import.undo.task");
+      let answered = false;
+      let shellSince = false;
+      // The first chat's answer is held, or the shell after it, so the switch lands before the
+      // second chat would go.
+      me.hold.when = (frame) => {
+        if (frame.t === "result") answered = true;
+        if (frame.t === "shell" && answered) shellSince = true;
+        return how === "never answered" ? frame.t === "result" : frame.t === "shell";
+      };
+      const undo = me.apply({
+        type: "importUndo",
+        importId: second.importId,
+        sources: [pebble.source],
+        stamp: stampOf(me.client.state),
+      });
+      await vi.waitFor(() => expect(how === "confirmed" ? shellSince : answered).toBe(true));
+      // Confirmed: the shell reaches the client, and the switch comes before Undo goes on.
+      if (how === "confirmed") for (const held of me.hold.frames.splice(0)) held.deliver();
+      void me.client.connect({ url: elsewhere.address });
+      me.hold.when = null;
+      expect(await undo).toEqual(said);
+      expect(sent()).toHaveLength(1);
+      // Back on the first machine, where what waits would go again on the welcome: nothing does,
+      // and the second chat is still there.
+      await me.client.connect({ url: here });
+      await until(me.client, () => titles().length === earlier.length + 1);
+      expect(sent()).toHaveLength(1);
+    },
+  );
+
   it("refuses an Undo of an import that is still running, before removing anything", async () => {
     const commands: string[] = [];
     const client = {
