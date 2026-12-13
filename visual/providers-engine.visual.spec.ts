@@ -952,6 +952,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const card = page.getByTestId("used-up");
       await expect(card.locator(".fr-name")).toHaveText("Claude Code · Max is used up for now.");
       await expect(card.getByTestId("move-to")).toHaveText("Move to Claude Code · Work");
+      await expect(card.getByRole("button", { name: "View in Providers" })).toHaveAttribute(
+        "data-account",
+        "claude:claude",
+      );
       await picture(page, `used-up-for-now-dark-${size.name}.png`);
     });
 
@@ -1079,19 +1083,38 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(view).toBeFocused();
     });
 
-    test("used up, on a connection that may only read: View in Providers opens the page, with nothing there to write", async ({
+    test("used up, on a connection that may only read: View in Providers opens an added subscription's page, its writes there but off", async ({
       page,
     }) => {
-      await usedUp(page, ["claude:claude"], { access: "read" });
-      const view = page.getByTestId("used-up").getByRole("button", { name: "View in Providers" });
+      // Otto on the added Work, whose usage limit stopped the turn; this connection may only read.
+      await usedUp(page, ["claude:work"], { access: "read", movedTo: "claude:work" });
+      const card = page.getByTestId("used-up");
+      await expect(card.locator(".fr-name")).toHaveText(
+        "Claude Code · Work is used up until 7:20 PM.",
+      );
+      const view = card.getByRole("button", { name: "View in Providers" });
+      await expect(view).toHaveAttribute("data-account", "claude:work");
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      const kinds = async () => (await commands(page)).map((each) => each.type).sort();
+      // What Settings sends of its own as it opens, opened the usual way first.
+      await keepEveryCommand(page);
+      await page.keyboard.press("ControlOrMeta+,");
+      await expect(settings).toBeVisible();
+      await expect.poll(kinds).not.toEqual([]);
+      const settingsOwn = await kinds();
+      await page.keyboard.press("Escape");
+      await expect(settings).toHaveCount(0);
+      await frames(page);
+
+      await keepEveryCommand(page);
       await view.click();
-      const opened = page.getByRole("dialog", { name: "Settings" }).getByTestId("subscription");
-      await expect(opened).toHaveAttribute("data-account", "claude:claude");
-      await expect(opened.getByText("Bots on it")).toBeVisible();
-      // Nothing on it this connection could press to write: every control there is off.
-      await expect(opened.locator("button:enabled, input:enabled")).toHaveCount(0);
+      const opened = settings.getByTestId("subscription");
+      await expect(opened).toHaveAttribute("data-account", "claude:work");
+      // An added one's own writes are there, and off on this connection.
+      await expect(opened.locator('[data-bs="rename"]')).toBeDisabled();
+      await expect(opened.locator('[data-bs="starts-here"]')).toBeDisabled();
       await expect(opened.locator('[data-bs="remove-subscription"]')).toHaveCount(0);
-      await expect(opened.locator('[data-bs="sign-in"]')).toHaveCount(0);
+      await expect.poll(kinds).toEqual(settingsOwn);
     });
 
     test("used up: View in Providers is on the card until its reset, and gone at it", async ({
