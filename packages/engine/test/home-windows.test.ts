@@ -397,7 +397,7 @@ describe("the Windows home check's judgement", () => {
     for (const home of [
       "\\\\?\\C:\\Users\\person\\h",
       "\\\\.\\C:\\Users\\person\\h",
-      "//?/C:/Users/person/h",
+      "//?/C:/engine/person/h",
       "\\\\localhost\\C$\\Users\\person\\h",
       "\\\\server\\share\\h",
       "//server/share/h",
