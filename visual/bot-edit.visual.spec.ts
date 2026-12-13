@@ -239,6 +239,31 @@ test.describe("bot edit behaviour", () => {
     await expect(page.getByTestId("work-name-field").getByRole("status")).toHaveText("Saving…");
   });
 
+  test("F-038: a label saved while the name is being typed leaves the name's field open, with its text and the focus", async ({
+    page,
+  }) => {
+    await openFixture(page, `${ADMIN}&botedit=release`, "dark");
+    await noLabel(page);
+    await hero(page).getByRole("button", { name: "Add a label to Otto" }).click();
+    const label = page.getByRole("textbox", { name: "Otto's label" });
+    await label.fill("Backups");
+    await label.press("Enter");
+    await expect(label).toHaveAttribute("aria-busy", "true");
+    await hero(page).getByRole("button", { name: "Otto. Rename" }).click();
+    const field = page.getByRole("textbox", { name: "Rename Otto" });
+    await field.fill("Otto Prime");
+    await page.evaluate(() =>
+      (window as unknown as { releaseBotEdit: () => void }).releaseBotEdit(),
+    );
+    await expect(
+      hero(page).getByRole("button", { name: "Change Otto's label, Backups" }),
+    ).toBeVisible();
+    await settle(page);
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue("Otto Prime");
+    expect(await sent(page, "renameBot")).toEqual([]);
+  });
+
   test("F-026: an emptied name isn't sent: the field says a bot needs a name, and Escape puts the name back", async ({
     page,
   }) => {

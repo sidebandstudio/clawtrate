@@ -193,11 +193,11 @@ export type AccountParams = {
   picturesave:
     "hold" | "refused" | "unconfirmed" | "release" | "changed" | "nobot" | "config" | null;
   /**
-   * How a name or label typed where a bot is shown is answered (bots.md section 25): never, refused
-   * by the gateway, or changed elsewhere first (the bot is then called "Juniper Two", or labelled
-   * "Writing").
+   * How a name or label typed where a bot is shown is answered (bots.md section 25): never, a label
+   * when the page calls `releaseBotEdit()`, refused by the gateway, or changed elsewhere first (the
+   * bot is then called "Juniper Two", or labelled "Writing").
    */
-  botedit: "hold" | "refused" | "elsewhere" | null;
+  botedit: "hold" | "release" | "refused" | "elsewhere" | null;
   /**
    * A bot's instructions (F-040): how a save is answered (refused as changed elsewhere, its answer
    * lost, refused by the gateway, never), or AGENTS.md too long to edit. `unknownlanded`: the
@@ -291,11 +291,9 @@ export function accountParams(params: URLSearchParams): AccountParams {
         (each) => each === params.get("instructions"),
       ) ?? null,
     botedit:
-      params.get("botedit") === "hold" ||
-      params.get("botedit") === "refused" ||
-      params.get("botedit") === "elsewhere"
-        ? (params.get("botedit") as "hold" | "refused" | "elsewhere")
-        : null,
+      (["hold", "release", "refused", "elsewhere"] as const).find(
+        (each) => params.get("botedit") === each,
+      ) ?? null,
     finish:
       params.get("finish") === "release" || params.get("finish") === "release-failed"
         ? (params.get("finish") as "release" | "release-failed")
@@ -2571,11 +2569,20 @@ export function accountCommand(
         });
         return Promise.reject(new Error(labelChangedElsewhere("Writing")));
       }
-      set({
-        ...state,
-        bots: state.bots.map((each) => (each.id === bot.id ? { ...each, theme: label } : each)),
-      });
-      return Promise.resolve({ label, confirmed: true });
+      const save = () => {
+        const now = get();
+        set({
+          ...now,
+          bots: now.bots.map((each) => (each.id === bot.id ? { ...each, theme: label } : each)),
+        });
+        return { label, confirmed: true };
+      };
+      if (params.botedit === "release")
+        return new Promise((resolve) => {
+          (globalThis as unknown as { releaseBotEdit: () => void }).releaseBotEdit = () =>
+            resolve(save());
+        });
+      return Promise.resolve(save());
     }
     case "clearBotOrder": {
       // As the engine ends a press (`clearOrder`): the state from the read after it.

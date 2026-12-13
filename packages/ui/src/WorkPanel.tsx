@@ -248,10 +248,17 @@ export function WorkPanel({
       throw failure;
     }
   };
-  const endHeroEdit = (field: HeroEdit["field"]) => {
+  // A save ends only its own field: one that lands after the other field opened leaves that field,
+  // its text and its focus as they are (#2678).
+  const heroOpen = useRef<HeroEdit | null>(null);
+  useEffect(() => {
+    heroOpen.current = heroEdit;
+  }, [heroEdit]);
+  const endHeroEdit = (ended: HeroEdit) => {
+    if (heroOpen.current !== ended) return;
     setHeroEdit(null);
     requestAnimationFrame(() =>
-      heroRef.current?.querySelector<HTMLElement>(`[data-hero="${field}"]`)?.focus(),
+      heroRef.current?.querySelector<HTMLElement>(`[data-hero="${ended.field}"]`)?.focus(),
     );
   };
   const editing =
@@ -351,7 +358,7 @@ export function WorkPanel({
               seen={heroEditing ? heroEdit.seen : null}
               onOpen={openHeroEdit}
               onSave={(text) => (heroEditing ? saveHero(heroEdit, text) : Promise.resolve())}
-              onDone={endHeroEdit}
+              onDone={() => heroEditing && endHeroEdit(heroEdit)}
             />
           </div>
         )}
