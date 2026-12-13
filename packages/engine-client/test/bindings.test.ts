@@ -5,7 +5,7 @@ import type { BotBinding, ClawtrateState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { accountIdOf, DEFAULT_MODEL } from "../src/index.ts";
-import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const bindingOf = (state: ClawtrateState, botId: string) =>
   state.accounts.bindings.find((each) => each.botId === botId);
@@ -19,6 +19,8 @@ const bindingWhen = (me: Peer, botId: string, done: (binding: BotBinding) => boo
 
 /** A subscription on `codex` added to the engine, as its account id. */
 async function workAccount(me: Peer): Promise<string> {
+  // A write goes only on a connection the engine has let in.
+  await connected(me.client);
   const { made } = await me.client.command("subscription.add", {
     agent: "codex",
     name: "Work",

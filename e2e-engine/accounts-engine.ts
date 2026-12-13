@@ -195,6 +195,11 @@ export async function startAccountsEngine(signedIn: Record<Agent, boolean>) {
     const owner = createEngineClient({ credential: SECRET, open });
     stops.unshift(async () => owner.stop());
     await owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
+    // A write goes only on a connection the engine has let in: wait for its welcome.
+    for (const deadline = Date.now() + 20_000; owner.state.connection.status !== "connected";) {
+      if (Date.now() > deadline) throw new Error("the engine never let its owner in");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
 
     /** Serves the built renderer to `page` from a host on `runtime`, and opens it. */
     const serve = async (page: Page, runtime: Parameters<typeof startWebHost>[0]["runtime"]) => {
