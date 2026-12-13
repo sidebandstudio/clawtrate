@@ -3,8 +3,8 @@
 // both themes; the run's line, its bar and its outcomes at 1440 dark. While a
 // run is under way and the gateway is away, the connection strip and the
 // footer say OpenClaw is updating, and past the usual time that it is taking
-// longer; the card's bar waits at the restart step. A bot's settings keep one
-// line with a link to Settings › Updates. The button, the confirmation and
+// longer; the card's bar waits at the restart step. A bot's settings say nothing
+// of it, as on the engine. The button, the confirmation and
 // Update are reached by keyboard, Update sends one stamped command and Not now
 // none. The scenes are the engine's state for each step and outcome
 // (apps/desktop/src/fixture/openclaw-update.ts), built from the gateway's run
@@ -200,44 +200,20 @@ test.describe("update openclaw behaviour", () => {
     ).toBeVisible();
   });
 
-  test("F-589 F-591: near the Model menu, one line says OpenClaw is updating, and its link opens Settings › Updates at the OpenClaw section", async ({
-    page,
-  }) => {
-    await openFixture(page, `${ADMIN}&openclawRun=running&panel=open&tab=settings`, "dark");
-    const note = page.getByTestId("openclaw-update");
-    await expect(note.getByTestId("update-link-notice")).toHaveText(
-      "OpenClaw is updating to 2026.11.6. Settings › Updates",
-    );
-    await expect(note.getByRole("button", { name: /^Update OpenClaw/ })).toHaveCount(0);
-    await note.getByRole("button", { name: "Settings › Updates" }).click();
-    const dialog = page.getByRole("dialog", { name: "Settings" });
-    await expect(
-      dialog.getByRole("heading", { name: "OpenClaw on 127.0.0.1:18789" }),
-    ).toBeFocused();
-    await expect(dialog.getByTestId("update-run-settings")).toContainText(
-      "Updating OpenClaw to 2026.11.6.",
-    );
-    expect(await sent(page)).toEqual([]);
-  });
-
   test("F-589 F-591: only opening Settings › Updates, the confirmation and Check again ask the gateway where updating stands; a connect, a bot's settings and the Model menu ask nothing", async ({
     page,
   }) => {
-    // A connect, then a bot's Settings tab with the line.
+    // A connect, then a bot's Settings tab.
     await openFixture(page, `${ADMIN}&panel=open&tab=settings`, "dark");
-    await expect(page.getByTestId("update-link-notice")).toBeVisible();
+    await expect(page.getByTestId("bot-settings")).toBeVisible();
     expect(await asks(page)).toBe(0);
     // The Model menu.
     await page.getByTestId("model-select").click();
     await expect(page.getByRole("menu")).toBeVisible();
     expect(await asks(page)).toBe(0);
     await page.keyboard.press("Escape");
-    // The line's link opens Settings › Updates, which asks once.
-    await page
-      .getByTestId("update-link-notice")
-      .getByRole("button", { name: "Settings › Updates" })
-      .click();
-    const dialog = page.getByRole("dialog", { name: "Settings" });
+    // Settings › Updates asks once.
+    const dialog = await updatesPane(page);
     await expect(dialog.getByTestId("update-offer-settings")).toBeVisible();
     await expect.poll(() => asks(page)).toBe(1);
     // The confirmation asks once more.
@@ -267,33 +243,6 @@ test.describe("update openclaw behaviour", () => {
         .evaluate((each) => getComputedStyle(each).borderTopWidth);
     expect(await border("now")).toBe("3px");
     expect(await border("")).toBe("1px");
-  });
-
-  test("F-591: a bot on the gateway's default model has the line and its link in its Settings tab", async ({
-    page,
-  }) => {
-    await openFixture(
-      page,
-      `scene=main&bot=quartermaster&access=admin&openclaw=behind&panel=open&tab=settings`,
-      "dark",
-    );
-    await expect(page.getByTestId("model-select")).toHaveCount(0);
-    const line = page.getByTestId("update-link-notice");
-    await expect(line).toContainText("Your gateway runs OpenClaw 2026.10.6, and 2026.11.6 is out.");
-    await line.getByRole("button", { name: "Settings › Updates" }).click();
-    await expect(
-      page
-        .getByRole("dialog", { name: "Settings" })
-        .getByRole("heading", { name: "OpenClaw on 127.0.0.1:18789" }),
-    ).toBeFocused();
-    // Without the gateway's report, nothing is said.
-    await openFixture(
-      page,
-      `scene=main&bot=quartermaster&access=admin&panel=open&tab=settings`,
-      "dark",
-    );
-    await expect(page.getByTestId("bot-settings")).toBeVisible();
-    await expect(page.getByTestId("update-link-notice")).toHaveCount(0);
   });
 
   test("F-591: while the gateway restarts, the strip, the footer and the announcement say OpenClaw is updating; past the usual time, that it is taking longer, with Retry; settled, as ever", async ({
@@ -395,17 +344,6 @@ for (const [size, theme] of [
       );
       await settle(page);
       await picture(page, `update-openclaw-restarting-${theme}-${size.name}.png`);
-    });
-
-    test("F-591: a bot's settings keep one line with a link to Settings › Updates, and match their baseline", async ({
-      page,
-    }) => {
-      await openFixture(page, `${ADMIN}&openclaw=behind&panel=open&tab=settings`, theme);
-      const line = page.getByTestId("update-link-notice");
-      await expect(line).toContainText("2026.11.6 is out");
-      await line.scrollIntoViewIfNeeded();
-      await settle(page);
-      await picture(page, `update-openclaw-link-${theme}-${size.name}.png`);
     });
   });
 }

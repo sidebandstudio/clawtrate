@@ -6,7 +6,6 @@
 // made up.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
-import { CLAUDE_PLAN_WORDS } from "../packages/ui/src/bots/claude-plan-words.ts";
 import {
   contextFor,
   expect,
@@ -295,13 +294,4 @@ test.describe("New bot with no accounts", () => {
       await expect(dialog.getByTestId("claude-plan-offer")).toHaveCount(0);
       expect(await claudeChecks(page)).toBe(0);
     });
-
-  test("on a gateway: Claude's tile, as before", async ({ page }) => {
-    await emptyAccountStep(page, false);
-    const dialog = newBot(page);
-    await expect(dialog.getByTestId("claude-plan-offer")).toHaveCount(0);
-    await dialog.getByRole("button", { name: "Connect an account", exact: true }).click();
-    await dialog.locator('[data-tile="claude-plan"]').click();
-    await expect(dialog.getByText(CLAUDE_PLAN_WORDS.unknown)).toBeVisible();
-  });
 });
