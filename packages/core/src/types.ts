@@ -746,6 +746,8 @@ export type ImportBotPreview = {
   chats: number;
   left: ImportCounts;
   before: boolean;
+  /** The bot here that holds it, for one brought over before; absent from an older engine. */
+  botId?: string;
   new?: { files: number; skills: number; chats: number; schedules: number };
 };
 

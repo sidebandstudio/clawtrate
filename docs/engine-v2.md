@@ -633,7 +633,7 @@ What stays behind is counted in each bot's `left`, beside the reasons a file has
 
 - Not read this time, brought by the next import: `chatsCutShort`, a chat whose database was still mid-write or busy part way through its read, an archive kept in the database included (what was read is kept, it gets no closing line, and the next import reads it again from its start and adds only the messages its task lacks), and `messagesNotReadYet`, messages archived or removed between the reader's two passes over a chat or written while it read it.
 - Over the budget: `eventsOverLimit`, a chat's oldest events past 100,000 (`MAX_CHAT_EVENTS`). The newest are kept: the chat's windows are taken newest first.
-- Files not found: `workspacesNotFound`, a bot whose workspace is not on this computer or can't be read. The bot still comes, with its chats and the skills outside its workspace.
+- Files not found: `workspacesNotFound`, a bot whose workspace is not on this computer or can't be read. It is counted for every bot read, one that doesn't come over included; a bot that does come still brings its chats and the skills outside its workspace.
 
 A chat whose read fails part way for good (its database gone, a link or not a database; a transcript line over the length limit, a linked file, one with a second name) is counted under `unreadableChats`, the reason a transcript that can't be read already has, and ends with what was read and its closing line: reading it again would fail the same way.
 
