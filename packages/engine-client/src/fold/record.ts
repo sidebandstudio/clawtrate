@@ -134,6 +134,38 @@ function settleLive(record: TaskRecord): TaskRecord {
 export const withoutOwn = (text: string, own: string | null) =>
   own ? text.replaceAll(own, HELD_MARK) : text;
 
+/**
+ * The shortest piece of the credential taken for one that a cut left at an excerpt's edge, as the
+ * iPhone's own excerpt step takes it (`PIECE_CHARS`): a shorter one can't be told from the end of
+ * an ordinary word, and says next to nothing of a device's token, 43 characters long.
+ */
+export const OWN_PIECE_CHARS = 4;
+
+/**
+ * An excerpt the engine cut from a longer text, a task's preview or a search snippet, with `own`
+ * hidden whole (`withoutOwn`) and also where the cut went through it: its end where the excerpt
+ * starts, its start where the excerpt ends, beside the "…" that marks the cut. Only a piece of
+ * `own` itself, at least `OWN_PIECE_CHARS` long, is taken; nothing is guessed from a key's shape.
+ */
+export function excerptWithoutOwn(text: string, own: string | null): string {
+  const shown = withoutOwn(text, own);
+  if (!own) return shown;
+  const lead = /^\s*…?/u.exec(shown)![0].length;
+  const rest = shown.slice(lead);
+  const trail = /…?\s*$/u.exec(rest)![0].length;
+  let body = rest.slice(0, rest.length - trail);
+  const longest = (fits: (length: number) => boolean) => {
+    for (let length = own.length - 1; length >= OWN_PIECE_CHARS; length -= 1)
+      if (fits(length)) return length;
+    return 0;
+  };
+  const start = longest((length) => body.startsWith(own.slice(-length)));
+  if (start > 0) body = HELD_MARK + body.slice(start);
+  const end = longest((length) => body.endsWith(own.slice(0, length)));
+  if (end > 0) body = body.slice(0, -end) + HELD_MARK;
+  return shown.slice(0, lead) + body + rest.slice(rest.length - trail);
+}
+
 /** `value` with `hide` over its JSON text; the same value when nothing was hidden. */
 function hiddenIn<T>(value: T, hide: (text: string) => string): T {
   if (value === undefined) return value;

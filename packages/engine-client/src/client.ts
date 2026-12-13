@@ -35,6 +35,7 @@ import {
   applyEvents,
   applyLive,
   fromSnapshot,
+  excerptWithoutOwn,
   shownRecord,
   withEarlier,
   withoutOwn,
@@ -179,6 +180,8 @@ export interface EngineClient extends HostClient {
    * print it. The credential stays here: only the text, hidden, goes on to a screen.
    */
   hideOwn(text: string): string;
+  /** `hideOwn` for an excerpt the engine cut, a piece of the credential at its edges too. */
+  hideOwnExcerpt(text: string): string;
   /** A bot as the engine's latest shell has it, whatever its status. */
   bot(botId: string): ShellBot | undefined;
   /** The subscriptions as the engine's latest shell has them; null before its first. */
@@ -223,8 +226,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const device = !("credential" in options);
   const store = createStore<ClawtrateState>(initialState);
   const hideOwn = (text: string) => withoutOwn(text, credential);
+  const hideOwnExcerpt = (text: string) => excerptWithoutOwn(text, credential);
   const shownPreview = (task: ShellTask) => {
-    const preview = hideOwn(task.preview);
+    const preview = hideOwnExcerpt(task.preview);
     return preview === task.preview ? task : { ...task, preview };
   };
   const requests = createRequests(randomId());
@@ -857,6 +861,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     },
     record: (taskId) => records.get(taskId),
     hideOwn,
+    hideOwnExcerpt,
     bot: (botId) => bots.find((bot) => bot.id === botId),
     subscriptions: () => subscriptions,
     onShell(listener) {
