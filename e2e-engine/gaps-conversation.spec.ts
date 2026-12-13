@@ -832,15 +832,31 @@ test("F-066 F-283: on a turn of a progress bubble and a final one, each bubble's
   }
 });
 
-test("F-669: a bot's draft for somewhere else is a card; discarded, it stays folded when the conversation is opened again", async ({
+test("F-669: a bot's draft for somewhere else is a card whose Copy copies it exactly; discarded, it stays folded when the conversation is opened again", async ({
   page,
 }) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const { key } = await botWithTask(page, "Firecrest", "Draft a reply");
   await send(page, "Draft one for me");
   const card = page.locator('[data-testid="draft-card"][data-kind="reply"]');
   await expect(card).toBeVisible();
   await expect(card.locator(".draft-head")).toHaveText("DraftReply on XNot sent");
   await expect(card.getByTestId("draft-text")).toHaveText(SAID.draftText);
+  // Copy puts the draft on the clipboard byte for byte: its body as the engine keeps the reply,
+  // with nothing of the marks or the bot's words around it.
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  await page.evaluate(() => navigator.clipboard.writeText("Nothing copied yet."));
+  await card.getByTestId("draft-copy").click();
+  await expect.poll(clipboard).toBe(SAID.draftText);
+  const copied = Buffer.from(await clipboard(), "utf8");
+  expect(copied.equals(Buffer.from(SAID.draftText, "utf8"))).toBe(true);
+  const kept = await recorded(key, (state) =>
+    state.transcripts[key]!.items.filter((item) => item.role === "assistant")
+      .flatMap((item) => item.blocks)
+      .flatMap((block) => (block.kind === "text" ? [block.text] : []))
+      .join("\n"),
+  );
+  expect(kept).toContain(`\n\n${copied.toString("utf8")}\n\nEnd draft\n\n`);
   // The bot's own words are bubbles of their own, outside the card.
   await expect(card).not.toContainText(SAID.draftAfter);
   await expect(

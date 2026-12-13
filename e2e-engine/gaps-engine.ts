@@ -8,8 +8,15 @@
 // It keeps what each turn was given (its text, the engine's note ahead of it, whether it ran one of
 // the agent's commands), can refuse the next session openings as a missing agent's program does,
 // and holds every pause until the check lets it go, so nothing waits on a clock.
+//
+// Started with `relay`, each session's tool server is a stand-in of the test's own in front of the
+// engine's (`ToolRelay`): it passes every call to the engine and back unchanged and keeps what each
+// call was and what it returned, holds a call of `NEVER_ANSWERS` open with no answer ever, and can
+// end the agent's wait on a call as an agent's program does when its time for a tool runs out.
+// The agent then writes a reply from what a call returned, and plays the scripts that need it.
 
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -151,6 +158,210 @@ export function gapScript(text: string): ScriptStep[] {
   return scriptFor(text);
 }
 
+/** A tool of the stand-in tool server's own that it never answers: its call waits for ever. */
+export const NEVER_ANSWERS = "watch_build";
+
+/** The question the bot can't go on without, and what the bot says once it stops waiting. */
+export const NEEDED = {
+  question: "Which route should I plan for Saturday?",
+  options: ["Lake loop", "Ridge trail"],
+  waiting: "I'll wait for your answer before I plan the route.",
+} as const;
+
+/** What a bot says after a late answer to `NEEDED`, the option the person chose. */
+export const planning = (choice: string) => `Got it: ${choice}. Planning that now.`;
+
+/**
+ * The scripts only an engine with a relay plays, by the words of the turn and the links it was
+ * given; undefined for the rest. A script that reads a linked task ends at the call: its reply is
+ * written from the call's result (`replyFrom`), once the relay has it.
+ */
+function relayScript(turn: TurnInput): ScriptStep[] | undefined {
+  const { text } = turn;
+  if (/\bnever-ending call\b/i.test(text))
+    return [tool("watch", NEVER_ANSWERS, { build: "nightly" })];
+  if (/\bneeded question\b/i.test(text))
+    return [
+      tool("route", "ask_question", { question: NEEDED.question, options: [...NEEDED.options] }),
+      say(NEEDED.waiting),
+    ];
+  // A late answer, as the engine sends it (packages/engine/src/turns/commands.ts, answerAsMessage).
+  const late = /^Answer to "(.+)": (.+)$/.exec(text);
+  if (late?.[1] === NEEDED.question) return [say(planning(late[2]!))];
+  // Words of the person's own the bot repeats, so a task holds them in its answer.
+  const level = /\bnote the pond level (\S+?)\.?$/i.exec(text);
+  if (level !== null) return [say(`The pond is at ${level[1]}.`)];
+  const link = turn.links?.[0];
+  if (/\bread the linked task\b/i.test(text) && link !== undefined)
+    return [tool("read", "read_task", { task_id: link.taskId })];
+  return undefined;
+}
+
+/** The reply the bot writes from what `read_task` returned: the task's last answer, word for word. */
+function replyFrom(result: string): string {
+  const { messages } = JSON.parse(result) as { messages: { role: string; text: string }[] };
+  const answer = messages.findLast((message) => message.role !== "person");
+  return answer === undefined
+    ? "That task has no answer yet."
+    : `That task's last answer: ${answer.text}`;
+}
+
+/** One tool call the agent made through the relay. */
+export type RelayedCall = {
+  readonly tool: string;
+  readonly input: Record<string, unknown>;
+  /** The text of the engine's result, once it came. */
+  result?: string;
+  /** Whether the agent was ever answered: by the engine, or told its wait ran out. */
+  answered: boolean;
+  /** When the agent's side of the call closed, answered or not. */
+  closedAt?: number;
+};
+
+export type ToolRelay = {
+  /** Every call of a tool, in the order the agent made them. */
+  readonly calls: RelayedCall[];
+  /**
+   * The agent stops waiting on each call of `tool` running now, as its program does when its time
+   * for a tool runs out: the call to the engine is dropped, and the agent is told it timed out.
+   * How many calls it ended.
+   */
+  stopWaiting(tool: string): number;
+};
+
+/** The headers of the agent's call the engine's tool server reads. */
+const PASSED = ["content-type", "accept", "authorization", "mcp-protocol-version"];
+
+/** The text parts of a `tools/call` answer's result, joined; undefined for an error. */
+function resultText(body: string): string | undefined {
+  try {
+    const answer = JSON.parse(body) as {
+      result?: { content?: { type?: string; text?: string }[] };
+    };
+    const parts = answer.result?.content;
+    if (parts === undefined) return undefined;
+    return parts.flatMap((part) => (part.type === "text" ? [part.text ?? ""] : [])).join("\n");
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The stand-in tool server, on a port of the system's choosing. `route` names the engine's tool
+ * server a session's token goes to; `returned` hears each result before the agent does.
+ */
+async function startRelay(returned: (token: string, call: RelayedCall) => void) {
+  const routes = new Map<string, string>();
+  const calls: RelayedCall[] = [];
+  /** Each forwarded call the agent waits on now, with how to end that wait. */
+  const waits = new Set<{ call: RelayedCall; drop: () => void }>();
+  const relay = async (request: IncomingMessage, response: ServerResponse) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk as Buffer);
+    const body = Buffer.concat(chunks).toString("utf8");
+    const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1] ?? "";
+    const target = routes.get(token);
+    if (target === undefined) return void response.writeHead(401).end();
+    const message = JSON.parse(body) as {
+      id?: number;
+      method?: string;
+      params?: { name?: string; arguments?: Record<string, unknown> };
+    };
+    const call: RelayedCall | undefined =
+      message.method === "tools/call"
+        ? {
+            tool: String(message.params?.name),
+            input: message.params?.arguments ?? {},
+            answered: false,
+          }
+        : undefined;
+    if (call !== undefined) {
+      calls.push(call);
+      response.once("close", () => (call.closedAt ??= Date.now()));
+    }
+    // Held open: nothing ever answers it, and only the agent can end it.
+    if (call?.tool === NEVER_ANSWERS) return;
+    const answer = (status: number, type: string | null, text: string) => {
+      if (response.writableEnded || response.destroyed) return;
+      if (call !== undefined) call.answered = true;
+      response.writeHead(status, type === null ? {} : { "content-type": type }).end(text);
+    };
+    const upstream = new AbortController();
+    const wait =
+      call === undefined
+        ? undefined
+        : {
+            call,
+            drop: () => {
+              upstream.abort();
+              const error = { code: -32001, message: "Request timed out" };
+              answer(
+                200,
+                "application/json",
+                JSON.stringify({ jsonrpc: "2.0", id: message.id, error }),
+              );
+            },
+          };
+    if (wait !== undefined) waits.add(wait);
+    try {
+      const headers = Object.fromEntries(
+        PASSED.flatMap((name) => {
+          const value = request.headers[name];
+          return typeof value === "string" ? [[name, value]] : [];
+        }),
+      );
+      const engine = await fetch(target, {
+        method: "POST",
+        headers,
+        body,
+        signal: upstream.signal,
+      });
+      const text = await engine.text();
+      const result = resultText(text);
+      if (call !== undefined && result !== undefined) {
+        call.result = result;
+        returned(token, call);
+      }
+      answer(engine.status, engine.headers.get("content-type"), text);
+    } catch (error) {
+      if (!upstream.signal.aborted) throw error;
+    } finally {
+      if (wait !== undefined) waits.delete(wait);
+    }
+  };
+  const server = createServer((request, response) => {
+    relay(request, response).catch(() => {
+      if (!response.headersSent) response.writeHead(502);
+      response.end();
+    });
+  });
+  server.listen(0, "127.0.0.1");
+  await new Promise((listening) => server.once("listening", listening));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}/mcp`,
+    route: (token: string, url: string) => routes.set(token, url),
+    relay: {
+      calls,
+      stopWaiting(tool) {
+        const ending = [...waits].filter((wait) => wait.call.tool === tool);
+        for (const wait of ending) wait.drop();
+        return ending.length;
+      },
+    } satisfies ToolRelay,
+    close: () =>
+      new Promise<void>((closed) => {
+        server.closeAllConnections();
+        server.close(() => closed());
+      }),
+  };
+}
+
+export type GapsEngineOptions = {
+  /** Each session's tool server is the stand-in in front of the engine's (`ToolRelay`). */
+  relay?: boolean;
+};
+
 export type GapsEngine = {
   url: string;
   /** Each turn as the agent was given it, in order. */
@@ -161,12 +372,27 @@ export type GapsEngine = {
   pausing(): number;
   /** Lets every pause waiting now go on. */
   release(): void;
+  /** How many times the engine asked an agent to stop a turn. */
+  interrupts(): number;
+  /** The stand-in tool server, when it was started with one. */
+  relay: ToolRelay | null;
   stop(): Promise<void>;
 };
 
-export async function startGapsEngine(): Promise<GapsEngine> {
+export async function startGapsEngine(options: GapsEngineOptions = {}): Promise<GapsEngine> {
   const turns: TurnInput[] = [];
   let failing = 0;
+  let interrupts = 0;
+  /** By a session's token: the script of the turn it runs now, which a result can add to. */
+  const playing = new Map<string, ScriptStep[]>();
+  const relay =
+    options.relay === true
+      ? await startRelay((token, call) => {
+          // The agent writes its reply from what the call returned, before it reads on.
+          if (call.tool === "read_task" && call.result !== undefined)
+            playing.get(token)?.push(say(replyFrom(call.result)));
+        })
+      : null;
   let release = () => {};
   let held = new Promise<void>((resolve) => (release = resolve));
   let pausing = 0;
@@ -188,16 +414,31 @@ export async function startGapsEngine(): Promise<GapsEngine> {
         throw new Error("The agent's program is not on this computer.");
       }
       const script: ScriptStep[][] = [];
-      const session = await new ScriptedAgent({ turns: script, clock }).openSession(input);
+      const server = input.toolServer;
+      const token = server?.bearerToken ?? "";
+      if (relay !== null && server !== undefined) relay.route(token, server.url);
+      const opened =
+        relay === null || server === undefined
+          ? input
+          : { ...input, toolServer: { url: relay.url, bearerToken: token } };
+      const session = await new ScriptedAgent({ turns: script, clock }).openSession(opened);
       return {
         subscribe: (listener) => session.subscribe(listener),
         startTurn(turn) {
           turns.push(turn);
-          script.push([{ type: "commands", commands: [STATUS_COMMAND] }, ...gapScript(turn.text)]);
+          const steps = (relay === null ? undefined : relayScript(turn)) ?? gapScript(turn.text);
+          // The scripted agent reads the turn's script a step at a time, so a step added to it
+          // while a call runs is played after that call.
+          const now: ScriptStep[] = [{ type: "commands", commands: [STATUS_COMMAND] }, ...steps];
+          playing.set(token, now);
+          script.push(now);
           return session.startTurn(turn);
         },
         steerTurn: (steer) => session.steerTurn(steer),
-        interruptTurn: () => session.interruptTurn(),
+        interruptTurn: () => {
+          interrupts += 1;
+          return session.interruptTurn();
+        },
         respond: (answer) => session.respond(answer),
         close: () => session.close(),
       };
@@ -207,6 +448,7 @@ export async function startGapsEngine(): Promise<GapsEngine> {
   const stops: (() => Promise<unknown>)[] = [];
   const stop = async () => {
     release();
+    await relay?.close();
     for (const each of stops) await each().catch(() => {});
     rmSync(dir, { recursive: true, force: true });
   };
@@ -240,6 +482,8 @@ export async function startGapsEngine(): Promise<GapsEngine> {
         failing = count;
       },
       pausing: () => pausing,
+      interrupts: () => interrupts,
+      relay: relay?.relay ?? null,
       release() {
         release();
         held = new Promise<void>((resolve) => (release = resolve));
