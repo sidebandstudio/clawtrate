@@ -1,6 +1,5 @@
 import {
   AVATAR_MOTIONS,
-  mapHistory,
   type Bot,
   type Task,
   type TranscriptItem,
@@ -11,6 +10,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { newRun } from "../../../packages/core/src/runs.ts";
 import { ChatHeader } from "../src/components/ChatHeader.tsx";
 import { chatFaceEnding, chatFaceState, chatReplyIdentity } from "../src/transcript.ts";
+import { said } from "./fixtures/run-model.ts";
 
 const native = vi.hoisted(() => ({
   listeners: new Set<(reduce: boolean) => void>(),
@@ -115,13 +115,11 @@ const run = newRun(
   1,
 );
 const ask: TranscriptItem = { id: "ask", role: "user", model: null, timestamp: 1, blocks: [] };
-const [saved] = mapHistory([
-  {
-    role: "assistant",
-    content: [{ type: "text", text: run.text }],
-    __openclaw: { id: "saved", runId: run.id },
-  },
-]);
+// The reply as the task's record keeps it once the run ends: its message, keyed to its run.
+const saved = said("assistant", "saved:0", [{ kind: "text", text: run.text, messageId: "saved" }], {
+  runId: run.id,
+  messageId: "saved",
+});
 
 it("F-646: history replacing a streamed reply keeps its reaction identity", async () => {
   const live = chatReplyIdentity([{ kind: "bot", id: "live:run-1" }], {
@@ -129,7 +127,7 @@ it("F-646: history replacing a streamed reply keeps its reaction identity", asyn
     runs: [run],
   });
   const history = chatReplyIdentity([{ kind: "bot", id: "saved:0:t0" }], {
-    items: [ask, saved!],
+    items: [ask, saved],
     runs: [{ ...run, state: "completed" }],
   });
   expect(live).toBe("live:run-1");

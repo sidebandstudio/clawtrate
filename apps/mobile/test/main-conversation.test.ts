@@ -1,6 +1,7 @@
-import { initialState, mapSessionRow, type Bot, type ClawtrateState } from "@clawtrate/core";
+import { initialState, type Bot, type ClawtrateState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { botRow, tasksForBotList } from "../src/lists.ts";
+import { task as listedTask } from "./fixtures/run-model.ts";
 import {
   back,
   backFrom,
@@ -28,8 +29,8 @@ const bot: Bot = {
   isDefault: false,
 };
 const key = "agent:otto:main";
-const task = mapSessionRow({ key: "agent:otto:one", agentId: bot.id, label: "One" })!;
-const listed = mapSessionRow({ key: "agent:otto:incoming", agentId: bot.id, isMain: true })!;
+const task = listedTask({ key: "agent:otto:one", botId: bot.id, title: "One" });
+const listed = listedTask({ key: "agent:otto:incoming", botId: bot.id, isMain: true });
 const state = (tasks = [task]): ClawtrateState => {
   const base = initialState;
   return {
@@ -109,7 +110,7 @@ describe("F-427: a bot's main conversation on iPhone", () => {
   it("opens an unlisted main conversation from a message result and guards against a replacement", () => {
     const hit = { botId: bot.id, key, sessionId: "before", wasListed: false };
     expect(placeLine(state(), () => bot.name, hit)).toBeNull();
-    const replaced = mapSessionRow({ key, sessionId: "after", agentId: bot.id, isMain: true })!;
+    const replaced = listedTask({ key, sessionId: "after", botId: bot.id, title: "Main", isMain: true });
     expect(placeLine(state([replaced]), () => bot.name, hit)).toContain("replaced");
     expect(placeLine(state(), () => bot.name, { ...hit, key: "agent:otto:missing" })).toContain(
       "isn't in this device's task list",
