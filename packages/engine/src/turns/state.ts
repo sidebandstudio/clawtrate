@@ -363,6 +363,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   "turn.cancelled"(db, event) {
     const messageId = value(event, "messageId");
+    // The folder it began in goes with it.
+    db.prepare("DELETE FROM turn_homes WHERE turn_id = ?").run(value(event, "turnId"));
     db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "turnId"));
     db.prepare("DELETE FROM messages WHERE id = ?").run(messageId);
     // Its files go with it.

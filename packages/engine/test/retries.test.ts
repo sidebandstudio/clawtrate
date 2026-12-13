@@ -3,7 +3,7 @@
 // every order is exact. A retry is a new turn of the same message, kept apart from that message's
 // own actions.
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -444,7 +444,8 @@ describe("what cancels a retry not run (B76)", () => {
 });
 
 describe("a retry checked again when its time comes (B76)", () => {
-  it("on a subscription whose folder has moved since: cancelled, nothing runs", async () => {
+  /** Ada on a named subscription, with a retry asked for. */
+  const onWork = () => {
     const e = retries();
     const home = join(tempDir("retry-work-"), "work");
     mkdirSync(home);
@@ -454,10 +455,32 @@ describe("a retry checked again when its time comes (B76)", () => {
     e.ok("bot.update", { botId: "ada", subscription: work });
     const f = e.failed({ subscription: work });
     e.ok("turn.retry.schedule", { turnId: f.turnId });
-    e.ok("subscription.home", { subscriptionId: work, changed: true });
+    return { e, work, f };
+  };
+
+  it("on a subscription whose folder has moved since: cancelled when that is found, nothing runs", async () => {
+    const { e, work, f } = onWork();
+    const detected = e.ok("subscription.home", { subscriptionId: work, changed: true });
+    expect(detected.events.map((event) => event.kind)).toEqual([
+      "turn.retry.cancelled",
+      "subscription.home.changed",
+    ]);
     expect(
       e.refusal("turn.retry.schedule", { turnId: e.failed({ subscription: work }).turnId }),
     ).toBe("That subscription's folder has moved or changed.");
+    // Its time then writes nothing.
+    expect(await e.fire(f.turnId)).toBeUndefined();
+    expect(e.retryOf(f.taskId, f.turnId)).toMatchObject({
+      state: "cancelled",
+      why: "folder",
+    });
+  });
+
+  it("on a subscription with another folder no check has found: cancelled at its time", async () => {
+    const { e, work, f } = onWork();
+    // Another folder recorded for it with no check or confirm to cancel the retry: only the check
+    // at its time catches it.
+    e.raw("UPDATE subscriptions SET home_identity = 'another' WHERE id = ?", work);
     const fired = await e.fire(f.turnId);
     expect(fired?.events.map((event) => event.kind)).toEqual(["turn.retry.cancelled"]);
     expect(e.retryOf(f.taskId, f.turnId)).toMatchObject({
@@ -693,4 +716,147 @@ describe("a client and the retry commands (B76)", () => {
     }
     expect(record.eventsAfter(0)).toHaveLength(before);
   });
+});
+
+/** What the record keeps of a subscription's folder now. */
+function identityOf(path: string, subscriptionId: string): string {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const row = db
+      .prepare("SELECT home_identity FROM subscriptions WHERE id = ?")
+      .get(subscriptionId);
+    return String(row?.home_identity);
+  } finally {
+    db.close();
+  }
+}
+
+describe("a retry and its folder's first failed check (B76)", () => {
+  /** Ada on Work, Bo on Home, each with a turn that stopped on a usage limit and a retry asked for. */
+  function twoFolders(stage: "scheduled" | "queued") {
+    const e = retries();
+    const named = (name: string) => {
+      const home = join(tempDir("retry-folder-"), name);
+      mkdirSync(home);
+      const id = String(e.ok("subscription.add", { agent: "codex", name, home }).receipt.made[0]);
+      return { id, home };
+    };
+    const work = named("Work");
+    const other = named("Home");
+    e.ok("bot.update", { botId: "ada", subscription: work.id });
+    e.ok("bot.update", { botId: "bo", subscription: other.id });
+    const f = e.failed({ subscription: work.id });
+    const g = e.failed({ subscription: other.id, botId: "bo" });
+    for (const turn of [f, g]) {
+      e.ok("turn.retry.schedule", { turnId: turn.turnId });
+      if (stage === "queued") e.ok("turn.retry", { turnId: turn.turnId }, RESET);
+    }
+    return { e, f, g, work, other };
+  }
+  const queuedTurns = (e: ReturnType<typeof retries>, taskId: string) =>
+    e
+      .record()
+      .snapshot(taskId)
+      .turns.filter((turn) => turn.status === "queued");
+
+  for (const stage of ["scheduled", "queued"] as const) {
+    it(`cancels a ${stage} retry in that check's own commit, and nothing brings it back`, async () => {
+      const { e, f, g, work } = twoFolders(stage);
+      const kept = identityOf(e.path, work.id);
+      expect(queuedTurns(e, f.taskId)).toHaveLength(stage === "queued" ? 1 : 0);
+
+      // Another folder put in its place is found: the retry asked for in A ends with that commit.
+      renameSync(work.home, `${work.home}-A`);
+      mkdirSync(work.home);
+      const checked = e.ok("subscription.home", { subscriptionId: work.id, changed: true });
+      expect(checked.events.map((event) => event.kind)).toEqual([
+        "turn.retry.cancelled",
+        "subscription.home.changed",
+      ]);
+      expect(e.retryOf(f.taskId, f.turnId)).toMatchObject({ state: "cancelled", why: "folder" });
+      expect(queuedTurns(e, f.taskId)).toEqual([]);
+
+      // Not after a restart, A put back and found again, a confirm, or its time.
+      e.restart();
+      renameSync(work.home, `${work.home}-B`);
+      renameSync(`${work.home}-A`, work.home);
+      expect(e.retryOf(f.taskId, f.turnId)).toMatchObject({ state: "cancelled", why: "folder" });
+      e.ok("subscription.home", { subscriptionId: work.id, identity: kept });
+      expect(e.retryOf(f.taskId, f.turnId)).toMatchObject({ state: "cancelled", why: "folder" });
+      e.ok("subscription.home.confirm", { subscriptionId: work.id });
+      expect(e.retryOf(f.taskId, f.turnId)).toMatchObject({ state: "cancelled", why: "folder" });
+      expect(await e.fire(f.turnId)).toBeUndefined();
+      // Nothing of Ada's is left to give the agent.
+      expect(queuedTurns(e, f.taskId)).toEqual([]);
+
+      // Bo's retry, on another subscription, is as it was.
+      expect(e.retryOf(g.taskId, g.turnId)?.state).toBe(stage);
+      expect(queuedTurns(e, g.taskId)).toHaveLength(stage === "queued" ? 1 : 0);
+    });
+  }
+
+  it("is kept by a confirm of the folder it was asked for in, unchanged", () => {
+    const { e, f, work } = twoFolders("scheduled");
+    const confirmed = e.ok("subscription.home.confirm", { subscriptionId: work.id });
+    expect(confirmed.events.map((event) => event.kind)).toEqual(["subscription.home.confirmed"]);
+    expect(e.retryOf(f.taskId, f.turnId)?.state).toBe("scheduled");
+  });
+});
+
+describe("the folder a turn began in, kept only while the turn is (B76)", () => {
+  const ends = [
+    "its task deleted",
+    "its bot purged",
+    "its message deleted",
+    "its message deleted after two attempts",
+    "its message deleted after two attempts and a retry asked for",
+  ] as const;
+  for (const end of ends) {
+    it(`goes when the turn goes: ${end}; another bot's turns, a running one too, keep theirs`, async () => {
+      const e = retries();
+      const home = join(tempDir("retry-kept-"), "Work");
+      mkdirSync(home);
+      const work = String(
+        e.ok("subscription.add", { agent: "codex", name: "Work", home }).receipt.made[0],
+      );
+      for (const botId of ["ada", "bo"]) e.ok("bot.update", { botId, subscription: work });
+      const f = e.failed({ subscription: work });
+      // Bo's: one stopped on a limit, one still running.
+      const stopped = e.failed({ subscription: work, botId: "bo" });
+      const task = String(e.ok("task.create", { botId: "bo" }).events[0]?.taskId);
+      e.ok("message.send", { taskId: task, text: "Keep going" });
+      const running = e.record().snapshot(task).turns[0]!.id;
+      e.ok("turn.begin", { turnId: running, subscriptionId: work });
+
+      if (end.includes("two attempts")) {
+        e.ok("turn.retry.schedule", { turnId: f.turnId });
+        const attempt = String((await e.fire(f.turnId))?.events[1]?.payload.turnId);
+        e.stopOnLimit(f.taskId, attempt, { subscription: work, resetsAt: RESET + 5000 });
+        if (end.endsWith("asked for")) e.ok("turn.retry.schedule", { turnId: attempt });
+      }
+      const folders = () => e.count("SELECT count(*) AS n FROM turn_homes");
+      const left = () =>
+        e.count("SELECT count(*) AS n FROM turn_homes WHERE turn_id NOT IN (SELECT id FROM turns)");
+      const bos = () =>
+        e.count(
+          `SELECT count(*) AS n FROM turn_homes WHERE turn_id IN ('${stopped.turnId}', '${running}')`,
+        );
+      expect(folders()).toBe(end.includes("two attempts") ? 4 : 3);
+
+      if (end === "its task deleted") e.ok("task.delete", { taskId: f.taskId });
+      else if (end === "its bot purged") {
+        e.raw("UPDATE bots SET status = 'removed' WHERE id = 'ada'");
+        e.ok("bot.settle", { botId: "ada", work: "purge", ok: true });
+      } else e.ok("message.delete", { messageId: f.messageId });
+      expect(left()).toBe(0);
+      e.restart();
+      expect(left()).toBe(0);
+      if (end.startsWith("its message")) {
+        e.ok("task.delete", { taskId: f.taskId });
+        expect(left()).toBe(0);
+      }
+      expect(folders()).toBe(2);
+      expect(bos()).toBe(2);
+    });
+  }
 });

@@ -666,8 +666,14 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
       if (found === undefined || found.isDefault) return NOTHING;
       if (changed === true) {
         if (found.homeChanged) return NOTHING;
+        // The folder a retry was asked for in is gone: that ask ends here, and no folder put back,
+        // confirmed or found again after a restart brings it back. A retry's turn already begun
+        // has its own checks before anything is handed.
         return {
-          events: [{ kind: "subscription.home.changed", payload: { subscriptionId } }],
+          events: [
+            ...cancelRetriesForFolder(state, subscriptionId),
+            { kind: "subscription.home.changed", payload: { subscriptionId } },
+          ],
           effects: [],
         };
       }
