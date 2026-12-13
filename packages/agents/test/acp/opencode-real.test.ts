@@ -321,7 +321,9 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
     await session.close();
   }, 60_000);
 
-  it("sends an agent of the profile's own, named on another model, nowhere else", async () => {
+  // The binding leaves only the chosen model: an agent of the profile's own named on another one
+  // finds no model, and its task fails with no call made for it.
+  it("sends an agent of the profile's own, named on another model, nowhere: its task fails", async () => {
     providers.replies.push(
       {
         call: "task",
@@ -337,6 +339,8 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
     const { session, heard } = await start();
     await session.startTurn({ turnId: "t1", text: words("Get a review"), files: [] });
     await heard.ended("t1");
+    expect(heard.of("work_item").at(-1)).toMatchObject({ title: "task", status: "failed" });
+    expect(routes().some((request) => request.purpose.includes("You review changes"))).toBe(false);
     expect(routes().length).toBeGreaterThan(0);
     expect(routes().filter((request) => request.route !== CHOSEN)).toEqual([]);
     await session.close();
