@@ -310,8 +310,6 @@ async function waitFor(label: string, check: () => Promise<boolean>, timeoutMs: 
 
 /** The stand-in coding agent, run by the gateway as a stdio MCP server. */
 export const CODING_AGENT_SCRIPT = fileURLToPath(new URL("./coding-agent-mcp.ts", import.meta.url));
-/** The stand-in for T3 Code's tool server (`--with-t3-code`), run the same way. */
-export const T3_CODE_SCRIPT = fileURLToPath(new URL("./t3-code-mcp.ts", import.meta.url));
 
 /**
  * Each bot's tool policy. Exec stays denied for every bot but the shell bot,
@@ -516,15 +514,10 @@ export type StartOptions = {
    */
   noCodingAgent?: boolean;
   /**
-   * The stand-in for T3 Code's tool server (t3-code-mcp.ts) as `mcp.servers.t3code`, its tools
-   * offered to every bot; named instances only. The coding agent stays as it is beside it.
-   */
-  t3Code?: boolean;
-  /**
    * T3 Code's HTTP stand-in (t3-code-http.ts) on a port of the instance's own block, and its tools
    * offered to every bot (`t3code__*` on the allowlist) with no server written: the app writes
    * `mcp.servers.t3code` at the stand-in's address, and the gateway signs in to it; named
-   * instances only. Not with `t3Code`.
+   * instances only.
    */
   t3CodeSignIn?: boolean;
   /**
@@ -694,7 +687,7 @@ export function devConfig(
         ...form.extraAllowedTools,
         // 2026.11.10 adds skill_library beside skill_workshop itself (skillLibraryToolSplit).
         ...(options.skillReview ? form.skillReviewTools : []),
-        ...(options.t3Code || options.t3CodeSignIn ? [`${T3_CODE_SERVER}__*`] : []),
+        ...(options.t3CodeSignIn ? [`${T3_CODE_SERVER}__*`] : []),
       ],
       // Denied as well, so a change to the allowlist cannot bring them back:
       // tools that reach the network, manage the gateway or its installation,
@@ -733,16 +726,6 @@ export function devConfig(
                 cwd: stateDir,
               },
             }),
-        ...(options.t3Code
-          ? {
-              [T3_CODE_SERVER]: {
-                transport: "stdio",
-                command: process.execPath,
-                args: [T3_CODE_SCRIPT],
-                cwd: stateDir,
-              },
-            }
-          : {}),
       },
     },
     // No "Recent session creations" notice queued in a bot's main task for
@@ -1037,7 +1020,6 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
         key !== "httpApi" &&
         key !== "skillReview" &&
         key !== "noCodingAgent" &&
-        key !== "t3Code" &&
         key !== "t3CodeSignIn" &&
         key !== "browser" &&
         key !== "withNpm" &&
@@ -1054,7 +1036,6 @@ export function recordedStartOptions(inst: { runDir: string }): StartOptions {
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).httpApi) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).skillReview) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).noCodingAgent) ||
-    !["boolean", "undefined"].includes(typeof (recorded as StartOptions).t3Code) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).t3CodeSignIn) ||
     !["boolean", "undefined"].includes(typeof (recorded as StartOptions).browser) ||
     !renewChoice((recorded as StartOptions).renewTimeoutMs) ||
@@ -1598,8 +1579,6 @@ export async function start(
     skillReview?: boolean;
     /** No stand-in coding agent (`StartOptions.noCodingAgent`). */
     noCodingAgent?: boolean;
-    /** The stand-in for T3 Code's tool server (`StartOptions.t3Code`). */
-    t3Code?: boolean;
     /** T3 Code's tools with the app's own entry (`StartOptions.t3CodeSignIn`). */
     t3CodeSignIn?: boolean;
     iosT3ProofCa?: string;
@@ -1637,9 +1616,6 @@ export async function start(
   if (options.skillReview && inst.name === null) {
     throw new Error("the default instance never reviews tasks for skills; use --instance <name>");
   }
-  if (options.t3Code && inst.name === null) {
-    throw new Error("the default instance never has the T3 Code stand-in; use --instance <name>");
-  }
   let iosT3ProofAuthority: string | undefined;
   if (options.iosT3ProofCa || options.iosT3ProofOrigin) {
     const origin = URL.parse(options.iosT3ProofOrigin ?? "");
@@ -1668,10 +1644,6 @@ export async function start(
   }
   if (options.t3CodeSignIn && inst.name === null)
     throw new Error("the default instance never offers T3 Code's tools; use --instance <name>");
-  if (options.t3CodeSignIn && options.t3Code)
-    throw new Error(
-      "--with-t3-code-sign-in leaves the t3code entry to the app; not with --with-t3-code",
-    );
   if (options.browser && inst.name === null)
     throw new Error("the default instance has no browser; use --instance <name>");
   if (!renewChoice(options.renewTimeoutMs)) {
@@ -1690,7 +1662,6 @@ export async function start(
     ...(options.httpApi ? { httpApi: true } : {}),
     ...(options.skillReview ? { skillReview: true } : {}),
     ...(options.noCodingAgent ? { noCodingAgent: true } : {}),
-    ...(options.t3Code ? { t3Code: true } : {}),
     ...(options.t3CodeSignIn ? { t3CodeSignIn: true } : {}),
     ...(options.browser ? { browser: true } : {}),
     ...(options.withNpm ? { withNpm: true } : {}),
@@ -1895,7 +1866,7 @@ export async function start(
       );
     }
     // Pip's workspace holds a picture and a git checkout for the Work pane's Files tab,
-    // seeded or not: the scenario check reads the picture on an unseeded instance.
+    // seeded or not.
     if (!options.firstBot) {
       const filesWorkspace = join(inst.stateDir, "workspaces", FILES_BOT);
       assertInside(filesWorkspace, inst.stateDir);
@@ -3937,8 +3908,7 @@ export async function restartGateway(inst: DevInstance, account?: string): Promi
 }
 
 const USAGE =
-  "usage: pnpm dev-gateway setup   (OpenClaw 2026.10.6 for this tool; start does it when needed)\n" +
-  "       pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-computer] [--with-http-api] [--with-skill-review] [--no-coding-agent] [--with-t3-code] [--with-browser] [--with-plugin <plugin>]... [--with-npm] [--renew-timeout-ms <ms>] [--desktop account|password|none]\n" +
+  "usage: pnpm dev-gateway <start|up|seed|routines|approve [requestId]|status|stop|reset> [--instance <name>] [--no-seed] [--first-bot] [--run-id <id>] [--with-accounts] [--default-local-pairing] [--with-node] [--with-images] [--with-message-tool] [--with-computer] [--with-http-api] [--with-skill-review] [--no-coding-agent] [--with-browser] [--with-plugin <plugin>]... [--with-npm] [--renew-timeout-ms <ms>] [--desktop account|password|none]\n" +
   "       pnpm dev-gateway lock --instance <name> --agent <bot> --provider <provider> <profileId>\n" +
   "       pnpm dev-gateway unlock --instance <name> --agent <bot> --provider <provider>\n" +
   "       pnpm dev-gateway <list [--json]|prune>   (every instance on this machine)";
@@ -3975,7 +3945,6 @@ export async function main(
       "with-http-api": { type: "boolean", default: false },
       "with-skill-review": { type: "boolean", default: false },
       "no-coding-agent": { type: "boolean", default: false },
-      "with-t3-code": { type: "boolean", default: false },
       "with-t3-code-sign-in": { type: "boolean", default: false },
       "ios-t3-proof-ca": { type: "string" },
       "ios-t3-proof-origin": { type: "string" },
@@ -3990,7 +3959,7 @@ export async function main(
   // The selector is validated before any command runs or any path is built.
   const selected = selectInstance(values.instance, env);
   const [command, ...rest] = positionals;
-  // Start options are refused before any command runs, setup, list and prune included.
+  // Start options are refused before any command runs, list and prune included.
   if (command && command !== "start" && command !== "up") {
     for (const option of [
       "default-local-pairing",
@@ -4001,7 +3970,6 @@ export async function main(
       "with-http-api",
       "with-skill-review",
       "no-coding-agent",
-      "with-t3-code",
       "with-t3-code-sign-in",
       "ios-t3-proof-ca",
       "ios-t3-proof-origin",
@@ -4013,15 +3981,6 @@ export async function main(
       if (values[option] !== undefined && values[option] !== false)
         throw new Error(`--${option} is a start option; ${command} does not take it`);
     }
-  }
-  if (command === "setup") {
-    if (selected !== null)
-      throw new Error("setup is for this checkout; it does not take --instance");
-    if (env.OPENCLAW_BIN) {
-      const { version } = openclawProgram(env);
-      console.log(`OPENCLAW_BIN is OpenClaw ${version}; nothing to set up.`);
-    } else await setupOpenclaw(PINNED_DIR, env);
-    return;
   }
   if (command === "list" || command === "prune") {
     if (selected !== null) {
@@ -4075,7 +4034,6 @@ export async function main(
         httpApi: values["with-http-api"],
         skillReview: values["with-skill-review"],
         noCodingAgent: values["no-coding-agent"],
-        t3Code: values["with-t3-code"],
         t3CodeSignIn: values["with-t3-code-sign-in"],
         ...(values["ios-t3-proof-ca"] ? { iosT3ProofCa: values["ios-t3-proof-ca"] } : {}),
         ...(values["ios-t3-proof-origin"]

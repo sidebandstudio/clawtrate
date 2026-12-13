@@ -8,12 +8,11 @@
 // only to the device whose run asked for it (`isApprovalRecordVisibleToClient`
 // in OpenClaw 2026.10.6's approval-record-lookup), never to another client
 // with the same scopes. Messages between bots and tool-server calls are sent by
-// a paired test client with the official gateway client, as the scenario check
-// sends them. Decisions and answers are made by clicking the cards.
+// a paired test client with the official gateway client. Decisions and answers
+// are made by clicking the cards.
 //
-// The commands it asks approval for (`sleep 2`, 3, 4 and 6) are its own: the
-// scenario check saves an "Always allow" rule for `ls` and uses `sleep 1` and
-// `sleep 5`, and this spec saves one for `sleep 6`.
+// The commands it asks approval for are `sleep 2`, 3, 4 and 6, and it saves an
+// "Always allow" rule for `sleep 6`.
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -21,7 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openInstance, openOperator } from "../tools/dev-gateway/src/cli.ts";
 import type { OperatorSession } from "../tools/dev-gateway/src/operator.ts";
-import { openCheckClients, type ClientName } from "../tools/dev-gateway/src/scenario-check.ts";
+import { openCheckClients, type ClientName } from "../tools/dev-gateway/src/test-clients.ts";
 import { devGateway, startHost, stopChild } from "./global-setup.ts";
 import { leaveIdle } from "./teardown.ts";
 

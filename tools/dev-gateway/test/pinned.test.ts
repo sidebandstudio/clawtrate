@@ -56,7 +56,7 @@ function installed(version: string, name = "openclaw"): string {
   return join(root, "bin/openclaw");
 }
 
-/** A tool folder set up as `pnpm dev-gateway setup` leaves it. */
+/** A tool folder set up as `setupOpenclaw` leaves it. */
 function setUp(withNode: boolean): string {
   const dir = temp();
   const pkg = join(dir, `openclaw-${OPENCLAW_VERSION}`, "node_modules/openclaw");
@@ -107,7 +107,7 @@ describe("the development gateway's OpenClaw (#597)", () => {
   it("without OPENCLAW_BIN, runs its own copy and never another, and asks for setup when it has none", () => {
     const empty = temp();
     expect(() => openclawProgram({}, empty, "26.12.1", "/node")).toThrow(
-      `OpenClaw ${OPENCLAW_VERSION} is not set up for the development gateway. Run \`pnpm dev-gateway setup\`.`,
+      `OpenClaw ${OPENCLAW_VERSION} is not set up for the development gateway. \`pnpm dev-gateway start\` installs it.`,
     );
     expect(openclawReady({}, empty)).toBe(false);
     const dir = setUp(true);

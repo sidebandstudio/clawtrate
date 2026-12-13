@@ -22,7 +22,7 @@ import { runTag } from "../packages/core/src/bot-names.ts";
 import { createBridgeSession } from "../packages/core/src/bridge.ts";
 import { ClawtrateClient } from "../packages/core/src/client.ts";
 import { createNodeHost } from "../packages/core/src/node/index.ts";
-import { ACCOUNT_CLIENTS } from "../tools/dev-gateway/src/account-checks.ts";
+import { ACCOUNT_CLIENTS } from "../tools/dev-gateway/src/test-clients.ts";
 import { openInstance, openOperator, readDevConnection } from "../tools/dev-gateway/src/cli.ts";
 import { TERMINAL_CHAT_STATES, type OperatorSession } from "../tools/dev-gateway/src/operator.ts";
 import { ACCOUNTS, test } from "./accounts-instance.ts";
@@ -424,7 +424,7 @@ test("F-520: a bot made in New bot starts as itself: no first-run sequence, its 
     .poll(async () => (await requestsFor("agent:maple:main")).length, { timeout: 60_000 })
     .toBeGreaterThan(0);
   // The run ends before this check sends anything of its own: a message queued as a turn
-  // settles can meet the gateway's "placement authority changed" race (see scenario-check.ts).
+  // settles can meet the gateway's "placement authority changed" race.
   await admin.waitFor(
     "the end of Maple's first run",
     (event) =>

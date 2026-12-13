@@ -13,7 +13,6 @@ import {
   seedExample,
 } from "../src/examples.ts";
 import { OperatorSession } from "../src/operator.ts";
-import { SCENARIO_CHECKS, type Harness } from "../src/scenario-check.ts";
 import { SAME_CALL_REPLY_SECONDS, SAME_CALL_RUN_MS } from "../src/scenarios.ts";
 import { SCENARIO_EXAMPLES, sessionKeyFor, type ScenarioExample } from "../src/seed-data.ts";
 import { toolJson } from "../src/versions.ts";
@@ -310,25 +309,9 @@ describe("what the gateway last reported", () => {
   });
 });
 
-describe("the scenario check's same-call message (#883)", () => {
-  it("waits for the sender's run as long as its call may wait for the answer, and more", async () => {
-    const check = SCENARIO_CHECKS.find(
-      (c) => c.name === "a message to another bot, answered in the same call",
-    )!;
-    const stop = new Error("stop after the wait");
-    let waited: number | undefined;
-    const h = {
-      session: async () => "agent:pip:message",
-      start: async () => ({}),
-      wait: async (_view: unknown, timeoutMs?: number) => {
-        waited = timeoutMs;
-        throw stop;
-      },
-    } as unknown as Harness;
-    await expect(check.run(h)).rejects.toBe(stop);
-    expect(waited).toBe(SAME_CALL_RUN_MS);
-    expect(SAME_CALL_RUN_MS).toBeGreaterThan(SAME_CALL_REPLY_SECONDS * 1000);
-    // The seed's example run has the same bound.
+describe("the seed's example run of a same-call message (#883)", () => {
+  it("may take as long as its call may wait for the answer, and more", () => {
     expect(SEED_RUN_MS).toBe(SAME_CALL_RUN_MS);
+    expect(SAME_CALL_RUN_MS).toBeGreaterThan(SAME_CALL_REPLY_SECONDS * 1000);
   });
 });
