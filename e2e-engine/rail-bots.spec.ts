@@ -86,14 +86,16 @@ test("F-027: a hidden bot keeps working: a run shows in the Hidden bots section,
       .getByTestId("task")
       .filter({ hasText: "While hidden" })
       .click();
-    // Open once its row says so and the header names it. A loaded empty task draws the empty
-    // state, not its title as a heading, so the heading is no sign it has opened.
+    // Open once its row is the current one and the header's button names the bot and the task. A
+    // loaded empty task draws its empty state, not its title as a heading, so no heading is waited on.
     await expect(
       other
         .getByRole("list", { name: "Tansy's tasks" })
         .locator('[data-testid="task"][aria-current="true"]'),
     ).toHaveText(/While hidden/);
-    await expect(other.locator(".title-pill-task")).toHaveText("While hidden");
+    await expect(
+      other.getByRole("button", { name: "Tansy, While hidden. Show details." }),
+    ).toBeVisible();
     await send(other, "Please wait");
     await expect(task).toHaveAttribute("data-status", "running");
     await other.getByRole("button", { name: "Stop Tansy" }).click();
