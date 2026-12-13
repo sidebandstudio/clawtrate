@@ -841,6 +841,9 @@ test.describe("1440", () => {
     // The one write, sent to this identity with its stamp; another confirms before it is read back.
     await expect.poll(() => sentTypes(page, ROUTINE_WRITES)).toEqual(["updateRoutine"]);
     expect(await sentStamp(page, "updateRoutine")).toEqual(before);
+    // Its answer is unknown, so the dialog reads it back from A; that read is held.
+    await expect.poll(async () => (await sentTypes(page, ["readRoutine"])).length).toBe(1);
+    expect(await sentStamp(page, "readRoutine")).toEqual(before);
     await setConnection(page, { gatewayId: "another-gateway" });
     // Its own Routines home: the dialog and the Otto filter gone.
     await expect(dialog).toHaveCount(0);

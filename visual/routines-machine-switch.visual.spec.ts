@@ -137,6 +137,16 @@ const holdDeleteReply = (page: Page) =>
     };
   });
 
+/** Whether the routines list the window holds now has `id`. */
+const hasRoutine = (page: Page, id: string) =>
+  page.evaluate(
+    (id) =>
+      (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture
+        .getState()
+        .routines.routines.some((each) => each.id === id),
+    id,
+  );
+
 /** Deletes the routine whose page is open, from its More menu. */
 async function deleteOpen(page: Page) {
   await view(page).getByRole("button", { name: "More" }).click();
@@ -206,19 +216,47 @@ test.describe("Routines across a change of machine", () => {
     expect(await writes(page)).toEqual([]);
   });
 
-  test("a late read from A answers after the change: nothing of it shows on B", async ({
+  test("a late runs read from A answers after the change: B's routine of the same id keeps its own runs", async ({
     page,
   }) => {
-    await openPage(page, "Plan the week", `${ADMIN}&routinehold=routine-week`);
+    await openFixture(page, ADMIN);
+    await onEngine(page);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        clawtrateFixture: Fixture & { invoke: (command: { type: string }) => Promise<unknown> };
+        machineA?: ClawtrateState;
+        releaseRuns?: () => void;
+      };
+      w.machineA = w.clawtrateFixture.getState();
+      // A answers its runs read at once; this window hears it only on release, and A's answer is
+      // told apart from B's by having no runs at all.
+      const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+      let held = false;
+      w.clawtrateFixture.invoke = (command) => {
+        const answer = invoke(command);
+        if (command.type !== "readRoutineRuns" || held) return answer;
+        held = true;
+        return new Promise((resolve, reject) => {
+          w.releaseRuns = () =>
+            void answer.then((runs) => resolve({ ...(runs as object), runs: [] }), reject);
+        });
+      };
+    });
+    await page.getByRole("button", { name: "Routines", exact: true }).click();
+    await row(page, "Plan the week").locator(".r-row-main").click();
+    await expect(heading(page, "Plan the week")).toBeVisible();
     await toMachineB(page, "same");
     await expectHomeWithout(page, "Plan the week");
-    await page.evaluate(() =>
-      (window as unknown as { releaseRoutineReads(): void }).releaseRoutineReads(),
-    );
+    // B's routine with the same id, and its own runs.
+    await row(page, "Water the orchard").locator(".r-row-main").click();
+    await expect(heading(page, "Water the orchard")).toBeVisible();
+    const runs = view(page).getByTestId("run-row");
+    await expect(runs.first()).toBeVisible();
+    const own = await runs.count();
+    await page.evaluate(() => (window as unknown as { releaseRuns(): void }).releaseRuns());
     await page.waitForTimeout(300);
-    await expectHomeWithout(page, "Plan the week");
-    await expect(view(page).getByTestId("run-list")).toHaveCount(0);
-    await expect(view(page).getByTestId("run-row")).toHaveCount(0);
+    await expect(runs).toHaveCount(own);
+    await expect(view(page).getByTestId("no-runs")).toHaveCount(0);
     expect(await writes(page)).toEqual([]);
   });
 
@@ -306,6 +344,9 @@ test.describe("Routines across a change of machine", () => {
         await holdDeleteReply(page);
         await deleteOpen(page);
         await expect.poll(() => writes(page)).toEqual(["removeRoutine"]);
+        // A has really removed it (the host applies a delete a moment later); only its reply to
+        // this window is held.
+        await expect.poll(() => hasRoutine(page, "routine-week")).toBe(false);
         await away(page, routines);
         await row(page, "Water the orchard").locator(".r-row-main").click();
         await expect(heading(page, "Water the orchard")).toBeVisible();
@@ -313,8 +354,14 @@ test.describe("Routines across a change of machine", () => {
         await page.evaluate(() => (window as unknown as { releaseDelete(): void }).releaseDelete());
         await page.waitForTimeout(300);
         await expect(heading(page, "Water the orchard")).toBeVisible();
-        // Nothing says it anywhere, live regions included.
+        // Nothing says it anywhere, live regions included, and B's routine is there.
         await expect(page.getByText("Deleted Plan the week")).toHaveCount(0);
+        await expect(view(page).getByTestId("routine-deleted")).toHaveCount(0);
+        expect(
+          await hasRoutine(page, routines === "same" ? "routine-week" : "routine-orchard"),
+        ).toBe(true);
+        await view(page).getByRole("button", { name: "Back to routines" }).click();
+        await expect(row(page, "Water the orchard")).toHaveCount(1);
         expect(await writes(page)).toEqual(["removeRoutine"]);
       });
     }
@@ -338,6 +385,78 @@ test.describe("Routines across a change of machine", () => {
       expect(await writes(page)).toEqual([]);
     });
   }
+
+  /** A gateway back after a reconnect, its access too, its identity not read again yet. */
+  const identityGap = async (page: Page) => {
+    await setConnection(page, { status: "reconnecting" });
+    await setConnection(page, { status: "connected", gatewayId: null });
+  };
+  /** Plan the week's page, A having said it was deleted. */
+  const deletedOnA = async (page: Page) => {
+    await openPage(page, "Plan the week");
+    await without(page, "routine-week");
+    await expect(view(page).getByTestId("routine-deleted")).toBeVisible();
+    await expect(view(page).getByTestId("routine-actions")).toHaveCount(0);
+  };
+
+  test("a deletion its own engine said holds through the identity gap after a reconnect, and after it", async ({
+    page,
+  }) => {
+    await deletedOnA(page);
+    const gatewayId = (await page.evaluate(
+      () => (window as unknown as { machineA: ClawtrateState }).machineA.connection.gatewayId,
+    ))!;
+    await identityGap(page);
+    await expect(view(page).getByTestId("routine-deleted")).toBeVisible();
+    await expect(view(page).getByTestId("routine-actions")).toHaveCount(0);
+    await setConnection(page, { gatewayId });
+    await expect(view(page).getByTestId("routine-deleted")).toBeVisible();
+    await expect(view(page).getByTestId("routine-actions")).toHaveCount(0);
+    expect(await writes(page)).toEqual([]);
+  });
+
+  test("a held deletion goes nowhere else: B's routine of the same id opens whole", async ({
+    page,
+  }) => {
+    await deletedOnA(page);
+    await identityGap(page);
+    await toMachineB(page, "same");
+    await row(page, "Water the orchard").locator(".r-row-main").click();
+    await expect(heading(page, "Water the orchard")).toBeVisible();
+    await expect(view(page).getByTestId("routine-deleted")).toHaveCount(0);
+    await expect(view(page).getByTestId("routine-actions")).toBeVisible();
+    expect(await writes(page)).toEqual([]);
+  });
+
+  test("a held deletion is that routine's alone: another opened in the gap has no note", async ({
+    page,
+  }) => {
+    await deletedOnA(page);
+    await identityGap(page);
+    await view(page).getByRole("button", { name: "Back to routines" }).first().click();
+    await row(page, "Morning digest").locator(".r-row-main").click();
+    await expect(heading(page, "Morning digest")).toBeVisible();
+    await expect(view(page).getByTestId("routine-deleted")).toHaveCount(0);
+    expect(await writes(page)).toEqual([]);
+  });
+
+  test("a held deletion ends when its own engine lists the routine again", async ({ page }) => {
+    await deletedOnA(page);
+    await identityGap(page);
+    await expect(view(page).getByTestId("routine-deleted")).toBeVisible();
+    // A answers again, its list holding the routine.
+    await page.evaluate(() => {
+      const w = window as unknown as { clawtrateFixture: Fixture; machineA: ClawtrateState };
+      w.clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, gatewayId: w.machineA.connection.gatewayId },
+        routines: { ...w.machineA.routines, listedOn: state.routines.listedOn + 1 },
+      }));
+    });
+    await expect(view(page).getByTestId("routine-deleted")).toHaveCount(0);
+    await expect(view(page).getByTestId("routine-actions")).toBeVisible();
+    expect(await writes(page)).toEqual([]);
+  });
 
   test("a genuine removal on the routine's own engine says deleted", async ({ page }) => {
     await openPage(page, "Plan the week");
