@@ -95,7 +95,9 @@ describe("the engine as it starts, with its own resolver", () => {
 
   it("starts nothing when the resolver answers a setting the record doesn't hold", async () => {
     stale.on = true;
-    onTestFinished(() => (stale.on = false));
+    onTestFinished(() => {
+      stale.on = false;
+    });
     const { ended, opened } = await engine();
     expect(ended).toMatchObject({ status: "failed", failureMessage: SETTINGS_CHANGED_LINE });
     expect(opened).toEqual([]);

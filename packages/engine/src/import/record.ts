@@ -442,7 +442,8 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
       const of = state.task(found)?.botId;
       if (of === undefined || !isOffered(state.bot(of)?.agent))
         return { refused: NOT_OFFERED_LINE };
-      if (of !== botId) return { refused: "This chat was already brought over to a different bot." };
+      if (of !== botId)
+        return { refused: "This chat was already brought over to a different bot." };
       return { ...NOTHING, made: [found] };
     }
     if (state.bot(botId)?.status !== "ready") return { refused: "That bot is not ready." };

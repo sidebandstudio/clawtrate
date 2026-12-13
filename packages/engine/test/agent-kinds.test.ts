@@ -4,7 +4,14 @@
 // a turn say of an agent's sign-in: `unknown` when nothing says, why a look did not finish, and a
 // turn the agent refused, typed for one model choice or not typed at all, which signs nothing out.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -962,9 +969,7 @@ describe("a newer build's bot, on a build that knows its agent and doesn't offer
     const before = [folder(), row()];
     for (const kind of ["bot.remove", "bot.restore", "bot.purge"]) {
       const result = commit(r, kind, { botId: "oc" });
-      expect(refusal(result), kind).toBe(
-        kind === "bot.remove" ? NOT_OFFERED_LINE : refusal(result),
-      );
+      expect(refusal(result), kind).toBe(NOT_OFFERED_LINE);
       expect(result.events, kind).toEqual([]);
     }
     db.prepare("UPDATE bots SET status = 'removed', removed_entry = 'oc-1' WHERE id = 'oc'").run();
@@ -973,6 +978,66 @@ describe("a newer build's bot, on a build that knows its agent and doesn't offer
     }
     db.prepare("UPDATE bots SET status = 'ready', removed_entry = NULL WHERE id = 'oc'").run();
     expect([folder(), row()]).toEqual(before);
+  });
+
+  it("is never moved to another subscription, of its own agent or to its agent's default", () => {
+    const { record: r, db, row } = newer();
+    db.prepare(
+      "INSERT INTO subscriptions (id, agent, name, home, created_at) VALUES ('w', 'opencode', 'W', ?, 1), ('w2', 'opencode', 'W2', ?, 1)",
+    ).run(realpathSync(tempDir("w-")), realpathSync(tempDir("w2-")));
+    db.prepare(
+      "UPDATE bots SET subscription = 'w', commands_json = '[]', commands_rev = 3 WHERE id = 'oc'",
+    ).run();
+    const before = row();
+    for (const payload of [
+      { subscription: null },
+      { subscription: "w2" },
+      { subscription: "w2", label: "Work" },
+    ]) {
+      const result = commit(r, "bot.update", { botId: "oc", ...payload });
+      expect(refusal(result), JSON.stringify(payload)).toBe(NOT_OFFERED_LINE);
+      expect(result.events).toEqual([]);
+    }
+    expect(row()).toEqual(before);
+    // Codex's bot moves between its own as before.
+    const home = realpathSync(tempDir("codex-work-"));
+    const work = madeId(commit(r, "subscription.add", { agent: "codex", name: "Work", home }));
+    expect(refusal(commit(r, "bot.update", { botId: "bot-1", subscription: work }))).toBeNull();
+  });
+
+  it("keeps its row as it was when a start adopts a folder its list of who may message it names", () => {
+    const { record: r, root, db, row } = newer();
+    db.prepare(`UPDATE bots SET closed_to_json = '["lost"]' WHERE id = 'oc'`).run();
+    createBot(root, { id: "lost", name: "Lost", agent: "codex", permissions: "full", at: 2 });
+    const before = row();
+    checkBots({ record: r, botsRoot: root, at: 5000 });
+    expect(r.shell().bots.map((each) => each.id)).toContain("lost");
+    expect(row()).toEqual(before);
+  });
+
+  it("at a start, a folder of such a bot is never adopted or moved, orphaned or under a removed bot's id", () => {
+    const { record: r, root, db } = newer();
+    // Its folder with no row; and its folder under the id of a bot this build removed.
+    db.prepare("DELETE FROM bots WHERE id = 'oc'").run();
+    db.prepare(
+      `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription, removed_entry)
+       VALUES ('gone', 'Gone', 'null', 'codex', 'full', 1, 'removed', 'codex', NULL)`,
+    ).run();
+    renameSync(join(root, "oc"), join(root, "gone"));
+    const json = join(root, "gone", "bot.json");
+    writeFileSync(json, readFileSync(json, "utf8").replace('"id": "oc"', '"id": "gone"'));
+    createBot(root, { id: "oc", name: "Otto", agent: "codex", permissions: "full", at: 1 });
+    const ocJson = join(root, "oc", "bot.json");
+    writeFileSync(
+      ocJson,
+      readFileSync(ocJson, "utf8").replace('"agent": "codex"', '"agent": "opencode"'),
+    );
+    const folders = () => [snapshotFolder(join(root, "oc")), snapshotFolder(join(root, "gone"))];
+    const before = folders();
+    const shellBefore = r.shell().bots.map((each) => [each.id, each.status]);
+    checkBots({ record: r, botsRoot: root, at: 5000 });
+    expect(folders()).toEqual(before);
+    expect(r.shell().bots.map((each) => [each.id, each.status])).toEqual(shellBefore);
   });
 
   it("runs no work queued for it before: it settles as skipped, its folder and row as they were", async () => {

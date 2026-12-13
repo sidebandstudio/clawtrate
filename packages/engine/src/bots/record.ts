@@ -757,6 +757,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const closedTo = closing ? checkClosedTo(payload.closedTo, botIdOf(command)) : null;
       const row = state.bot(botIdOf(command));
       if (row === undefined) return { refused: "That bot does not exist." };
+      // A newer build's bot on an agent this one doesn't offer: its row is never changed here, a
+      // move between subscriptions included.
+      if (!isOffered(row.agent)) return { refused: NOT_OFFERED_LINE };
       const agent = (change.agent ?? row.agent) as BotAgent;
       // A new agent without a subscription named runs on that agent's default.
       const subscription =
@@ -875,8 +878,10 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     }
     // An adopted folder's id is a new bot's: no list that still named it keeps it.
     const adopted = new Set(unknown.keys());
-    for (const { id, closedTo } of state.bots()) {
+    for (const { id, agent, closedTo } of state.bots()) {
       if (!Array.isArray(closedTo) || !closedTo.some((each) => adopted.has(each))) continue;
+      // A newer build's bot on an agent this one doesn't offer keeps its row as it is.
+      if (!isOffered(agent)) continue;
       const kept = closedTo.filter((each) => !adopted.has(each));
       const payload = { botId: id, closedTo: kept.length === 0 ? null : kept };
       events.push({ kind: "bot.closed", payload });
