@@ -1495,6 +1495,73 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(await movesNow(page)).toEqual([]);
     });
 
+    // Providers' own moves give the keyboard a frame later: a row pressed opens its page, Cancel
+    // returns to Remove, a confirmed Remove goes back to the list. None of them passes by Close on
+    // the way (#2720). Every element that takes focus is recorded, Close by name.
+    test("admin: a row opened by a click and by Enter, Remove cancelled, Remove confirmed: the keyboard goes where Providers puts it, never by Close (#2720)", async ({
+      page,
+    }) => {
+      const settings = await listWithKeyboard(page, "admin");
+      const heading = settings.locator("#b-section-title");
+      const record = () =>
+        page.evaluate(() => {
+          const shell = window as unknown as { keyMoves?: string[] };
+          if (shell.keyMoves) return void shell.keyMoves.splice(0);
+          const moves: string[] = [];
+          shell.keyMoves = moves;
+          document.addEventListener("focusin", (event) => {
+            const at = event.target as HTMLElement;
+            moves.push(
+              at.classList.contains("settings-close")
+                ? "Close"
+                : `${at.tagName} ${(at.getAttribute("aria-label") ?? at.textContent ?? "").trim().slice(0, 40)}`,
+            );
+          });
+        });
+      const recorded = async () => {
+        await frames(page);
+        await frames(page);
+        return page.evaluate(() => (window as unknown as { keyMoves: string[] }).keyMoves.slice());
+      };
+      const side = settings.locator('[data-account="codex:side"]').first();
+      // A click on its row.
+      await record();
+      await side.click();
+      await expect(settings.getByTestId("subscription")).toHaveAttribute(
+        "data-account",
+        "codex:side",
+      );
+      await expect(heading).toBeFocused();
+      const title = (await heading.textContent())!.trim();
+      expect(await recorded()).not.toContain("Close");
+      expect((await recorded()).at(-1)).toBe(`H3 ${title}`);
+      // Enter on its row.
+      await settings.getByRole("button", { name: "Back to Providers" }).click();
+      await expect(side).toBeFocused();
+      await record();
+      await page.keyboard.press("Enter");
+      await expect(heading).toBeFocused();
+      expect(await recorded()).toEqual([`H3 ${title}`]);
+      // Remove, then Cancel: back to Remove.
+      const remove = settings.locator('[data-bs="remove-subscription"]');
+      await remove.click();
+      await record();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+      await expect(remove).toBeFocused();
+      expect(await recorded()).not.toContain("Close");
+      // Remove confirmed and answered: the list, its heading with the keyboard.
+      await holdRemovals(page);
+      await remove.click();
+      await record();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+      await answerRemoval(page, 0, { outcome: "deleted", home: HOME });
+      await expect(heading).toHaveText("Providers");
+      await expect(heading).toBeFocused();
+      const moves = await recorded();
+      expect(moves).not.toContain("Close");
+      expect(moves.at(-1)).toBe("H3 Providers");
+    });
+
     // A reset 12,345 ms after the page's clock stops, between the shared clock's 30-second ticks: the
     // turn's own, its subscription's mark, both (the earlier one ends it), or neither ("for now").
     for (const [due, turnAt, markAt] of [

@@ -471,12 +471,15 @@ export function Settings({
   // update that swaps a subscription's page and the list (the subscription removed, or read in late)
   // takes that heading away and leaves the keyboard nowhere: it goes to the new heading, once.
   const headingHeld = useRef<HTMLElement | null>(null);
-  // Whatever last took the keyboard in Settings, for the fallback below.
-  const heldLast = useRef<HTMLElement | null>(null);
+  // A row of Providers' list, when it was the last to take the keyboard in Settings.
+  const rowHeld = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const dialog = dialogRef.current;
     const took = (target: EventTarget | null) => {
-      heldLast.current = target instanceof HTMLElement ? target : null;
+      rowHeld.current =
+        target instanceof HTMLElement && target.matches("button.b-choice[data-account]")
+          ? target
+          : null;
       headingHeld.current =
         target instanceof HTMLElement && target.id === "b-section-title" ? target : null;
     };
@@ -492,6 +495,29 @@ export function Settings({
     headingHeld.current = null;
     if (document.activeElement !== null && document.activeElement !== document.body) return;
     dialogRef.current?.querySelector<HTMLElement>("#b-section-title")?.focus();
+  });
+  // On the engine's Providers, an update that removes the list's row with the keyboard (its
+  // subscription removed) leaves the keyboard nowhere: it goes to the Close on screen, once. Only
+  // that row: every other section's moves, and its own "nothing takes focus", stay as they are. A
+  // press that took the row away (opening its page) gives the keyboard on the next frame: this
+  // waits that frame, and acts only if the keyboard is still nowhere.
+  const rowFrame = useRef(0);
+  useEffect(
+    () => () => {
+      if (rowFrame.current) cancelAnimationFrame(rowFrame.current);
+    },
+    [],
+  );
+  useEffect(() => {
+    const was = rowHeld.current;
+    if (!was || was.isConnected || !engine || section !== "accounts") return;
+    rowHeld.current = null;
+    if (rowFrame.current) cancelAnimationFrame(rowFrame.current);
+    rowFrame.current = requestAnimationFrame(() => {
+      rowFrame.current = 0;
+      if (document.activeElement !== null && document.activeElement !== document.body) return;
+      visibleClose(dialogRef.current)?.focus();
+    });
   });
 
   useEffect(() => {
@@ -509,19 +535,14 @@ export function Settings({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // An action that replaces its own button, or a row removed while it had the keyboard, leaves the
-  // keyboard on the page. Put it on the action that took its place, or on the Close on screen, so
-  // focus and Escape stay in the dialog. Only then: a control still there, another dialog or an
-  // overlay keeps the keyboard, and so does the page when the person put it there.
+  // An action that replaces its own button drops focus out of the dialog. Put it on the action that took
+  // its place, or on Close, so focus and Escape stay in the dialog.
   useEffect(() => {
     const dialog = dialogRef.current;
-    const was = heldLast.current;
-    const at = document.activeElement;
-    if (!dialog || !was || (at !== null && at !== document.body)) return;
-    if (was.isConnected && was.getClientRects().length > 0) return;
-    heldLast.current = null;
+    if (!dialog || dialog.contains(document.activeElement)) return;
     (
-      dialog.querySelector<HTMLElement>(".settings-actions .button") ?? visibleClose(dialog)
+      dialog.querySelector<HTMLElement>(".settings-actions .button") ??
+      dialog.querySelector<HTMLElement>(".settings-close")
     )?.focus();
   });
 
