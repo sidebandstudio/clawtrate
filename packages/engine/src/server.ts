@@ -294,9 +294,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const devices = createDevices({
     rows: record.deviceRows(),
     clock,
-    ended: (ids) => {
+    ended: (ids, machines) => {
       closeDevices((id) => ids.includes(id));
       sessionsChanged?.();
+      for (const machineId of machines) machineGone(machineId);
     },
     sharingChanged: () => queueShell(),
   });
@@ -316,6 +317,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const readTable: Readonly<Record<string, DirectRequest | DirectCall>> = {
     ...record.readers(),
     "devices.list": () => ({ value: devices.list(deviceConnected) }),
+    "machines.list": () => ({ value: devices.list(deviceConnected, true) }),
     ...readers,
   };
   const startId = randomUUID();
@@ -557,16 +559,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const hello = (connection: Connection, frame: ClientFrame): void => {
     if (frame.t !== "hello") return refuse(connection, "malformed");
     // The credential first, so a caller without it cannot learn what answers here. A wrong code
-    // is refused as a wrong credential is.
-    if ("pair" in frame) {
+    // is refused as a wrong credential is, and so is a code of the other kind: a device code never
+    // joins a machine, and a work code never pairs a device.
+    if ("pair" in frame || "join" in frame) {
+      const asked = "join" in frame ? frame.join : frame.pair;
       const via = { host: connection.host, deviceHost: connection.deviceHost };
-      const code = devices.findCode(frame.pair.code, via);
+      const code = devices.findCode(asked.code, via, "join" in frame);
       if (code === undefined) return refuse(connection, "credential");
       if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
-      const { name } = frame.pair;
+      const { name } = asked;
       const { id, token, scopes, codeId, createdAt } = devices.redeem(code, name);
       sessionsChanged?.();
-      welcome(connection, scopes, id, { id, token });
+      if ("join" in frame) return welcome(connection, scopes, id, { machine: { id, token } });
+      welcome(connection, scopes, id, { device: { id, token } });
       return paired({ codeId, deviceId: id, name, pairedAt: createdAt });
     }
     // The owner comes in only by the hosts it was given.
@@ -613,11 +618,29 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
+  /**
+   * A machine bots work on has ended, however it ended: its bots work on this engine from their
+   * next task. Committed once for each machine.
+   */
+  const machineGone = (machineId: string): void => {
+    try {
+      record.commit({
+        id: `${REPORT_ID_PREFIX}machine.gone:${machineId}`,
+        kind: "machine.gone",
+        payload: { machineId },
+        at: clock.now(),
+      });
+    } catch (error) {
+      lastError = error;
+    }
+  };
+
   const welcome = (
     connection: Connection,
     scopes: readonly Scope[],
     deviceId: string | undefined,
-    device?: { id: string; token: string },
+    /** A new session's id and token, in the answer to a `pair` or a `join`. */
+    session?: { device: { id: string; token: string } } | { machine: { id: string; token: string } },
   ): void => {
     raisePayloadLimit(connection.socket);
     connection.scopes = scopes;
@@ -631,7 +654,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       t: "welcome",
       ...welcomed,
       scopes: [...scopes],
-      ...(device && { device }),
+      ...session,
       ...(computer && { computer: { host: computer.host, os: computer.os, arch: computer.arch } }),
       ...(lanShown && { lan: lanShown }),
     });
@@ -688,6 +711,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return;
       case "ping":
         return send(connection, { t: "pong" });
+      case "leave":
+        // Only a machine leaves; its socket is told `revoked` and closed, as a removal's is.
+        if (deviceId === undefined || !scopes.includes("work")) {
+          return refuse(connection, "credential");
+        }
+        devices.revoke(deviceId, true);
+        return;
     }
   };
 

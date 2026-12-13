@@ -4,8 +4,15 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
+/**
+ * Takes the machines bots work on back out, for a test that stands in for a record from before
+ * them. The check-in tables keep the run statuses they allow: nothing before wrote the new one.
+ */
+export const BEFORE_MACHINES =
+  "ALTER TABLE bots DROP COLUMN works_on; ALTER TABLE bots DROP COLUMN subscription_chosen; ALTER TABLE turns DROP COLUMN works_on;";
+
 /** Takes where messages came into their turns back out, for a test that stands in for a record from before it. */
-export const BEFORE_MESSAGE_PLACE = "ALTER TABLE messages DROP COLUMN calls_before;";
+export const BEFORE_MESSAGE_PLACE = `${BEFORE_MACHINES} ALTER TABLE messages DROP COLUMN calls_before;`;
 
 /** Takes the push key's migration back out, for a test that stands in for a record from before it. */
 export const BEFORE_PUSH_KEY = `${BEFORE_MESSAGE_PLACE} ALTER TABLE devices DROP COLUMN push_key_json;`;

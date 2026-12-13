@@ -99,6 +99,13 @@ export interface BotRow {
   commandsRev: number;
   /** Goes up each time its picture changes. */
   pictureRev: number;
+  /** The machine bots work on that it works on, by its session's id; null for this engine's own. */
+  worksOn: string | null;
+  /**
+   * Whether the person chose what it runs on here: false only for one that came here from a machine
+   * with none chosen here before, which starts no work until one is.
+   */
+  subscriptionChosen: boolean;
 }
 
 export interface BotView {
@@ -140,12 +147,14 @@ const toBot = (row: Row): BotRow => ({
   renameId: row.rename_id == null ? null : String(row.rename_id),
   commandsRev: Number(row.commands_rev ?? 0),
   pictureRev: Number(row.picture_rev ?? 0),
+  worksOn: row.works_on == null ? null : String(row.works_on),
+  subscriptionChosen: row.subscription_chosen !== 0,
 });
 
 /** The columns a bot's row is read from: not its agent's list, which only `bot.commands` reads. */
 const BOT_COLUMNS = `id, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions,
   closed_to_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
-  previous_name, rename_id, commands_rev, picture_rev`;
+  previous_name, rename_id, commands_rev, picture_rev, works_on, subscription_chosen`;
 
 /** Every bot, oldest first. */
 export function listBotRows(db: DatabaseSync): BotRow[] {
@@ -929,6 +938,21 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     }
     return { events, effects };
   },
+
+  /**
+   * The engine's own, once a machine bots work on has ended, however it ended: each bot that
+   * worked there works here from its next task. Nothing chooses a subscription for it, and a turn
+   * waiting for that machine stays bound to it.
+   */
+  "machine.gone"(state, command) {
+    const { machineId } = command.payload;
+    const botIds = state
+      .bots()
+      .filter((bot) => bot.worksOn === machineId)
+      .map((bot) => bot.id);
+    if (botIds.length === 0) return { events: [], effects: [] };
+    return { events: [{ kind: "machine.gone", payload: { machineId, botIds } }], effects: [] };
+  },
 };
 
 /** A new row, open to everyone whatever its `bot.json` says: only `bot.closed` closes one. */
@@ -1029,18 +1053,26 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     );
   },
   "bot.subscribed"(db, event) {
-    db.prepare("UPDATE bots SET subscription = ? WHERE id = ?").run(
+    db.prepare("UPDATE bots SET subscription = ?, subscription_chosen = 1 WHERE id = ?").run(
       String(event.payload.subscription),
       String(event.payload.botId),
     );
     forgetCommandsOf(db, String(event.payload.botId));
   },
   "bot.adopted": (db, event) => insertBot(db, botOf(event), "ready"),
+  "machine.gone"(db, event) {
+    db.prepare("UPDATE bots SET works_on = NULL WHERE works_on = ?").run(
+      String(event.payload.machineId),
+    );
+  },
   /** A person's `bot.update`: the settings it names, in its own commit. */
   "bot.set"(db, event) {
     const id = String(event.payload.botId);
     const set = event.payload.set as Payload;
     setColumns(db, id, set);
+    if ("subscription" in set) {
+      db.prepare("UPDATE bots SET subscription_chosen = 1 WHERE id = ?").run(id);
+    }
     keepSubscription(db, id);
     if ("model" in set) keepChoice(db, id);
     forgetCommandsOf(db, id);

@@ -817,6 +817,60 @@ const MIGRATIONS: { version: number; sql: string }[] = [
     // place among its turn's calls was never kept.
     sql: "ALTER TABLE messages ADD COLUMN calls_before INTEGER;",
   },
+  {
+    version: 45,
+    // The machine bots work on that a bot works on, by that machine's session id; null for this
+    // engine's own computer. A bot's subscription stays the one it runs on here. Whether the person
+    // chose it: only a bot that came here from a machine with none chosen here has not, and every
+    // bot before chose its own. A turn keeps the machine it was sent for, null for this computer. A
+    // routine's run is skipped while its bot waits for a subscription: both check-in tables are made
+    // again with that status allowed, as in 10.
+    sql: `
+      ALTER TABLE bots ADD COLUMN works_on TEXT;
+      ALTER TABLE bots ADD COLUMN subscription_chosen INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE turns ADD COLUMN works_on TEXT;
+      CREATE TABLE check_ins_v45 (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        text TEXT NOT NULL,
+        schedule_json TEXT NOT NULL,
+        target TEXT NOT NULL CHECK (target IN ('new-task', 'one-task')),
+        task_id TEXT,
+        enabled INTEGER NOT NULL,
+        paused_reason TEXT CHECK (paused_reason IN ('person', 'imported', 'bot-removed')),
+        next_run_at INTEGER,
+        last_run_at INTEGER,
+        last_status TEXT CHECK (last_status IN ('sent', 'skipped-missed', 'skipped-busy',
+          'skipped-too-soon', 'skipped-no-subscription', 'failed')),
+        last_error TEXT,
+        made_by TEXT NOT NULL CHECK (made_by IN ('person', 'bot', 'import')),
+        source_id TEXT UNIQUE,
+        created_at INTEGER NOT NULL,
+        started_by_task TEXT,
+        chain_depth INTEGER NOT NULL DEFAULT 0
+      );
+      INSERT INTO check_ins_v45 SELECT * FROM check_ins;
+      CREATE TABLE check_in_runs_v45 (
+        id TEXT PRIMARY KEY,
+        check_in_id TEXT NOT NULL REFERENCES check_ins_v45 (id),
+        slot INTEGER NOT NULL,
+        fired_at INTEGER NOT NULL,
+        task_id TEXT,
+        turn_id TEXT,
+        status TEXT NOT NULL CHECK (status IN ('sent', 'skipped-missed', 'skipped-busy',
+          'skipped-too-soon', 'skipped-no-subscription', 'failed')),
+        reason TEXT
+      );
+      INSERT INTO check_in_runs_v45 SELECT * FROM check_in_runs;
+      DROP TABLE check_in_runs;
+      DROP TABLE check_ins;
+      ALTER TABLE check_ins_v45 RENAME TO check_ins;
+      ALTER TABLE check_in_runs_v45 RENAME TO check_in_runs;
+      CREATE INDEX check_ins_by_bot ON check_ins (bot_id);
+      CREATE INDEX check_in_runs_by_check_in ON check_in_runs (check_in_id);
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
