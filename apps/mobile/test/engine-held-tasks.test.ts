@@ -3,16 +3,21 @@
 // the time before the engine answers. Save shows the new name at once and the engine gets it; a
 // refusal brings the old name back with why, scrubbed of a credential; a rename sent while an
 // earlier one is on its way keeps its name when the earlier one is refused; an empty name, the same
-// name and Cancel send nothing; and a rename made on another device shows live. The rest of the
-// list's touch and hold is in held-tasks.test.ts. Every name and text is invented.
+// name and Cancel send nothing; and a rename made on another device shows live. Archive and Restore
+// (F-277), and a Delete or Stop and archive answered as the engine changes the task, which acts on
+// the task as the engine lists it then. The rest of the list's touch and hold is in
+// held-tasks.test.ts. Every name and text is invented.
 
+import type { Task } from "@clawtrate/core";
 import type * as TaskMenu from "../../../packages/ui/src/task-menu.ts";
+import { isActive } from "../../../packages/ui/src/task-menu.ts";
 import { createElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { connected, peer, stamp, type Peer } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { REDACTED } from "../src/host/secrets.ts";
+import { TASK_ACTION_WORDS as W } from "../src/presentation/task-actions.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
 import {
@@ -486,5 +491,89 @@ describe("Archive and Restore on the engine (F-277)", () => {
       { taskId: chat.key, stop: true },
     ]);
     expect(chat.sent("turn.stop")).toEqual([]);
+  });
+});
+
+/**
+ * Presses the last alert's button of these words from inside the store's notice of the change
+ * `now` sees in the task: the store has it, and the list hasn't drawn it or run its effects yet.
+ */
+function answerAsItChanges(
+  chat: EngineChat,
+  words: string,
+  now: (task: Pick<Task, "status">) => boolean,
+): Promise<void> {
+  const button = native.alerts.at(-1)!.buttons.find((each) => each.text === words);
+  expect(button, words).toBeDefined();
+  const store = chat.me.client.store;
+  return new Promise((pressed) => {
+    const stop = store.subscribe(() => {
+      const task = store.get().tasksByBot[chat.botId]?.find((each) => each.key === chat.key);
+      if (!task || !now(task)) return;
+      stop();
+      button!.onPress?.();
+      pressed();
+    });
+  });
+}
+
+describe("Delete and Stop and archive act on the task as the engine lists it now", () => {
+  it("a Delete whose question said nothing of a run, answered as the engine starts one, sends nothing and says the task changed", async () => {
+    const pace = paced();
+    const { chat, renderer } = await listed({ turns: [WORKING], pace });
+    const other = await peer(chat.address);
+    await connected(other.client);
+    await choose(await hold(renderer, chat.key), "Delete…");
+    expect(native.alerts.at(-1)!.message).not.toContain("Its run is stopped first.");
+    await act(async () => {
+      const pressed = answerAsItChanges(chat, "Delete", isActive);
+      await working(chat, other);
+      await pressed;
+    });
+    await settle(
+      () => all(renderer, "task-notice-text").length === 1 || chat.sent("task.delete").length > 0,
+    );
+    expect(chat.sent("task.delete")).toEqual([]);
+    expect(notice(renderer)).toBe(W.taskChanged);
+    expect(chat.task().status).toBe("running");
+  });
+
+  it("a Stop and archive answered as the run ends sends nothing and says the task changed", async () => {
+    const pace = paced();
+    const { chat, renderer } = await listed({ turns: [WORKING], pace });
+    await working(chat);
+    await settle(() => chat.task().status === "running");
+    await choose(await hold(renderer, chat.key), "Stop and archive…");
+    await act(async () => {
+      const pressed = answerAsItChanges(chat, "Stop and archive", (task) => !isActive(task));
+      await pace.next();
+      await pressed;
+    });
+    await settle(
+      () => all(renderer, "task-notice-text").length === 1 || chat.sent("task.archive").length > 0,
+    );
+    expect(chat.sent("task.archive")).toEqual([]);
+    expect(notice(renderer)).toBe(W.taskChanged);
+    expect(all(renderer, `task-${chat.key}`)).toHaveLength(1);
+  });
+
+  it("an unchanged idle task's Delete sends one delete", async () => {
+    const { chat, renderer } = await listed();
+    await choose(await hold(renderer, chat.key), "Delete…");
+    await answer("Delete");
+    await settle(() => all(renderer, `task-${chat.key}`).length === 0);
+    expect(chat.sent("task.delete")).toHaveLength(1);
+    expect(chat.sent("task.delete")[0]).toMatchObject({ taskId: chat.key });
+  });
+
+  it("an unchanged working task's Stop and archive sends one archive that stops it", async () => {
+    const pace = paced();
+    const { chat, renderer } = await listed({ turns: [WORKING], pace });
+    await working(chat);
+    await settle(() => chat.task().status === "running");
+    await choose(await hold(renderer, chat.key), "Stop and archive…");
+    await answer("Stop and archive");
+    await settle(() => all(renderer, `task-${chat.key}`).length === 0);
+    expect(chat.sent("task.archive")).toEqual([{ taskId: chat.key, stop: true }]);
   });
 });
