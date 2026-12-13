@@ -78,12 +78,13 @@ function accountOf(
   // The plan is reported only while ready: a look under way keeps the title it had.
   const max =
     found?.state === "looking" ? own?.title === PLAN_TITLES[agent](true) : found?.plan === "max";
-  // A default one's plan is its program's, as last looked at; a named one's, as its sessions said.
+  // A default one's plan is its program's, as last looked at; a named one's, as a look of its own
+  // folder read it, else as its sessions said.
   const plan = subscription.isDefault
     ? found?.state === "looking"
       ? own?.plan
       : found?.plan
-    : subscription.limits?.plan;
+    : (subscription.plan ?? subscription.limits?.plan);
   const status = statusOf(
     shell,
     agent,
@@ -103,9 +104,17 @@ function accountOf(
     logoutSupported: false,
     title: subscription.isDefault ? PLAN_TITLES[agent](max) : subscription.name,
     // The line places the program on the computer only once a look has found it there: not
-    // before the first look ends, after one cut short, or where it isn't.
+    // before the first look ends, after one cut short, or where it isn't. An added one's own look
+    // says so for it, when the engine gives one.
     detail:
-      status === "ok" || status === "missing" || status === "unknown"
+      // An added one's own finished look places its program; before one has, its agent's does.
+      (
+        !subscription.isDefault &&
+        subscription.state !== undefined &&
+        subscription.state !== "unchecked"
+          ? subscription.state !== "not-found"
+          : status === "ok" || status === "missing" || status === "unknown"
+      )
         ? `Through ${AGENT_NAMES[agent]} on ${computer}.`
         : `Through ${AGENT_NAMES[agent]}.`,
     ...(plan === undefined ? {} : { plan }),
@@ -113,6 +122,14 @@ function accountOf(
     ...(subscription.startsHere ? { startsHere: true as const } : {}),
     ...(subscription.homeChanged ? { homeChanged: true as const } : {}),
     ...(subscription.out ? { out: { until: subscription.out.until } } : {}),
+    ...(!subscription.isDefault && subscription.state !== undefined
+      ? {
+          ownSignIn: subscription.state,
+          ...(subscription.state === "not-signed-in" && subscription.signedOutBecause
+            ? { ownSignedOutBecause: subscription.signedOutBecause }
+            : {}),
+        }
+      : {}),
     subscription: subscription.id,
   };
 }

@@ -1,0 +1,15 @@
+- dialog "Settings":
+  - navigation "Settings":
+    - heading "Settings" [level=2]
+    - button "Accounts"
+    - button "General"
+    - button "Computer"
+    - button "Usage"
+    - button "Gateway"
+    - button "Updates"
+    - paragraph: Clawtrate 0.1.0
+  - region "Gateway":
+    - button "Close settings"
+    - heading "Gateway" [level=3]
+    - status: Requests from devices asking for access appear here. No device is asking right now.
+  - status

@@ -3,31 +3,30 @@
 - dialog "Settings":
   - navigation "Settings":
     - heading "Settings" [level=2]
-    - button "Accounts"
+    - button "Providers"
     - button "General"
-    - button "Computer"
     - button "Usage"
-    - button "Gateway"
+    - button "Machines"
     - button "Updates"
     - paragraph: Clawtrate 0.1.0
-  - region "Other chats":
+  - region "Providers":
     - button "Close settings"
-    - button "Back to General"
-    - heading "Other chats" [level=3]
-    - text: Chats from channels
-    - button "About Chats from channels"
-    - switch "Chats from channels"
-    - text: Sessions other tools started
-    - button "About Sessions other tools started"
-    - switch "Sessions other tools started"
-    - text: The gateway's own bot
-    - button "About The gateway's own bot"
-    - switch "The gateway's own bot"
+    - heading "Providers" [level=3]
+    - list:
+      - listitem:
+        - button "Claude Code · Max, 1 bot · New bots start here. Open.": Claude Code · Max 1 bot · New bots start here
+      - listitem:
+        - button "Claude Code · Work, Signed out · 1 bot. Open.": Claude Code · Work Signed out · 1 bot
+      - listitem:
+        - button "Codex · Plus, 1 bot. Open.": Codex · Plus 1 bot
+      - listitem:
+        - button "Codex · Side project, Not checked yet. Open.": Codex · Side project Not checked yet
   - status
 - navigation "Bots":
   - button "Routines"
   - 'button "Sort bots: Recent activity"'
   - button "Search"
+  - button "New"
   - list:
     - listitem:
       - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
@@ -46,6 +45,10 @@
           - button "Printer offline again"
         - listitem:
           - button "Show all 14"
+        - listitem:
+          - button "New task"
+        - listitem:
+          - button "Archived"
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
@@ -55,7 +58,7 @@
     - listitem:
       - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
@@ -123,8 +126,8 @@
       - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - status
