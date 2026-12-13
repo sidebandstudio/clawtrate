@@ -10,6 +10,8 @@ import { typeOf } from "../tools/send-file.ts";
 import type { Payload } from "../types.ts";
 import { TASK_FILES_PAGE } from "../turns/changes.ts";
 import {
+  isOffered,
+  NOT_OFFERED_LINE,
   NOT_ONE_LINE,
   type BotCommand,
   type FolderFilePiece,
@@ -46,7 +48,7 @@ import {
   writeBot,
   writeBotFile,
 } from "./index.ts";
-import { BotError } from "./files.ts";
+import { asMessage, BotError } from "./files.ts";
 import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
 import type { TrashPlace } from "./trash.ts";
 
@@ -117,7 +119,7 @@ export function botEffectHandlers(
     if (row === undefined) throw new BotError("not-found", "no such bot");
     return heldBot(row);
   };
-  return {
+  const handlers: Record<string, EffectHandler> = {
     "bot.create": report("create", (payload) => {
       const bot =
         madeBefore(botsRoot, payload) ??
@@ -185,6 +187,18 @@ export function botEffectHandlers(
       return entry === null ? {} : { folder: purgeRemovedBot(botsRoot, entry, trash) };
     }),
   };
+  // File work queued before the record named an agent this build doesn't offer never runs on that
+  // bot's folder: it settles as skipped, and the bot's row keeps what it had.
+  return Object.fromEntries(
+    Object.entries(handlers).map(([kind, handler]): [string, EffectHandler] => [
+      kind,
+      async (effect) => {
+        const row = record.view((state) => state.bot(text(effect.payload, "botId")));
+        if (row === undefined || isOffered(row.agent)) return handler(effect);
+        return { kind: "bot.settle", payload: { botId: row.id, ok: false, skipped: true } };
+      },
+    ]),
+  );
 }
 
 /**
@@ -473,6 +487,10 @@ export function botCallers(options: {
   const { record, botsRoot } = options;
   return {
     "bot.file.write": aboutReadyBot(record, (botId, payload) => {
+      // Never in the folder of a bot a newer build made on an agent this one doesn't offer.
+      if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
+        throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
+      }
       const { hash } = payload;
       if (hash !== null && typeof hash !== "string") {
         throw new BotError("invalid", "the hash is the one the file was read with, or null");

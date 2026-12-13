@@ -12,6 +12,7 @@ import { readMeta, writeMeta } from "../schema.ts";
 import type { Command, Decider, Decision, Payload, Projector } from "../types.ts";
 import {
   isKnown,
+  isOffered,
   NOT_OFFERED_LINE,
   SUBSCRIPTION_NAME_MAX_CHARS,
   type LimitWindow,
@@ -203,6 +204,8 @@ function ownSubscription(state: Parameters<Decider>[0], command: Command): Subsc
   const found = typeof subscriptionId === "string" ? state.subscription(subscriptionId) : undefined;
   if (found === undefined) throw new Refusal("That subscription does not exist.");
   if (found.isDefault) throw new Refusal("The default subscription cannot be changed.");
+  // One a newer build added for an agent this one doesn't offer is never changed here.
+  if (!isOffered(found.agent)) throw new Refusal(NOT_OFFERED_LINE);
   return found;
 }
 

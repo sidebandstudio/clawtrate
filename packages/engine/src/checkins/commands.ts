@@ -1,6 +1,7 @@
 import { NOT_ONE_LINE } from "../bots/bot.ts";
 import { cutAtWord, graphemes } from "../tasks/commands.ts";
 import { sendToTask, whyNotRunnable } from "../turns/commands.ts";
+import { isOffered, NOT_OFFERED_LINE } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import type {
   Command,
@@ -264,6 +265,8 @@ export function createCheckIn(
   const botId = text(payload, "botId");
   if (botId === undefined) return { refused: NOT_READY };
   if (!ready(state, botId)) return { refused: notReady(state, botId) };
+  // Never scheduled for a bot a newer build made on an agent this one doesn't offer.
+  if (!isOffered(state.bot(botId)?.agent)) return { refused: NOT_OFFERED_LINE };
   const fields = fieldsOf(payload, false);
   if (typeof fields === "string") return { refused: fields };
   const sourceId = text(payload, "source") ?? null;
@@ -305,6 +308,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     if ("madeBy" in command.payload) return { refused: MADE_BY_REFUSED };
     const checkIn = checkInOf(state, command);
     if (checkIn === undefined) return GONE;
+    // One of a bot that can't run here is paused or removed, never changed.
+    if (!isOffered(state.bot(checkIn.botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     const given = fieldsOf(command.payload, true);
     if (typeof given === "string") return { refused: given };
     if (Object.keys(given).length === 0) return NOTHING;
@@ -322,6 +327,7 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     if (checkIn === undefined) return GONE;
     if (checkIn.enabled) return NOTHING;
     if (!ready(state, checkIn.botId)) return { refused: notReady(state, checkIn.botId) };
+    if (!isOffered(state.bot(checkIn.botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     const { schedule } = checkIn;
     if (schedule.kind === "once" && state.ranAt(checkIn.id, schedule.at)) {
       return { refused: "It has already run at that time." };

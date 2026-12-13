@@ -341,9 +341,9 @@ function request(
 }
 
 /**
- * `request`, for work that writes the bot's `bot.json`: refused, before anything is kept, for a
- * bot a newer build made on an agent this one doesn't offer, whose file this build can't write. Its
- * row, tasks and file stay as they are, and it stays shown.
+ * `request`, for work that writes the bot's `bot.json` or moves its folder: refused, before anything
+ * is kept, for a bot a newer build made on an agent this one doesn't offer, whose files this build
+ * never changes. Its row, tasks and folder stay as they are, and it stays shown and readable.
  */
 function requestWrite(
   row: BotRow | undefined,
@@ -356,7 +356,8 @@ function requestWrite(
 
 /** A ready or failed bot's removal at `at`: its folder moves into the removed bots' place. */
 export function removal(row: BotRow | undefined, at: number, extra: Payload = {}): Decision {
-  return request(row, ["ready", "failed"], (bot) => ({
+  // Its folder is never moved by this build: it opens only a bot it can write.
+  return requestWrite(row, ["ready", "failed"], (bot) => ({
     kind: "bot.remove",
     payload: { botId: bot.id, at, failed: bot.status === "failed", ...extra },
   }));
@@ -408,7 +409,7 @@ function line(
 /** The agent a command names, which this engine offers; one it knows and doesn't offer says so. */
 function agentOf(value: unknown): BotAgent {
   if (isKnown(value) && !AGENTS.includes(value as BotAgent))
-    throw new BotError("invalid", NOT_OFFERED_LINE);
+    throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
   return checkOneOf(AGENTS, value, "agent");
 }
 
@@ -464,6 +465,8 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     };
   const row = state.bot(botId);
   if (row === undefined) return NOTHING;
+  // Work that never ran on the bot's folder: its row keeps what it had, its failure included.
+  if (command.payload.skipped === true) return settled({ botId, done: 1 });
   const failed = ok ? null : (failure ?? "unavailable");
   if (work === "create") {
     if (row.status !== "creating") return NOTHING;
@@ -805,7 +808,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (row?.status === "removed" && row.removedEntry === null) {
         return { refused: "That bot had no folder to put back." };
       }
-      return request(row, ["removed"], ({ id, removedEntry }) => ({
+      return requestWrite(row, ["removed"], ({ id, removedEntry }) => ({
         kind: "bot.restore",
         payload: { botId: id, entry: removedEntry },
       }));
@@ -815,7 +818,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     decide(() => {
       const botId = botIdOf(command);
       if (state.botTurnRunning(botId)) return { refused: WORKING };
-      return request(state.bot(botId), ["removed"], ({ id, removedEntry }) => ({
+      return requestWrite(state.bot(botId), ["removed"], ({ id, removedEntry }) => ({
         kind: "bot.purge",
         payload: { botId: id, entry: removedEntry },
       }));

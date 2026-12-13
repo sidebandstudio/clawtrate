@@ -10,6 +10,7 @@ import { botWorkWaitingSql, createBot, pictureInput } from "../bots/record.ts";
 import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
 import {
   isKnown,
+  isOffered,
   NOT_OFFERED_LINE,
   type ImportProgress,
   type ShellImport,
@@ -406,6 +407,10 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
   "import.bot"(state, command, newId) {
     const source = textOf(command.payload, "source");
     const found = state.botOfSource(source);
+    // A bot a newer build brought over on an agent this one doesn't offer takes nothing more.
+    if (found !== undefined && !isOffered(state.bot(found)?.agent)) {
+      return { refused: NOT_OFFERED_LINE };
+    }
     if (found !== undefined) return { ...NOTHING, made: [found] };
     const { name, label, agent, picture } = command.payload;
     const payload = { name, label: label ?? null, job: "", agent, picture: picture ?? null };
@@ -420,6 +425,7 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
   "import.files"(state, command) {
     const botId = textOf(command.payload, "botId");
     if (state.bot(botId) === undefined) return { refused: "That bot does not exist." };
+    if (!isOffered(state.bot(botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     return { events: [{ kind: "import.files", payload: command.payload }], effects: [] };
   },
 
@@ -433,6 +439,7 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     if (found !== undefined) return { ...NOTHING, made: [found] };
     const botId = textOf(command.payload, "botId");
     if (state.bot(botId)?.status !== "ready") return { refused: "That bot is not ready." };
+    if (!isOffered(state.bot(botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     const main = command.payload.main === true ? state.mainTask(botId) : undefined;
     if (main !== undefined && state.messages(main.id).length === 0) {
       const claimed: NewEvent = { kind: "import.main", taskId: main.id, payload: { source } };
@@ -456,7 +463,10 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
    */
   "import.messages"(state, command, newId) {
     const taskId = textOf(command.payload, "taskId");
-    if (state.task(taskId) === undefined) return { refused: "That task does not exist." };
+    const task = state.task(taskId);
+    if (task === undefined) return { refused: "That task does not exist." };
+    // Into a task whose bot a newer build made on an agent this one doesn't offer: nothing.
+    if (!isOffered(state.bot(task.botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     const carry = (command.payload.carry ?? {}) as Carry;
     const { placed, end } = newEntries(
       state,
