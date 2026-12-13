@@ -372,18 +372,29 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         attempt = 0;
         if (engineId !== null && frame.engineId !== engineId) forgetEngine();
         engineId = frame.engineId;
-        update((state) => ({
-          ...state,
-          connection: welcomed(state.connection, frame, clock.now(), fileLimits),
-        }));
         shellRead = true;
-        pictures.restart();
         unanswered.clear();
         send({ t: "follow", stream: "shell" });
         for (const taskId of follows.keys()) send(followFrame(taskId));
-        // Each task followed shows itself behind until its follow on this connection is answered.
-        for (const taskId of follows.keys()) show(taskId);
-        return requests.resend(send);
+        // What waits goes again before anything sees the connection, so a request a listener of
+        // the connected state makes is sent once, never again with it.
+        requests.resend(send);
+        // Connected, and in the same state each task followed behind until its follow on this
+        // connection is answered: nothing reads it as in sync in between.
+        update((state) => {
+          const transcripts = { ...state.transcripts };
+          for (const taskId of follows.keys()) {
+            const held = transcripts[taskId];
+            if (held !== undefined) transcripts[taskId] = { ...held, behind: true };
+          }
+          return {
+            ...state,
+            connection: welcomed(state.connection, frame, clock.now(), fileLimits),
+            transcripts,
+          };
+        });
+        pictures.restart();
+        return;
       }
       case "refused": {
         address = null;
