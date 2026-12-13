@@ -57,11 +57,11 @@
       - listitem:
         - button "today 8:00 AM, Started": Today 8:00 AM Started
       - listitem:
-        - button "yesterday 4:40 AM, started by hand, Started": Yesterday 4:40 AM · started by hand Started
+        - button "yesterday 4:40 AM, Started": Yesterday 4:40 AM Started
       - listitem:
-        - 'button "Nov 14 8:00 AM, Failed: Channel is required (no configured channels detected)."': "Nov 14 8:00 AM Failed: Channel is required (no configured channels detected)."
+        - 'button "Nov 14 8:00 AM, Failed: That bot is not ready."': "Nov 14 8:00 AM Failed: That bot is not ready."
       - listitem:
-        - button "Nov 13 8:00 AM, Skipped": Nov 13 8:00 AM Skipped
+        - 'button "Nov 13 8:00 AM, Skipped: Its last run has not finished."': "Nov 13 8:00 AM Skipped: Its last run has not finished."
       - listitem:
         - button "Nov 12 8:00 AM, Started": Nov 12 8:00 AM Started
       - listitem:

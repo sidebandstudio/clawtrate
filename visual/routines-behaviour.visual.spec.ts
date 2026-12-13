@@ -116,7 +116,6 @@ test.describe("1440", () => {
     await page.getByRole("button", { name: "Routines", exact: true }).click();
     const error = view(page).getByTestId("routines-error");
     await expect(error).toContainText("Couldn't load routines.");
-    await expect(error).toContainText("The gateway didn't answer in time.");
     await error.getByRole("button", { name: "Try again" }).click();
     expect(await sent(page)).toContain("refreshRoutines");
   });
@@ -223,14 +222,11 @@ test.describe("1440", () => {
     await view(page).getByRole("button", { name: "Back to routines" }).click();
     await view(page).getByTestId("routine-row").filter({ hasText: "Plan the week" }).click();
     await expect(view(page).getByTestId("routine-next")).toContainText("your time");
-    // A cron schedule with no zone runs in the machine's; its next run is said in the viewer's.
+    // A cron schedule given no zone is kept in this computer's.
     await view(page).getByRole("button", { name: "Back to routines" }).click();
     await view(page).getByTestId("routine-row").filter({ hasText: "Certificate renewal" }).click();
     await expect(view(page).getByTestId("routine-facts")).toContainText(
-      "Time zoneThe gateway's own time zone",
-    );
-    await expect(view(page).getByTestId("routine-next")).toHaveText(
-      "Tue Dec 1, 3:00 AMYour time. The schedule itself runs in this Mac's time zone.",
+      "Time zoneNew YorkAmerica/New_York",
     );
   });
 
@@ -241,28 +237,29 @@ test.describe("1440", () => {
     await view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" }).click();
     const runs = view(page).getByTestId("run-row");
     await expect(runs).toHaveCount(6);
-    await expect(runs.nth(0)).toContainText("Started");
-    await expect(runs.nth(1)).toContainText("started by hand");
-    await expect(runs.nth(2)).toContainText(
-      "Failed: Channel is required (no configured channels detected).",
-    );
-    await expect(runs.nth(3)).toContainText("Skipped");
+    // A run says how it went and why; the engine keeps no duration, usage or model for it.
+    await expect(runs.nth(0)).toHaveText(/Started$/u);
+    await expect(runs.nth(2)).toContainText("Failed: That bot is not ready.");
+    await expect(runs.nth(3)).toContainText("Skipped: Its last run has not finished.");
+    await expect(view(page).getByTestId("run-list")).not.toContainText("tokens");
     await runs.nth(0).click();
-    // The message whole: its own lines are not cut away.
+    // The routine's message as it was sent, and the bot's answer in its task.
     const message = view(page).getByTestId("scheduled-message");
     await expect(message).toContainText("The routine's message, as it was sent");
-    await expect(message).toContainText("Summarise the notes I added yesterday");
-    await expect(message).toContainText("This is an unattended scheduled run.");
+    await expect(message).toContainText(
+      "Summarise the notes I added yesterday, and list anything I need to answer today.",
+    );
     await expect(view(page).getByTestId("run-view")).toContainText("Three notes from yesterday.");
-    await expect(view(page).getByTestId("run-view")).toContainText("120 in, 80 out tokens");
+    await expect(view(page).getByTestId("run-view")).not.toContainText("tokens");
     await expect(view(page).getByRole("button", { name: "All runs", exact: true })).toHaveCount(0);
     await view(page).getByRole("button", { name: "Back to Morning digest, all runs" }).click();
     await runs.nth(4).click();
     await expect(view(page).getByTestId("run-not-kept")).toContainText(
       "This run has no conversation to show.",
     );
-    await expect(view(page).getByTestId("run-summary")).toContainText(
-      "What the run returned: Three notes from yesterday.",
+    // The engine keeps no summary of a run: the run says so.
+    await expect(view(page).getByTestId("run-summary")).toHaveText(
+      "This Mac recorded nothing this run returned.",
     );
   });
 
@@ -270,7 +267,7 @@ test.describe("1440", () => {
     await open(page, `${ROUTINES}&routinefail=routine-digest`);
     await view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" }).click();
     const error = view(page).getByTestId("read-error");
-    await expect(error).toContainText("Couldn't load runs. The gateway didn't answer in time.");
+    await expect(error).toContainText("Couldn't load runs.");
     await expect(error.getByRole("button", { name: "Try again" })).toBeVisible();
     await expect(view(page).getByTestId("no-runs")).toHaveCount(0);
   });
@@ -430,9 +427,7 @@ test.describe("1440", () => {
     const first = await times();
     await older.click();
     const error = view(page).getByTestId("read-error");
-    await expect(error).toContainText(
-      "Couldn't load older runs. The gateway didn't answer in time.",
-    );
+    await expect(error).toContainText("Couldn't load older runs.");
     await expect(rows).toHaveCount(20);
     // Said aloud, and focus stays where the person can try again.
     await expect(page.getByTestId("b-announcer")).toHaveText("Couldn't load older runs.");
@@ -454,28 +449,6 @@ test.describe("1440", () => {
     await expect(view(page).getByTestId("run-summary")).toBeVisible();
     await view(page).getByRole("button", { name: "Back to Morning digest, all runs" }).click();
     await expect(rows).toHaveCount(27);
-  });
-
-  test("F-024: a bot whose routine is running shows the working ring, and the run under it", async ({
-    page,
-  }) => {
-    await openFixture(page, "scene=main&routines=running&others=show", "light");
-    await onEngine(page);
-    const marlow = page.getByTestId("bot-list").getByRole("button", { name: /^Marlow\b/ });
-    await expect(marlow).toHaveAttribute("data-state", "working");
-    await expect(marlow.locator(".presence")).toHaveAttribute("data-state", "working");
-    await expect(marlow).toHaveAccessibleName(/^Marlow, working/);
-    // No words on the row: the run is listed under the bot (F-193).
-    await expect(marlow.locator(".bot-line")).not.toContainText("Morning digest");
-    await expect(
-      page.getByTestId("routine-task").filter({ hasText: "Morning digest" }),
-    ).toHaveAccessibleName("Morning digest, routine run, running");
-    // Without a run in progress the same bot is idle.
-    await openFixture(page, ROUTINES, "light");
-    await onEngine(page);
-    await expect(
-      page.getByTestId("bot-list").getByRole("button", { name: /^Marlow\b/ }),
-    ).not.toHaveAttribute("data-state", "working");
   });
 
   test("F-193: a routine's latest run in the last day is a row under its bot that opens that run, and stays on it", async ({
@@ -525,49 +498,40 @@ test.describe("1440", () => {
     await expect(rail(page, "Marlow")).toHaveCount(0);
   });
 
-  test("F-193: a running row follows the same run into its conversation", async ({ page }) => {
-    await openFixture(page, "scene=main&routines=running&others=show", "light");
-    await onEngine(page);
-    await rail(page, "Marlow").click();
-    await expect(view(page).getByTestId("run-starting")).toHaveText("Running…");
-    await change(
-      page,
-      `(store) => ({ ...store, routines: store.routines.map((each) =>
-        each.id === "routine-digest"
-          ? { ...each, runningAt: null, lastRunAt: each.runningAt }
-          : each) })`,
-    );
-    await expect(view(page).getByTestId("run-view")).toBeVisible();
-  });
-
-  test("F-193: a running row whose routine is removed stops loading and says the run is gone", async ({
-    page,
-  }) => {
-    await openFixture(page, "scene=main&routines=running&others=show", "light");
-    await onEngine(page);
-    await rail(page, "Marlow").click();
-    await expect(view(page).getByTestId("run-starting")).toHaveText("Running…");
-    await change(
-      page,
-      `(store) => ({ ...store,
-        routines: store.routines.filter((each) => each.id !== "routine-digest"),
-        removed: { id: "routine-digest", ranOnce: false, runAt: null } })`,
-    );
-    await expect(view(page).getByTestId("run-gone")).toBeVisible();
-    await expect(view(page)).not.toContainText("Loading this run…");
-  });
-
-  test("F-190: a run with no recorded session says its conversation could not be confirmed", async ({
+  test("F-190: a run with no recorded task says its conversation can't be shown", async ({
     page,
   }) => {
     await open(page);
-    await view(page).getByTestId("routine-row").filter({ hasText: "Stretch break" }).click();
+    // Morning digest's latest run fired with no task recorded for it.
+    await page.evaluate(() => {
+      const fixture = (
+        window as unknown as {
+          clawtrateFixture: {
+            invoke: (command: { type: string; id?: string }) => Promise<unknown>;
+          };
+        }
+      ).clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = async (command) => {
+        const answer = await invoke(command);
+        if (command.type !== "readRoutineRuns" || command.id !== "routine-digest") return answer;
+        const { runs, ...rest } = answer as { runs: Array<Record<string, unknown>> };
+        return {
+          ...rest,
+          runs: runs.map((run, index) => (index === 0 ? { ...run, sessionKey: null } : run)),
+        };
+      };
+    });
+    await view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" }).click();
     await view(page).getByTestId("run-row").first().click();
     await expect(view(page).getByTestId("run-not-kept")).toContainText(
-      "Clawtrate can't confirm which conversation this run used. The gateway recorded no session for it",
+      "This Mac recorded no task for this run, so its conversation can't be shown.",
     );
+    await expect(view(page).getByTestId("run-summary")).toHaveText(
+      "This Mac recorded nothing this run returned.",
+    );
+    await expect(view(page).getByTestId("scheduled-message")).toHaveCount(0);
   });
-
   test("F-022: a task under Routines shows its unread dot, and coming back to it reads it again", async ({
     page,
   }) => {

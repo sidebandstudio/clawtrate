@@ -5,7 +5,7 @@
   - paragraph: Otto
   - button "Run now"
   - button "More"
-  - status: Runs on "0 9 1 * *, this Mac's time".
+  - status: Runs on "0 9 1 * *, New York".
   - heading "Instruction" [level=3]
   - paragraph: Renew the home server's certificate if it expires within 30 days.
   - heading "When to run" [level=3]
@@ -14,9 +14,9 @@
     - code: 0 9 1 * *
     - text: in cron format
   - term: Time zone
-  - definition: The gateway's own time zone
+  - definition: New York America/New_York
   - term: Next run
-  - definition: Tue Dec 1, 3:00 AM Your time. The schedule itself runs in this Mac's time zone.
+  - definition: Tue Dec 1, 3:00 AM New York time
   - region "Runs":
     - heading "Runs" [level=3]
     - list "Runs":
@@ -41,7 +41,7 @@
         - text: Renew the home server's certificate if it expires within 30 days.
       - text: When
       - code: 0 9 1 * *
-      - text: This schedule can't be changed in this editor. You can rename the routine and change its instruction here. To run it at other times, make a new routine and delete this one.
+      - text: ", New York This schedule can't be changed in this editor. You can rename the routine and change its instruction here. To run it at other times, make a new routine and delete this one."
       - group: More
     - button "Cancel"
     - button "Save"

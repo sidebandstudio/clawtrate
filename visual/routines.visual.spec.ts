@@ -1,7 +1,6 @@
 // The Routines view on the engine (docs/design/automation.md) against approved baselines, in
 // light and dark at 1440, 1100 and 800 px and at phone width: the list, one bot's routines, a
-// routine's page with its runs, a run with its conversation and one without, the calendar, and
-// a bot working while its routine runs.
+// routine's page with its runs, a run with its conversation and one without, and the calendar.
 // The fixture's routines are made up (apps/desktop/src/fixture/routines.ts).
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, settle, SIZES, THEMES } from "./fixture.ts";
@@ -64,16 +63,6 @@ const SCENES: Scene[] = [
         .getByRole("radio", { name: phone ? "Day" : "Week" })
         .click();
       await expect(page.getByTestId("calendar")).toBeVisible();
-    },
-  },
-  {
-    name: "running",
-    query: "scene=main&routines=running&others=show",
-    ready: async (page, phone) => {
-      if (phone) await page.getByRole("button", { name: "Back to bots" }).click();
-      await expect(
-        page.getByTestId("bot-list").getByRole("button", { name: /^Marlow\b/ }),
-      ).toHaveAttribute("data-state", "working");
     },
   },
 ];

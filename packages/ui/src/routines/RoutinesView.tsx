@@ -546,18 +546,13 @@ function Page({
               )}
             </dd>
           </div>
-          {routine.schedule.kind !== "every" && routine.schedule.kind !== "other" && (
+          {/* An engine's cron runs in a zone, and its one-time run at an instant (UTC). */}
+          {routine.schedule.kind !== "every" && routine.schedule.kind !== "other" && tz && (
             <div>
               <dt>Time zone</dt>
               <dd>
-                {tz ? (
-                  <>
-                    {zoneCity(tz)}
-                    <small>{tz}</small>
-                  </>
-                ) : (
-                  "The gateway's own time zone"
-                )}
+                {zoneCity(tz)}
+                <small>{tz}</small>
               </dd>
             </div>
           )}
@@ -712,8 +707,8 @@ function RunView({
       ? `${run.inputTokens} in, ${run.outputTokens} out tokens`
       : null,
   ].filter(Boolean);
-  // A run with no summary returned nothing the gateway kept: its status is in the foot, not
-  // offered as its result (#847).
+  // A run with no summary returned nothing that was kept: its status is in the foot, not offered
+  // as its result (#847).
   const summaryLine = (label: string) => (
     <p data-testid="run-summary">
       {run.summary === null
@@ -734,12 +729,10 @@ function RunView({
       ) : run.sessionKey === null ? (
         <Note testId="run-not-kept">
           <p>
-            <strong>Clawtrate can&apos;t confirm which conversation this run used.</strong> The
-            gateway recorded no session for it, and the routine may have been edited since it ran.
+            <strong>{atStart(on)} recorded no task for this run,</strong> so its conversation
+            can&apos;t be shown.
           </p>
-          {/* A reminder's run on OpenClaw 2026.10.6 records the reminder's own text here, not the
-              bot's answer (docs/decisions.md, "What a reminder does"). */}
-          {summaryLine("What the gateway recorded:")}
+          {returned}
         </Note>
       ) : read.status === "loading" ? (
         <p className="r-hint">Loading this run…</p>

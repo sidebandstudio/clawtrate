@@ -127,7 +127,7 @@ const SCENES: Scene[] = [
     ready: async (page, phone) => {
       await routinePage(page, phone);
       await view(page).getByRole("button", { name: "Run now" }).click();
-      await expect(view(page).getByTestId("routine-state")).toContainText("Running since");
+      await expect(page.getByTestId("b-announcer")).toHaveText("Queued Morning digest");
     },
   },
   {

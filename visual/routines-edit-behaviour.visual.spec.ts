@@ -212,7 +212,7 @@ test.describe("1440", () => {
     await save(page).click();
     const note = editor(page).getByTestId("editor-unknown");
     await expect(note).toContainText(
-      "Not confirmed. The gateway didn't answer in time. This may or may not have saved.",
+      "Not confirmed. The engine didn't confirm it. This may or may not have saved.",
     );
     await expect(save(page)).toHaveCount(0);
     await expect(editor(page).getByLabel("Name")).toBeDisabled();
@@ -495,17 +495,12 @@ test.describe("1440", () => {
     );
   });
 
-  test("F-351: Run now runs it and reads Running until done; one in progress or refused says so", async ({
-    page,
-  }) => {
+  test("F-351: Run now runs it; one in progress or refused says so", async ({ page }) => {
     await openPage(page, "Morning digest");
     await view(page).getByRole("button", { name: "Run now" }).click();
-    await expect(view(page).getByTestId("routine-state")).toContainText("Running since");
-    await expect(view(page).getByTestId("run-row").first()).toContainText("Running…");
-    await expect(view(page).getByTestId("routine-state")).toHaveText(
-      "Runs weekdays at 8:00 AM, New York.",
-      { timeout: 10_000 },
-    );
+    // The engine takes the request; the run is its own turn, in its task.
+    await expect(page.getByTestId("b-announcer")).toHaveText("Queued Morning digest");
+    await expect(view(page).getByTestId("run-note")).toHaveCount(0);
     await openPage(page, "Morning digest", `${ADMIN}&run=already`);
     await view(page).getByRole("button", { name: "Run now" }).click();
     await expect(view(page).getByTestId("run-note")).toHaveText("It's already running.");
@@ -516,13 +511,6 @@ test.describe("1440", () => {
     );
     await openPage(page, "Inbox tidy-up");
     await expect(view(page).getByRole("button", { name: "Run once now" })).toBeVisible();
-    // A reply that only takes the request is said queued; running is said when the run is seen.
-    await openPage(page, "Morning digest", `${ADMIN}&run=held`);
-    await view(page).getByRole("button", { name: "Run now" }).click();
-    await expect(page.getByTestId("b-announcer")).toHaveText("Queued Morning digest");
-    await expect(page.getByTestId("b-announcer")).toHaveText("Running Morning digest", {
-      timeout: 10_000,
-    });
   });
 
   test("#450: a delete confirmation sends the stamp it opened with, not the host's now", async ({
@@ -673,7 +661,8 @@ test.describe("1440", () => {
     await expect(dialog).toContainText("Changes Nightly backup check.");
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect(dialog).toHaveCount(0);
-    await expect(line).toContainText("Routines' time zone: Berlin");
+    // Certificate renewal keeps its own zone: its schedule is one the form doesn't write.
+    await expect(line).toContainText("Routines' time zone: Mixed: Berlin, New York");
     await expect(row(page, "Nightly backup check")).toContainText("Every day at 3:30 AM, Berlin");
   });
 

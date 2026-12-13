@@ -30,10 +30,10 @@
     - listitem:
       - button "Juniper, 3 tasks, unread, research": Juniper research
     - listitem:
-      - button "Marlow, working, editing": Marlow editing
+      - button "Marlow, editing": Marlow editing
       - list "Marlow's tasks":
         - listitem:
-          - button "Morning digest, routine run, running": Morning digest
+          - button "Morning digest, routine run": Morning digest
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
@@ -50,7 +50,7 @@
   - button "Pause"
   - button "Edit"
   - button "More"
-  - status: Running since today 5:40 PM
+  - status: Runs weekdays at 8:00 AM, New York.
   - heading "Instruction" [level=3]
   - paragraph: Summarise the notes I added yesterday, and list anything I need to answer today.
   - heading "When to run" [level=3]
@@ -63,15 +63,14 @@
   - region "Runs":
     - heading "Runs" [level=3]
     - list "Runs":
-      - listitem: today 5:40 PM Running…
       - listitem:
         - button "today 8:00 AM, Started": Today 8:00 AM Started
       - listitem:
-        - button "yesterday 4:40 AM, started by hand, Started": Yesterday 4:40 AM · started by hand Started
+        - button "yesterday 4:40 AM, Started": Yesterday 4:40 AM Started
       - listitem:
-        - 'button "Nov 14 8:00 AM, Failed: Channel is required (no configured channels detected)."': "Nov 14 8:00 AM Failed: Channel is required (no configured channels detected)."
+        - 'button "Nov 14 8:00 AM, Failed: That bot is not ready."': "Nov 14 8:00 AM Failed: That bot is not ready."
       - listitem:
-        - button "Nov 13 8:00 AM, Skipped": Nov 13 8:00 AM Skipped
+        - 'button "Nov 13 8:00 AM, Skipped: Its last run has not finished."': "Nov 13 8:00 AM Skipped: Its last run has not finished."
       - listitem:
         - button "Nov 12 8:00 AM, Started": Nov 12 8:00 AM Started
       - listitem:
