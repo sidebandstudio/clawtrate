@@ -1258,50 +1258,128 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.locator("#b-section-title")).toBeFocused();
     });
 
-    test("used up: View in Providers whose subscription is read in a moment later puts the keyboard on its heading once it is there (#2712)", async ({
-      page,
-    }) => {
-      await usedUp(page, ["claude:work"], { movedTo: "claude:work" });
-      const view = page.getByTestId("used-up").getByRole("button", { name: "View in Providers" });
-      await expect(view).toHaveAttribute("data-account", "claude:work");
-      // Pressed while Work is not in the list yet, as on a slow first read; it is read in a frame
-      // after Settings is drawn.
-      await page.evaluate(() => {
-        const { clawtrateFixture } = window as unknown as {
+    // An update while Settings is open swaps Work's page and the Providers list: the keyboard on the
+    // heading that went goes to the one that came, once; anywhere else, it stays where it is.
+    const setWork = (page: Page, shown: boolean) =>
+      page.evaluate((shown) => {
+        const shell = window as unknown as {
           clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          heldAccounts?: ClawtrateState["accounts"]["accounts"];
         };
-        let held: ClawtrateState["accounts"]["accounts"] = [];
-        document
-          .querySelector<HTMLElement>('[data-testid="used-up"] button[data-account="claude:work"]')!
-          .click();
-        clawtrateFixture.setState((state) => {
-          held = state.accounts.accounts;
+        shell.clawtrateFixture.setState((state) => {
+          shell.heldAccounts ??= state.accounts.accounts;
+          const accounts = shell.heldAccounts.filter((each) => shown || each.id !== "claude:work");
           return {
             ...state,
             accounts: {
               ...state.accounts,
-              accounts: held.filter((each) => each.id !== "claude:work"),
+              status: shown ? "ready" : state.accounts.status,
+              accounts,
             },
           };
         });
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() =>
-            clawtrateFixture.setState((state) => ({
-              ...state,
-              accounts: { ...state.accounts, accounts: held },
-            })),
-          ),
-        );
+      }, shown);
+    const keyboardAt = (page: Page) =>
+      page.evaluate(() => {
+        const at = document.activeElement as HTMLElement | null;
+        return at ? `${at.tagName}#${at.id}|${at.textContent?.trim().slice(0, 40)}` : "none";
       });
+    const toWork = async (page: Page) => {
       const settings = page.getByRole("dialog", { name: "Settings" });
       const heading = settings.locator("#b-section-title");
+      await page.getByTestId("used-up").getByRole("button", { name: "View in Providers" }).click();
       await expect(settings.getByTestId("subscription")).toHaveAttribute(
         "data-account",
         "claude:work",
       );
-      await expect(heading).not.toHaveText("Providers");
       await expect(heading).toBeFocused();
-    });
+      return { settings, heading };
+    };
+
+    for (const [grant, access] of [
+      ["admin", "admin"],
+      ["read only", "read"],
+    ] as const) {
+      test(`used up, ${grant}: Work removed while its page's heading has the keyboard, it goes to the Providers heading, once (#2712)`, async ({
+        page,
+      }) => {
+        await usedUp(page, ["claude:work"], { access, movedTo: "claude:work" });
+        await focusMoves(page);
+        const { settings, heading } = await toWork(page);
+        await frames(page);
+        const before = (await movesNow(page)).length;
+        await setWork(page, false);
+        await expect(settings.getByTestId("subscription")).toHaveCount(0);
+        await expect(heading).toHaveText("Providers");
+        await frames(page);
+        await frames(page);
+        expect(await keyboardAt(page)).toBe("H3#b-section-title|Providers");
+        expect((await movesNow(page)).slice(before)).toEqual(["H3#b-section-title|Providers"]);
+      });
+
+      test(`used up, ${grant}: Work removed while the visible Close has the keyboard, nothing moves (#2712)`, async ({
+        page,
+      }) => {
+        await usedUp(page, ["claude:work"], { access, movedTo: "claude:work" });
+        await focusMoves(page);
+        const { settings, heading } = await toWork(page);
+        const close = settings.locator(".settings-close:visible");
+        await close.focus();
+        await expect(close).toBeFocused();
+        const at = await keyboardAt(page);
+        const before = (await movesNow(page)).length;
+        await setWork(page, false);
+        await expect(heading).toHaveText("Providers");
+        await frames(page);
+        await frames(page);
+        await expect(close).toBeFocused();
+        expect(await keyboardAt(page)).toBe(at);
+        expect((await movesNow(page)).slice(before)).toEqual([]);
+      });
+
+      // A control made here, not what a real engine is shown to do: Settings opens on the list while
+      // Work is not read yet, and its page arrives after.
+      test(`used up, ${grant}: Work's page arriving after Settings opened on the list takes the keyboard from the Providers heading, never via Close (#2712)`, async ({
+        page,
+      }) => {
+        await usedUp(page, ["claude:work"], { access, movedTo: "claude:work" });
+        await focusMoves(page);
+        // Pressed (a click from the page, so the button itself takes no focus), and the list emptied
+        // in the same moment, before Settings is drawn.
+        await page.evaluate(() => {
+          const shell = window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+            heldAccounts?: ClawtrateState["accounts"]["accounts"];
+          };
+          document
+            .querySelector<HTMLElement>(
+              '[data-testid="used-up"] button[data-account="claude:work"]',
+            )!
+            .click();
+          shell.clawtrateFixture.setState((state) => {
+            shell.heldAccounts = state.accounts.accounts;
+            return { ...state, accounts: { ...state.accounts, status: "loading", accounts: [] } };
+          });
+        });
+        const settings = page.getByRole("dialog", { name: "Settings" });
+        const heading = settings.locator("#b-section-title");
+        await expect(heading).toHaveText("Providers");
+        await expect(heading).toBeFocused();
+        await frames(page);
+        const before = (await movesNow(page)).length;
+        await setWork(page, true);
+        await expect(settings.getByTestId("subscription")).toHaveAttribute(
+          "data-account",
+          "claude:work",
+        );
+        const title = (await heading.textContent())!.trim();
+        expect(title).not.toBe("Providers");
+        await frames(page);
+        await frames(page);
+        expect(await keyboardAt(page)).toBe(`H3#b-section-title|${title}`);
+        expect((await movesNow(page)).slice(before)).toEqual([`H3#b-section-title|${title}`]);
+      });
+    }
 
     test("Settings opened the usual way still puts the keyboard on Close (#2712)", async ({
       page,
