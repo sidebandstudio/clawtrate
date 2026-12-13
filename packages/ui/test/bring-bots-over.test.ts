@@ -413,7 +413,7 @@ describe("the desk's round 2", () => {
   });
 
   it("after Undo, the sources with what went, in the lede's place", () => {
-    const html = text(sheet({ removed: BRING_WORDS.removed(4, "openclaw") }));
+    const html = text(sheet({ removed: BRING_WORDS.removed(4, 0, 0, "openclaw") }));
     expect(html).toContain(
       "\nBring your bots over\nRemoved the 4 bots brought over. Nothing changed in OpenClaw.\n",
     );
@@ -572,6 +572,50 @@ describe("the desk's round 3", () => {
     };
     expect(text(sheet({ run, left: true, updates: true }))).toContain(
       "\nA chat from a newer OpenClaw\nUpdate Clawtrate, then bring over what's new.\nCheck for updates\n",
+    );
+  });
+
+  it("offers Undo for the chats a run added to a bot already here, and says what went and stayed", () => {
+    const filled = (added?: number): BringRun => ({
+      home: HOME,
+      product: "openclaw",
+      bots: [{ ...preview("Otto"), before: true, agent: "claude" }],
+      queue: [],
+      imports: ["i1"],
+      current: null,
+      stopped: false,
+      results: [
+        {
+          id: "i1",
+          status: "done",
+          bots: [
+            {
+              source: preview("Otto").source,
+              botId: "otto",
+              came: { chats: 2 },
+              left: {},
+              paused: 0,
+              ...(added === undefined ? {} : { added }),
+            },
+          ],
+        },
+      ],
+      undoing: false,
+    });
+    expect(text(sheet({ run: filled(2) }))).toContain("\nUndo\n");
+    // A run recorded before the engine kept its chats: nothing of it to undo.
+    expect(text(sheet({ run: filled() }))).not.toContain("\nUndo\n");
+    expect(text(sheet({ run: { ...filled(2), undone: { removed: 0, total: 0 } } }))).toContain(
+      "\nUndo didn't finish. Press Undo to try again.\n",
+    );
+    expect(BRING_WORDS.removed(0, 2, 0, "openclaw")).toBe(
+      "Removed the 2 chats brought over. Nothing changed in OpenClaw.",
+    );
+    expect(BRING_WORDS.removed(4, 1, 2, "openclaw")).toBe(
+      "Removed the 4 bots and 1 chat brought over, and kept 2 chats that have new messages. Nothing changed in OpenClaw.",
+    );
+    expect(BRING_WORDS.removed(0, 0, 1, "hermes")).toBe(
+      "Kept 1 chat brought over that has new messages. Nothing changed in Hermes.",
     );
   });
 

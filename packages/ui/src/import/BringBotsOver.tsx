@@ -19,6 +19,7 @@ import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AGENT_FACTS, FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import { requestBringOver } from "./door.ts";
 import {
+  addedChats,
   botStates,
   connectedEngine,
   listedCreature,
@@ -644,7 +645,8 @@ function Landed({
   const paused = counted.some((bot) => (bot.came.schedules ?? 0) > 0 && bot.paused > 0);
   // An agent's run whose start was never confirmed leaves nothing this sheet may undo.
   const canUndo =
-    run.unconfirmed !== true && run.bots.some((bot) => !bot.before && ids.has(bot.source));
+    run.unconfirmed !== true &&
+    (run.bots.some((bot) => !bot.before && ids.has(bot.source)) || addedChats(run) > 0);
   const unsureName = unsureNameOf(run);
   return (
     <>
@@ -849,12 +851,12 @@ export function BringBotsOver({
         // Back to the sources, saying what went; the line goes when the sheet closes.
         onUndo={() => {
           const made = run.bots.filter((bot) => !bot.before && botIds(run).has(bot.source));
-          const removed = W.removed(made.length, run.product);
+          const chats = addedChats(run);
           // Said only once every bot went: an Undo that stopped says so on this panel instead.
           void over.undo().then((done) => {
-            if (!done) return;
+            if (done === false) return;
             over.clear();
-            setRemoved(removed);
+            setRemoved(W.removed(made.length, chats - done.kept, done.kept, run.product));
             setView({ at: "sources" });
             onAgain();
           });

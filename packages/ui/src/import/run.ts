@@ -319,8 +319,13 @@ export type BringRun = {
   noticeHidden?: boolean;
   /** A Stop the engine didn't take: the run still running, or not known whether it stopped. */
   stopNote?: "running" | "unsure";
-  /** The bots Undo removed, or found gone, by source: never removed again by a later press. */
+  /**
+   * The bots Undo removed, or found gone, or already here and rid of the chats the run added to
+   * them, by source: never undone again by a later press.
+   */
   went?: string[];
+  /** The chats an Undo left, written in since they came: said once Undo is done. */
+  kept?: number;
   /** The bots Undo sent a removal for that the engine never confirmed, by source. */
   unsure?: string[];
   /** An Undo that stopped before it finished: how many of the bots it was to remove went. */
@@ -431,6 +436,10 @@ type Bound = {
   stopped: boolean;
 };
 
+/** The chats a bringing over added to bots already here: what its Undo removes of them. */
+export const addedChats = (run: BringRun): number =>
+  run.results.flatMap((result) => result.bots).reduce((n, bot) => n + (bot.added ?? 0), 0);
+
 /** The bots a bringing over made that are here: what its Undo removes. */
 const madeHere = (run: BringRun): number => {
   const here = new Set(
@@ -466,7 +475,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
   /** The shell is gone: nothing is sent any more. */
   const gone = useRef(false);
   /** An Undo pressed while a run was starting: it waits for the bringing over to end. */
-  const undoAfter = useRef<((done: boolean) => void) | null>(null);
+  const undoAfter = useRef<((done: false | { kept: number }) => void) | null>(null);
   /** The import the shell shows running, as of the last draw. */
   const shown = useRef(running);
   /** The one read again that waits (`RECHECK_MS`), if any. */
@@ -779,21 +788,25 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     if (going !== null && mine !== null) stopOnce(going, mine.engine);
   }, [put, stopOnce]);
   /**
-   * Undo removes the bots this bringing over made, with their chats and routines, and nothing
-   * else, only on the engine the run was on, one bot a request so that Done, Open, a new run or
-   * the shell going stops it between any two. A bot it removed, or found gone, is never removed
-   * again by a later press, even once put back; nor one whose removal the engine never confirmed,
-   * which a later press counts as gone only once the bot list no longer has it. True once all of
-   * them went; otherwise the run says what went and what isn't known.
+   * Undo removes the bots this bringing over made, with their chats and routines, and the chats it
+   * added to bots already here, but for those written in since, which it keeps; nothing else, only
+   * on the engine the run was on, one bot a request so that Done, Open, a new run or the shell
+   * going stops it between any two. A bot it removed, or found gone, is never removed again by a
+   * later press, even once put back; nor one whose removal the engine never confirmed, which a
+   * later press counts as gone only once the bot list no longer has it. Once all of them went, how
+   * many chats it kept; otherwise false, and the run says what went and what isn't known.
    */
-  const undo = useCallback(async (): Promise<boolean> => {
+  const undo = useCallback(async (): Promise<false | { kept: number }> => {
     const was = held.current;
     // Bound to the engine the bringing over ran on, not to its run: an Undo that stopped can be
     // pressed again there, and an Undo never starts a run.
     const on = was?.on;
     if (was === null || was.undoing || on == null || gone.current || was.unconfirmed) return false;
     if (engineOf(bridge.getState().connection) !== on) {
-      put({ ...was, undone: { removed: (was.went ?? []).length, total: madeHere(was) } });
+      const removed = (was.went ?? []).filter((source) =>
+        was.bots.some((bot) => bot.source === source && !bot.before),
+      ).length;
+      put({ ...was, undone: { removed, total: madeHere(was) } });
       return false;
     }
     // A run whose end couldn't be read: nothing of it is undone, now or later from this press.
@@ -802,7 +815,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     // before going out first, and then removes all it made.
     if (!runEnded(was)) {
       if (undoAfter.current !== null) return false;
-      return new Promise<boolean>((done) => (undoAfter.current = done));
+      return new Promise<false | { kept: number }>((done) => (undoAfter.current = done));
     }
     unbind();
     const mark = {};
@@ -839,16 +852,21 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     });
     put({ ...rest, undoing: true });
     const made = was.bots.filter((bot) => !bot.before).map((bot) => bot.source);
-    // Only what an ended run's result lists: one with no result is never undone.
-    // Only the bots an ended run's result lists as here (an id the sheet shows): one with no
-    // result, and a bot it couldn't make, are never undone.
+    // Only the bots an ended run's result lists as here (an id the sheet shows), each one it made
+    // or one already here it added chats to: one with no result, and a bot it couldn't make, are
+    // never undone.
     const of = (importId: string) => {
       const result = was.results.find((each) => each.id === importId && each.status !== "running");
-      const its = new Set(
-        result?.bots.filter((bot) => bot.botId !== null).map((bot) => bot.source) ?? [],
-      );
-      return made.filter((source) => its.has(source));
+      const its = result?.bots.filter((bot) => bot.botId !== null) ?? [];
+      return was.bots
+        .map((bot) => bot.source)
+        .filter((source) =>
+          its.some(
+            (bot) => bot.source === source && (made.includes(source) || (bot.added ?? 0) > 0),
+          ),
+        );
     };
+    let kept = was.kept ?? 0;
     let whole = true;
     each: for (const importId of was.imports) {
       for (const source of of(importId)) {
@@ -858,7 +876,8 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
           whole = false;
           break each;
         }
-        let out: { removed: number; notRemoved: number; unsure?: number } | undefined;
+        let out:
+          { removed: number; notRemoved: number; unsure?: number; kept?: number } | undefined;
         try {
           out = await bridge.invoke({
             type: "importUndo",
@@ -867,8 +886,9 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
             stamp: stamp(),
           });
         } catch (error) {
-          // The host's answer lost on the way to the window: not known, never asked again.
-          if (error instanceof HostReplyLost) unsure = [...unsure, source];
+          // The host's answer lost on the way to the window: not known, never asked again. A
+          // chat's removal is asked again: a later press finds it gone if it went.
+          if (error instanceof HostReplyLost && made.includes(source)) unsure = [...unsure, source];
           // Otherwise refused before anything was sent (`importUndo` throws only then): not
           // removed, and a later press may ask again.
           whole = false;
@@ -885,15 +905,17 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
           break each;
         }
         if ((out?.removed ?? 0) > 0) went.add(source);
+        kept += out?.kept ?? 0;
       }
     }
     if (undoing.current !== mark) return false;
     undoing.current = null;
-    if (whole && unsure.length === 0) return true;
+    if (whole && unsure.length === 0) return { kept };
     put({
       ...rest,
       undoing: false,
       went: [...went],
+      kept,
       unsure,
       undone: {
         removed: [...went].filter((source) => made.includes(source)).length,

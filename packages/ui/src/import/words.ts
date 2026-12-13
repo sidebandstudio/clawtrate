@@ -78,16 +78,30 @@ export const BRING_WORDS = {
       return `${name}'s settings file on ${where} couldn't be read. Check that ${name} starts there, then press Try again.`;
     return `Couldn't read ${name} on ${where}. Press Try again.`;
   },
-  /** After Undo, under the sources' title until the sheet closes. */
-  removed: (n: number, product: ImportProduct) =>
-    `Removed the ${many(n, "bot")} brought over. Nothing changed in ${PRODUCT_NAMES[product]}.`,
+  /**
+   * After Undo, under the sources' title until the sheet closes: the bots and chats it removed, and
+   * the chats it kept because they were written in since.
+   */
+  removed: (bots: number, chats: number, kept: number, product: ImportProduct) => {
+    const went = [bots > 0 ? many(bots, "bot") : "", chats > 0 ? many(chats, "chat") : ""]
+      .filter((part) => part !== "")
+      .join(" and ");
+    const has = kept === 1 ? "has" : "have";
+    const said =
+      kept === 0
+        ? `Removed the ${went} brought over.`
+        : went === ""
+          ? `Kept ${many(kept, "chat")} brought over that ${has} new messages.`
+          : `Removed the ${went} brought over, and kept ${many(kept, "chat")} that ${has} new messages.`;
+    return `${said} Nothing changed in ${PRODUCT_NAMES[product]}.`;
+  },
   /**
    * An Undo that stopped before it finished, on its panel: how many of the bots went, never that
    * all did. Undo can be pressed again for the rest.
    */
   undoStopped: (removed: number, total: number) =>
     removed === 0
-      ? "Undo didn't finish, and no bots were removed. Press Undo to try again."
+      ? `Undo didn't finish${total === 0 ? "" : ", and no bots were removed"}. Press Undo to try again.`
       : `Undo stopped after removing ${removed} of ${many(total, "bot")}. Press Undo to remove the rest.`,
   /**
    * A removal Undo sent that the engine never confirmed: by the bot's name when there is one bot,
