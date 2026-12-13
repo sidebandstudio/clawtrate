@@ -105,6 +105,17 @@ async function pausedByBot(client: EngineClient): Promise<Map<string, number>> {
   return paused;
 }
 
+/** A bot the run made that isn't ready (its `left` has a `bot<Status>`): not here to open. */
+const notReady = (left: Counts | undefined) =>
+  Object.keys(left ?? {}).some((code) => /^bot[A-Z]/.test(code));
+
+/**
+ * The one check of which bots a window may see and undo: made by that run, given an id, and
+ * ready. `importResult` shows no other, and `importUndo` removes no other, whatever it is asked.
+ */
+const undoable = (bot: Result["bots"][number]) =>
+  bot.made === true && bot.botId !== null && !notReady(bot.left);
+
 export const IMPORT_COMMANDS = {
   async importHomes({ path }, { client }) {
     const { homes } = (await client.read("import.homes", path === undefined ? {} : { path })) as {
@@ -183,7 +194,7 @@ export const IMPORT_COMMANDS = {
       // A bot the run made but that isn't ready (`left` has its `bot<Status>`) isn't here to open,
       // though the engine gives its id for Undo.
       bots: result.bots.map(({ source, botId: given, came, left }) => {
-        const botId = Object.keys(left).some((code) => /^bot[A-Z]/.test(code)) ? null : given;
+        const botId = notReady(left) ? null : given;
         return {
           source,
           botId,
@@ -205,9 +216,7 @@ export const IMPORT_COMMANDS = {
     const result = (await client.read("import.result", { importId })) as Result;
     if (result.status === "running") throw new Error(IMPORT_STILL_RUNNING);
     const chosen = new Set(sources);
-    const made = result.bots.filter(
-      (bot) => bot.made === true && bot.botId !== null && chosen.has(bot.source),
-    );
+    const made = result.bots.filter((bot) => undoable(bot) && chosen.has(bot.source));
     let removed = 0;
     const stoppedAt = (unsure: number) => ({
       removed,

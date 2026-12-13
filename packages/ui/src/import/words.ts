@@ -99,10 +99,16 @@ export const BRING_WORDS = {
       : `We couldn't confirm whether ${name} was removed. Check the bot list before trying Undo again.`,
   /** A start the engine never confirmed, on the machine it went to, until the notice is closed. */
   startUnsure: (where: string) =>
-    `We couldn't confirm whether the import started on ${where}. It may still be running there.`,
+    `We couldn't confirm whether the import started on ${where}. It may still be running.`,
   /** An agent's run whose end couldn't be read, on the machine it runs on: Check again reads it. */
   checkFailed: (where: string) => `We couldn't check whether the import finished on ${where}.`,
   checkAgain: "Check again",
+  /** The sheet's title while what an import did isn't known: its end, or whether it started. */
+  importStatus: "Import status",
+  /** The landed panel's title once an Undo stopped before it was sure of every bot. */
+  undoStoppedTitle: "Undo stopped",
+  /** A bot's line when Undo sent its removal and never heard whether it went. */
+  removalUnconfirmed: "Removal unconfirmed",
   /** A Stop the engine didn't take, while the import still runs. */
   stopStillRunning: "The import is still running. Try Stop again.",
   /** A Stop the engine didn't take, when what became of the import can't be read. */

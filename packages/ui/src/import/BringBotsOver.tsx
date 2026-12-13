@@ -461,6 +461,8 @@ function Bringing({
 }) {
   const states = botStates(run, running);
   const ids = botIds(run);
+  // Its end not known: only a bot a read confirmed is said to be here; nothing is next.
+  const unknown = run.unsettled !== undefined;
   return (
     <>
       <ul className="fr-card">
@@ -471,7 +473,7 @@ function Bringing({
             <li
               key={bot.source}
               className="fr-row bring-row"
-              data-next={state === "next" ? "" : undefined}
+              data-next={state === "next" && !unknown ? "" : undefined}
               data-testid="bring-landing"
             >
               <Face
@@ -481,7 +483,7 @@ function Bringing({
               />
               <div className="fr-grow">
                 <p className="fr-name">{bot.name}</p>
-                {typeof state === "object" ? (
+                {unknown && !here ? null : typeof state === "object" ? (
                   <>
                     <p className="fr-line">{W.chatsOf(state.done, state.total)}</p>
                     <div className="bring-bar" aria-hidden="true">
@@ -513,7 +515,7 @@ function Bringing({
         </p>
       )}
       <div className="bring-foot">
-        <p className="fr-line">{W.canClose}</p>
+        {!unknown && <p className="fr-line">{W.canClose}</p>}
         <span className="fr-sp" />
         {run.unsettled !== undefined && (
           <button type="button" className="button" data-size="sm" onClick={onCheckAgain}>
@@ -542,6 +544,54 @@ const botIds = (run: BringRun): Map<string, string> =>
       .flatMap((bot) => (bot.botId === null ? [] : [[bot.source, bot.botId] as const])),
   );
 
+/** Whether an Undo stopped before it was sure of every bot: it removed some, or isn't sure. */
+const undoStopped = (run: BringRun): boolean =>
+  !run.undoing && (run.undone !== undefined || (run.unsure?.length ?? 0) > 0);
+
+/** Whether the bringing over still holds an Undo's outcome a later press settles. */
+const owesUndo = (run: BringRun): boolean => undoStopped(run) || (run.went?.length ?? 0) > 0;
+
+/** The bot named in an unconfirmed removal, when there is one bot; null for several. */
+const unsureNameOf = (run: BringRun): string | null => {
+  const unsure = run.unsure ?? [];
+  return unsure.length === 1
+    ? run.bots.find((bot) => bot.source === unsure[0])?.name.trim() || null
+    : null;
+};
+
+/**
+ * A start the engine never confirmed, with the sheet open: the bots an earlier run brought are
+ * listed as information, and it says the import may still be running; nothing to press but Close.
+ */
+function StartUnsure({ run, bots, where }: { run: BringRun; bots: readonly Bot[]; where: string }) {
+  const ids = botIds(run);
+  const here = run.bots.filter((bot) => ids.has(bot.source));
+  return (
+    <>
+      {here.length > 0 && (
+        <ul className="fr-card">
+          {here.map((bot) => (
+            <li key={bot.source} className="fr-row bring-row" data-testid="bring-here">
+              <Face
+                source={bot.source}
+                bot={bots.find((each) => each.id === ids.get(bot.source))}
+                landed
+              />
+              <div className="fr-grow">
+                <p className="fr-name">{bot.name}</p>
+                <p className="fr-line">{cameLine(run, bot.source, bot)}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="other-fine bring-fine" role="status" data-testid="bring-start-unsure">
+        {W.startUnsure(where)}
+      </p>
+    </>
+  );
+}
+
 /** Panel 5: the bots that are here, Open each; what stayed behind; Undo while the sheet is open. */
 function Landed({
   run,
@@ -559,8 +609,15 @@ function Landed({
   onDone: () => void;
 }) {
   const ids = botIds(run);
-  const here = run.bots.filter((bot) => ids.has(bot.source));
-  const results = run.results.flatMap((each) => each.bots);
+  const went = new Set(run.went ?? []);
+  const unsure = run.unsure ?? [];
+  // An Undo that stopped: the bots it removed are gone from the list, one it isn't sure of is
+  // said by its name alone, and only a bot the bot list still has may be opened.
+  const stopped = undoStopped(run);
+  const here = run.bots.filter((bot) => ids.has(bot.source) && !went.has(bot.source));
+  const results = run.results
+    .flatMap((each) => each.bots)
+    .filter((bot) => !went.has(bot.source) && !unsure.includes(bot.source));
   const left: Record<string, number> = {};
   for (const bot of results)
     for (const [code, n] of Object.entries(bot.left)) left[code] = (left[code] ?? 0) + n;
@@ -569,25 +626,25 @@ function Landed({
   // An agent's run whose start was never confirmed leaves nothing this sheet may undo.
   const canUndo =
     run.unconfirmed !== true && run.bots.some((bot) => !bot.before && ids.has(bot.source));
-  const unsure = run.unsure ?? [];
-  const unsureName =
-    unsure.length === 1
-      ? run.bots.find((bot) => bot.source === unsure[0])?.name.trim() || null
-      : null;
+  const unsureName = unsureNameOf(run);
   return (
     <>
       {here.length > 0 && (
         <ul className="fr-card">
           {here.map((bot) => {
             const botId = ids.get(bot.source)!;
+            const unconfirmed = unsure.includes(bot.source);
+            const openable = !unconfirmed && (!stopped || bots.some((each) => each.id === botId));
             return (
               <li key={bot.source} className="fr-row bring-row" data-testid="bring-here">
                 <Face source={bot.source} bot={bots.find((each) => each.id === botId)} landed />
                 <div className="fr-grow">
                   <p className="fr-name">{bot.name}</p>
-                  <p className="fr-line">{cameLine(run, bot.source, bot)}</p>
+                  <p className="fr-line">
+                    {unconfirmed ? W.removalUnconfirmed : cameLine(run, bot.source, bot)}
+                  </p>
                 </div>
-                {!run.undoing && (
+                {!run.undoing && openable && (
                   <button
                     type="button"
                     className="button"
@@ -720,8 +777,12 @@ export function BringBotsOver({
   let title: string;
   let body: ReactNode;
   let back: (() => void) | undefined;
-  if (run !== null && !ended) {
-    title = W.bringing(run.bots.length);
+  if (run !== null && run.unconfirmed === true) {
+    // Whether its start went through isn't known: said at once, with nothing to press but Close.
+    title = W.importStatus;
+    body = <StartUnsure run={run} bots={bots} where={where} />;
+  } else if (run !== null && !ended) {
+    title = run.unsettled === undefined ? W.bringing(run.bots.length) : W.importStatus;
     body = (
       <Bringing
         run={run}
@@ -748,13 +809,14 @@ export function BringBotsOver({
     );
     back = () => setView({ at: "sources" });
   } else if (run !== null) {
-    title = W.areHere(landed);
+    title = undoStopped(run) ? W.undoStoppedTitle : W.areHere(landed);
     body = (
       <Landed
         run={run}
         bots={bots}
         onOpen={(botId) => {
-          over.clear();
+          // A bringing over that still owes an Undo's outcome is kept, to be shown again.
+          if (!owesUndo(run)) over.clear();
           onOpen(botId);
         }}
         onLeft={() => setView({ at: "left" })}
@@ -838,6 +900,7 @@ export function BringNotice({
   onCloseStartUnsure = () => {},
   where = "this computer",
   onCheckAgain = () => {},
+  onDismiss = onClose,
 }: {
   run: BringRun | null;
   onShow: () => void;
@@ -846,6 +909,8 @@ export function BringNotice({
   /** Where the bringing over runs, for a run whose end couldn't be read. */
   where?: string;
   onCheckAgain?: () => void;
+  /** Close on a run whose end couldn't be read: the notice goes, the run and its id stay. */
+  onDismiss?: () => void;
   /** Where a start went whose outcome is unknown, on that machine only: its notice, until closed. */
   startUnsureOn?: string | null;
   onCloseStartUnsure?: () => void;
@@ -865,8 +930,9 @@ export function BringNotice({
         </button>
       </div>
     );
-  // A run whose end couldn't be read: said, with Check again, until it is known.
-  if (run?.unsettled !== undefined)
+  // A run whose end couldn't be read: said, with Check again, until it is known or put away.
+  if (run?.unsettled !== undefined) {
+    if (run.noticeHidden === true) return null;
     return (
       <div className="bring-notice" role="status" data-testid="bring-notice">
         <p>{W.checkFailed(where)}</p>
@@ -878,12 +944,13 @@ export function BringNotice({
           className="icon-button"
           aria-label={W.close}
           title={W.close}
-          onClick={onClose}
+          onClick={onDismiss}
         >
           <CloseIcon />
         </button>
       </div>
     );
+  }
   const notice = noticeOf(run);
   if (notice === null) return null;
   return (

@@ -315,6 +315,8 @@ export type BringRun = {
    * more starts, nothing of it is undone, and it is read again only when the person asks.
    */
   unsettled?: string;
+  /** The notice for a run whose end couldn't be read was put away; the run and its id stay. */
+  noticeHidden?: boolean;
   /** A Stop the engine didn't take: the run still running, or not known whether it stopped. */
   stopNote?: "running" | "unsure";
   /** The bots Undo removed, or found gone, by source: never removed again by a later press. */
@@ -338,6 +340,20 @@ export const runEnded = (run: BringRun): boolean =>
  */
 export function noticeOf(run: BringRun | null): { text: string; partway: boolean } | null {
   if (run === null || !runEnded(run) || run.stopped || run.unconfirmed === true) return null;
+  // An Undo that stopped: said as its panel says it, with no total of what is here.
+  const unsure = run.unsure ?? [];
+  if (unsure.length > 0) {
+    const name =
+      unsure.length === 1
+        ? run.bots.find((bot) => bot.source === unsure[0])?.name.trim() || null
+        : null;
+    return { text: BRING_WORDS.removalUnsure(name), partway: false };
+  }
+  if (run.undone !== undefined)
+    return {
+      text: BRING_WORDS.undoStopped(run.undone.removed, run.undone.total),
+      partway: false,
+    };
   const results = run.results.flatMap((result) => result.bots);
   const here = results.filter((bot) => bot.botId !== null).length;
   // Each agent's group ends with one result: a group without one never started or never ended.
@@ -495,8 +511,17 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
    * runs, or when that can't be told, Stop can be pressed again, saying which.
    */
   const stopFailed = useCallback(
-    async (importId: string) => {
-      const ours = () => held.current?.current === importId && held.current.stopped;
+    async (importId: string, mine: Bound | null) => {
+      // The same run and import, whether it is followed now or its end isn't known.
+      const ours = () => {
+        const now = held.current;
+        return (
+          now !== null &&
+          bound.current === mine &&
+          now.stopped &&
+          (now.current === importId || now.unsettled === importId)
+        );
+      };
       if (!ours()) return;
       let note: "running" | "unsure";
       try {
@@ -518,9 +543,11 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
         return;
       }
       owedStops.current.delete(importId);
+      const mine = bound.current;
+      // Refused, or its answer lost: read again, and Stop offered again while it runs.
       void bridge
         .invoke({ type: "importStop", importId, stamp: stamp() })
-        .catch(() => stopFailed(importId));
+        .catch(() => stopFailed(importId, mine));
     },
     [bridge, stamp, stopFailed],
   );
@@ -812,9 +839,13 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     put({ ...rest, undoing: true });
     const made = was.bots.filter((bot) => !bot.before).map((bot) => bot.source);
     // Only what an ended run's result lists: one with no result is never undone.
+    // Only the bots an ended run's result lists as here (an id the sheet shows): one with no
+    // result, and a bot it couldn't make, are never undone.
     const of = (importId: string) => {
       const result = was.results.find((each) => each.id === importId && each.status !== "running");
-      const its = new Set(result?.bots.map((bot) => bot.source) ?? []);
+      const its = new Set(
+        result?.bots.filter((bot) => bot.botId !== null).map((bot) => bot.source) ?? [],
+      );
       return made.filter((source) => its.has(source));
     };
     let whole = true;
@@ -915,9 +946,14 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     if (was?.unsettled === undefined || mine === null || !live(mine)) return;
     failures.current = 0;
     rechecks.current = 0;
-    const { unsettled, ...rest } = was;
+    const { unsettled, noticeHidden: _, ...rest } = was;
     put({ ...rest, current: unsettled });
   }, [put, live]);
+  /** The notice of a run whose end couldn't be read, put away: the run and its id stay held. */
+  const dismissNotice = useCallback(() => {
+    const was = held.current;
+    if (was?.unsettled !== undefined) put({ ...was, noticeHidden: true });
+  }, [put]);
   return {
     run: away ? null : run,
     start,
@@ -929,6 +965,7 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
     startUnsure: engine !== null && startUnsureOn === engine,
     dismissStartUnsure,
     checkAgain,
+    dismissNotice,
   };
 }
 

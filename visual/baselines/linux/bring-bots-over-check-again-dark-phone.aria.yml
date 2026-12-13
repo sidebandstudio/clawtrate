@@ -24,24 +24,19 @@
   - paragraph: Copies them here. Nothing changes where they are now.
   - button "Bring them over"
   - button "Make a new bot"
-- dialog "Bringing 4 bots over":
-  - heading "Bringing 4 bots over" [level=2]
+- dialog "Import status":
+  - heading "Import status" [level=2]
   - button "Close"
   - list:
     - listitem:
       - paragraph: Otto
-      - paragraph: Next
     - listitem:
       - paragraph: Juniper
-      - paragraph: Next
     - listitem:
       - paragraph: Marlow
-      - paragraph: Next
     - listitem:
       - paragraph: Pip
-      - paragraph: Next
   - status: We couldn't check whether the import finished on this Mac.
-  - paragraph: You can close this. It carries on and tells you when it's done.
   - button "Check again"
   - button "Stop"
 - status

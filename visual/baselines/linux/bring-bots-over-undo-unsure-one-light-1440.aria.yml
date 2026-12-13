@@ -36,29 +36,25 @@
   - paragraph: Copies them here. Nothing changes where they are now.
   - button "Bring them over"
   - button "Make a new bot"
-- dialog "4 bots are here":
-  - heading "4 bots are here" [level=2]
+- dialog "Undo stopped":
+  - heading "Undo stopped" [level=2]
   - button "Close"
   - list:
     - listitem:
       - paragraph: Otto
-      - paragraph: 112 chats · 3 routines, paused · 5 skills
-      - button "Open"
+      - paragraph: Removal unconfirmed
     - listitem:
       - paragraph: Juniper
       - paragraph: 48 chats · 1 routine, paused · 2 skills
-      - button "Open"
     - listitem:
       - paragraph: Marlow
       - paragraph: 9 chats
-      - button "Open"
     - listitem:
       - paragraph: Pip
       - paragraph: 2 routines, paused · 1 skill
-      - button "Open"
   - paragraph: Routines are paused so nothing runs twice. Turn them on here once they're off in OpenClaw.
   - status: We couldn't confirm whether Otto was removed. Check the bot list before trying Undo again.
-  - button "174 things stayed behind"
+  - button "136 things stayed behind"
   - button "Undo"
   - button "Done"
 - status

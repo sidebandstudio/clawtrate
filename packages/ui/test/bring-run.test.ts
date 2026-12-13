@@ -1270,6 +1270,95 @@ describe("where a bringing over is shown, and what it says it did", () => {
     },
   );
 
+  it.each([
+    ["can't be read", false],
+    ["still runs", true],
+  ])(
+    "offers Stop again on the same import when a Stop pressed while its end wasn't known is refused, and it %s",
+    async (_, runs) => {
+      vi.useFakeTimers();
+      try {
+        let failing = true;
+        const run = bridged((step) => {
+          if (step.type === "importStop") return Promise.reject(new HostReplyLost());
+          if (step.type === "importResult")
+            return failing
+              ? Promise.reject(new Error("unreadable"))
+              : Promise.resolve({ ...doneAs("import-1"), status: "running" });
+          return undefined;
+        });
+        run.hold.start("home", "openclaw", [BOT]);
+        await vi.advanceTimersByTimeAsync(10 * RECHECK_MS);
+        expect(run.hold.run).toMatchObject({ unsettled: "import-1" });
+        failing = !runs;
+        run.hold.stop();
+        await vi.advanceTimersByTimeAsync(0);
+        // Stop can be pressed again, saying whether the import still runs.
+        expect(run.hold.run).toMatchObject({
+          stopped: false,
+          stopNote: runs ? "running" : "unsure",
+        });
+        failing = false;
+        run.hold.checkAgain();
+        await vi.advanceTimersByTimeAsync(RECHECK_MS);
+        expect(run.hold.run).toMatchObject({ current: "import-1", stopped: false });
+        run.hold.stop();
+        expect(of(run.calls, "importStop")).toEqual([
+          "1 importStop import-1",
+          "1 importStop import-1",
+        ]);
+        expect(of(run.calls, "importStart")).toHaveLength(1);
+        expect(of(run.calls, "importUndo")).toEqual([]);
+      } finally {
+        harness.unmount();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("undoes only the bots a run lists as here, never one it couldn't make", async () => {
+    const run = bridged((step) =>
+      step.type === "importResult"
+        ? Promise.resolve({
+            ...doneAs(step.importId!),
+            bots: [
+              { source: BOT.source, botId: "pebble", came: {}, left: {}, paused: 0 },
+              { source: SCOUT.source, botId: null, came: {}, left: { botFailed: 1 }, paused: 0 },
+            ],
+          })
+        : undefined,
+    );
+    run.hold.start("home", "openclaw", [BOT, { ...SCOUT, agent: "claude" }]);
+    await settle();
+    expect(await run.hold.undo()).toBe(true);
+    expect(of(run.calls, "importUndo")).toEqual(["1 importUndo import-1"]);
+  });
+
+  it("puts away the notice of an import whose end isn't known and keeps it, to check again by the same id", async () => {
+    vi.useFakeTimers();
+    try {
+      let failing = true;
+      const run = bridged((step) =>
+        step.type === "importResult" && failing
+          ? Promise.reject(new Error("unreadable"))
+          : undefined,
+      );
+      run.hold.start("home", "openclaw", [BOT]);
+      await vi.advanceTimersByTimeAsync(10 * RECHECK_MS);
+      run.hold.dismissNotice();
+      expect(run.hold.run).toMatchObject({ unsettled: "import-1", noticeHidden: true });
+      // Opened again, it is the same run: Check again reads the same id and starts nothing.
+      failing = false;
+      run.hold.checkAgain();
+      await vi.advanceTimersByTimeAsync(RECHECK_MS);
+      expect(run.hold.run?.results.map((each) => each.id)).toEqual(["import-1"]);
+      expect(of(run.calls, "importStart")).toHaveLength(1);
+    } finally {
+      harness.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it("says no bots went, and sends nothing, when Undo is pressed away from the run's engine", async () => {
     const run = bridged();
     run.hold.start("home", "openclaw", [BOT]);

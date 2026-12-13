@@ -542,14 +542,28 @@ for (const theme of ["dark", "light"] as const) {
           { timeout: 20_000 },
         );
         await expect(opened.getByRole("button", { name: "Check again" })).toBeVisible();
+        await expect(opened.getByRole("heading", { name: "Import status" })).toBeVisible();
+        await expect(opened).not.toContainText("carries on");
+        await expect(opened).not.toContainText("Next");
         await picture(page, name("check-again"));
       });
 
-      test("the notice when a start couldn't be confirmed, with Close", async ({ page }) => {
+      test("a start that couldn't be confirmed, said at once in the open sheet, then in its notice", async ({
+        page,
+      }) => {
         const opened = await choose(page, theme);
         await answers(page, { importStart: { importId: null, unconfirmed: true } });
         await opened.getByRole("button", { name: "Bring 4 bots over" }).click();
-        await page.keyboard.press("Escape");
+        // In the sheet as it is, before anything closes it: no total, nothing to press but Close.
+        await expect(opened.getByRole("heading", { name: "Import status" })).toBeVisible();
+        await expect(opened.getByTestId("bring-start-unsure")).toHaveText(
+          "We couldn't confirm whether the import started on this Mac. It may still be running.",
+        );
+        await expect(opened.getByRole("button", { name: /Undo|Done|Stop|Try again/ })).toHaveCount(
+          0,
+        );
+        await picture(page, name("start-unsure-sheet"));
+        await opened.getByRole("button", { name: "Close" }).click();
         await expect(opened).toHaveCount(0);
         await page
           .getByTestId("first-run")
@@ -558,10 +572,64 @@ for (const theme of ["dark", "light"] as const) {
         await page.keyboard.press("Escape");
         const notice = page.getByTestId("bring-notice");
         await expect(notice).toHaveText(
-          "We couldn't confirm whether the import started on this Mac. It may still be running there.",
+          "We couldn't confirm whether the import started on this Mac. It may still be running.",
         );
         await expect(notice.getByRole("button", { name: "Close" })).toBeVisible();
         await picture(page, name("start-unsure-notice"));
+      });
+
+      test("an import whose end couldn't be read, its notice with the sheet closed", async ({
+        page,
+      }) => {
+        const opened = await bringing(page, theme);
+        await answers(page, { importResult: "failed" });
+        await running(page, null);
+        await expect(opened.getByTestId("bring-check-failed")).toBeVisible({ timeout: 20_000 });
+        await opened.getByRole("button", { name: "Close" }).click();
+        await expect(opened).toHaveCount(0);
+        await page
+          .getByTestId("first-run")
+          .getByRole("button", { name: "Make a new bot" })
+          .waitFor();
+        await page.keyboard.press("Escape");
+        const notice = page.getByTestId("bring-notice");
+        await expect(notice).toContainText(
+          "We couldn't check whether the import finished on this Mac.",
+        );
+        await expect(notice.getByRole("button", { name: "Check again" })).toBeVisible();
+        await expect(notice.getByRole("button", { name: "Close" })).toBeVisible();
+        await picture(page, name("check-again-notice"));
+      });
+
+      test("Undo that stopped with one bot gone, one unconfirmed and the rest still here", async ({
+        page,
+      }) => {
+        const opened = await landed(page, theme);
+        // Pip is in the bot list; the others' entries aren't read on this screen.
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            bots: [...state.bots, { ...state.bots[0]!, id: "pip", name: "Pip" }],
+          }));
+        });
+        await answers(page, {
+          importUndo: {
+            each: [
+              { removed: 1, notRemoved: 0, unsure: 0 },
+              { removed: 0, notRemoved: 0, unsure: 1 },
+            ],
+          },
+        });
+        await opened.getByRole("button", { name: "Undo" }).click();
+        await expect(opened.getByRole("heading", { name: "Undo stopped" })).toBeVisible();
+        await expect(opened.getByTestId("bring-here")).toHaveText([
+          /^Juniper\s*Removal unconfirmed$/,
+          /^Marlow/,
+          /^Pip.*Open$/,
+        ]);
+        await expect(opened.getByRole("button", { name: "Open" })).toHaveCount(1);
+        await picture(page, name("undo-mixed"));
       });
 
       test("6: what stayed behind, in plain groups", async ({ page }) => {

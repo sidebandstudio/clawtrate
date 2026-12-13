@@ -406,6 +406,36 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
     expect(commands).toEqual([]);
   });
 
+  it.each([
+    ["one it couldn't make", { botFailed: 1 }, ["pebble"]],
+    ["two ready ones", {}, ["pebble", "scout"]],
+  ])(
+    "removes only bots a window may see, %s included, whatever it is asked",
+    async (_, left, removed) => {
+      const commands: string[] = [];
+      const bots = [
+        { source: "a", botId: "pebble", made: true, came: {}, left: {} },
+        { source: "b", botId: "scout", made: true, came: {}, left },
+        { source: "c", botId: "already", came: {}, left: {} },
+      ];
+      const client = {
+        state: { connection: { status: "connected", gatewayId: "e", target: 1, connectedAt: 1 } },
+        read: async () => ({ id: "i1", status: "done", startedAt: 1, bots }),
+        command: async (_kind: string, payload: { botId: string }) => {
+          commands.push(payload.botId);
+          return { sequence: 1, made: [] };
+        },
+      };
+      const viewer = { client, signal: new AbortController().signal } as unknown as Viewer;
+      const stamp = { gatewayId: "e", target: 1, connectedAt: 1 };
+      await IMPORT_COMMANDS.importUndo(
+        { type: "importUndo", importId: "i1", sources: ["a", "b", "c"], stamp },
+        viewer,
+      );
+      expect(commands).toEqual(removed);
+    },
+  );
+
   it("is the same import when the transport sends a cut-off start again under its id", async () => {
     const made = makeHome();
     const { address } = await engine([], {
