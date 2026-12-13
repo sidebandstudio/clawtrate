@@ -44,6 +44,7 @@ import {
   type Step,
   type Task,
 } from "@clawtrate/core";
+import { runningTurn } from "@clawtrate/engine-client";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import { MESSAGE_ACTION_WORDS } from "../presentation/message-actions.ts";
 import {
@@ -1215,6 +1216,7 @@ export function Chat({
           here,
           state.bots,
           machine,
+          runningTurn(runtime.work?.record(task.key))?.steers !== false,
         ).map((row) =>
           scrubbed(row, generation, [], () => redactRow(row, redact, cards?.ctx, redactExcerpt)),
         ),
