@@ -34,7 +34,7 @@
     - listitem:
       - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - main "Routines":
@@ -118,8 +118,6 @@
         - button "Nightly backup check, Otto, Sun Nov 22 3:30 AM": Nightly backup check
       - listitem:
         - button "Plan the week, Pip, Sun Nov 22 12:00 PM": Plan the week
-  - region "Access":
-    - text: Read-only. Creating and changing routines needs admin access.
-    - button "Request admin access"
+  - paragraph: Routines on this Mac run only while Clawtrate is open.
   - status
 - status

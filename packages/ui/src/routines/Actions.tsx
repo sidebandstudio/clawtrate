@@ -1,6 +1,6 @@
 // The admin actions around a routine (automation.md sections 10, 12 and 13):
-// its switch, Run now, delete, the row's menu, a bot's routines' time zone,
-// and the gateway's hook address. Each is offered only with admin access, and
+// its switch, Run now, delete, the row's menu and a bot's routines' time zone.
+// Each is offered only with admin access, and
 // each request is refused again by the engine below admin, whatever sent it.
 
 import {
@@ -15,17 +15,15 @@ import {
   type RoutineSchedule,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CopyValue } from "../AccessBar.tsx";
-import { useBridge, useClawtrateState, useEngineMachine } from "../bridge.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { Note } from "../bots/parts.tsx";
-import { ChevronIcon } from "../icons.tsx";
 import { type MenuEntry } from "../Menu.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
 import { draftOf } from "./draft.ts";
 import { notSentDelete, notSentNote, runNoteWords, switchNote, type RunNote } from "./refusals.ts";
 import { viewerZone, when, zoneCity } from "./schedule.ts";
-import { atStart } from "../format.ts";
+import { atStart, machineName } from "../format.ts";
 
 export function canAdmin(connection: ConnectionState, info: HostInfo): boolean {
   return connection.status === "connected" && connection.canAdmin && !info.readOnly;
@@ -270,9 +268,8 @@ export function DeleteRoutine({
   onDeleted: () => void;
 }) {
   const bridge = useBridge();
-  // On the engine, the machine the routine is on, named where the gateway was.
-  const on = useEngineMachine();
-  const who = on === undefined ? "The gateway" : atStart(on);
+  // The machine the routine is on.
+  const who = atStart(machineName(useClawtrateState().connection));
   const [opened] = useState(shown);
   const [status, setStatus] = useState<"idle" | "deleting" | "unknown" | "checking" | "present">(
     "idle",
@@ -489,8 +486,8 @@ function ZoneDialog({
   // A rewrite names the gateway the routines were read from; the engine refuses
   // a write for another (routines.ts `blocked`).
   const connection = useClawtrateState().connection;
-  const on = useEngineMachine();
-  const who = on === undefined ? "The gateway" : atStart(on);
+  const on = machineName(connection);
+  const who = atStart(on);
   // The stamp as the dialog opened, identity and target together: a change of either since then
   // refuses a rewrite. Opened before the identity was known, Save stays off until it is reopened.
   const [stamp] = useState(() => gatewayStamp(connection));
@@ -530,12 +527,7 @@ function ZoneDialog({
           notes.push(
             `${who} lists a different schedule for ${routine.name}. The change may still arrive.`,
           );
-        else
-          notes.push(
-            on === undefined
-              ? `The gateway no longer lists ${routine.name}.`
-              : `${routine.name} is no longer on ${on}.`,
-          );
+        else notes.push(`${routine.name} is no longer on ${on}.`);
       } catch {
         unresolved.push(entry);
       }
@@ -685,7 +677,7 @@ function ZoneDialog({
               ? `Changes ${changes.map((each) => each.name).join(", ")}.`
               : "No routines would change to this time zone."}
             {left.length > 0 &&
-              ` Leaves ${left.map((each) => each.name).join(", ")} as they are: ${on === undefined ? "their schedule has no zone or was set on the gateway." : "their schedule has no time zone."}`}
+              ` Leaves ${left.map((each) => each.name).join(", ")} as they are: their schedule has no time zone.`}
           </p>
         </div>
         <footer className="b-foot">
@@ -742,58 +734,5 @@ function ZoneDialog({
         </footer>
       </div>
     </Dialog>
-  );
-}
-
-/** The gateway's hook address, from its address and `hooks.path`: global, not the routine's. */
-export function hookAddress(gatewayUrl: string | null, path: string): string | null {
-  if (!gatewayUrl) return null;
-  try {
-    const url = new URL(gatewayUrl);
-    url.protocol = url.protocol === "wss:" ? "https:" : "http:";
-    url.pathname = `${path.replace(/\/+$/u, "")}/agent`;
-    url.search = "";
-    url.hash = "";
-    return url.toString();
-  } catch {
-    return null;
-  }
-}
-
-/**
- * F-349: with admin and the gateway's hooks on, the address they take, with a
- * copy button. The key is never shown: the gateway redacts it.
- */
-export function GatewayHooks({ gatewayUrl }: { gatewayUrl: string | null }) {
-  const bridge = useBridge();
-  const [path, setPath] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    bridge.invoke({ type: "readGatewayHooks" }).then(
-      (hooks) => live && setPath(hooks?.enabled ? hooks.path : null),
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [bridge]);
-  const address = path === null ? null : hookAddress(gatewayUrl, path);
-  if (!address) return null;
-  return (
-    <details className="b-disclosure r-hooks" data-testid="gateway-hooks">
-      <summary>
-        <ChevronIcon />
-        Gateway webhooks
-      </summary>
-      <div className="b-disclosure-body">
-        <p className="r-hook-line">
-          POST to <code className="r-mono">{address}</code>
-          <CopyValue value={address} label="Copy the webhook address" />
-        </p>
-        <p className="r-hint">
-          Key: kept on the gateway. A POST starts a bot directly, not this routine.
-        </p>
-      </div>
-    </details>
   );
 }

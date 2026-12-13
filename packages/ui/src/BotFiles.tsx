@@ -1,12 +1,11 @@
 // The files a bot handed over that aren't pictures, under the message that
 // carried them (F-115): a document icon, the file's name and size, and Save.
-// Nothing is fetched until the person asks: Save reads the bytes through the
-// download the gateway issues (`readChatFile`) and hands them to the host to
-// save, the desktop app's save dialog or the browser's download. Nothing is
-// opened or run. "Saved" is said only once the host says the bytes are there.
-// The file is read only while the host still has the gateway that drew the row.
-// On the engine the desktop app saves it by its ids, up to the engine's own
-// limit, and reads its bytes itself: none of them pass through the page.
+// Nothing is fetched until the person asks. The desktop app saves it by its
+// ids, up to the engine's own limit, and reads its bytes itself: none of them
+// pass through the page. A host without that save reads the bytes
+// (`readChatFile`) and hands them to the browser's download. Nothing is opened
+// or run. "Saved" is said only once the host says the bytes are there. The file
+// is read only while the host still has the connection that drew the row.
 // Choosing the row opens the file in the Work pane (work-pane.md, section 12).
 
 import {
@@ -69,8 +68,8 @@ export const hostReadsSave = (bridge: ClawtrateBridge, onEngine: boolean) =>
 /**
  * Save one file, saying each state as it comes: read it through the host, hand
  * its bytes to the host's save, and say "Saved" only once the host has. A
- * closed save dialog goes back to ready, saying nothing. `onEngine`: the row
- * was drawn on the engine, where the host saves it by its ids (`hostReadsSave`).
+ * closed save dialog goes back to ready, saying nothing. A host that has its own save takes the
+ * file by its ids (`hostReadsSave`).
  */
 export async function saveChatFile(
   bridge: ClawtrateBridge,
@@ -78,7 +77,6 @@ export async function saveChatFile(
   file: ChatFile,
   set: (phase: Phase) => void,
   shown: ShownStamp,
-  onEngine = false,
 ): Promise<void> {
   const artifactId = file.artifactId;
   if (artifactId === null) return;
@@ -92,7 +90,7 @@ export async function saveChatFile(
   };
   try {
     const stamp = await screenStamp(bridge, shown);
-    if (hostReadsSave(bridge, onEngine)) {
+    if (hostReadsSave(bridge, true)) {
       const named = { taskId: taskKey, fileId: artifactId, name: file.name, stamp };
       return ended(await saveHandedFile(bridge, named));
     }
@@ -129,10 +127,9 @@ function BotFile({
   const rowId = `bot-file-${useId().replace(/[^\w-]/g, "")}`;
   // So Previous and Next in the pane know this file's row for "Show in chat".
   useEffect(() => noteRow(file, rowId), [file, rowId]);
-  // The gateway this row was drawn from: Save reads the file only while the host still has it.
+  // The connection this row was drawn from: Save reads the file only while the host still has it.
   const [shown] = useState(() => shownStamp(bridge.getState().connection));
-  const [onEngine] = useState(() => bridge.getState().connection.engine === true);
-  const hostReads = hostReadsSave(bridge, onEngine);
+  const hostReads = hostReadsSave(bridge, true);
   const [phase, setPhase] = useState<Phase>({ status: "ready" });
   const row = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -159,7 +156,6 @@ function BotFile({
         setPhase(next);
       },
       shown,
-      onEngine,
     );
   };
 

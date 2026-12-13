@@ -15,27 +15,20 @@
   - definition: New York America/New_York
   - term: Next run
   - definition: Tomorrow, Tue Nov 17, 8:00 AM New York time
-  - term: Runs in
-  - definition: A new conversation each time
-  - term: Results
-  - definition: Kept with the run
-  - term: Triggers
-  - definition: Its schedule only. This gateway's webhooks start a bot directly, not a routine.
   - region "Runs":
     - heading "Runs" [level=3]
     - list "Runs":
       - listitem:
-        - button "today 8:00 AM, Succeeded · 2.6 s · 200 tokens": Today 8:00 AM Succeeded · 2.6 s · 200 tokens
+        - button "today 8:00 AM, Started": Today 8:00 AM Started
       - listitem:
-        - button "yesterday 4:40 AM, started by hand, Succeeded · 3.1 s · 214 tokens": Yesterday 4:40 AM · started by hand Succeeded · 3.1 s · 214 tokens
+        - button "yesterday 4:40 AM, Started": Yesterday 4:40 AM Started
       - listitem:
-        - 'button "Nov 14 8:00 AM, Failed: Channel is required (no configured channels detected)."': "Nov 14 8:00 AM Failed: Channel is required (no configured channels detected)."
+        - 'button "Nov 14 8:00 AM, Failed: That bot is not ready."': "Nov 14 8:00 AM Failed: That bot is not ready."
       - listitem:
-        - button "Nov 13 8:00 AM, Skipped": Nov 13 8:00 AM Skipped
+        - 'button "Nov 13 8:00 AM, Skipped: Its last run has not finished."': "Nov 13 8:00 AM Skipped: Its last run has not finished."
       - listitem:
-        - button "Nov 12 8:00 AM, Succeeded · 2.6 s · 200 tokens": Nov 12 8:00 AM Succeeded · 2.6 s · 200 tokens
+        - button "Nov 12 8:00 AM, Started": Nov 12 8:00 AM Started
       - listitem:
-        - button "Nov 11 8:00 AM, Succeeded · 2.6 s · 200 tokens": Nov 11 8:00 AM Succeeded · 2.6 s · 200 tokens
-    - paragraph: The list starts with up to 20 runs that finished most recently. By default the gateway keeps 7 days of runs, and each run's conversation for 24 hours; it can be set to keep them longer.
+        - button "Nov 11 8:00 AM, Started": Nov 11 8:00 AM Started
   - status
 - status

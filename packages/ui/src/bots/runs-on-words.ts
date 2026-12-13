@@ -17,7 +17,27 @@ export const RUNS_ON_WORDS = {
   remove: "Remove",
   removeAsk: "Remove…",
   removeTitle: (name: string) => `Remove ${name}?`,
-  signInAgain: "Adding it back means signing in again.",
+  /** Asked before a subscription is removed: what it leaves on the computer. */
+  keepsFolders:
+    "Clawtrate keeps folders that may contain your files. Sign-in data may stay on this machine.",
+  /**
+   * Once a subscription's removal is confirmed, what became of its folder on the machine it was
+   * removed from, one line an outcome; none says the person is signed out.
+   */
+  folderAfter: {
+    deleted: (machine: string) =>
+      `Subscription removed. Clawtrate deleted the empty folder on ${machine}. You may still be signed in.`,
+    gone: (machine: string) =>
+      `Subscription removed. Its folder on ${machine} was already gone. You may still be signed in.`,
+    kept: (machine: string) =>
+      `Subscription removed. Clawtrate kept the folder on ${machine} because it may contain your files. Sign-in data may still be there.`,
+    given: (machine: string) =>
+      `Subscription removed. Clawtrate left the folder you chose on ${machine} untouched. Sign-in data may still be there.`,
+    unchecked: (machine: string) =>
+      `Subscription removed. Clawtrate couldn't check the folder on ${machine}. You may still be signed in.`,
+    unknown: (machine: string) =>
+      `Subscription removed. Clawtrate couldn't confirm whether the folder on ${machine} was removed. You may still be signed in.`,
+  },
   startsHere: "New bots start here",
   homeChanged: "Its folder has moved or changed.",
   /** "Claude Code · Personal is used up until 4:20 PM." */
