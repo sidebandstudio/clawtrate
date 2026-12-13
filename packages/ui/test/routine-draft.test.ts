@@ -11,6 +11,7 @@ import {
   problems,
   shortestGap,
   usualZone,
+  zoneOf,
   type Draft,
 } from "../src/routines/draft.ts";
 import { zonedTime } from "../src/routines/schedule.ts";
@@ -189,9 +190,10 @@ describe("F-189: the draft", () => {
     expect(isoAt("2035-07-01", "09:00", NY)).toBe("2035-07-01T09:00:00-04:00");
     expect(isoAt("2035-07-01", "09:00", "Asia/Kolkata")).toBe("2035-07-01T09:00:00+05:30");
     const once = draft({ when: "once", date: "2035-01-01", time: "09:00", tz: NY });
+    // Once is read in this device's zone, whatever the draft's zone.
     expect(fieldsOfDraft(once).schedule).toMatchObject({
       kind: "at",
-      at: "2035-01-01T09:00:00-05:00",
+      at: isoAt("2035-01-01", "09:00", Intl.DateTimeFormat().resolvedOptions().timeZone),
     });
     expect(problems({ ...once, date: "2020-01-01" }, NOW, "this Mac").when).toBe(
       "Pick a time in the future.",
@@ -338,6 +340,36 @@ describe("F-196: a new routine's time zone", () => {
     expect(forBot(opened, "juniper", routines).tz).toBe("auto");
     const chosen = { ...opened, tz: NY, tzChosen: true };
     expect(forBot(chosen, "pip", routines)).toMatchObject({ botId: "pip", tz: NY });
+  });
+
+  it("F-196: a typed expression is in the draft's zone on Once and Every, and clearing it brings the kind back", () => {
+    const opened = openingDraft(undefined, "marlow", [zoned("a", LONDON)], NOW);
+    const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    for (const when of ["once", "every"] as const) {
+      const typed = { ...opened, when, cron: "0 8 15 * *" };
+      expect(zoneOf(typed)).toBe(LONDON);
+      expect(fieldsOfDraft(typed).schedule).toMatchObject({
+        kind: "cron",
+        expr: "0 8 15 * *",
+        tz: LONDON,
+      });
+      // A zone changed while the expression is typed is the one saved.
+      const moved = { ...typed, tz: PARIS, tzChosen: true };
+      expect(fieldsOfDraft(moved).schedule).toMatchObject({ kind: "cron", tz: PARIS });
+      // Cleared, or left as spaces: the kind it was, Once in this device's zone, Every with none.
+      for (const cron of ["", "   "]) {
+        const cleared = fieldsOfDraft({
+          ...moved,
+          cron,
+          date: "2026-12-01",
+          time: "09:00",
+        }).schedule;
+        expect(cleared).toMatchObject(
+          when === "once" ? { kind: "at", tz: null } : { kind: "every", tz: null },
+        );
+        if (when === "once") expect(cleared.at).toBe(isoAt("2026-12-01", "09:00", here));
+      }
+    }
   });
 
   it("F-196: leaves Once in this device's zone and Every with none", () => {

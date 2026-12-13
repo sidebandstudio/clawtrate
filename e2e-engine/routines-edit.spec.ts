@@ -235,6 +235,27 @@ test("F-196: a new routine for a bot whose routines run on London time is saved 
   await expect(editor(page).getByLabel("Time zone")).toHaveValue("Europe/London");
 });
 
+test("F-196: a cron expression typed in the form is saved in the zone chosen for it", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Laurel");
+  const name = "Laurel typed";
+  await openRoutines(page);
+  await view(page).getByTestId("new-routine").click();
+  await editor(page).getByLabel("Bot").selectOption({ label: "Laurel" });
+  await editor(page).getByLabel("Name").fill(name);
+  await editor(page).getByLabel("Instruction").fill("Say hello");
+  await editor(page).getByRole("radio", { name: "Once" }).click();
+  await editor(page).getByText("More", { exact: true }).click();
+  await editor(page).getByLabel("Cron expression").fill("0 8 15 * *");
+  await editor(page).getByLabel("Time zone").selectOption("Europe/Paris");
+  await expect(editor(page).getByTestId("preview")).toContainText("Paris time");
+  await save(page).click();
+  await expect(view(page).getByRole("heading", { name })).toBeVisible();
+  const [made] = await named(botId, name);
+  expect(made?.schedule).toMatchObject({ kind: "cron", expr: "0 8 15 * *", tz: "Europe/Paris" });
+});
+
 test("F-189: a create whose answer never came is checked, and saving again never overwrites the one that landed late and was changed", async ({
   page,
 }) => {

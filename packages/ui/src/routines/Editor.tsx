@@ -122,7 +122,7 @@ function Preview({ draft, now, on }: { draft: Draft; now: number; on: string }) 
     );
   const words = scheduleWords(schedule);
   const lead = words.written
-    ? `Runs as ${on} reads "${schedule.expr}"`
+    ? `Runs as ${on} reads "${schedule.expr}", ${zoneCity(tz)} time`
     : `Runs ${/^(Every|Weekdays|Weekends|Once)\b/u.test(words.text) ? words.text[0]!.toLowerCase() + words.text.slice(1) : `on ${words.text}`}${schedule.kind === "every" ? "" : `, ${zoneCity(tz)} time`}`;
   if (next.length === 0)
     return (
@@ -302,7 +302,8 @@ export function Editor({
   useEffect(() => {
     if (closeMissingBot) onClose();
   }, [closeMissingBot, onClose]);
-  if (fallbackBotId) setDraft((each) => ({ ...each, botId: fallbackBotId }));
+  // An untouched zone follows the bot it falls back to; a chosen one stays (F-196).
+  if (fallbackBotId) setDraft((each) => forBot(each, fallbackBotId, store.routines, complete));
   useLayoutEffect(() => {
     if (deleted) attempt.current += 1;
   }, [deleted]);
@@ -649,8 +650,9 @@ export function Editor({
     );
   };
 
-  // A daily kind's zone, shown before Save and changeable (F-196). Every has no zone, and Once is
-  // read in this device's: neither shows one, and neither does a cron expression typed under More.
+  // The zone of a daily kind, or of a cron expression typed under More, shown before Save and
+  // changeable (F-196). Every has no zone and Once is read in this device's: without a typed
+  // expression, neither shows one.
   const zones = [
     ...new Set(
       store.routines
@@ -659,7 +661,8 @@ export function Editor({
     ),
   ];
   const allZones = Intl.supportedValuesOf("timeZone");
-  const tzField = draft.when !== "every" && draft.when !== "once" && !draft.cron.trim() && (
+  const tzField = (draft.cron.trim() !== "" ||
+    (draft.when !== "every" && draft.when !== "once")) && (
     <Field id="e-tz" label="Time zone" error={undefined}>
       <select
         className="b-select"

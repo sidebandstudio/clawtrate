@@ -525,6 +525,87 @@ test.describe("1440", () => {
     expect(await created(page)).toMatchObject({ tz: "Europe/Paris" });
   });
 
+  for (const kind of ["Once", "Every few hours or minutes"]) {
+    test(`F-196: a cron expression typed on ${kind} shows its zone, names it in the preview, and saves a changed one; cleared, the kind is back`, async ({
+      page,
+    }) => {
+      await open(page);
+      await londonPip(page);
+      await fillNew(page);
+      const zone = editor(page).getByLabel("Time zone");
+      const preview = editor(page).getByTestId("preview");
+      await editor(page).getByRole("radio", { name: kind }).click();
+      await expect(zone).toHaveCount(0);
+      const cron = editor(page).getByLabel("Cron expression");
+      // More closes once the expression is blank: open it again to type.
+      const type = async (text: string) => {
+        if (!(await cron.isVisible()))
+          await editor(page).getByText("More", { exact: true }).click();
+        await cron.fill(text);
+      };
+      await type("0 8 15 * *");
+      await expect(zone).toHaveValue("Europe/London");
+      await expect(preview).toContainText('reads "0 8 15 * *", London time');
+      await expect(preview).toContainText("8:00 AM (3:00 AM your time)");
+      // Cleared, or left as spaces: the kind it was, with no zone of its own.
+      for (const blank of ["", "   "]) {
+        await type(blank);
+        await expect(zone).toHaveCount(0);
+        await expect(editor(page).getByRole("radio", { name: kind })).toHaveAttribute(
+          "aria-checked",
+          "true",
+        );
+      }
+      if (kind === "Once") await expect(preview).toContainText("New York time");
+      else await expect(preview).not.toContainText(" time.");
+      await type("0 8 15 * *");
+      await zone.selectOption("Europe/Paris");
+      await expect(preview).toContainText('reads "0 8 15 * *", Paris time');
+      await save(page).click();
+      await expect(editor(page)).toHaveCount(0);
+      expect(await created(page)).toMatchObject({
+        kind: "cron",
+        expr: "0 8 15 * *",
+        tz: "Europe/Paris",
+      });
+    });
+  }
+
+  test("F-196: when its bot goes, a new routine's untouched zone follows the bot it moves to, and a chosen one stays", async ({
+    page,
+  }) => {
+    const dropPip = () =>
+      page.evaluate(() => {
+        const fixture = (
+          window as unknown as {
+            clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
+          }
+        ).clawtrateFixture;
+        fixture.setState((state) => ({
+          ...state,
+          bots: state.bots.filter((each) => each.id !== "pip"),
+        }));
+      });
+    const zone = editor(page).getByLabel("Time zone");
+    const bot = editor(page).getByLabel("Bot");
+    await open(page);
+    await londonPip(page);
+    await fillNew(page);
+    await expect(zone).toHaveValue("Europe/London");
+    await dropPip();
+    // The draft moves to the bot the rail lists first, whose routines have no zone.
+    await expect(bot).not.toHaveValue("pip");
+    await expect(zone).toHaveValue("auto");
+
+    await open(page);
+    await londonPip(page);
+    await fillNew(page);
+    await zone.selectOption("Europe/Paris");
+    await dropPip();
+    await expect(bot).not.toHaveValue("pip");
+    await expect(zone).toHaveValue("Europe/Paris");
+  });
+
   test("F-189: renaming a routine in another zone sends only its name, and its zone and next run stay", async ({
     page,
   }) => {
