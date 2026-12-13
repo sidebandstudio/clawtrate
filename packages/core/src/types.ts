@@ -700,7 +700,7 @@ export type EngineAgent = {
   lastSignIn: "finished" | "not-finished" | "code-refused" | "expired" | "failed" | null;
   /**
    * That sign-in's own mark, as its start gave it (`AgentSignInStart`'s `id`): which attempt
-   * `lastSignIn` is of. Null before one has ended, and from an engine that doesn't give one.
+   * `lastSignIn` is of. Null before one has ended; absent from an engine that gives no marks.
    */
   lastSignInId?: string | null;
 };

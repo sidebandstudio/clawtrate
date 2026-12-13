@@ -135,7 +135,8 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   ...(agent.version === undefined ? {} : { version: agent.version }),
   signingIn: agent.signingIn,
   lastSignIn: agent.lastSignIn,
-  lastSignInId: agent.lastSignInId ?? null,
+  // Absent from an engine that gives no mark: the page then keeps to what it saw running.
+  ...(agent.lastSignInId === undefined ? {} : { lastSignInId: agent.lastSignInId }),
   ...(agent.checkFailed === undefined ? {} : { checkFailed: agent.checkFailed }),
 });
 
