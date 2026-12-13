@@ -87,7 +87,7 @@ function one(events: RecordEvent[], kind: string, has: Record<string, unknown>):
   return found[0]!;
 }
 
-test("F-096: a steer sent while the turn waits on an approval is given to that turn, leaves the approval waiting, and is answered in that turn", async ({
+test("F-096 F-468: a steer sent while the turn waits on an approval is given to that turn, leaves the approval waiting, and is answered in that turn", async ({
   page,
 }) => {
   await newBot(page, "Tarragon");
