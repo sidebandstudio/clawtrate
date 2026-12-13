@@ -88,6 +88,8 @@ export interface Message {
   line: TaskLine | null;
   /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
   reactions: string[];
+  /** The message of its task a person's message replies to, as it was when sent; absent for none. */
+  replyTo?: MessageReply;
   /**
    * The id of the command whose `message.sent` event wrote it, for a message a client sent; null
    * for every other message: a bot's, a system line, a check-in's, an imported one, one the engine
@@ -97,6 +99,18 @@ export interface Message {
   createdAt: number;
   ordinal: number;
 }
+
+/** A reply's reference to the message it answers, kept with the reply. */
+export interface MessageReply {
+  messageId: string;
+  /** Its words, or its files' names when it has none, cut to `REPLY_PREVIEW_CHARS`. */
+  text: string;
+  /** The name of the bot that wrote it; null for the person's own and a routine's. */
+  from: string | null;
+}
+
+/** How much of the message it answers a reply keeps. */
+export const REPLY_PREVIEW_CHARS = 512;
 
 /** A message's `commandId` is at most this long, as a command's id is; a client drops a longer one. */
 export const MAX_MESSAGE_COMMAND_ID_CHARS = 256;

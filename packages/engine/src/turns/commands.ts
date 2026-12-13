@@ -19,8 +19,10 @@ import {
   LINK_UNLINKED,
   MAX_MESSAGE_LINKS,
   MAX_MESSAGE_REACTIONS,
+  type MessageReply,
   REACTION_NOT_ONE,
   REACTION_TOO_MANY,
+  REPLY_PREVIEW_CHARS,
   TOO_MUCH_WAITING,
   isReaction,
   type TaskLine,
@@ -187,6 +189,7 @@ export function sendToTask(
     files?: NamedFile[];
     links?: TaskLink[];
     byClient?: true;
+    replyTo?: MessageReply;
   } = {},
   task: Pick<Task, "id" | "titleSource"> | undefined = state.task(taskId),
 ): Decided {
@@ -472,6 +475,28 @@ export const ALREADY_READ = "The bot has already read this message.";
 const NO_MESSAGE = "That message does not exist.";
 const NOT_WAITING = "That message is not waiting.";
 const NOT_YOURS_TO_CHANGE = "That message is not yours to change.";
+export const NOT_IN_TASK = "That message is not in this task.";
+
+/**
+ * The message of `taskId` a reply answers, as the reply keeps it: undefined when it answers none,
+ * null when `id` names no message of that task.
+ */
+function repliedTo(state: StateView, taskId: string, id: unknown): MessageReply | null | undefined {
+  if (id === undefined) return undefined;
+  const message = typeof id === "string" ? state.message(id) : undefined;
+  if (message === undefined || message.taskId !== taskId) return null;
+  const files = message.file === null ? message.files : [message.file];
+  const words = message.text.trim() || files.map((file) => file.name).join(", ");
+  // A routine names its own bot in `fromBot`: it is not that bot's words.
+  const by =
+    message.role === "bot"
+      ? state.task(taskId)?.botId
+      : message.checkInId === null
+        ? message.fromBot
+        : null;
+  const from = by == null ? null : (state.bot(by)?.name ?? null);
+  return { messageId: message.id, text: cleanText(words, REPLY_PREVIEW_CHARS), from };
+}
 
 /** A message's turn, message, files and links removed in one write, as a cancel removes them. */
 const removed = (turn: Turn): NewEvent => ({
@@ -493,8 +518,10 @@ const PERSON: Record<string, Decider> = {
     const checked = checkedMessage(state, taskId, command.payload, true);
     if ("refused" in checked) return checked;
     const { body } = checked;
+    const replyTo = repliedTo(state, taskId, command.payload.replyTo);
+    if (replyTo === null) return { refused: NOT_IN_TASK };
     // Sent by a client: the one kind of message that can run one of the agent's commands.
-    const carries = { byClient: true as const, ...checked.carries };
+    const carries = { byClient: true as const, ...checked.carries, ...(replyTo && { replyTo }) };
     const running = state.runningTurn(taskId);
     if (running === undefined || !running.canSteer || running.stopRequested) {
       return sendToTask(state, taskId, body, newId, carries);

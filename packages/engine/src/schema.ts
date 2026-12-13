@@ -757,6 +757,13 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX handoffs_by_turn ON handoffs (turn_id);
     `,
   },
+  {
+    // 38 is taken by the iPhone's sealed notifications, which come first.
+    version: 39,
+    // The message of its task a person's message replies to, as it was when sent. Messages sent
+    // before have none.
+    sql: `ALTER TABLE messages ADD COLUMN reply_json TEXT;`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

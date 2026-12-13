@@ -4,8 +4,11 @@ import { onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
+/** Takes the replies' references back out, for a test that stands in for a record from before them. */
+export const BEFORE_REPLIES = "ALTER TABLE messages DROP COLUMN reply_json;";
+
 /** Takes the started tasks' bindings back out, for a test that stands in for a record from before them. */
-export const BEFORE_HANDOFFS = "DROP TABLE handoffs;";
+export const BEFORE_HANDOFFS = `${BEFORE_REPLIES} DROP TABLE handoffs;`;
 
 /** Takes the made homes' migration back out, for a test that stands in for a record from before it. */
 export const BEFORE_MADE_HOME = `${BEFORE_HANDOFFS} ALTER TABLE subscriptions DROP COLUMN home_made; ALTER TABLE subscriptions DROP COLUMN made_identity; DROP TABLE subscription_removals;`;

@@ -496,7 +496,9 @@ describe("migration 35", () => {
     expect(after.prepare("SELECT * FROM turns ORDER BY id").all()).toEqual(
       before.map((row) => ({ ...row, failure_choice: null })),
     );
-    expect(kept(after)).toEqual(others);
+    // Each message with a later migration's reply column, empty.
+    const [messages, ...rest] = others;
+    expect(kept(after)).toEqual([messages!.map((row) => ({ ...row, reply_json: null })), ...rest]);
     expect(after.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
     expect(after.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     // A model chosen before is kept, the subscription it was chosen under unknown.
