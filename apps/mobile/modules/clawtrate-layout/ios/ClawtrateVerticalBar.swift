@@ -143,6 +143,11 @@ private final class VerticalNavigationController: UINavigationController {
         ? UIImage(systemName: item.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .regular))
         : UIImage(systemName: item.symbol)
       let button: UIBarButtonItem
+      let action = UIAction(title: item.title, image: image) {
+        [weak self, weak view] _ in
+        guard let view, self?.source === view else { return }
+        view.onItemPress(["id": item.id])
+      }
       if item.menu != nil {
         let menu = ClawtrateMenu.make(offer: { [weak self, weak view] in
           guard let view, self?.source === view else { return nil }
@@ -152,14 +157,9 @@ private final class VerticalNavigationController: UINavigationController {
           guard let view, self?.source === view else { return }
           view.onItemPress(["id": item.id, "choice": ["id": id, "offer": offer]])
         })
-        button = UIBarButtonItem(image: image, menu: menu)
+        button = item.id == "back" ? UIBarButtonItem(primaryAction: action, menu: menu) : UIBarButtonItem(image: image, menu: menu)
         button.preferredMenuElementOrder = .fixed
       } else {
-        let action = UIAction(title: item.title, image: image) {
-          [weak self, weak view] _ in
-          guard let view, self?.source === view else { return }
-          view.onItemPress(["id": item.id])
-        }
         button = UIBarButtonItem(primaryAction: action)
       }
       button.accessibilityIdentifier = item.id

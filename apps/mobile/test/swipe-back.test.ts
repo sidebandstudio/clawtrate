@@ -3,6 +3,8 @@ import { createStore, gatewayStamp, initialState, type Bot, type Task } from "@c
 import { createElement, useContext, useState, type ComponentProps } from "react";
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createDrafts } from "../src/drafts.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
 import { App } from "../src/App.tsx";
 import { SwipeBack } from "../src/components/SwipeBack.tsx";
 import { ThreadLinksContext } from "../src/thread-links.ts";
@@ -18,6 +20,8 @@ import type { NewTask } from "../src/screens/NewTask.tsx";
 import type { Routines } from "../src/screens/Routines.tsx";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 
+const drafts = createDrafts(memoryStorage());
+const work = { follow: vi.fn(), unfollow: vi.fn() };
 const client = { store: createStore(initialState) };
 
 const native = vi.hoisted(() => ({
@@ -63,6 +67,13 @@ vi.mock("../src/runtime.ts", async () => ({
     const setupCodes = { cancel: native.cancelSetup };
     return () => ({
       client,
+      ...(client.store.get().connection.engine && {
+        engine: true,
+        drafts,
+        work,
+        redactExcerpt: (s: string) => s,
+        arrangements: { get: () => null },
+      }),
       setupCodes,
       gateways: { store: { entries: () => native.gateways, subscribe: () => () => {} } },
     });
@@ -91,9 +102,17 @@ vi.mock("../src/screens/Gateways.tsx", () => ({
 vi.mock("../src/components/ui.tsx", () => ({ Button: "Button" }));
 vi.mock("../src/components/icons.tsx", () => ({ ChevronIcon: "ChevronIcon" }));
 vi.mock("../src/screens/Home.tsx", () => ({
-  Home: ({ onOpenBot, onNewBot, onSearch, onNewTask, onProfile }: ComponentProps<typeof Home>) =>
+  Home: ({
+    work,
+    onOpenBot,
+    onNewBot,
+    onSearch,
+    onNewTask,
+    onProfile,
+  }: ComponentProps<typeof Home>) =>
     createElement("Home", {
       onPress: () => onOpenBot("spruce"),
+      work,
       onNewBot,
       onSearch,
       onNew: () => onNewTask("spruce"),
@@ -277,6 +296,56 @@ afterEach(async () => {
   native.reduce = true;
   native.gateways = [];
   native.cancelSetup.mockClear();
+});
+
+async function engineHome() {
+  client.store.set({
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      engine: true,
+      status: "connected",
+      gatewayId: "garden",
+      canWrite: true,
+    },
+    discovery: { ...initialState.discovery, status: "ready" },
+    bots: [bot],
+    tasksByBot: { [bot.id]: [{ ...first, status: "waiting", waitingFor: "question" }, second] },
+  });
+  return draw();
+}
+it("F-707: waiting work stays followed through opening a chat and Back, then releases on settlement", async () => {
+  work.follow.mockClear();
+  work.unfollow.mockClear();
+  const renderer = await engineHome();
+  const root = renderer.root;
+  const home = host(root, "Home")[0]!.props.work;
+  expect(work.follow).toHaveBeenCalledExactlyOnceWith(first.key);
+  await act(async () => home.open(home.all.find((row: Task) => row.key === first.key)));
+  expect(host(root, "Chat")[0]!.props.name).toBe(first.key);
+  expect(work.unfollow).not.toHaveBeenCalled();
+  await goBack(swipeHandlers(root)[0]!);
+  expect(work.follow).toHaveBeenCalledTimes(1);
+  expect(work.unfollow).not.toHaveBeenCalled();
+  await act(async () => {
+    client.store.update((state) => ({ ...state, tasksByBot: { [bot.id]: [first, second] } }));
+    renderer.update(createElement(App, {}));
+  });
+  expect(work.unfollow).toHaveBeenCalledExactlyOnceWith(first.key);
+});
+it("F-708: typing a new task does not rebuild Home, and Back picks up its draft", async () => {
+  const { root } = await engineHome();
+  const key = "garden|new:spruce";
+  await act(async () => host(root, "Home")[0]!.props.work.start(bot.id));
+  expect(host(root, "NewTask")).toHaveLength(1);
+  const listed = vi.spyOn(drafts, "list");
+  await act(async () => drafts.set(key, "Water roses"));
+  expect(listed).not.toHaveBeenCalled();
+  listed.mockRestore();
+  await goBack(swipeHandlers(root)[0]!);
+  expect(host(root, "Home")[0]!.props.work.recent[0].draft).toBe("Water roses");
+  await act(async () => drafts.set(key, ""));
+  expect(host(root, "Home")[0]!.props.work.recent[0].draft).toBeUndefined();
 });
 
 it("F-627: the app retires a setup when the bot disappears and returns before React renders", async () => {
