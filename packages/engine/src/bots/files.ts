@@ -135,12 +135,18 @@ export function flushFolder(path: string): void {
 /**
  * The folders from `base` down through `names`, each a real folder. A missing one is made when
  * `make` is set (under a random name, checked, then renamed into place); otherwise the walk stops
- * and returns undefined.
+ * and returns undefined. `base` is a path, or a folder as first seen, which must still be the
+ * real folder at its path.
  */
-export function walk(base: string, names: readonly string[], make: boolean): Folder[] | undefined {
-  const top = seeFolder(base);
+export function walk(
+  base: string | Folder,
+  names: readonly string[],
+  make: boolean,
+): Folder[] | undefined {
+  const top = typeof base === "string" ? seeFolder(base) : base;
   if (top === undefined) throw new BotError("not-found", "no such bot");
   const folders = [top];
+  if (typeof base !== "string") confirm(folders);
   for (const name of names) {
     const path = join(lastOf(folders).path, name);
     let folder = seeFolder(path);
@@ -193,7 +199,9 @@ function withPlainFile<T>(
   const path = join(lastOf(folders).path, name);
   const entry = entryAt(path);
   if (entry === undefined) return undefined;
-  if (!entry.isFile()) throw new BotError("invalid", "not a plain file");
+  // A hard link is refused before it is opened, as Windows may refuse to open one while its other
+  // name is open; the file opened is checked again.
+  if (!entry.isFile() || entry.nlink !== 1) throw new BotError("invalid", "not a plain file");
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);

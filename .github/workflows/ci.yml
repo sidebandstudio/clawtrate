@@ -431,6 +431,11 @@ jobs:
       # test's own, a file downloaded into them, and each one's access list read back.
       - name: Check the update folders' access lists on Windows
         run: pnpm exec vitest run ./apps/desktop/test/update/windows-download-acl.test.ts --reporter=verbose
+      # Both whole files, one at a time, each case listed with its outcome, so one that is skipped
+      # shows as skipped. The Windows cases make junctions, links and hard links in temporary
+      # folders of the tests' own, and run engines with a scripted agent: no agent's program runs.
+      - name: Check a task's files and a bot's folder on Windows
+        run: pnpm exec vitest run ./packages/engine/test/task-files.test.ts ./packages/engine/test/windows-task-files.test.ts --maxWorkers=1 --reporter=verbose
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - run: node -e "require('electron')"
         working-directory: apps/desktop

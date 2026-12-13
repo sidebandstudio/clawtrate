@@ -5,13 +5,15 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import type * as FsPromises from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
   BOT_FILE_MAX_BYTES,
@@ -19,6 +21,7 @@ import {
   BotError,
   CLOSED_TO_MAX_BOTS,
   createBot,
+  listBotFolder,
   listBots,
   PICTURE_MAX_BYTES,
   readBot,
@@ -33,6 +36,30 @@ import {
   writeBot,
   writeBotFile,
 } from "../../src/index.ts";
+
+// A folder read as a test says: another folder's names read in its place, or a change made once,
+// when its names are next read.
+const reading = vi.hoisted(() => ({
+  instead: undefined as string | undefined,
+  then: undefined as ((path: string) => void) | undefined,
+}));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const original = await importOriginal<typeof FsPromises>();
+  const opendir: typeof original.opendir = async (path, options) => {
+    if (reading.instead === undefined && reading.then === undefined) {
+      return original.opendir(path, options);
+    }
+    const { then } = reading;
+    reading.then = undefined;
+    const names = [];
+    for await (const entry of await original.opendir(reading.instead ?? path, options)) {
+      names.push(entry);
+    }
+    then?.(String(path));
+    return names as unknown as Awaited<ReturnType<typeof original.opendir>>;
+  };
+  return { ...original, opendir, default: { ...original, opendir } };
+});
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
@@ -351,5 +378,47 @@ describe("bot folders", () => {
     large.set(PNG);
     expect(refusal(() => setPicture(root, id, { bytes: large }, kept))).toBe("invalid");
     expect(readBot(root, id).picture).toEqual({ creature: "owl", colour: "teal" });
+  });
+});
+
+describe("a folder of a bot's folder read while it changes", () => {
+  it("gives only names found in the folder itself as read, and pages after the last of them", async () => {
+    const root = tempDir("bots-");
+    const { id } = createBot(root, { name: "Ada", job: "", agent: "codex" });
+    const out = join(root, id, "out");
+    mkdirSync(out);
+    for (const name of ["a.txt", "b.txt", "c.txt"]) writeFileSync(join(out, name), "");
+    const away = tempDir("bots-away-");
+    for (const name of ["secret-1.txt", "secret-2.txt"]) writeFileSync(join(away, name), "");
+    onTestFinished(() => void Object.assign(reading, { instead: undefined, then: undefined }));
+    // Another folder's names read in its place: none is given, not even as the page's mark.
+    reading.instead = away;
+    await expect(listBotFolder(root, id, "out", null, 1)).rejects.toMatchObject({
+      code: "invalid",
+      message: "a folder changed while it was in use",
+    });
+    // A name gone once read: the next page starts after the last name still there.
+    reading.instead = undefined;
+    reading.then = (path) => rmSync(join(path, "b.txt"));
+    expect(await listBotFolder(root, id, "out", null, 2)).toMatchObject({
+      entries: [{ path: "out/a.txt" }],
+      next: "a.txt",
+    });
+    expect(await listBotFolder(root, id, "out", "a.txt", 2)).toMatchObject({
+      entries: [{ path: "out/c.txt" }],
+      next: null,
+    });
+    // A name only in another case once read, which Windows and macOS still find: it is not the
+    // name read, so neither it nor the next page's mark is given.
+    writeFileSync(join(out, "d.txt"), "");
+    reading.then = (path) => renameSync(join(path, "c.txt"), join(path, "C.txt"));
+    expect(await listBotFolder(root, id, "out", null, 2)).toMatchObject({
+      entries: [{ path: "out/a.txt" }],
+      next: "a.txt",
+    });
+    expect(await listBotFolder(root, id, "out", "a.txt", 2)).toMatchObject({
+      entries: [{ path: "out/d.txt" }],
+      next: null,
+    });
   });
 });

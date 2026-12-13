@@ -7,11 +7,21 @@ import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } fr
 
 /** What is at a path below a folder, looked at without following a link. */
 export interface PathFacts {
-  /** The plain file's size; null when no plain file is reached. */
+  /** The plain file's size; null when no plain file is reached, or it has a name elsewhere too. */
   size: number | null;
   /** A link at some part of the way, the last included: the file is not inside the folder. */
   linked: boolean;
+  /**
+   * Where the path leads cannot be told: the folder itself, or a folder on the way, changed as it
+   * was walked or cannot be looked at again, or a `..` takes back a part that is not a folder or
+   * would leave the folder. Nothing is told of the file, and a name given for it is not one inside
+   * the folder.
+   */
+  unsure?: true;
 }
+
+/** A folder as first seen, by its device and inode. */
+type SeenFolder = Pick<Stats, "dev" | "ino">;
 
 const NONE: PathFacts = { size: null, linked: false };
 
@@ -25,32 +35,110 @@ function entryAt(path: string): Stats | undefined {
   }
 }
 
-/**
- * The last entry of `parts` below `folder`, each part looked at in turn and no link followed:
- * `linked` for a link on the way, the last included; undefined when nothing is reached. Throws
- * when a part cannot be looked at for any reason but being absent.
- */
-function walkTo(folder: string, parts: readonly string[]): Stats | "linked" | undefined {
+/** Whether the entry at `path` is the folder `seen` still; false when it cannot be looked at. */
+function isSeen(path: string, seen: SeenFolder): boolean {
+  try {
+    const now = entryAt(path);
+    return now !== undefined && now.dev === seen.dev && now.ino === seen.ino;
+  } catch {
+    return false;
+  }
+}
+
+/** As `walkTo`, but no folder is looked at again; each folder passed is put in `folders`. */
+function walkPast(
+  folder: string,
+  parts: readonly string[],
+  folders: { path: string; entry: Stats }[],
+): Stats | "linked" | "unsure" | undefined {
   let at = folder;
   for (const [index, part] of parts.entries()) {
     at = join(at, part);
+    const rest = relative(folder, at);
+    if (rest === ".." || rest.startsWith(`..${sep}`)) return "unsure";
     const entry = entryAt(at);
-    if (entry === undefined) return undefined;
-    if (entry.isSymbolicLink()) return "linked";
+    if (entry?.isSymbolicLink()) return "linked";
     if (index === parts.length - 1) return entry;
-    if (!entry.isDirectory()) return undefined;
+    if (entry === undefined || !entry.isDirectory()) {
+      // The system goes no further, so a `..` past here takes back a part it cannot reach.
+      return parts.includes("..", index + 1) ? "unsure" : undefined;
+    }
+    folders.push({ path: at, entry });
   }
   return undefined;
 }
 
 /**
- * What is at `parts` below `folder`, each part looked at in turn and no link followed. Throws when
- * a part cannot be looked at for any reason but being absent.
+ * The last entry of `parts` below `folder`, each part looked at in turn and no link followed, and
+ * a `..` taken back from where the part before it leads: `linked` for a link on the way, the last
+ * included; undefined when nothing is reached. A look past a folder goes where whatever is at its
+ * path then leads, so once the walk ends each folder on the way is looked at again, from the top,
+ * and nothing past one that changed: a link in its place makes the path `linked`, and anything
+ * else but the folder first seen, or one that cannot be looked at, makes it `unsure`. A link the
+ * walk met stays `linked` whatever changed. The walk is `unsure` too where a `..` takes back a part
+ * that is not a folder, which the system goes no further past, or would leave `folder`, where
+ * nothing is looked at. Throws when a part cannot be looked at for any reason but being absent,
+ * unless a folder on the way changed. With `seen`, `folder` is looked at before the walk and
+ * again first once it ends: when it is not that real folder, a link in its place included, or
+ * cannot be looked at, the walk is `unsure` and nothing past it is looked at. A folder that is put
+ * in another's place and back between two looks is not seen.
  */
-export function pathFacts(folder: string, parts: readonly string[]): PathFacts {
-  const entry = walkTo(folder, parts);
+function walkTo(
+  folder: string,
+  parts: readonly string[],
+  seen?: SeenFolder,
+): Stats | "linked" | "unsure" | undefined {
+  if (seen !== undefined && !isSeen(folder, seen)) return "unsure";
+  const folders: { path: string; entry: Stats }[] = [];
+  let reached: Stats | "linked" | "unsure" | undefined;
+  let failed: { error: unknown } | undefined;
+  try {
+    reached = walkPast(folder, parts, folders);
+  } catch (error) {
+    failed = { error };
+  }
+  if (reached === "linked") return reached;
+  if (seen !== undefined && !isSeen(folder, seen)) return "unsure";
+  for (const { path, entry } of folders) {
+    let now: Stats | undefined;
+    try {
+      now = entryAt(path);
+    } catch {
+      return "unsure";
+    }
+    if (now?.isSymbolicLink()) return "linked";
+    if (now === undefined || now.dev !== entry.dev || now.ino !== entry.ino) return "unsure";
+  }
+  if (failed !== undefined) throw failed.error;
+  return reached;
+}
+
+/**
+ * What is at `parts` below `folder`, each part looked at in turn and no link followed, and nothing
+ * past a folder on the way that changed meanwhile (`walkTo`). Given `seen`, the folder as a caller
+ * first saw it, the path is `unsure` unless the folder is still that one before and after the walk.
+ * Throws when a part cannot be looked at for any reason but being absent.
+ */
+export function pathFacts(folder: string, parts: readonly string[], seen?: SeenFolder): PathFacts {
+  const entry = walkTo(folder, parts, seen);
   if (entry === "linked") return { size: null, linked: true };
-  return entry === undefined ? NONE : { size: entry.isFile() ? entry.size : null, linked: false };
+  if (entry === "unsure") return { size: null, linked: false, unsure: true };
+  if (entry === undefined) return NONE;
+  // A hard link's size is the other file's, which a read refuses as it refuses the file.
+  return { size: entry.isFile() && entry.nlink === 1 ? entry.size : null, linked: false };
+}
+
+/**
+ * The real folder `parts` below `folder` reach, by its device and inode as the walk that reached it
+ * saw it (`walkTo`), nothing looked up again after the walk ends; undefined when a link is on the
+ * way, the last part included, where the path leads cannot be told, or it reaches no folder.
+ * Throws when a part cannot be looked at for any reason but being absent.
+ */
+export function walkedFolder(folder: string, parts: readonly string[]): SeenFolder | undefined {
+  const entry = walkTo(folder, parts);
+  return typeof entry === "object" && entry.isDirectory()
+    ? { dev: entry.dev, ino: entry.ino }
+    : undefined;
 }
 
 /**
