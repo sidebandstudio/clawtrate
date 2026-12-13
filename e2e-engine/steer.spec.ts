@@ -1,0 +1,252 @@
+// Steering a running turn on the engine, through the screens as they are: a message sent while a
+// turn runs on an agent that can steer is given to that turn, not queued as one of its own
+// (packages/engine/src/turns/commands.ts, "message.send"). Each check runs an engine of its own
+// whose scripted agents can steer (steering-engine.ts); a "steer me" turn waits for a steer and
+// then says it, so the reply shows the agent had it. What happened is proven again in the engine's
+// record, by its own order of events.
+
+import { expect, test, type Page } from "@playwright/test";
+import { STEER_ME, STEERED } from "../apps/desktop/src/engine/scripted-agents.ts";
+import { startSteeringEngine, type RecordEvent, type SteeringEngine } from "./steering-engine.ts";
+import { seedBot } from "./seed.ts";
+
+/** The scripted reply to a message that asks for nothing. */
+const HELLO = "Hello from the scripted bot.";
+const transcript = (page: Page) => page.getByTestId("transcript");
+const field = (page: Page) => page.getByTestId("composer-input");
+const shelf = (page: Page) => page.getByTestId("shelf-row");
+const botRow = (page: Page, bot: string) =>
+  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${bot}\\b`) });
+const said = (page: Page, text: string) => transcript(page).getByText(text, { exact: true });
+/** The person's message of these words, as the transcript shows it. */
+const mine = (page: Page, text: string) =>
+  transcript(page)
+    .locator('[data-testid="transcript-turn"][data-role="user"]')
+    .filter({
+      has: page.getByText(text, { exact: true }),
+    });
+const caption = (page: Page, text: string) => mine(page, text).locator(".msg-caption");
+
+let engine: SteeringEngine;
+
+test.beforeEach(async () => {
+  engine = await startSteeringEngine();
+});
+
+test.afterEach(async () => engine?.stop());
+
+/** A new bot's page on this check's engine, open on its main conversation once it has loaded. */
+async function newBot(page: Page, bot: string): Promise<void> {
+  await seedBot(engine.url, bot);
+  await page.goto(engine.url);
+  await botRow(page, bot).click();
+  await expect(
+    transcript(page).getByRole("heading", {
+      level: 1,
+      name: /^(Send a message to start|Nothing here yet)$/,
+    }),
+  ).toBeVisible();
+}
+
+/** Words typed and sent with Enter, the composer on Steer, once the composer has taken them. */
+async function steer(page: Page, text: string): Promise<void> {
+  await field(page).fill(text);
+  await expect(page.getByRole("button", { name: "How to send: Steer" })).toBeVisible();
+  await field(page).press("Enter");
+  await expect(field(page)).toHaveValue("");
+}
+
+async function send(page: Page, text: string): Promise<void> {
+  await field(page).fill(text);
+  await field(page).press("Enter");
+  await expect(field(page)).toHaveValue("");
+}
+
+/** The person's message of these words in the record, and the events that name it. */
+function messageOf(events: RecordEvent[], text: string) {
+  const sent = events.find(
+    (event) =>
+      event.kind === "message.sent" &&
+      event.payload.role === "person" &&
+      event.payload.text === text,
+  );
+  expect(sent, `the record holds "${text}"`).toBeDefined();
+  const id = sent!.payload.messageId;
+  const naming = events.filter((event) => event.payload.messageId === id);
+  return { sent: sent!, id, naming, taskId: sent!.taskId };
+}
+
+/** The one event of `kind` whose payload has these values. */
+function one(events: RecordEvent[], kind: string, has: Record<string, unknown>): RecordEvent {
+  const found = events.filter(
+    (event) =>
+      event.kind === kind &&
+      Object.entries(has).every(([key, value]) => event.payload[key] === value),
+  );
+  expect(found, `one ${kind} with ${JSON.stringify(has)}`).toHaveLength(1);
+  return found[0]!;
+}
+
+test("F-096: a steer sent while the turn waits on an approval is given to that turn, leaves the approval waiting, and is answered in that turn", async ({
+  page,
+}) => {
+  await newBot(page, "Tarragon");
+  await send(page, "Open the gate, then steer me");
+  const card = page.getByTestId("approval-card");
+  await expect(card).toContainText("Open the gate?");
+
+  const text = "Only the north bed.";
+  await steer(page, text);
+  // Given to the running turn: captioned Steer in the conversation, nothing on the shelf.
+  await expect(caption(page, text)).toHaveText("Steer");
+  await expect(shelf(page)).toHaveCount(0);
+  // The agent has it while the approval still waits: the steer answered nothing.
+  await engine.steered(text);
+  await expect(card.getByRole("button", { name: "Allow", exact: true })).toBeVisible();
+  expect(engine.turns).toEqual(["Open the gate, then steer me"]);
+
+  await card.getByRole("button", { name: "Allow", exact: true }).click();
+  // The same turn goes on, and says what it was steered with.
+  await expect(said(page, "The gate is open.")).toHaveCount(1);
+  await expect(said(page, STEER_ME)).toHaveCount(1);
+  await expect(said(page, `${STEERED}${text}`)).toHaveCount(1);
+  await expect(page.getByRole("status").filter({ hasText: "Tarragon finished" })).toBeVisible();
+  await expect(caption(page, text)).toHaveText("Steer");
+  // It ran no turn of its own.
+  await expect(said(page, HELLO)).toHaveCount(0);
+  expect(engine.turns).toEqual(["Open the gate, then steer me"]);
+  expect(engine.steers).toEqual([text]);
+
+  // By the engine's record: the message was sent as a steer of the turn the approval belongs to,
+  // given to the agent before the approval was answered, and answered in that turn before it
+  // ended. It never had a turn of its own: the task's one turn is the one its first message
+  // started.
+  await page.goto("about:blank");
+  await engine.close();
+  const events = engine.events();
+  const steered = messageOf(events, text);
+  const first = messageOf(events, "Open the gate, then steer me");
+  const turnId = first.sent.payload.startsTurn;
+  expect(steered.sent.payload).toMatchObject({ status: "steered", turnId });
+  const asked = one(events, "request.changed", { turnId, requestId: "gate", status: "open" });
+  const handed = one(events, "message.handed", { messageId: steered.id });
+  const answered = one(events, "request.answered", { turnId, requestId: "gate" });
+  const reply = one(events, "bot.message", { turnId, text: `${STEERED}${text}`, status: "whole" });
+  const ended = one(events, "turn.ended", { turnId, status: "finished" });
+  expect(asked.sequence).toBeLessThan(steered.sent.sequence);
+  expect(steered.sent.sequence).toBeLessThan(handed.sequence);
+  expect(handed.sequence).toBeLessThan(answered.sequence);
+  expect(answered.sequence).toBeLessThan(reply.sequence);
+  expect(reply.sequence).toBeLessThan(ended.sequence);
+  expect(steered.naming.map((event) => event.kind)).toEqual(["message.sent", "message.handed"]);
+  expect(events.filter((event) => event.kind === "turn.queued")).toEqual([]);
+  expect(
+    events.filter((event) => event.kind === "turn.began").map((event) => event.payload.turnId),
+  ).toEqual([turnId]);
+});
+
+test("F-096: a message steered into a working turn is captioned Steer, and still is after a reload", async ({
+  page,
+}) => {
+  await newBot(page, "Chamomile");
+  await send(page, "Steer me");
+  await expect(said(page, STEER_ME)).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Stop Chamomile" })).toBeVisible();
+
+  const text = "Include the videos.";
+  await steer(page, text);
+  await expect(caption(page, text)).toHaveText("Steer");
+  await expect(said(page, `${STEERED}${text}`)).toHaveCount(1);
+  await expect(page.getByRole("status").filter({ hasText: "Chamomile finished" })).toBeVisible();
+  await expect(caption(page, text)).toHaveText("Steer");
+  // The first message, which started the turn, is not a steer.
+  await expect(caption(page, "Steer me")).toHaveCount(0);
+
+  await page.reload();
+  await botRow(page, "Chamomile").click();
+  await expect(said(page, `${STEERED}${text}`)).toHaveCount(1);
+  await expect(caption(page, text)).toHaveText("Steer");
+  await expect(caption(page, "Steer me")).toHaveCount(0);
+
+  // By the engine's record: the message is a steer of the turn "Steer me" started, given to the
+  // agent and answered in that turn, which then ended.
+  await page.goto("about:blank");
+  await engine.close();
+  const events = engine.events();
+  const first = messageOf(events, "Steer me");
+  const steered = messageOf(events, text);
+  const turnId = first.sent.payload.startsTurn;
+  expect(steered.sent.payload).toMatchObject({ status: "steered", turnId });
+  const handed = one(events, "message.handed", { messageId: steered.id });
+  const reply = one(events, "bot.message", { turnId, text: `${STEERED}${text}`, status: "whole" });
+  const ended = one(events, "turn.ended", { turnId, status: "finished" });
+  expect(steered.sent.sequence).toBeLessThan(handed.sequence);
+  expect(handed.sequence).toBeLessThan(reply.sequence);
+  expect(reply.sequence).toBeLessThan(ended.sequence);
+  expect(steered.naming.map((event) => event.kind)).toEqual(["message.sent", "message.handed"]);
+  expect(events.filter((event) => event.kind === "turn.queued")).toEqual([]);
+  expect(engine.turns).toEqual(["Steer me"]);
+  expect(engine.steers).toEqual([text]);
+});
+
+test("F-097 F-468 F-106: Stop ends a turn whose agent had not yet been given a steer; the steer is never given as one, and runs as a turn of its own after", async ({
+  page,
+}) => {
+  await newBot(page, "Rue");
+  // The agent's program takes its time to start: the engine runs the turn, but the agent does not
+  // have it, so a steer sent now waits to be given.
+  const open = engine.holdNextOpening();
+  await send(page, "Sort the seed packets.");
+  const stop = page.getByRole("button", { name: "Stop Rue" });
+  await expect(stop).toBeVisible();
+
+  const text = "Only the notes folder.";
+  await steer(page, text);
+  await expect(caption(page, text)).toHaveText("Steer");
+  await stop.click();
+  // The engine has the Stop before the agent's program is up: the turn's state on screen is the
+  // engine's own, stopping once its record holds the stop.
+  await expect(page.getByTestId("status-phrase")).toHaveText("Stopping…");
+  open();
+
+  // The engine's way: the stopped turn ends with its note, and the steer, never given, is no
+  // longer a steer: it runs as a turn of its own, answered by its own reply. (The gateway withdrew
+  // it and left it Not sent.)
+  await expect(transcript(page).getByText(/^Stopped after/)).toHaveCount(1);
+  await expect(said(page, HELLO)).toHaveCount(1);
+  await expect(page.getByRole("status").filter({ hasText: "Rue finished" })).toBeVisible();
+  await expect(mine(page, text)).toHaveCount(1);
+  await expect(caption(page, text)).toHaveCount(0);
+  await expect(shelf(page)).toHaveCount(0);
+  // The agent was never steered, and never had the stopped turn: only the message's own.
+  expect(engine.steers).toEqual([]);
+  expect(engine.turns).toEqual([text]);
+
+  // By the engine's record: sent as a steer of the first turn, which was stopped and ended; then,
+  // never given to the agent, queued as a turn of its own that began after that end and finished.
+  await page.goto("about:blank");
+  await engine.close();
+  const events = engine.events();
+  const first = messageOf(events, "Sort the seed packets.");
+  const steered = messageOf(events, text);
+  const stoppedTurn = first.sent.payload.startsTurn;
+  expect(steered.sent.payload).toMatchObject({ status: "steered", turnId: stoppedTurn });
+  const stopping = one(events, "turn.stopping", { turnId: stoppedTurn });
+  const stopped = one(events, "turn.ended", { turnId: stoppedTurn, status: "stopped" });
+  const requeued = one(events, "turn.queued", { messageId: steered.id, handed: false });
+  const ownTurn = requeued.payload.turnId;
+  const began = one(events, "turn.began", { turnId: ownTurn });
+  const finished = one(events, "turn.ended", { turnId: ownTurn, status: "finished" });
+  expect(steered.sent.sequence).toBeLessThan(stopping.sequence);
+  expect(stopping.sequence).toBeLessThan(stopped.sequence);
+  expect(stopped.sequence).toBeLessThan(requeued.sequence);
+  expect(requeued.sequence).toBeLessThan(began.sequence);
+  expect(began.sequence).toBeLessThan(finished.sequence);
+  expect(steered.naming.map((event) => event.kind)).toEqual(["message.sent", "turn.queued"]);
+  // The engine ran the stopped turn, but never handed it to the agent.
+  one(events, "turn.began", { turnId: stoppedTurn });
+  expect(stopped.payload.handed).toBe(false);
+  expect(
+    events.filter((event) => event.kind === "turn.handed").map((event) => event.payload.turnId),
+  ).toEqual([ownTurn]);
+});

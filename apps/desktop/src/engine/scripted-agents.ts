@@ -9,6 +9,10 @@ import { AGENTS } from "@clawtrate/engine/wire";
 const WAIT_MS = 10 * 60_000;
 /** What the bot says once it has handed its files over. */
 export const HANDED_OVER = "That's everything I made.";
+/** What a bot that waits for a steer says first. */
+export const STEER_ME = "Steer me when you like.";
+/** What a bot says of a steer it took, ahead of the steer's words. */
+export const STEERED = "Steered: ";
 
 /** The script a turn plays, by a word in its message. */
 export function scriptFor(text: string): ScriptStep[] {
@@ -58,6 +62,28 @@ export function scriptFor(text: string): ScriptStep[] {
       })),
       { type: "say", pieces: [HANDED_OVER] },
     ];
+  // "steer me": the bot waits for a steer, then says it, on an agent that can steer
+  // (`scriptedAgents({ canSteer: true })`); with "gate" in it, after an approval to open the gate.
+  if (/\bsteer me\b/i.test(text))
+    return [
+      ...(/\bgate\b/i.test(text)
+        ? ([
+            {
+              type: "ask",
+              id: "gate",
+              kind: "approval",
+              prompt: "Open the gate?",
+              options: [
+                { id: "accept", label: "Allow" },
+                { id: "decline", label: "Decline" },
+              ],
+            },
+            { type: "say", pieces: ["The gate", " is open."] },
+          ] satisfies ScriptStep[])
+        : []),
+      { type: "say", pieces: [STEER_ME] },
+      { type: "heed", saying: STEERED },
+    ];
   return [{ type: "say", pieces: ["Hello", " from", " the", " scripted", " bot."] }];
 }
 
@@ -65,15 +91,19 @@ const clock = {
   sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref()),
 };
 
-/** One scripted agent for each agent kind a bot can name. */
-export function scriptedAgents(): Map<string, AgentAdapter> {
+/**
+ * One scripted agent for each agent kind a bot can name. They cannot steer, unless made with
+ * `canSteer`: then a message sent into a running turn steers it, and the turn's script takes it.
+ */
+export function scriptedAgents({ canSteer = false } = {}): Map<string, AgentAdapter> {
+  const capabilities = canSteer ? { capabilities: { canSteer } } : {};
   const adapter: AgentAdapter = {
     kind: "scripted",
-    capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
+    capabilities: () => new ScriptedAgent({ turns: [], ...capabilities }).capabilities(),
     async openSession(input) {
       // The script agent reads its turns when each starts: this session's grows by one a turn.
       const turns: ScriptStep[][] = [];
-      const session = await new ScriptedAgent({ turns, clock }).openSession(input);
+      const session = await new ScriptedAgent({ turns, clock, ...capabilities }).openSession(input);
       return {
         subscribe: (listener) => session.subscribe(listener),
         startTurn(turn) {
