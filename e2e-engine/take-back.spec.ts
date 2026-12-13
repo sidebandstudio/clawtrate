@@ -70,11 +70,11 @@ test("Edit on a queued message puts it back above the draft, with its file and t
 test("a reply in a thread queued from another window keeps the message it answers: its row offers no Edit", async ({
   page,
 }) => {
-  const botId = await seedBot(URL, "Wren");
+  const botId = await seedBot(URL, "Greycap");
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Wren\b/ })
+    .getByRole("button", { name: /^Greycap\b/ })
     .click();
   await field(page).fill("Please wait");
   await field(page).press("Enter");
@@ -97,10 +97,10 @@ test("a reply in a thread queued from another window keeps the message it answer
     await expect(row).toContainText("Which part?");
     await expect(row.getByRole("button")).toHaveText(["Send now", "Cancel"]);
     // Once the turn ahead of it stops, the reply goes as it was queued, naming what it answers.
-    await page.getByRole("button", { name: "Stop Wren" }).click();
+    await page.getByRole("button", { name: "Stop Greycap" }).click();
     await expect(row).toHaveCount(0);
     await expect(page.getByTestId("transcript").getByTestId("reply-quote")).toHaveText(
-      "Wren: Working on it.",
+      "Greycap: Working on it.",
     );
   } finally {
     viewer.close();
