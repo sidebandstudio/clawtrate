@@ -44,8 +44,6 @@
     - switch "Ask before changes"
     - button "Memory"
     - 'button "Usage: 562,000 tokens this week. Open."': Usage 562,000 tokens this week
-    - heading "Runs on" [level=3]
-    - 'button "Where Marlow runs: Command setting: not set. Open."': "Where Marlow runs Command setting: not set"
     - heading "Manage" [level=3]
     - button "Duplicate…"
     - button "Export…"

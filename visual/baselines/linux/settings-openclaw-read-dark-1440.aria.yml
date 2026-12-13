@@ -51,9 +51,6 @@
       - listitem: Otto gpt-5.5, on OpenAI openai:work
       - listitem: Pip gpt-5.5-mini, on OpenAI openai:home
       - listitem: "Quartermaster of the Family Calendar and Errands The default: gpt-5.5, OpenAI"
-    - region "Access":
-      - text: Read-only. Changing the models needs admin access.
-      - button "Request admin access"
   - status
 - navigation "Bots":
   - button "Routines"
