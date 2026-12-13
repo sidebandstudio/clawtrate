@@ -216,14 +216,14 @@ test("F-196: a new routine for a bot whose routines run on London time is saved 
   page,
 }) => {
   // This device is in New York; the bot's routines run on London time.
-  const botId = await seedBot(url(), "Rowan");
+  const botId = await seedBot(url(), "Hawthorn");
   const london = schedule({ kind: "cron", expr: "0 9 * * 1-5", tz: "Europe/London" });
-  await seedRoutine(url(), { botId, name: "Rowan first", schedule: london });
-  await seedRoutine(url(), { botId, name: "Rowan second", schedule: london });
-  const name = "Rowan made here";
+  await seedRoutine(url(), { botId, name: "Hawthorn first", schedule: london });
+  await seedRoutine(url(), { botId, name: "Hawthorn second", schedule: london });
+  const name = "Hawthorn made here";
   await openRoutines(page);
   await view(page).getByTestId("new-routine").click();
-  await editor(page).getByLabel("Bot").selectOption({ label: "Rowan" });
+  await editor(page).getByLabel("Bot").selectOption({ label: "Hawthorn" });
   await expect(editor(page).getByLabel("Time zone")).toHaveValue("Europe/London");
   await editor(page).getByLabel("Name").fill(name);
   await editor(page).getByLabel("Instruction").fill("Say hello");
@@ -238,11 +238,11 @@ test("F-196: a new routine for a bot whose routines run on London time is saved 
 test("F-196: a cron expression typed in the form is saved in the zone chosen for it", async ({
   page,
 }) => {
-  const botId = await seedBot(url(), "Laurel");
-  const name = "Laurel typed";
+  const botId = await seedBot(url(), "Wisteria");
+  const name = "Wisteria typed";
   await openRoutines(page);
   await view(page).getByTestId("new-routine").click();
-  await editor(page).getByLabel("Bot").selectOption({ label: "Laurel" });
+  await editor(page).getByLabel("Bot").selectOption({ label: "Wisteria" });
   await editor(page).getByLabel("Name").fill(name);
   await editor(page).getByLabel("Instruction").fill("Say hello");
   await editor(page).getByRole("radio", { name: "Once" }).click();
