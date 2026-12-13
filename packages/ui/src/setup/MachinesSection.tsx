@@ -31,6 +31,7 @@ import {
   WaitCard,
 } from "../OtherComputer.tsx";
 import { requestAgentsPage } from "./agents-page.ts";
+import { PairedDevices } from "./PairedDevices.tsx";
 import { Code } from "./FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { AddIcon, LaptopIcon, ServerIcon } from "./machine-icons.tsx";
@@ -449,6 +450,7 @@ export function MachinePage({
   onDetails,
   onRemove,
   onClose,
+  announce = null,
 }: {
   machine: Machine;
   connection: ConnectionState;
@@ -460,6 +462,8 @@ export function MachinePage({
   onRemove: () => void;
   /** Closes Settings, for the agents page. */
   onClose: () => void;
+  /** Settings' announcer, for Paired devices. */
+  announce?: ((text: string) => void) | null;
 }) {
   const bridge = useBridge();
   const { engineAgents } = useClawtrateState();
@@ -520,6 +524,12 @@ export function MachinePage({
               <NotYetRow />
             </div>
           )}
+          <PairedDevices
+            machine={machine.kind === "here" ? here : machine.name}
+            canManage={connection.canAdmin}
+            connectedOn={`${connection.gatewayId} ${connection.connectedAt}`}
+            announce={announce}
+          />
         </>
       )}
       {onDetails && (
@@ -724,12 +734,15 @@ export function useEngineMachines({
   hereState,
   toNav,
   onClose,
+  announce = null,
 }: {
   active: boolean;
   connection: ConnectionState;
   hereState: ReactNode;
   toNav: ReactNode;
   onClose: () => void;
+  /** Settings' announcer: what a press on a machine's page did, said once it is known. */
+  announce?: ((text: string) => void) | null;
 }): SectionView {
   const bridge = useBridge();
   const [at, setAt] = useState<At>({ page: "list" });
@@ -870,6 +883,7 @@ export function useEngineMachines({
           onDetails={version ? () => setAt({ page: "details", kind: shown.kind }) : null}
           onRemove={() => setRemoving(true)}
           onClose={onClose}
+          announce={announce}
         />
         {sheets}
       </>

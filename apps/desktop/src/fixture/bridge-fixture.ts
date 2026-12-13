@@ -50,6 +50,7 @@ import {
   type HostInfo,
   type PhoneCodeAnswer,
   type PhoneCodeRead,
+  type PairedDevicesRead,
   type PhoneCodeRemoval,
   type SetupCodeRead,
   type RunRawRead,
@@ -2607,6 +2608,31 @@ export function createFixtureBridge(
         sent.push({ ...command });
         const removal: PhoneCodeRemoval = { kind: "removed" };
         return removal as unknown as BridgeResultFor<C>;
+      }
+      // Paired devices: one phone, connected. A scene with its own list answers these itself.
+      case "pairedDevices": {
+        sent.push({ ...command });
+        const now = Date.now();
+        const read: PairedDevicesRead = {
+          kind: "listed",
+          stamp: { gatewayId: "fixture-engine", target: 0, connectedAt: now },
+          devices: [
+            {
+              id: "device-iphone",
+              name: "iPhone",
+              createdAt: now - 3 * 86_400_000,
+              lastSeenAt: now,
+              connected: true,
+            },
+          ],
+          self: null,
+        };
+        return read as unknown as BridgeResultFor<C>;
+      }
+      case "pairedDeviceRename":
+      case "pairedDeviceRemove": {
+        sent.push({ ...command });
+        return { kind: "done" } as unknown as BridgeResultFor<C>;
       }
       default:
         // The live scenes answer their own commands (takeBackMessage, sendAgain, sendMessage).

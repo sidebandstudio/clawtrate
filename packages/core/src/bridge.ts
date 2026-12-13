@@ -98,6 +98,12 @@ import {
   type SharingOff,
   type WifiOn,
 } from "./phone-wifi.ts";
+import {
+  isDeviceName,
+  type DevicesStamp,
+  type PairedDeviceChange,
+  type PairedDevicesRead,
+} from "./paired-devices.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
   MAX_SIDEBAR_BOTS,
@@ -283,6 +289,14 @@ export type BridgeCommand =
   | { type: "machineForget" }
   | { type: "machineUse"; computer: "this" | "machine" }
   | { type: "machinePhoneRemove"; deviceId: string }
+  /**
+   * The devices let in to the engine in use (`paired-devices.ts`), answered by the desktop host on
+   * that engine: read the list, then rename or remove one device of it, carrying where the list
+   * was read.
+   */
+  | { type: "pairedDevices" }
+  | { type: "pairedDeviceRename"; stamp: DevicesStamp; deviceId: string; name: string }
+  | { type: "pairedDeviceRemove"; stamp: DevicesStamp; deviceId: string }
   /** Set OpenClaw up on the host's computer, after the host's own dialog (`setup.ts`). */
   | { type: "setupInstall"; action?: InstallAction }
   /** The OpenClaw Clawtrate set up on the host's computer, by its records (F-514). */
@@ -1277,6 +1291,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   machineForget: void;
   machineUse: void;
   machinePhoneRemove: PhoneRemoval;
+  pairedDevices: PairedDevicesRead;
+  pairedDeviceRename: PairedDeviceChange;
+  pairedDeviceRemove: PairedDeviceChange;
   setupInstall: void;
   setupInstalled: InstalledOpenClaw | null;
   setupRemove: void;
@@ -2336,6 +2353,20 @@ function oneOf<T extends string>(value: unknown, options: readonly T[], what: st
   return value as T;
 }
 
+/** Where a device list was read (`DevicesStamp`): a read stamp with its engine and connection. */
+function devicesStampOf(value: unknown): DevicesStamp {
+  const { gatewayId, target, connectedAt } = readStampOf(value);
+  if (gatewayId === null || connectedAt === null) throw new Error("invalid read stamp");
+  return { gatewayId, target, connectedAt };
+}
+
+/** A device's id, as a list gave it. */
+function deviceIdOf(value: unknown): string {
+  if (typeof value !== "string" || value.length === 0 || value.length > MAX_ID_CHARS)
+    throw new Error("Invalid device.");
+  return value;
+}
+
 /** A read stamp (`ReadStamp`): the gateway stamp and the connection's start it was read on. */
 function readStampOf(value: unknown): ReadStamp {
   const stamp = record(value, "read stamp");
@@ -3171,6 +3202,23 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (typeof command.deviceId !== "string" || command.deviceId.length > MAX_ID_CHARS)
         throw new Error("Invalid device.");
       return { type: "machinePhoneRemove", deviceId: command.deviceId };
+    case "pairedDevices":
+      return { type: "pairedDevices" };
+    case "pairedDeviceRename":
+      if (typeof command.name !== "string" || !isDeviceName(command.name))
+        throw new Error("That name can't be used.");
+      return {
+        type: "pairedDeviceRename",
+        stamp: devicesStampOf(command.stamp),
+        deviceId: deviceIdOf(command.deviceId),
+        name: command.name,
+      };
+    case "pairedDeviceRemove":
+      return {
+        type: "pairedDeviceRemove",
+        stamp: devicesStampOf(command.stamp),
+        deviceId: deviceIdOf(command.deviceId),
+      };
     case "machinesFound":
     case "machineConnectAgain":
     case "machineRemove":
@@ -4438,6 +4486,9 @@ class ViewerSession implements BridgeSession {
       case "machineForget":
       case "machineUse":
       case "machinePhoneRemove":
+      case "pairedDevices":
+      case "pairedDeviceRename":
+      case "pairedDeviceRemove":
         throw new Error(NO_OTHER_COMPUTER);
       case "cancelClaudeCodeSignIn":
         return;
