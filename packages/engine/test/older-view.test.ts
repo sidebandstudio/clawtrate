@@ -1,0 +1,321 @@
+// A connection that hasn't said it understands retries is sent the older view of a task: a
+// retry's own turn names its own id where it would name its message, and a queued retry's
+// cancellation is that turn cancelled. Everything else, and every connection that said it
+// understands retries before a task was sent to it, is sent the task as kept. Each delivery is
+// checked: a follow's snapshot, its catch-up, the live events, and a page of history.
+import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it } from "vitest";
+import type { EngineRecord, StoredEvent } from "../src/index.ts";
+import { olderEvent, olderTurn, olderTurns } from "../src/older-view.ts";
+import type { Turn } from "../src/wire/frames.ts";
+import { recordPath, testRecord } from "./helpers.ts";
+import { owner, serve, type Frame, type Peer } from "./socket.ts";
+
+const RESET = 50_000;
+
+/** A record with Ada on Codex's own subscription, and the person's, runner's and worker's commits. */
+function engine(path = recordPath()) {
+  let record: EngineRecord = testRecord(path, { newId: randomUUID });
+  const db = new DatabaseSync(path);
+  db.exec(
+    `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
+     VALUES ('ada', 'Ada', 'null', 'codex', 'full', 0, 'ready', 'codex')`,
+  );
+  db.close();
+  let now = 1000;
+  const ok = (kind: string, payload: Record<string, unknown>, at = ++now) => {
+    const result = record.commit({ id: randomUUID(), kind, payload, at });
+    expect(result.receipt.status, `${kind}: ${result.receipt.error}`).toBe("accepted");
+    return result;
+  };
+  const turns = (taskId: string) => record.snapshot(taskId).turns;
+  /** A turn begun on Codex's own that stops on a usage limit. */
+  const stopOnLimit = (turnId: string) => {
+    ok("turn.begin", { turnId, subscriptionId: "codex" });
+    ok("turn.end", {
+      turnId,
+      status: "failed",
+      failureKind: "usage-limit",
+      failureMessage: "The usage limit was reached.",
+      resetsAt: RESET,
+    });
+  };
+  /** Ada's task with the person's message, stopped on a usage limit. */
+  const failed = () => {
+    const taskId = String(ok("task.create", { botId: "ada" }).events[0]?.taskId);
+    ok("message.send", { taskId, text: "Read the note" });
+    const turn = turns(taskId)[0]!;
+    stopOnLimit(turn.id);
+    return { taskId, turnId: turn.id, messageId: turn.messageId };
+  };
+  /** The retry asked for and its time come: its own turn, queued. */
+  const retry = (turnId: string, taskId: string) => {
+    ok("turn.retry.schedule", { turnId });
+    ok("turn.retry", { turnId }, RESET);
+    return turns(taskId).find((each) => each.retryOf === turnId)!;
+  };
+  const reopen = () => {
+    record.close();
+    record = testRecord(path, { newId: randomUUID });
+    return record;
+  };
+  return { record: () => record, ok, turns, stopOnLimit, failed, retry, reopen };
+}
+
+/** The next frame of `kind`, skipping the shell. */
+async function next(peer: Peer, t: string): Promise<Frame> {
+  for (;;) {
+    const frame = await peer.next();
+    if (frame.t === t) return frame;
+  }
+}
+const events = async (peer: Peer) => (await next(peer, "task.events")).events as StoredEvent[];
+let calls = 0;
+/** Says what the peer's app understands; the engine's answer. */
+async function understands(peer: Peer, payload: Record<string, unknown>) {
+  const id = `u${++calls}`;
+  peer.send({ t: "call", id, kind: "connection.understands", payload });
+  return next(peer, "answer");
+}
+const follow = async (peer: Peer, taskId: string, after?: number) => {
+  peer.send({ t: "follow", stream: "task", taskId, ...(after === undefined ? {} : { after }) });
+  return peer.next();
+};
+const turnsOf = (frame: Frame) => frame.turns as Turn[];
+
+describe("the older view, itself", () => {
+  const queued: StoredEvent = {
+    sequence: 7,
+    eventId: "e7",
+    commandId: "c7",
+    taskId: "t1",
+    kind: "turn.queued",
+    occurredAt: 1,
+    payload: { turnId: "u2", messageId: "m1", handed: false, retryOf: "u1" },
+  };
+
+  it("a retry's own turn queued names its own id as its message, its sequence and ids as kept", () => {
+    expect(olderEvent(queued)).toEqual({
+      ...queued,
+      payload: { turnId: "u2", messageId: "u2", handed: false, retryOf: "u1" },
+    });
+  });
+
+  it("a queued retry cancelled is that turn cancelled, its id as both turn and message", () => {
+    const cancelled = {
+      ...queued,
+      kind: "turn.retry.cancelled",
+      payload: { turnId: "u1", why: "cancelled", retryTurnId: "u2" },
+    };
+    expect(olderEvent(cancelled)).toEqual({
+      ...queued,
+      kind: "turn.cancelled",
+      payload: { turnId: "u2", messageId: "u2" },
+    });
+  });
+
+  it("leaves an ordinary queued message, a scheduled retry's cancellation and every other event as kept", () => {
+    const ordinary = { ...queued, payload: { turnId: "u2", messageId: "m2", handed: false } };
+    const scheduledOnly = {
+      ...queued,
+      kind: "turn.retry.cancelled",
+      payload: { turnId: "u1", why: "message" },
+    };
+    const began = { ...queued, kind: "turn.began", payload: { turnId: "u2" } };
+    for (const event of [ordinary, scheduledOnly, began]) expect(olderEvent(event)).toBe(event);
+  });
+
+  it("a turn: a retry's own names its own id; any other is as kept", () => {
+    const turn = { id: "u2", messageId: "m1", retryOf: "u1" } as Turn;
+    const plain = { id: "u1", messageId: "m1" } as Turn;
+    expect(olderTurn(turn)).toEqual({ ...turn, messageId: "u2" });
+    expect(olderTurn(plain)).toBe(plain);
+    const page = { turns: [plain], messages: [] };
+    expect(olderTurns(page)).toBe(page);
+    expect(olderTurns({ turns: [plain, turn] }).turns.map((each) => each.messageId)).toEqual([
+      "m1",
+      "u2",
+    ]);
+  });
+});
+
+describe("each delivery, to an older and a declared connection on one engine", () => {
+  async function two(e: ReturnType<typeof engine>) {
+    const { port } = await serve(e.record());
+    const older = await owner(port);
+    const declared = await owner(port);
+    expect((await understands(declared, { retries: true })).value).toEqual({ retries: true });
+    return { port, older, declared };
+  }
+
+  it("live: the retry queued and its cancellation, each as the connection's view has it", async () => {
+    const e = engine();
+    const f = e.failed();
+    const { older, declared } = await two(e);
+    await follow(older, f.taskId);
+    await follow(declared, f.taskId);
+    const retryTurn = e.retry(f.turnId, f.taskId);
+
+    const queuedOf = async (peer: Peer) => {
+      for (;;) {
+        const found = (await events(peer)).find((event) => event.kind === "turn.queued");
+        if (found) return found.payload;
+      }
+    };
+    expect(await queuedOf(older)).toMatchObject({ turnId: retryTurn.id, messageId: retryTurn.id });
+    expect(await queuedOf(declared)).toMatchObject({
+      turnId: retryTurn.id,
+      messageId: f.messageId,
+      retryOf: f.turnId,
+    });
+
+    e.ok("turn.retry.cancel", { turnId: f.turnId, retryTurnId: retryTurn.id });
+    expect((await events(older))[0]).toMatchObject({
+      kind: "turn.cancelled",
+      payload: { turnId: retryTurn.id, messageId: retryTurn.id },
+    });
+    expect((await events(declared))[0]).toMatchObject({
+      kind: "turn.retry.cancelled",
+      payload: { turnId: f.turnId, retryTurnId: retryTurn.id },
+    });
+    // The record keeps the original message and its failed turn either way.
+    expect(e.turns(f.taskId).map((turn) => turn.id)).toEqual([f.turnId]);
+    expect(
+      e
+        .record()
+        .snapshot(f.taskId)
+        .messages.map((each) => each.id),
+    ).toEqual([f.messageId]);
+  });
+
+  it("a follow's snapshot and its catch-up, while queued, begun and ended", async () => {
+    const e = engine();
+    const f = e.failed();
+    const before = e.record().snapshot(f.taskId).sequence;
+    const retryTurn = e.retry(f.turnId, f.taskId);
+    const { port } = await two(e);
+    const check = async () => {
+      const older = await owner(port);
+      const declared = await owner(port);
+      await understands(declared, { retries: true });
+      const seen = (frame: Frame) =>
+        turnsOf(frame).find((turn) => turn.id === retryTurn.id)?.messageId;
+      expect(seen(await follow(older, f.taskId))).toBe(retryTurn.id);
+      expect(seen(await follow(declared, f.taskId))).toBe(f.messageId);
+      // The original's own turn is as kept for both.
+      const olderAgain = await owner(port);
+      const caught = (await follow(olderAgain, f.taskId, before)).events as StoredEvent[];
+      return caught;
+    };
+    expect((await check()).find((event) => event.kind === "turn.queued")?.payload.messageId).toBe(
+      retryTurn.id,
+    );
+    e.ok("turn.begin", { turnId: retryTurn.id, subscriptionId: "codex" });
+    await check();
+    e.ok("turn.end", { turnId: retryTurn.id, status: "finished" });
+    await check();
+  });
+
+  it("a page of history: the retry's own turn names its own id for an older connection", async () => {
+    const e = engine();
+    const f = e.failed();
+    const retryTurn = e.retry(f.turnId, f.taskId);
+    e.ok("turn.begin", { turnId: retryTurn.id, subscriptionId: "codex" });
+    e.ok("turn.end", { turnId: retryTurn.id, status: "finished" });
+    e.ok("message.send", { taskId: f.taskId, text: "Thanks" });
+    const last = e.record().snapshot(f.taskId).messages.at(-1)!.id;
+    const { older, declared } = await two(e);
+    const page = async (peer: Peer) => {
+      peer.send({
+        t: "read",
+        id: `h${++calls}`,
+        kind: "task.history",
+        payload: { taskId: f.taskId, before: last },
+      });
+      const answer = await next(peer, "answer");
+      return (answer.value as { turns: Turn[] }).turns;
+    };
+    const ids = (turns: Turn[]) => turns.map((turn) => [turn.id, turn.messageId]);
+    expect(ids(await page(older))).toEqual([
+      [f.turnId, f.messageId],
+      [retryTurn.id, retryTurn.id],
+    ]);
+    expect(ids(await page(declared))).toEqual([
+      [f.turnId, f.messageId],
+      [retryTurn.id, f.messageId],
+    ]);
+  });
+
+  it("said after a task was sent, it changes nothing: the connection keeps the older view", async () => {
+    const e = engine();
+    const f = e.failed();
+    const { port } = await two(e);
+    const late = await owner(port);
+    await follow(late, f.taskId);
+    expect((await understands(late, { retries: true })).value).toEqual({ retries: false });
+    const retryTurn = e.retry(f.turnId, f.taskId);
+    for (;;) {
+      const found = (await events(late)).find((event) => event.kind === "turn.queued");
+      if (found) {
+        expect(found.payload.messageId).toBe(retryTurn.id);
+        break;
+      }
+    }
+  });
+
+  it("a new connection starts again with the older view; a restarted engine too", async () => {
+    const e = engine();
+    const f = e.failed();
+    const retryTurn = e.retry(f.turnId, f.taskId);
+    const { port, declared } = await two(e);
+    expect(
+      turnsOf(await follow(declared, f.taskId)).find((t) => t.id === retryTurn.id)?.messageId,
+    ).toBe(f.messageId);
+    declared.socket.close();
+    await declared.closed;
+    // The same app, reattached, before saying anything.
+    const again = await owner(port);
+    expect(
+      turnsOf(await follow(again, f.taskId)).find((t) => t.id === retryTurn.id)?.messageId,
+    ).toBe(retryTurn.id);
+
+    const reopened = await serve(e.reopen());
+    const after = await owner(reopened.port);
+    expect(
+      turnsOf(await follow(after, f.taskId)).find((t) => t.id === retryTurn.id)?.messageId,
+    ).toBe(retryTurn.id);
+  });
+
+  it("a retry of a retry names its own id too; an ordinary queued message keeps its own", async () => {
+    const e = engine();
+    const f = e.failed();
+    const first = e.retry(f.turnId, f.taskId);
+    e.stopOnLimit(first.id);
+    const second = e.retry(first.id, f.taskId);
+    // An ordinary message, queued behind a running turn of another task's sort: its own.
+    const other = e.failed();
+    e.ok("turn.begin", { turnId: e.retry(other.turnId, other.taskId).id, subscriptionId: "codex" });
+    e.ok("message.send", { taskId: other.taskId, text: "And this" });
+    const { older } = await two(e);
+    const ids = (frame: Frame) => turnsOf(frame).map((turn) => [turn.id, turn.messageId]);
+    expect(ids(await follow(older, f.taskId))).toEqual([
+      [f.turnId, f.messageId],
+      [first.id, first.id],
+      [second.id, second.id],
+    ]);
+    const otherTurns = ids(await follow(older, other.taskId));
+    const messages = e.record().snapshot(other.taskId).messages;
+    const queuedTurn = e.turns(other.taskId).find((turn) => turn.status === "queued");
+    expect(queuedTurn?.retryOf).toBeUndefined();
+    expect(otherTurns).toContainEqual([queuedTurn!.id, messages.at(-1)!.id]);
+  });
+
+  it("refuses a bad answer to what it understands, and gives no permission", async () => {
+    const e = engine();
+    const { older } = await two(e);
+    const bad = await understands(older, { retries: "yes" });
+    expect(bad).toMatchObject({ ok: false, reason: "Bad call." });
+    expect((await understands(older, {})).value).toEqual({ retries: false });
+  });
+});
