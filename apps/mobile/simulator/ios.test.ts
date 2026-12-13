@@ -7479,32 +7479,45 @@ describe("the iOS app", () => {
               expect((button!.y1 + button!.y2) / 2, id).toBeLessThan((title!.y1 + title!.y2) / 2);
             }
           }
-          // Forget asks first, naming this machine. At the largest size the explanation can run past
-          // the sheet's first view: it is scrolled to its last words, which must be reachable, and
-          // both choices must be there to press.
+          // Forget asks first, naming this machine. Its explanation scrolls in a viewport of its
+          // own above the choices: at the largest size it runs past that viewport, so it is
+          // scrolled there, never by a choice, until its end, its last words, is inside it.
+          const forgetTitle = MACHINE_WORDS.forgetTitle(computer);
           const forgetMessage = MACHINE_WORDS.forgetMessage(computer);
-          const lastWords = forgetMessage.split(" ").slice(-4).join(" ");
           await steps(`engine-machines-forget-${tag}`, [
             tap({ id: "forget-computer" }),
-            waitFor(lit(MACHINE_WORDS.forgetTitle(computer)), 20_000),
-            {
-              scrollUntilVisible: {
-                element: { text: `.*${lit(lastWords)}` },
-                direction: "DOWN",
-                timeout: 30_000,
-                visibilityPercentage: 100,
-              },
-            },
-            still,
+            waitFor(lit(forgetTitle), 20_000),
             see(lit(forgetMessage)),
-            see({ text: "Cancel", enabled: true }),
+          ]);
+          let sheet = forgetSheet(await screenText(), forgetTitle, forgetMessage);
+          for (let swipes = 0; sheet.text.y2 > sheet.viewport.y2; swipes++) {
+            if (swipes === 8) throw new Error("The explanation's end never came into its viewport");
+            const x = Math.round((sheet.viewport.x1 + sheet.viewport.x2) / 2);
+            const lift = Math.round((sheet.viewport.y2 - sheet.viewport.y1) * 0.6);
+            const from =
+              sheet.viewport.y2 - Math.round((sheet.viewport.y2 - sheet.viewport.y1) * 0.2);
+            await steps(`engine-machines-forget-scroll-${tag}`, [
+              { swipe: { start: `${x},${from}`, end: `${x},${from - lift}`, duration: 800 } },
+              still,
+            ]);
+            sheet = forgetSheet(await screenText(), forgetTitle, forgetMessage);
+          }
+          // The explanation ends inside its viewport, above both choices, which can be pressed.
+          expect(sheet.text.y2).toBeGreaterThan(sheet.viewport.y1);
+          expect(sheet.text.y2).toBeLessThanOrEqual(sheet.viewport.y2);
+          for (const choice of [sheet.forget, sheet.cancel]) {
+            expect(choice.enabled).toBe(true);
+            expect(choice.y1).toBeGreaterThanOrEqual(sheet.viewport.y2);
+          }
+          await steps(`engine-machines-forget-choices-${tag}`, [
             see({ text: "Forget", enabled: true }),
+            see({ text: "Cancel", enabled: true }),
           ]);
           await shoot(`engine-machines-forget-${tag}`, "dark");
           // Cancel keeps it: the sheet goes, and the page still names this machine.
           await steps(`engine-machines-kept-${tag}`, [
             tap("Cancel"),
-            waitGone(lit(MACHINE_WORDS.forgetTitle(computer)), 10_000),
+            waitGone(lit(forgetTitle), 10_000),
             see({ id: "forget-computer", text: lit(MACHINE_WORDS.forget(computer)) }),
           ]);
         }
@@ -8995,3 +9008,44 @@ describe("the iOS app", () => {
     },
   );
 });
+
+type SheetNode = { attributes?: Record<string, string>; children?: SheetNode[] };
+type SheetBox = { x1: number; y1: number; x2: number; y2: number; enabled: boolean };
+
+/**
+ * A native confirm, from the screen's hierarchy: its explanation, by its whole label; the viewport
+ * that scrolls it, its nearest enclosing view shorter than the confirm; and its two choices.
+ */
+function forgetSheet(hierarchy: string, title: string, message: string) {
+  const box = (node: SheetNode): SheetBox | null => {
+    const m = /\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/.exec(node.attributes?.bounds ?? "");
+    if (!m) return null;
+    const [x1, y1, x2, y2] = m.slice(1).map(Number) as [number, number, number, number];
+    return { x1, y1, x2, y2, enabled: node.attributes?.enabled === "true" };
+  };
+  const tree = JSON.parse(hierarchy.slice(hierarchy.indexOf("{"))) as SheetNode;
+  let dialog: SheetBox | null = null;
+  let text: { box: SheetBox; path: SheetNode[] } | null = null;
+  const choices = new Map<string, SheetBox>();
+  const walk = (node: SheetNode, path: SheetNode[]) => {
+    const label = node.attributes?.accessibilityText;
+    const at = box(node);
+    if (at && label === title) dialog = at;
+    if (at && label === message) text = { box: at, path };
+    if (at && (label === "Forget" || label === "Cancel")) choices.set(label, at);
+    for (const child of node.children ?? []) walk(child, [...path, node]);
+  };
+  walk(tree, []);
+  const found = text as { box: SheetBox; path: SheetNode[] } | null;
+  const whole = dialog as SheetBox | null;
+  if (!found || !whole) throw new Error("The confirm or its explanation isn't on screen");
+  const viewport = [...found.path]
+    .reverse()
+    .map(box)
+    .find((each) => each !== null && each.y2 - each.y1 < whole.y2 - whole.y1);
+  const forget = choices.get("Forget");
+  const cancel = choices.get("Cancel");
+  if (!viewport || !forget || !cancel)
+    throw new Error("The confirm's viewport or choices are missing");
+  return { text: found.box, viewport, forget, cancel };
+}
