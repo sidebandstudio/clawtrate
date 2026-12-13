@@ -1480,14 +1480,15 @@ describe("a task a bot started with start_task", () => {
     { id: "pip", name: "Pip" },
   ];
 
-  it("F-565: the task list says which bot started a task and from which task", () => {
+  it("F-565: the task list says which task a bot started a task of its own from; one another bot's message started stays as it was", () => {
     const listed = Object.values(state.tasksByBot)
       .flat()
       .map((each) => [each.key, each.startedBy]);
+    // p2 is Pip's, started by Ada's message: its Messaged card would read it as a follow-up.
     expect(listed).toEqual([
       ["t1", undefined],
       ["a1", { botId: "ada", fromKey: "t1" }],
-      ["p2", { botId: "ada", fromKey: "t1" }],
+      ["p2", undefined],
     ]);
   });
 
