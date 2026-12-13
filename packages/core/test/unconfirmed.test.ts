@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import { createBridgeSession } from "../src/bridge.ts";
-import type { OutgoingAttachment } from "../src/client.ts";
+import type { OutgoingAttachment } from "../src/attachments.ts";
 import {
   agentEvent,
   grantingGateway,

@@ -236,7 +236,16 @@ import {
   MAX_FILE_BYTES,
   MAX_IMAGE_BYTES,
   validateAttachmentMeta,
+  type OutgoingAttachment,
 } from "./attachments.ts";
+import type { ConnectionSettings, ConnectOptions } from "./connection-settings.ts";
+import {
+  ADMIN_NEEDS_PROTECTED,
+  CONNECTION_CHANGED,
+  GATEWAY_CHANGED_MESSAGE,
+  LIVE_UPDATES_NOT_STARTED,
+} from "./failure-words.ts";
+import { MAX_FULL_READS, WHOLE_READ_TASK_CHANGED } from "./whole-reads.ts";
 import { ChatTextBaselines } from "./chat-text.ts";
 import {
   FileTransfers,
@@ -284,7 +293,6 @@ import {
 import {
   asRecord,
   botIdFromSessionKey,
-  namedInAutoLabel,
   rowBotOf,
   groupTasks,
   isExcludedSessionKey,
@@ -301,6 +309,7 @@ import {
   sessionRowsFromList,
   type RawRecord,
 } from "./mapping.ts";
+import { namedInAutoLabel } from "./auto-label.ts";
 import { holdsUpdateNotice, mainToReadAgain, rowIdempotencyKey } from "./update-notice.ts";
 import {
   MAX_SKILL_CHANGES,
@@ -707,8 +716,6 @@ import {
 } from "./types.ts";
 import { PICTURE_METHOD } from "./bot-picture.ts";
 
-/** Why forgetting a gateway was refused: another viewer chose a different one meanwhile. */
-export const GATEWAY_CHANGED_MESSAGE = "The selected gateway changed. Choose again.";
 /** The same refusal on the engine, where there is no gateway to name. */
 export const CHANGED_WHILE_CHOOSING = "This changed while you were choosing. Choose again.";
 
@@ -731,8 +738,6 @@ const TOO_MANY_STOPS =
  * every read that failed was one it marks as passing (`answerKind`): only then is it true.
  */
 export const DISCOVERY_NOT_READY = "The gateway wasn't ready.";
-/** What an open task says when its live updates couldn't be started, after the tries again. */
-export const LIVE_UPDATES_NOT_STARTED = "Live updates for this task couldn't be started.";
 
 /** A failed read of the gateway's identity is asked again this many times, each 4 times later. */
 const IDENTITY_RETRIES = 4;
@@ -741,9 +746,6 @@ const IDENTITY_RETRY_MS = 500;
 /** A task's model change whose fresh read couldn't tell whether a turn runs: nothing was written. */
 export const TASK_TURN_UNREAD =
   "Couldn't read whether this task's turn has ended. Nothing was changed.";
-/** Why a write stamped on an earlier connection target is not sent (`requireSameGateway`). */
-export const CONNECTION_CHANGED =
-  "The connection changed since this screen was read, so nothing was sent. Look again, then try again.";
 /** Why a write stamped with one gateway's identity is not sent to another (`requireSameGateway`). */
 const ANOTHER_GATEWAY = "This change was made for another gateway, so nothing was sent.";
 /** A not-run retry the gateway withdrew from a turn: its one key is spent there. */
@@ -967,9 +969,6 @@ export const FULL_PAIRING_LIMIT =
 /** Why a client with `adminOnRequest` asks for admin only while its connection writes. */
 export const ADMIN_NEEDS_WRITE = "Connect with write access before asking for admin access.";
 
-/** Why a client with `adminOnRequest` asks for admin only at a protected address. */
-export const ADMIN_NEEDS_PROTECTED = "Admin access needs an encrypted address.";
-
 /**
  * The person's answer to the offer of full control, per device and gateway endpoint: asked
  * (sent, not yet decided), granted, narrower, refused or dismissed ("Keep current access").
@@ -1095,8 +1094,6 @@ export const MAX_FOREIGN_READ_SESSIONS = MAX_TRACKED_TASKS * MAX_STEPS_PER_TASK;
 /** Reads of one session on their way at once: at most the runs a task's steps name. */
 export const MAX_FOREIGN_READS_PER_SESSION = MAX_STEPS_PER_TASK;
 const MAX_TIMER_MS = 2_147_483_647;
-/** Whole reads (`readStepRaw`, `readHistoryItem`, `readApprovalText`) in flight at once; past it one is refused. */
-export const MAX_FULL_READS = 4;
 /** File lists and reads in flight at once, across viewers; past it, refused. */
 export const MAX_FILE_READS = 4;
 /** Who reads a file, and how long an answer the reader's channel takes. */
@@ -1122,12 +1119,6 @@ export const WHOLE_READ_NOT_YET =
 /** Why a whole read's answer is not given: the connection it was asked on ended first. */
 export const WHOLE_READ_CONNECTION_CHANGED =
   "The connection changed before the gateway answered. Try again.";
-/**
- * Why a whole read's answer is not given: the task was closed and opened again, or its history
- * was replaced under the same key, while the read was out.
- */
-export const WHOLE_READ_TASK_CHANGED =
-  "This conversation changed before the gateway answered. Try again.";
 /** Why a whole read's answer is not given: the gateway didn't answer in time. */
 export const WHOLE_READ_NO_ANSWER = "The gateway didn't answer in time.";
 /** Runs of one task whose streaming `chat` text is kept to build on the next delta. */
@@ -1146,25 +1137,6 @@ const SETTINGS_KEY = "connection";
 function deviceTokenKey(url: string, deviceId: string, role: string): string {
   return `deviceToken:${encodeURIComponent(url)}:${deviceId}:${role}`;
 }
-
-export type ConnectionSettings = {
-  url: string;
-  token: string | null;
-  /** The user chose Disconnect: stay disconnected, across restarts, until Reconnect. */
-  suspended?: boolean;
-  /**
-   * The host's name for the proved route this gateway was set up through (local
-   * connect's profile folder, `SetupEndpointCheck.route`). While it is set, every
-   * socket of every connection to it, after a restart too, comes from
-   * `ClientOptions.localConnect` for this name; with none, nothing is opened.
-   */
-  route?: string;
-  /**
-   * For a gateway saved with a `route`: the identity (`gateway.identity.get`) that route's
-   * gateway reported at its first hello. Another identity there later drops this device's token.
-   */
-  gatewayId?: string;
-};
 
 /** A gateway saved with a proved route reported another identity than the one it paired as. */
 export const ROUTE_IDENTITY_CHANGED = "ROUTE_IDENTITY_CHANGED";
@@ -1194,16 +1166,6 @@ const LOCAL_WAY_ON = "Choose This computer to connect to it again, or use Advanc
 
 export const GATEWAY_SWITCH_WAITING =
   "Messages are still waiting on this gateway. Finish sending or remove them before switching.";
-
-export type ConnectOptions = {
-  url: string;
-  token?: string | null;
-  /**
-   * On the engine, the engine the address is expected to answer as, by its id: the same engine at
-   * a new address keeps what is held. Any other that answers is forgotten at its welcome, as ever.
-   */
-  engineId?: string;
-};
 
 /**
  * How to deliver a message while the task has an active run. Either way a
@@ -1318,14 +1280,6 @@ export type ClientOptions = {
    * (then nothing is opened). Off in every shipped host.
    */
   localConnect?: (url: string, route: string) => ProvedRoute | null;
-};
-
-/** A file sent with a message, as `chat.send` takes it: base64 content. */
-export type OutgoingAttachment = {
-  type: string;
-  mimeType: string;
-  fileName: string;
-  content: string;
 };
 
 export type SendOptions = {

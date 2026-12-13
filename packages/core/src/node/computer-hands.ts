@@ -1,7 +1,7 @@
-// The native helper (apps/desktop/packaging/mac/computer.swift) as the computer node's `Hands`: one
-// process, started on first use and again after it ends, so a release after the helper died goes
-// to a fresh one; one JSON request per line and its answer on the line it writes back. `stop` is
-// answered by the helper at once, ahead of anything queued.
+// The native helper (its source, `computer.swift`, left the app in #2509) as the computer node's
+// `Hands`: one process, started on first use and again after it ends, so a release after the helper
+// died goes to a fresh one; one JSON request per line and its answer on the line it writes back.
+// `stop` is answered by the helper at once, ahead of anything queued.
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";

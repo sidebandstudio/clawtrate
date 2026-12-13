@@ -37,7 +37,7 @@ import {
   type RunFacts,
   type RunStepFacts,
 } from "../src/bot-names.ts";
-import { LIVE_UPDATES_NOT_STARTED } from "../src/client.ts";
+import { LIVE_UPDATES_NOT_STARTED } from "../src/failure-words.ts";
 import { sha256Hex, utf8Bytes } from "../src/bytes.ts";
 import { utf8Length } from "../src/encoding.ts";
 import { ADMIN_SCOPES } from "../src/scopes.ts";
