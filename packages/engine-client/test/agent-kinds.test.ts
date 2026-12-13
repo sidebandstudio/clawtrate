@@ -5,6 +5,7 @@
 import { initialState, type ClawtrateState } from "@clawtrate/core";
 import type { Shell, StoredEvent } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
+import { importModel } from "../src/commands/bot-copy.ts";
 import { foldAccounts } from "../src/fold/accounts.ts";
 import { applyEvents, fromSnapshot } from "../src/fold/record.ts";
 import { foldShell } from "../src/fold/shell.ts";
@@ -199,5 +200,17 @@ describe("a turn the agent refused for one model choice", () => {
       kind: "other",
       subscription: "codex",
     });
+  });
+});
+
+describe("a bot brought in from a file, on an engine that knows an agent this app doesn't offer", () => {
+  it("runs on the first offered agent's subscription, never that agent's", () => {
+    const client = {
+      subscriptions: () => [subscription("opencode", "opencode"), subscription("claude", "claude")],
+      state: folded(),
+    } as unknown as Parameters<typeof importModel>[0];
+    expect(importModel(client, null, null).agent).toBe("claude");
+    const none = { ...client, subscriptions: () => [subscription("opencode", "opencode")] };
+    expect(importModel(none as typeof client, null, null).agent).toBe("codex");
   });
 });

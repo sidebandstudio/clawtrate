@@ -852,6 +852,8 @@ export function importEffectHandlers(options: {
         result.botId = botId;
         if (row?.status !== "ready")
           return add(result.left, `bot${upper(row?.status ?? "missing")}`);
+        // Checked again as it is now, after the waits: nothing is copied into such a bot.
+        if (!offered(botId)) return add(result.left, "botNotOffered");
         await copyFiles(bot, botId, result);
         await copySkills(bot, botId, result);
         copySchedules(schedules.made, botId, result);

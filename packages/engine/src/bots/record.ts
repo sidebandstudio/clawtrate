@@ -553,6 +553,8 @@ function catchUp(state: StateView, command: Command, decided: Decision): Decisio
   if ("refused" in decided || work !== "change" || !ok || bot === undefined) return decided;
   const row = state.bot(botId);
   if (row?.status !== "ready") return decided;
+  // Never another write in the folder of a bot this build doesn't offer.
+  if (!isOffered(row.agent)) return decided;
   const now: Payload = { ...heldBot(row), ...set };
   if (now.label === null) delete now.label;
   if (rename !== undefined) now.name = bot.name;

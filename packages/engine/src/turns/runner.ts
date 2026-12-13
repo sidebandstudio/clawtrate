@@ -120,6 +120,26 @@ function settingsOf(state: StateView, taskId: string, botId: string): string {
   ]);
 }
 
+/** The settings of a bot as the record has them now, as the engine's resolver answers them. */
+export type BotSettingsNow = Pick<
+  BotSetup,
+  "agent" | "subscription" | "home" | "model" | "effort" | "fast" | "permissions"
+>;
+
+/** Whether a resolved setup runs on exactly the settings the record has now. */
+function sameSettings(resolved: BotSetup, now: BotSettingsNow | undefined): boolean {
+  return (
+    now !== undefined &&
+    resolved.agent === now.agent &&
+    (resolved.subscription ?? resolved.agent) === (now.subscription ?? now.agent) &&
+    resolved.home === now.home &&
+    resolved.model === now.model &&
+    resolved.effort === now.effort &&
+    (resolved.fast ?? false) === (now.fast ?? false) &&
+    resolved.permissions === now.permissions
+  );
+}
+
 /** How a bot runs: what `resolveBot` answers. */
 export interface BotSetup {
   readonly folder: string;
@@ -154,8 +174,13 @@ export interface TurnClock {
 export interface TurnRunnerOptions {
   record: EngineRecord;
   agents: ReadonlyMap<string, AgentAdapter>;
-  /** Undefined when the bot is gone. */
-  resolveBot(botId: string): Promise<BotSetup | undefined>;
+  /**
+   * Undefined when the bot is gone. With `current`, the engine's own (`createBotResolver`): a
+   * setup it resolved is held to the record's settings for the bot now before a turn begins.
+   */
+  resolveBot: ((botId: string) => Promise<BotSetup | undefined>) & {
+    current?(botId: string): BotSettingsNow | undefined;
+  };
   live: Live;
   clock: TurnClock;
   /** The environment an agent's program runs with. */
@@ -955,10 +980,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (bot === undefined) {
         return finish(turn, "failed", { kind: "other", message: "This bot no longer exists." });
       }
+      const resolved = bot;
       const fresh = record.view((state) => ({
         task: state.task(task.id),
         same: settingsOf(state, task.id, botId) === before,
       }));
+      // The engine's own resolver's setup, held to the record's settings now as well: one that
+      // answered settings the record doesn't hold is never run on.
+      const now = resolveBot.current?.(botId);
+      if (resolveBot.current !== undefined) fresh.same &&= sameSettings(resolved, now);
       if (fresh.task === undefined) return;
       task = fresh.task;
       if (fresh.same) break;

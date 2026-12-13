@@ -883,10 +883,24 @@ const RUNNER: Record<string, Decider> = {
   "message.requeue"(state, command, newId) {
     const message = state.message(text(command, "messageId") ?? "");
     if (message?.status !== "steered") return NOTHING;
-    // No turn is written for a bot that can't run now.
+    // For a bot that can't run now, its turn is written ended, with why, and nothing starts: the
+    // message shows as not run rather than staying steered.
     const unrunnable = whyTaskNotRunnable(state, message);
-    if (unrunnable !== undefined) return { refused: unrunnable };
-    return queueTurn(message.taskId, message.id, newId, state.given(message.id));
+    const queued = queueTurn(message.taskId, message.id, newId, state.given(message.id));
+    if (unrunnable === undefined) return queued;
+    const turnId = queued.events[0]?.payload.turnId;
+    const ended = {
+      kind: "turn.ended",
+      taskId: message.taskId,
+      payload: {
+        turnId,
+        status: "failed",
+        failureKind: unrunnable === CHOICE_NEEDED_LINE ? "choice-needed" : "other",
+        failureMessage: unrunnable,
+        handed: state.given(message.id),
+      },
+    };
+    return { events: [...queued.events, ended], effects: [] };
   },
 
   /** An answer the turn was no longer there to take. */

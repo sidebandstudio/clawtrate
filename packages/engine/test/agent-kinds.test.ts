@@ -4,7 +4,8 @@
 // a turn say of an agent's sign-in: `unknown` when nothing says, why a look did not finish, and a
 // turn the agent refused, typed for one model choice or not typed at all, which signs nothing out.
 import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   COULD_NOT_LOOK,
@@ -19,8 +20,22 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { installedBy, installLine, signInCommand } from "../src/agents/installers.ts";
 import { seenOf } from "../src/agents/models.ts";
 import { createAgentWork, LOOK_DEADLINE_MS, SIGN_INS } from "../src/agents/setup.ts";
+import { SETTINGS_CHANGED_LINE, type BotSetup } from "../src/turns/runner.ts";
+import {
+  createBot,
+  listBotFiles,
+  listBotFolder,
+  readBot,
+  readBotFile,
+  readBotPicture,
+  readBotPiece,
+  readBotSkill,
+  removeBot,
+  writeBotFile,
+} from "../src/bots/index.ts";
 import {
   botEffectHandlers,
+  checkBots,
   createBotResolver,
   createNamer,
   createTurnRunner,
@@ -545,16 +560,18 @@ describe("every write that would start a turn for a bot this engine can't run", 
   });
 
   it("a routine's Run now refused; its due run kept as failed, its schedule moved on, nothing sent", () => {
-    const { record: r, counts } = record();
+    const { record: r, db, counts } = record();
     const at = 10_000_000;
+    // A routine a newer build made for it: none can be made for it here.
     const created = commit(r, "checkin.create", {
-      botId: "oc",
+      botId: "bot-1",
       name: "Morning",
       text: "Plan the day.",
       schedule: { kind: "every", ms: 3_600_000, anchor: at },
     });
     expect(refusal(created)).toBeNull();
     const checkInId = created.events[0]?.payload.checkIn as { id: string; nextRunAt: number };
+    db.prepare("UPDATE check_ins SET bot_id = 'oc' WHERE id = ?").run(checkInId.id);
     const before = counts();
     expect(refusal(commit(r, "checkin.run", { checkInId: checkInId.id }))).toBe(NOT_OFFERED_LINE);
     const due = checkInId.nextRunAt;
@@ -686,9 +703,7 @@ describe("a bot a newer build made on an agent this one doesn't offer, kept as i
       ["bot.picture", { botId: "oc", picture }],
     ] as const) {
       const result = commit(r, kind, payload);
-      expect(refusal(result), `${kind} ${JSON.stringify(payload)}`).toContain(
-        kind === "bot.update" && "agent" in payload ? "" : NOT_OFFERED_LINE,
-      );
+      expect(refusal(result), `${kind} ${JSON.stringify(payload)}`).toBe(NOT_OFFERED_LINE);
       expect(result.events, kind).toEqual([]);
     }
     expect(rowOf("oc")).toEqual(before);
@@ -717,11 +732,20 @@ describe("a bot a newer build made on an agent this one doesn't offer, kept as i
     db.prepare(
       "INSERT INTO turns (id, task_id, message_id, status, created_at) VALUES ('q', ?, 'm2', 'queued', 1)",
     ).run(taskId);
+    // A steered message its turn could not take ends as not run, saying why; nothing starts.
+    const starts = () =>
+      Number(db.prepare("SELECT count(*) AS n FROM effects WHERE kind = 'turn.start'").get()?.n);
+    const startsBefore = starts();
     const requeue = commit(r, "message.requeue", { messageId: "m1" });
-    expect(refusal(requeue)).toBe(NOT_OFFERED_LINE);
+    expect(refusal(requeue)).toBeNull();
+    expect(starts()).toBe(startsBefore);
+    expect(requeue.events.at(-1)).toMatchObject({
+      kind: "turn.ended",
+      payload: { status: "failed", failureKind: "other", failureMessage: NOT_OFFERED_LINE },
+    });
     const sendNow = commit(r, "queued.send-now", { messageId: "m2" });
     expect(refusal(sendNow)).toBe(NOT_OFFERED_LINE);
-    expect(r.snapshot(taskId).turns.map((turn) => turn.id)).toEqual(["q"]);
+    expect(r.snapshot(taskId).turns.map((turn) => turn.status)).toEqual(["queued", "failed"]);
   });
 
   it("is never asked to name a task, whatever adapter there is for it", async () => {
@@ -750,11 +774,13 @@ describe("a bot a newer build made on an agent this one doesn't offer, kept as i
     expect(asked).toBe(0);
   });
 
-  it("leaves a Codex bot's copy, edit and picture as they were", () => {
+  it("leaves a Codex bot's copy, edit, rename and picture as they were", () => {
     const { record: r } = record();
     for (const [kind, payload] of [
       ["bot.duplicate", { botId: "bot-1", name: "Bot copy" }],
       ["bot.update", { botId: "bot-1", label: "Work" }],
+      ["bot.rename", { botId: "bot-1", name: "Bot two" }],
+      ["bot.picture", { botId: "bot-1", picture: { creature: "owl", colour: "teal" } }],
     ] as const) {
       expect(refusal(commit(r, kind, payload)), kind).toBeNull();
     }
@@ -856,4 +882,272 @@ describe("a bot's permissions changed as its turn is about to start", () => {
     expect(await e.turn(taskId)).toMatchObject({ status: "finished" });
     expect(e.scripted.opened.map((each) => each.permissionMode)).toEqual(["full-access"]);
   });
+});
+
+describe("a newer build's bot, on a build that knows its agent and doesn't offer it", () => {
+  /**
+   * Codex's `bot-1` with a folder, and that bot `oc`, with a folder of its own whose `bot.json` names
+   * OpenCode, an instruction file, a skill and a field this build doesn't know, as a newer build
+   * leaves them; both rows ready, each with a task.
+   */
+  function newer() {
+    const path = recordPath();
+    const record = testRecord(path, {
+      newId: randomUUID,
+      deciders: subscriptionDeciders({ engineHome: tempDir("engine-home-") }),
+    });
+    const root = tempDir("bots-");
+    createBot(root, { id: "oc", name: "Otto", agent: "codex", permissions: "full", at: 1 });
+    createBot(root, { id: "bot-1", name: "Bot", agent: "codex", permissions: "full", at: 1 });
+    const json = join(root, "oc", "bot.json");
+    const file = JSON.parse(readFileSync(json, "utf8")) as Record<string, unknown>;
+    writeFileSync(
+      json,
+      `${JSON.stringify({ ...file, agent: "opencode", newer: { kept: true } }, null, 2)}\n`,
+    );
+    mkdirSync(join(root, "oc", "skills", "notes"), { recursive: true });
+    writeFileSync(join(root, "oc", "skills", "notes", "SKILL.md"), "Take notes.");
+    writeFileSync(join(root, "oc", "notes.md"), "Plan.");
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    db.prepare(
+      `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
+       VALUES ('oc', 'Otto', 'null', 'opencode', 'full', 1, 'ready', 'opencode')`,
+    ).run();
+    const folder = () => snapshotFolder(join(root, "oc"));
+    const row = () => ({ ...db.prepare("SELECT * FROM bots WHERE id = 'oc'").get() });
+    return { path, record, root, db, folder, row };
+  }
+  /** Every file under `dir`, by its path, with its bytes. */
+  const snapshotFolder = (dir: string): Record<string, string> =>
+    Object.fromEntries(
+      readdirSync(dir, { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => {
+          const at = join(entry.parentPath, entry.name);
+          return [at.slice(dir.length + 1), readFileSync(at, "utf8")];
+        }),
+    );
+
+  it("is read as any ready bot is: its settings, files, skills and folder", async () => {
+    const { root } = newer();
+    expect(readBot(root, "oc")).toMatchObject({ id: "oc", name: "Otto", agent: "opencode" });
+    expect(readBotFile(root, "oc", "AGENTS.md")).toMatchObject({ text: expect.any(String) });
+    expect(listBotFiles(root, "oc").map((each) => each.name)).toContain("AGENTS.md");
+    expect(readBotSkill(root, "oc", "notes")).toBe("Take notes.");
+    expect(readBotPiece(root, "oc", "notes.md", 0, 4, 1024)).toMatchObject({ size: 5 });
+    expect(readBotPicture(root, "oc")).toBeUndefined();
+    const listed = await listBotFolder(root, "oc", "", null, 50);
+    expect(JSON.stringify(listed)).toContain("notes.md");
+  });
+
+  it("is never written: its files, its bot.json and its unknown fields stay as they were", () => {
+    const { root, folder } = newer();
+    const before = folder();
+    expect(() => writeBotFile(root, "oc", "notes.md", "Changed.", null)).toThrow();
+    expect(() => removeBot(root, "oc", 5)).toThrow();
+    expect(folder()).toEqual(before);
+    expect(before["bot.json"]).toContain('"newer"');
+  });
+
+  it("is never removed, put back, purged or undone, and its folder stays where it is", () => {
+    const { record: r, db, folder, row } = newer();
+    const before = [folder(), row()];
+    for (const kind of ["bot.remove", "bot.restore", "bot.purge"]) {
+      const result = commit(r, kind, { botId: "oc" });
+      expect(refusal(result), kind).toBe(
+        kind === "bot.remove" ? NOT_OFFERED_LINE : refusal(result),
+      );
+      expect(result.events, kind).toEqual([]);
+    }
+    db.prepare("UPDATE bots SET status = 'removed', removed_entry = 'oc-1' WHERE id = 'oc'").run();
+    for (const kind of ["bot.restore", "bot.purge"]) {
+      expect(refusal(commit(r, kind, { botId: "oc" })), kind).toBe(NOT_OFFERED_LINE);
+    }
+    db.prepare("UPDATE bots SET status = 'ready', removed_entry = NULL WHERE id = 'oc'").run();
+    expect([folder(), row()]).toEqual(before);
+  });
+
+  it("runs no work queued for it before: it settles as skipped, its folder and row as they were", async () => {
+    const { record: r, root, folder, row } = newer();
+    const before = [folder(), row()];
+    const handlers = botEffectHandlers(r, root);
+    for (const [kind, payload] of [
+      ["bot.change", { botId: "oc", change: { label: "Work" } }],
+      ["bot.picture", { botId: "oc", picture: null }],
+      ["bot.remove", { botId: "oc", at: 5 }],
+      ["bot.purge", { botId: "oc", entry: "oc" }],
+    ] as const) {
+      const report = await handlers[kind]!({ payload } as never);
+      expect(report, kind).toMatchObject({ payload: { skipped: true } });
+      const settled = r.commit({ id: randomUUID(), ...report!, at: 5000 });
+      expect(refusal(settled), kind).toBeNull();
+    }
+    expect([folder(), row()]).toEqual(before);
+  });
+
+  it("keeps its folder through a restart, neither adopted, moved nor repaired", () => {
+    const { record: r, root, folder, row } = newer();
+    const before = [folder(), row()];
+    checkBots({ record: r, botsRoot: root, at: 5000 });
+    expect([folder(), row()]).toEqual(before);
+    expect(r.shell().bots.find((each) => each.id === "oc")).toMatchObject({ status: "ready" });
+  });
+
+  it("gets no new routine; one of its routines is paused or removed, never changed or turned on", () => {
+    const { record: r, db } = newer();
+    const schedule = { kind: "every", ms: 3_600_000, anchor: 10_000_000 };
+    expect(
+      refusal(commit(r, "checkin.create", { botId: "oc", name: "M", text: "T", schedule })),
+    ).toBe(NOT_OFFERED_LINE);
+    // A routine a newer build made for it.
+    const made = commit(r, "checkin.create", { botId: "bot-1", name: "M", text: "T", schedule });
+    const id = (made.events[0]?.payload.checkIn as { id: string }).id;
+    db.prepare("UPDATE check_ins SET bot_id = 'oc' WHERE id = ?").run(id);
+    expect(refusal(commit(r, "checkin.update", { checkInId: id, name: "N" }))).toBe(
+      NOT_OFFERED_LINE,
+    );
+    expect(refusal(commit(r, "checkin.disable", { checkInId: id }))).toBeNull();
+    expect(refusal(commit(r, "checkin.enable", { checkInId: id }))).toBe(NOT_OFFERED_LINE);
+    expect(refusal(commit(r, "checkin.remove", { checkInId: id }))).toBeNull();
+  });
+
+  it("refuses a change to a subscription a newer build added for that agent", () => {
+    const { record: r, db } = newer();
+    db.prepare(
+      "INSERT INTO subscriptions (id, agent, name, home, created_at) VALUES ('w', 'opencode', 'W', ?, 1)",
+    ).run(realpathSync(tempDir("w-")));
+    for (const [kind, payload] of [
+      ["subscription.rename", { subscriptionId: "w", name: "X" }],
+      ["subscription.remove", { subscriptionId: "w" }],
+      ["subscription.home.confirm", { subscriptionId: "w" }],
+    ] as const) {
+      expect(refusal(commit(r, kind, payload)), kind).toBe(NOT_OFFERED_LINE);
+    }
+  });
+
+  it("is never the agent a bring-over starts with", () => {
+    const { record: r } = newer();
+    const start = { home: "hermes-0123456789abcdef", bots: ["x"], agent: "opencode" };
+    expect(refusal(commit(r, "import.start", start))).toBe(NOT_OFFERED_LINE);
+    expect(refusal(commit(r, "import.start", { ...start, agent: "x" }))).toBe(
+      "Choose an agent for the bots.",
+    );
+  });
+
+  it("says why in one sentence with one full stop", () => {
+    const { record: r } = newer();
+    expect(refusal(commit(r, "bot.create", { name: "Bo", job: "J", agent: "opencode" }))).toBe(
+      NOT_OFFERED_LINE,
+    );
+    expect(refusal(commit(r, "bot.update", { botId: "bot-1", agent: "opencode" }))).toBe(
+      NOT_OFFERED_LINE,
+    );
+  });
+
+  it("is brought nothing more into, whatever the bring-over finds, and a Codex bot still is", () => {
+    const { record: r, db } = newer();
+    db.prepare("UPDATE bots SET source = 'src-oc' WHERE id = 'oc'").run();
+    db.prepare("UPDATE bots SET source = 'src-1' WHERE id = 'bot-1'").run();
+    expect(
+      refusal(
+        r.commit({
+          id: randomUUID(),
+          kind: "import.bot",
+          payload: { source: "src-oc", name: "Otto", agent: "codex" },
+          at: 5000,
+        }),
+      ),
+    ).toBe(NOT_OFFERED_LINE);
+    expect(
+      r.commit({
+        id: randomUUID(),
+        kind: "import.bot",
+        payload: { source: "src-1", name: "Bot", agent: "codex" },
+        at: 5000,
+      }).receipt.made,
+    ).toEqual(["bot-1"]);
+    const ocTask = madeId(commit(r, "task.create", { botId: "oc", title: "T" }));
+    const work = (kind: string, payload: Payload) =>
+      refusal(r.commit({ id: randomUUID(), kind, payload, at: 5000 }));
+    expect(work("import.files", { botId: "oc", files: [] })).toBe(NOT_OFFERED_LINE);
+    expect(work("import.task", { source: "chat-oc", botId: "oc", title: "C", main: false })).toBe(
+      NOT_OFFERED_LINE,
+    );
+    expect(work("import.messages", { taskId: ocTask, entries: [] })).toBe(NOT_OFFERED_LINE);
+    expect(work("import.line", { taskId: ocTask, importId: "i", product: "openclaw" })).toBe(
+      NOT_OFFERED_LINE,
+    );
+    // A chat brought over before into it is not given back.
+    db.prepare("UPDATE tasks SET source = 'chat-old' WHERE id = ?").run(ocTask);
+    expect(work("import.task", { source: "chat-old", botId: "oc", title: "C", main: false })).toBe(
+      NOT_OFFERED_LINE,
+    );
+  });
+});
+
+describe("the engine's resolver, held to the record before a turn begins", () => {
+  // Synthetic: no resolver of the engine answers settings the record doesn't hold. Each case hands
+  // the runner the engine's own resolver, its `current` kept, with one setting of its answer
+  // stale, as a resolver that went wrong would: the turn starts nothing.
+  const cases: [string, (setup: BotSetup) => BotSetup][] = [
+    ["its settings as they are", (setup) => setup],
+    ["a stale home", (setup) => ({ ...setup, home: "/elsewhere" })],
+    ["a stale permission", (setup) => ({ ...setup, permissions: "full-access" })],
+    ["a stale subscription", (setup) => ({ ...setup, subscription: "other" })],
+    ["a stale model", (setup) => ({ ...setup, model: "unchosen" })],
+  ];
+  for (const [name, stale] of cases) {
+    it(`${name === "its settings as they are" ? "runs on" : "never runs on"} ${name}`, async () => {
+      const record = testRecord(recordPath(), { newId: randomUUID });
+      const root = tempDir("bots-");
+      const scripted = new ScriptedAgent({ turns: [[SAY]], sessionId: "s-1" });
+      const adapter: AgentAdapter = {
+        kind: "codex",
+        capabilities: () => scripted.capabilities(),
+        openSession: (input) => scripted.openSession(input),
+      };
+      const real = createBotResolver({ record, botsRoot: root, rules: "" });
+      const resolveBot = Object.assign(
+        async (botId: string) => {
+          const setup = await real(botId);
+          return setup === undefined ? undefined : stale(setup);
+        },
+        { current: real.current },
+      );
+      const runner = createTurnRunner({
+        record,
+        agents: new Map([["codex", adapter]]),
+        resolveBot,
+        live: new Live(),
+        clock: manualClock(),
+        env: {},
+      });
+      onTestFinished(() => runner.close());
+      const worker = record.startWorker({
+        handlers: { ...runner.handlers, ...botEffectHandlers(record, root) },
+      });
+      const made = commit(record, "bot.create", {
+        name: "Ada",
+        job: "Helps.",
+        agent: "codex",
+        permissions: "ask",
+        model: "chosen",
+      });
+      await worker.drain();
+      const taskId = madeId(commit(record, "task.create", { botId: madeId(made), title: "P" }));
+      commit(record, "message.send", { taskId, text: "Hello" });
+      await worker.drain();
+      if (name === "its settings as they are") {
+        expect(record.snapshot(taskId).turns.at(-1)).toMatchObject({ status: "finished" });
+        expect(scripted.opened).toHaveLength(1);
+        return;
+      }
+      expect(record.snapshot(taskId).turns.at(-1)).toMatchObject({
+        status: "failed",
+        failureMessage: SETTINGS_CHANGED_LINE,
+      });
+      expect(scripted.opened).toEqual([]);
+    });
+  }
 });

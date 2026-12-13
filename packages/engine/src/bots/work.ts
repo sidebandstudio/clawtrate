@@ -7,7 +7,7 @@ import type { EngineRecord } from "../record.ts";
 import type { DirectCall } from "../server.ts";
 import type { BotSetup } from "../turns/runner.ts";
 import { typeOf } from "../tools/send-file.ts";
-import type { Payload } from "../types.ts";
+import type { Payload, StateView } from "../types.ts";
 import { TASK_FILES_PAGE } from "../turns/changes.ts";
 import {
   isOffered,
@@ -218,44 +218,68 @@ export function checkBots(options: { record: EngineRecord; botsRoot: string; at?
   });
 }
 
+/** What a bot runs on, as the record has it: everything of `BotSetup` but its folder and text. */
+export type BotSettings = Pick<
+  BotSetup,
+  "agent" | "subscription" | "home" | "model" | "effort" | "fast" | "permissions"
+>;
+
+/**
+ * How a ready bot runs, from the record alone; undefined when it is not ready. It runs on its
+ * subscription, or on its agent's default when that subscription is not of its agent. The one
+ * source of these settings: a resolved setup is built from it and checked against it.
+ */
+export function botSettingsOf(state: StateView, botId: string): BotSettings | undefined {
+  const bot = state.bot(botId);
+  if (bot?.status !== "ready") return undefined;
+  const named = state.subscription(bot.subscription);
+  const subscription = named?.agent === bot.agent ? named : undefined;
+  return {
+    agent: bot.agent,
+    subscription: subscription?.id ?? bot.agent,
+    ...(subscription?.home == null ? {} : { home: subscription.home }),
+    ...(bot.model === null ? {} : { model: bot.model }),
+    ...(bot.effort === null ? {} : { effort: bot.effort }),
+    fast: bot.fast,
+    permissions: bot.permissions === "full" ? "full-access" : "ask",
+  };
+}
+
+/** A bot resolver; with `current`, the record's settings for a bot now, which a setup is held to. */
+export interface BotResolver {
+  (botId: string): Promise<BotSetup | undefined>;
+  current?(botId: string): BotSettings | undefined;
+}
+
 /**
  * Answers how a ready bot runs, or undefined when the bot is not ready. Its instructions are the
- * text of its own files; `rules`, the engine's own, go with them. It runs on its subscription,
- * or on its agent's default when that subscription is not of the agent its folder names.
+ * text of its own files; `rules`, the engine's own, go with them. Its settings are
+ * `botSettingsOf`'s, which `current` answers again for the runner to hold a setup to.
  */
 export function createBotResolver(options: {
   record: EngineRecord;
   botsRoot: string;
   rules: string;
-}): (botId: string) => Promise<BotSetup | undefined> {
+}): BotResolver {
   const { record, botsRoot, rules } = options;
-  return async (botId) => {
-    const shell = record.shell();
-    // Its settings are the record's; its folder gives only its own text.
-    const bot = shell.bots.find((each) => each.id === botId && each.status === "ready");
-    if (bot === undefined) return undefined;
+  const current = (botId: string) => record.view((state) => botSettingsOf(state, botId));
+  const resolve = async (botId: string): Promise<BotSetup | undefined> => {
+    const settings = current(botId);
+    if (settings === undefined) return undefined;
     let instructions: string;
     try {
       instructions = turnText(botsRoot, botId);
     } catch {
       return undefined;
     }
-    const subscription = shell.subscriptions.find(
-      (each) => each.id === bot.subscription && each.agent === bot.agent,
-    );
     return {
       folder: join(botsRoot, botId),
-      agent: bot.agent,
-      subscription: subscription?.id ?? bot.agent,
-      ...(subscription?.home === undefined ? {} : { home: subscription.home }),
-      ...(bot.model === null ? {} : { model: bot.model }),
-      ...(bot.effort === null ? {} : { effort: bot.effort }),
-      fast: bot.fast,
-      permissions: bot.permissions === "full" ? "full-access" : "ask",
+      ...settings,
       instructions,
       ...(rules === "" ? {} : { rules }),
     };
   };
+  return Object.assign(resolve, { current });
 }
 
 export const isReady = (record: EngineRecord, botId: string): boolean =>

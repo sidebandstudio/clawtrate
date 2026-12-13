@@ -104,7 +104,7 @@ function todayOf(client: EngineClient, agent: BotAgent): { today?: string } {
  * Which agent an imported bot runs on, and its model and effort as the agent's models list them:
  * the file's provider when it is an agent here, else the first subscription's agent.
  */
-function importModel(client: EngineClient, model: string | null, effort: string | null) {
+export function importModel(client: EngineClient, model: string | null, effort: string | null) {
   const [provider, id] =
     model === null ? [] : [model.slice(0, model.indexOf("/")), model.slice(model.indexOf("/") + 1)];
   const named = AGENTS.find((each) => each === provider);

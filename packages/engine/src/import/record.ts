@@ -436,8 +436,15 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
   "import.task"(state, command, newId) {
     const source = textOf(command.payload, "source");
     const found = state.taskOfSource(source);
-    if (found !== undefined) return { ...NOTHING, made: [found] };
     const botId = textOf(command.payload, "botId");
+    // A task brought over before is given back only when it is this bot's, and its bot can run here.
+    if (found !== undefined) {
+      const of = state.task(found)?.botId;
+      if (of === undefined || !isOffered(state.bot(of)?.agent))
+        return { refused: NOT_OFFERED_LINE };
+      if (of !== botId) return { refused: "That chat was brought over into another bot." };
+      return { ...NOTHING, made: [found] };
+    }
     if (state.bot(botId)?.status !== "ready") return { refused: "That bot is not ready." };
     if (!isOffered(state.bot(botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     const main = command.payload.main === true ? state.mainTask(botId) : undefined;
@@ -552,7 +559,9 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
       importId: textOf(command.payload, "importId"),
       product: textOf(command.payload, "product"),
     };
-    if (state.task(taskId) === undefined) return { refused: "That task does not exist." };
+    const task = state.task(taskId);
+    if (task === undefined) return { refused: "That task does not exist." };
+    if (!isOffered(state.bot(task.botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     if (!wantsLine(state, taskId, given, false)) return NOTHING;
     const event = lineEvent(taskId, given, state.lastOrdinal(taskId) + 1, command.at, newId());
     return { events: [event], effects: [] };
