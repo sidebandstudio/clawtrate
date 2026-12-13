@@ -527,8 +527,12 @@ async function startOnEngine(): Promise<boolean> {
       open: (url) => new WebSocket(url) as unknown as EngineSocket,
       deviceName: deviceNameOf(hostname()),
     }),
-    // The person's own `ssh`, settings and agent; the home as the system has it.
-    transport: machineTransport({ env: process.env, home: userInfo().homedir }),
+    // The person's own `ssh`, settings and agent; the home and account as the system has them.
+    transport: machineTransport({
+      env: process.env,
+      home: userInfo().homedir,
+      localUser: userInfo().username,
+    }),
     store: sealedMachineStore(join(app.getPath("userData"), "machine"), box),
     views: savedViews(join(app.getPath("userData"), "machine-views"), box),
     // The engine package this build's release ships; a build given none answers `no-package`.

@@ -31,6 +31,11 @@ export interface MachineTransportOptions {
   readonly env: NodeJS.ProcessEnv;
   /** Where `ssh` reads `~`: the account's home as the system has it (`os.userInfo().homedir`). */
   readonly home: string;
+  /**
+   * This computer's account name (`os.userInfo().username`): the user `ssh` signs in as when the
+   * settings name none. Without it, the transport gives no `localUser`.
+   */
+  readonly localUser?: string;
   /** Tailscale's own command-line program, tried when `tailscale` is not on the `PATH` or fails. */
   readonly tailscaleApp?: string | null;
 }
@@ -62,6 +67,7 @@ export function machineTransport(options: MachineTransportOptions): Transport {
     path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path;
 
   return {
+    ...(options.localUser === undefined ? {} : { localUser: options.localUser }),
     async run(name, command, call) {
       throwIfAborted(call.signal);
       if (badName(name)) return notStarted();

@@ -38,14 +38,15 @@ export const CODE_HOSTS: ReadonlySet<string> = new Set([
 const HANDHELD = new Set(["ios", "android", "tvos"]);
 
 /**
- * One row a machine and `User`, not a name. Names lead to the same machine when their targets
- * (`HostName`, else the name) are the same, are the same Tailscale device (its full name, an
- * address, or its short name when it is on your own tailnet), or are a short name and that name on
- * your tailnet (`‹short›.‹suffix›`, known only from Tailscale). A row shows the first name the
- * settings write for it that opens no forward of its own, else their first, else Tailscale's short
- * name, or its full name for a device from another tailnet. Left out: code
- * hosts, phones and tablets, and this computer (Tailscale's `Self`, or a machine one of whose
- * names is `here`, this computer's host name). Online first, then not known, then offline.
+ * One row a machine and `User`, not a name; no `User` is the transport's `localUser`, when it gives
+ * one. Names lead to the same machine when their targets (`HostName`, else the name) are the same,
+ * are the same Tailscale device (its full name, an address, or its short name when it is on your
+ * own tailnet), or are a short name and that name on your tailnet (`‹short›.‹suffix›`, known only
+ * from Tailscale). A row shows the first name the settings write for it that opens no forward of
+ * its own, else their first, else Tailscale's short name, or its full name for a device from
+ * another tailnet. Left out: code hosts, phones and tablets, and this computer (Tailscale's `Self`,
+ * or a machine one of whose names is `here`, this computer's host name). Online first, then not
+ * known, then offline.
  */
 export async function foundMachines(
   transport: Transport,
@@ -98,8 +99,8 @@ export async function foundMachines(
       : target !== null && !proxied
         ? `to:${onTailnet(target, suffix)}:${port}`
         : `name:${lower}`;
-    // Another User is another account on the machine: a row of its own.
-    const key = `${machine} as:${user ?? ""}`;
+    // Another User is another account on the machine: a row of its own. No User is this account.
+    const key = `${machine} as:${user ?? transport.localUser ?? ""}`;
     let group = groups.get(key);
     if (group === undefined)
       groups.set(key, (group = { names: [], plain: null, targets: [], peer }));

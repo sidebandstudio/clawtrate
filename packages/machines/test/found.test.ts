@@ -389,6 +389,25 @@ describe("foundMachines", () => {
     ]);
   });
 
+  it("lists a name with no User with the one whose User is this computer's account", async () => {
+    const settings = `Host attic\n  HostName 203.0.113.20\nHost loft\n  HostName 203.0.113.20\n  User ada\nHost admin\n  HostName 203.0.113.20\n  User other\n`;
+    const rows = (localUser?: string) =>
+      foundMachines({
+        ...fakeTransport({ settings: settingsFiles(settings), peers: null }),
+        ...(localUser === undefined ? {} : { localUser }),
+      }).then((found) => found.map(({ name, names }) => ({ name, names })));
+    expect(await rows("ada")).toEqual([
+      { name: "attic", names: ["attic", "loft", "203.0.113.20"] },
+      { name: "admin", names: ["admin", "203.0.113.20"] },
+    ]);
+    // A transport that doesn't say whose account this is: no User may be anyone.
+    expect(await rows()).toEqual([
+      { name: "attic", names: ["attic", "203.0.113.20"] },
+      { name: "loft", names: ["loft", "203.0.113.20"] },
+      { name: "admin", names: ["admin", "203.0.113.20"] },
+    ]);
+  });
+
   it("reads each settings text once, however many names it has", async () => {
     const texts = Array.from({ length: 8 }, (_, file) =>
       Array.from({ length: 32 }, (_, at) => `Host box-${file}-${at}\n  HostName 192.0.2.${at}\n`)

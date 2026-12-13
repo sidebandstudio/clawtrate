@@ -279,6 +279,11 @@ export interface Transport {
    * not, the call failed, or the text is over `PEERS_LIMIT_BYTES`.
    */
   peersText(options: CallOptions): Promise<string | null>;
+  /**
+   * This computer's account name, the user `ssh` signs in as when the settings name none. Without
+   * it, a name with no `User` is listed apart from one whose `User` is this account.
+   */
+  readonly localUser?: string;
 }
 
 // ---------------------------------------------------------------------------------------------
