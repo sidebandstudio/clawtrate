@@ -220,27 +220,7 @@ test.describe("update openclaw behaviour", () => {
     expect(await sent(page)).toEqual([]);
   });
 
-  test("F-589 F-591: the Gateway's Details keep the line and a link to Settings › Updates, and offers no Update itself", async ({
-    page,
-  }) => {
-    await openFixture(page, ADMIN, "dark");
-    await page.keyboard.press("ControlOrMeta+,");
-    const dialog = page.getByRole("dialog", { name: "Settings" });
-    await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
-    await dialog.getByRole("button", { name: "Details", exact: true }).click();
-    const line = dialog.getByTestId("update-link-gateway");
-    await expect(line).toContainText("Your gateway runs OpenClaw 2026.10.6, and 2026.11.6 is out.");
-    await expect(dialog.getByRole("button", { name: /^Update OpenClaw/ })).toHaveCount(0);
-    await line.getByRole("button", { name: "Settings › Updates" }).click();
-    await expect(
-      dialog.getByRole("heading", { name: "OpenClaw on 127.0.0.1:18789" }),
-    ).toBeFocused();
-    await expect(
-      dialog.getByRole("button", { name: "Update OpenClaw to 2026.11.6" }),
-    ).toBeVisible();
-  });
-
-  test("F-589 F-591: only opening Settings › Updates, the confirmation and Check again ask the gateway where updating stands; a connect, a bot's settings, the Model menu, the line's link and the Gateway's Details ask nothing", async ({
+  test("F-589 F-591: only opening Settings › Updates, the confirmation and Check again ask the gateway where updating stands; a connect, a bot's settings and the Model menu ask nothing", async ({
     page,
   }) => {
     // A connect, then a bot's Settings tab with the line.
@@ -252,16 +232,12 @@ test.describe("update openclaw behaviour", () => {
     await expect(page.getByRole("menu")).toBeVisible();
     expect(await asks(page)).toBe(0);
     await page.keyboard.press("Escape");
-    // The Gateway's Details, with its line.
-    await page.keyboard.press("ControlOrMeta+,");
-    const dialog = page.getByRole("dialog", { name: "Settings" });
-    await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
-    await dialog.getByRole("button", { name: "Details", exact: true }).click();
-    const line = dialog.getByTestId("update-link-gateway");
-    await expect(line).toBeVisible();
-    expect(await asks(page)).toBe(0);
     // The line's link opens Settings › Updates, which asks once.
-    await line.getByRole("button", { name: "Settings › Updates" }).click();
+    await page
+      .getByTestId("update-link-notice")
+      .getByRole("button", { name: "Settings › Updates" })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Settings" });
     await expect(dialog.getByTestId("update-offer-settings")).toBeVisible();
     await expect.poll(() => asks(page)).toBe(1);
     // The confirmation asks once more.

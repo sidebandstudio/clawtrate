@@ -129,7 +129,8 @@ export async function withKeptChip(page: Page, which: "own" | "other"): Promise<
       const state = clawtrateFixture.getState();
       const key =
         which === "own" ? task : state.tasksByBot.otto!.find((each) => each.key !== task)!.key;
-      const draft = `${state.connection.gatewayUrl ?? ""}|${task}`;
+      // These chips are the engine's: a draft there is kept per engine, by its id.
+      const draft = `engine:${state.connection.gatewayId}|${task}`;
       localStorage.setItem(`clawtrate.draft-tasks.${draft}`, JSON.stringify([key]));
       return key;
     },

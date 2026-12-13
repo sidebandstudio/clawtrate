@@ -40,12 +40,15 @@ async function send(page: Page, words: string): Promise<void> {
   await field(page).press("Enter");
 }
 
-/** Chips kept in the draft of the task `key`, as the composer keeps them, before the page opens. */
+/**
+ * Chips kept in the draft of the task `key`, as the composer keeps them, before the page opens: on
+ * the engine, per engine by its id.
+ */
 async function keptChips(page: Page, botId: string, key: string, keys: string[]): Promise<void> {
-  const { gatewayUrl } = await seedConnection(URL, botId);
+  const { gatewayId } = await seedConnection(URL, botId);
   await page.addInitScript(
     ([draft, kept]) => localStorage.setItem(`clawtrate.draft-tasks.${draft}`, kept!),
-    [`${gatewayUrl ?? ""}|${key}`, JSON.stringify(keys)],
+    [`engine:${gatewayId}|${key}`, JSON.stringify(keys)],
   );
 }
 

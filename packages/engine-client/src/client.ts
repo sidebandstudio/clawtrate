@@ -90,8 +90,9 @@ export type EngineClientOptions = {
   clock?: EngineClock;
   /**
    * False when the host reconnects it: after a drop nothing is dialled until the host calls
-   * `connect` or `retry`, and `connect` keeps what waits for an answer and sends it again once on
-   * the next welcome, as a reconnect of the client's own does.
+   * `connect` or `retry`, and `connect` keeps a command that went and waits for its answer, and
+   * sends it again once on the next welcome to the same engine, as a reconnect of the client's own
+   * does. A write that never went is never kept: it is refused at once.
    */
   reconnect?: boolean;
   /**
@@ -121,8 +122,8 @@ export interface EngineClient extends HostClient {
   suspend(): void;
   /**
    * Lets go of the socket as a drop does, but dials nothing until `retry`: a command that went
-   * once is sent again once on the next welcome, under its own id, and one that never went goes
-   * then.
+   * once is sent again once on the next welcome to the same engine, under its own id. Nothing
+   * that never went is kept: a write asked while paused is refused at once.
    */
   pause(): void;
   /**
@@ -305,6 +306,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       ...(going.length > 0 && { outbox }),
       // A command an agent's program ran names no host: it ran on the engine's computer.
       ...(connection.computer && { runsOn: connection.computer }),
+      // Followed on this connection and not yet answered: what it holds is from before.
+      ...(unanswered.has(taskId) && { behind: true as const }),
     });
   };
   /**
@@ -328,8 +331,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     }
     return any;
   };
-  const setRecord = (taskId: string, record: TaskRecord) => {
-    if (!arrived(taskId, record) && records.get(taskId) === record) return;
+  /**
+   * The task's record, shown when it changed or a message on its way arrived in it. `caughtUp`, the
+   * answer to a follow on this connection, is shown even when it changed nothing: it is what says
+   * the task is in sync again (`behind`).
+   */
+  const setRecord = (taskId: string, record: TaskRecord, caughtUp = false) => {
+    const came = arrived(taskId, record);
+    if (!caughtUp && !came && records.get(taskId) === record) return;
     records.set(taskId, record);
     show(taskId);
   };
@@ -366,16 +375,29 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         attempt = 0;
         if (engineId !== null && frame.engineId !== engineId) forgetEngine();
         engineId = frame.engineId;
-        update((state) => ({
-          ...state,
-          connection: welcomed(state.connection, frame, clock.now(), fileLimits),
-        }));
         shellRead = true;
-        pictures.restart();
         unanswered.clear();
         send({ t: "follow", stream: "shell" });
         for (const taskId of follows.keys()) send(followFrame(taskId));
-        return requests.resend(send);
+        // What waits goes again before anything sees the connection, so a request a listener of
+        // the connected state makes is sent once, never again with it.
+        requests.resend(send);
+        // Connected, and in the same state each task followed behind until its follow on this
+        // connection is answered: nothing reads it as in sync in between.
+        update((state) => {
+          const transcripts = { ...state.transcripts };
+          for (const taskId of follows.keys()) {
+            const held = transcripts[taskId];
+            if (held !== undefined) transcripts[taskId] = { ...held, behind: true };
+          }
+          return {
+            ...state,
+            connection: welcomed(state.connection, frame, clock.now(), fileLimits),
+            transcripts,
+          };
+        });
+        pictures.restart();
+        return;
       }
       case "refused": {
         address = null;
@@ -412,11 +434,12 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         for (const listener of [...shellListeners]) listener();
         return;
       }
-      case "task.snapshot":
-        answered(frame.taskId);
+      case "task.snapshot": {
+        const caughtUp = answered(frame.taskId);
         if (follows.has(frame.taskId))
-          setRecord(frame.taskId, fromSnapshot(frame, records.get(frame.taskId)));
+          setRecord(frame.taskId, fromSnapshot(frame, records.get(frame.taskId)), caughtUp);
         return;
+      }
       case "task.events":
       case "task.live": {
         // A follow's answer is the catch-up; every other is news.
@@ -427,6 +450,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           setRecord(
             frame.taskId,
             frame.t === "task.live" ? applyLive(held, frame) : applyEvents(held, frame.events),
+            catchUp,
           );
         if (catchUp) fold();
         else asNews(fold);
@@ -574,12 +598,15 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     async savedSettings(): Promise<ConnectionSettings | null> {
       return address === null ? null : { url: address, token: null };
     },
-    async connect({ url, token }: ConnectOptions) {
+    async connect({ url, token, engineId: expected }: ConnectOptions) {
       if (reconnect) close();
       else drop();
       if (token) credential = token;
       const target = store.get().connection.target + 1;
-      const fresh = url !== store.get().connection.gatewayUrl;
+      // A new address is another engine unless the host says it is the same one this client last
+      // let in (its port changed): then what is held stays, until a welcome says otherwise.
+      const same = expected !== undefined && expected === engineId;
+      const fresh = url !== store.get().connection.gatewayUrl && !same;
       if (fresh) {
         records.clear();
         // What waits for its answer keeps its row while it may still go to the same engine.

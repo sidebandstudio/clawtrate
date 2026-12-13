@@ -92,7 +92,7 @@ describe("the connection to the engine", () => {
     expect(me.sockets.at(-1)!.sent.some((frame) => frame.t === "command")).toBe(false);
   });
 
-  it("keeps what it holds when the same engine starts again, and sends what waited by its id", async () => {
+  it("keeps what it holds when the same engine starts again; a send pressed while it was away goes only when pressed again", async () => {
     const first = await engine([
       [{ type: "say", pieces: ["Hi."] }],
       [{ type: "say", pieces: ["Again."] }],
@@ -105,24 +105,39 @@ describe("the connection to the engine", () => {
       (state) => state.transcripts[key]?.runs[0]?.state === "completed" && state.transcripts[key],
     );
 
+    const sent = () =>
+      me.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.kind === "message.send");
+    const before = sent().length;
     await first.close();
     await until(me.client, (state) => state.connection.status === "reconnecting");
-    const sending = me.apply({
+    // Pressed while the engine is away: refused at once, never kept to go later.
+    await expect(
+      me.apply({ type: "sendMessage", key, text: "More", mode: "auto", attachmentIds: [] }),
+    ).rejects.toThrow(NOT_CONNECTED);
+    await engine([[{ type: "say", pieces: ["Again."] }]], { home: first.home, port: first.port });
+    me.clock.advance(RETRY_FIRST_MS);
+    await connected(me.client);
+    // Back and caught up: nothing went by itself.
+    await until(
+      me.client,
+      (state) => state.transcripts[key]?.behind === undefined && state.transcripts[key],
+    );
+    expect(sent()).toHaveLength(before);
+    // One fresh press: one send.
+    const { messageId } = await me.apply({
       type: "sendMessage",
       key,
       text: "More",
       mode: "auto",
       attachmentIds: [],
     });
-    await engine([[{ type: "say", pieces: ["Again."] }]], { home: first.home, port: first.port });
-    me.clock.advance(RETRY_FIRST_MS);
-    const { messageId } = await sending;
     const now = await until(
       me.client,
       (state) =>
         state.transcripts[key]?.items.some((item) => item.id === messageId) &&
         state.transcripts[key],
     );
+    expect(sent()).toHaveLength(before + 1);
     expect(now.items.slice(0, held.items.length)).toEqual(held.items);
     expect(me.client.state.connection.gatewayId).toBe(first.engineId);
   });
@@ -192,18 +207,17 @@ describe("the connection to the engine", () => {
     expect(wait()).toBe(RETRY_FIRST_MS);
   });
 
-  it("sends what waited once more when its host connects it again, to the same engine at a new address", async () => {
+  it("sends a send that went once more, by its id, when its host connects it again at a new address; one pressed offline is refused", async () => {
     const first = await engine([
       [{ type: "say", pieces: ["One."] }],
       [{ type: "say", pieces: ["Two."] }],
-      [{ type: "say", pieces: ["Three."] }],
     ]);
     const me = await peer(first.address, { reconnect: false });
     const botId = await bot(me);
     const { key } = await me.apply({ type: "createTask", botId, text: "One", label: null });
     await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
 
-    // One message goes out and the socket drops before its result; another is typed meanwhile.
+    // One message goes out and the socket drops before its result; another is pressed meanwhile.
     me.cut.after = (frame) => frame.kind === "message.send";
     const cutOff = me.apply({
       type: "sendMessage",
@@ -213,34 +227,27 @@ describe("the connection to the engine", () => {
       attachmentIds: [],
     });
     await until(me.client, (state) => state.connection.status === "reconnecting");
-    const typed = me.apply({
-      type: "sendMessage",
-      key,
-      text: "Three",
-      mode: "auto",
-      attachmentIds: [],
-    });
+    await expect(
+      me.apply({ type: "sendMessage", key, text: "Three", mode: "auto", attachmentIds: [] }),
+    ).rejects.toThrow(NOT_CONNECTED);
     await first.close();
-    const again = await engine(
-      [[{ type: "say", pieces: ["Two."] }], [{ type: "say", pieces: ["Three."] }]],
-      { home: first.home },
-    );
+    const again = await engine([[{ type: "say", pieces: ["Two."] }]], { home: first.home });
     expect(again.address).not.toBe(first.address);
 
     await me.client.connect({ url: again.address });
-    const [two, three] = await Promise.all([cutOff, typed]);
+    const two = await cutOff;
     const sent = (state: ClawtrateState) =>
       state.transcripts[key]?.items.filter((item) => item.role === "user").map((item) => item.id);
-    await until(me.client, (state) => sent(state)?.length === 3);
-    expect(sent(me.client.state)).toEqual([expect.any(String), two.messageId, three.messageId]);
-    // The cut-off one went again under its id, once: the engine took it once.
+    await until(me.client, (state) => sent(state)?.length === 2);
+    expect(sent(me.client.state)).toEqual([expect.any(String), two.messageId]);
+    // The cut-off one went again under its id, once: the engine took it once. "Three" never went.
     const sends = (at: number) =>
       me.sockets[at]!.sent.filter((frame) => frame.kind === "message.send").map(
         (frame) => frame.id,
       );
     const cutId = sends(0).at(-1);
     expect(me.sockets).toHaveLength(2);
-    expect(sends(1).filter((id) => id === cutId)).toHaveLength(1);
+    expect(sends(1)).toEqual([cutId]);
   });
 
   it("ends a refused credential or protocol in the connection's error, and does not try again", async () => {

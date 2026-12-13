@@ -39,7 +39,6 @@ import { gatewayLabel, gatewayTitle } from "./format.ts";
 import { ChevronIcon, CopyIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { PROFILE_LINE, TAILSCALE_COMMAND, tailscaleAddress } from "./tailscale.ts";
-import type { StageThisComputer } from "./this-computer.ts";
 import { CommandText } from "./CommandText.tsx";
 
 export const PRODUCT_NAME = "Clawtrate";
@@ -999,12 +998,6 @@ export function ConnectScreen({
   mismatch?: ConnectionError | null;
   /** Set while Settings covers the screen. */
   inert?: boolean;
-  /**
-   * The app's staged look on this computer (`this-computer.ts`). The setup screens that showed it
-   * are gone, so this screen no longer reads it.
-   */
-  staged?: boolean;
-  onStage?: StageThisComputer;
 }) {
   const pairing = connection.status === "pairing" && connection.pairing;
   const pairingDeviceId = pairing && (connection.deviceId ?? pairing.deviceId).slice(0, 8);
