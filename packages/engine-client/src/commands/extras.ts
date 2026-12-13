@@ -1,11 +1,29 @@
 // The engine's turn limit, a bot's label, a reaction, a search of a bot's folder and a step's raw
 // output, answered in the shapes a gateway's answers have. Each write held to a stamp is held to it.
-import { MAX_FILE_HITS, type FileSearch, type StepRead } from "@clawtrate/core";
+import {
+  FILE_SEARCH_WAIT_MS,
+  MAX_FILE_HITS,
+  type FileSearch,
+  type StepRead,
+} from "@clawtrate/core";
 import { ITEM_INPUT_MAX_BYTES, type WorkItem } from "@clawtrate/engine/wire";
 import { commandArgs } from "../fold/runs.ts";
-import type { Handlers } from "../session.ts";
+import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
-import { folderRead, holdHere } from "./work-files.ts";
+import { Dropped, folderRead, holdHere, Unanswered, Unsent } from "./work-files.ts";
+
+/** A file search waiting its turn: no longer wanted once its viewer asks for another or closes. */
+type Waiting = { search: number | undefined; wanted: boolean };
+/** Each viewer's file searches still waiting (a window, a tab, the phone: one session each). */
+const waitingOf = new WeakMap<Viewer, Set<Waiting>>();
+const waitingSearches = (viewer: Viewer): Set<Waiting> => {
+  let waiting = waitingOf.get(viewer);
+  if (waiting === undefined) {
+    waiting = new Set();
+    waitingOf.set(viewer, waiting);
+  }
+  return waiting;
+};
 
 export const EXTRA_COMMANDS = {
   /** The engine keeps the limit and stops a turn at it itself: nothing here times a turn. */
@@ -27,15 +45,36 @@ export const EXTRA_COMMANDS = {
   /**
    * File paths in the bot's folder whose names hold the query. The engine reads one folder at a
    * time a connection, so the search waits its turn behind the Files tab's reads and other searches,
-   * and goes only to the connection it was asked on.
+   * and goes only to the connection it was asked on. One this viewer no longer wants by its turn
+   * (its palette asked for another query, or closed) is not sent, and comes back dropped.
    */
-  async searchFiles(command, { client }): Promise<FileSearch> {
-    const { botId, query } = command;
-    const found = (await folderRead(client, holdHere(client), "bot.workspace.search", {
-      botId,
-      query,
-      limit: MAX_FILE_HITS,
-    })) as { hits: { path: string }[]; complete: boolean };
+  async searchFiles(command, viewer): Promise<FileSearch> {
+    const { botId, query, search } = command;
+    const waiting = waitingSearches(viewer);
+    // A search of another number from this viewer: the ones still waiting are no longer wanted.
+    for (const each of waiting) if (each.search !== search) each.wanted = false;
+    const own = { search, wanted: true };
+    waiting.add(own);
+    let found: { hits: { path: string }[]; complete: boolean };
+    try {
+      found = (await folderRead(
+        viewer.client,
+        holdHere(viewer.client),
+        "bot.workspace.search",
+        { botId, query, limit: MAX_FILE_HITS },
+        {
+          wanted: () => own.wanted && !viewer.signal.aborted,
+          bound: { clock: viewer.clock, ms: FILE_SEARCH_WAIT_MS },
+        },
+      )) as { hits: { path: string }[]; complete: boolean };
+    } catch (error) {
+      if (error instanceof Dropped) return { status: "dropped", botId };
+      if (error instanceof Unsent) return { status: "unsent", botId };
+      if (error instanceof Unanswered) return { status: "timed-out", botId };
+      throw error;
+    } finally {
+      waiting.delete(own);
+    }
     return {
       status: "searched",
       botId,
@@ -43,6 +82,10 @@ export const EXTRA_COMMANDS = {
       returned: found.hits.length,
       truncated: !found.complete,
     };
+  },
+  /** The palette closed: this viewer's searches still waiting their turn are not sent. */
+  async endFileSearches(_command, viewer) {
+    for (const each of waitingSearches(viewer)) each.wanted = false;
   },
   /** A step's whole call and result, as the engine kept them; null for a step it doesn't hold. */
   async readStepRaw(command, { client, mine }): Promise<StepRead | null> {

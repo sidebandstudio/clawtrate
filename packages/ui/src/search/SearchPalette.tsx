@@ -28,7 +28,7 @@ import {
 } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
-import { gatewayLabel, machineName, rowTime } from "../format.ts";
+import { gatewayLabel, rowTime } from "../format.ts";
 import { ClockIcon, FileIcon, LinkIcon, SearchIcon, SettingsIcon } from "../icons.tsx";
 import { withoutSaidErrors } from "../live.ts";
 import { SETTINGS_SECTIONS, sectionNameOn, type SettingsSection } from "../Settings.tsx";
@@ -63,6 +63,7 @@ import {
   withDeadline,
   type EachBot,
   type MessagesState,
+  searchPlace,
 } from "./rules.ts";
 import "./search.css";
 
@@ -94,6 +95,8 @@ type FileBot = {
   result?: FileSearch;
   error?: string;
   timedOut?: boolean;
+  /** On the engine: not searched, as another folder read on the connection didn't finish. */
+  unsent?: boolean;
 };
 type FilesState =
   | { status: "idle" }
@@ -233,7 +236,7 @@ export function SearchPalette({
   const connected = state.connection.status === "connected";
   const gatewayName = gatewayLabel(state.connection.gatewayUrl);
   // On the engine, the machine searched, as its lines name it.
-  const where = state.connection.engine ? machineName(state.connection) : undefined;
+  const where = searchPlace(state.connection, bridge.info?.engine === true);
   const routinesAsked = asksRoutines(state.connection);
   const botsById = useMemo(() => new Map(state.bots.map((bot) => [bot.id, bot])), [state.bots]);
   const taskByKey = useMemo(
@@ -291,12 +294,16 @@ export function SearchPalette({
     [],
   );
 
-  // A closed palette asks for nothing more: work still queued is dropped.
+  // A closed palette asks for nothing more: work still queued is dropped, here and, on the engine,
+  // in the client, where a search still waiting its turn is then never sent.
   useEffect(
     () => () => {
       generation.current += 1;
       pool.current.queue = [];
+      if (latest.current.state.connection.engine === true)
+        void bridge.invoke({ type: "endFileSearches" }).catch(() => {});
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the palette closes.
     [],
   );
 
@@ -389,32 +396,48 @@ export function SearchPalette({
         return { status: "run", bots, roster };
       });
       // The engine reads one folder at a time a connection: its searches go one at a time from
-      // here, each once the one before it has answered, so a search's deadline counts from when it
-      // goes, and a new query drops the old one's searches that haven't gone yet.
+      // here, and the engine client times each one's turn and then its answer itself (#2570). A
+      // search carries this query's number, so one of an older query still waiting is never sent.
       const engine = latest.current.state.connection.engine === true;
+      // Once one finds the connection's folder read stuck, the rest of this batch isn't asked:
+      // none of them could go.
+      let stuck = false;
       for (const botId of botIds) {
         void pooled(gen, engine ? 1 : POOL, async () => {
-          const asked = bridge.invoke({ type: "searchFiles", query: q, botId });
           let settled: FileBot;
-          try {
-            const result = await withDeadline(asked, where);
-            settled = { botId, state: "done", result };
-          } catch (error) {
-            settled = {
-              botId,
-              state: "failed",
-              error: reason(error),
-              timedOut: error instanceof Deadline,
-            };
-          }
+          if (stuck) settled = { botId, state: "failed", unsent: true };
+          else
+            try {
+              const asked = bridge.invoke({
+                type: "searchFiles",
+                query: q,
+                botId,
+                ...(engine ? { search: gen } : {}),
+              });
+              const result = engine ? await asked : await withDeadline(asked, where);
+              // No longer wanted by its turn: the query changed or the palette closed.
+              if (result.status === "dropped") return;
+              if (result.status === "unsent" || result.status === "timed-out") stuck = true;
+              settled =
+                result.status === "unsent"
+                  ? { botId, state: "failed", unsent: true }
+                  : result.status === "timed-out"
+                    ? { botId, state: "failed", timedOut: true }
+                    : { botId, state: "done", result };
+            } catch (error) {
+              settled = {
+                botId,
+                state: "failed",
+                error: reason(error),
+                timedOut: error instanceof Deadline,
+              };
+            }
           if (gen === generation.current)
             setFiles((now) =>
               now.status === "run"
                 ? { ...now, bots: now.bots.map((each) => (each.botId === botId ? settled : each)) }
                 : now,
             );
-          // Past its deadline, it still holds the engine's one read until it answers.
-          if (engine) await asked.catch(() => {});
         });
       }
     },
@@ -959,9 +982,11 @@ export function SearchPalette({
         if (bot.state === "pending") continue;
         if (bot.state === "failed") {
           lines.push(
-            bot.timedOut
-              ? `${name}: ${where ?? "the gateway"} didn't answer in 8 seconds.`
-              : `${name}: ${where ?? "the gateway"} refused the search: ${bot.error ?? ""}.`,
+            bot.unsent
+              ? SEARCH_WORDS.filesUnsent(name)
+              : bot.timedOut
+                ? `${name}: ${where ?? "the gateway"} didn't answer in 8 seconds.`
+                : `${name}: ${where ?? "the gateway"} refused the search: ${bot.error ?? ""}.`,
           );
           retries.push(
             action(`files:retry:${bot.botId}`, `Try again for ${name}`, () =>
