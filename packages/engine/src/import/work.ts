@@ -386,22 +386,27 @@ export function importReaders(options: {
         add(left, "schedulesRemoved", removed);
         const picture =
           bot.picture === undefined ? "none" : bot.picture.kind === "file" ? "file" : "address";
+        // The bot here that holds the source, with what a run would bring it that it hasn't yet.
         const since = record.view((state) => {
           const botId = state.botOfSource(source);
           if (botId === undefined) return undefined;
           const copied = state.importedFiles(botId);
           return {
-            files: bot.files.filter((file) => copied[file.name] !== file.sha256).length,
-            skills: bot.skills.filter((skill) => copied[`skills/${skillName(skill)}`] === undefined)
-              .length,
-            chats: bot.chats.filter(
-              (chat) => state.taskOfSource(chatSource(source, chat)) === undefined,
-            ).length,
-            schedules: schedules.made.filter(
-              (each) =>
-                state.checkInOfSource(each.source) === undefined &&
-                !state.checkInSourceRemoved(each.source),
-            ).length,
+            botId,
+            new: {
+              files: bot.files.filter((file) => copied[file.name] !== file.sha256).length,
+              skills: bot.skills.filter(
+                (skill) => copied[`skills/${skillName(skill)}`] === undefined,
+              ).length,
+              chats: bot.chats.filter(
+                (chat) => state.taskOfSource(chatSource(source, chat)) === undefined,
+              ).length,
+              schedules: schedules.made.filter(
+                (each) =>
+                  state.checkInOfSource(each.source) === undefined &&
+                  !state.checkInSourceRemoved(each.source),
+              ).length,
+            },
           };
         });
         const model = modelOf(bot);
@@ -416,7 +421,7 @@ export function importReaders(options: {
           chats,
           left,
           before: since !== undefined,
-          ...(since === undefined ? {} : { new: since }),
+          ...(since === undefined ? {} : { botId: since.botId, new: since.new }),
         };
       });
       const next = start + PREVIEW_PAGE < home.bots.length ? start + PREVIEW_PAGE : null;
