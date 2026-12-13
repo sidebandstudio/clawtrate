@@ -2421,17 +2421,19 @@ test.describe("the phone", () => {
         .locator(".turn-error-actions")
         .evaluate((actions) => (actions.style.maxWidth = "160px"));
       // Both read at one moment, as `quietAlone` reads them: the transcript can still scroll after
-      // the step, and two reads apart would each see the pair at another height.
-      const [copy, details] = await card
-        .locator(".turn-error-actions")
-        .evaluate((actions) =>
-          ["Copy request ID", "Details"].map(
-            (name) =>
-              [...actions.querySelectorAll("button")]
-                .find((button) => button.textContent?.trim() === name)!
-                .getBoundingClientRect().y,
-          ),
-        );
+      // the step, and two reads apart would each see the pair at another height. Each must be
+      // there and drawn: a hidden one would read a top of 0, as would the other.
+      const [copy, details] = await card.locator(".turn-error-actions").evaluate((actions) =>
+        ["Copy request ID", "Details"].map((name) => {
+          const button = [...actions.querySelectorAll("button")].find(
+            (each) => each.textContent?.trim() === name,
+          );
+          const box = button?.getBoundingClientRect();
+          return box && box.width > 0 && box.height > 0 ? box.y : null;
+        }),
+      );
+      expect(copy, scene).not.toBeNull();
+      expect(details, scene).not.toBeNull();
       expect(Math.abs(copy! - details!), scene).toBeLessThanOrEqual(2);
     }
   });
