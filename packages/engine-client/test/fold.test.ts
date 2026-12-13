@@ -1348,7 +1348,6 @@ describe("a task a bot started with start_task", () => {
   const state = foldShell(
     initialState,
     {
-      t: "shell",
       sequence: 4,
       tasks: [
         shellTask("t1", "ada", null),
