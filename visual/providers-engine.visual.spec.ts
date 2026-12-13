@@ -1258,6 +1258,51 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.locator("#b-section-title")).toBeFocused();
     });
 
+    test("used up: View in Providers whose subscription is read in a moment later puts the keyboard on its heading once it is there (#2712)", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:work"], { movedTo: "claude:work" });
+      const view = page.getByTestId("used-up").getByRole("button", { name: "View in Providers" });
+      await expect(view).toHaveAttribute("data-account", "claude:work");
+      // Pressed while Work is not in the list yet, as on a slow first read; it is read in a frame
+      // after Settings is drawn.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        let held: ClawtrateState["accounts"]["accounts"] = [];
+        document
+          .querySelector<HTMLElement>('[data-testid="used-up"] button[data-account="claude:work"]')!
+          .click();
+        clawtrateFixture.setState((state) => {
+          held = state.accounts.accounts;
+          return {
+            ...state,
+            accounts: {
+              ...state.accounts,
+              accounts: held.filter((each) => each.id !== "claude:work"),
+            },
+          };
+        });
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() =>
+            clawtrateFixture.setState((state) => ({
+              ...state,
+              accounts: { ...state.accounts, accounts: held },
+            })),
+          ),
+        );
+      });
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      const heading = settings.locator("#b-section-title");
+      await expect(settings.getByTestId("subscription")).toHaveAttribute(
+        "data-account",
+        "claude:work",
+      );
+      await expect(heading).not.toHaveText("Providers");
+      await expect(heading).toBeFocused();
+    });
+
     test("Settings opened the usual way still puts the keyboard on Close (#2712)", async ({
       page,
     }) => {

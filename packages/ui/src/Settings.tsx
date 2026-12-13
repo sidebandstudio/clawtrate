@@ -441,6 +441,8 @@ export function Settings({
     toOpenClaw();
   };
 
+  // Opened on a subscription's page not read yet: the Providers heading has the keyboard until it is.
+  const toPage = useRef(false);
   useEffect(() => {
     const dialog = dialogRef.current;
     if (atOpenClaw && toOpenClaw()) return;
@@ -450,7 +452,10 @@ export function Settings({
       initialAccount !== null && section === "accounts"
         ? dialog?.querySelector<HTMLElement>("#b-section-title")
         : null;
-    if (opened) return void opened.focus();
+    if (opened) {
+      toPage.current = !dialog?.querySelector('[data-testid="subscription"]');
+      return void opened.focus();
+    }
     const close = [...(dialog?.querySelectorAll<HTMLElement>(".settings-close") ?? [])].find(
       (each) => each.getClientRects().length > 0,
     );
@@ -460,11 +465,17 @@ export function Settings({
   }, []);
 
   // An action that replaces its own button drops focus out of the dialog. Put it on the action that took
-  // its place, or on Close, so focus and Escape stay in the dialog.
+  // its place, or on Close, so focus and Escape stay in the dialog. A subscription's page read in
+  // after View in Providers opened Settings drops it from the Providers heading: to the page's own.
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (!dialog || dialog.contains(document.activeElement)) return;
+    if (!dialog) return;
+    const page = dialog.querySelector('[data-testid="subscription"]') !== null;
+    const toHeading = toPage.current && page;
+    if (page || section !== "accounts") toPage.current = false;
+    if (dialog.contains(document.activeElement)) return;
     (
+      (toHeading ? dialog.querySelector<HTMLElement>("#b-section-title") : null) ??
       dialog.querySelector<HTMLElement>(".settings-actions .button") ??
       dialog.querySelector<HTMLElement>(".settings-close")
     )?.focus();
