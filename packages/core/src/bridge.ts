@@ -676,9 +676,10 @@ export type BridgeCommand =
   /**
    * On the engine, bringing bots over from another product's home on its computer: the homes it
    * found, one home's bots, start bringing the chosen ones over on `agent`, stop, how one ended,
-   * and undo: remove the bots of `sources` that import made. `path` is a folder the person chose:
-   * the engine keeps none, so it goes with each call about that home. `stamp`: the connection a
-   * start, stop or undo was sent on; the engine's side refuses one sent on another.
+   * and undo: remove the bots of `sources` that import made, and the chats it made for the others.
+   * `path` is a folder the person chose: the engine keeps none, so it goes with each call about
+   * that home. `stamp`: the connection a start, stop or undo was sent on; the engine's side refuses
+   * one sent on another.
    */
   | { type: "importHomes"; path?: string }
   | { type: "importPreview"; home: string; path?: string }
@@ -1432,9 +1433,16 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   importResult: ImportResult;
   /**
    * Of the run's bots, how many went (or were already gone), how many it stopped before, and how
-   * many it sent a removal for whose outcome the engine never confirmed.
+   * many it sent a removal for whose outcome the engine never confirmed. A bot already here went
+   * once each chat the run made for it went, or stayed: `kept`, written in since, or `changed`.
    */
-  importUndo: { removed: number; notRemoved: number; unsure: number };
+  importUndo: {
+    removed: number;
+    notRemoved: number;
+    unsure: number;
+    kept?: number;
+    changed?: number;
+  };
   loadModelCatalog: ModelList;
   refreshModels: ModelRefresh;
   checkLock: void;

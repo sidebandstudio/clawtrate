@@ -6,9 +6,12 @@ import { isAbsolute, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
 import { AGENTS, checkPicture } from "../bots/bot.ts";
-import { botWorkWaitingSql, createBot, pictureInput } from "../bots/record.ts";
+import { botWorkWaitingSql, createBot, pictureInput, WORKING } from "../bots/record.ts";
+import { TASK_DECIDERS } from "../tasks/commands.ts";
 import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
 import {
+  CHAT_CHANGED,
+  CHAT_WRITTEN_IN,
   isKnown,
   isOffered,
   NOT_OFFERED_LINE,
@@ -101,6 +104,12 @@ export interface ImportedBot {
   botId: string | null;
   /** True when this run made the bot (its own `import.bot`); absent when it filled one already here. */
   made?: true;
+  /**
+   * For a bot already here, each task this run made for it, by id, with the last ordinal the run
+   * wrote in it and how it looked when made (`taskLook`). Absent on a run recorded before this
+   * was kept.
+   */
+  added?: Record<string, { ordinal: number; look: string }>;
   came: Counts;
   left: Counts;
 }
@@ -141,6 +150,13 @@ export interface ImportView {
   needsLine(taskId: string): boolean;
   /** Each file and skill brought into the bot, by name, with its hash as copied. */
   importedFiles(botId: string): Record<string, string>;
+  /** Whether the task holds a message no import wrote, or any past `ordinal`. */
+  writtenSince(taskId: string, ordinal: number): boolean;
+  /**
+   * What a person changes of a task besides its messages, as one text: its title and the title's
+   * source, pin, archive, model, effort, speed and files, sent or not. Whether it was read is not.
+   */
+  taskLook(taskId: string): string | undefined;
   /** Each of `sources` the task already has, with the turn its message belongs to or starts. */
   knownMessages(taskId: string, sources: readonly string[]): Map<string, string | undefined>;
   lastOrdinal(taskId: string): number;
@@ -179,7 +195,8 @@ const RUNNING = "SELECT * FROM imports WHERE status = 'running' ORDER BY rowid L
 const HOLDS_SOURCE = `(bots.status <> 'removed' OR ${botWorkWaitingSql("bots.id")})`;
 
 export function importView(db: DatabaseSync): ImportView {
-  const one = (sql: string, ...values: string[]): Row | undefined => db.prepare(sql).get(...values);
+  const one = (sql: string, ...values: (string | number)[]): Row | undefined =>
+    db.prepare(sql).get(...values);
   return {
     importRow(id) {
       const row = one("SELECT * FROM imports WHERE id = ?", id);
@@ -206,6 +223,21 @@ export function importView(db: DatabaseSync): ImportView {
          FROM messages WHERE task_id = ? AND source IS NOT NULL`,
         taskId,
       )?.needs === 1,
+    writtenSince: (taskId, ordinal) =>
+      one(
+        "SELECT 1 FROM messages WHERE task_id = ? AND (ordinal > ? OR source IS NULL) LIMIT 1",
+        taskId,
+        ordinal,
+      ) !== undefined,
+    taskLook: (taskId) =>
+      one(
+        `SELECT json_array(title, title_source, pinned, archived_at, model, effort, fast,
+           (SELECT json_group_array(id) FROM (SELECT id FROM files WHERE task_id = ? ORDER BY id)))
+           AS look
+         FROM tasks WHERE id = ?`,
+        taskId,
+        taskId,
+      )?.look as string | undefined,
     importedFiles(botId) {
       const rows = db.prepare("SELECT name, hash FROM imported_files WHERE bot_id = ?").all(botId);
       return Object.fromEntries(rows.map((row) => [String(row.name), String(row.hash)]));
@@ -398,6 +430,30 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
     if (row?.status !== "running") return { refused: "That import is not running." };
     if (row.stopRequested) return NOTHING;
     return { events: [{ kind: "import.stopping", payload: { importId } }], effects: [] };
+  },
+
+  /**
+   * Undo of one task an ended import made for a bot already here: deleted as `task.delete` deletes
+   * it, unless its bot is at work, anything was written in it after the import (`writtenSince`),
+   * or it no longer looks as it did when made (`taskLook`). Each is checked in the deleting commit.
+   */
+  "import.undo.task"(state, command, newId) {
+    const { importId, taskId } = command.payload;
+    const row = typeof importId === "string" ? state.importRow(importId) : undefined;
+    if (row === undefined) return { refused: "No such import." };
+    if (row.status === "running") return { refused: "That import is still running." };
+    if (typeof taskId !== "string") return { refused: "That task does not exist." };
+    const bot = row.bots.find((each) => Object.hasOwn(each.added ?? {}, taskId));
+    const was = bot?.added?.[taskId];
+    if (was === undefined) return { refused: "That import added no such task." };
+    const task = state.task(taskId);
+    if (task === undefined) return { refused: "That task does not exist." };
+    if (task.botId !== bot?.botId) return { refused: "That import added no such task." };
+    if (state.botTurnRunning(task.botId)) return { refused: WORKING };
+    if (state.writtenSince(task.id, was.ordinal)) return { refused: CHAT_WRITTEN_IN };
+    if (state.taskLook(task.id) !== was.look) return { refused: CHAT_CHANGED };
+    const payload = { taskId: task.id };
+    return (TASK_DECIDERS["task.delete"] as Decider)(state, { ...command, payload }, newId);
   },
 };
 
