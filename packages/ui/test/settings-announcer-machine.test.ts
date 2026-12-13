@@ -179,7 +179,11 @@ const release = async (index: number) => {
 const frame = async () => {
   const due = frames;
   frames = [];
-  await act(() => due.forEach((run) => run()));
+  // One at a time, each recorded: a frame that writes and a later one that empties are both seen.
+  for (const run of due) {
+    await act(() => run());
+    note();
+  }
   note();
 };
 const said = (minutes: number) => `Turn time limit set to ${minutes} minutes`;
