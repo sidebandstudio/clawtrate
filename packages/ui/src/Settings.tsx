@@ -5,7 +5,15 @@
 // stays inside it, Escape closes it, and focus returns to where it was.
 
 import type { AccountsState, Bot, ConnectionState, HostInfo } from "@clawtrate/core";
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { filledUpdate, shownUpdateAction, Updates } from "./Updates.tsx";
@@ -25,6 +33,7 @@ import { Dialog } from "./bots/Dialog.tsx";
 import { recall, remember } from "./bots/memory.ts";
 import { QuietHoursRow } from "./bots/NotificationsRow.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
+import { useLastVerified, useMachineChange } from "./machine-change.ts";
 import "./bots/bots.css";
 import {
   OPENCLAW_UPDATES_HEADING,
@@ -402,7 +411,18 @@ export function Settings({
   const [pane, setPane] = useState<"nav" | "section">(initialSection ? "section" : "nav");
   const narrow = useNarrow();
   const sectionShown = pane === "section" || !narrow;
-  const [announcer, announce] = useAnnouncer();
+  const [announcer, announceHere] = useAnnouncer();
+  // The line belongs to the machine verified now (#2701): a confirmed switch empties it, saying
+  // nothing, and nothing asked for on a machine before (an answer late, or its frame) says, empties
+  // or replaces anything after, even back on the same machine.
+  const [switches, setSwitches] = useState(0);
+  const stillOn = useMachineChange(useLastVerified(connection), () => setSwitches((n) => n + 1));
+  useLayoutEffect(() => {
+    if (switches > 0) announceHere("");
+  }, [switches, announceHere]);
+  const announce = (text: string) => {
+    if (stillOn()) announceHere(text, stillOn);
+  };
   const setSection = (next: Section) => {
     remember(SHOWN_LAST, next);
     // Focus the mounted heading during navigation, before the next key can reach a control.
@@ -535,8 +555,10 @@ export function Settings({
   );
 
   const accountsSection = useAccountsSection({
-    refreshOnOpen: section !== "updates",
-    shown: section === "accounts",
+    // On the engine, Providers stands in this section's place and looks at the agents itself, once
+    // each time it is opened: this section's own look on opening and its finder ask nothing more.
+    refreshOnOpen: section !== "updates" && !(engine && section === "accounts"),
+    shown: section === "accounts" && !engine,
     accounts,
     bots,
     connection,

@@ -1,4 +1,17 @@
+import type { ConnectionState } from "@clawtrate/core";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+
+/**
+ * The engine or gateway last verified, by its id, by the shell's own rule (`lastVerified` in
+ * `Shell.tsx`): it starts at the connection's id, becomes the id the connection has while it is
+ * connected, and is kept while the connection is away. For a view that reads only the connection.
+ */
+export function useLastVerified(connection: ConnectionState): string | null {
+  const [verified, setVerified] = useState<string | null>(connection.gatewayId);
+  const now = connection.status === "connected" ? connection.gatewayId : null;
+  if (now !== null && now !== verified) setVerified(now);
+  return now ?? verified;
+}
 
 /**
  * A live region's place on the machine it speaks for (#2652). `machine` is the engine or gateway
