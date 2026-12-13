@@ -102,6 +102,7 @@ const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message =>
     : { replyTo: JSON.parse(String(row.reply_json)) as MessageReply }),
   createdAt: Number(row.created_at),
   ordinal: Number(row.ordinal),
+  ...(row.calls_before == null ? {} : { callsBefore: Number(row.calls_before) }),
 });
 
 /** Reads the state rows; it has no way to write them. */
@@ -270,8 +271,8 @@ export const PROJECTORS: Record<string, Projector> = {
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
-         reply_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         reply_json, calls_before)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -291,6 +292,7 @@ export const PROJECTORS: Record<string, Projector> = {
       // Only a message a client sent keeps the command that sent it.
       event.payload.byClient === true ? event.commandId : null,
       event.payload.replyTo == null ? null : JSON.stringify(event.payload.replyTo),
+      typeof event.payload.callsBefore === "number" ? event.payload.callsBefore : null,
     );
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);

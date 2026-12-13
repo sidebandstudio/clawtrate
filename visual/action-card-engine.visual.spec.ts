@@ -70,15 +70,21 @@ function record(ended: boolean): TaskRecord {
     task: null,
     messages: [
       message({ id: "asked", role: "person", text: "Read your instructions" }),
-      message({ id: "replied", role: "bot", text: REPLY, turnId: turn.id, ordinal: 2 }),
+      // It came into the turn after the turn's one command, as the engine keeps it.
+      message({
+        id: "replied",
+        role: "bot",
+        text: REPLY,
+        turnId: turn.id,
+        ordinal: 2,
+        callsBefore: 1,
+      }),
     ],
     turns: [turn],
     items: [item],
     requests: [],
     earlier: false,
     live: {},
-    // This client saw the reply begin after the turn's one command.
-    begun: { replied: 1 },
   };
 }
 

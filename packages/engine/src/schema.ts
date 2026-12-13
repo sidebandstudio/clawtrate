@@ -810,6 +810,13 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE devices ADD COLUMN push_key_json TEXT;
     `,
   },
+  {
+    version: 42,
+    // How many of its turn's calls (its items but its thinking) there were when a message came into
+    // it, a bot's or a person's steer. Null for any other message, and for one from before, whose
+    // place among its turn's calls was never kept.
+    sql: "ALTER TABLE messages ADD COLUMN calls_before INTEGER;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
