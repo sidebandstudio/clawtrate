@@ -15,7 +15,7 @@ import {
   agentName,
   limitLine,
   openLabel,
-  ownName,
+  shortName,
   planWord,
   RUNS_ON_WORDS as W,
   signedOut,
@@ -52,17 +52,20 @@ export function useSubscriptionLine(): (
 export function SubscriptionRow({
   account,
   bindings,
+  siblings = [],
   onOpen,
 }: {
   account: GatewayAccount | null;
   bindings: readonly BotBinding[];
+  /** Every subscription, so the agent's own is never named like a named one. */
+  siblings?: readonly GatewayAccount[];
   onOpen: () => void;
 }) {
   const lineOf = useSubscriptionLine();
   const line =
     account && lineOf(account, bindings.filter((each) => each.account === account.id).length);
   const logo = account ? engineAgentLogo(account.provider) : null;
-  const name = account ? subscriptionName(account) : null;
+  const name = account ? subscriptionName(account, siblings) : null;
   return (
     <div>
       <button
@@ -137,7 +140,7 @@ export function RunsOnSheet({
         effort: same ? binding.effort : null,
         stamp: await screenStamp(bridge, shownOn),
       });
-      announce(`${botName} now runs on ${subscriptionName(account)}`);
+      announce(`${botName} now runs on ${subscriptionName(account, accounts.accounts)}`);
       onClose();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
@@ -169,7 +172,7 @@ export function RunsOnSheet({
               </h4>
               <ul className="b-choices">
                 {group.accounts.map((account) => {
-                  const own = ownName(account);
+                  const own = shortName(account, accounts.accounts);
                   const plan = planWord(account);
                   const bots = accounts.bindings.filter((each) => each.account === account.id);
                   const line = lineOf(account, bots.length);

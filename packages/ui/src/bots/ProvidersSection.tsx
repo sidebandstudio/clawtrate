@@ -32,7 +32,7 @@ import {
   movesTo,
   nameProblem,
   openLabel,
-  ownName,
+  shortName,
   planWord,
   RUNS_ON_WORDS as W,
   signedOut,
@@ -250,6 +250,7 @@ export function useProvidersSection({
         <ul className="b-choices settings-account-rows settings-card" data-testid="providers">
           {rows.map((each) => (
             <ProviderRow
+              siblings={accounts.accounts}
               key={each.id}
               account={each}
               bots={botsOn(each, accounts.bindings).length}
@@ -487,7 +488,7 @@ export function useProvidersSection({
               <div className="settings-card-row">
                 <span className="settings-card-text">
                   <small id="b-subscription-moves" className="b-subscription-moves">
-                    {W.movesTo(on, subscriptionName(to))}
+                    {W.movesTo(on, subscriptionName(to, accounts.accounts))}
                   </small>
                 </span>
                 {removeButton("b-subscription-moves")}
@@ -496,11 +497,11 @@ export function useProvidersSection({
           ))}
         {asking && (
           <Confirm
-            title={W.removeTitle(subscriptionName(account))}
+            title={W.removeTitle(subscriptionName(account, accounts.accounts))}
             text={
               to === undefined
                 ? W.keepsFolders
-                : `${W.movesTo(on, subscriptionName(to))} ${W.keepsFolders}`
+                : `${W.movesTo(on, subscriptionName(to, accounts.accounts))} ${W.keepsFolders}`
             }
             action={W.remove}
             busy={busy}
@@ -530,7 +531,7 @@ export function useProvidersSection({
       );
     }
     return {
-      title: subscriptionName(account),
+      title: subscriptionName(account, accounts.accounts),
       back: (
         <button
           type="button"
@@ -571,8 +572,11 @@ function ProviderRow({
   computer,
   onOpen,
   beside,
+  siblings,
 }: {
   account: GatewayAccount;
+  /** Every subscription, so the agent's own is never named like a named one. */
+  siblings: readonly GatewayAccount[];
   bots: number;
   /** The computer its bots run on, where a program that isn't there is said to be missing. */
   computer: string;
@@ -582,7 +586,7 @@ function ProviderRow({
 }) {
   const self = useRef<HTMLButtonElement>(null);
   const logo = engineAgentLogo(account.provider);
-  const name = subscriptionName(account);
+  const name = subscriptionName(account, siblings);
   // Its agent's program couldn't be looked at: nothing is known of it but that, with Check again.
   const unchecked = isAgentsOwn(account) && account.status === "unchecked";
   const missing = account.status === "not-found";
@@ -598,7 +602,7 @@ function ProviderRow({
           ? signedOutLine(bots)
           : // Its plan, unless that is already its name or it has none, then its bots.
             [
-              planWord(account) !== ownName(account) ? planWord(account) : null,
+              planWord(account) !== shortName(account, siblings) ? planWord(account) : null,
               botsWord(bots),
               account.startsHere ? W.startsHere : null,
             ]

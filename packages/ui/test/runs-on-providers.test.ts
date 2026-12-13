@@ -213,14 +213,21 @@ afterAll(() => {
 });
 
 describe("a subscription's words", () => {
-  it("names it by its agent and its name, the agent's own by its plan, else the agent alone", () => {
+  it("names it by its agent and its name, the agent's own by its plan, else Default", () => {
     const state = folded();
-    expect(subscriptionName(byId(state, "claude:claude"))).toBe("Claude Code\u00a0·\u00a0Max");
-    expect(subscriptionName(byId(state, "claude:work"))).toBe("Claude Code\u00a0·\u00a0Work");
-    expect(subscriptionName(byId(state, "codex:codex"))).toBe("Codex");
-    // A plan this app doesn't know is not shown.
+    const all = state.accounts.accounts;
+    expect(subscriptionName(byId(state, "claude:claude"), all)).toBe("Claude Code\u00a0·\u00a0Max");
+    expect(subscriptionName(byId(state, "claude:work"), all)).toBe("Claude Code\u00a0·\u00a0Work");
+    expect(subscriptionName(byId(state, "codex:codex"), all)).toBe("Codex\u00a0·\u00a0Default");
+    // A plan this app doesn't know is not shown, nor guessed: Default.
     const odd: GatewayAccount = { ...byId(state, "claude:claude"), plan: "self_serve_x" };
-    expect(subscriptionName(odd)).toBe("Claude Code");
+    expect(subscriptionName(odd, all)).toBe("Claude Code\u00a0·\u00a0Default");
+    // Its plan's name given to a named one of the same agent: the agent's own is Default.
+    const twin: GatewayAccount = { ...byId(state, "claude:work"), label: "Max" };
+    expect(subscriptionName(byId(state, "claude:claude"), [...all, twin])).toBe(
+      "Claude Code\u00a0·\u00a0Default",
+    );
+    expect(subscriptionName(twin, [...all, twin])).toBe("Claude Code\u00a0·\u00a0Max");
   });
 
   it("never breaks a name at its dot: no-break spaces on both sides", () => {
@@ -337,7 +344,9 @@ describe("a bot's Runs on row", () => {
     expect(html).toContain(
       '<small class="b-runs-on-line" data-tone="warn">Signed out. Its bot waits.</small>',
     );
-    expect(html).toContain('aria-label="Runs on, Codex, Signed out. Its bot waits. Open."');
+    expect(html).toContain(
+      'aria-label="Runs on, Codex\u00a0·\u00a0Default, Signed out. Its bot waits. Open."',
+    );
   });
 });
 
@@ -369,7 +378,7 @@ describe("the sheet a bot moves from", () => {
     expect(text).toEqual([
       "|Max|62% left, resets in 2 h 14 min|",
       "|Work|Team · 94% left|",
-      "|Codex|Signed out. Its bot waits.|",
+      "|Default|Signed out. Its bot waits.|",
       "|Side|Plus · |12% left, resets in 38 min|",
     ]);
     expect(rows[3]![0]).toContain('<span data-tone="warn">12% left, resets in 38 min</span>');
@@ -415,7 +424,7 @@ describe("Settings › Providers", () => {
     expect(rows).toEqual([
       "Claude Code\u00a0·\u00a0Max, 1 bot · New bots start here. Open.",
       "Claude Code\u00a0·\u00a0Work, Team · 1 bot. Open.",
-      "Codex, Signed out. Its bot waits. Open.",
+      "Codex\u00a0·\u00a0Default, Signed out. Its bot waits. Open.",
       "Codex\u00a0·\u00a0Side, Plus · No bots yet · New bots start here. Open.",
     ]);
     expect(list).toContain('<span data-tone="warn">Signed out. Its bot waits.</span>');
@@ -439,7 +448,9 @@ describe("Settings › Providers", () => {
         onClose: () => {},
       }),
     );
-    expect(html).toContain('aria-label="Claude Code, 1 bot · New bots start here. Open."');
+    expect(html).toContain(
+      'aria-label="Claude Code\u00a0·\u00a0Default, 1 bot · New bots start here. Open."',
+    );
   });
 
   it("with no subscriptions: one grey line, and first run's page a press away", () => {

@@ -491,7 +491,7 @@ function RunEndingCard({
   const limitResets =
     limited &&
     run.error?.subscription === undefined &&
-    run.error.resetsAt !== undefined &&
+    run.error?.resetsAt !== undefined &&
     run.error.resetsAt > now
       ? run.error.resetsAt
       : null;
