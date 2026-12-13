@@ -416,6 +416,11 @@ export type TurnFailure =
       readonly kind: "not_found" | "not_signed_in" | "process_ended" | "other";
       readonly message?: string;
     }
+  /**
+   * The program said this attempt needs a sign-in for the model it was made on, `choice`, the
+   * exact one confirmed when the prompt was sent: that attempt's, not a sign-out of the program.
+   */
+  | { readonly kind: "auth_required"; readonly choice?: string; readonly message?: string }
   /** The program would not run the turn's model, effort or speed; `message`, its own words. */
   | { readonly kind: "model_refused"; readonly message?: string }
   /** The agent did not answer this step of the protocol in time. */

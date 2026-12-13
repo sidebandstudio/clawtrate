@@ -63,6 +63,8 @@ interface Turn {
   stopping: boolean;
   /** Stop was asked before its prompt was sent: nothing more is written or sent for it. */
   stopWanted: boolean;
+  /** The model confirmed when its prompt was sent, as it was then. */
+  choice?: string;
   readonly ended: Promise<void>;
   readonly settle: () => void;
 }
@@ -374,6 +376,9 @@ export class AcpSession implements AgentSession {
     // From here to the prompt's write nothing is awaited, so no update can come between them.
     const refused = this.#confirmed(plan.wanted);
     if (refused !== undefined) return this.#end(turn, { failure: refused });
+    // The model this prompt goes out on, kept as a value: what any later answer is about.
+    const choice = plan.wanted.find(([name]) => name === "model")?.[1];
+    if (choice !== undefined) turn.choice = choice;
     const prompt: TextBlock[] = [];
     const instructions = this.#instructions;
     if (instructions) {
@@ -389,7 +394,7 @@ export class AcpSession implements AgentSession {
       (error: unknown) => {
         // A prompt the agent refused may not be in its history: the next one carries them again.
         this.#instructions ??= instructions;
-        this.#end(turn, { failure: this.#failure(error) });
+        this.#end(turn, { failure: this.#failure(error, turn.choice) });
       },
     );
   }
@@ -702,10 +707,14 @@ export class AcpSession implements AgentSession {
     return { failure: { kind: "other", message } };
   }
 
-  #failure(error: unknown): TurnFailure {
+  /**
+   * A refused prompt as a turn's failure. Only the protocol's own code says a sign-in is needed,
+   * and then for the model the prompt went out on, `choice`; words alone never say it.
+   */
+  #failure(error: unknown, choice?: string): TurnFailure {
     const { message } = this.#error(error);
     if (error instanceof AcpRpcError && error.code === ACP_ERRORS.authRequired)
-      return { kind: "not_signed_in", message };
+      return { kind: "auth_required", ...(choice === undefined ? {} : { choice }), message };
     if (error instanceof AcpNoAnswerError) return { kind: "no_answer", step: error.step, message };
     return { kind: "other", message };
   }

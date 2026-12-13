@@ -751,14 +751,43 @@ describe("the bot's instructions and the engine's tools", () => {
 });
 
 describe("a turn that cannot finish", () => {
-  it("fails when the agent says it must be signed in", async () => {
+  it("fails as needing a sign-in for the model it went out on, when the agent says so in its code", async () => {
     const { session, heard, acp } = await open();
     await session.startTurn({ turnId: "t1", text: "hi", files: [] });
     (await acp.next("session/prompt")).fail(-32000, "Authentication required");
-    expect(await heard.ended("t1")).toMatchObject({
+    expect(await heard.ended("t1")).toEqual({
+      type: "turn_ended",
+      turnId: "t1",
       outcome: "failed",
-      failure: { kind: "not_signed_in" },
+      failure: { kind: "auth_required", choice: "local/small", message: "Authentication required" },
     });
+    await flush();
+    expect(acp.sentOf("session/prompt")).toHaveLength(1);
+  });
+
+  it("names the model the prompt went out on, though the agent says another is current before it fails", async () => {
+    const { session, heard, acp } = await open();
+    await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    const prompt = await acp.next("session/prompt");
+    acp.update({
+      sessionUpdate: "config_option_update",
+      configOptions: withValues({ model: "local/large" }),
+    });
+    prompt.fail(-32000, "Authentication required");
+    expect(await heard.ended("t1")).toMatchObject({
+      failure: { kind: "auth_required", choice: "local/small" },
+    });
+    expect(acp.sentOf("session/prompt")).toHaveLength(1);
+  });
+
+  it("is not a sign-in failure for the same words without the protocol's code", async () => {
+    const { session, heard, acp } = await open();
+    await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    (await acp.next("session/prompt")).fail(-32603, "Authentication required");
+    expect(await heard.ended("t1")).toMatchObject({
+      failure: { kind: "other", message: "Authentication required" },
+    });
+    expect((heard.of("turn_ended")[0] as { failure: object }).failure).not.toHaveProperty("choice");
   });
 
   it("fails with the provider's own words when the agent refuses untyped, and tries nothing else", async () => {
