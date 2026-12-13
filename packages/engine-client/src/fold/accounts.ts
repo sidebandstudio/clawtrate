@@ -109,6 +109,7 @@ function accountOf(
     ...(subscription.startsHere ? { startsHere: true as const } : {}),
     ...(subscription.homeChanged ? { homeChanged: true as const } : {}),
     ...(subscription.out ? { out: { until: subscription.out.until } } : {}),
+    subscription: subscription.id,
   };
 }
 

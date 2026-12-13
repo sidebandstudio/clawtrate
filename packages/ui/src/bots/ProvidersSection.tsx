@@ -48,6 +48,7 @@ export function useProvidersSection({
   announce,
   toNav,
   shown: open,
+  initialShown = null,
   onClose,
 }: {
   accounts: AccountsState;
@@ -57,13 +58,15 @@ export function useProvidersSection({
   toNav: ReactNode;
   /** The section is on screen: once it isn't, its page and its edit box close. */
   shown: boolean;
+  /** The subscription whose page it opens on, when opened from elsewhere. */
+  initialShown?: string | null;
   /** Closes Settings, for first run's page. */
   onClose: () => void;
 }): SectionView {
   const bridge = useBridge();
   // The engine's agent rows: first run's page opens only at an agent the record has a row for.
   const { engineAgents } = useClawtrateState();
-  const [shown, setShown] = useState<string | null>(null);
+  const [shown, setShown] = useState<string | null>(initialShown);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);

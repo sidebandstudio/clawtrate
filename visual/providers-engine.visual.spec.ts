@@ -37,6 +37,7 @@ async function providers(page: Page, signedOut = false, none = false, changed = 
       made: null,
       keptBy: null,
       logoutSupported: false,
+      subscription: id.split(":")[1]!,
       ...more,
     });
     const accounts = none
@@ -287,6 +288,8 @@ async function usedUp(
                       message: "Usage limit reached.",
                       kind: "usage-limit",
                       ...(until === null ? {} : { resetsAt: until }),
+                      // The one it ran on, as the record kept it.
+                      subscription: out[0]!.split(":")[1]!,
                     },
                   }
                 : run,
@@ -849,6 +852,53 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await refuseCommands(page, "That path leads to another folder now.");
       await top.getByRole("button", { name: "Confirm" }).click();
       await expectGreyRefusal(page8, "That path leads to another folder now.");
+    });
+
+    test("a chat's moved-folder line opens Providers on the subscription the turn was to run on", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
+      await expect(page.getByTestId("turn-error")).toBeVisible();
+      await providers(page, false, false, true);
+      const line =
+        "Work's folder has moved or changed, so this didn't run. Confirm it under Providers.";
+      // Otto runs on Claude Code's own now; the turn names Work, which it was to run on.
+      const fail = (kind: string) =>
+        page.evaluate(
+          ([line, kind]) => {
+            const { clawtrateFixture } = window as unknown as {
+              clawtrateFixture: {
+                setState(change: (state: ClawtrateState) => ClawtrateState): void;
+              };
+            };
+            clawtrateFixture.setState((state) => ({
+              ...state,
+              transcripts: Object.fromEntries(
+                Object.entries(state.transcripts).map(([key, transcript]) => [
+                  key,
+                  {
+                    ...transcript,
+                    runs: transcript.runs.map((run) =>
+                      run.error
+                        ? { ...run, error: { message: line, kind, subscription: "work" } }
+                        : run,
+                    ),
+                  },
+                ]),
+              ),
+            }));
+          },
+          [line, kind] as const,
+        );
+      // Any other failure keeps the card as it is, whatever subscription it names.
+      await fail("other");
+      await expect(page.getByTestId("turn-error")).toBeVisible();
+      await expect(page.getByTestId("home-changed-line")).toHaveCount(0);
+      await fail("home-changed");
+      await page.getByTestId("home-changed-line").click();
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(settings.locator("#b-section-title")).toHaveText("Claude Code · Work");
+      await expect(settings.getByTestId("home-changed")).toBeVisible();
     });
 
     test("two Confirms pending: each stays off until its own answer", async ({ page }) => {

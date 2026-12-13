@@ -4,7 +4,8 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
-import { usedUpOf } from "./bots/runs-on-words.ts";
+import { requestProvidersPage } from "./bots/providers-page.ts";
+import { ranOn, usedUpOf } from "./bots/runs-on-words.ts";
 import { UsedUp } from "./bots/UsedUp.tsx";
 import { useNow } from "./usage/parts.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
@@ -398,6 +399,12 @@ export function RunEnding({
       </div>
     );
   }
+  // On the engine, a turn its subscription's moved or changed folder stopped, as the record says:
+  // the engine's own line, which opens the subscription the turn was to run on under Providers.
+  const homeChanged =
+    connection?.engine === true && run.error?.kind === "home-changed"
+      ? ranOn(run, accounts.accounts)
+      : undefined;
   // A message the gateway couldn't run: why, and the ways forward (#663).
   const error = turnErrorOf(run, ending, transcript, taskKey, bot.name, connection ?? undefined);
   // A turn the engine's agent wouldn't run on its model, effort or speed: the engine's words, once.
@@ -452,7 +459,7 @@ export function RunEnding({
     connection?.engine === true
       ? accounts.bindings.find((each) => each.botId === bot.id)
       : undefined;
-  const used = binding ? usedUpOf(run, binding, accounts.accounts, now) : null;
+  const used = binding ? usedUpOf(run, accounts.accounts, now) : null;
   if (connection && binding && used) {
     return (
       <UsedUp
@@ -632,7 +639,20 @@ export function RunEnding({
       >
         <CloseIcon />
       </button>
-      <p className="turn-error-reason">{reason}</p>
+      {homeChanged && run.error?.message ? (
+        <p className="turn-error-reason">
+          <button
+            type="button"
+            className="link-button"
+            data-testid="home-changed-line"
+            onClick={() => requestProvidersPage(homeChanged.id)}
+          >
+            {run.error.message}
+          </button>
+        </p>
+      ) : (
+        <p className="turn-error-reason">{reason}</p>
+      )}
       {repeated && !computerUseOff && (
         <p className="turn-error-reason">
           This happened on the previous attempt too. Sending again is unlikely to help.

@@ -623,6 +623,100 @@ describe("the shell and the connection", () => {
   });
 });
 
+describe("the subscription a failed turn ran on", () => {
+  const sent = event("message.sent", {
+    messageId: "m1",
+    role: "person",
+    text: "Hi",
+    ordinal: 1,
+    startsTurn: "u1",
+  });
+  const errorOf = (record: TaskRecord) => transcriptOf("t1", record, 5).runs[0]?.error;
+
+  it("is the one its begin named, live, and on the run's error once it fails", () => {
+    const began = event("turn.began", { turnId: "u1", canSteer: false, subscriptionId: "work" });
+    const record = applyEvents(empty, [sent, began]);
+    expect(record.turns[0]?.subscriptionId).toBe("work");
+    const ended = applyEvents(record, [
+      event("turn.ended", {
+        turnId: "u1",
+        status: "failed",
+        failureKind: "home-changed",
+        failureMessage: "Work's folder has moved or changed.",
+        subscriptionId: "work",
+      }),
+    ]);
+    expect(errorOf(ended)).toEqual({
+      message: "Work's folder has moved or changed.",
+      kind: "home-changed",
+      subscription: "work",
+    });
+  });
+
+  it("is kept from the begin when the end doesn't repeat it, and the usage limit's reset with it", () => {
+    const record = applyEvents(empty, [
+      sent,
+      event("turn.began", { turnId: "u1", canSteer: false, subscriptionId: "work" }),
+      event("turn.ended", {
+        turnId: "u1",
+        status: "failed",
+        failureKind: "usage-limit",
+        failureMessage: "Out.",
+        resetsAt: 4000,
+      }),
+    ]);
+    expect(errorOf(record)).toEqual({
+      message: "Out.",
+      kind: "usage-limit",
+      resetsAt: 4000,
+      subscription: "work",
+    });
+  });
+
+  it("is unknown for a turn an engine from before kept, live or read back", () => {
+    const live = applyEvents(empty, [
+      sent,
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      event("turn.ended", { turnId: "u1", status: "failed", failureKind: "other" }),
+    ]);
+    expect(errorOf(live)).not.toHaveProperty("subscription");
+    const snapshot = (subscriptionId?: unknown) =>
+      fromSnapshot({
+        t: "task.snapshot",
+        taskId: "t1",
+        sequence: 4,
+        task,
+        messages: [],
+        turns: [
+          {
+            id: "u1",
+            taskId: "t1",
+            messageId: "m1",
+            status: "failed",
+            canSteer: false,
+            stopRequested: false,
+            stopReason: null,
+            handed: true,
+            failureKind: "usage-limit",
+            failureMessage: "Out.",
+            resetsAt: null,
+            createdAt: 1,
+            startedAt: 1,
+            endedAt: 2,
+            ...(subscriptionId === undefined ? {} : { subscriptionId }),
+          } as never,
+        ],
+        items: [],
+        requests: [],
+        earlier: false,
+      });
+    expect(errorOf(snapshot())).not.toHaveProperty("subscription");
+    expect(errorOf(snapshot(""))).not.toHaveProperty("subscription");
+    expect(errorOf(snapshot(7))).not.toHaveProperty("subscription");
+    expect(errorOf(snapshot("side"))).toMatchObject({ subscription: "side" });
+  });
+});
+
 describe("a turn's reply", () => {
   /** A turn that wrote "Two folders were" and then ended as `status`. */
   const ended = (status: "finished" | "stopped" | "failed") =>
