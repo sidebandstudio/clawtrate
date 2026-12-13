@@ -16,7 +16,12 @@ async function turn() {
     start: () => acp.process,
     clock: new ManualClock(),
   });
-  const session = await adapter.openSession({ cwd: "/work", instructions: "", env: {} });
+  const session = await adapter.openSession({
+    cwd: "/work",
+    instructions: "",
+    env: {},
+    model: "local/small",
+  });
   const heard = new Heard(session);
   await session.startTurn({ turnId: "t1", text: "go", files: [] });
   const prompt = await acp.next("session/prompt");

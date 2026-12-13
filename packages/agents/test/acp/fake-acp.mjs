@@ -20,10 +20,19 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (method === "initialize") {
     send({
       id,
-      result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [] },
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true },
+        agentInfo: { name: "fake", version: "1.0.0" },
+        authMethods: [],
+      },
     });
   } else if (method === "session/new") {
-    send({ id, result: { sessionId: `fake in ${process.cwd()}` } });
+    // Its one model, as a setting, and whether the binding of every model call reached it.
+    const bound = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT ?? "{}").model ?? "unbound";
+    const model = { id: "model", category: "model", type: "select", currentValue: bound };
+    model.options = [{ value: bound, name: bound }];
+    send({ id, result: { sessionId: `fake in ${process.cwd()}`, configOptions: [model] } });
   } else if (method === "session/prompt") {
     const words = params.prompt.map((block) => block.text).join(" ");
     say(params.sessionId, "Hello ");
