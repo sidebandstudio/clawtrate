@@ -273,6 +273,7 @@ import {
   refusedLink,
   revokeDevices,
   ENGINE_APPROVER,
+  ENGINE_TO_APPROVE,
   ENGINE_BED,
   ENGINE_FOLDER,
   ENGINE_INSTRUCTIONS,
@@ -9937,11 +9938,9 @@ describe("the iOS app", () => {
     return env.engine;
   };
 
-  // Three turns that each wait on a question, and their Maestro steps: most of an hour on a hosted
-  // runner, as the gateway's version took.
   it(
-    "on the engine: F-112 F-113 F-292 F-302 F-303: on iPhone, a bot's question is a card with its lettered options, Dismiss and Type your own answer while the chat says Waiting for you; a tap answers it and the card folds to the letter and the answer, a typed answer goes as typed with the field and its Send above the keyboard, and Dismiss folds the card to Dismissed",
-    { tags: ["engine"], timeout: 60 * 60_000 },
+    "on the engine: F-704 F-705 F-073 F-112 F-113 F-292 F-302 F-303 F-663: iPhone answers in the composer, keeps the question and draft through a relaunch, and approves with activity closed",
+    { tags: ["engine"], timeout: 75 * 60_000 },
     async () => {
       const { url, credential } = ownEngine();
       const [sage] = await engineBots(url, credential, ["Sage"], ENGINE_ASKER);
@@ -9957,8 +9956,7 @@ describe("the iOS app", () => {
       /** The card's title, brought into view with the keyboard put away. */
       const toTitle: Step[] = [
         waitFor({ id: "question-card" }, 300_000),
-        // A short drag at the transcript's right edge, beside the card, puts the keyboard away;
-        // hideKeyboard drags from the middle of the screen, which is the card's own answer field.
+        // A short drag beside the card puts the keyboard away without pressing an option.
         { swipe: { start: "98%,35%", end: "98%,40%", duration: 800 } },
         scrollTo({ id: "question-title" }, "UP"),
         still,
@@ -9971,15 +9969,16 @@ describe("the iOS app", () => {
         tap({ id: "send" }),
         ...toTitle,
       ];
-      launch({ fresh: true, engine: true });
-      await steps("engine-questions-open", [
+      const open: Step[] = [
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: `bot-${sage}` }, 60_000),
         ...openBotTasks(sage!),
         waitFor({ id: `task-${key}` }, 60_000),
         tap({ id: `task-${key}` }),
         waitFor({ id: "composer-field" }, 120_000),
-      ]);
+      ];
+      launch({ fresh: true, engine: true });
+      await steps("engine-questions-open", open);
       // Where the composer rests with no keyboard: once the keyboard is up, it sits on it.
       const resting = (await layout()).get("composer")?.[0];
       expect(resting).toBeDefined();
@@ -9987,6 +9986,7 @@ describe("the iOS app", () => {
       // One question: shown in full, and the chat waits for you.
       await steps("engine-questions-ask", [
         ...toTitle,
+        see({ id: "answer-bar", text: lit(`Answering Sage: ${ENGINE_ROUTE}`) }),
         see({ id: "question-title", text: lit(ENGINE_ROUTE) }),
         see({ id: "question-dismiss", text: "Dismiss Sage's question" }),
         scrollTo({ id: "question-option-A", text: lit("A, Lake loop") }, "DOWN"),
@@ -10012,31 +10012,57 @@ describe("the iOS app", () => {
       ]);
       await shoot("engine-question-answered");
 
-      // A typed answer goes as typed, from the keyboard's Send. While the keyboard is up, the
-      // field and its round Send are above it, over the composer, which sits on the keyboard.
+      const bar = { id: "answer-bar", text: lit(`Answering Sage: ${ENGINE_TRIP_NAME}`) };
+      const draft = { id: "composer-field", text: "Coast weekend" };
       await steps("engine-questions-typed-ask", [
         ...ask("And a name for it?"),
         ...scrollToChat({ id: "question-own" }, "DOWN"),
-        typeInto("question-own", "Coast weekend"),
+        tap({ id: "question-own" }),
+        waitFor({ id: "delete" }),
+        see(bar),
+        notSee({ id: "question-own-row" }),
+        typeInto("composer-field", "Coast weekend"),
+        notSee({ id: "mode-word" }),
       ]);
-      let seen = "";
-      await until(
-        () => `the card's field and Send above the keyboard: ${seen}`,
-        async () => {
-          const at = await layout();
-          seen = `${whereAre(at, "question-own", "composer")} ${whereAre(at, "question-send-own", "composer")}`;
-          const field = at.get("question-own")?.[0];
-          const send = at.get("question-send-own")?.[0];
-          const composer = at.get("composer")?.[0];
-          const keyboard = composer && resting!.y2 - composer.y2 > resting!.y2 * 0.2;
-          return keyboard && field && send && Math.max(field.y2, send.y2) <= composer.y1
-            ? true
-            : null;
-        },
-      );
+      await until("the question and Send above the keyboard", async () => {
+        const at = await layout();
+        const question = at.get("answer-bar")?.[0];
+        const send = at.get("send")?.[0];
+        const composer = at.get("composer")?.[0];
+        return question &&
+          send &&
+          composer &&
+          resting!.y2 - composer.y2 > resting!.y2 * 0.2 &&
+          question.y2 <= composer.y1 + 1 &&
+          send.y2 <= composer.y2 + 1
+          ? true
+          : null;
+      });
       await shoot("engine-question-typing");
+      await steps("engine-questions-separate", [
+        tap({ id: "answer-clear" }),
+        waitFor({ id: "answer-resume" }),
+        notSee({ id: "answer-bar" }),
+        see(draft),
+        still,
+      ]);
+      await shoot("engine-question-separate");
+      await steps("engine-questions-resume", [
+        tap({ id: "answer-resume" }),
+        waitFor(bar),
+        see(draft),
+        still,
+      ]);
+      launch({ engine: true });
+      await steps("engine-questions-relaunch", [
+        ...open,
+        waitFor(bar, 120_000),
+        waitFor(draft),
+        still,
+      ]);
+      await shootPostures("engine-question-restored");
       await steps("engine-questions-typed-send", [
-        { pressKey: "Enter" },
+        tap({ id: "send" }),
         waitFor(
           { id: "question-folded", text: `${lit(ENGINE_TRIP_NAME)} Answered Coast weekend\\.` },
           60_000,
@@ -10064,6 +10090,48 @@ describe("the iOS app", () => {
         { status: "answered", answer: { optionId: "route-1" } },
         { status: "answered", answer: { text: "Coast weekend" } },
         { status: "skipped", answer: null },
+      ]);
+
+      const [bracken] = await engineBots(url, credential, ["Bracken"], ENGINE_APPROVER);
+      // Its stop closes the approval with the turn.
+      onTestFinished(() => engineLeave(url, credential, bracken!));
+      const approvalTask = await engineTask(
+        url,
+        credential,
+        bracken!,
+        "Tidy the shed",
+        "Pending approval check",
+      );
+      launch({ fresh: true, engine: true });
+      await steps("engine-approval-chat", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${bracken}` }, 60_000),
+        ...openBotTasks(bracken!),
+        waitFor({ id: `task-${approvalTask}` }, 60_000),
+        tap({ id: `task-${approvalTask}` }),
+        waitFor({ id: "composer-field" }, 120_000),
+        waitFor({ id: "approval-card" }, 180_000),
+        see({ id: "approval-title", text: lit(`Run ${ENGINE_TO_APPROVE}?`) }),
+        see({ id: "approval-approve", text: "Approve" }),
+        see({ id: "approval-deny", text: "Deny" }),
+        notSee({ id: "pending-approval" }),
+        notSee({ id: "action-line" }),
+        still,
+      ]);
+      await shootPostures("engine-approval");
+      await steps("engine-approve", [
+        tap({ id: "approval-approve" }),
+        waitFor(
+          { id: "approval-folded", text: lit(`Allowed once. Run ${ENGINE_TO_APPROVE}?`) },
+          60_000,
+        ),
+        notSee({ id: "approval-approve" }),
+        notSee({ id: "approval-deny" }),
+        waitGone({ id: "running" }, 120_000),
+      ]);
+      await shoot("engine-approved");
+      expect(await engineRequests(url, credential, approvalTask)).toMatchObject([
+        { kind: "approval", status: "answered", answer: { optionId: "accept" } },
       ]);
     },
   );
@@ -10107,39 +10175,20 @@ describe("the iOS app", () => {
         expect(resting).toBeDefined();
         await steps("engine-ax5-jump-to-question", [
           typeInto("composer-field", "Friday\nSaturday\nSunday"),
+          see({ id: "answer-bar", text: lit(`Answering Flint: ${ENGINE_TRIP_NAME}`) }),
           see(jump),
           tap(jump),
           waitGone(jump),
         ]);
-        // The newest line is the bot's status line, under the card: its field is above. With the
-        // draft's keyboard up, that line alone fills the chat, which keeps it in view; a drag in the
-        // transcript puts the keyboard away, and the field's own keyboard then comes up under it.
         await steps("engine-ax5-focus-answer", [
-          {
-            repeat: {
-              times: 4,
-              // The keyboard's own key.
-              while: { visible: { id: "delete" } },
-              commands: [{ swipe: { from: { id: "transcript" }, direction: "DOWN" } }, still],
-            },
-          },
-          notSee({ id: "delete" }),
-          {
-            scrollUntilVisible: {
-              element: { id: "question-own" },
-              direction: "UP",
-              timeout: LARGEST_TEXT_SCROLL_MS,
-              centerElement: true,
-            },
-          },
-          still,
-          typeInto("question-own", "Weekend by the coast"),
+          see({ id: "answer-bar", text: lit(`Answering Flint: ${ENGINE_TRIP_NAME}`) }),
+          typeInto("composer-field", "Weekend by the coast"),
         ]);
-        await until("the entire typed-answer field and Send inside the transcript", async () => {
+        await until("the question and composer above the keyboard", async () => {
           const boxes = await layout();
           const transcript = boxes.get("transcript")?.[0];
-          const field = boxes.get("question-own")?.[0];
-          const send = boxes.get("question-send-own")?.[0];
+          const field = boxes.get("answer-bar")?.[0];
+          const send = boxes.get("send")?.[0];
           const composer = boxes.get("composer")?.[0];
           const header = boxes.get("chat-header-overlay")?.[0];
           const top = header ? header.y2 + CHAT_HEADER_FADE : transcript?.y1;
@@ -10150,8 +10199,9 @@ describe("the iOS app", () => {
             send &&
             composer &&
             composer.y2 < resting.y2 - resting.y2 * 0.15 &&
-            Math.min(field.y1, send.y1) >= top - 1 &&
-            Math.max(field.y2, send.y2) <= composer.y1 + 1
+            field.y1 >= top - 1 &&
+            field.y2 <= composer.y1 + 1 &&
+            send.y2 <= composer.y2 + 1
           );
         });
         await shoot("engine-chat-ax5-typed-answer");
@@ -10235,39 +10285,6 @@ describe("the iOS app", () => {
         waitFor({ id: "question-folded" }, 60_000),
         waitGone({ id: "running" }, 120_000),
       ]);
-    },
-  );
-
-  it(
-    "on the engine: F-663: iPhone chat shows a waiting approval with activity closed",
-    { tags: ["engine"] },
-    async () => {
-      const engine = env.engine;
-      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
-      const { url, credential } = engine;
-      const [bracken] = await engineBots(url, credential, ["Bracken"], ENGINE_APPROVER);
-      // Its stop closes the approval with the turn.
-      onTestFinished(() => engineLeave(url, credential, bracken!));
-      const key = await engineTask(
-        url,
-        credential,
-        bracken!,
-        "Tidy the shed",
-        "Pending approval check",
-      );
-      launch({ fresh: true, engine: true });
-      await steps("engine-approval-chat", [
-        waitFor({ id: "home" }, 120_000),
-        waitFor({ id: `bot-${bracken}` }, 60_000),
-        ...openBotTasks(bracken!),
-        waitFor({ id: `task-${key}` }, 60_000),
-        tap({ id: `task-${key}` }),
-        waitFor({ id: "composer-field" }, 120_000),
-        // The engine doesn't link an approval to its action: the notice says it is waiting.
-        waitFor({ id: "pending-approval", text: "Waiting for approval" }, 180_000),
-        notSee({ id: "action-line" }),
-      ]);
-      await shootPostures("engine-approval");
     },
   );
 
