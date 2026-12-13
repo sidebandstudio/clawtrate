@@ -319,11 +319,17 @@ export function FolderNote({ note, typed = false }: { note: ChosenNote | null; t
         ? typed
           ? W.folderRefusedTyped
           : W.folderRefused
-        : note === "failed"
-          ? W.folderFailed
-          : note === "interrupted"
-            ? W.folderInterrupted
-            : W.folderEmpty}
+        : note === "link"
+          ? typed
+            ? W.folderLinkTyped
+            : W.folderLink
+          : note === "missing"
+            ? W.folderMissing
+            : note === "failed"
+              ? W.folderFailed
+              : note === "interrupted"
+                ? W.folderInterrupted
+                : W.folderEmpty}
     </p>
   );
 }
