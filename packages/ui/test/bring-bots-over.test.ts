@@ -1030,3 +1030,109 @@ describe("routines that can't run here yet", () => {
     expect(one).not.toContain("Couldn't be read");
   });
 });
+
+describe("bots on an agent this version can't run", () => {
+  const NOT_RUN = { ...preview("Wren"), agent: "codex" as const };
+  /** A run with Otto here and the bots of `notRun` not brought over: their `botId` is null. */
+  const runWith = (notRun: number, more: Partial<BringRun> = {}, left = {}): BringRun => {
+    const others = Array.from({ length: notRun }, (_, at) => ({
+      ...NOT_RUN,
+      source: `${NOT_RUN.source}-${at}`,
+      name: `Wren ${at}`,
+    }));
+    return {
+      home: HOME,
+      product: "openclaw",
+      bots: [{ ...OTTO, agent: "codex" }, ...others],
+      queue: [],
+      imports: ["i1"],
+      current: null,
+      stopped: false,
+      undoing: false,
+      results: [
+        {
+          id: "i1",
+          status: "done",
+          bots: [
+            { source: OTTO.source, botId: "otto", came: { chats: 2 }, left, paused: 0 },
+            ...others.map((bot) => ({
+              source: bot.source,
+              botId: null,
+              came: {},
+              left: { botNotOffered: 1 },
+              paused: 0,
+            })),
+          ],
+        },
+      ],
+      ...more,
+    };
+  };
+
+  it("is its own row for one bot, in the words for one", () => {
+    const { groups, total } = leftGroups({ botNotOffered: 1 }, "openclaw");
+    expect(groups).toEqual([
+      {
+        title: "A bot that uses an unsupported agent",
+        line: "This version of Clawtrate can't run its agent. Nothing changed for this bot.",
+        count: 1,
+      },
+    ]);
+    expect(total).toBe(1);
+    expect(text(sheet({ left: true, run: runWith(1) }))).toContain(
+      "\nA bot that uses an unsupported agent\nThis version of Clawtrate can't run its agent. Nothing changed for this bot.\n1\n",
+    );
+  });
+
+  it("is its own row for several, in the words for several", () => {
+    expect(text(sheet({ left: true, run: runWith(3) }))).toContain(
+      "\nBots that use an unsupported agent\nThis version of Clawtrate can't run their agent. Nothing changed for these bots.\n3\n",
+    );
+  });
+
+  it("is counted apart from other reasons, which keep their own rows and counts", () => {
+    const { groups, total } = leftGroups(
+      { botNotOffered: 2, unreadableChats: 1, scheduleKinds: 1, messagePictures: 4 },
+      "openclaw",
+    );
+    expect(groups.map((group) => [group.title, group.count])).toEqual([
+      ["Pictures and files inside messages", 4],
+      ["Bots that use an unsupported agent", 2],
+      ["Routines that can't run here yet", 1],
+      ["Couldn't be read", 1],
+    ]);
+    expect(total).toBe(8);
+    // Two unsupported bots and one unreadable chat: two rows, 2 and 1, never one row of 3.
+    expect(
+      leftGroups({ botNotOffered: 2, unreadableChats: 1 }, "openclaw").groups.map((group) => [
+        group.title,
+        group.count,
+      ]),
+    ).toEqual([
+      ["Bots that use an unsupported agent", 2],
+      ["Couldn't be read", 1],
+    ]);
+  });
+
+  it("lists such a bot as nowhere here, with no Open, while the rest came", () => {
+    const shown = text(sheet({ run: runWith(1) }));
+    expect(shown).toContain("\n1 bot is here\n");
+    expect(shown).toContain("\n1 thing stayed behind\n");
+    expect(shown).not.toContain("Wren 0");
+  });
+
+  it("is said by an older engine's results not at all, and nothing else changes", () => {
+    expect(
+      leftGroups({ unreadableChats: 1 }, "openclaw").groups.map((group) => group.title),
+    ).toEqual(["Couldn't be read"]);
+  });
+
+  it("feeds nothing after an Undo: only the bots still listed are counted", () => {
+    const after = runWith(2, { went: [], unsure: [], undone: { removed: 0, total: 1 } });
+    const listed = [{ id: "otto", name: "Otto" } as Bot];
+    expect(text(sheet({ run: after, bots: listed }))).not.toContain("stayed behind");
+    expect(text(sheet({ run: after, bots: listed, left: true }))).not.toContain(
+      "unsupported agent",
+    );
+  });
+});

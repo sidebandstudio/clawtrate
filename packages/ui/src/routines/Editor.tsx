@@ -32,8 +32,8 @@ import {
   draftOf,
   fieldsOfDraft,
   MAX_NAME_CHARS,
-  newDraft,
   nextRuns,
+  openingDraft,
   problems,
   scheduleOf,
   zoneOf,
@@ -225,19 +225,16 @@ export function Editor({
     initial ? fieldsOf(initial) : null,
   );
   const [accepted, setAccepted] = useState(initial);
-  const [draft, setDraft] = useState<Draft>(() => {
-    const opened = initial
-      ? draftOf(initial, now)
-      : newDraft(
-          (target.mode === "new" && target.botId) ||
-            (shown.find((each) => each.isDefault) ?? shown[0])?.id ||
-            "main",
-          store.routines,
-          now,
-        );
-    // A schedule is always in this device's zone.
-    return { ...opened, tz: "auto" };
-  });
+  const [draft, setDraft] = useState<Draft>(() =>
+    openingDraft(
+      initial,
+      (target.mode === "new" && target.botId) ||
+        (shown.find((each) => each.isDefault) ?? shown[0])?.id ||
+        "main",
+      store.routines,
+      now,
+    ),
+  );
   // And always the bot the draft is for, whichever way the editor was opened.
   const offered = bots.filter((each) => shown.includes(each) || each.id === draft.botId);
   // The gateway treats a second add with the same key as an edit of the first, so a
