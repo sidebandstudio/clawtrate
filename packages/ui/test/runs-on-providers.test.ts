@@ -834,15 +834,18 @@ describe("a bot whose subscription is used up", () => {
     expect(matched(none, failed("usage-limit", undefined, "claude"))).toBe("claude:claude");
   });
 
-  it("a turn from before the update, naming no subscription: the ordinary card with its two facts, and nothing done for it", () => {
-    // Work and Max are both used up until the reset the turn reported.
-    const state = recordWith({ work: UNTIL, claude: UNTIL });
+  /** Juniper's failed run, as the record has it, on the ordinary failure card at `now`. */
+  const ordinaryCard = (
+    state: ClawtrateState,
+    error: { kind: string; resetsAt?: number; subscription?: string },
+    now = NOW,
+  ) => {
     const run = {
       ...newRun("run-1", { state: "running", origin: "local", bound: true }, NOW),
       state: "failed",
       outcomeKnown: true,
       endedAt: NOW + 300,
-      error: { message: "Usage limit reached.", kind: "usage-limit", resetsAt: UNTIL },
+      error: { message: "Usage limit reached.", ...error },
       // Its own message, which a manual Try again sends again.
       anchorItemId: "m1",
     } as Run;
@@ -856,48 +859,75 @@ describe("a bot whose subscription is used up", () => {
       error: null,
       hasMore: false,
     } as unknown as Transcript;
-    const send = vi.fn(() => new Promise(() => {}));
-    const invoke = vi.fn(() => new Promise(() => {}));
-    const card = () =>
-      renderToStaticMarkup(
-        createElement(BridgeProvider, {
-          bridge: {
-            info,
-            getState: () => state,
-            subscribe: () => () => {},
-            send,
-            invoke,
-          } as unknown as ClawtrateBridge,
-          children: createElement(RunEnding, {
-            run,
-            bot: BOTS[1]!,
-            transcript,
-            taskKey: "agent:juniper:task",
-            connection: state.connection,
-          } as never),
-        }),
-      ).replaceAll("&#x27;", "'");
-    expect(usedUpOf(run, state.accounts.accounts, NOW)).toBeNull();
-    const before = card();
-    expect(before).toContain('data-testid="turn-error"');
-    expect(before).not.toContain('data-testid="used-up"');
-    expect(before).toContain(">This turn hit a usage limit.<");
-    expect(before).toContain(`>The reported reset time is ${untilWords(UNTIL, NOW)}.<`);
-    // No account named or linked, and no Move to.
-    expect(before).not.toMatch(/Work|Max|Move to/);
-    expect(before).toContain(">Try again<");
-    // Past the reset: the reason stays, the time goes, and nothing is sent for it.
-    vi.setSystemTime(UNTIL + MIN);
+    vi.setSystemTime(now);
     try {
-      const after = card();
-      expect(after).toContain(">This turn hit a usage limit.<");
-      expect(after).not.toContain("The reported reset time");
-      expect(after).not.toMatch(/Work|Max|Move to/);
+      return draw(
+        state,
+        createElement(RunEnding, {
+          run,
+          bot: BOTS[1]!,
+          transcript,
+          taskKey: "agent:juniper:task",
+          connection: state.connection,
+        } as never),
+      );
     } finally {
       vi.setSystemTime(NOW);
     }
-    expect(send).not.toHaveBeenCalled();
-    expect(invoke).not.toHaveBeenCalled();
+  };
+  const times = (html: string, text: string) => html.split(text).length - 1;
+  const LIMIT = ">This turn hit a usage limit.<";
+  const RESET = "The reported reset time is";
+
+  it("a turn from before the update, naming no subscription: its words, no account named, no Move", () => {
+    // Work and Max are both used up until the reset the turn reported.
+    const state = recordWith({ work: UNTIL, claude: UNTIL });
+    const old = { kind: "usage-limit", resetsAt: UNTIL };
+    const before = ordinaryCard(state, old);
+    expect(before).toContain('data-testid="turn-error"');
+    expect(before).not.toContain('data-testid="used-up"');
+    expect(times(before, LIMIT)).toBe(1);
+    expect(times(before, `>${RESET} ${untilWords(UNTIL, NOW)}.<`)).toBe(1);
+    // No account named or linked, no Move to; Try again under its usual guards.
+    expect(before).not.toMatch(/Work|Max|Move to/);
+    expect(times(before, ">Try again<")).toBe(1);
+    // Past the reset, the reason alone.
+    const after = ordinaryCard(state, old, UNTIL + MIN);
+    expect(times(after, LIMIT)).toBe(1);
+    expect(after).not.toContain(RESET);
+    expect(after).not.toMatch(/Work|Max|Move to/);
+    // No reset time reported: the reason alone.
+    const none = ordinaryCard(recordWith({ work: null }), { kind: "usage-limit" });
+    expect(times(none, LIMIT)).toBe(1);
+    expect(none).not.toContain(RESET);
+  });
+
+  it("a turn with no reset time, once its subscription's later mark has passed: the ordinary card with Try again", () => {
+    // It ran out with no time given; a later turn marked Work until UNTIL, which has passed, and
+    // the record held here hasn't been read since.
+    const state = recordWith({ work: UNTIL });
+    const forNow = { kind: "usage-limit", subscription: "work" };
+    expect(usedUpOf({ error: forNow }, state.accounts.accounts, UNTIL - MIN)?.until).toBeNull();
+    expect(usedUpOf({ error: forNow }, state.accounts.accounts, UNTIL)).toBeNull();
+    const html = ordinaryCard(state, forNow, UNTIL + MIN);
+    expect(html).not.toContain('data-testid="used-up"');
+    expect(html).toContain("The reason is under Details.");
+    expect(times(html, ">Try again<")).toBe(1);
+    expect(html).not.toContain(LIMIT);
+    expect(html).not.toContain(RESET);
+  });
+
+  it("a turn that names its subscription, past its reset or no longer used up: the card as it was", () => {
+    const named = { kind: "usage-limit", resetsAt: UNTIL, subscription: "work" };
+    for (const html of [
+      ordinaryCard(recordWith({ work: UNTIL }), named, UNTIL + MIN),
+      ordinaryCard(recordWith({}), named),
+    ]) {
+      expect(html).toContain('data-testid="turn-error"');
+      expect(html).toContain("The reason is under Details.");
+      expect(html).not.toContain(LIMIT);
+      expect(html).not.toContain(RESET);
+    }
   });
 
   it("stands only until its reset: at or past it, the same day or an earlier one, the not-run card", () => {

@@ -7,7 +7,7 @@
 import { test, type Locator, type Page } from "@playwright/test";
 import type { BotBinding, ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
 import { SUBSCRIPTION_NAME_MAX_CHARS } from "../packages/engine/src/wire/frames.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
 
 const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
@@ -691,6 +691,83 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.locator(".fr-name")).toHaveText("Claude Code · Max is used up for now.");
       await expect(card.getByTestId("move-to")).toHaveText("Move to Claude Code · Work");
       await picture(page, `used-up-for-now-dark-${size.name}.png`);
+    });
+
+    test("a usage-limited turn from before the update: its two facts, then nothing sent as its reset passes", async ({
+      page,
+    }) => {
+      // The page's clock, run by the test: the card stays on screen while its reset passes.
+      await page.clock.install({ time: NOW });
+      await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
+      await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+      // The fixture's fixed time let go of, so the time moves as the clock runs.
+      await page.clock.setSystemTime(new Date(NOW.getTime() + 60_000));
+      await expect(page.getByTestId("turn-error")).toBeVisible();
+      await providers(page);
+      // Recorded before the update: no subscription on the turn, and Max and Work both used up
+      // until the reset it reported, ten minutes after the clock stops.
+      const until = NOW.getTime() + 11 * 60_000;
+      await page.evaluate((until) => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: {
+            setState(change: (state: ClawtrateState) => ClawtrateState): void;
+            invoke(command: { type: string }): Promise<unknown>;
+            send(command: { type: string }): Promise<unknown>;
+          };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "claude:claude" || each.id === "claude:work"
+                ? { ...each, out: { until } }
+                : each,
+            ),
+          },
+          transcripts: Object.fromEntries(
+            Object.entries(state.transcripts).map(([key, transcript]) => [
+              key,
+              {
+                ...transcript,
+                runs: transcript.runs.map((run) =>
+                  run.error
+                    ? {
+                        ...run,
+                        error: {
+                          message: "Usage limit reached.",
+                          kind: "usage-limit",
+                          resetsAt: until,
+                        },
+                      }
+                    : run,
+                ),
+              },
+            ]),
+          ),
+        }));
+        // From here on, every command either path sends is kept, and none is answered.
+        const kept = window as unknown as { commands: { type: string }[] };
+        kept.commands = [];
+        const keep = (command: { type: string }) => {
+          kept.commands.push(command);
+          return new Promise(() => {});
+        };
+        clawtrateFixture.invoke = keep;
+        clawtrateFixture.send = keep;
+      }, until);
+      const card = page.getByTestId("turn-error");
+      await expect(card.getByText("This turn hit a usage limit.", { exact: true })).toHaveCount(1);
+      const reset = card.getByText(/^The reported reset time is /);
+      await expect(reset).toHaveText("The reported reset time is 5:51 PM.");
+      await expect(page.getByTestId("used-up")).toHaveCount(0);
+      await expect(card.getByText(/Work|Max|Move to/)).toHaveCount(0);
+
+      // The reset passes with the card on screen, its clock ticking through it.
+      await page.clock.runFor(12 * 60_000);
+      await expect(reset).toHaveCount(0);
+      await expect(card.getByText("This turn hit a usage limit.", { exact: true })).toHaveCount(1);
+      expect(await commands(page)).toEqual([]);
     });
 
     test("used up with no other of the agent's: the chat says so, with no button", async ({

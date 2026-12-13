@@ -412,10 +412,13 @@ export function RunEnding({
   const { notRun, repeated, cause, title, reason, details, resentAway, ...planned } = refused
     ? { ...error, reason: run.error?.message ?? error.reason, details: null }
     : error;
-  // On the engine, a usage-limited turn the used-up card doesn't take (one that names no
-  // subscription, or whose subscription is no longer used up): the reason the record types, and
-  // the reset time it reported while that is still ahead. Nothing is named, moved or run from it.
-  const limited = connection?.engine === true && run.error?.kind === "usage-limit";
+  // On the engine, a usage-limited turn recorded before turns named their subscription: the reason
+  // the record types, and the reset time it reported while that is still ahead. Nothing is named,
+  // moved or run from it. A turn that names its subscription keeps the card as it was.
+  const limited =
+    connection?.engine === true &&
+    run.error?.kind === "usage-limit" &&
+    run.error.subscription === undefined;
   const limitResets =
     limited && run.error?.resetsAt !== undefined && run.error.resetsAt > now
       ? run.error.resetsAt

@@ -153,7 +153,7 @@ export const ranOn = (
  * A run its subscription's usage limit stopped, as the record says: the subscription the run ran
  * on, while it is still used up, until the time the run's failure gives (none given, for now);
  * still found after the bot moves off it. Null for any other run, one that names no subscription,
- * or once that reset is at or before `now`.
+ * or once that reset, or the subscription's own mark's, is at or before `now`.
  */
 export function usedUpOf(
   run: { error: { kind: string | null; resetsAt?: number; subscription?: string } | null },
@@ -163,6 +163,8 @@ export function usedUpOf(
   if (run.error?.kind !== "usage-limit") return null;
   const account = ranOn(run, accounts);
   if (account?.out === undefined) return null;
+  // Its mark's own reset passed, though the record held here hasn't been read since: not used up.
+  if (account.out.until !== null && account.out.until <= now) return null;
   const until = run.error.resetsAt ?? null;
   if (until !== null && until <= now) return null;
   return { account, until };
