@@ -1,17 +1,10 @@
 // Settings, opened with Cmd/Ctrl+, from any screen (bots.md section 7). Two
 // panes: the list of six sections, and the chosen one. A section is rows; a row
 // that holds more opens a page one level down, with a way back. Accounts comes
-// first; the Gateway opens on the connection and its one action, with the
-// connection's facts on its Details page. A modal dialog: focus stays inside it,
-// Escape closes it, and focus returns to where it was.
+// first; the Gateway lists the devices asking to pair. A modal dialog: focus
+// stays inside it, Escape closes it, and focus returns to where it was.
 
-import {
-  LOCAL_ROUTE_ONLY,
-  type AccountsState,
-  type Bot,
-  type ConnectionState,
-  type HostInfo,
-} from "@clawtrate/core";
+import type { AccountsState, Bot, ConnectionState, HostInfo } from "@clawtrate/core";
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
@@ -38,8 +31,7 @@ import {
   OpenOpenClawUpdates,
   UpdatesWithOpenClaw,
 } from "./bots/UpdateOpenClaw.tsx";
-import { failureTitle } from "./ConnectScreen.tsx";
-import { gatewayRowName, machineName } from "./format.ts";
+import { machineName } from "./format.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { DeviceRequestsList } from "./DeviceApproval.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
@@ -84,52 +76,11 @@ export function gatewayState(connection: ConnectionState): string {
   }
 }
 
-/**
- * The Gateway's first row: its state in words and its one action. Disconnect while connected or
- * trying again by itself, which stops the retries; Reconnect once it is stopped or failed and not
- * retrying; neither before there is anything to connect to.
- */
-export function gatewayRow(connection: ConnectionState): {
-  words: string;
-  action: "retry" | "suspend" | null;
-} {
+/** The connection's state in words, saying so while it is offline and trying again by itself. */
+export function gatewayWords(connection: ConnectionState): string {
   const state = gatewayState(connection);
-  const trying =
-    connection.status === "connected" ||
-    connection.status === "connecting" ||
-    connection.status === "reconnecting";
-  if (trying)
-    return { words: state === "Offline" ? "Offline, trying again" : state, action: "suspend" };
-  return {
-    words: state,
-    action: state === "Offline" || state === "Disconnected" ? "retry" : null,
-  };
-}
-
-/** The pane's error line: pairing rejected or expired, unreachable, protocol incompatible. */
-export function gatewayProblem(
-  connection: ConnectionState,
-): { title: string; message: string } | null {
-  const error = connection.error;
-  if (!error) return null;
-  if (error.code === "PROTOCOL_MISMATCH") {
-    return { title: "This gateway speaks another protocol", message: error.message };
-  }
-  if (error.code === "PAIRING_ENDED") {
-    return { title: failureTitle(error.code), message: error.message };
-  }
-  if (connection.status === "connected") return null;
-  // This computer's check refused the connection, or the address is This computer's own:
-  // nothing was unreachable, and no credential went.
-  if (error.code === "LOCAL_UNVERIFIED" || error.code === LOCAL_ROUTE_ONLY)
-    return {
-      title: "Not connected",
-      message: [error.message, error.hint].filter(Boolean).join(" "),
-    };
-  return {
-    title: "Can't reach the gateway",
-    message: [error.message, error.hint].filter(Boolean).join(" "),
-  };
+  const trying = connection.status === "connecting" || connection.status === "reconnecting";
+  return trying && state === "Offline" ? "Offline, trying again" : state;
 }
 
 export type SettingsSection = "accounts" | "general" | "computer" | "usage" | "gateway" | "updates";
@@ -137,10 +88,10 @@ type Section = SettingsSection;
 /** The sections Settings registers, in its order, each with the line search shows for it. */
 export const SETTINGS_SECTIONS: Array<[Section, string, string]> = [
   ["accounts", "Accounts", "Provider accounts the bots run on, and the default model"],
-  ["general", "General", "Thinking, commands, the turn time limit, other chats and quiet hours"],
+  ["general", "General", "Thinking, commands, the turn time limit and quiet hours"],
   ["computer", "Computer", "The machines the bots run on, and paired devices"],
   ["usage", "Usage", "Tokens, cost and warning budgets"],
-  ["gateway", "Gateway", "The connection to the gateway"],
+  ["gateway", "Gateway", "Device access requests"],
   ["updates", "Updates", "Clawtrate's own updates, and OpenClaw's on the gateway"],
 ];
 
@@ -158,11 +109,9 @@ export const sectionNameOn = (engine: boolean, id: SettingsSection, name: string
         : name;
 
 /** A page one level down: the section whose row opens it, and its heading. */
-export type SettingsPage = "models" | "otherchats" | "details" | "credits";
+export type SettingsPage = "models" | "credits";
 export const SETTINGS_PAGES: Record<SettingsPage, [Section, string]> = {
   models: ["accounts", "Default model"],
-  otherchats: ["general", "Other chats"],
-  details: ["gateway", "Details"],
   credits: ["updates", "Credits and licenses"],
 };
 
@@ -250,8 +199,6 @@ function SwitchRow({
   note,
   on,
   onToggle,
-  error = null,
-  testId = id,
 }: {
   id: string;
   label: string;
@@ -260,8 +207,6 @@ function SwitchRow({
   note: string;
   on: boolean;
   onToggle: () => void;
-  error?: string | null;
-  testId?: string | undefined;
 }) {
   const name = (
     <span>
@@ -287,16 +232,11 @@ function SwitchRow({
           aria-checked={on}
           aria-labelledby={`${id}-label`}
           aria-describedby={`${id}-note`}
-          data-testid={testId}
+          data-testid={id}
           onClick={onToggle}
         />
       </div>
       <InfoCard id={`${id}-note`}>{note}</InfoCard>
-      {error && (
-        <div className="form-error" role="alert">
-          {error}
-        </div>
-      )}
     </>
   );
 }
@@ -330,91 +270,6 @@ function ShownSwitches({ announce }: { announce: (text: string) => void }) {
         }}
       />
     </>
-  );
-}
-
-/** One of Other chats' switches: kept by the host, which may refuse a change. */
-function HostSwitch({
-  id,
-  label,
-  note,
-  on,
-  command,
-  said,
-  announce,
-  testId,
-}: {
-  id: string;
-  testId?: string;
-  label: string;
-  note: string;
-  on: boolean;
-  command: (on: boolean) => Parameters<ReturnType<typeof useCommand>>[0];
-  /** What is announced once it is on, and once it is off. */
-  said: [string, string];
-  announce: (text: string) => void;
-}) {
-  const send = useCommand();
-  const [error, setError] = useState<string | null>(null);
-  const toggle = () => {
-    const next = !on;
-    setError(null);
-    void send(command(next)).then(
-      () => announce(next ? said[0] : said[1]),
-      (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)),
-    );
-  };
-  return (
-    <SwitchRow
-      id={id}
-      testId={testId}
-      label={label}
-      note={note}
-      on={on}
-      onToggle={toggle}
-      error={error}
-    />
-  );
-}
-
-/**
- * Other chats: whether chats from Discord, Telegram and other channels are listed (F-519),
- * whether sessions other tools opened are (F-563), and whether the gateway's own bot is in the
- * sidebar (F-562). All off by default, and kept by the host.
- */
-function OtherChatsPane({ announce }: { announce: (text: string) => void }) {
-  const state = useClawtrateState();
-  return (
-    <div className="facts">
-      <HostSwitch
-        id="channel-chats"
-        label="Chats from channels"
-        note="Chats that reach a bot through Discord, Telegram, Slack, iMessage, WhatsApp, Signal or another channel. While it's off they stay out of the task list, its previews and its unread marks. A bot's main conversation always shows, with any channel messages the gateway puts in it."
-        on={state.showChannelChats === true}
-        command={(on) => ({ type: "setShowChannelChats", on })}
-        said={["Channel chats shown", "Channel chats hidden"]}
-        announce={announce}
-      />
-      <HostSwitch
-        id="other-tools"
-        testId="other-tool-sessions"
-        label="Sessions other tools started"
-        note="Sessions an API client, a scheduled routine or another tool started with a bot. While it's off they stay out of the task list, its previews and its unread marks. A routine's runs open from Routines, and one waiting for your approval or answer always shows."
-        on={state.showOtherToolSessions === true}
-        command={(on) => ({ type: "setShowOtherToolSessions", on })}
-        said={["Sessions from other tools shown", "Sessions from other tools hidden"]}
-        announce={announce}
-      />
-      <HostSwitch
-        id="gateway-bot"
-        label="The gateway's own bot"
-        note="Every gateway has a default bot: channel messages, other tools' calls and scheduled runs that name no bot land on it. While it's off and you have another bot, it stays out of the sidebar unless it is waiting on you."
-        on={state.showGatewayBot === true}
-        command={(on) => ({ type: "setShowGatewayBot", on })}
-        said={["The gateway's own bot shown", "The gateway's own bot hidden"]}
-        announce={announce}
-      />
-    </div>
   );
 }
 
@@ -504,41 +359,6 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
 /** ⌘, opens on the section last shown, Accounts the first time. */
 const SHOWN_LAST = "settings-section";
 
-/** The gateway row's one action; what failed is said under the row. */
-function GatewayConnectionButton({
-  action,
-  onFailed,
-}: {
-  action: "retry" | "suspend";
-  onFailed: (failure: string | null) => void;
-}) {
-  const send = useCommand();
-  const reconnect = action === "retry";
-  const apply = () => {
-    onFailed(null);
-    void send({ type: action }).then(
-      () => onFailed(null),
-      () =>
-        onFailed(
-          reconnect
-            ? "Could not reconnect to this gateway."
-            : "Could not disconnect from this gateway.",
-        ),
-    );
-  };
-  return (
-    <button
-      type="button"
-      className="button"
-      data-size="sm"
-      data-variant={reconnect ? "primary" : undefined}
-      onClick={apply}
-    >
-      {reconnect ? "Reconnect" : "Disconnect"}
-    </button>
-  );
-}
-
 export function Settings({
   connection,
   info,
@@ -606,16 +426,7 @@ export function Settings({
       dialogRef.current?.querySelector<HTMLElement>("#b-section-title")
     )?.focus();
   };
-  const [connectionFailure, setConnectionFailure] = useState<{
-    url: string | null;
-    text: string;
-  } | null>(null);
-  const gatewayUrl = connection.gatewayUrl;
   const state = gatewayState(connection);
-  const problem = gatewayProblem(connection);
-  const { action: rowAction, words: rowState } = gatewayRow(connection);
-  const deviceName =
-    info.deviceName ?? (info.kind === "desktop" ? "Clawtrate Desktop" : "Clawtrate Web");
   /** Settings › Updates' OpenClaw section, brought into view with focus on its heading. */
   const toOpenClaw = () => {
     const heading = dialogRef.current?.querySelector<HTMLElement>(`#${OPENCLAW_UPDATES_HEADING}`);
@@ -641,8 +452,7 @@ export function Settings({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // An action replaces its own button (Disconnect gives way to Reconnect, and
-  // back), which drops focus out of the dialog. Put it on the action that took
+  // An action that replaces its own button drops focus out of the dialog. Put it on the action that took
   // its place, or on Close, so focus and Escape stay in the dialog.
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -752,102 +562,12 @@ export function Settings({
       <BackIcon />
     </button>
   );
-  // The Gateway's first level: this gateway (its state, Details, and its one action), and a failed
-  // connection and the devices asking under the card.
-  const gatewayName = gatewayRowName(connection);
+  // The Gateway's first level: the devices asking for approval.
   const gatewayPane = (
     <div className="settings-cards">
-      <h4 className="b-group">This gateway</h4>
-      <div className="facts settings-card">
-        <div className="settings-card-row settings-gateway-row">
-          <span className="settings-card-text">
-            <span className="settings-card-title" title={gatewayName}>
-              {gatewayName}
-            </span>
-          </span>
-          <span className="settings-state" data-testid="gateway-state">
-            <span className="status-dot" data-status={dot} aria-hidden="true" />
-            {rowState}
-          </span>
-          <button
-            type="button"
-            className="settings-card-open settings-card-more"
-            data-page="details"
-            onClick={() => openPage("details")}
-          >
-            Details
-            <ChevronIcon />
-          </button>
-        </div>
-        {rowAction && (
-          <div className="settings-card-row">
-            <span className="settings-card-text">
-              <span className="settings-card-title">
-                {rowAction === "retry" ? "Reconnect" : "Disconnect"}
-              </span>
-              {rowAction === "suspend" && <small>Stop using this gateway on this device.</small>}
-            </span>
-            <span className="settings-actions">
-              <GatewayConnectionButton
-                action={rowAction}
-                onFailed={(text) =>
-                  setConnectionFailure(text === null ? null : { url: gatewayUrl, text })
-                }
-              />
-            </span>
-          </div>
-        )}
-      </div>
-      {connectionFailure?.url === gatewayUrl && (
-        <div className="form-error" role="alert">
-          {connectionFailure.text}
-        </div>
-      )}
-      {problem && (
-        <div className="form-error" role="alert" data-testid="gateway-problem">
-          <strong>{problem.title}</strong>
-          {problem.message}
-        </div>
-      )}
       {/* Devices waiting for approval (setup-effortless.md §5). */}
       <DeviceRequestsList />
     </div>
-  );
-
-  // Details: everything else about the connection, for when it is asked for.
-  const detailsPane = (
-    <>
-      <dl className="facts" data-testid="gateway-facts">
-        <div>
-          <dt>Address</dt>
-          <dd title={connection.gatewayUrl ?? undefined}>{connection.gatewayUrl ?? "None yet"}</dd>
-        </div>
-        <div>
-          <dt>This device</dt>
-          <dd>
-            {deviceName}
-            {connection.deviceId ? ` · ${connection.deviceId.slice(0, 8)}` : ""}
-          </dd>
-        </div>
-        <div>
-          <dt>Granted scopes</dt>
-          <dd data-testid="granted-scopes" className="b-wrap-value">
-            {connection.status === "connected" && connection.scopes.length > 0
-              ? connection.scopes.join(", ")
-              : "None while not connected"}
-          </dd>
-        </div>
-        {connection.serverVersion && (
-          <div>
-            <dt>Gateway</dt>
-            <dd>
-              OpenClaw {connection.serverVersion}
-              {connection.protocol !== null ? ` · protocol ${connection.protocol}` : ""}
-            </dd>
-          </div>
-        )}
-      </dl>
-    </>
   );
 
   // On the engine this section is Machines: where the bots live, the other machines, and phones.
@@ -857,7 +577,7 @@ export function Settings({
     hereState: (
       <span className="settings-state" data-testid="gateway-state">
         <span className="status-dot" data-status={dot} aria-hidden="true" />
-        {connection.status === "connected" ? "Running" : rowState}
+        {connection.status === "connected" ? "Running" : gatewayWords(connection)}
       </span>
     ),
     toNav,
@@ -869,13 +589,7 @@ export function Settings({
     if (page !== null) {
       const title = SETTINGS_PAGES[page][1];
       const shown =
-        page === "models"
-          ? openClawPages.models
-          : page === "otherchats"
-            ? { body: <OtherChatsPane announce={announce} />, foot: null }
-            : page === "credits"
-              ? { body: <CreditsPane />, foot: null }
-              : { body: detailsPane, foot: null };
+        page === "models" ? openClawPages.models : { body: <CreditsPane />, foot: null };
       return { title, back: pageBack, body: shown.body, foot: shown.foot };
     }
     switch (section) {
@@ -918,20 +632,6 @@ export function Settings({
                 <ShownSwitches announce={announce} />
                 <TurnLimitRow announce={announce} />
               </div>
-              {/* None of these rows is the engine's. */}
-              {!engine && (
-                <>
-                  <h4 className="b-group">Bots</h4>
-                  <div className="facts settings-card">
-                    <OpenRow
-                      name={SETTINGS_PAGES.otherchats[1]}
-                      line="Chats from channels and from other tools."
-                      page="otherchats"
-                      onOpen={() => openPage("otherchats")}
-                    />
-                  </div>
-                </>
-              )}
               <QuietHoursRow announce={announce} />
             </div>
           ),

@@ -17,8 +17,6 @@
     - button "About Turn time limit"
     - text: Stops a turn started on this device when it runs this long.
     - spinbutton "Turn time limit minutes": "50"
-    - heading "Bots" [level=4]
-    - button "Other chats": Other chats Chats from channels and from other tools.
   - status
 - region "Conversation":
   - button "Back to bots"

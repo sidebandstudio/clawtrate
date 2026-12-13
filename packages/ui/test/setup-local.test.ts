@@ -1,8 +1,7 @@
 // "This computer" with local connect (docs/design/setup-effortless.md §3): what the look couldn't
-// prove is said plainly, and a reconnect refused after setup says why in Settings.
-import { initialState, PROOF_REFUSAL_LINES } from "@clawtrate/core";
+// prove is said plainly.
+import { PROOF_REFUSAL_LINES } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { gatewayProblem } from "../src/Settings.tsx";
 
 const PORT = 19940;
 
@@ -22,26 +21,5 @@ describe("the words of a refusal", () => {
     );
     for (const line of Object.values(PROOF_REFUSAL_LINES).map((words) => words(PORT)))
       expect(line).not.toMatch(/isn't the OpenClaw|isn't the copy|is OpenClaw|another gateway/);
-  });
-});
-
-describe("a reconnect refused after setup finished", () => {
-  const refusal = PROOF_REFUSAL_LINES["not-gateway"](PORT);
-  const connection = {
-    ...initialState.connection,
-    status: "error" as const,
-    gatewayUrl: `ws://127.0.0.1:${PORT}`,
-    error: {
-      code: "LOCAL_UNVERIFIED",
-      message: refusal,
-      hint: "Choose This computer to connect to it again, or use Advanced.",
-    },
-  };
-
-  it("F-602: with bots kept, Settings says the same", () => {
-    expect(gatewayProblem(connection)).toEqual({
-      title: "Not connected",
-      message: `${refusal} Choose This computer to connect to it again, or use Advanced.`,
-    });
   });
 });
