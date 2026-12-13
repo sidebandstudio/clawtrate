@@ -313,20 +313,15 @@ const NEVER = "This never runs in the next eight years.";
 export function problems(
   draft: Draft,
   now: number,
-  textLocked = false,
-  /** On the engine, the machine the routine runs on: its own text limit, and its name. */
-  on?: string,
+  /** The machine the routine runs on, as words name it. */
+  on: string,
 ): Problems {
   const out: Problems = {};
   if (!draft.name.trim()) out.name = "Give it a name.";
   else if (draft.name.trim().length > MAX_NAME_CHARS)
     out.name = `Keep the name to ${MAX_NAME_CHARS} characters.`;
-  if (!textLocked && !draft.text.trim()) out.text = "Say what it should do.";
-  else if (
-    on !== undefined &&
-    !textLocked &&
-    new TextEncoder().encode(draft.text).length > MAX_ENGINE_ROUTINE_TEXT_BYTES
-  )
+  if (!draft.text.trim()) out.text = "Say what it should do.";
+  else if (new TextEncoder().encode(draft.text).length > MAX_ENGINE_ROUTINE_TEXT_BYTES)
     out.text = "This instruction is longer than a routine can hold. Shorten it to save a change.";
   if (draft.locked) return out;
   if (draft.cron.trim()) {
@@ -335,7 +330,7 @@ export function problems(
         out.cron = FLOOR;
       else if (nextRuns(draft, now).length === 0) out.cron = NEVER;
     } catch (error) {
-      out.cron = `${on === undefined ? "The gateway" : atStart(on)} can't read this: ${(error as Error).message}`;
+      out.cron = `${atStart(on)} can't read this: ${(error as Error).message}`;
     }
     return out;
   }
