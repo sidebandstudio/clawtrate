@@ -370,6 +370,7 @@ describe("a sign-in's start, stop and code, and Check again, while the link is d
       { type: "stopAgentSignIn", agent: "claude", away: true, ...at },
       { type: "sendAgentSignInCode", agent: "claude", code: "made-up-code-9f", ...at },
       { type: "refreshAccounts", again: "codex", ...at },
+      { type: "refreshAccounts", ...at },
     ];
   };
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -483,7 +484,7 @@ describe("a sign-in's start, stop and code, and Check again, while the link is d
     ]);
   });
 
-  it("never sends a code again that went before a drop, on the next target or the same engine", async () => {
+  it("never sends a code or a stamped look again that went before a drop, on the next target or the same engine", async () => {
     const { client, session, sockets } = hand(false);
     await client.connect({ url: URL });
     sockets[0]!.open();
@@ -495,16 +496,25 @@ describe("a sign-in's start, stop and code, and Check again, while the link is d
       code: "made-up-code-9f",
       stamp: here,
     });
+    const looks = [
+      session.apply({ type: "refreshAccounts", stamp: here }),
+      session.apply({ type: "refreshAccounts", again: "codex", stamp: here }),
+    ];
     await settle();
-    expect(signInCalls(sockets[0]!)).toEqual([
+    expect(sockets[0]!.calls()).toEqual([
       ["agent.sign-in.code", { agent: "claude", code: "made-up-code-9f" }],
+      ["agents.look", {}],
+      ["agents.look", { subscription: "codex", again: true }],
     ]);
     sockets[0]!.drop();
     await expect(code).rejects.toBeInstanceOf(OutcomeUnknownError);
+    for (const look of looks) await expect(look).rejects.toBeInstanceOf(OutcomeUnknownError);
+    // The host's next target welcomes the same engine: nothing that went on the first goes again.
     await client.connect({ url: URL });
+    expect(gatewayStamp(client.state.connection)).toEqual({ ...here, target: here.target + 1 });
     sockets[1]!.open();
     sockets[1]!.welcome(ENGINE);
     await settle();
-    expect(signInCalls(sockets[1]!)).toEqual([]);
+    expect(sockets[1]!.calls()).toEqual([]);
   });
 });
