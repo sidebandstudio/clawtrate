@@ -5,7 +5,8 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
 /** Takes the work items' times back out, for a test that stands in for a record from before them. */
-export const BEFORE_ITEM_TIMES = "ALTER TABLE items DROP COLUMN started_at; ALTER TABLE items DROP COLUMN ended_at;";
+export const BEFORE_ITEM_TIMES =
+  "ALTER TABLE items DROP COLUMN started_at; ALTER TABLE items DROP COLUMN ended_at;";
 
 /** Takes the started tasks' bindings back out, for a test that stands in for a record from before them. */
 export const BEFORE_HANDOFFS = `${BEFORE_ITEM_TIMES} DROP TABLE handoffs;`;
