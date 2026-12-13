@@ -3,7 +3,9 @@ import { createStore, gatewayStamp, initialState, type Bot, type Task } from "@c
 import { createElement, useContext, useState, type ComponentProps } from "react";
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { EngineSocket } from "@clawtrate/engine-client";
 import { createDrafts } from "../src/drafts.ts";
+import { engineCodes } from "../src/engine-join.ts";
 import { memoryStorage } from "./fixtures/waits.ts";
 import { App } from "../src/App.tsx";
 import { SwipeBack } from "../src/components/SwipeBack.tsx";
@@ -30,7 +32,8 @@ const native = vi.hoisted(() => ({
   reduce: true,
   read: vi.fn(),
   appChanged: null as ((status: string) => void) | null,
-  cancelSetup: vi.fn(async () => {}),
+  /** The runtime's cancel: true when the code page stays to say the code went. */
+  cancelSetup: vi.fn(async (): Promise<boolean | void> => {}),
   /** The notification tap that launched the app, and the one listening for taps since. */
   launchTap: null as Tap | null,
   tapped: null as ((tap: Tap) => void) | null,
@@ -542,6 +545,72 @@ describe("F-618: the left-edge back gesture", () => {
     await act(async () => native.appChanged?.("background"));
     expect(native.cancelSetup).toHaveBeenCalledOnce();
     expect(host(root, "Welcome")).toHaveLength(1);
+  });
+
+  it("F-507: background cuts an active join short after its hello, once, and the code page stays to say the code went", async () => {
+    // A join under way, as the code page starts it: its socket opens, takes the hello and never
+    // answers. The runtime's cancel is the real one of these codes.
+    const code = "ABCDEFGHIJKLMNOPQRST";
+    const link = `clawtrate://pair?host=127.0.0.1:47123&code=${code}`;
+    let hellos = 0;
+    const socket: EngineSocket = {
+      readyState: 0,
+      send: () => void hellos++,
+      close: () => {},
+      onopen: null,
+      onmessage: null,
+      onclose: null,
+      onerror: null,
+    };
+    const codes = engineCodes({
+      open: () => {
+        // It opens once the client has taken it.
+        void Promise.resolve().then(() => {
+          (socket as { readyState: number }).readyState = 1;
+          socket.onopen?.({} as never);
+        });
+        return socket;
+      },
+      deviceModel: () => "iPhone18,3",
+      loopback: true,
+      joined: async () => {},
+      learn: () => {},
+    });
+    native.cancelSetup.mockImplementation(() => codes.cancel());
+    try {
+      client.store.set(initialState);
+      const { root } = await draw();
+      await act(async () => host(root, "Welcome")[0]!.props.onCode("paste"));
+      const found = codes.inspect(link);
+      if (!("review" in found)) throw new Error(`not a review: ${found.problem}`);
+      const joining = found.review.redeem();
+      for (let wait = 0; hellos === 0 && wait < 50; wait++)
+        await new Promise<void>((resolve) => setTimeout(() => resolve(), 10));
+      expect(hellos).toBe(1);
+
+      await act(async () => native.appChanged?.("inactive"));
+      expect(native.cancelSetup).not.toHaveBeenCalled();
+      await act(async () => native.appChanged?.("background"));
+      expect(native.cancelSetup).toHaveBeenCalledOnce();
+      // The cancel says the page stays, and the join ends as dropped after its hello.
+      await expect(native.cancelSetup.mock.results[0]!.value).resolves.toBe(true);
+      await expect(joining).resolves.toBe("join-dropped");
+      expect(host(root, "SetupCodeEntry")).toHaveLength(1);
+      expect(host(root, "Welcome")).toHaveLength(0);
+      expect(hellos).toBe(1);
+      // Nothing of the code or its link is on the page.
+      const page = root
+        .findAll(() => true)
+        .flatMap((node) => [
+          ...Object.values(node.props).filter((value) => typeof value === "string"),
+          ...node.children.filter((child) => typeof child === "string"),
+        ])
+        .join("\n");
+      expect(page.includes(code)).toBe(false);
+      expect(page.includes("clawtrate://")).toBe(false);
+    } finally {
+      native.cancelSetup.mockImplementation(async () => {});
+    }
   });
 
   it("reveals the same covered chat and Search results, then returns to Home", async () => {

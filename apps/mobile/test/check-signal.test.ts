@@ -9,6 +9,7 @@ const io = vi.hoisted(() => {
   const device = "41D5162E-6110-4853-98C5-0B53076DE619";
   const name = `Clawtrate checks ${"11".repeat(24)}`;
   const simulator = { interruptCreate: false, duplicate: false };
+  const engineClose = vi.fn(async () => {});
   const titles = [
     "the iOS app > F-535: bot pictures",
     "the iOS app > F-059: context use",
@@ -28,6 +29,13 @@ const io = vi.hoisted(() => {
     device,
     name,
     simulator,
+    titles,
+    serveEngine: vi.fn(async () => ({
+      url: "ws://127.0.0.1:47002",
+      credential: "check-signal-engine",
+      close: engineClose,
+    })),
+    engineClose,
     execFileSync: vi.fn((_command: string, args: string[]) => {
       if (args[0] === "list") {
         const pattern = args
@@ -115,8 +123,9 @@ vi.mock("../scripts/build.ts", () => ({
   BUNDLE_ID: "dev.clawtrate.mobile",
 }));
 vi.mock("../scripts/xcode.ts", () => ({ findDeveloperDir: () => "/check-signal/Xcode" }));
+vi.mock("../simulator/engine-fixture.ts", () => ({ serveEngine: io.serveEngine }));
 
-import { jobPattern } from "../simulator/jobs.ts";
+import { JOBS, jobPattern } from "../simulator/jobs.ts";
 import { main } from "../scripts/check.ts";
 
 describe("the Simulator check stopped early", () => {
@@ -200,6 +209,33 @@ describe("the Simulator check stopped early", () => {
       expect(calls()).toContainEqual(gatewayCommand("start", withPictures));
     },
   );
+
+  it("runs the one numbered job on the engine: its titles, the engine started and closed, and no gateway started", async () => {
+    const legacy = io.titles.splice(0);
+    io.titles.push(
+      "the iOS app > on the engine: F-003 F-009: connecting, can't reach and Machines",
+      "the iOS app > on the engine: F-648: Regenerate name",
+    );
+    try {
+      expect(JOBS).toHaveLength(1);
+      expect(JOBS[0]!.every((entry) => entry.startsWith("on the engine:"))).toBe(true);
+      for (const entry of JOBS[0]!)
+        expect(
+          io.titles.filter((title) => title.startsWith(`the iOS app > ${entry}`)),
+        ).toHaveLength(1);
+      expect(await main([`--testNamePattern=${jobPattern(1)}`])).toBe(130);
+      expect(io.serveEngine).toHaveBeenCalledOnce();
+      expect(io.engineClose).toHaveBeenCalled();
+      expect(calls()).not.toContainEqual(gatewayCommand("start"));
+      expect(
+        calls().filter(
+          ([command, args]) => command === process.execPath && (args as string[])[1] === "start",
+        ),
+      ).toEqual([]);
+    } finally {
+      io.titles.splice(0, io.titles.length, ...legacy);
+    }
+  });
 
   it("starts no driver after a SIGINT that comes while it finds its loopback port, and removes only its own device and instance", async () => {
     io.spawn.mockImplementation(() => {
