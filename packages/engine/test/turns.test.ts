@@ -204,6 +204,58 @@ describe("turns", () => {
     expect(shown.task?.status).toBe("done");
   });
 
+  it("keeps a turn's reasoning, in order among its work, in the snapshot and an earlier page, through a restart", async () => {
+    const thinking = (id: string, detail: string) =>
+      ({
+        type: "work",
+        id,
+        kind: "thinking",
+        title: "Thinking",
+        detail,
+        status: "completed",
+      }) as const;
+    const path = recordPath();
+    const { record, worker } = engine(
+      new ScriptedAgent({
+        turns: [
+          [
+            thinking("r1", "The soil looks dry."),
+            { type: "work", id: "w1", kind: "command", title: "ls beds", status: "completed" },
+            thinking("r2", "The north bed is driest."),
+            { type: "say", pieces: ["Watered."] },
+          ],
+          [{ type: "say", pieces: ["Hello"] }],
+        ],
+      }),
+      path,
+    );
+    const taskId = taskIdOf(createTask(record));
+    const first = turnOf(send(record, taskId, "Check the beds"));
+    await worker.drain();
+    send(record, taskId);
+    await worker.drain();
+    const expected = [
+      { id: "r1", kind: "thinking", detail: "The soil looks dry.", ordinal: 1 },
+      { id: "w1", kind: "command", ordinal: 2 },
+      { id: "r2", kind: "thinking", detail: "The north bed is driest.", ordinal: 3 },
+    ];
+    const reads = (kept: EngineRecord) => {
+      const ofFirst = (items: readonly { turnId: string }[]) =>
+        items.filter((item) => item.turnId === first);
+      const snapshot = kept.snapshot(taskId);
+      const before = snapshot.messages.at(-2)!.id;
+      const earlier = kept.readers()["task.history"]!({ taskId, before, limit: 50 });
+      if (earlier === undefined || !("value" in earlier)) throw new Error(JSON.stringify(earlier));
+      return [
+        ofFirst(snapshot.items),
+        ofFirst((earlier.value as { items: { turnId: string }[] }).items),
+      ];
+    };
+    expect(reads(record)).toMatchObject([expected, expected]);
+    record.close();
+    expect(reads(testRecord(path))).toMatchObject([expected, expected]);
+  });
+
   it("stops a turn in the middle, closes what it left open, and a second stop does nothing", async () => {
     const agent = new ScriptedAgent({
       turns: [
