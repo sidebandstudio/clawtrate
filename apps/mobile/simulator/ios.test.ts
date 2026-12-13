@@ -5545,7 +5545,12 @@ describe("the iOS app", () => {
         await steps(`${name}-away`, [{ pressKey: "home" }]);
         simctlOnce(["push", env.device, env.bundle, file]);
         const banner = { text: `.*${lit(words)}.*` };
-        await steps(`${name}-tap`, [waitFor(banner, 30_000), tap(banner)]);
+        // Its banner is gone before Maestro starts looking; Notification Center keeps it.
+        await steps(`${name}-tap`, [
+          { swipe: { start: "15%,1%", end: "15%,70%", duration: 600 } },
+          waitFor(banner, 30_000),
+          tap(banner),
+        ]);
       };
       const asking = { text: ".*Would Like to Send You Notifications.*" };
       // iOS keeps the answer until the app is deleted: it shows a notification once allowed.
