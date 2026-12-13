@@ -15,7 +15,9 @@ import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { PhoneCodeSheet, PHONE_SHEET_WORDS, type ShownPhoneCode } from "../PhoneCodeSheet.tsx";
+import { useMachineChange } from "../machine-change.ts";
 import {
+  phoneRowKey,
   phoneSheetKey,
   ThisMacPhoneCards,
   ThisMacSharing,
@@ -374,7 +376,7 @@ export function MachinePhoneRow({
  * code sheet, with the phone that joined with it as that engine says it; what stopped it in the
  * row's grey line with its one button. The code is kept only in the sheet.
  */
-function MachinePhone({ name }: { name: string }) {
+function MachinePhone({ name, owner }: { name: string; owner: string }) {
   const bridge = useBridge();
   const { connection } = useClawtrateState();
   const [code, setCode] = useState<MadeCode | null>(null);
@@ -382,15 +384,22 @@ function MachinePhone({ name }: { name: string }) {
   const [refused, setRefused] = useState<Refused | "failed" | null>(null);
   // Only the newest ask's answer is taken; a closed sheet takes none.
   const asked = useRef(0);
+  // Another owner (`phoneSheetKey`) closes the sheet, and nothing asked before it is taken after.
+  const stillOwned = useMachineChange(owner, () => {
+    setCode(null);
+    setAsking(false);
+    setRefused(null);
+  });
   const run = connection.machine?.run;
   // Install again is a setup run: the row waits on it.
   const busy = asking || (run?.name === name && run.status === "running");
   const stop = refused === null ? null : refusalOf(refused, name);
   const make = (retry: boolean) => {
     const mine = ++asked.current;
+    const still = stillOwned;
     setAsking(true);
     const answered = (answer: OtherComputerPhoneCode) => {
-      if (mine !== asked.current) return;
+      if (mine !== asked.current || !still()) return;
       setAsking(false);
       // A code opens the sheet; what stopped it closes the sheet and says so on the row.
       setCode(answer.kind === "made" ? answer : null);
@@ -433,9 +442,10 @@ function MachinePhone({ name }: { name: string }) {
             onRemove={(phone) => {
               // Its answer closes only the sheet it was pressed on: not one opened since.
               const sheet = asked.current;
+              const still = stillOwned;
               return bridge.invoke({ type: "machinePhoneRemove", deviceId: phone.deviceId }).then(
                 (answer) => {
-                  if (answer.kind === "removed" && sheet === asked.current) close();
+                  if (answer.kind === "removed" && sheet === asked.current && still()) close();
                   return answer.kind;
                 },
                 () => "failed" as const,
@@ -524,13 +534,18 @@ export function MachinePage({
             // This Mac's own engine: a code for the same Wi-Fi, then Sharing under it.
             <>
               <ThisMacPhoneCards
-                key={phoneSheetKey(connection, machine.name)}
+                key={phoneRowKey(connection, machine.name)}
                 connection={connection}
+                owner={phoneSheetKey(connection, machine.name)}
               />
               <ThisMacSharing connection={connection} />
             </>
           ) : machine.kind === "ssh" ? (
-            <MachinePhone key={phoneSheetKey(connection, machine.name)} name={machine.name} />
+            <MachinePhone
+              key={phoneRowKey(connection, machine.name)}
+              name={machine.name}
+              owner={phoneSheetKey(connection, machine.name)}
+            />
           ) : (
             <div className="facts settings-card">
               <NotYetRow />

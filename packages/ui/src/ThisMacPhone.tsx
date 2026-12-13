@@ -6,6 +6,7 @@
 
 import type { ConnectionState, HostInfo, PhoneWifiCode } from "@clawtrate/core";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useMachineChange } from "./machine-change.ts";
 import { useBridge } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { ChevronIcon } from "./icons.tsx";
@@ -123,9 +124,9 @@ export const joinedWith = (
 
 /**
  * Whose a phone's code sheet is (F-506): the engine verified, the address and the connection to it,
- * the manage grant, and the machine. The part of the page that makes codes is keyed on it, so a
- * change of any of them closes the whole sheet, its question and any code still being made; a
- * fresh press makes a fresh one.
+ * the manage grant, and the machine. A change of any of them closes the whole sheet, its question
+ * and any code still being made, and nothing begun before it is taken after, even back on the same
+ * one (`useMachineChange`); a fresh press makes a fresh sheet. The row's Make a code stays as it is.
  */
 export const phoneSheetKey = (connection: ConnectionState, machine: string) =>
   JSON.stringify([
@@ -135,6 +136,13 @@ export const phoneSheetKey = (connection: ConnectionState, machine: string) =>
     connection.canAdmin,
     machine,
   ]);
+
+/**
+ * The row that makes a phone's code, as a whole: the same through a new welcome from the same
+ * engine, so its Make a code keeps focus; another engine, address, grant or machine is another row.
+ */
+export const phoneRowKey = (connection: ConnectionState, machine: string) =>
+  JSON.stringify([connection.gatewayId, connection.target, connection.canAdmin, machine]);
 
 /**
  * The phone that joined with the code on a sheet (F-506): named by the engine's notice for that
@@ -177,10 +185,21 @@ function useWifiCode() {
  * Settings › Computer: Connect a phone. With the Wi-Fi listening its button makes the code, then
  * opens the sheet on it; else the sheet opens on the Wi-Fi to turn on, or on why it doesn't listen.
  */
-export function ThisMacPhoneCards({ connection }: { connection: ConnectionState }) {
+export function ThisMacPhoneCards({
+  connection,
+  owner,
+}: {
+  connection: ConnectionState;
+  /** Whose the sheet is (`phoneSheetKey`): another closes it, and drops a code being made. */
+  owner: string;
+}) {
   const makeCode = useWifiCode();
   const [making, setMaking] = useState(false);
   const [opened, setOpened] = useState<WifiScreen | null>(null);
+  const stillOwned = useMachineChange(owner, () => {
+    setMaking(false);
+    setOpened(null);
+  });
   const press = () => {
     if (making) return;
     if (connection.lan?.listening !== true) {
@@ -188,7 +207,9 @@ export function ThisMacPhoneCards({ connection }: { connection: ConnectionState 
       return setOpened(problem ? { kind: "problem", answer: problem } : { kind: "offer" });
     }
     setMaking(true);
+    const still = stillOwned;
     void makeCode().then((screen) => {
+      if (!still()) return;
       setMaking(false);
       setOpened(screen);
     });

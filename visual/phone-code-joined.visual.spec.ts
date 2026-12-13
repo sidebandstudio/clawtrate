@@ -7,7 +7,9 @@
 // address, manage grant or machine closes the whole sheet and Remove's question, sends nothing, and
 // a code or a Remove answered after it touches nothing; a fresh press works as ever. On the same
 // connection, a Remove that failed or was answered after its sheet closed never reaches the next
-// sheet. Every name, id and code is made up.
+// sheet. A new welcome from the same engine with no sheet open leaves Make a code, and any other
+// control, with its focus; another engine, address, grant or machine carries no focus to it. Every
+// name, id and code is made up.
 import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
@@ -223,6 +225,39 @@ async function removeConfirmed(page: Page, sheet: Locator) {
   await sheet.getByRole("button", { name: "Remove" }).click();
   await page.getByTestId("phone-remove").getByRole("button", { name: "Remove" }).click();
 }
+
+/** The row's Make a code, with no sheet open. */
+const launcher = (page: Page, use: Use) =>
+  page.getByTestId(use.card).getByRole("button", { name: "Make a code", exact: true });
+
+/**
+ * Marks `target` as the one to keep, gives it focus, and from now on records every focus that
+ * leaves anything; answers what scrolls the page around it and how far.
+ */
+async function keepFocus(target: Locator) {
+  await target.evaluate((element: HTMLElement) => {
+    element.dataset.kept = "";
+    element.focus();
+    const w = window as unknown as { focusOuts: string[] };
+    w.focusOuts = [];
+    document.addEventListener("focusout", (event) =>
+      w.focusOuts.push((event.target as HTMLElement).tagName),
+    );
+  });
+  await expect(target).toBeFocused();
+}
+const focusOuts = (page: Page) =>
+  page.evaluate(() => (window as unknown as { focusOuts: string[] }).focusOuts);
+/** How far each scrolled box on the page is scrolled. */
+const scrolls = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("*")]
+      .filter((element) => element.scrollTop > 0)
+      .map((element) => element.scrollTop),
+  );
+/** Whether the element marked to keep, the same one, has focus. */
+const keptFocused = (page: Page) =>
+  page.evaluate(() => document.activeElement?.hasAttribute("data-kept") === true);
 
 const removed = (page: Page) =>
   page.evaluate(() => (window as unknown as { removed: string[] }).removed);
@@ -470,6 +505,57 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         expect(await removed(page)).toEqual(["device-a"]);
         expect(await asked(page)).toBe(2);
       });
+
+      test("a new welcome from the same engine with no sheet open: Make a code keeps its focus, the page its scroll, and nothing is sent", async ({
+        page,
+      }) => {
+        await open(page, use);
+        await keepFocus(launcher(page, use));
+        const scrolled = await scrolls(page);
+        const codes = await asked(page);
+        await change(page, "new hello", use.machine);
+        await page.waitForTimeout(200);
+        expect(await keptFocused(page)).toBe(true);
+        expect(await focusOuts(page)).toEqual([]);
+        expect(await scrolls(page)).toEqual(scrolled);
+        expect(await asked(page)).toBe(codes);
+        expect(await removed(page)).toEqual([]);
+        await noSheet(page, use);
+      });
+
+      test("a new welcome from the same engine: another control keeps its focus", async ({
+        page,
+      }) => {
+        const settings = await open(page, use);
+        const other = settings
+          .getByTestId("machine-page")
+          .getByRole("button")
+          .filter({ hasNotText: "Make a code" })
+          .first();
+        await keepFocus(other);
+        await change(page, "new hello", use.machine);
+        await page.waitForTimeout(200);
+        expect(await keptFocused(page)).toBe(true);
+        expect(await focusOuts(page)).toEqual([]);
+        expect(await asked(page)).toBe(0);
+      });
+
+      for (const which of [
+        "another engine",
+        "another address",
+        "no manage grant",
+        "another machine",
+      ] as const)
+        test(`${which} with no sheet open: Make a code's focus is not carried to it`, async ({
+          page,
+        }) => {
+          await open(page, use);
+          await keepFocus(launcher(page, use));
+          await change(page, which, use.machine);
+          await page.waitForTimeout(200);
+          expect(await keptFocused(page)).toBe(false);
+          expect(await asked(page)).toBe(0);
+        });
 
       test("returning to the earlier engine and address restores nothing", async ({ page }) => {
         await open(page, use);
