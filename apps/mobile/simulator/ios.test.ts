@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import {
   AVATAR_BALL,
   AVATAR_COLORS,
@@ -103,6 +104,8 @@ import { scriptedPicture } from "../../../tools/dev-gateway/src/scripted-images.
 import { trailMap } from "../../../tools/dev-gateway/src/seed-files.ts";
 import { LOOKED_AT_TEXT } from "../../../tools/dev-gateway/src/scenarios.ts";
 import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
+import { sealBrief, type PushKey } from "../../../packages/engine/src/devices/brief.ts";
+import { apnsPayload } from "../../../packages/push-sender/src/handler.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
 import { SAMPLE_REPLY } from "../src/sample-bots.ts";
@@ -5498,6 +5501,73 @@ describe("the iOS app", () => {
         waitFor({ text: ".*And the roses\\?.*" }, 30_000),
         notSee(asking),
       ]);
+    },
+  );
+
+  it(
+    "on the engine: F-698: on iPhone, a push through the notification service extension is titled with the bot's name and says the fixed words while Show what bots say is off",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const [juniper] = await engineBots(engine.url, engine.credential, ["Juniper"]);
+      const sender = createServer((request, response) => {
+        request.resume();
+        request.on("end", () =>
+          response
+            .writeHead(200, { "content-type": "application/json" })
+            .end(JSON.stringify({ address: "address-1" })),
+        );
+      });
+      await new Promise<void>((resolve) => sender.listen(0, "127.0.0.1", resolve));
+      onTestFinished(() => new Promise<void>((resolve) => sender.close(() => resolve())));
+      const { port } = sender.address() as { port: number };
+      reinstall();
+      launch({ fresh: true, engine: true, push: `http://127.0.0.1:${port}` });
+      await steps("brief-allowed", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${juniper}` }, 60_000),
+        tap({ id: `bot-${juniper}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+        typeInto("composer-field", "Water the beds"),
+        tap({ id: "send" }),
+        waitFor({ text: ".*Would Like to Send You Notifications.*" }, 30_000),
+        tap({ text: "Allow" }),
+        waitFor(lit(ENGINE_REPLY), 120_000),
+      ]);
+      // The key this install gave the engine with its address, as the engine keeps it.
+      const record = new DatabaseSync(join(engine.home, "record.sqlite"), { readOnly: true });
+      const kept = await until(
+        "the phone's brief key on the engine",
+        async () =>
+          record
+            .prepare(
+              "SELECT push_key_json AS key FROM devices WHERE push_key_json IS NOT NULL ORDER BY created_at DESC",
+            )
+            .get()?.key,
+        30_000,
+      );
+      const engineId = record
+        .prepare("SELECT value FROM meta WHERE key = 'engine_id'")
+        .get()?.value;
+      record.close();
+      const payload = apnsPayload({
+        kind: "finished",
+        engineId: String(engineId),
+        botId: juniper!,
+        taskId: "task-1",
+        brief: sealBrief(JSON.parse(String(kept)) as PushKey, "Watered the beds by the gate."),
+      });
+      const file = join(mkdtempSync(join(tmpdir(), "brief-push-")), "push.json");
+      writeFileSync(file, JSON.stringify(payload));
+      await steps("brief-away", [{ pressKey: "Home" }, notSee({ id: "composer-field" })]);
+      simctlOnce(["push", env.device, env.bundle, file]);
+      await steps("brief-off", [
+        waitFor({ text: ".*Juniper.*" }, 30_000),
+        waitFor({ text: ".*Finished\\..*" }, 10_000),
+        notSee({ text: ".*Watered the beds by the gate.*" }),
+      ]);
+      await shoot("brief-off-banner");
     },
   );
 

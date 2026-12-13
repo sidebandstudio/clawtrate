@@ -75,7 +75,13 @@ export const env = {
   /** The engine `pnpm mobile:check` started instead of a gateway, for the "on the engine:" checks. */
   get engine() {
     const url = process.env.CLAWTRATE_IOS_ENGINE;
-    return url ? { url, credential: need("CLAWTRATE_IOS_ENGINE_CREDENTIAL") } : null;
+    return url
+      ? {
+          url,
+          credential: need("CLAWTRATE_IOS_ENGINE_CREDENTIAL"),
+          home: need("CLAWTRATE_IOS_ENGINE_HOME"),
+        }
+      : null;
   },
 };
 

@@ -426,7 +426,7 @@ describe("F-011: notifications on the engine", () => {
 });
 
 describe("in the background", () => {
-  it("F-698: the engine socket closes, so the engine notifies the sender with a brief only this install opens, and it opens again on coming back", async () => {
+  it("F-697 F-698: the engine socket closes, so the engine notifies the sender with a brief only this install opens, and it opens again on coming back", async () => {
     host.push = { sender: sender.url, system, share: share() };
     host.permission = "granted";
     const runtime = await pair();

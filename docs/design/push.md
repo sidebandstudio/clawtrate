@@ -112,6 +112,8 @@ Separate from B and C:
 - **With Always**, the bot's words are on the locked screen for anyone holding the phone.
 - **Clawtrate's own switch**, "Show what bots say", sits in the phone's Settings › Notifications and is kept on this device. Off, the phone shows option A's words even where B is built.
 
+**Built (#2492):** B, with the switch off by default and the fixed sentence as the fallback. The engine sends no bot name; the extension titles the notification from the bots' names the app keeps. The hidden-preview text is not set yet.
+
 **Recommendation, for the owner to accept or change:** B, with the switch, the fixed sentence as the hidden-preview text, and the fixed sentence as the fallback. The switch's default is the owner's call. On fits "brief-style is essential". Off keeps today's rule for everyone who doesn't choose. The desktop keeps its rule until the desktop gets the same switch.
 
 ## 4. Asking, turning off, opening, the badge and quiet hours

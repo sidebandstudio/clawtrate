@@ -513,6 +513,7 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
         target = {
           CLAWTRATE_IOS_ENGINE: served.url,
           CLAWTRATE_IOS_ENGINE_CREDENTIAL: served.credential,
+          CLAWTRATE_IOS_ENGINE_HOME: served.home,
         };
       } else {
         const seeding = group.flags.includes("--no-seed")
