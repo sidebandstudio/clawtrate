@@ -126,7 +126,7 @@
     - definition:
       - 'button "What it''s for: Looks after the home server and tells me when something needs me.. Change"': Looks after the home server and tells me when something needs me.
     - heading "Model" [level=3]
-    - button "Runs on, Codex. Open.": Runs on Codex
+    - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
     - 'button "Model: Codex''s default" [expanded]': Model Codex's default
     - menu "Model":
       - menuitemradio "Codex's default" [checked]
