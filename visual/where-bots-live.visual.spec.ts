@@ -385,7 +385,7 @@ for (const theme of ["dark", "light"] as const) {
         }
       });
 
-      test("1: the machines found, this Mac, Windows listed, and another machine", async ({
+      test("F-697: 1: the machines found, this Mac, Windows listed, and another machine", async ({
         page,
       }) => {
         const shown = await open(page, FOUND, theme);
@@ -397,6 +397,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(shown.getByRole("button", { name: "Use this Mac" })).toBeVisible();
         await expect(shown.getByText("Clawtrate can't run bots on Windows yet.")).toBeVisible();
         await expect(shown.getByRole("button", { name: "Use gamebox" })).toHaveCount(0);
+        await expect(shown.getByRole("button", { name: /^Another machine/ })).toBeVisible();
         // Each machine's own button goes on, so the page has no Start that could never turn on.
         await expect(shown.getByRole("button", { name: "Start", exact: true })).toHaveCount(0);
         // Rule 8: Skip for now, alone, is the page's lesser choice, centred under the card.
@@ -411,13 +412,16 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("found"));
       });
 
-      test("1: none found, this Mac and another machine", async ({ page }) => {
+      test("F-697: 1: none found, this Mac and another machine", async ({ page }) => {
         const shown = await open(page, [], theme);
         await expect(shown.getByRole("button", { name: "Use this Mac" })).toBeVisible();
+        // Another machine stays offered when nothing was found, and listing dialled nothing.
+        await expect(shown.getByRole("button", { name: /^Another machine/ })).toBeVisible();
+        expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
         await picture(page, name("none"));
       });
 
-      test("4: Add a machine, and a name ssh can't use refused under its field", async ({
+      test("F-698: 4: Add a machine, and a name ssh can't use refused under its field", async ({
         page,
       }) => {
         await open(page, FOUND, theme);
@@ -468,7 +472,19 @@ for (const theme of ["dark", "light"] as const) {
           await picture(page, name(`step-${n}`));
         });
 
-      test("5: a host not known yet, its command to run once, and Try again", async ({ page }) => {
+      test("F-698: a host address typed under Another machine is what Add sets up", async ({
+        page,
+      }) => {
+        await open(page, FOUND, theme);
+        await added(page, "sam@server.example.com");
+        expect(
+          (await calls(page)).filter((call) => (call as { type: string }).type === "machineAdd"),
+        ).toEqual([{ type: "machineAdd", name: "sam@server.example.com" }]);
+      });
+
+      test("F-698: 5: a host not known yet, its command to run once, and Try again", async ({
+        page,
+      }) => {
         await open(page, FOUND, theme);
         const shown = await added(page);
         await machineRun(
@@ -648,7 +664,7 @@ test.describe("Where your bots live: each other stopped state, dark, at 1440", (
     ]);
   });
 
-  test("Use this Mac goes on to the first run here", async ({ page }) => {
+  test("F-697: Use this Mac goes on to the first run here", async ({ page }) => {
     await open(page);
     await page.getByRole("button", { name: "Use this Mac" }).click();
     await expect(

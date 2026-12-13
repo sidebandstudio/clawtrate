@@ -5,10 +5,17 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 
 /**
+ * Takes the model choice's migration back out, for a test that stands in for a record from before
+ * it. The turns' table keeps the failure kinds it allows: nothing before it wrote one.
+ */
+export const BEFORE_MODEL_CHOICE =
+  "ALTER TABLE turns DROP COLUMN failure_choice; ALTER TABLE bots DROP COLUMN model_subscription;";
+
+/**
  * Takes the turn's subscription's migration back out, for a test that stands in for a record from
  * before it. The turns' table keeps the failure kind it allows: nothing before it wrote one.
  */
-export const BEFORE_TURN_SUBSCRIPTION = "ALTER TABLE turns DROP COLUMN subscription_id;";
+export const BEFORE_TURN_SUBSCRIPTION = `${BEFORE_MODEL_CHOICE} ALTER TABLE turns DROP COLUMN subscription_id;`;
 
 /** Takes the push choices' migration back out, for a test that stands in for a record from before it. */
 export const BEFORE_PUSH_CHOICES = `${BEFORE_TURN_SUBSCRIPTION} ALTER TABLE devices DROP COLUMN push_choices_json;`;
