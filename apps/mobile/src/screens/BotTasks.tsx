@@ -65,7 +65,8 @@ export function BotTasks({
   backLabel?: string;
 }) {
   const { c } = useTheme();
-  const { redact } = useRuntime();
+  const { redact, drafts } = useRuntime();
+  const saved = state.connection.engine ? drafts.list(state.connection.gatewayId) : undefined;
   const current = state.connection.status === "connected" && state.discovery.status === "ready";
   const tasks = state.tasksByBot[bot.id] ?? [];
   const actions = useTaskActions({ state, bot, now, openKey, onTaskGone });
@@ -77,14 +78,16 @@ export function BotTasks({
     now,
     current,
     unreadSeenOnPhone(state, seen),
+    state.connection.engine,
   ).map((row) => {
     const regenerating = actions.regenerating(row.task);
     const rowState = regenerating ? "working" : row.state;
     const title = actions.title(row.task);
     const label = taskLabel({ ...row.task, title }, rowState, row.unread);
     // With the time the row shows, as `taskRows` reads it (#1901).
-    const spoken = row.time ? `${label}, ${row.time}` : label;
-    return { ...row, regenerating, state: rowState, title, spoken };
+    const draft = saved?.get(row.task.key);
+    const spoken = [label, row.time, draft && `Draft ${draft.text}`].filter(Boolean).join(", ");
+    return { ...row, regenerating, state: rowState, title, spoken, draft };
   });
   if (swiped !== null && !rows.some((row) => row.task.key === swiped)) setSwiped(null);
   const stack = stacked(useWindowDimensions().fontScale);
@@ -265,6 +268,11 @@ export function BotTasks({
                   </>
                 ) : (
                   <TaskTitleRow name={name} time={time} gap={S["space-3"]} />
+                )}
+                {row.draft && (
+                  <Txt color="text-muted" size={S["text-md"]} numberOfLines={1}>
+                    Draft {redact(row.draft.text)}
+                  </Txt>
                 )}
               </View>
               {!waiting && (

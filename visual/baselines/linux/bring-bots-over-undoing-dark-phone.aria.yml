@@ -1,0 +1,26 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - heading "No bots to show" [level=1]
+  - status
+- dialog "Undoing…":
+  - heading "Undoing…" [level=2]
+  - button "Close"
+  - list:
+    - listitem:
+      - paragraph: Otto
+      - paragraph: 112 chats · 3 routines, paused · 5 skills
+    - listitem:
+      - paragraph: Juniper
+      - paragraph: 48 chats · 1 routine, paused · 2 skills
+    - listitem:
+      - paragraph: Marlow
+      - paragraph: 9 chats
+    - listitem:
+      - paragraph: Pip
+      - paragraph: 2 routines, paused · 1 skill
+  - paragraph: Routines are paused so nothing runs twice. Turn them on here once they're off in OpenClaw.
+  - button "174 things stayed behind"
+  - button "Undo" [disabled]
+  - button "Done"
+- status

@@ -116,11 +116,6 @@ const ALLOWED: { file: string; pattern: string; reason: string }[] = [
     pattern: "a system install of openclaw",
     reason: "a path a stand-in reports; nothing runs or reads it",
   },
-  {
-    file: "e2e/setup.spec.ts",
-    pattern: "a system install of openclaw",
-    reason: "a path written into the sandbox the app looks in; nothing runs or reads it",
-  },
 ];
 
 /** Where code runs on a developer's machine or in CI. The app's own code is not scanned: it looks

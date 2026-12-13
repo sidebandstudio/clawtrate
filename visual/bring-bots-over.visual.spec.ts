@@ -108,7 +108,8 @@ const DONE: ImportResult = {
 };
 
 /**
- * The engine's answers to the screens' import calls, by type; changed again as the test goes.
+ * The engine's answers to the screens' import calls, by type; changed again as the test goes;
+ * `{ each: [...] }` answers one item a call.
  * "refused" rejects as the desktop's IPC delivers the engine's refusal, "failed" as a dropped link
  * does, "hold" never answers, and "later" answers when `answerLater` is called.
  */
@@ -132,7 +133,10 @@ async function answers(page: Page, given: Record<string, unknown>) {
           if (chosen && command.type === "importHomes") (host.chosenPaths ??= []).push(path);
           const type = chosen ? `${command.type}:chosen` : command.type;
           if (!(type in table)) return invoke(command);
-          const answer = table[type];
+          // `{ each: [...] }` is answered one item a call, its last kept.
+          const listed = table[type] as { each?: unknown[] } | unknown;
+          const each = (listed as { each?: unknown[] } | null)?.each;
+          const answer = Array.isArray(each) ? (each.length > 1 ? each.shift() : each[0]) : listed;
           const rejected = (answer: unknown) =>
             answer === "refused"
               ? new Error(`Error invoking remote method 'clawtrate:command': Error: ${refusal}`)
@@ -176,6 +180,20 @@ async function running(page: Page, value: EngineImport | null) {
       return value === null ? rest : { ...rest, engineImport: value };
     });
   }, value);
+}
+
+/** The bot list as the engine's shell carries it, holding these of the brought bots. */
+async function listed(page: Page, names: string[]) {
+  await page.evaluate((names) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      bots: [
+        ...state.bots,
+        ...names.map((name) => ({ ...state.bots[0]!, id: name.toLowerCase(), name })),
+      ],
+    }));
+  }, names);
 }
 
 const OC_CLAWTRATE = "openclaw-1123456789abcdef";
@@ -466,6 +484,177 @@ for (const theme of ["dark", "light"] as const) {
         ).toBeVisible();
         await expect(opened.getByRole("button", { name: "Undo" })).toBeVisible();
         await picture(page, name("done"));
+      });
+
+      test("Undo that stopped partway says how many went", async ({ page }) => {
+        const opened = await landed(page, theme);
+        await listed(page, ["Juniper", "Marlow", "Pip"]);
+        await answers(page, {
+          importUndo: {
+            each: [
+              { removed: 1, notRemoved: 0, unsure: 0 },
+              { removed: 0, notRemoved: 1, unsure: 0 },
+            ],
+          },
+        });
+        await opened.getByRole("button", { name: "Undo" }).click();
+        await expect(opened.getByTestId("bring-undo-stopped")).toHaveText(
+          "Undo stopped after removing 1 of 4 bots. Press Undo to remove the rest.",
+        );
+        await picture(page, name("undo-stopped"));
+      });
+
+      test("Undo the engine never confirmed, for one bot and for several", async ({ page }) => {
+        const opened = await landed(page, theme);
+        await listed(page, ["Juniper", "Marlow", "Pip"]);
+        await answers(page, { importUndo: { removed: 0, notRemoved: 0, unsure: 1 } });
+        await opened.getByRole("button", { name: "Undo" }).click();
+        await expect(opened.getByTestId("bring-undo-unsure")).toHaveText(
+          "We couldn't confirm whether Otto was removed. Check the bot list before trying Undo again.",
+        );
+        await picture(page, name("undo-unsure-one"));
+        // No bot list read on this connection yet: Otto's removal can't be settled from it either.
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            discovery: { ...state.discovery, botsRead: null },
+          }));
+        });
+        await opened.getByRole("button", { name: "Undo" }).click();
+        await expect(opened.getByTestId("bring-undo-unsure")).toHaveText(
+          "We couldn't confirm which bots were removed. Check the bot list before trying Undo again.",
+        );
+        await picture(page, name("undo-unsure-several"));
+      });
+
+      test("a Stop the engine didn't take, while the import still runs", async ({ page }) => {
+        const opened = await bringing(page, theme);
+        await answers(page, { importStop: "refused" });
+        await opened.getByRole("button", { name: "Stop" }).click();
+        await expect(opened.getByTestId("bring-stop-note")).toHaveText(
+          "The import is still running. Try Stop again.",
+        );
+        await expect(opened.getByRole("button", { name: "Stop" })).toBeEnabled();
+        await picture(page, name("stop-still-running"));
+      });
+
+      test("a Stop the engine didn't take, when the import can't be read", async ({ page }) => {
+        const opened = await bringing(page, theme);
+        await answers(page, { importStop: "refused", importResult: "failed" });
+        await opened.getByRole("button", { name: "Stop" }).click();
+        await expect(opened.getByTestId("bring-stop-note")).toHaveText(
+          "We couldn't confirm whether the import stopped.",
+        );
+        await picture(page, name("stop-unsure"));
+      });
+
+      test("an import whose end couldn't be read, with Check again", async ({ page }) => {
+        const opened = await bringing(page, theme);
+        await answers(page, { importResult: "failed" });
+        await running(page, null);
+        await expect(opened.getByTestId("bring-check-failed")).toHaveText(
+          "We couldn't check whether the import finished on this Mac.",
+          { timeout: 20_000 },
+        );
+        await expect(opened.getByRole("button", { name: "Check again" })).toBeVisible();
+        await expect(opened.getByRole("heading", { name: "Import status" })).toBeVisible();
+        await expect(opened).not.toContainText("carries on");
+        await expect(opened).not.toContainText("Next");
+        await picture(page, name("check-again"));
+      });
+
+      test("a start that couldn't be confirmed, said at once in the open sheet, then in its notice", async ({
+        page,
+      }) => {
+        const opened = await choose(page, theme);
+        await answers(page, { importStart: { importId: null, unconfirmed: true } });
+        await opened.getByRole("button", { name: "Bring 4 bots over" }).click();
+        // In the sheet as it is, before anything closes it: no total, nothing to press but Close.
+        await expect(opened.getByRole("heading", { name: "Import status" })).toBeVisible();
+        await expect(opened.getByTestId("bring-start-unsure")).toHaveText(
+          "We couldn't confirm whether the import started on this Mac. It may still be running.",
+        );
+        await expect(opened.getByRole("button", { name: /Undo|Done|Stop|Try again/ })).toHaveCount(
+          0,
+        );
+        await picture(page, name("start-unsure-sheet"));
+        await opened.getByRole("button", { name: "Close" }).click();
+        await expect(opened).toHaveCount(0);
+        await page
+          .getByTestId("first-run")
+          .getByRole("button", { name: "Make a new bot" })
+          .waitFor();
+        await page.keyboard.press("Escape");
+        const notice = page.getByTestId("bring-notice");
+        await expect(notice).toHaveText(
+          "We couldn't confirm whether the import started on this Mac. It may still be running.",
+        );
+        await expect(notice.getByRole("button", { name: "Close" })).toBeVisible();
+        await picture(page, name("start-unsure-notice"));
+      });
+
+      test("an import whose end couldn't be read, its notice with the sheet closed", async ({
+        page,
+      }) => {
+        const opened = await bringing(page, theme);
+        await answers(page, { importResult: "failed" });
+        await running(page, null);
+        await expect(opened.getByTestId("bring-check-failed")).toBeVisible({ timeout: 20_000 });
+        await opened.getByRole("button", { name: "Close" }).click();
+        await expect(opened).toHaveCount(0);
+        await page
+          .getByTestId("first-run")
+          .getByRole("button", { name: "Make a new bot" })
+          .waitFor();
+        await page.keyboard.press("Escape");
+        const notice = page.getByTestId("bring-notice");
+        await expect(notice).toContainText(
+          "We couldn't check whether the import finished on this Mac.",
+        );
+        await expect(notice.getByRole("button", { name: "Check again" })).toBeVisible();
+        await expect(notice.getByRole("button", { name: "Close" })).toBeVisible();
+        await picture(page, name("check-again-notice"));
+      });
+
+      test("Undo that stopped with one bot gone, one unconfirmed and the rest still here", async ({
+        page,
+      }) => {
+        const opened = await landed(page, theme);
+        // Marlow and Pip are in the bot list.
+        await listed(page, ["Marlow", "Pip"]);
+        await answers(page, {
+          importUndo: {
+            each: [
+              { removed: 1, notRemoved: 0, unsure: 0 },
+              { removed: 0, notRemoved: 0, unsure: 1 },
+            ],
+          },
+        });
+        await opened.getByRole("button", { name: "Undo" }).click();
+        await expect(opened.getByRole("heading", { name: "Undo stopped" })).toBeVisible();
+        await expect(opened.getByTestId("bring-here")).toHaveText([
+          /^Juniper\s*Removal unconfirmed$/,
+          /^Marlow.*Open$/,
+          /^Pip.*Open$/,
+        ]);
+        await expect(opened.getByRole("button", { name: "Open" })).toHaveCount(2);
+        await expect(opened.getByRole("button", { name: "6 things stayed behind" })).toBeVisible();
+        await picture(page, name("undo-mixed"));
+        // A real Open on a bot still here: the sheet goes, to that bot.
+        await opened.getByTestId("bring-here").nth(1).getByRole("button", { name: "Open" }).click();
+        await expect(opened).toHaveCount(0);
+      });
+
+      test("Undoing: no Open and no second Undo while it runs", async ({ page }) => {
+        const opened = await landed(page, theme);
+        await listed(page, ["Otto", "Juniper", "Marlow", "Pip"]);
+        await answers(page, { importUndo: "hold" });
+        await opened.getByRole("button", { name: "Undo" }).click();
+        await expect(opened.getByRole("heading", { name: "Undoing…" })).toBeVisible();
+        await expect(opened.getByRole("button", { name: "Open" })).toHaveCount(0);
+        await expect(opened.getByRole("button", { name: "Undo" })).toBeDisabled();
+        await picture(page, name("undoing"));
       });
 
       test("6: what stayed behind, in plain groups", async ({ page }) => {

@@ -283,15 +283,6 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
     expect(run.gone()).toBe(true);
   });
 
-  it("recovers the setup checks' own instance, named for its run", () => {
-    const run = aRun(deadProcess());
-    run.record.instances.push({ name: `e2e-${run.record.run}-setup`, runId: newRunId() });
-    saveRecord(run.records, run.record);
-    expect(readRecord(recordPath(run.records, run.record.run))?.instances).toContainEqual(
-      expect.objectContaining({ name: `e2e-${run.record.run}-setup` }),
-    );
-  });
-
   it("recovers the skill notes check's own instance: stops its host, removes its folders and record, and resets it", () => {
     const host = liveProcess();
     const run = aRun(deadProcess(), host);
@@ -313,7 +304,9 @@ describe("recovering interrupted end-to-end runs (B2)", () => {
           /`e2e-\$\{(?:record\.run|run|RUN)\}(-[a-z]+)?`/g,
         ))
           named.add(suffix ?? "");
-    expect([...named].sort()).toEqual([...INSTANCE_SUFFIXES].sort());
+    // The list also keeps the suffixes of the specs since removed, so a run of theirs that was
+    // cut short is still recovered.
+    for (const suffix of named) expect(INSTANCE_SUFFIXES).toContain(suffix);
     const run = aRun(deadProcess());
     for (const suffix of named)
       run.record.instances.push({ name: `e2e-${run.record.run}${suffix}`, runId: newRunId() });

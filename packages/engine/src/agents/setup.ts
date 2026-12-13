@@ -409,6 +409,11 @@ export interface AgentWork {
    * has started is left to finish, and nothing of this engine watches or ends it.
    */
   close(): Promise<void>;
+  /**
+   * Ends the sign-in the engine started for subscription `id`, if one runs, and resolves once its
+   * program has ended; nothing is looked at after. For a subscription being removed.
+   */
+  endSignInOf(id: string): Promise<void>;
 }
 
 /** What is looked at: a subscription's program, on its home when it has one. */
@@ -464,6 +469,8 @@ interface Away {
 }
 
 interface SignIn {
+  /** What it signs in. */
+  target: Target;
   /**
    * Set once its program has started: only then does it show, and only then is its end kept.
    * `exited` settles once it has ended, the device way with how.
@@ -1058,7 +1065,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const signIn = async (target: Target, by?: string | null): Promise<SignInAnswer> => {
     if (signIns.has(target.id)) return { result: "failed", reason: "signing-in" };
     // Held from now, before any wait: a second call finds it. It shows once its program starts.
-    const going: SignIn = { child: undefined, over: false, cancel: [], stop: () => {} };
+    const going: SignIn = { target, child: undefined, over: false, cancel: [], stop: () => {} };
     if (by !== undefined) {
       const way = agents.get(target.agent)?.deviceSignIn === undefined ? "paste" : "device";
       going.away = { way, by, codeSent: false };
@@ -1211,6 +1218,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   return {
     list,
+    async endSignInOf(id) {
+      const going = signIns.get(id);
+      if (going === undefined) return;
+      endSignIn(going.target, going, "not-finished", true);
+      await going.child?.exited;
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

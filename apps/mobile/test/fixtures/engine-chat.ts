@@ -12,6 +12,7 @@ import {
   type Bot,
   type BridgeCommand,
   type ClawtrateState,
+  type SendLimits,
   type Task,
 } from "@clawtrate/core";
 import {
@@ -95,6 +96,8 @@ export interface EngineChat {
   held: Held;
   /** The engine's address, for another device on it. */
   address: string;
+  /** The engine's home: each bot's folder is `bots/<id>` in it, as its agent writes there. */
+  home: string;
   session: ReturnType<typeof createEngineSession>;
   files: AttachmentStore;
   botId: string;
@@ -115,7 +118,10 @@ export interface EngineChat {
  * one, whose frames from the engine can be held (`Held`). Each frame is handed over on a turn of
  * the event loop of its own, as `peer` hands them.
  */
-async function heldPeer(address: string): Promise<{ me: Peer; held: Held }> {
+async function heldPeer(
+  address: string,
+  fileLimits?: SendLimits,
+): Promise<{ me: Peer; held: Held }> {
   const sockets: Peer["sockets"] = [];
   const cut: Peer["cut"] = { after: null };
   // The harness's own hold, as `peer` keeps it: a frame `when` takes waits in `frames`.
@@ -149,6 +155,7 @@ async function heldPeer(address: string): Promise<{ me: Peer; held: Held }> {
   const client = createEngineClient({
     credential: SECRET,
     clock,
+    ...(fileLimits === undefined ? {} : { fileLimits }),
     open(url) {
       const socket = new WebSocket(url);
       const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
@@ -231,16 +238,23 @@ function handedOver(
 /**
  * A task, made empty, of a bot named `name` on an engine whose agent plays one script of `turns`
  * for each message, its chat open. `agent` gives the scripted agent more of its options; a
- * `paced()` clock goes in as `agent.clock`.
+ * `paced()` clock goes in as `agent.clock`. `files` and `fileLimits` stand for the phone's store
+ * and the limits its client checks a message against, where a test needs the app's own.
  */
 export async function engineChat(
   turns: (readonly ScriptStep[])[],
-  options: { name?: string; agent?: AgentOptions; label?: string } = {},
+  options: {
+    name?: string;
+    agent?: AgentOptions;
+    label?: string;
+    files?: AttachmentStore;
+    fileLimits?: SendLimits;
+  } = {},
 ): Promise<EngineChat> {
-  const { address } = await engine(turns, options.agent ? { agent: options.agent } : {});
-  const { me, held } = await heldPeer(address);
+  const { address, home } = await engine(turns, options.agent ? { agent: options.agent } : {});
+  const { me, held } = await heldPeer(address, options.fileLimits);
   const botId = await makeBot(me, options.name ?? "Otto");
-  const files = new PhoneFiles();
+  const files = options.files ?? new PhoneFiles();
   const session = createEngineSession(me.client, { attachments: files });
   const { key } = await session.apply({
     type: "newTask",
@@ -259,6 +273,7 @@ export async function engineChat(
     me,
     held,
     address,
+    home,
     session,
     files,
     botId,

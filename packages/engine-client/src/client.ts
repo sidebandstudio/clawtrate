@@ -561,12 +561,19 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   };
 
   /** A command's answer once the shell shows what it did: a stream's frame comes on its own. */
+  // An answer the shell never caught up to is unknown, but the ids it made are kept with it.
   const reached = (committed: Committed): Promise<Committed> =>
     committed.sequence <= shellSequence
       ? Promise.resolve(committed)
       : new Promise((resolve, reject) => {
           const done = () => resolve(committed);
-          reaching.add({ sequence: committed.sequence, done, fail: reject });
+          const fail = (error: unknown) =>
+            reject(
+              error instanceof OutcomeUnknownError
+                ? new OutcomeUnknownError(error.message, committed.made)
+                : error,
+            );
+          reaching.add({ sequence: committed.sequence, done, fail });
         });
 
   /** The socket a request goes out on now, or null when there is no engine to send it to. */

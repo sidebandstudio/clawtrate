@@ -30,6 +30,8 @@ import type {
   AgentRequest,
   Command,
   Decider,
+  Handoff,
+  HandoffStop,
   LinkState,
   NewEffect,
   NewEvent,
@@ -392,6 +394,79 @@ export function stopTurn(turn: Turn, reason?: StopReason): Decided {
   };
 }
 
+/**
+ * What a person's Stop of a running turn does to the runs its `message_bot` calls started: each
+ * one's first turn, exactly as bound when its task was made, and nothing else. Queued, it is
+ * cancelled before it starts; running, it is asked to stop; ended, it had finished. A first turn
+ * the record no longer holds is not known, and nothing is sent to it. Each says so on the turn's
+ * own task, once: a handoff a Stop already reached is left as it is.
+ */
+function stopHandoffs(state: StateView, source: Turn): Decided {
+  const events: NewEvent[] = [];
+  const effects: NewEffect[] = [];
+  for (const handoff of state.handoffsOf(source.id)) {
+    if (handoff.tool !== "message_bot" || handoff.stop !== null) continue;
+    const turn = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
+    let stop: HandoffStop;
+    if (turn === undefined || turn.taskId !== handoff.taskId) stop = "uncertain";
+    else if (turn.status === "queued") {
+      events.push(fromStopOf(source, removed(turn)));
+      stop = "cancelled";
+    } else if (turn.status === "running") {
+      const asked = stopTurn(turn);
+      events.push(...asked.events.map((event) => fromStopOf(source, event)));
+      effects.push(...asked.effects);
+      stop = "pending";
+    } else stop = "finished";
+    events.push(handoffStop(handoff, stop));
+  }
+  return { events, effects };
+}
+
+/**
+ * An event on a started task made by the Stop of the turn that started it, not by anyone in that
+ * task: it says so (`stoppedFrom`), so the task is not taken as read.
+ */
+const fromStopOf = (source: Turn, event: NewEvent): NewEvent => ({
+  ...event,
+  payload: { ...event.payload, stoppedFrom: source.id },
+});
+
+/** On the source turn's task: that turn, the task, the bot it went to and what became of it. */
+const handoffStop = (handoff: Handoff, stop: HandoffStop): NewEvent => ({
+  kind: "handoff.stop",
+  taskId: handoff.sourceTaskId,
+  payload: { turnId: handoff.sourceTurnId, taskId: handoff.taskId, botId: handoff.botId, stop },
+});
+
+/**
+ * When a started task's first turn that a Stop asked to stop ends, what that Stop did, from how
+ * it ended: stopped is confirmed, one that ran on to finish was not stopped, any other end is not
+ * known.
+ */
+function settledHandoff(state: StateView, turn: Turn, status: string): NewEvent[] {
+  const handoff = state.handoffTo(turn.id);
+  if (handoff?.stop !== "pending" || handoff.taskId !== turn.taskId) return [];
+  // Told only to a task that is still there to tell.
+  if (state.task(handoff.sourceTaskId) === undefined) return [];
+  const stop: HandoffStop =
+    status === "stopped" ? "stopped" : status === "finished" ? "refused" : "uncertain";
+  return [handoffStop(handoff, stop)];
+}
+
+/**
+ * Started tasks going away (deleted, or with their bot) whose first turn a Stop asked to stop and
+ * that has not ended: what became of it can no longer be known, so each is uncertain, told to the
+ * task that started it while that task is there. An outcome already settled stays as it is.
+ */
+export function goneHandoffs(state: StateView, handoffs: readonly (Handoff | undefined)[]) {
+  return handoffs.flatMap((handoff) =>
+    handoff?.stop === "pending" && state.task(handoff.sourceTaskId) !== undefined
+      ? [handoffStop(handoff, "uncertain")]
+      : [],
+  );
+}
+
 /** Why a message the agent's program has been given, or is being given, is not deleted. */
 export const ALREADY_READ = "The bot has already read this message.";
 const NO_MESSAGE = "That message does not exist.";
@@ -438,7 +513,14 @@ const PERSON: Record<string, Decider> = {
   "turn.stop"(state, command) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn === undefined) return { refused: "That turn does not exist." };
-    return stopTurn(turn);
+    const stopped = stopTurn(turn);
+    // Only a person's Stop of a turn still running, and asked once, reaches what it started.
+    if (turn.status !== "running" || turn.stopRequested) return stopped;
+    const reached = stopHandoffs(state, turn);
+    return {
+      events: [...stopped.events, ...reached.events],
+      effects: [...stopped.effects, ...reached.effects],
+    };
   },
 
   "queued.cancel"(state, command) {
@@ -722,6 +804,7 @@ const RUNNER: Record<string, Decider> = {
             handed: turn.handed,
           },
         },
+        ...settledHandoff(state, turn, status),
       ],
       effects: [],
     };
@@ -933,6 +1016,7 @@ const RUNNER: Record<string, Decider> = {
           handed: turn.handed,
         },
       });
+      events.push(...settledHandoff(state, turn, "stopped"));
       const ordinal = ordinals.get(taskId) ?? nextOrdinal(state, taskId);
       ordinals.set(taskId, ordinal + 1);
       const line = { role: "system", text: RESTARTED_LINE, status: "whole", ordinal };

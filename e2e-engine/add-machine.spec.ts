@@ -136,7 +136,7 @@ test("Another machine, Add: set up over its steps, and the first run goes on the
   }
 });
 
-test("Remove from its page: removed, then a failed removal and Only remove it from this Mac", async ({
+test("F-227: Cmd/Ctrl+, opens Settings with Machines; Remove from its page: removed, then a failed removal and Only remove it from this Mac", async ({
   page,
 }) => {
   test.setTimeout(150_000);
@@ -155,6 +155,7 @@ test("Remove from its page: removed, then a failed removal and Only remove it fr
     // Settings › Machines: box, where the bots live; its page; Remove.
     await page.keyboard.press("ControlOrMeta+,");
     const settings = page.getByRole("dialog", { name: "Settings" });
+    await expect(settings).toBeVisible();
     await settings
       .getByRole("button", { name: /^Machines/ })
       .first()

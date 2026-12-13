@@ -1,6 +1,6 @@
 // Home on iPhone on the engine (#53), rendered: Home over a real engine in this process
-// (fixtures/engine-chat.ts) whose bots Otto and Pip have a task each, Otto's answered. A bot's name
-// leads its preview and time; no bot is lifted as the Main Bot, whatever its ID; New bot shows on a
+// (fixtures/engine-chat.ts) whose bots Otto and Pip have a task each, Otto's answered. Recent shows
+// the task preview and Bots shows the time; no bot is lifted as the Main Bot, whatever its ID; New bot shows on a
 // connection that writes; and with every bot hidden on this phone, Home says Show hidden bots.
 // Hiding, moving and swiping on the engine, kept on this phone and with no bot pin, are in
 // engine-home-arrangement.test.ts. Every name and text is invented.
@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { bot } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { createArrangements, type Arrangements } from "../src/arrangements.ts";
+import { homeWork } from "../src/lists.ts";
 import { Home } from "../src/screens/Home.tsx";
 import { FONTS, S, themeFor } from "../src/theme/index.ts";
 import { drawOver, engineChat, type EngineChat } from "./fixtures/engine-chat.ts";
@@ -127,7 +128,7 @@ type Drawn = { renderer: ReactTestRenderer; chat: EngineChat; arrangements: Arra
  * arrangements; `hidden` is what this phone kept hidden for the engine before, and `also` names
  * one more bot made there.
  */
-async function home(hidden: string[] = [], also?: string): Promise<Drawn> {
+async function home(hidden: string[] = [], also?: string, editable = false): Promise<Drawn> {
   const chat = await engineChat([[{ type: "say", pieces: ["The disk is 91% full."] }]]);
   await chat.session.apply({
     type: "sendMessage",
@@ -144,12 +145,24 @@ async function home(hidden: string[] = [], also?: string): Promise<Drawn> {
   const arrangements = createArrangements(settings());
   const gatewayId = chat.me.client.state.connection.gatewayId!;
   for (const id of hidden) arrangements.change(gatewayId, { op: "hide", botId: id, hidden: true });
+  const runtime = chat.runtime({
+    arrangements,
+    redactExcerpt: (text: string) => text,
+    work: chat.me.client,
+  } as never);
   const renderer = await drawOver(
     chat,
     (state) =>
       createElement(Home, {
-        state,
+        state: editable ? { ...state, sidebar: { status: "ok", prefs: null } } : state,
         seen: {},
+        work: {
+          ...homeWork(state, {}, runtime.drafts.list(gatewayId)),
+          allTasks: false,
+          open: vi.fn(),
+          start: vi.fn(),
+          toggle: vi.fn(),
+        },
         now: Date.now(),
         kept: null,
         onOpenBot: () => {},
@@ -159,7 +172,7 @@ async function home(hidden: string[] = [], also?: string): Promise<Drawn> {
         onSettings: () => {},
         onSearch: () => {},
       }),
-    { runtime: chat.runtime({ arrangements } as never) },
+    { runtime },
   );
   return { renderer, chat, arrangements };
 }
@@ -198,13 +211,16 @@ const where = (drawn: Drawn) => {
   return { pinned: ids("pin"), rows: ids("bot") };
 };
 describe("Home on the engine", () => {
-  it("F-017: the bot name leads its preview and time on Home", async () => {
+  it("F-017 F-707: Recent shows the reply and the bot name leads its time on Home", async () => {
     const drawn = await home();
     const { c } = themeFor("light");
     expect(one(drawn, "bot-name-otto").props.style[0]).toMatchObject({
       fontFamily: FONTS.strong,
     });
-    expect(one(drawn, "bot-preview-otto").props.style[0]).toMatchObject({
+    expect(has(drawn, "bot-preview-otto")).toBe(false);
+    const preview = one(drawn, `recent-preview-${drawn.chat.key}`);
+    expect(textOf(preview)).toBe("The disk is 91% full.");
+    expect(preview.props.style[0]).toMatchObject({
       fontFamily: FONTS.regular,
       color: c["text-muted"],
     });
@@ -244,6 +260,15 @@ describe("Home on the engine", () => {
     expect(drawn.chat.me.client.state.bots.map((each) => each.id)).toContain("clawtrate-main-bot");
     expect(has(drawn, "bot-clawtrate-main-bot")).toBe(true);
     expect(has(drawn, "main-bot-face")).toBe(false);
+  });
+
+  it("F-238: an editable roster keeps Sort and New bot beside Bots", async () => {
+    const drawn = await home([], undefined, true);
+    const heading = one(drawn, "home-bots").parent!.parent!;
+    for (const id of ["home-sort", "new-bot-open"]) {
+      const control = one(drawn, id);
+      expect(heading.findAll((node) => node === control)).toHaveLength(1);
+    }
   });
 
   it("F-034: Home shows New bot on the engine, whose phone writes", async () => {

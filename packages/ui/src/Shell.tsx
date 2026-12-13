@@ -89,7 +89,13 @@ import { BotComputer } from "./setup/BotComputer.tsx";
 import { FirstRun } from "./setup/FirstRun.tsx";
 import { BringBotsOver, BringNotice, type View as BringView } from "./import/BringBotsOver.tsx";
 import { setBringOverHandler } from "./import/door.ts";
-import { connectedEngine, useBringOver, useFound, type ChosenNote } from "./import/run.ts";
+import {
+  connectedEngine,
+  runEnded,
+  useBringOver,
+  useFound,
+  type ChosenNote,
+} from "./import/run.ts";
 import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
 import {
   backToProviders,
@@ -842,8 +848,7 @@ export function Shell({
   const brought = bringOver.run;
   const broughtOver =
     brought !== null &&
-    brought.current === null &&
-    brought.queue.length === 0 &&
+    runEnded(brought) &&
     brought.results.some((result) => result.bots.some((bot) => bot.botId !== null));
   useEffect(() => {
     if (broughtOver) gatewaySeen();
@@ -2001,6 +2006,13 @@ export function Shell({
             onShow={openBring}
             onRetry={bringOver.retry}
             onClose={bringOver.clear}
+            startUnsureOn={
+              bringOver.startUnsure ? (state.connection.computer ?? "this computer") : null
+            }
+            onCloseStartUnsure={bringOver.dismissStartUnsure}
+            where={state.connection.computer ?? "this computer"}
+            onCheckAgain={bringOver.checkAgain}
+            onDismiss={bringOver.dismissNotice}
           />
         )}
         {botComputer !== null && (

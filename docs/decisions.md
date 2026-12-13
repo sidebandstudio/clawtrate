@@ -1820,3 +1820,7 @@ Each command of an install attempt is watched by a keeper that holds a shared lo
 | Attempt lock keeper check wait | Milliseconds between those checks; the first comes at once                                                                                                                                                   | 20      |
 | Attempt lock quiet time        | Milliseconds an attempt the lock can't speak for must be unchanged before it is offered                                                                                                                      | 960,000 |
 | Attempt lock age scan          | Entries of an attempt (nested ones included) the age check reads on a look                                                                                                                                   | 50,000  |
+
+## iPhone Home starts with the work
+
+**On the iPhone and folded Duo, Home lists what needs you, then recent tasks, then bots.** People come back to the phone to pick up a task. The desktop stays bots-first because people work beside one bot at a time.
