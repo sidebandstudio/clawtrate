@@ -145,6 +145,20 @@ export function PairedDevices({
   // Another row's Rename and Remove can't be pressed while either holds.
   const held = busy || unsaved;
   const heading = useRef<HTMLHeadingElement>(null);
+  // Each row's Rename, by its device's id: never by position or name, which two devices can share.
+  const renameButtons = useRef(new Map<string, HTMLButtonElement>());
+  // The device whose name field just closed on a confirmed Save or a Cancel: the keyboard goes back
+  // to its Rename, or to the heading once its row is gone.
+  const returnTo = useRef<string | null>(null);
+  useEffect(() => {
+    const id = returnTo.current;
+    if (id === null) return;
+    returnTo.current = null;
+    // Only from where the closed field left it: focus the person put anywhere else stays there.
+    const active = document.activeElement;
+    if (active !== null && active !== document.body) return;
+    (renameButtons.current.get(id) ?? heading.current)?.focus();
+  });
   // Another connection or grant: nothing open on the last one stays.
   const [shownFor, setShownFor] = useState(boundTo);
   if (shownFor !== boundTo) {
@@ -212,6 +226,7 @@ export function PairedDevices({
     // Once the list is in: a refused name keeps the field open to change it; anything else closes
     // it, so what was sent stays on screen until then.
     if (!(answer.kind === "failed" && answer.reason === "name")) setEditing(null);
+    if (action === "rename" && answer.kind === "done") returnTo.current = pressed.device.id;
     setNote(outcomeNote(answer, action, pressed.device.name, machine, again));
     // Its row gone, the keyboard goes to the list's heading, whatever the list now holds.
     if (action === "remove" && answer.kind !== "failed") heading.current?.focus();
@@ -243,6 +258,13 @@ export function PairedDevices({
       .finally(() => {
         if (lived === life.current) setPending(null);
       });
+  };
+
+  /** The name field closed with nothing sent: the keyboard goes back to that device's Rename. */
+  const cancelRename = () => {
+    if (editing === null) return;
+    returnTo.current = editing.device.id;
+    setEditing(null);
   };
 
   const remove = () => {
@@ -368,7 +390,7 @@ export function PairedDevices({
                         // Escape closes the field, not Settings; not while its name is being saved.
                         event.preventDefault();
                         event.stopPropagation();
-                        if (pending !== "rename") setEditing(null);
+                        if (pending !== "rename") cancelRename();
                       }}
                     />
                     <span className="pd-acts">
@@ -385,7 +407,7 @@ export function PairedDevices({
                         className="button"
                         aria-disabled={pending === "rename" || undefined}
                         onClick={() => {
-                          if (pending !== "rename") setEditing(null);
+                          if (pending !== "rename") cancelRename();
                         }}
                       >
                         {W.cancel}
@@ -411,6 +433,10 @@ export function PairedDevices({
                         type="button"
                         className="button"
                         data-testid="device-rename"
+                        ref={(button) => {
+                          if (button) renameButtons.current.set(device.id, button);
+                          else renameButtons.current.delete(device.id);
+                        }}
                         aria-label={`${W.rename} ${which}`}
                         aria-disabled={held || undefined}
                         onClick={() => {
