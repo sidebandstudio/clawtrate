@@ -45,6 +45,7 @@ import {
   type ReactNode,
 } from "react";
 import { useBridge } from "./bridge.tsx";
+import { keepFiles, keptFilesOf } from "./kept-files.ts";
 import { holdFiles } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
 import { ArrowUpIcon, ChevronIcon, CloseIcon, FileIcon, PlusIcon } from "./icons.tsx";
@@ -146,10 +147,6 @@ function writeDraft(key: string, text: string): void {
     // Storage may be unavailable; the draft still lives for this page.
   }
 }
-
-// A draft's files, while its composer is away: one entry per draft with files in this window, gone
-// once they are sent or removed. Never written anywhere.
-const keptFiles = new Map<string, Attached[]>();
 
 // Beside a draft's words, the keys of the tasks added to it, in order, and nothing else about them:
 // kept the same way and as long as the words.
@@ -361,19 +358,16 @@ export function Composer({
     Readonly<Record<string, { reason: string; state: RefusedLinkState | null }>>
   >({});
   useEffect(() => setRefusedLinks({}), [draftKey]);
-  // A draft's files stay with it while this composer is away (Settings, Routines, another task,
-  // a reconnect), until they are sent or removed: in this window's memory only.
-  const [files, setFiles] = useState<Attached[]>(() => keptFiles.get(draftKey) ?? []);
-  useEffect(() => {
-    if (files.length > 0) keptFiles.set(draftKey, files);
-    else keptFiles.delete(draftKey);
-  }, [draftKey, files]);
+  // An engine draft's files stay with it while this composer is away (Settings, Routines, another
+  // task, a reconnect), until they are sent or removed: in this window's memory only (`kept-files`).
+  const [files, setFiles] = useState<Attached[]>(() => keptFilesOf<Attached>(gateway, taskKey));
+  useEffect(() => keepFiles(gateway, taskKey, files), [gateway, taskKey, files]);
   // Files live only in this window: a restart asks first while any wait here, also while this
-  // composer is away and its files are kept for its return (`keptFiles`).
+  // composer is away and an engine draft's files are kept for its return.
   useEffect(() => {
     holdFiles(draftKey, files.length);
-    return () => holdFiles(draftKey, keptFiles.get(draftKey)?.length ?? 0);
-  }, [draftKey, files.length]);
+    return () => holdFiles(draftKey, keptFilesOf(gateway, taskKey).length);
+  }, [draftKey, gateway, taskKey, files.length]);
   // Passages from "Ask about this", sent above the words; they stay with this task and gateway.
   // The task's session, once its history named one: a task that later takes this key is another.
   const sessionId = transcript?.sessionId || undefined;
