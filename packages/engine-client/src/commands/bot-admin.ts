@@ -1,6 +1,5 @@
 // Deleting a bot, and its picture: what their dialogs read before anything is written, and the write.
 import {
-  BOT_STOP_SETTLE_MS,
   confirmMatches,
   confirmTargetOf,
   gatewayStamp,
@@ -75,63 +74,14 @@ async function removal(
   botId: string,
 ): Promise<"done" | BotDeleteOutcome> {
   try {
-    await client.command(kind, { botId });
+    // The engine stops the bot's own turns, then removes it; one before `stopWork` refuses a bot
+    // at work instead, so nothing of another bot's is ever stopped.
+    await client.command(kind, kind === "bot.remove" ? { botId, stopWork: true } : { botId });
     return "done";
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (error instanceof EngineRefusal) return { kind: "not-sent", message };
     return { kind: "unconfirmed", message, deleteFiles: kind === "bot.purge", listed: null };
-  }
-}
-
-/**
- * Before a bot is removed, what it is doing stops (#1648): each task of it the shell lists at work
- * is followed, its queued and running turns stopped as Stop stops one, and its record watched until
- * the engine has ended them all, within `BOT_STOP_SETTLE_MS`. Null once none is at work; words when
- * one still is.
- */
-async function stopWork(client: EngineClient, botId: string): Promise<string | null> {
-  const working = (status: string) => status === "queued" || status === "running";
-  // A waiting task may have a turn running, or only a question left open by one that ended.
-  const keys = (client.state.tasksByBot[botId] ?? [])
-    .filter(({ status }) => working(status) || status === "waiting")
-    .map((task) => task.key);
-  if (keys.length === 0) return null;
-  const on = client.state.connection.hello;
-  const deadline = Date.now() + BOT_STOP_SETTLE_MS;
-  const atWork = () =>
-    keys.flatMap((key) => client.record(key)?.turns.filter((turn) => working(turn.status)) ?? []);
-  const until = (done: () => boolean) =>
-    new Promise<string | null>((resolve) => {
-      const end = (words: string | null) => {
-        clearTimeout(timer);
-        stop();
-        resolve(words);
-      };
-      const check = () => {
-        const { connection } = client.state;
-        if (connection.status !== "connected" || connection.hello !== on)
-          end("The connection changed while the bot's work was stopping.");
-        else if (done()) end(null);
-      };
-      const timer = setTimeout(
-        () => end("What the bot is doing didn't stop in time."),
-        deadline - Date.now(),
-      );
-      const stop = client.store.subscribe(check);
-      check();
-    });
-  for (const key of keys) client.follow(key);
-  try {
-    const unread = await until(() => keys.every((key) => client.record(key) !== undefined));
-    if (unread !== null) return unread;
-    for (const turn of atWork()) await client.command("turn.stop", { turnId: turn.id });
-    return await until(() => atWork().length === 0);
-  } catch (error) {
-    const words = error instanceof Error ? error.message : String(error);
-    return `Clawtrate couldn't stop what the bot is doing (${words.replace(/\.$/, "")}).`;
-  } finally {
-    for (const key of keys) client.unfollow(key);
   }
 }
 
@@ -141,29 +91,16 @@ export const BOT_ADMIN_COMMANDS = {
   },
   async deleteBot(command, { client }) {
     const { botId, deleteFiles, reviewed } = command;
-    const check = (): BotDeleteOutcome | null => {
-      if (!sameStamp(command.stamp, gatewayStamp(client.state.connection))) {
-        return { kind: "not-sent", message: CHANGED_WHILE_CHOOSING };
-      }
-      const read = deleteRead(client, botId);
-      if (!read.listed) return { kind: "changed", reason: "gone", read };
-      if (read.createdAt !== reviewed.createdAt)
-        return { kind: "changed", reason: "replaced", read };
-      if (read.nameDigest !== reviewed.nameDigest)
-        return { kind: "changed", reason: "changed", read };
-      if (!confirmMatches(command.typed, read.confirm))
-        return { kind: "not-sent", message: NOT_CONFIRMED };
-      return null;
-    };
-    // Checked before the bot's work stops, so a delete that won't be sent stops nothing; and again
-    // after, since stopping takes time.
-    const first = check();
-    if (first !== null) return first;
-    const unstopped = await stopWork(client, botId);
-    if (unstopped !== null)
-      return { kind: "not-sent", message: `${unstopped} Nothing was deleted.` };
-    const again = check();
-    if (again !== null) return again;
+    if (!sameStamp(command.stamp, gatewayStamp(client.state.connection))) {
+      return { kind: "not-sent", message: CHANGED_WHILE_CHOOSING };
+    }
+    const read = deleteRead(client, botId);
+    if (!read.listed) return { kind: "changed", reason: "gone", read };
+    if (read.createdAt !== reviewed.createdAt) return { kind: "changed", reason: "replaced", read };
+    if (read.nameDigest !== reviewed.nameDigest)
+      return { kind: "changed", reason: "changed", read };
+    if (!confirmMatches(command.typed, read.confirm))
+      return { kind: "not-sent", message: NOT_CONFIRMED };
 
     const before = client.bot(botId)?.failure ?? null;
     const removed = await removal(client, "bot.remove", botId);

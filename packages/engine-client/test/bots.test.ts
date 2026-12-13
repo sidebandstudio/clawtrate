@@ -184,59 +184,59 @@ describe("deleting a bot whose task is running", () => {
     const { key } = await me.apply({ type: "newTask", botId, label: "Plan" });
     await me.apply({ type: "openSession", key });
     await me.apply({ type: "sendMessage", key, text: "Wait", mode: "auto", attachmentIds: [] });
-    const running = (state: typeof me.client.state) =>
-      state.tasksByBot[botId]?.find((task) => task.key === key)?.status === "running";
-    await until(me.client, running);
-    // Closed, as when the bot is deleted from its settings: the delete reads the task itself.
-    await me.apply({ type: "closeSession", key });
+    await until(me.client, () => me.client.record(key)?.turns[0]?.status === "running");
     return { me, botId, key };
   }
 
-  const remove = async (me: Peer, botId: string) => {
+  const remove = async (me: Peer, botId: string, deleteFiles: boolean) => {
     const shown = await me.apply({ type: "readBotDelete", botId });
     return me.apply({
       type: "deleteBot",
       botId,
       stamp: stamp(me.client),
-      deleteFiles: false,
+      deleteFiles,
       reviewed: reviewOf(shown),
       typed: "Ada",
     });
   };
 
-  const sentKinds = (me: Peer) =>
+  const sent = (me: Peer) =>
     me.sockets
       .flatMap((socket) => socket.sent)
-      .map((frame) => frame.kind)
-      .filter((kind) => kind === "turn.stop" || kind === "bot.remove");
+      .filter((frame) => frame.kind === "turn.stop" || frame.kind === "bot.remove")
+      .map((frame) => [frame.kind, frame.payload]);
 
-  it("stops the running turn, waits for it to end, then deletes the bot, its folder kept", async () => {
-    const { me, botId, key } = await working();
-    expect(await remove(me, botId)).toMatchObject({ kind: "answered", deleteFiles: false });
-    expect(sentKinds(me)).toEqual(["turn.stop", "bot.remove"]);
-    expect((await me.apply({ type: "readBotDelete", botId })).listed).toBe(false);
-    // A bot whose folder is kept keeps its tasks on the engine: the turn's end is read back.
-    await me.apply({ type: "openSession", key });
-    const turns = await until(me.client, () => me.client.record(key)?.turns);
-    expect(turns.map((turn) => turn.status)).toEqual(["stopped"]);
-  });
+  for (const deleteFiles of [false, true]) {
+    it(`asks the engine to stop the bot's own turns and remove it, ${deleteFiles ? "with its folder" : "its folder kept"}`, async () => {
+      const { me, botId, key } = await working();
+      expect(await remove(me, botId, deleteFiles)).toMatchObject({
+        kind: "answered",
+        deleteFiles,
+        purgeFailed: false,
+      });
+      expect(sent(me)).toEqual([["bot.remove", { botId, stopWork: true }]]);
+      expect((await me.apply({ type: "readBotDelete", botId })).listed).toBe(false);
+      // A bot whose folder is kept keeps its tasks on the engine: the turn's end is read back.
+      if (!deleteFiles) expect(me.client.record(key)?.turns[0]?.status).toBe("stopped");
+    });
+  }
 
-  it("leaves the bot as it was when a stop is refused, and says why", async () => {
+  it("leaves the bot as it was on an engine that doesn't stop it, and says why", async () => {
+    // An engine before `stopWork` ignores it.
     const { me, botId, key } = await working({
       rewrite: (frame) => {
-        if (frame.kind === "turn.stop") (frame.payload as { turnId: string }).turnId = "gone";
+        if (frame.kind === "bot.remove") delete (frame.payload as { stopWork?: true }).stopWork;
       },
     });
-    expect(await remove(me, botId)).toEqual({
+    expect(await remove(me, botId, false)).toEqual({
       kind: "not-sent",
-      message:
-        "Clawtrate couldn't stop what the bot is doing (That turn does not exist). Nothing was deleted.",
+      message: "That bot is working on a task. Stop it first.",
     });
-    expect(sentKinds(me)).toEqual(["turn.stop"]);
     expect((await me.apply({ type: "readBotDelete", botId })).listed).toBe(true);
-    expect(me.client.state.tasksByBot[botId]?.find((task) => task.key === key)?.status).toBe(
-      "running",
-    );
+    expect(me.client.record(key)?.turns[0]).toMatchObject({
+      status: "running",
+      stopRequested: false,
+    });
   });
 });
 

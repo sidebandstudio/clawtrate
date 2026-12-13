@@ -597,6 +597,10 @@ That each program loads a skill from its working folder's place, follows a link 
 
 A message a bot's own act leaves in its task carries a `line` an app ties its Undo to, never its words: `bot-made` when it made a bot (`undone` once `bot.make.undo` removed it, with `bot.make.undone`), and `bot-renamed` `{ botId, renameId, from, to, undone }` when it renamed itself with `rename_bot`, marked `undone` in the write that puts the name back when `bot.rename.undo` names that `renameId`, with the event `bot.rename.undone` `{ renameId, messageId }` on the line's task. A person's `bot.rename` leaves no line, and a rename's message from before the line has none.
 
+### A bot removed while it works
+
+`bot.remove` `{ botId }` (`manage`) refuses a bot with a turn queued or running: "That bot is working on a task. Stop it first." Import's Undo sends it this way, so it never removes a bot at work. With `stopWork: true` it first stops the bot's own queued and running turns, then removes the bot, all in one commit and after the `manage` check: each turn is stopped as `turn.stop` stops it, so a queued one is cancelled with its message, and the bot's sessions close before its folder moves, as `bot.make.undo` does. It never reaches the runs the bot's `message_bot` calls started. Those are other bots' turns and go on; an explicit `turn.stop` of the bot's turn still reaches them. An engine from before `stopWork` ignores it and refuses a bot at work, so nothing of another bot's is stopped. The app's Delete bot… (`deleteBot`) sends `stopWork: true`.
+
 ### A bot deleted for good
 
 `bot.purge` moves the removed bot's folder, which can hold the person's own files, into their Trash under the bot's id (`‹id› 2` and on when that name is taken, as Finder names them): on macOS into `~/.Trash` with one rename, on Linux into the freedesktop Trash at `$XDG_DATA_HOME/Trash` (`~/.local/share/Trash` by default) with its `.trashinfo`, only when its `files/` and `info/` are already there; on another system, with no Trash, or when the move fails, it deletes the folder, and `bot.purged` carries `folder`, `trash` or `deleted`, to say which (`bots/trash.ts`).
