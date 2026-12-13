@@ -32,6 +32,7 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { KEYCHAIN_CHECK_SIGNALS } from "../apps/desktop/src/main/secret-box.ts";
+import { MESSAGE_BODIES, timesAcross } from "./message-bodies.ts";
 import { ScriptedAgent } from "../packages/agents/src/index.ts";
 import { startEngine } from "../packages/engine/src/index.ts";
 import { AGENTS } from "../packages/engine/src/wire/frames.ts";
@@ -358,9 +359,16 @@ type Shown = {
 };
 const shownState = (view: Page) => hello(view) as unknown as Promise<Shown>;
 
-/** How many times `words` appear in the chat on screen. */
+/**
+ * How many times `words` appear in the chat's message bodies on screen, across all of them: never
+ * its title, which a task made without one takes from its first message.
+ */
 const timesIn = async (view: Page, words: string) =>
-  ((await view.getByTestId("transcript").innerText()).match(new RegExp(words, "g")) ?? []).length;
+  timesAcross(await view.getByTestId("transcript").locator(MESSAGE_BODIES).allInnerTexts(), words);
+
+/** How many times `words` appear anywhere in the chat on screen, its title included. */
+const timesInTranscript = async (view: Page, words: string) =>
+  timesAcross([await view.getByTestId("transcript").innerText()], words);
 
 /** The sealed records of the pairing and of its kept view, each file's bytes by its name. */
 function sealedRecords(userData: string): Map<string, Buffer> {
@@ -751,7 +759,7 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
       await composer.press("Enter");
       await expect(composer, `${label}: Enter keeps the draft`).toHaveValue(draft);
       // Measured on screen here; the paired computer's own record is read at the end.
-      expect(await timesIn(view, draft), `${label}: nothing was sent`).toBe(0);
+      expect(await timesInTranscript(view, draft), `${label}: nothing was sent`).toBe(0);
       await composer.fill("");
     };
 
