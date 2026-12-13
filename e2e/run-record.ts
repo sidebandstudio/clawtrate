@@ -105,9 +105,10 @@ export function readRecord(path: string): RunRecord | null {
       (record.hostPending === undefined || record.hostPending === true) &&
       Array.isArray(record.instances) &&
       Array.isArray(record.dirs) &&
-      // Only this run's own instances, each with a run id of the tool's format. An instance with
-      // a home of its own, which an earlier version recorded for a check started under a home in
-      // the run's folders, is left alone: its reset would run in the wrong home.
+      // Only this run's own instances, each with a run id of the tool's format. A record with any
+      // entry naming a `home` (an earlier version's, for a check started under a home in the
+      // run's folders) is not read at all, whatever that entry's suffix: the whole record, its
+      // instances and folders are left alone, since a reset would run in the wrong home.
       record.instances.every(
         (entry) =>
           INSTANCE_SUFFIXES.some((suffix) => entry?.name === `e2e-${record.run}${suffix}`) &&

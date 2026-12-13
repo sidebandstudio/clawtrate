@@ -11,8 +11,7 @@
 // a paired test client with the official gateway client. Decisions and answers
 // are made by clicking the cards.
 //
-// The commands it asks approval for are `sleep 2`, 3, 4 and 6, and it saves an
-// "Always allow" rule for `sleep 6`.
+// The command it asks approval for is `sleep 2`, approved once.
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 import type { ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
