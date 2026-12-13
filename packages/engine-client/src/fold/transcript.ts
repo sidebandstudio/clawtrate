@@ -285,7 +285,13 @@ function replyOf(
   );
   if (last === undefined || !drawn.has(turn.messageId)) return null;
   const before = last.callsBefore;
-  const afterCalls = before !== undefined && callsOf(record, turn.id).length <= before;
+  // An engine from before `callsBefore` does not send it: where this client saw it begin, if it did.
+  const began = record.begun?.[last.id];
+  const afterCalls =
+    before !== undefined
+      ? callsOf(record, turn.id).length <= before
+      : began !== undefined &&
+        record.items.every((item) => item.turnId !== turn.id || item.ordinal <= began);
   const from = record.messages.findIndex((message) => message.id === turn.messageId);
   const at = record.messages.indexOf(last);
   const first = record.messages.slice(from + 1, at).every((message) => !drawn.has(message.id));

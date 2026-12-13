@@ -415,7 +415,7 @@ type EngineRecord = {
   drawn: Set<string>;
   /** Draw the run's calls not in any row, before this step, not drawn yet. */
   before: (step: Step, entries: FeedEntry<FeedRef>[]) => void;
-  /** Draw the run's calls not in any row, up to and with this call, not drawn yet. */
+  /** Draw the run's calls not in any row, up to and with this call and its reasoning after, not drawn yet. */
   through: (callId: string, entries: FeedEntry<FeedRef>[]) => void;
   /** Draw every call not drawn yet: after the run's last item. */
   rest: (entries: FeedEntry<FeedRef>[]) => void;
@@ -452,11 +452,13 @@ function engineRecord(
     drawn,
     last,
     before: (step, entries) => draw(steps.slice(0, steps.indexOf(step)).filter(missing), entries),
-    through: (callId, entries) =>
-      draw(
-        steps.slice(0, steps.findIndex((step) => step.toolCallId === callId) + 1).filter(missing),
-        entries,
-      ),
+    through: (callId, entries) => {
+      const at = steps.findIndex((step) => step.toolCallId === callId);
+      if (at === -1) return;
+      // The reasoning after the call came before the message too: an agent thinks, then writes.
+      const next = steps.findIndex((step, i) => i > at && step.kind === "tool");
+      draw(steps.slice(0, next === -1 ? undefined : next).filter(missing), entries);
+    },
     rest: (entries) => draw(steps.filter(missing), entries),
   };
 }
