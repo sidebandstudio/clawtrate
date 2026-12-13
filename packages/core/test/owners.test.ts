@@ -13,7 +13,8 @@ import { AttachmentStore } from "../src/attachments.ts";
 import { createBridgeSession } from "../src/bridge.ts";
 import { MAX_CHECKED_RUN_CHARS } from "../src/bot-names.ts";
 import { worstCase } from "../src/bounds.ts";
-import { ClawtrateClient, MAX_FULL_READS } from "../src/client.ts";
+import { ClawtrateClient } from "../src/client.ts";
+import { MAX_FULL_READS } from "../src/whole-reads.ts";
 import { MAX_PENDING_SAVES, MAX_SAVE_BYTES, PendingSaves } from "../src/files.ts";
 import { INTERACTIVE_SCOPES } from "../src/scopes.ts";
 import {
