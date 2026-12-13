@@ -7,8 +7,6 @@
   },
   "include": ["test/**/*.ts", "scripts/**/*.ts", "simulator/**/*.ts", "simulator/**/*.mts"],
   "exclude": [
-    "test/access.test.ts",
-    "test/gateway-event.test.ts",
     "test/settings.test.ts",
     "test/composer.test.ts",
     "test/chat-header.test.ts",
@@ -19,7 +17,6 @@
     "test/question-card.test.ts",
     "test/held-messages.test.ts",
     "test/questions-with-actions.test.ts",
-    "test/keyboard-appearance.test.ts",
     "test/action-cards.test.ts",
     "test/long-chat.test.ts",
     "test/held-bots.test.ts",

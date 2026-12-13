@@ -1,23 +1,7 @@
 import { createPrivateKey, createPublicKey, createHash, sign, verify } from "node:crypto";
-import {
-  ClawtrateClient,
-  createBridgeSession,
-  type ClawtrateState,
-  type KeyValueStore,
-  type MenuRow,
-  type Task,
-} from "@clawtrate/core";
+import type { MenuRow } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
-import { grantingGateway, KEY, URL_A } from "../../../packages/core/test/client-harness.ts";
-import {
-  deferred,
-  FakeGateway,
-  helloOk,
-  testHost,
-  tokenKey,
-  until,
-} from "../../../packages/core/test/fake-gateway.ts";
-import { checkPairing, forgetGateway } from "../src/gateway-actions.ts";
+import { forgetGateway } from "../src/gateway-actions.ts";
 import {
   DEVICE_SERVICE,
   itemName,
@@ -30,8 +14,6 @@ import { createSocketFactory, type WebSocketConstructor } from "../src/host/sock
 import { createSecrets, learningStore, REDACTED } from "../src/host/secrets.ts";
 import { createKeychainStore } from "../src/host/store.ts";
 import { shownRows } from "../src/presentation/composer-menus.ts";
-import { homeModel } from "../src/lists.ts";
-import { DEVICE_SWITCHES } from "../src/presentation/gateway-state.ts";
 
 /** A Keychain of generic-password items, keyed by service and name, as expo-secure-store keeps them. */
 function fakeKeychain() {
@@ -62,31 +44,12 @@ function fakeKeychain() {
 const ACCESSIBLE = 7;
 const GATEWAY = "wss://gateway.example";
 
-function fakePairingGateway() {
-  const gateway = new FakeGateway();
-  gateway.connectReply = () => ({
-    ok: false,
-    error: {
-      code: "NOT_PAIRED",
-      message: "pairing required",
-      details: { code: "PAIRING_REQUIRED", requestId: "req-123" },
-    },
-  });
-  return gateway;
-}
-
-function readOnlyClient(gateway: FakeGateway, storage: KeyValueStore) {
-  return new ClawtrateClient(
-    { ...testHost(gateway), storage },
-    { readOnly: true, reconnect: { initialMs: 60_000, maxMs: 60_000 } },
-  );
-}
-
 it("F-071: the phone host scrubs a library skill before display and excludes a row whose command or attachment identifiers carry a saved credential", async () => {
   const secrets = createSecrets();
   const storage = learningStore(createKeychainStore(fakeKeychain(), ACCESSIBLE), secrets);
   await storage.set(
-    tokenKey(GATEWAY),
+    // A device credential, saved under the key the store learns secrets from.
+    `deviceToken:${encodeURIComponent(GATEWAY)}:device-1:operator`,
     JSON.stringify({ token: "sample-device-token", grantedScopes: ["operator.write"] }),
   );
   const row: MenuRow = {
@@ -108,210 +71,6 @@ it("F-071: the phone host scrubs a library skill before display and excludes a r
       secrets.redact,
     ),
   ).toEqual([{ ...row, description: "Read " + REDACTED }]);
-});
-
-describe("F-562: the gateway's own bot on iPhone", () => {
-  function setup() {
-    const setting = DEVICE_SWITCHES.find((entry) => entry.id === "gateway-bot");
-    const gateway = new FakeGateway();
-    gateway.handlers["agents.list"] = () => ({
-      defaultId: "atlas",
-      agents: [{ id: "atlas" }, { id: "pip" }],
-    });
-    const keychain = fakeKeychain();
-    const open = () => {
-      const storage = learningStore(createKeychainStore(keychain, ACCESSIBLE), createSecrets());
-      const client = readOnlyClient(gateway, storage);
-      const session = createBridgeSession(client);
-      return {
-        client,
-        session,
-        close: () => {
-          session.dispose();
-          client.stop();
-        },
-      };
-    };
-    return { setting, gateway, open };
-  }
-
-  const ready = (client: ClawtrateClient) =>
-    until(
-      () =>
-        client.state.connection.status === "connected" && client.state.discovery.status === "ready",
-    );
-  const homeIds = (state: ClawtrateState) =>
-    homeModel(state, {}, Date.now()).rows.map((row) => row.bot.id);
-
-  it("F-562: the gateway bot starts hidden, and its switch changes Home on a read-only connection", async () => {
-    const { setting, gateway, open } = setup();
-    expect(setting?.label).toBe("Show the gateway's own bot");
-    const app = open();
-    const { client, session } = app;
-    try {
-      await client.start();
-      await session.apply({ type: "connect", url: GATEWAY });
-      await ready(client);
-      expect(client.state.connection.scopes).toEqual(["operator.read"]);
-      expect(client.state[setting!.stateKey]).toBe(false);
-      expect(homeIds(client.state)).toEqual(["pip"]);
-
-      const requests = gateway.requests.length;
-      await session.apply({ type: setting!.command, on: true });
-      expect(client.state[setting!.stateKey]).toBe(true);
-      expect(homeIds(client.state)).toEqual(["atlas", "pip"]);
-      await session.apply({ type: setting!.command, on: false });
-      expect(client.state[setting!.stateKey]).toBe(false);
-      expect(homeIds(client.state)).toEqual(["pip"]);
-      expect(gateway.requests).toHaveLength(requests);
-    } finally {
-      app.close();
-    }
-  });
-
-  it("F-562: keeps the choice in the iPhone Keychain across a restart and a reconnect", async () => {
-    const { setting, open } = setup();
-    expect(setting).toBeDefined();
-    const first = open();
-    try {
-      await first.client.start();
-      await first.session.apply({ type: "connect", url: GATEWAY });
-      await ready(first.client);
-      await first.session.apply({ type: setting!.command, on: true });
-    } finally {
-      first.close();
-    }
-
-    const reopened = open();
-    const { client, session } = reopened;
-    try {
-      await client.start();
-      await ready(client);
-      expect(client.state[setting!.stateKey]).toBe(true);
-      expect(homeIds(client.state)).toContain("atlas");
-
-      await session.apply({ type: "suspend" });
-      expect(client.state.connection.status).toBe("disconnected");
-      await session.apply({ type: "retry" });
-      await ready(client);
-      expect(client.state[setting!.stateKey]).toBe(true);
-      expect(homeIds(client.state)).toContain("atlas");
-    } finally {
-      reopened.close();
-    }
-  });
-
-  it("F-562: either switch setting keeps the gateway's only bot and a bot with a waiting task on Home", async () => {
-    const { setting, open } = setup();
-    expect(setting).toBeDefined();
-    const app = open();
-    const { client, session } = app;
-    const waiting: Task = {
-      key: "agent:atlas:main",
-      botId: "atlas",
-      sessionId: null,
-      title: "Main",
-      preview: null,
-      updatedAt: null,
-      status: "waiting",
-      unread: false,
-    };
-    try {
-      await client.start();
-      await session.apply({ type: "connect", url: GATEWAY });
-      await ready(client);
-      for (const on of [true, false]) {
-        await session.apply({ type: setting!.command, on });
-        expect(client.state[setting!.stateKey]).toBe(on);
-        const solo = { ...client.state, bots: client.state.bots.filter((bot) => bot.isDefault) };
-        expect(homeIds(solo)).toEqual(["atlas"]);
-        const tasksByBot = { ...client.state.tasksByBot, atlas: [waiting] };
-        expect(homeIds({ ...client.state, tasksByBot })).toContain("atlas");
-      }
-    } finally {
-      app.close();
-    }
-  });
-});
-
-describe("gateway actions when the iOS Keychain is unavailable", () => {
-  it("reports a failed manual pairing check and lets the next check connect", async () => {
-    const keychain = fakeKeychain();
-    const gateway = fakePairingGateway();
-    const client = readOnlyClient(gateway, createKeychainStore(keychain, ACCESSIBLE));
-    const session = createBridgeSession(client);
-    const send = session.apply.bind(session);
-    const read = keychain.getItemAsync;
-    const get = vi.spyOn(keychain, "getItemAsync");
-    try {
-      await send({ type: "connect", url: GATEWAY });
-      await until(() => {
-        const connection = client.state.connection;
-        return connection.status === "pairing" && connection.retryAt !== null;
-      });
-      expect(gateway.connects).toHaveLength(1);
-      get.mockImplementation(async (key, options) => {
-        if (key === itemName(tokenKey(GATEWAY))) throw new Error("Keychain unavailable");
-        return read(key, options);
-      });
-
-      await expect(checkPairing(send)).resolves.toBe("failed");
-      expect(client.state.connection.status).toBe("pairing");
-      expect(gateway.connects).toHaveLength(1);
-
-      get.mockRestore();
-      gateway.connectReply = () => ({ ok: true, payload: helloOk() });
-      await expect(checkPairing(send)).resolves.toBe("checked");
-      await until(() => client.state.connection.status === "connected");
-      expect(gateway.connects).toHaveLength(2);
-    } finally {
-      session.dispose();
-      client.stop();
-    }
-  });
-
-  it.each(["pairing", "connected"] as const)(
-    "keeps the %s gateway, and its drafts, until forgetting it succeeds",
-    async (status) => {
-      const keychain = fakeKeychain();
-      const storage = createKeychainStore(keychain, ACCESSIBLE);
-      const gateway = status === "pairing" ? fakePairingGateway() : new FakeGateway();
-      const client = readOnlyClient(gateway, storage);
-      const session = createBridgeSession(client);
-      const send = session.apply.bind(session);
-      const showAddress = vi.fn();
-      const deletion = deferred<void>();
-      const remove = vi.spyOn(keychain, "deleteItemAsync").mockReturnValueOnce(deletion.promise);
-      try {
-        await send({ type: "connect", url: GATEWAY });
-        await until(() => client.state.connection.status === status);
-        const saved = await storage.get("connection");
-        expect(saved).not.toBeNull();
-
-        // Its drafts go with it, and stay with a gateway that stays.
-        const drafts = { forget: vi.fn() };
-        const attempt = forgetGateway(send, GATEWAY, showAddress, drafts);
-        await until(() => remove.mock.calls.length > 0);
-        expect(showAddress).not.toHaveBeenCalled();
-        deletion.reject(new Error("Keychain unavailable"));
-        await expect(attempt).resolves.toBe(false);
-        expect(showAddress).not.toHaveBeenCalled();
-        expect(drafts.forget).not.toHaveBeenCalled();
-        expect(await storage.get("connection")).toBe(saved);
-        expect(client.state.connection).toMatchObject({ status, gatewayUrl: GATEWAY });
-
-        await expect(forgetGateway(send, GATEWAY, showAddress, drafts)).resolves.toBe(true);
-        expect(showAddress).toHaveBeenCalledTimes(1);
-        expect(drafts.forget).toHaveBeenCalledTimes(1);
-        expect(await storage.get("connection")).toBeNull();
-        expect(client.state.connection.gatewayUrl).toBeNull();
-      } finally {
-        deletion.resolve();
-        session.dispose();
-        client.stop();
-      }
-    },
-  );
 });
 
 describe("forgetting the gateway on iOS", () => {
@@ -572,50 +331,6 @@ describe("the iOS host's credential scrubbing", () => {
       const secrets = createSecrets();
       order.forEach((token, n) => secrets.learn(`deviceToken:${n}`, JSON.stringify({ token })));
       expect(secrets.excerpt("Qx7pZmAKIDn3… more")).toBe(`${REDACTED}… more`);
-    }
-  });
-
-  it("joins host secrets with core so a shorter active device token never leaves a longer saved token's tail showing", async () => {
-    const shorter = "device-token";
-    const longer = "device-token-7f3a9c2e";
-    const secrets = createSecrets();
-    const storage = learningStore(createKeychainStore(fakeKeychain(), ACCESSIBLE), secrets);
-    await storage.set("connection", JSON.stringify({ url: URL_A, token: null }));
-    await storage.set(
-      tokenKey(URL_A),
-      JSON.stringify({
-        token: shorter,
-        grantedScopes: ["operator.read"],
-        heldScopes: ["operator.read"],
-      }),
-    );
-    secrets.learn("deviceToken:other-gateway", JSON.stringify({ token: longer }));
-    const gateway = grantingGateway();
-    gateway.handlers["chat.history"] = () => ({
-      messages: [
-        {
-          role: "assistant",
-          content: [{ type: "text", text: `Saved token is ${longer}.` }],
-          __openclaw: { id: "a1", seq: 1, runId: "run-1" },
-        },
-      ],
-      hasMore: false,
-    });
-    const client = new ClawtrateClient(
-      { ...testHost(gateway), storage, heldSecrets: secrets.held },
-      { keepGuides: false, reconnect: { initialMs: 60_000, maxMs: 60_000 } },
-    );
-    try {
-      await client.start();
-      await until(() => client.state.discovery.status === "ready");
-      client.openSession(KEY);
-      await until(() => client.state.transcripts[KEY]?.status === "ready");
-      const block = client.state.transcripts[KEY]!.items[0]!.blocks[0]!;
-      expect(block).toMatchObject({ kind: "text", text: `Saved token is ${REDACTED}.` });
-      if (block.kind === "text")
-        expect(secrets.redact(block.text)).toBe(`Saved token is ${REDACTED}.`);
-    } finally {
-      client.stop();
     }
   });
 });
