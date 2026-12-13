@@ -25,6 +25,9 @@ import {
   DeviceRequestView,
   DeviceRequestsList,
   DevicesAsking,
+  EMPTY_REQUESTS,
+  emptyRequestsWords,
+  NONE_ASKING,
   NOTICE_WITHOUT_ADMIN,
   CHECKING_WORDS,
   NOT_FULL_CONTROL_WORDS,
@@ -384,14 +387,56 @@ describe("where waiting requests show", () => {
     expect(render(createElement(DevicesAsking, { onReview: () => {} }), {})).toBe("");
   });
 
-  it("F-550: a setup connection lists and shows nothing", () => {
+  it("F-550: a setup connection lists nothing, and says only where requests appear", () => {
     // The engine publishes no list on a setup connection: access stays "none".
     // Even a list left from before shows nothing once access is "none".
     const setup = { access: "none" as const, requests: [request()] };
     expect(render(createElement(DevicesAsking, { onReview: () => {} }), setup)).toBe("");
-    // Only the empty place focus can return to.
+    // The place focus can return to, with where requests appear and no claim that none is asking.
     expect(render(createElement(DeviceRequestsList), setup)).toBe(
-      '<div class="device-requests-place" tabindex="-1"></div>',
+      `<div class="device-requests-place" tabindex="-1"><p class="settings-note" role="status" data-testid="device-requests-empty">${EMPTY_REQUESTS}</p></div>`,
+    );
+  });
+
+  it("F-550: Settings, Gateway says none is asking only after a list read on this connection found none", () => {
+    // Read on this connection, and nothing waiting: where they appear, and that none is asking.
+    const read = { listedOn: 3, requests: [] };
+    expect(emptyRequestsWords({ ...initialDeviceRequests, access: "admin", ...read })).toBe(
+      `${EMPTY_REQUESTS} ${NONE_ASKING}`,
+    );
+    expect(render(createElement(DeviceRequestsList), read)).toContain(
+      `${EMPTY_REQUESTS} ${NONE_ASKING}`,
+    );
+    // Before that read (a hello or a close sets listedOn back to 0), or with no state at all:
+    // only where they appear.
+    const pending = render(createElement(DeviceRequestsList), { listedOn: 0 });
+    expect(pending).toContain(EMPTY_REQUESTS);
+    expect(pending).not.toContain(NONE_ASKING);
+    expect(emptyRequestsWords(undefined)).toBe(EMPTY_REQUESTS);
+    // A list, a failed read or the notice says what it says, and no empty words.
+    for (const shown of [
+      { requests: [request()], listedOn: 3 },
+      { error: "The gateway didn't answer.", listedOn: 3 },
+      { access: "notice" as const, noticed: 1 },
+    ]) {
+      const html = render(createElement(DeviceRequestsList), shown);
+      expect(html).not.toContain(EMPTY_REQUESTS);
+      expect(
+        emptyRequestsWords({ ...initialDeviceRequests, access: "admin", ...shown }),
+      ).toBeNull();
+    }
+  });
+
+  it("F-550: the last request leaving the list leaves the empty words in the place focus returns to", () => {
+    const before = render(createElement(DeviceRequestsList), {
+      requests: [request()],
+      listedOn: 1,
+    });
+    expect(before).toContain("Devices asking");
+    const after = render(createElement(DeviceRequestsList), { requests: [], listedOn: 1 });
+    expect(after).not.toContain("Devices asking");
+    expect(after).toBe(
+      `<div class="device-requests-place" tabindex="-1"><p class="settings-note" role="status" data-testid="device-requests-empty">${EMPTY_REQUESTS} ${NONE_ASKING}</p></div>`,
     );
   });
 

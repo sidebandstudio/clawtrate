@@ -53,7 +53,7 @@ export function UsedUp({
   const now = useNow();
   const [moving, setMoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const name = subscriptionName(used.account);
+  const name = subscriptionName(used.account, accounts.accounts);
   // Moved off it since: the bot's subscription is another now.
   const movedTo =
     binding.account === used.account.id
@@ -88,7 +88,7 @@ export function UsedUp({
   };
   const line =
     movedTo !== undefined
-      ? W.nowRunsOn(botName, subscriptionName(movedTo))
+      ? W.nowRunsOn(botName, subscriptionName(movedTo, accounts.accounts))
       : used.until === null
         ? W.usedUpForNow(name)
         : W.usedUp(name, untilWords(used.until, now));
@@ -126,7 +126,7 @@ export function UsedUp({
                 disabled={moving}
                 onClick={() => void move()}
               >
-                {W.moveTo(subscriptionName(other))}
+                {W.moveTo(subscriptionName(other, accounts.accounts))}
               </button>
             )
           )}

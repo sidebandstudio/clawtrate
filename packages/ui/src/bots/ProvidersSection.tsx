@@ -32,7 +32,7 @@ import {
   movesTo,
   nameProblem,
   openLabel,
-  ownName,
+  shortName,
   planWord,
   RUNS_ON_WORDS as W,
   signedOut,
@@ -40,7 +40,8 @@ import {
   subscriptionGroups,
   subscriptionName,
 } from "./runs-on-words.ts";
-import { stateWord, uncheckedLine } from "./words.ts";
+import { untilWords } from "./UsedUp.tsx";
+import { PROVIDER_ROW_WORDS as R, stateWord, uncheckedLine } from "./words.ts";
 
 export function useProvidersSection({
   accounts,
@@ -65,11 +66,28 @@ export function useProvidersSection({
   onClose: () => void;
 }): SectionView {
   const bridge = useBridge();
+  const now = useUsedUpClock(accounts.accounts);
+  // Each time Providers is shown on the engine, each added subscription is looked at on its own
+  // folder, so its row says its own sign-in. No other screen asks for those looks. Once for each
+  // opening: asked when the connection is there, and only then counted, so an opening that began
+  // while it was away asks once it is back; whatever the connection does after, nothing more.
+  const looked = useRef(false);
+  useEffect(() => {
+    if (!open) {
+      looked.current = false;
+      return;
+    }
+    if (looked.current || connection.engine !== true || connection.status !== "connected") return;
+    looked.current = true;
+    void bridge.send({ type: "refreshAccounts", named: true }).catch(() => {});
+  }, [open, connection.engine, connection.status, bridge]);
   // The engine's agent rows: first run's page opens only at an agent the record has a row for.
   const { engineAgents } = useClawtrateState();
   const [shown, setShown] = useState<string | null>(initialShown);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState("");
+  // The name the edit box opened on: a rename is refused once it isn't the name any more.
+  const [was, setWas] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -250,10 +268,12 @@ export function useProvidersSection({
         <ul className="b-choices settings-account-rows settings-card" data-testid="providers">
           {rows.map((each) => (
             <ProviderRow
+              siblings={accounts.accounts}
               key={each.id}
               account={each}
               bots={botsOn(each, accounts.bindings).length}
               computer={connection.computer ?? "this computer"}
+              now={now}
               onOpen={() => go(each.id)}
               beside={
                 each.homeChanged ? confirmButton(each) : signInButton(each, each.id === firstSignIn)
@@ -305,11 +325,17 @@ export function useProvidersSection({
     const rename = async () => {
       if (problem !== null) return;
       setBusy(true);
+      setError(null);
       try {
-        await bridge.invoke({ type: "setAccountLabel", profileId: account.id, label: name.trim() });
+        const stamp = await screenStamp(bridge, accounts.readOn ?? shownStamp(connection));
+        const label = name.trim();
+        await bridge.invoke({ type: "setAccountLabel", profileId: account.id, label, stamp, was });
         setEditing(false);
-      } catch {
-        // The engine's sentence is not shown: the field stays open with what was typed.
+      } catch (failure) {
+        // The field stays open with what was typed; Done again renames over the name it has now.
+        const now = bridge.getState().accounts.accounts.find((each) => each.id === account.id);
+        setWas(now?.label ?? was);
+        failed(failure);
       } finally {
         setBusy(false);
       }
@@ -412,6 +438,7 @@ export function useProvidersSection({
             disabled={!admin}
             onClick={() => {
               setName(account.label ?? "");
+              setWas(account.label ?? "");
               setError(null);
               setEditing(true);
             }}
@@ -450,7 +477,7 @@ export function useProvidersSection({
           </dl>
         )}
         {(error ?? refused[account.id]) && (
-          // Only a race reaches here: the engine's sentence, grey.
+          // Only a race or a refused name reaches here: the engine's sentence, grey.
           <p className="b-hint" id="b-subscription-error" role="alert">
             {error ?? refused[account.id]}
           </p>
@@ -487,7 +514,7 @@ export function useProvidersSection({
               <div className="settings-card-row">
                 <span className="settings-card-text">
                   <small id="b-subscription-moves" className="b-subscription-moves">
-                    {W.movesTo(on, subscriptionName(to))}
+                    {W.movesTo(on, subscriptionName(to, accounts.accounts))}
                   </small>
                 </span>
                 {removeButton("b-subscription-moves")}
@@ -496,11 +523,11 @@ export function useProvidersSection({
           ))}
         {asking && (
           <Confirm
-            title={W.removeTitle(subscriptionName(account))}
+            title={W.removeTitle(subscriptionName(account, accounts.accounts))}
             text={
               to === undefined
                 ? W.keepsFolders
-                : `${W.movesTo(on, subscriptionName(to))} ${W.keepsFolders}`
+                : `${W.movesTo(on, subscriptionName(to, accounts.accounts))} ${W.keepsFolders}`
             }
             action={W.remove}
             busy={busy}
@@ -530,7 +557,7 @@ export function useProvidersSection({
       );
     }
     return {
-      title: subscriptionName(account),
+      title: subscriptionName(account, accounts.accounts),
       back: (
         <button
           type="button"
@@ -562,48 +589,137 @@ const samePlace = (a: Place, b: Place) =>
 type Removal = { folder: FolderRemoval; machine: string; place: Place };
 
 /**
- * A subscription's row: its name, then its plan, how many bots are on it and whether new bots start
- * here, or signed out, or that its folder moved or changed, with Confirm.
+ * The time the rows' used-up marks are judged at: now, and again the moment the nearest of their
+ * resets comes, so each mark ends on its own clock. Nothing is written when one does.
  */
-function ProviderRow({
+function useUsedUpClock(accounts: readonly GatewayAccount[]): number {
+  const [now, setNow] = useState(() => Date.now());
+  const next = Math.min(
+    ...accounts.flatMap((each) =>
+      each.out?.until !== undefined && each.out.until !== null && each.out.until > now
+        ? [each.out.until]
+        : [],
+    ),
+  );
+  useEffect(() => {
+    if (next === Infinity) return;
+    // No longer than a timer can hold: a far reset is waited for in steps.
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(next - Date.now(), 2 ** 31 - 1));
+    return () => clearTimeout(timer);
+  }, [next, now]);
+  return now;
+}
+
+/**
+ * A subscription's own used-up mark, from the engine's record of it: until its reset, or for now
+ * when its agent gave no time; null once that time has come.
+ */
+function usedUpLine(account: GatewayAccount, now: number): string | null {
+  const out = account.out;
+  if (out === undefined) return null;
+  if (out.until === null) return R.usedUpForNow;
+  return out.until > now ? R.usedUpUntil(untilWords(out.until, now)) : null;
+}
+
+/**
+ * What a subscription's row says under its name, whether in amber, and its sign-in as the row's
+ * hook gives it. An agent's own row reads its agent's state, as ever. An added one reads only its
+ * own evidence, looks of its own folder, never its agent's. From an engine that doesn't say, it
+ * makes no sign-in claim, and only a program found missing from the computer is said. A moved or
+ * changed folder is said first; then an added one's confirmed sign-out, unreachable sign-in or
+ * missing program; then a used-up mark; then an added one's unknown or unchecked sign-in; else its
+ * plan (unless that is its name among `siblings`), its bots and whether new bots start here.
+ */
+export function providerRowState(
+  account: GatewayAccount,
+  siblings: readonly GatewayAccount[],
+  bots: number,
+  computer: string,
+  now: number,
+): { line: string; warn: boolean; signIn: string | undefined } {
+  const plain = (line: string) => ({ line, warn: false });
+  const warn = (line: string) => ({ line, warn: true });
+  const usedUp = usedUpLine(account, now);
+  const normal = () =>
+    plain(
+      // Its plan, unless that is already its name or it has none, then its bots.
+      [
+        planWord(account) !== shortName(account, siblings) ? planWord(account) : null,
+        botsWord(bots),
+        account.startsHere ? W.startsHere : null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    );
+  if (isAgentsOwn(account)) {
+    const signIn = account.status ?? undefined;
+    // Its agent's program couldn't be looked at: nothing is known of it but that, with Check again.
+    const said =
+      account.status === "unchecked"
+        ? warn(uncheckedLine(account))
+        : account.status === "not-found"
+          ? warn(stateWord(account, 0, computer).word)
+          : account.homeChanged
+            ? warn(W.homeChanged)
+            : signedOut(account)
+              ? warn(signedOutLine(bots))
+              : usedUp !== null
+                ? warn(usedUp)
+                : normal();
+    return { ...said, signIn };
+  }
+  const own = account.ownSignIn;
+  const signIn =
+    own === "not-signed-in" && account.ownSignedOutBecause === "unreachable" ? "unreachable" : own;
+  const said = account.homeChanged
+    ? warn(W.homeChanged)
+    : signIn === "unreachable"
+      ? warn(R.unreachable)
+      : own === "not-signed-in"
+        ? warn(bots > 0 ? `${R.signedOut} · ${botsWord(bots)}` : R.signedOut)
+        : own === "not-found" || (own === undefined && account.status === "not-found")
+          ? warn(`Not on ${computer}`)
+          : usedUp !== null
+            ? warn(usedUp)
+            : own === "unknown"
+              ? plain(R.unknown)
+              : own === "unchecked"
+                ? plain(R.notCheckedYet)
+                : normal();
+  return { ...said, signIn };
+}
+
+/**
+ * A subscription's row: its name, then what `providerRowState` says, with Confirm beside it when its
+ * folder moved or changed, or an agent's own Sign in when signed out.
+ */
+export function ProviderRow({
   account,
   bots,
   computer,
+  now,
   onOpen,
   beside,
+  siblings,
 }: {
   account: GatewayAccount;
+  /** Every subscription, so the agent's own is never named like a named one. */
+  siblings: readonly GatewayAccount[];
   bots: number;
   /** The computer its bots run on, where a program that isn't there is said to be missing. */
   computer: string;
+  /** When its used-up mark is judged. */
+  now: number;
   onOpen: () => void;
   /** Beside the row: the owner's Confirm when its folder moved or changed, Sign in when signed out. */
   beside: ReactNode;
 }) {
   const self = useRef<HTMLButtonElement>(null);
   const logo = engineAgentLogo(account.provider);
-  const name = subscriptionName(account);
-  // Its agent's program couldn't be looked at: nothing is known of it but that, with Check again.
+  const name = subscriptionName(account, siblings);
   const unchecked = isAgentsOwn(account) && account.status === "unchecked";
-  const missing = account.status === "not-found";
-  const changed = account.homeChanged === true;
-  const out = signedOut(account) || unchecked || missing || changed;
-  const line = unchecked
-    ? uncheckedLine(account)
-    : missing
-      ? stateWord(account, 0, computer).word
-      : changed
-        ? W.homeChanged
-        : out
-          ? signedOutLine(bots)
-          : // Its plan, unless that is already its name or it has none, then its bots.
-            [
-              planWord(account) !== ownName(account) ? planWord(account) : null,
-              botsWord(bots),
-              account.startsHere ? W.startsHere : null,
-            ]
-              .filter(Boolean)
-              .join(" · ");
+  const usedUp = usedUpLine(account, now);
+  const { line, warn: out, signIn } = providerRowState(account, siblings, bots, computer, now);
   return (
     <li>
       <button
@@ -611,6 +727,14 @@ function ProviderRow({
         className="b-choice"
         ref={self}
         data-account={account.id}
+        data-sign-in={signIn}
+        data-used-up={
+          usedUp === null || line !== usedUp
+            ? undefined
+            : account.out?.until === null
+              ? "for-now"
+              : "until"
+        }
         aria-label={openLabel([name, line])}
         onClick={onOpen}
       >

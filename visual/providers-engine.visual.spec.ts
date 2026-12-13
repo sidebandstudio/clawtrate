@@ -776,6 +776,107 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ]);
     });
 
+    test("used up, moving to the agent's own with no plan: Move to its Default, and the write goes to it", async ({
+      page,
+    }) => {
+      // Otto on Work, used up; the agent's own reports no plan: never guessed, it is Default.
+      await usedUp(page, ["claude:work"], { movedTo: "claude:work" });
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) => {
+              if (each.id !== "claude:claude") return each;
+              const { plan: _plan, ...rest } = each;
+              return rest;
+            }),
+          },
+        }));
+      });
+      const card = page.getByTestId("used-up");
+      await expect(card.locator(".fr-name")).toHaveText(
+        "Claude Code · Work is used up until 7:20 PM.",
+      );
+      const move = card.getByTestId("move-to");
+      await expect(move).toHaveText("Move to Claude Code · Default");
+      await keepCommands(page, true);
+      await move.click();
+      await expect(move).toBeDisabled();
+      // One press, one write, to the one the button named.
+      expect(await commands(page)).toEqual([
+        expect.objectContaining({
+          type: "changeBotAccount",
+          botId: "otto",
+          account: "claude:claude",
+        }),
+      ]);
+    });
+
+    /** Work renamed `name`, as the engine keeps a name. */
+    const renameWork = (page: Page, name: string) =>
+      page.evaluate((name) => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "claude:work" ? { ...each, label: name } : each,
+            ),
+          },
+        }));
+      }, name);
+
+    for (const [out, label] of [
+      ["the agent's own (plan Max) used up, Work named Max", "claude:claude"],
+      ["Work, named Max, used up, the agent's own (plan Max) free", "claude:work"],
+    ] as const) {
+      test(`used up, ${out}: the two named apart, and Move writes to the one it names`, async ({
+        page,
+      }) => {
+        await usedUp(page, [label], label === "claude:work" ? { movedTo: "claude:work" } : {});
+        await renameWork(page, "Max");
+        const card = page.getByTestId("used-up");
+        const [from, to, target] =
+          label === "claude:claude"
+            ? ["Claude Code · Default", "Claude Code · Max", "claude:work"]
+            : ["Claude Code · Max", "Claude Code · Default", "claude:claude"];
+        await expect(card.locator(".fr-name")).toHaveText(`${from} is used up until 7:20 PM.`);
+        const move = card.getByTestId("move-to");
+        await expect(move).toHaveText(`Move to ${to}`);
+        await keepCommands(page, true);
+        await move.click();
+        expect(await commands(page)).toEqual([
+          expect.objectContaining({ type: "changeBotAccount", botId: "otto", account: target }),
+        ]);
+      });
+    }
+
+    test("used up, left on screen while its reset passes: it hit a usage limit, with nothing sent", async ({
+      page,
+    }) => {
+      await page.clock.install({ time: NOW });
+      await usedUp(page, ["claude:claude"]);
+      await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+      // The fixture's fixed time let go of, so the time moves as the clock runs.
+      await page.clock.setSystemTime(new Date(NOW.getTime() + 60_000));
+      await expect(page.getByTestId("used-up")).toBeVisible();
+      await keepCommands(page, true);
+      // 7:20 PM passes with the card on screen, its clock ticking through it.
+      await page.clock.runFor(110 * 60_000);
+      await expect(page.getByTestId("used-up")).toHaveCount(0);
+      const card = page.getByTestId("turn-error");
+      await expect(card.getByText("This turn hit a usage limit.", { exact: true })).toHaveCount(1);
+      await expect(card.getByText(/7:20|used up|Move to|reset/)).toHaveCount(0);
+      expect(await commands(page)).toEqual([]);
+    });
+
     test("used up, after the move: where the bot runs now, and Try again in one write", async ({
       page,
     }) => {
@@ -944,7 +1045,52 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page8.getByRole("button", { name: "Done" }).click();
       await expect(page8.getByRole("textbox", { name: "Name" })).toHaveCount(0);
       expect(await commands(page)).toEqual([
-        { type: "setAccountLabel", profileId: "claude:work", label: "Studio" },
+        {
+          type: "setAccountLabel",
+          profileId: "claude:work",
+          label: "Studio",
+          stamp: expect.objectContaining({ target: expect.any(Number) }),
+          was: "Work",
+        },
+      ]);
+    });
+
+    test("a rename from before another device's is refused, and Done again keeps it", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page);
+      await settings.locator('[data-account="claude:work"]').click();
+      const page8 = settings.getByTestId("subscription");
+      await page8.locator('[data-bs="rename"]').click();
+      const field = page8.getByRole("textbox", { name: "Name" });
+      await field.fill("Attic");
+      // Another device renames it while the box is open.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "claude:work" ? { ...each, label: "Garden" } : each,
+            ),
+          },
+        }));
+      });
+      const refusal = "It was renamed to Garden in the meantime.";
+      await refuseCommands(page, refusal);
+      await page8.getByRole("button", { name: "Done" }).click();
+      await expectGreyRefusal(page8, refusal);
+      await expect(field).toHaveValue("Attic");
+      await picture(page, `providers-rename-refused-dark-${size.name}.png`);
+
+      await keepCommands(page);
+      await page8.getByRole("button", { name: "Done" }).click();
+      await expect(field).toHaveCount(0);
+      expect(await commands(page)).toEqual([
+        expect.objectContaining({ label: "Attic", was: "Garden" }),
       ]);
     });
 
@@ -1300,8 +1446,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         } else {
           await page.keyboard.press("Escape");
           await expect(settings).toHaveCount(0);
+          // Closed Settings hands focus back on the next frame: only then is the person's own
+          // focus theirs to keep, before the late answer comes.
+          await frames(page);
           kept = page.getByTestId("composer-input");
           await kept.focus();
+          await expect(kept).toBeFocused();
           await answerRemoval(page, 0, { outcome: "kept", home: HOME }, false);
           await frames(page);
           await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);

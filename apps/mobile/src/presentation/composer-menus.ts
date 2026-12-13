@@ -5,15 +5,8 @@
 // device are scrubbed before matching or counting rows. It also sets the list height and what VoiceOver
 // hears. Pure, so the unit tests cover it.
 
-import { MAX_INSERT_CHARS, type MenuRow } from "@clawtrate/core";
-import {
-  chipTag,
-  matches,
-  MAX_SHOWN,
-  OWN_MARK,
-  shown,
-  TAG,
-} from "../../../../packages/ui/src/menu-rows.ts";
+import { MAX_INSERT_CHARS, MAX_SHOWN, type MenuRow } from "@clawtrate/core";
+import { chipTag, matches, OWN_MARK, shown, TAG } from "../../../../packages/ui/src/menu-rows.ts";
 import { TOUCH } from "../theme/tokens.ts";
 import { scrubText } from "./action-details.ts";
 

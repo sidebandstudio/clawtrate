@@ -27,6 +27,11 @@
       - alert: Couldn't turn off sharing. It may still be on. Press Try again.
       - button "Cancel"
       - button "Try again"
+    - region "Paired devices":
+      - heading "Paired devices" [level=4]
+      - text: iPhone Connected
+      - button "Rename iPhone": Rename
+      - button "Remove iPhone": Remove
     - button "Details"
   - status
 - navigation "Bots":

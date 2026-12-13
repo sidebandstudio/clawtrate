@@ -204,13 +204,12 @@ afterEach(() => {
 
 describe("New bot on the engine", () => {
   it("shows an agent that couldn't be checked as such, not chosen, with Check again", () => {
-    const html = draw({ engine: true }, [{ ...CODEX, status: "unchecked" }]).replaceAll(
-      "&#x27;",
-      "'",
-    );
+    // Unchecked, the engine's line doesn't place Codex on this Mac.
+    const unchecked = { ...CODEX, status: "unchecked", detail: "Through Codex." };
+    const html = draw({ engine: true }, [unchecked]).replaceAll("&#x27;", "'");
     expect(radios(html)).toEqual([
       {
-        name: "Your ChatGPT plan, Through Codex on this Mac, Couldn't check Codex.",
+        name: "Your ChatGPT plan, Through Codex, Couldn't check Codex.",
         checked: false,
         disabled: true,
       },
@@ -221,9 +220,7 @@ describe("New bot on the engine", () => {
       expect(html).not.toContain(offer);
     expect(draw({ engine: true })).not.toContain("Check again");
     // Chosen before it couldn't be checked: the line under Create says why it's off.
-    const chosen = draw({ engine: true, chosen: "codex:codex" }, [
-      { ...CODEX, status: "unchecked" },
-    ]);
+    const chosen = draw({ engine: true, chosen: "codex:codex" }, [unchecked]);
     expect(createLine(chosen)).toBe("Couldn't check Codex.");
     expect(create(chosen)).toContain("disabled");
   });

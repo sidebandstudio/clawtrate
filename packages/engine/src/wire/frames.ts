@@ -456,6 +456,31 @@ export interface Turn {
    * started, in the order they were started; only those a Stop reached. Not there when none.
    */
   handoffs?: HandoffOutcome[];
+  /**
+   * For a turn that stopped on a usage limit, the retry a person asked for: `at`, when it is
+   * queued; `scheduled` until then, `queued` once its own turn is (`retryTurnId`, whose own status
+   * says how it went), `cancelled` with `why`. Not there for a turn with none.
+   */
+  retry?: TurnRetry;
+  /** On a retry's own turn: the failed turn it tries again. Its message is that turn's. */
+  retryOf?: string;
+}
+
+/**
+ * Why a retry was cancelled before its turn began: a new message in its task, a Stop, its bot
+ * moved to another subscription, cancelled by a person, a later turn in its task, its bot unable to
+ * run on its subscription then, its turn, task or bot gone, or another folder confirmed in its
+ * subscription's place.
+ */
+export type RetryWhy =
+  "message" | "stop" | "moved" | "cancelled" | "not-latest" | "not-runnable" | "gone" | "folder";
+
+export interface TurnRetry {
+  at: number;
+  subscriptionId: string;
+  state: "scheduled" | "queued" | "cancelled";
+  why?: RetryWhy;
+  retryTurnId?: string;
 }
 
 /**
@@ -743,6 +768,10 @@ export interface SubscriptionLimits {
 /** The longest name a subscription takes, one line. */
 export const SUBSCRIPTION_NAME_MAX_CHARS = 60;
 
+/** Why `subscription.rename` with `was` is refused: its name is no longer the one the screen read. */
+export const renamedMeanwhile = (name: string): string =>
+  `It was renamed to ${name} in the meantime.`;
+
 /**
  * A subscription's own sign-in, as its program's last finished look of it found it: a default
  * one's from its agent's looks, a named one's from looks on its own home, never another's. `state`
@@ -960,6 +989,11 @@ export interface Shell {
   tunnel?: ShellTunnel;
   /** The engine on the local network; absent from an engine that cannot listen there. */
   lan?: ShellLan;
+  /**
+   * True only when the engine knows it runs under its own service, so it goes on whether or not
+   * Clawtrate is open; false whenever that is not certain. Absent from an engine before it.
+   */
+  runsOnItsOwn?: boolean;
 }
 
 /**

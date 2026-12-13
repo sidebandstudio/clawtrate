@@ -1,7 +1,7 @@
 // Each bot's account binding on the engine: the account of its subscription and its model, as Settings
 // reads them, against a real engine in this process.
 import { realpathSync } from "node:fs";
-import type { BotBinding, ClawtrateState } from "@clawtrate/core";
+import { CHANGED_WHILE_CHOOSING, type BotBinding, type ClawtrateState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { accountIdOf, DEFAULT_MODEL } from "../src/index.ts";
@@ -127,6 +127,35 @@ describe("a subscription renamed and removed from Settings › Providers", () =>
     await expect(
       me.apply({ type: "setAccountLabel", profileId: "codex:codex", label: "Mine" }),
     ).rejects.toThrow("The default subscription cannot be changed.");
+  });
+
+  it("refuses a rename from a page read before another device renamed it", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const other = await peer(address);
+    const work = await workAccount(me);
+    await until(other.client, (state) => state.accounts.accounts.some((each) => each.id === work));
+    const rename = (who: Peer, label: string, was: string) =>
+      who.apply({ type: "setAccountLabel", profileId: work, label, stamp: stamp(who.client), was });
+    await rename(other, "Garden", "Work");
+    await until(me.client, (state) =>
+      state.accounts.accounts.some((each) => each.id === work && each.label === "Garden"),
+    );
+    await expect(rename(me, "Attic", "Work")).rejects.toThrow(
+      "It was renamed to Garden in the meantime.",
+    );
+    await expect(
+      me.apply({
+        type: "setAccountLabel",
+        profileId: work,
+        label: "Attic",
+        stamp: { gatewayId: "another-engine", target: 0 },
+        was: "Garden",
+      }),
+    ).rejects.toThrow(CHANGED_WHILE_CHOOSING);
+    expect(me.client.state.accounts.accounts.find((each) => each.id === work)?.label).toBe(
+      "Garden",
+    );
   });
 
   it("removes one with no bot on it, and refuses while a bot runs on it", async () => {

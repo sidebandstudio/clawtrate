@@ -238,8 +238,11 @@ export function useWait(connection: ConnectionState) {
   return { now, trying, tryNow };
 }
 
-/** Opens the sheet from anywhere in the window, filled in with a link when one came. */
-const SheetOpener = createContext<(link?: string) => void>(() => {});
+/**
+ * Opens the sheet from anywhere in the window, filled in with a link when one came. `onConnected`:
+ * called once its code connects, before the sheet closes, for a sheet under it to close too.
+ */
+const SheetOpener = createContext<(link?: string, onConnected?: () => void) => void>(() => {});
 export const useOpenOtherComputer = () => useContext(SheetOpener);
 
 /** Holds the sheet for the window, and opens it for a setup link from another app. */
@@ -251,7 +254,11 @@ export function OtherComputerSheetProvider({
   children: ReactNode;
 }) {
   const bridge = useBridge();
-  const [open, setOpen] = useState<{ link: string; at: number } | null>(null);
+  const [open, setOpen] = useState<{
+    link: string;
+    at: number;
+    onConnected?: (() => void) | undefined;
+  } | null>(null);
   useEffect(
     () =>
       bridge.onChatLink?.((delivery) => {
@@ -260,13 +267,16 @@ export function OtherComputerSheetProvider({
     [bridge],
   );
   return (
-    <SheetOpener.Provider value={(link = "") => setOpen({ link, at: Date.now() })}>
+    <SheetOpener.Provider
+      value={(link = "", onConnected) => setOpen({ link, at: Date.now(), onConnected })}
+    >
       {children}
       {open && (
         <ConnectOtherSheet
           key={open.at}
           here={here}
           initial={open.link}
+          onConnected={open.onConnected}
           onClose={() => setOpen(null)}
         />
       )}
@@ -278,10 +288,13 @@ export function OtherComputerSheetProvider({
 export function ConnectOtherSheet({
   here,
   initial,
+  onConnected,
   onClose,
 }: {
   here: string;
   initial: string;
+  /** Once its code connects, before it closes. */
+  onConnected?: (() => void) | undefined;
   onClose: () => void;
 }) {
   const bridge = useBridge();
@@ -313,8 +326,9 @@ export function ConnectOtherSheet({
     bridge.invoke({ type: "otherComputerConnect", text }).then(
       (answer) => {
         setBusy(false);
-        if (answer.kind === "connected") onClose();
-        else setProblem(connectProblem(answer, here));
+        if (answer.kind !== "connected") return setProblem(connectProblem(answer, here));
+        onConnected?.();
+        onClose();
       },
       () => {
         setBusy(false);

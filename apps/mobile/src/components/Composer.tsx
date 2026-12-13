@@ -37,10 +37,10 @@
 // press. Each has Dismiss, and two or more Clear all. Dictation is not here yet.
 
 import {
+  atMenuRows,
   isStopNow,
   parseThreadLinkMarkdown,
   sameStamp,
-  threadMentionRows,
   THREAD_LINK_WORDS,
   withThreadLinks,
   type Bot,
@@ -408,16 +408,15 @@ export function Composer({
   const slashRows = at?.trigger === "/" ? menu.rows : null;
   const menuRows =
     menu.rows && at?.trigger === "@" && links && links.gatewayId === connection.gatewayId
-      ? [
-          ...menu.rows,
-          ...threadMentionRows(
-            links.tasks,
-            links.gatewayId,
-            taskKey ?? "",
-            (id) => links.bots.find((bot) => bot.id === id)?.name ?? null,
-            redact,
-          ),
-        ]
+      ? atMenuRows(
+          menu.rows,
+          bot.id,
+          links.tasks,
+          links.gatewayId,
+          taskKey ?? "",
+          (id) => links.bots.find((each) => each.id === id)?.name ?? null,
+          redact,
+        )
       : menu.rows;
   useEffect(() => outside?.subscribe(() => setClosed(true)), [outside]);
   // Where the caret goes once the field shows the text a choice set.

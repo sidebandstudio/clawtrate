@@ -5,14 +5,21 @@
 // task and each recipient's own `turn.*` events on the wire, and from the record once the engine
 // has stopped. This file's own engine (stop-handoffs-engine.ts) plays the scripts.
 //
-// The note a person reads under the stopped turn is checked in stop-handoffs-note.spec.ts.
+// The note a person reads under the stopped turn, or beside a reply or failed card when the source
+// run ended another way, is checked live and after the task is opened again: one line for each
+// run, each line or named run carrying that run's bot and outcome as the record has them.
 
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   aQueuedRecipient,
   aRecipientThatHadEnded,
+  firstTurn,
   goingOnAfterARecipient,
   handoffStops,
+  openMain,
+  pressStop,
+  runningTurn,
+  send,
   startStopEngine,
   threeRecipients,
   turnHandoffs,
@@ -65,16 +72,18 @@ test("F-296 F-298: Stop while message_bot waits on a running recipient: that run
   expect(ended.map((event) => [event.payload.turnId, event.payload.status])).toEqual([
     [recipientTurn, "stopped"],
   ]);
-  // The source turn ended stopped, and reads its outcome; the waiting call was answered.
+  // The source turn reads its outcome, and ends stopped once its program has had the waiting
+  // call's answer, which can come after the recipient settled.
   await expect
     .poll(() => turnHandoffs(e, source, sourceTurn))
     .toEqual([{ taskId: recipient, botId: odile, stop: "stopped" }]);
-  const read = await e.wire.read(source);
-  expect(read.turns.find((turn) => turn.id === sourceTurn)?.status).toBe("stopped");
+  await expect
+    .poll(async () => (await e.wire.read(source)).turns.find((t) => t.id === sourceTurn)?.status)
+    .toBe("stopped");
   await expect
     .poll(() => run.call.answer?.text)
     .toBe(`Started task ${recipient} of Odile. Its turn ended stopped without a reply.`);
-  await expect(page.getByRole("button", { name: "Stop Quillon" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Stop Peregrin" })).toHaveCount(0);
   // Odile's task was unread before the Stop, and a Stop made in another task leaves it so.
   expect(e.wire.shell()?.tasks.find((task) => task.id === recipient)?.unread).toBe(true);
   expect((await e.wire.read(recipient)).task?.unread).toBe(true);
@@ -129,7 +138,7 @@ test("F-296 F-298: Stop while the turn goes on after message_bot without wait: t
     "running",
   );
 
-  // A third Stop once everything has settled. Neither adds an outcome or any event.
+  // A third Stop once everything has settled: it adds no event to any of the three tasks.
   const sequences = async () =>
     Promise.all(
       [source, recipient, ownTask].map(async (id) => (await e.wire.read(id)).task?.lastSequence),
@@ -139,6 +148,7 @@ test("F-296 F-298: Stop while the turn goes on after message_bot without wait: t
   // Both are taken, as a Stop of a turn already stopping or stopped is: harmless.
   expect([second.ok, third.ok]).toEqual([true, true]);
   expect(await sequences()).toEqual(before);
+  // Neither the second nor the third adds an outcome, or asks any run to stop again.
   expect(handoffStops(e, source)).toHaveLength(2);
   expect(e.wire.events(recipient, "turn.stopping")).toHaveLength(1);
   expect(e.wire.events(source, "turn.stopping")).toHaveLength(1);
@@ -315,15 +325,15 @@ test("F-296 F-298: Stop after the recipient's run had already ended, with a late
   page,
 }) => {
   const run = await aRecipientThatHadEnded(page, e);
-  const { source, sourceTurn, bramwell, recipient, recipientTurn, laterTurn } = run;
+  const { source, sourceTurn, ambrose, recipient, recipientTurn, laterTurn } = run;
 
   await expect
     .poll(() => handoffStops(e, source))
-    .toEqual([stop(sourceTurn, recipient, bramwell, "finished")]);
+    .toEqual([stop(sourceTurn, recipient, ambrose, "finished")]);
   await expect
     .poll(() => turnHandoffs(e, source, sourceTurn))
-    .toEqual([{ taskId: recipient, botId: bramwell, stop: "finished" }]);
-  // Nothing was sent to Bramwell's task: its later turn runs on.
+    .toEqual([{ taskId: recipient, botId: ambrose, stop: "finished" }]);
+  // Nothing was sent to Ambrose's task: its later turn runs on.
   expect(e.wire.events(recipient, "turn.stopping")).toEqual([]);
   expect(e.wire.events(recipient, "turn.cancelled")).toEqual([]);
   const later = (await e.wire.read(recipient)).turns.find((turn) => turn.id === laterTurn);
@@ -344,3 +354,244 @@ test("F-296 F-298: Stop after the recipient's run had already ended, with a late
     { id: laterTurn, status: "finished" },
   ]);
 });
+
+// The note.
+
+/** The note under the stopped run `run`. */
+const stopNote = (page: Page, run: string) =>
+  page.locator(`[data-testid="stop-note"][data-run="${run}"]`);
+
+/** The note's lines, in order. */
+const linesOf = (note: Locator) => note.getByTestId("stopped-with").locator(":scope > li");
+
+/** The runs the note names, each with its bot's id and outcome, in order. */
+const namedRuns = (note: Locator) =>
+  note
+    .getByTestId("stop-handoff")
+    .evaluateAll((each) =>
+      each.map((element) => [element.getAttribute("data-bot-id"), element.dataset.outcome]),
+    );
+
+/** The bot's main conversation opened again, as after a reopen. */
+async function reopen(page: Page, bot: string) {
+  await page.reload();
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .click();
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+}
+
+const UNDONE = "Completed actions are not undone.";
+
+test("F-296 F-298: the note for one waited-on recipient that stopped: Stopped with it, naming that run alone, live and after a reopen", async ({
+  page,
+}) => {
+  const { sourceTurn, odile } = await waitingOnARunningRecipient(page, e);
+  for (const when of ["live", "reopened"]) {
+    if (when === "reopened") await reopen(page, "Peregrin");
+    const note = stopNote(page, sourceTurn);
+    await expect(note, when).toContainText(UNDONE);
+    await expect(linesOf(note), when).toHaveText([
+      "Stopped with it: Odile's run for this message.",
+    ]);
+    await expect.poll(() => namedRuns(note), { message: when }).toEqual([[odile, "stopped"]]);
+  }
+});
+
+test("F-296 F-298: the note for three recipients: each asked, then a later word replacing its own line; the confirmed stop first, the rest in start order, after a reopen too", async ({
+  page,
+}) => {
+  const { source, sourceTurn, runs } = await threeRecipients(page, e);
+  const { hollis, rook, saffi } = runs;
+  const note = stopNote(page, sourceTurn);
+  await expect(note).toContainText(UNDONE);
+  // While Rook's and Saffi's runs go on.
+  await expect(linesOf(note)).toHaveText([
+    "Stopped with it: Hollis's run for this message.",
+    "Asked Rook to stop.",
+    "Asked Saffi to stop.",
+  ]);
+  await expect
+    .poll(() => namedRuns(note))
+    .toEqual([
+      [hollis.botId, "stopped"],
+      [rook.botId, "pending"],
+      [saffi.botId, "pending"],
+    ]);
+
+  // Saffi's task deleted, then Rook's run let go: each line is replaced by its own run's word.
+  await e.wire.command("task.delete", { taskId: saffi.taskId });
+  await expect(linesOf(note)).toHaveText([
+    "Stopped with it: Hollis's run for this message.",
+    "Asked Rook to stop.",
+    "Couldn't confirm whether Saffi's run for this message stopped.",
+  ]);
+  e.letGo("stubborn");
+  await expect.poll(() => handoffStops(e, source).length).toBe(6);
+  const settled = [
+    "Stopped with it: Hollis's run for this message.",
+    "Couldn't stop Rook's run for this message.",
+    "Couldn't confirm whether Saffi's run for this message stopped.",
+  ];
+  for (const when of ["live", "reopened"]) {
+    if (when === "reopened") await reopen(page, "Peregrin");
+    await expect(stopNote(page, sourceTurn), when).toContainText(UNDONE);
+    await expect(linesOf(stopNote(page, sourceTurn)), when).toHaveText(settled);
+    // Only the confirmed stop is in the stopped line.
+    await expect
+      .poll(() => namedRuns(stopNote(page, sourceTurn)), { message: when })
+      .toEqual([
+        [hollis.botId, "stopped"],
+        [rook.botId, "refused"],
+        [saffi.botId, "uncertain"],
+      ]);
+  }
+});
+
+test("F-296 F-298: the note for a queued recipient says its run was cancelled before it started, after a reopen too", async ({
+  page,
+}) => {
+  const { sourceTurn, isolde } = await aQueuedRecipient(page, e);
+  for (const when of ["live", "reopened"]) {
+    if (when === "reopened") await reopen(page, "Peregrin");
+    const note = stopNote(page, sourceTurn);
+    await expect(note, when).toContainText(UNDONE);
+    await expect(linesOf(note), when).toHaveText([
+      "Cancelled Isolde's run for this message before it started.",
+    ]);
+    await expect.poll(() => namedRuns(note), { message: when }).toEqual([[isolde, "cancelled"]]);
+  }
+});
+
+test("F-296 F-298: the note for a recipient whose run had already ended says so, and names no run as stopped, after a reopen too", async ({
+  page,
+}) => {
+  const { sourceTurn, ambrose } = await aRecipientThatHadEnded(page, e);
+  for (const when of ["live", "reopened"]) {
+    if (when === "reopened") await reopen(page, "Peregrin");
+    const note = stopNote(page, sourceTurn);
+    await expect(note, when).toContainText(UNDONE);
+    await expect(linesOf(note), when).toHaveText([
+      "Ambrose's run for this message had already ended.",
+    ]);
+    await expect.poll(() => namedRuns(note), { message: when }).toEqual([[ambrose, "finished"]]);
+    await expect(note.locator('[data-testid="stop-handoff"][data-outcome="stopped"]')).toHaveCount(
+      0,
+    );
+  }
+});
+
+test("F-296 F-298: two runs of one bot from one turn, both stopped: the doubled line names each, in the order they were started, after a reopen too", async ({
+  page,
+}) => {
+  const peregrin = await e.bot("Peregrin");
+  const wystan = await e.bot("Wystan");
+  await openMain(page, e, "Peregrin");
+  const source = e.mainTask(peregrin);
+  await send(
+    page,
+    "Steps: message Wystan about the long hold; message Wystan about the long hold; keep working",
+  );
+  let started: string[] = [];
+  await expect
+    .poll(() => {
+      started = (e.wire.shell()?.tasks ?? [])
+        .filter((task) => task.botId === wystan && task.startedBy?.taskId === source)
+        .sort((a, b) => a.createdAt - b.createdAt)
+        .map((task) => task.id);
+      return started.length === 2 && started.every((id) => e.wire.follows(id));
+    })
+    .toBe(true);
+  for (const task of started) await firstTurn(e, task, "running");
+  await expect.poll(() => [e.waiting("run"), e.waiting("source")]).toEqual([2, 1]);
+  const sourceTurn = await runningTurn(e, source);
+  await pressStop(page, "Peregrin");
+
+  // Two runs, each its own task, both stopped, in the order the turn started them.
+  await expect
+    .poll(() => turnHandoffs(e, source, sourceTurn))
+    .toEqual(started.map((taskId) => ({ taskId, botId: wystan, stop: "stopped" })));
+  for (const when of ["live", "reopened"]) {
+    if (when === "reopened") await reopen(page, "Peregrin");
+    const note = stopNote(page, sourceTurn);
+    await expect(note, when).toContainText(UNDONE);
+    await expect(linesOf(note), when).toHaveText([
+      "Stopped with it: Wystan's run for this message and Wystan's run for this message.",
+    ]);
+    await expect
+      .poll(() => namedRuns(note), { message: when })
+      .toEqual([
+        [wystan, "stopped"],
+        [wystan, "stopped"],
+      ]);
+  }
+});
+
+for (const ending of ["completes", "fails"] as const) {
+  test(`F-296 F-298: a source run that ${ending === "completes" ? "completes" : "fails"} after Stop, its program going on: its handoff note sits beside its ${ending === "completes" ? "reply" : "failed card"}, the confirmed stop reads stopped, and nothing says the run itself stopped, after a reopen too`, async ({
+    page,
+  }) => {
+    const peregrin = await e.bot("Peregrin");
+    const hollis = await e.bot("Hollis");
+    await openMain(page, e, "Peregrin");
+    const source = e.mainTask(peregrin);
+    const last = ending === "completes" ? "reply All done here." : "fail";
+    await send(
+      page,
+      `Steps: message Hollis about the long hold; keep working past a Stop; ${last}`,
+    );
+    let recipient = "";
+    await expect
+      .poll(() => {
+        recipient =
+          e.wire
+            .shell()
+            ?.tasks.find((task) => task.botId === hollis && task.startedBy?.taskId === source)
+            ?.id ?? "";
+        return recipient !== "" && e.wire.follows(recipient);
+      })
+      .toBe(true);
+    await firstTurn(e, recipient, "running");
+    await expect.poll(() => [e.waiting("run"), e.waiting("past")]).toEqual([1, 1]);
+    const sourceTurn = await runningTurn(e, source);
+    await pressStop(page, "Peregrin");
+    // Hollis's run stops; Peregrin's program goes on until let go, then ends its own way.
+    await expect
+      .poll(() => turnHandoffs(e, source, sourceTurn))
+      .toEqual([{ taskId: recipient, botId: hollis, stop: "stopped" }]);
+    e.letGo("past");
+    await expect
+      .poll(async () => (await e.wire.read(source)).turns.find((t) => t.id === sourceTurn)?.status)
+      .toBe(ending === "completes" ? "finished" : "failed");
+
+    for (const when of ["live", "reopened"]) {
+      if (when === "reopened") await reopen(page, "Peregrin");
+      const note = page.locator(`[data-testid="handoff-note"][data-run="${sourceTurn}"]`);
+      await expect(note, when).toHaveCount(1);
+      await expect(linesOf(note), when).toHaveText(["Hollis's run for this message stopped."]);
+      await expect.poll(() => namedRuns(note), { message: when }).toEqual([[hollis, "stopped"]]);
+      // No Stop heading: no stop note for this run, and nothing in this one says it stopped.
+      await expect(stopNote(page, sourceTurn), when).toHaveCount(0);
+      await expect(note, when).not.toContainText("Stopped with it");
+      await expect(note, when).not.toContainText(UNDONE);
+      if (ending === "completes") {
+        await expect(
+          page.getByTestId("transcript").getByText("All done here.", { exact: true }),
+          when,
+        ).toHaveCount(1);
+      } else {
+        // Right after the run's failed card.
+        const card = page.locator(`[data-testid="turn-error"][data-run="${sourceTurn}"]`);
+        await expect(card, when).toHaveCount(1);
+        await expect(
+          page.locator(
+            `[data-testid="turn-error"][data-run="${sourceTurn}"] + [data-testid="handoff-note"][data-run="${sourceTurn}"]`,
+          ),
+          when,
+        ).toHaveCount(1);
+        await expect(card, when).toContainText("Peregrin couldn't finish this turn");
+      }
+    }
+  });
+}

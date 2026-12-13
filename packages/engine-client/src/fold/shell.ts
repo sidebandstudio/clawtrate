@@ -88,6 +88,11 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.pinned ? { pinned: true } : {}),
     ...(task.isMain ? { isMain: true } : {}),
     ...(waitingFor ? { waitingFor: task.waitingFor as "approval" | "question" } : {}),
+    // Only a task its own bot started: one another bot's `message_bot` started is drawn from that
+    // message, and listed as started from the sender's task its Messaged card would read "Sent to".
+    ...(task.startedBy === null || task.startedBy.botId !== task.botId
+      ? {}
+      : { startedBy: { botId: task.startedBy.botId, fromKey: task.startedBy.taskId } }),
     ...choiceOf(task, bot),
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
   };
