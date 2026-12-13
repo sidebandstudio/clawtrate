@@ -2,7 +2,8 @@
 // subscription is used up and until when, from the record. Two presses, each one write: Move to
 // another of the agent's that isn't used up, then, once moved, the not-run card's own Try again.
 // Past the reset the not-run card shows as it is, with its Try again. Nothing moves or runs by
-// itself.
+// itself. While it says the subscription is used up, View in Providers opens that subscription's
+// own page, the one the turn's record names: a way there, never a write.
 
 import type { AccountsState, BotBinding, ConnectionState } from "@clawtrate/core";
 import { useState } from "react";
@@ -10,6 +11,7 @@ import { useBridge } from "../bridge.tsx";
 import { clockTime, fullDate } from "../format.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useNow } from "../usage/parts.tsx";
+import { requestProvidersPage } from "./providers-page.ts";
 import {
   carryOnWith,
   RUNS_ON_WORDS as W,
@@ -101,7 +103,7 @@ export function UsedUp({
           {refused}
         </p>
       )}
-      {(canRetry || other) && (
+      {(canRetry || other || movedTo === undefined) && (
         <div className="fr-acts">
           {canRetry ? (
             <button
@@ -129,6 +131,18 @@ export function UsedUp({
                 {W.moveTo(subscriptionName(other, accounts.accounts))}
               </button>
             )
+          )}
+          {movedTo === undefined && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              data-testid="view-in-providers"
+              data-account={used.account.id}
+              onClick={() => requestProvidersPage(used.account.id)}
+            >
+              {W.viewInProviders}
+            </button>
           )}
         </div>
       )}

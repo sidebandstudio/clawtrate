@@ -1086,6 +1086,32 @@ describe("a bot whose subscription is used up", () => {
       buttons(card(recordWith({ work: UNTIL }), { on: { ...connection, canAdmin: false } })),
     ).toEqual([]);
   });
+
+  /** The card's View in Providers: the subscription it opens, and its name. */
+  const view = (html: string) =>
+    [
+      ...html.matchAll(
+        /<button[^>]*data-testid="view-in-providers" data-account="([^"]*)"[^>]*>([^<]*)<\/button>/g,
+      ),
+    ].map((each) => [each[1], each[2]]);
+
+  it("while it says used up: View in Providers, for the subscription the turn's record names", () => {
+    const state = recordWith({ work: UNTIL });
+    expect(view(card(state))).toEqual([["claude:work", "View in Providers"]]);
+    expect(view(card(recordWith({ work: null }), { run: failed("usage-limit") }))).toEqual([
+      ["claude:work", "View in Providers"],
+    ]);
+    // A way there, not a write: on a connection that can't write, or away, it stays.
+    expect(view(card(state, { on: { ...connection, canAdmin: false } }))).toHaveLength(1);
+    expect(view(card(state, { on: { ...connection, status: "disconnected" } }))).toHaveLength(1);
+  });
+
+  it("once moved, or with no subscription recorded, no View in Providers", () => {
+    const state = recordWith({ work: UNTIL });
+    expect(view(card(state, { to: "claude:claude" }))).toEqual([]);
+    const { subscription: _, ...unnamed } = failed("usage-limit", UNTIL).error!;
+    expect(usedUpOf({ error: unnamed }, state.accounts.accounts, NOW)).toBeNull();
+  });
 });
 
 describe("the agent's own and a named one of the same name (#2631)", () => {

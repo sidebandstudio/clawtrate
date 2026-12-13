@@ -174,6 +174,20 @@ async function keepCommands(page: Page, held = false) {
     };
   }, held);
 }
+/** Every bridge command from here on, sent or invoked, kept on the page and answered as done. */
+async function keepEveryCommand(page: Page) {
+  await page.evaluate(() => {
+    type Send = (command: { type: string }) => Promise<unknown>;
+    const fixture = (window as unknown as { clawtrateFixture: { invoke: Send; send: Send } })
+      .clawtrateFixture;
+    const kept = window as unknown as { commands: { type: string }[] };
+    kept.commands = [];
+    fixture.invoke = fixture.send = (command) => {
+      kept.commands.push(command);
+      return Promise.resolve();
+    };
+  });
+}
 /** Every bridge command from here on kept, each answered only when `refuseHeld` says. */
 async function holdCommands(page: Page) {
   await page.evaluate(() => {
@@ -249,9 +263,13 @@ const commands = (page: Page) =>
 async function usedUp(
   page: Page,
   out: string[],
-  { forNow = false, movedTo }: { forNow?: boolean; movedTo?: string } = {},
+  {
+    forNow = false,
+    movedTo,
+    access = "admin",
+  }: { forNow?: boolean; movedTo?: string; access?: "admin" | "read" } = {},
 ) {
-  await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
+  await openFixture(page, `scene=not-run-no-account&access=${access}&${OTTO_DISK}`);
   await expect(page.getByTestId("turn-error")).toBeVisible();
   await providers(page);
   const shown = { out, forNow, ...(movedTo === undefined ? {} : { movedTo }) };
@@ -754,7 +772,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       const move = card.getByTestId("move-to");
       await expect(move).toHaveText("Move to Claude Code · Work");
-      await expect(card.getByRole("button")).toHaveCount(1);
+      await expect(card.getByRole("button")).toHaveText([
+        "Move to Claude Code · Work",
+        "View in Providers",
+      ]);
       await picture(page, `used-up-move-dark-${size.name}.png`);
 
       await refuseCommands(page, "That subscription does not exist.");
@@ -1011,7 +1032,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(await commands(page)).toEqual([]);
     });
 
-    test("used up with no other of the agent's: the chat says so, with no button", async ({
+    test("used up with no other of the agent's: the chat says so, with no Move to", async ({
       page,
     }) => {
       await usedUp(page, ["claude:claude", "claude:work"]);
@@ -1019,8 +1040,77 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.locator(".fr-name")).toHaveText(
         "Claude Code · Max is used up until 7:20 PM.",
       );
-      await expect(card.getByRole("button")).toHaveCount(0);
+      await expect(card.getByRole("button")).toHaveText(["View in Providers"]);
       await picture(page, `used-up-dark-${size.name}.png`);
+    });
+
+    test("used up: View in Providers opens the page of the subscription the turn's record names, and writes nothing", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"]);
+      const card = page.getByTestId("used-up");
+      const view = card.getByRole("button", { name: "View in Providers" });
+      await expect(view).toHaveAttribute("data-account", "claude:claude");
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      const kinds = async () => (await commands(page)).map((each) => each.type).sort();
+      // What Settings sends of its own as it opens, opened the usual way first.
+      await keepEveryCommand(page);
+      await page.keyboard.press("ControlOrMeta+,");
+      await expect(settings).toBeVisible();
+      await expect.poll(kinds).not.toEqual([]);
+      const settingsOwn = await kinds();
+      await page.keyboard.press("Escape");
+      await expect(settings).toHaveCount(0);
+      await frames(page);
+
+      await keepEveryCommand(page);
+      await view.click();
+      const opened = settings.getByTestId("subscription");
+      // Its own page, not the other of the agent's, and not Codex's.
+      await expect(opened).toHaveAttribute("data-account", "claude:claude");
+      await picture(page, `used-up-view-providers-dark-${size.name}.png`);
+      // The press sends nothing of its own: only what Settings sends as it opens, reads all.
+      await expect.poll(kinds).toEqual(settingsOwn);
+
+      // Closed, focus comes back to the button that opened it, a frame later.
+      await page.keyboard.press("Escape");
+      await expect(settings).toHaveCount(0);
+      await frames(page);
+      await expect(view).toBeFocused();
+    });
+
+    test("used up, on a connection that may only read: View in Providers opens the page, with nothing there to write", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"], { access: "read" });
+      const view = page.getByTestId("used-up").getByRole("button", { name: "View in Providers" });
+      await view.click();
+      const opened = page.getByRole("dialog", { name: "Settings" }).getByTestId("subscription");
+      await expect(opened).toHaveAttribute("data-account", "claude:claude");
+      await expect(opened.getByText("Bots on it")).toBeVisible();
+      // Nothing on it this connection could press to write: every control there is off.
+      await expect(opened.locator("button:enabled, input:enabled")).toHaveCount(0);
+      await expect(opened.locator('[data-bs="remove-subscription"]')).toHaveCount(0);
+      await expect(opened.locator('[data-bs="sign-in"]')).toHaveCount(0);
+    });
+
+    test("used up: View in Providers is on the card until its reset, and gone at it", async ({
+      page,
+    }) => {
+      // The page's clock, run by the test, from a minute after the fixture's time.
+      await page.clock.install({ time: NOW });
+      await usedUp(page, ["claude:claude"]);
+      await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+      await page.clock.setSystemTime(new Date(NOW.getTime() + 60_000));
+      const view = page.getByRole("button", { name: "View in Providers" });
+      await expect(view).toHaveCount(1);
+      // A minute before the 7:20 PM reset: still there.
+      await page.clock.runFor(98 * 60_000);
+      await expect(view).toHaveCount(1);
+      // Past it: the card is over, and so is the way to Providers.
+      await page.clock.runFor(2 * 60_000);
+      await expect(page.getByTestId("used-up")).toHaveCount(0);
+      await expect(view).toHaveCount(0);
     });
 
     test("one subscription: its name, plan and bots; renamed in one write", async ({ page }) => {
