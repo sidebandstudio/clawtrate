@@ -6,6 +6,7 @@
 import type { ClawtrateState, ConnectionState } from "../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { contextFor, openFixture, SIZES } from "./fixture.ts";
+import { onEngine } from "./routines-helpers.ts";
 
 const ADMIN = "scene=main&routines=on&access=admin";
 const view = (page: Page) => page.getByTestId("routines-view");
@@ -40,6 +41,7 @@ const writes = (page: Page) =>
 
 async function openPage(page: Page, name: string, query = ADMIN) {
   await openFixture(page, query);
+  await onEngine(page);
   await page.getByRole("button", { name: "Routines", exact: true }).click();
   await expect(view(page)).toBeVisible();
   // Machine A as the window first saw it, for the way back.
