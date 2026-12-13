@@ -10,7 +10,7 @@ This file is for the coding agents and the people who change Clawtrate. Claude C
 
 ### The repository is public
 
-Every commit, pull request title and body, and issue is published the moment it is pushed. Never put any of these in them: secrets or tokens, private hostnames or IP addresses, usernames or home-directory paths, email addresses, personal data, the names or conversations of anyone's real bots, or third-party images and copied assets. Read the diff, the title and the body for these before every push.
+Every commit, pull request title and body, and issue is published the moment it is pushed. Keep secrets and tokens, private hostnames and IP addresses, usernames and home-directory paths, email addresses, personal data and the names and conversations of real bots out of them. Read the diff, the title and the body for these before every push.
 
 Public text describes Clawtrate on its own terms. It never describes Clawtrate or a feature as matching, copying, modelled on or improving on another product, whether that product is named or not. Naming what Clawtrate works with, such as Claude Code, Codex and OpenClaw, is fine. Clawtrate is an independent project and is not affiliated with OpenClaw.
 
@@ -30,7 +30,7 @@ Every change a person can see follows [docs/design/standard.md](docs/design/stan
 
 ### Our own identity
 
-The name Clawtrate and the slogan "Your agents, orchestrated." are fixed. Saying what Clawtrate works with is fine, and so is using common layout and interaction patterns. Never use OpenClaw's or any other product's logos, icons or copied assets, with two exceptions: a model provider's own logo where that provider, or an account or plan of it, is shown for a person to choose or recognise (its tile in Connect an account, a found account's row, a saved account's row in Settings, and the plan's own row and tile), and T3 Code's own logo on its cards (`docs/decisions.md`, Brand). The logo is `assets/brand/logo.png`. App icons, the favicon and the interface's accent color all come from that one file, so it can be swapped in one place.
+The name Clawtrate and the slogan "Your agents, orchestrated." are fixed. Saying what Clawtrate works with is fine, and so is using common layout and interaction patterns. Third-party logos, icons and SVGs are welcome in the apps, documentation and website. Clawtrate's own logo is `assets/brand/logo.png`. App icons, the favicon and the interface's accent color all come from that one file, so it can be swapped in one place.
 
 ## What we are building
 

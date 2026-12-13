@@ -85,6 +85,33 @@ export async function seedDelete(url: string, key: string): Promise<void> {
   }));
 }
 
+/** A file of the bot's memory as the engine holds it: its text and hash, null when it has none. */
+export async function seedReadMemory(
+  url: string,
+  botId: string,
+  path: string,
+): Promise<{ content: string; hash: string | null }> {
+  return command(url, () => ({ type: "readMemory", botId, path }));
+}
+
+/** A file of the bot's memory written, as another editor writes it, held to the hash it read. */
+export async function seedWriteMemory(
+  url: string,
+  botId: string,
+  path: string,
+  content: string,
+): Promise<void> {
+  const { hash } = await seedReadMemory(url, botId, path);
+  await command(url, ({ connection }) => ({
+    type: "writeMemory",
+    botId,
+    path,
+    stamp: { gatewayId: connection.gatewayId, target: connection.target },
+    expectedHash: hash,
+    content,
+  }));
+}
+
 /** One bridge command of any kind from another viewer of the host, as a screen sends it; its answer. */
 export function seedCommand<T>(
   url: string,

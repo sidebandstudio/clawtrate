@@ -6,7 +6,7 @@
     <title>Clawtrate use cases</title>
     <meta
       name="description"
-      content="Four ways to use a few bots with Clawtrate and your OpenClaw gateway: research and reading, routines and check-ins, coding with T3 Code, and a home server."
+      content="See Clawtrate bots research a question, run a morning briefing, hand a fix to T3 Code and work on another machine."
     />
     <meta name="color-scheme" content="dark light" />
     <meta name="theme-color" content="#101112" />
@@ -17,7 +17,7 @@
     <meta property="og:title" content="Clawtrate use cases" />
     <meta
       property="og:description"
-      content="Four ways to use a few bots with Clawtrate and your OpenClaw gateway: research and reading, routines and check-ins, coding with T3 Code, and a home server."
+      content="See Clawtrate bots research a question, run a morning briefing, hand a fix to T3 Code and work on another machine."
     />
     <meta property="og:image" content="https://clawtrate.dev/social.png" />
     <meta property="og:image:type" content="image/png" />
@@ -59,6 +59,9 @@
         </a>
         <nav aria-label="Site">
           <a href="../">Overview</a>
+          <a href="../#cloud">Cloud</a>
+          <a href="../#enterprise">Enterprise</a>
+          <a href="../#pricing">Pricing</a>
           <a href="./" aria-current="page">Use cases</a>
           <a href="../docs/">Docs</a>
           <a href="https://github.com/sidebandstudio/clawtrate">GitHub</a>
@@ -85,15 +88,14 @@
       <section class="uc-intro" aria-labelledby="uc-title">
         <h1 id="uc-title" class="rise">Use cases</h1>
         <p class="uc-lede rise">
-          Clawtrate is a desktop app for your own OpenClaw gateway. You give each bot one job, start
-          tasks under it, and read what it did in plain words. These four setups work in the Mac
-          beta, and each one names the screens and buttons to use.
+          Use Codex and Claude Code for more than one-off questions. Give each bot a specialty and
+          let them share the work. Here are four jobs to try on your Mac.
         </p>
         <ul class="uc-jump rise" aria-label="Use cases on this page">
           <li><a href="#research">Research and reading</a></li>
-          <li><a href="#routines">Routines and check-ins</a></li>
+          <li><a href="#routines">A morning briefing</a></li>
           <li><a href="#coding">Coding with T3 Code</a></li>
-          <li><a href="#home-server">A home server</a></li>
+          <li><a href="#home-server">A remote machine</a></li>
         </ul>
       </section>
 
@@ -102,7 +104,6 @@
       <section id="research" class="uc" aria-labelledby="research-title">
         <div class="start-band uc-band">
           <div class="uc-text">
-            <span class="pill rise">Reading</span>
             <h2 id="research-title" class="rise">Research and reading</h2>
             <p class="rise">
               A research bot reads the files you give it and the files it writes, and answers in the
@@ -113,9 +114,8 @@
             <h3 class="uc-how rise">How to set it up</h3>
             <ol class="steps rise">
               <li>
-                Choose <b>New bot</b> in the sidebar's <b>+</b> menu. Name it, describe its job,
-                choose <b>Next</b>, pick an <b>Account</b> and <b>Model</b>, then
-                <b>Create and set up</b>.
+                Make a research bot. In <b>New bot</b>, give it a name and a job, then choose its
+                account.
               </li>
               <li>
                 Start a task with <b>New task</b>, and add files with <b>Attach files</b> or by
@@ -156,13 +156,11 @@
       <section id="routines" class="uc" aria-labelledby="routines-title">
         <div class="start-band uc-band uc-flip">
           <div class="uc-text">
-            <span class="pill rise">Routines</span>
-            <h2 id="routines-title" class="rise">Routines and check-ins</h2>
+            <h2 id="routines-title" class="rise">A morning briefing</h2>
             <p class="rise">
-              A routine runs a bot's instruction on a schedule, such as a digest every weekday
-              morning or a backup check every night. The Routines page shows every routine on a
-              calendar, and each run keeps its output so you can read it later. A check-in asks a
-              bot every so often whether anything needs your attention.
+              Ask a bot to check the files that changed overnight. Have it list what shipped, link
+              to the work and flag anything that still needs a test. Set the routine once and read
+              the result with your coffee.
             </p>
             <h3 class="uc-how rise">How to set it up</h3>
             <ol class="steps rise">
@@ -176,13 +174,10 @@
                 <b>Save</b>.
               </li>
               <li>
-                For check-ins, open <b>Settings</b> → <b>General</b> → <b>Check-ins</b> and choose
-                how often each bot checks in.
+                Keep the computer running the bot awake at that time. Open the routine’s history to
+                read the report.
               </li>
             </ol>
-            <p class="uc-note rise">
-              Creating and changing routines and check-ins needs admin access.
-            </p>
           </div>
           <figure class="uc-pic rise">
             <img
@@ -209,35 +204,32 @@
       <section id="coding" class="uc" aria-labelledby="coding-title">
         <div class="start-band uc-band">
           <div class="uc-text">
-            <span class="pill rise">T3 Code</span>
-            <span class="uc-coming rise">One step on the gateway</span>
             <h2 id="coding-title" class="rise">Coding with T3 Code</h2>
             <p class="rise">
-              When a bot sends coding work to T3 Code through your gateway, the conversation shows
-              the call as a <b>Messaged T3 Code</b> card: what the bot sent, what came back, any
-              files, and <b>Open thread</b> when the reply links to one. Clawtrate never connects to
-              T3 Code itself. Your gateway does.
+              Ask your bot to fix a bug in a project. It can open a T3 Code thread, send follow-up
+              requests and report the test results in your chat.
+              <a href="../#tour">Play the handoff preview</a>.
             </p>
-            <p class="uc-note rise">
-              One step happens on the gateway itself, outside Clawtrate: letting a bot use T3 Code.
-              A bot reaches T3 Code only once its tools are set up there. Connecting T3 Code to the
-              gateway is done in Clawtrate, as below.
-            </p>
-            <h3 class="uc-how rise">How to set it up</h3>
+            <h3 class="uc-how rise">How to try it</h3>
             <ol class="steps rise">
               <li>
-                Open <b>Settings</b> → <b>Gateway</b> and find the <b>T3 Code</b> card. This needs
-                admin access and OpenClaw 2026.12.1 or later.
+                On the computer running the bot, connect T3 Code’s MCP server in your agent program.
+                Check which thread tools the agent can use.
               </li>
               <li>
-                Choose <b>Connect T3 Code</b>. If the card then asks for an address, enter the
-                address of T3 Code on the gateway's computer.
+                Give the bot the project, the branch and a description of the bug. Ask it to start a
+                T3 Code thread.
               </li>
               <li>
-                In T3 Code, choose <b>Full access</b>, then approve. The card reads
-                <b>Connected</b> once the gateway has signed in.
+                With the read tool available, ask the bot to check the thread and summarize the test
+                results.
               </li>
             </ol>
+            <p class="uc-note rise">
+              The picture shows the earlier OpenClaw gateway integration. The Mac beta uses the
+              tools you connect to Codex or Claude Code.
+              <a href="../docs/#agent-tools">Read about agent tools</a>.
+            </p>
           </div>
           <figure class="uc-pic uc-pic-card rise">
             <img
@@ -264,64 +256,46 @@
       <section id="home-server" class="uc" aria-labelledby="home-server-title">
         <div class="start-band uc-band uc-flip">
           <div class="uc-text">
-            <span class="pill rise">Home server</span>
-            <h2 id="home-server-title" class="rise">A home server</h2>
+            <h2 id="home-server-title" class="rise">A remote machine</h2>
             <p class="rise">
-              A home server bot looks after the machines you point it at. It checks disk space,
-              rotates logs and confirms that last night's backups finished. Its commands run on the
-              gateway's machine or on a node your gateway lists. When your gateway asks for
-              approval, the bot waits. While approval is pending, the card shows the command and the
-              machine.
+              Leave the backup bot on the computer that holds the files. Give a second bot on that
+              machine the job of writing the daily log.
             </p>
             <h3 class="uc-how rise">How to set it up</h3>
             <ol class="steps rise">
               <li>
-                Create a bot with <b>New bot</b>, with a job such as "Look after the home server:
-                disk space, logs and backups."
+                Add the other machine over SSH. Finish setup there so your bot can work with its
+                files.
               </li>
+              <li>Set up the agent there. Create the bots on that machine.</li>
               <li>
-                In the Work pane, open the bot's <b>Settings</b> tab, then <b>Runs on</b>, and under
-                <b>Commands</b> pick <b>The gateway's machine</b> or a node.
-              </li>
-              <li>
-                Add a routine for a nightly backup check, as in
-                <a href="#routines">Routines and check-ins</a>.
-              </li>
-              <li>
-                When an approval card appears, read the command and the machine, then choose
-                <b>Allow once</b>, <b>Always allow…</b> or <b>Deny</b>.
+                Ask the backup bot to check the latest run and message the writer with the result.
+                Open their exchange in the task.
               </li>
             </ol>
           </div>
           <figure class="uc-pic uc-pic-card rise">
             <img
               class="uc-shot uc-shot-dark"
-              src="../docs/shots/card-approval-pending-dark.webp"
+              src="../docs/shots/card-messaged-replied-dark.webp"
               width="1280"
-              height="526"
-              alt="Approval card titled Otto wants to run a command with a Needs approval badge, an mv command on media-box, a warning, Show full request, Allow once, Always allow and Deny."
+              height="550"
+              alt="Otto sends the backup results to Marlow and gets a short entry for the log."
               loading="lazy"
-              decoding="async"
             /><img
               class="uc-shot uc-shot-light"
-              src="../docs/shots/card-approval-pending-light.webp"
+              src="../docs/shots/card-messaged-replied-light.webp"
               width="1280"
-              height="526"
-              alt="Approval card titled Otto wants to run a command with a Needs approval badge, an mv command on media-box, a warning, Show full request, Allow once, Always allow and Deny."
+              height="550"
+              alt="Otto sends the backup results to Marlow and gets a short entry for the log."
               loading="lazy"
-              decoding="async"
             />
           </figure>
         </div>
       </section>
 
-      <!-- What the app adds to a gateway the person already runs, in its own terms. -->
       <section id="adds" class="uc-adds" aria-labelledby="adds-title">
-        <h2 id="adds-title" class="rise">What Clawtrate adds to your gateway</h2>
-        <p class="uc-lede rise">
-          Your OpenClaw gateway runs the bots and keeps your provider sign-ins. Clawtrate connects
-          to it and gives you one place to work with them.
-        </p>
+        <h2 id="adds-title" class="rise">Inside a task</h2>
         <ul class="uc-adds-list rise">
           <li>
             <h3>Bots in a sidebar</h3>
@@ -350,14 +324,16 @@
             </details>
           </li>
           <li>
-            <h3>Approvals and questions in the chat</h3>
-            <p>Answer pending requests in the chat.</p>
+            <h3>Linked tasks</h3>
+            <p>Bring a second task into the conversation.</p>
             <details class="uc-more">
               <summary>
-                <span aria-hidden="true">i</span
-                ><span class="uc-sr">More about approvals and questions in the chat</span>
+                <span aria-hidden="true">i</span><span class="uc-sr">More about linked tasks</span>
               </summary>
-              <p>⌘J jumps to the next one.</p>
+              <p>
+                Drag a task from the sidebar into the chat or pick one with @. Use the link to open
+                the original conversation.
+              </p>
             </details>
           </li>
           <li>
@@ -455,7 +431,7 @@
         <a href="../fonts/OFL.txt">Font license</a>
         <a href="https://github.com/sidebandstudio/clawtrate/blob/main/SECURITY.md">Security</a>
       </nav>
-      <p>Not affiliated with OpenClaw or xAI. No analytics on this site.</p>
+      <p>Independent of OpenClaw, OpenAI and Anthropic. No analytics on this site.</p>
     </footer>
 
     <script src="../theme.js" defer></script>

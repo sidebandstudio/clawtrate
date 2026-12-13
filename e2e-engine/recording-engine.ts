@@ -1,0 +1,117 @@
+// A web host on an engine of its own, in this process, for a check that needs to hear what the
+// engine gave its agent: the web host's scripted agents (apps/desktop/src/engine/scripted-agents.ts),
+// each turn playing the script its message picks, with what each session was opened with, each
+// turn was given and each stop it was asked for kept. A turn that waits ("wait") waits until the check lets it end. Given
+// `commands`, every turn first reports them, as an agent's program reports its skills and commands.
+import { mkdtempSync, rmSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { scriptFor } from "../apps/desktop/src/engine/scripted-agents.ts";
+import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
+import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
+import {
+  ScriptedAgent,
+  type AgentAdapter,
+  type AgentCommand,
+  type ScriptStep,
+} from "../packages/agents/src/index.ts";
+import { AGENTS } from "../packages/engine/src/wire/frames.ts";
+
+export type RecordingEngine = {
+  url: string;
+  /** The engine's folder, each bot's own folder under its `bots/`. */
+  home: string;
+  /** What each session was opened with: the engine's instructions, the bot's memory in them. */
+  instructions: string[];
+  /** Each turn's text, as the agent was given it. */
+  turns: string[];
+  /** How many times the engine asked the agent to stop a turn. */
+  interrupts(): number;
+  /** Ends every turn that waits now. */
+  release(): void;
+  stop(): Promise<void>;
+};
+
+export async function startRecordingEngine(
+  more: { commands?: readonly AgentCommand[] } = {},
+): Promise<RecordingEngine> {
+  const instructions: string[] = [];
+  const turns: string[] = [];
+  let interrupts = 0;
+  let release = () => {};
+  let held = new Promise<void>((resolve) => (release = resolve));
+  const clock = { sleep: () => held };
+  const reports: ScriptStep[] =
+    more.commands === undefined ? [] : [{ type: "commands", commands: more.commands }];
+  const adapter: AgentAdapter = {
+    kind: "scripted",
+    capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
+    async openSession(input) {
+      instructions.push(input.instructions);
+      const script: ScriptStep[][] = [];
+      const session = await new ScriptedAgent({ turns: script, clock }).openSession(input);
+      return {
+        subscribe: (listener) => session.subscribe(listener),
+        startTurn(turn) {
+          turns.push(turn.text);
+          script.push([...reports, ...scriptFor(turn.text)]);
+          return session.startTurn(turn);
+        },
+        steerTurn: (steer) => session.steerTurn(steer),
+        interruptTurn() {
+          interrupts += 1;
+          return session.interruptTurn();
+        },
+        respond: (answer) => session.respond(answer),
+        close: () => session.close(),
+      };
+    },
+  };
+  const dir = mkdtempSync(join(tmpdir(), "recording-engine-"));
+  const stops: (() => Promise<unknown>)[] = [];
+  const stop = async () => {
+    release();
+    for (const each of stops) await each().catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  };
+  try {
+    const runtime = (await startHostRuntime({
+      kind: "web",
+      displayName: "Clawtrate Web",
+      version: "0.2.0",
+      engine: {
+        home: join(dir, "engine"),
+        agents: new Map(AGENTS.map((kind) => [kind, adapter])),
+        env: {},
+      },
+    })) as EngineHostRuntime;
+    stops.push(() => runtime.stop());
+    const token = createAccessToken();
+    const host = startWebHost({
+      runtime,
+      staticDir: process.env.CLAWTRATE_E2E_STATIC!,
+      host: "127.0.0.1",
+      port: 0,
+      accessToken: token,
+    });
+    stops.unshift(() => host.close());
+    await new Promise((listening) => host.server.once("listening", listening));
+    const { port } = host.server.address() as AddressInfo;
+    return {
+      url: `http://127.0.0.1:${port}/?token=${token}`,
+      home: join(dir, "engine"),
+      instructions,
+      turns,
+      interrupts: () => interrupts,
+      release() {
+        release();
+        held = new Promise<void>((resolve) => (release = resolve));
+      },
+      stop,
+    };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+}

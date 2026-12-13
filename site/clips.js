@@ -1,4 +1,4 @@
-// The home page's clips: the launch film and the six tiles. Each shows its poster until it
+// The product tour clips. Each shows its poster until it
 // plays. A clip loads and plays only while it is on screen enough to watch and the page
 // is visible. A clip the visitor paused keeps its frame while any of it is on screen.
 // Each lets go of its file once it is off screen or the page is hidden, and picks up
@@ -21,10 +21,10 @@
   let observer = null;
   const clips = [];
 
-  function clip({ fig, url, video, holder, button, big, names, onState }) {
+  function clip({ fig, url, holder, button, names }) {
     const c = {
       fig,
-      video,
+      video: null,
       choice: null, // the visitor's own: "play" or "pause"
       refused: false,
       broken: false,
@@ -42,6 +42,7 @@
       if (!c.video) {
         const img = holder.querySelector("img");
         const v = document.createElement("video");
+        v.poster = img.src;
         v.width = img.width;
         v.height = img.height;
         v.setAttribute("aria-hidden", "true");
@@ -68,10 +69,8 @@
       v.removeAttribute("src");
       v.load();
       delete v.dataset.ready;
-      if (!video) {
-        v.remove();
-        c.video = null;
-      }
+      v.remove();
+      c.video = null;
     }
     function listen(v) {
       v.addEventListener("playing", () => {
@@ -129,7 +128,6 @@
       render();
     }
     function render() {
-      const focused = document.activeElement;
       const on = c.playing || (c.pending && want());
       if (c.broken) {
         button.dataset.state = "broken";
@@ -141,14 +139,6 @@
         button.dataset.state = on ? "playing" : "paused";
         button.setAttribute("aria-label", on ? names.pause : names.play);
       }
-      if (big) {
-        // The film: a large play button on its poster until it has played or is starting.
-        big.hidden = c.broken || on || want() || Boolean(c.time) || c.choice === "pause";
-        button.hidden = !big.hidden;
-        if (focused === button && button.hidden) big.focus();
-        if (focused === big && big.hidden) button.focus();
-      }
-      onState?.(c.playing);
     }
 
     function press() {
@@ -165,72 +155,19 @@
     }
     button.hidden = false;
     button.addEventListener("click", press);
-    big?.addEventListener("click", () => {
-      press();
-      button.focus();
-    });
-    if (video) listen(video);
     Object.assign(c, { sync, reset: () => c.choice === "play" && (c.choice = null) });
     clips.push(c);
     render();
-    return c;
   }
 
-  // The film: the video is in the page, with its own controls, for when this script
-  // does not run.
-  const film = document.querySelector("[data-film]");
-  if (film) {
-    const video = film.querySelector("video");
-    const source = video.querySelector("source");
-    const url = source.getAttribute("src");
-    source.remove();
-    video.controls = false;
-    video.removeAttribute("src");
-    const toggle = film.querySelector("[data-film-toggle]");
-    clip({
-      fig: film,
-      url,
-      video,
-      holder: video.parentElement,
-      button: toggle,
-      big: film.querySelector("[data-film-play]"),
-      names: {
-        pause: toggle.dataset.pause,
-        play: toggle.dataset.play,
-        broken: toggle.dataset.broken,
-      },
-      onState: (playing) => {
-        if (film.dataset.state !== "ended") film.dataset.state = playing ? "playing" : "idle";
-      },
-    });
-    // The Clawling on the ledge cheers each time the film comes round.
-    let last = 0;
-    let cheer = 0;
-    video.addEventListener("timeupdate", () => {
-      if (video.currentTime + 1 < last && !video.paused) {
-        film.dataset.state = "ended";
-        clearTimeout(cheer);
-        cheer = setTimeout(() => {
-          film.dataset.state = video.paused ? "idle" : "playing";
-        }, 1800);
-      }
-      last = video.currentTime;
-    });
-  }
-
-  // The tiles, and the setup clip.
   const tiles = document.querySelector("[data-tiles]");
   document.querySelectorAll("[data-loop][data-video]").forEach((fig) => {
     const holder = fig.querySelector(".tile-media");
-    // The setup clip has no tile title; its section's heading names it.
-    const title = (
-      fig.querySelector(".tile-title") || fig.closest("section").querySelector("h2")
-    ).textContent.trim();
+    const title = fig.querySelector(".tile-title").textContent.trim();
     const words = tiles.dataset;
     clip({
       fig,
       url: fig.dataset.video,
-      video: null,
       holder,
       button: holder.querySelector(".loop-toggle"),
       names: {
