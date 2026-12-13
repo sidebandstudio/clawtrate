@@ -4,7 +4,14 @@
 
 import type { ClawtrateBridge, EngineImport, ImportHome, ImportResult } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
-import { LOOK_WAIT_MS, useBringOver, useFound, type BringRun } from "../src/import/run.ts";
+import {
+  botStates,
+  LOOK_WAIT_MS,
+  RECHECK_MS,
+  useBringOver,
+  useFound,
+  type BringRun,
+} from "../src/import/run.ts";
 
 const harness = vi.hoisted(() => {
   const slots: unknown[] = [];
@@ -221,5 +228,119 @@ describe("bringing bots over", () => {
     await settle();
     expect(hold.run?.current).toBeNull();
     expect(hold.run?.results.map((result) => result.status)).toEqual(["done"]);
+  });
+});
+
+describe("two agents, the second import quick", () => {
+  it.each([true, false])(
+    "ends once the second import ends, whether or not the shell was drawn with it running (%s)",
+    async (drawnRunning) => {
+      vi.useFakeTimers();
+      try {
+        const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+        const scout = {
+          ...BOT,
+          name: "Scout",
+          source: "openclaw:home:scout",
+          agent: "codex" as const,
+        };
+        let running: EngineImport | undefined;
+        let hold!: ReturnType<typeof useBringOver>;
+        let secondDone = false;
+        const calls: string[] = [];
+        const bridge = {
+          invoke(command: { type: string; agent?: string; importId?: string }) {
+            calls.push(`${command.type} ${command.agent ?? command.importId}`);
+            if (command.type === "importStart")
+              return Promise.resolve({
+                importId: command.agent === "claude" ? "import-1" : "import-2",
+              });
+            if (command.type !== "importResult") return Promise.reject(new Error(command.type));
+            if (command.importId === "import-1") return Promise.resolve(ended("done"));
+            return Promise.resolve({
+              id: "import-2",
+              status: secondDone ? "done" : "running",
+              bots: secondDone
+                ? [{ source: scout.source, botId: "scout", came: {}, left: {}, paused: 0 }]
+                : [],
+            });
+          },
+        } as unknown as ClawtrateBridge;
+        harness.run(() => {
+          hold = useBringOver(bridge, running);
+        });
+        hold.start("home", "openclaw", [BOT, scout]);
+        await tick();
+        // The first agent's import is done, and the second's has begun and been read once.
+        expect(hold.run?.current).toBe("import-2");
+        expect(calls).toContain("importResult import-2");
+        if (drawnRunning) {
+          running = {
+            id: "import-2",
+            product: "openclaw",
+            bots: { done: 0, total: 1 },
+            chats: { done: 0, total: 1 },
+            messages: { done: 0 },
+          };
+          harness.redraw();
+        }
+        // It ends; the engine's shell no longer shows an import running, if it ever did.
+        secondDone = true;
+        running = undefined;
+        harness.redraw();
+        await tick(RECHECK_MS);
+        expect(hold.run?.current).toBeNull();
+        expect(botStates(hold.run!, running)).toEqual(["here", "here"]);
+        // Over, it reads nothing more.
+        const reads = calls.length;
+        await tick(10 * RECHECK_MS);
+        expect(calls).toHaveLength(reads);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("reads a running import again only while the shell doesn't show it", async () => {
+    vi.useFakeTimers();
+    try {
+      const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+      let reads = 0;
+      const bridge = {
+        invoke(command: { type: string }) {
+          if (command.type === "importStart") return Promise.resolve({ importId: "import-1" });
+          if (command.type !== "importResult") return Promise.reject(new Error(command.type));
+          reads += 1;
+          return Promise.resolve(ended("running"));
+        },
+      } as unknown as ClawtrateBridge;
+      // What the engine's shell shows running, as each draw reads it.
+      const shell: { running?: EngineImport } = {};
+      let hold!: ReturnType<typeof useBringOver>;
+      harness.run(() => {
+        hold = useBringOver(bridge, shell.running);
+      });
+      hold.start("home", "openclaw", [BOT]);
+      await tick();
+      const first = reads;
+      await tick(RECHECK_MS);
+      expect(reads).toBe(first + 1);
+      // The shell shows it running: its end will come with a shell, and nothing is read till then.
+      shell.running = {
+        id: "import-1",
+        product: "openclaw",
+        bots: { done: 0, total: 1 },
+        chats: { done: 0, total: 1 },
+        messages: { done: 0 },
+      };
+      harness.redraw();
+      await tick(RECHECK_MS);
+      const shown = reads;
+      await tick(10 * RECHECK_MS);
+      expect(reads).toBe(shown);
+      expect(hold.run?.current).toBe("import-1");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

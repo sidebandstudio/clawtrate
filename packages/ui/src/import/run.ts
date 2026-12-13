@@ -353,11 +353,21 @@ const groupAgent = (run: BringRun): EngineAgentKind | undefined => {
  * The shell's hold on a bringing over: start, stop, undo and clear, and the run itself, which goes
  * on to its next agent's run when one ends, whether or not the sheet is open.
  */
+/**
+ * How long a run that read as running is read again after, while the shell doesn't show it running:
+ * it may have started and ended between two shells, and then no shell would ask.
+ */
+export const RECHECK_MS = 1_000;
+
 export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | undefined) {
   const [run, setRun] = useState<BringRun | null>(null);
   const held = useRef<BringRun | null>(null);
   const checking = useRef(false);
   const askedAgain = useRef(false);
+  /** The import the shell shows running, as of the last draw. */
+  const shown = useRef(running);
+  /** The one read again that waits (`RECHECK_MS`), if any. */
+  const recheck = useRef<ReturnType<typeof setTimeout> | null>(null);
   const put = useCallback((next: BringRun | null) => {
     held.current = next;
     setRun(next);
@@ -396,23 +406,37 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
       return;
     }
     checking.current = true;
+    let unshown = false;
     try {
       do {
         askedAgain.current = false;
+        unshown = false;
         const was = held.current;
         if (was?.current == null) return;
         try {
           const result = await bridge.invoke({ type: "importResult", importId: was.current });
-          if (result.status !== "running" && held.current === was)
-            await next({ ...was, results: [...was.results, result], current: null });
+          if (result.status !== "running") {
+            if (held.current === was)
+              await next({ ...was, results: [...was.results, result], current: null });
+          } else unshown = shown.current?.id !== was.current;
         } catch {
           // Asked again with the next shell.
         }
       } while (askedAgain.current);
     } finally {
       checking.current = false;
+      // Running, and not in the shell: its end may come with no shell to say so.
+      if (unshown && recheck.current === null)
+        recheck.current = setTimeout(() => {
+          recheck.current = null;
+          void check();
+        }, RECHECK_MS);
     }
   }, [bridge, next]);
+
+  useEffect(() => {
+    shown.current = running;
+  }, [running]);
 
   useEffect(() => {
     if (run?.current != null && running?.id !== run.current) void check();
