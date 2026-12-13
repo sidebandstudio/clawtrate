@@ -250,14 +250,7 @@ export function WorkPanel({
       throw failure;
     }
   };
-  // A save ends only its own field: one that lands after the other field opened leaves that field,
-  // its text and its focus as they are (#2678).
-  const heroOpen = useRef<HeroEdit | null>(null);
-  useEffect(() => {
-    heroOpen.current = heroEdit;
-  }, [heroEdit]);
   const endHeroEdit = (ended: HeroEdit) => {
-    if (heroOpen.current !== ended) return;
     setHeroEdit(null);
     requestAnimationFrame(() => {
       // Focus taken since, by a newer field or any other control, stays where it is.
