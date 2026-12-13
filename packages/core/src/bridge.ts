@@ -776,7 +776,17 @@ export type BridgeCommand =
       stamp: GatewayStamp;
       signInId?: string;
     }
-  | { type: "setAccountLabel"; profileId: string; label: string }
+  /**
+   * On the engine, from Settings › Providers: `stamp` is where the page was read, and `was` the name
+   * it showed, so a rename never overwrites a newer one.
+   */
+  | {
+      type: "setAccountLabel";
+      profileId: string;
+      label: string;
+      stamp?: GatewayStamp;
+      was?: string;
+    }
   /**
    * `stamp` is where the confirmation was opened: another gateway can have the same profile id.
    * `moveBotsTo`, on the engine: the account of the same agent its bots move to as it is removed.
@@ -2947,6 +2957,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "setAccountLabel",
         profileId: profileId(command.profileId),
         label: shortText(command.label, 128, "label"),
+        ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
+        ...(command.was === undefined ? {} : { was: shortText(command.was, 128, "label") }),
       };
     case "disconnectAccount":
       return {

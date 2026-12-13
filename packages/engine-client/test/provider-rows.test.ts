@@ -5,7 +5,7 @@ import { realpathSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentLook } from "@clawtrate/agents";
 import { initialState } from "@clawtrate/core";
-import type { Shell, ShellSubscription } from "@clawtrate/engine/wire";
+import type { Shell, ShellAgent, ShellSubscription } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { LOOK_AGAIN_MS } from "../../engine/src/agents/setup.ts";
@@ -47,6 +47,22 @@ const shellOf = (subscriptions: ShellSubscription[]): Shell => ({
   subscriptions,
   agents: [],
 });
+const agentRow = (agent: "claude" | "codex", state: ShellAgent["state"]): ShellAgent => ({
+  agent,
+  state,
+  models: [],
+  modelsListed: false,
+  modelsAt: null,
+  lookedAt: 1,
+  canInstall: false,
+  canSignIn: false,
+  installCommand: null,
+  signInCommand: null,
+  installing: false,
+  installUnfinished: false,
+  signingIn: false,
+  lastSignIn: null,
+});
 const fold = (subscriptions: ShellSubscription[]) =>
   foldAccounts(initialState, shellOf(subscriptions), READ, 10).accounts.accounts;
 
@@ -77,6 +93,33 @@ describe("a subscription row's own state on the engine", () => {
       ["not-signed-in", "unreachable"],
       ["not-signed-in", undefined],
     ]);
+  });
+
+  it("a named one's program is placed on the computer by its own look, never its agent's", () => {
+    const signIn = { signingIn: false, lastSignIn: null };
+    const shell = (state: "ready" | "not-found" | "unchecked", found: "ready" | "not-found") =>
+      foldAccounts(
+        initialState,
+        {
+          ...shellOf([own("claude"), named("work", { state, ...signIn })]),
+          agents: [agentRow("claude", found)],
+        },
+        READ,
+        10,
+      ).accounts.accounts[1]?.detail;
+    expect(shell("not-found", "ready")).toBe("Through Claude Code.");
+    expect(shell("unchecked", "ready")).toBe("Through Claude Code.");
+    expect(shell("ready", "not-found")).toBe("Through Claude Code on this computer.");
+    // From an engine that doesn't say, as its agent's.
+    const older = (found: "ready" | "not-found") =>
+      foldAccounts(
+        initialState,
+        { ...shellOf([own("claude"), named("work")]), agents: [agentRow("claude", found)] },
+        READ,
+        10,
+      ).accounts.accounts[1]?.detail;
+    expect(older("ready")).toBe("Through Claude Code on this computer.");
+    expect(older("not-found")).toBe("Through Claude Code.");
   });
 
   it("from an engine that doesn't say, a named one carries nothing of its own", () => {

@@ -5,6 +5,7 @@
 // nowhere named. New bots of an agent start on the subscription the person chose. A folder that
 // moved or changed is confirmed as still the person's.
 import type { FolderRemoval } from "@clawtrate/core";
+import { renamedMeanwhile } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import type { Handlers } from "../session.ts";
 import { ACCOUNT_GONE, heldTo } from "./bots.ts";
@@ -96,8 +97,17 @@ export const ACCOUNT_COMMANDS = {
     await client.call("agents.look", {});
   },
   async setAccountLabel(command, { client }) {
+    if (command.stamp !== undefined) heldTo(client, command.stamp);
     const subscriptionId = subscriptionOf(client, command.profileId);
-    await client.command("subscription.rename", { subscriptionId, name: command.label });
+    const { was } = command;
+    // Refused here too, as last read: an engine from before `was` renames whatever the name is now.
+    const now = client.state.accounts.accounts.find((each) => each.id === command.profileId)?.label;
+    if (was !== undefined && now !== was) throw new Error(renamedMeanwhile(now ?? ""));
+    await client.command("subscription.rename", {
+      subscriptionId,
+      name: command.label,
+      ...(was === undefined ? {} : { was }),
+    });
   },
   async disconnectAccount(command, { client }) {
     heldTo(client, command.stamp);
