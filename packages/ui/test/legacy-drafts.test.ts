@@ -192,8 +192,10 @@ describe("F-287: an older build's draft moved to its proven engine", () => {
     );
     expect(adoptLegacyDraft(store, OLD, NEW)).toBe("kept");
     expect(shown(store, NEW)).toEqual({ words: "Newer words", linked: null });
-    // The person clears it; the app starts again: no kept view proves the old draft any more.
+    // The person clears it; the app starts again: no kept view proves the old draft any more, and
+    // a move asked anyway moves nothing.
     store.removeItem(WORDS(NEW));
+    expect(adoptLegacyDraft(store, OLD, NEW)).toBe("none");
     const since = perEngineSince(store, 5_000);
     expect(
       provenLegacyScope({ engine: true, gatewayId: null, saved: kept }, TASK, since),

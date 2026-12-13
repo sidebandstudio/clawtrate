@@ -22,6 +22,8 @@ const LINKED = "clawtrate.draft-tasks.";
 const DECIDED = "clawtrate.draft-decided.";
 /** When this build first kept drafts per engine: a kept view written since proves nothing old. */
 export const SINCE = "clawtrate.drafts-per-engine-since";
+/** Its value once adoption has ended on this device: earlier than any kept view. */
+const CLOSED = "1";
 
 /** When drafts were first kept per engine here, written the first time it is asked. */
 export function perEngineSince(storage: DraftStorage, now: number): number {
@@ -75,7 +77,7 @@ function decide(storage: DraftStorage, from: string, to: string): boolean {
  */
 function closeAdoption(storage: DraftStorage): void {
   try {
-    storage.setItem(SINCE, "1");
+    storage.setItem(SINCE, CLOSED);
   } catch {
     // Nothing more can be written: nothing more is moved either, as nothing is decided.
   }
@@ -96,6 +98,8 @@ export function adoptLegacyDraft(
   to: string,
 ): "none" | "moved" | "kept" {
   try {
+    // Adoption ended on this device (`closeAdoption`), or this one decided: nothing more moves.
+    if (storage.getItem(SINCE) === CLOSED) return "none";
     if (storage.getItem(`${DECIDED}${from}`) !== null) return "none";
     const words = storage.getItem(`${WORDS}${from}`);
     const linked = storage.getItem(`${LINKED}${from}`);
