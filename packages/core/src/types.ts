@@ -698,6 +698,11 @@ export type EngineAgent = {
   signingIn: boolean;
   /** How the last sign-in the engine started ended. */
   lastSignIn: "finished" | "not-finished" | "code-refused" | "expired" | "failed" | null;
+  /**
+   * That sign-in's own mark, as its start gave it (`AgentSignInStart`'s `id`): which attempt
+   * `lastSignIn` is of. Null before one has ended; absent from an engine that gives no marks.
+   */
+  lastSignInId?: string | null;
 };
 
 /** Where bots are brought over from. */
@@ -785,10 +790,14 @@ export type AgentInstallEnd =
  * How `signInAgent` started: the engine's own answer. An away one's address, and the device way's
  * code, are for the screen that asked alone: never kept in the state, a log or an error.
  */
+/**
+ * `id`, on a start: that sign-in's own mark, which its end carries as the agent's `lastSignInId`;
+ * absent from an engine that doesn't give one.
+ */
 export type AgentSignInStart =
-  | { result: "started" | "already" }
-  | { result: "started"; way: "paste"; url: string; expiresAt: number }
-  | { result: "started"; way: "device"; url: string; code: string; expiresAt: number }
+  | { result: "started" | "already"; id?: string }
+  | { result: "started"; id?: string; way: "paste"; url: string; expiresAt: number }
+  | { result: "started"; id?: string; way: "device"; url: string; code: string; expiresAt: number }
   | { result: "failed"; reason: string };
 
 /**

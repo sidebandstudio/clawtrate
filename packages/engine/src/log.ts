@@ -1,7 +1,16 @@
 import type { DatabaseSync } from "node:sqlite";
 import { readMeta, writeMeta } from "./schema.ts";
 import { stateView, toMessages } from "./state.ts";
-import { itemsOf, requestsOf, toItem, toRequest, toTurn, TURNS, turnsOf } from "./turns/state.ts";
+import {
+  ITEMS,
+  itemsOf,
+  requestsOf,
+  toItem,
+  toRequest,
+  toTurn,
+  TURNS,
+  turnsOf,
+} from "./turns/state.ts";
 import type { FollowCursor, FollowResult, Snapshot, StoredEvent } from "./types.ts";
 
 /** A follower this far behind gets a snapshot instead of the events. */
@@ -87,17 +96,15 @@ export function page(
     )
     .all(taskId, ids, turnIds, atWork ? 1 : 0)
     .map(toTurn);
-  const ofTurns = (table: string) =>
+  const ofTurns = (rows: string) =>
     db
-      .prepare(
-        `SELECT * FROM ${table} WHERE turn_id IN (SELECT value FROM json_each(?)) ORDER BY rowid`,
-      )
+      .prepare(`${rows} WHERE turn_id IN (SELECT value FROM json_each(?)) ORDER BY rowid`)
       .all(JSON.stringify(turns.map((turn) => turn.id)));
   return {
     messages,
     turns,
-    items: ofTurns("items").map(toItem),
-    requests: ofTurns("requests").map(toRequest),
+    items: ofTurns(ITEMS).map(toItem),
+    requests: ofTurns("SELECT * FROM requests").map(toRequest),
     earlier: rows.length > limit,
   };
 }
