@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CODE_HOSTS,
   FOUND_LIMIT,
@@ -356,6 +356,53 @@ describe("foundMachines", () => {
     const status = peers({ "nodekey:s": on("studio", "198.51.100.20") }, TAILNET);
     const settings = `Host work\n  HostName studio.${TAILNET}\nHost studio\n`;
     expect((await found(settings, status)).map((each) => each.name)).toEqual(["work"]);
+  });
+
+  it("names a row by its first name that opens no forward of its own", async () => {
+    // The app's held forward can't clear a LocalForward, and ends when that forward can't open.
+    const settings = `Host dev\n  HostName 203.0.113.20\n  LocalForward 3000 localhost:3000\nHost tunnel\n  HostName 203.0.113.20\n  DynamicForward 1080\nHost box\n  HostName 203.0.113.20\nHost forwarded\n  HostName 198.51.100.4\n  RemoteForward 9000 localhost:9000\n`;
+    expect((await found(settings)).map(({ name, names }) => ({ name, names }))).toEqual([
+      { name: "box", names: ["box", "dev", "tunnel", "203.0.113.20"] },
+      { name: "forwarded", names: ["forwarded", "198.51.100.4"] },
+    ]);
+  });
+
+  it("keeps apart names of one machine that sign in as different users", async () => {
+    const status = peers({ "nodekey:a": on("attic", "198.51.100.2") }, TAILNET);
+    // `reach` refuses root: the row for ada's account still works.
+    const settings = `Host attic-admin\n  HostName attic.${TAILNET}\n  User root\nHost attic\n  User ada\nHost loft\n  HostName attic.${TAILNET}\n  User ada\nHost *\n  HostName %h.${TAILNET}\n`;
+    expect(await found(settings, status)).toEqual([
+      {
+        name: "attic-admin",
+        names: ["attic-admin", `attic.${TAILNET}`, "198.51.100.2"],
+        from: ["ssh", "tailscale"],
+        windows: false,
+        online: true,
+      },
+      {
+        name: "attic",
+        names: ["attic", "loft", `attic.${TAILNET}`, "198.51.100.2"],
+        from: ["ssh", "tailscale"],
+        windows: false,
+        online: true,
+      },
+    ]);
+  });
+
+  it("reads each settings text once, however many names it has", async () => {
+    const texts = Array.from({ length: 8 }, (_, file) =>
+      Array.from({ length: 32 }, (_, at) => `Host box-${file}-${at}\n  HostName 192.0.2.${at}\n`)
+        .join("")
+        .concat(`Host *\n  Port ${2200 + file}\n`),
+    );
+    const split = vi.spyOn(String.prototype, "split");
+    try {
+      await foundMachines(fakeTransport({ settings: settingsFiles(...texts), peers: null }));
+      const reads = split.mock.contexts.filter((text) => texts.includes(String(text)));
+      expect(reads).toHaveLength(texts.length);
+    } finally {
+      split.mockRestore();
+    }
   });
 
   it("reads %h as the name; another % token keeps the name a row of its own", async () => {
