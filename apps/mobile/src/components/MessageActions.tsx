@@ -106,7 +106,7 @@ export type MessageEnv = {
   botName: string;
   /** The connection writes: Reply, React and Add to Chat can be offered. */
   writes: boolean;
-  /** A reply keeps the message it answers, as a gateway's does: Reply can be offered. */
+  /** The composer can show what a reply answers: Reply can be offered. */
   replies: boolean;
   /** How many times the conversation has scrolled: a hold it scrolled during opens nothing. */
   scrolls: () => number;
@@ -171,11 +171,17 @@ export function useMessageActions({
   connection,
   opened,
   covered,
+  replies,
 }: {
   taskKey: string;
   transcript: Transcript | undefined;
   botName: string;
   writes: boolean;
+  /**
+   * The composer can show a reply's parent: not while a question's answer bar or Answer holds its
+   * top, where a reply would go unseen or be sent as the answer.
+   */
+  replies: boolean;
   /** The connection, whose gateway the composer's draft belongs to. */
   connection: Pick<ConnectionState, "gatewayId" | "target" | "status">;
   /** The gateway the chat was opened on (`useOpenedOn`): the one its sheets act on. */
@@ -192,7 +198,17 @@ export function useMessageActions({
     [taskKey, covered, connection.target, connection.gatewayId, transcript?.sessionId],
     () => ({}),
   );
-  const where = { taskKey, connection, transcript, opened, writes, scheme, covered, visit };
+  const where = {
+    taskKey,
+    connection,
+    transcript,
+    opened,
+    writes,
+    replies,
+    scheme,
+    covered,
+    visit,
+  };
   const latest = useRef(where);
   const [selecting, setSelecting] = useState<Selection | null>(null);
   const mounted = useRef(false);
@@ -446,9 +462,11 @@ export function useMessageActions({
           transcript,
           botName,
           writes,
-          replies: !engine,
+          replies,
           scrolls: () => scrolls.current,
-          reply: (target) => setReplying({ draft: here(latest.current), target }),
+          reply: (target) => {
+            if (latest.current.replies) setReplying({ draft: here(latest.current), target });
+          },
           threads,
           openThread: (id) => {
             if (covered || left || !threads.has(id)) return;
@@ -489,7 +507,7 @@ export function useMessageActions({
           }
           onClose={() => setThread(null)}
           onReply={
-            sameGateway && writes
+            sameGateway && writes && replies
               ? (target) => {
                   if (
                     latest.current.visit !== visit ||
@@ -505,7 +523,7 @@ export function useMessageActions({
         />
       ),
     /** The message the composer replies to, where the connection writes. */
-    replying: writes && replying && replying.draft === here() ? replying.target : null,
+    replying: writes && replies && replying && replying.draft === here() ? replying.target : null,
     /** A reply went into the outbox as this message, naming what was chosen as Send was pressed. */
     sent: (messageId: string, target: ReplyTarget) =>
       setQuoted((all) => new Map(all).set(messageId, target)),
