@@ -1037,6 +1037,12 @@ textarea {
   mask-image: linear-gradient(to bottom, transparent calc(var(--clear) - 8px), #000 var(--clear));
 }
 
+/* An open task's state with nothing to read lays out as if the column weren't there: the task's
+   heading (hidden) and the state, straight in the transcript, as before it was kept (#2688). */
+.transcript-inner[data-empty] {
+  display: contents;
+}
+
 .transcript-inner {
   max-width: var(--transcript-max);
   margin: 0 auto;
@@ -1546,7 +1552,8 @@ button.thread-link:hover {
   margin-bottom: 14px;
 }
 
-.empty h1 {
+.empty h1,
+.empty .empty-title {
   margin: 0 0 4px;
   font-size: var(--text-lg);
   font-weight: var(--weight-medium);

@@ -43,7 +43,8 @@
 - region "Conversation":
   - button "Otto, New task. Show details.": Otto ·New task
   - button "Show work panel"
-  - heading "Nothing here yet" [level=1]
+  - heading "New task" [level=1]
+  - heading "Nothing here yet" [level=2]
   - paragraph: Messages between you and Otto in this task will appear here.
   - button "Attach files"
   - textbox "Message Otto"

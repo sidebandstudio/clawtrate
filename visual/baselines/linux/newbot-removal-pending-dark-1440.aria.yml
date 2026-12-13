@@ -42,7 +42,8 @@
 - region "Conversation":
   - button "Otto. Show details.": Otto
   - button "Show work panel"
-  - heading "Nothing here yet" [level=1]
+  - heading "Otto" [level=1]
+  - heading "Nothing here yet" [level=2]
   - paragraph: Ask Otto anything, or to put work in a task.
   - button "Attach files"
   - textbox "Message Otto"

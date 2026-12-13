@@ -3,7 +3,8 @@
   - button "Back to bots"
   - button "Pip. Show details.": Pip
   - button "Hide work panel" [pressed]
-  - heading "Nothing here yet" [level=1]
+  - heading "Pip" [level=1]
+  - heading "Nothing here yet" [level=2]
   - paragraph: Ask Pip anything, or to put work in a task.
   - button "Attach files"
   - textbox "Message Pip"
