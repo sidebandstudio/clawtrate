@@ -19,13 +19,13 @@
     - heading "Juniper" [level=2]
     - list "Juniper":
       - listitem:
-        - button "Stretch break, Juniper, Every 2 hours, next run today 6:20 PM, last today, started": Stretch break Every 2 hours · Next today 6:20 PM · Last today, started
+        - button "Stretch break, Juniper, Every 2 hours, next run today 6:20 PM, last today, done": Stretch break Every 2 hours · Next today 6:20 PM · Last today, done
         - switch "Stretch break runs on schedule" [checked]
   - region "Marlow":
     - heading "Marlow" [level=2]
     - list "Marlow":
       - listitem:
-        - button "Morning digest, Marlow, Weekdays at 8:00 AM, New York, next run tomorrow 8:00 AM, last today, started": Morning digest Weekdays at 8:00 AM, New York · Next tomorrow 8:00 AM · Last today, started
+        - button "Morning digest, Marlow, Weekdays at 8:00 AM, New York, next run tomorrow 8:00 AM, last today, done": Morning digest Weekdays at 8:00 AM, New York · Next tomorrow 8:00 AM · Last today, done
         - switch "Morning digest runs on schedule" [checked]
       - listitem:
         - button "Send the draft to Sam, Marlow, Once, Nov 18, 2026 at 2:00 PM, UTC, next run Wed 2:00 PM, no runs yet": Send the draft to Sam Once, Nov 18, 2026 at 2:00 PM, UTC · Next Wed 2:00 PM · No runs yet
@@ -40,13 +40,13 @@
         - button "Nightly backup check, Otto, Every day at 3:30 AM, New York, next run tomorrow 3:30 AM, last today, failed": Nightly backup check Every day at 3:30 AM, New York · Next tomorrow 3:30 AM · Last today, failed
         - switch "Nightly backup check runs on schedule" [checked]
       - listitem:
-        - button "Certificate renewal, Otto, Custom schedule, next run Dec 1 3:00 AM, last oct 29, started": Certificate renewal Custom schedule · Next Dec 1 3:00 AM · Last Oct 29, started
+        - button "Certificate renewal, Otto, Custom schedule, next run Dec 1 3:00 AM, last oct 29, done": Certificate renewal Custom schedule · Next Dec 1 3:00 AM · Last Oct 29, done
         - switch "Certificate renewal runs on schedule" [checked]
   - region "Pip":
     - heading "Pip" [level=2]
     - list "Pip":
       - listitem:
-        - button "Plan the week, Pip, Sundays at 5:00 PM, London, next run Sun 5:00 PM, last nov 13, started": Plan the week Sundays at 5:00 PM, London · Next Sun 5:00 PM · Last Nov 13, started
+        - button "Plan the week, Pip, Sundays at 5:00 PM, London, next run Sun 5:00 PM, last nov 13, done": Plan the week Sundays at 5:00 PM, London · Next Sun 5:00 PM · Last Nov 13, done
         - switch "Plan the week runs on schedule" [checked]
       - listitem:
         - button "Inbox tidy-up, Pip, paused, Fridays at 4:00 PM, New York": Inbox tidy-up Paused · Fridays at 4:00 PM, New York
@@ -58,7 +58,7 @@
     - button "Close"
     - alert:
       - strong: This Mac didn't save this.
-      - text: "invalid cron.add params: CronPattern: invalid configuration format ('99 * * *'), exactly five, six, or seven space separated parts are required."
+      - text: That cron schedule cannot be read.
     - group:
       - text: Bot
       - combobox "Bot":

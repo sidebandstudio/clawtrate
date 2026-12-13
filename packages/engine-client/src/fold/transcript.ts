@@ -16,7 +16,7 @@ import {
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import type { Message, Task, TaskFile, Turn, WorkItem } from "@clawtrate/engine/wire";
+import type { AgentRequest, Message, Task, TaskFile, Turn, WorkItem } from "@clawtrate/engine/wire";
 import { approvalCard, drawnAs, questionCard } from "./cards.ts";
 import type { TaskRecord } from "./record.ts";
 import { type Messaged, runOf } from "./runs.ts";
@@ -286,6 +286,37 @@ function replyOf(
 }
 
 /**
+ * Whether the turn gave the person something no message of its own holds after the last message
+ * sent into it (`Run.gaveBack`): a task it started, also by messaging another bot, or a question.
+ * Against a steer, a call stands where the steer found its turn's items (`TaskRecord.begun`) and a
+ * question by its time; a call whose place is not known counts.
+ */
+function gaveBack(
+  record: TaskRecord,
+  turn: Turn,
+  work: readonly WorkItem[],
+  requests: readonly AgentRequest[],
+): boolean {
+  const steer = record.messages.findLast(
+    (message) => message.turnId === turn.id && message.status === "steered",
+  );
+  const found = steer === undefined ? undefined : record.begun?.[steer.id];
+  return (
+    work.some(
+      (item) =>
+        item.status === "completed" &&
+        item.startedTaskId !== undefined &&
+        (found === undefined || item.ordinal > found),
+    ) ||
+    requests.some(
+      (request) =>
+        drawnAs(request) === "question" &&
+        (steer === undefined || request.createdAt >= steer.createdAt),
+    )
+  );
+}
+
+/**
  * The emoji a person put on each message, by the message's id, as a gateway counts them: every one
  * on the engine is the person's own.
  */
@@ -390,11 +421,16 @@ export function transcriptOf(
     const requests = record.requests.filter((request) => request.turnId === turn.id);
     const reply = replyOf(record, turn, drawn);
     const limit = turn.stopReason === "limit" ? turnLimitMinutes : undefined;
-    const from = [work, requests, reply, work.map(messaged), limit];
+    const gave = gaveBack(record, turn, work, requests);
+    const from = [work, requests, reply, work.map(messaged), limit, gave];
     const held = folded.get(turn);
     if (held !== undefined && alike(held.from, from)) return held.run;
     const made = runOf(turn, work, requests, reply, messaged);
-    const run = limit === undefined ? made : { ...made, turnLimit: limit };
+    const run = {
+      ...made,
+      ...(limit === undefined ? {} : { turnLimit: limit }),
+      ...(gave ? { gaveBack: true as const } : {}),
+    };
     folded.set(turn, { from, run });
     return run;
   });

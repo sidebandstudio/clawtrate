@@ -77,7 +77,7 @@ describe("a reply in a thread", () => {
   });
 });
 
-describe("migration 38", () => {
+describe("migration 39", () => {
   it("adds the replies' references: a message sent before answers none, and one sent after keeps its own", () => {
     const path = recordPath();
     const before = testRecord(path);
@@ -85,7 +85,7 @@ describe("migration 38", () => {
     run(before, "turn.end", { turnId, status: "finished" });
     before.close();
     const db = new DatabaseSync(path);
-    db.exec(`${BEFORE_REPLIES} UPDATE meta SET value = '37' WHERE key = 'schema_version';`);
+    db.exec(`${BEFORE_REPLIES} UPDATE meta SET value = '38' WHERE key = 'schema_version';`);
     db.close();
     const after = testRecord(path);
     expect(after.snapshot(taskId).messages.map((message) => message.replyTo)).toEqual([
@@ -101,7 +101,7 @@ describe("migration 38", () => {
     const raw = new DatabaseSync(path);
     onTestFinished(() => raw.close());
     expect(raw.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()).toEqual({
-      value: "38",
+      value: "39",
     });
   });
 });

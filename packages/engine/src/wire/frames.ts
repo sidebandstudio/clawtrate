@@ -511,6 +511,13 @@ export interface WorkItem {
   ordinal: number;
   /** On a call of `message_bot` or `start_task` that started a task: that task's id. */
   startedTaskId?: string;
+  /**
+   * When the engine recorded the item's first event, running, by its own clock; none on an item
+   * first reported already done, or from an engine before it kept one.
+   */
+  startedAt?: number;
+  /** When the engine recorded the item no longer running; none while it runs, or from before. */
+  endedAt?: number;
 }
 
 export interface AgentRequest {

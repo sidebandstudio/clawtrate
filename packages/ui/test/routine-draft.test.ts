@@ -1,11 +1,12 @@
-import type { Routine } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { changedFields, fieldsOf, type Routine } from "@clawtrate/core";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   draftOf,
   fieldsOfDraft,
   isoAt,
   newDraft,
   nextRuns,
+  openingDraft,
   problems,
   shortestGap,
   usualZone,
@@ -237,5 +238,54 @@ describe("F-189: the draft", () => {
       text: "Say what it should do.",
       when: "Choose at least one day.",
     });
+  });
+});
+
+describe("F-189: editing keeps a routine's own time zone", () => {
+  const LONDON = "Europe/London";
+  const london = routine({
+    name: "Evening wrap-up",
+    schedule: {
+      kind: "cron",
+      expr: "0 17 * * 1-5",
+      tz: LONDON,
+      everyMs: null,
+      at: null,
+      name: null,
+    },
+  });
+  /** A viewer in New York, whatever zone the tests run in. */
+  const inNewYork = () => {
+    const options = Intl.DateTimeFormat.prototype.resolvedOptions;
+    vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockImplementation(function (
+      this: Intl.DateTimeFormat,
+    ) {
+      return { ...options.call(this), timeZone: NY };
+    });
+  };
+  afterEach(() => void vi.restoreAllMocks());
+  const sent = (each: Draft) => changedFields(fieldsOf(london), fieldsOfDraft(each));
+
+  it("F-189: a rename by a viewer in another zone sends only the name, with the schedule as it was", () => {
+    inNewYork();
+    const opened = openingDraft(london, "marlow", [], NOW);
+    expect(opened.tz).toBe(LONDON);
+    const renamed = { ...opened, name: "Evening summary" };
+    expect(sent(renamed)).toEqual(["name"]);
+    expect(fieldsOfDraft(renamed).schedule).toEqual(london.schedule);
+  });
+
+  it("F-189: a changed time sends the schedule in the zone the person sees", () => {
+    inNewYork();
+    const later = { ...openingDraft(london, "marlow", [], NOW), time: "18:00" };
+    expect(sent(later)).toEqual(["schedule"]);
+    expect(fieldsOfDraft(later).schedule).toMatchObject({ expr: "0 18 * * 1-5", tz: LONDON });
+  });
+
+  it("F-189: a new routine is in the viewer's zone", () => {
+    inNewYork();
+    const made = openingDraft(undefined, "marlow", [london], NOW);
+    expect(made.tz).toBe("auto");
+    expect(fieldsOfDraft({ ...made, name: "New" }).schedule.tz).toBe(NY);
   });
 });

@@ -759,6 +759,16 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 38,
+    // When a work item started and ended, by the engine's clock as it recorded the item's events;
+    // null for one from before, `started_at` null for one first reported already done, and
+    // `ended_at` null while it runs. Never the agent's own times.
+    sql: `
+      ALTER TABLE items ADD COLUMN started_at INTEGER;
+      ALTER TABLE items ADD COLUMN ended_at INTEGER;
+    `,
+  },
+  {
+    version: 39,
     // The message of its task a person's message replies to, as it was when sent. Messages sent
     // before have none.
     sql: `ALTER TABLE messages ADD COLUMN reply_json TEXT;`,

@@ -4,7 +4,7 @@
 // named for what they do; a name the bot wrote is shown only as text; the bot's settings list its
 // recent name changes; a connection that can't change bots shows no Undo. The scenes
 // are written in the gateway's own shapes (apps/desktop/src/fixture/bot-name.ts); the live check
-// is in e2e/accounts.spec.ts.
+// is in e2e-engine/accounts-more.spec.ts.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/types.ts";
 import { contextFor, expect, openFixture, settle, SIZES, THEMES } from "./fixture.ts";

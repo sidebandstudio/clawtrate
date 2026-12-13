@@ -212,3 +212,52 @@ describe("the recipient's task under a Stop it did not make (F-296)", () => {
     expect(e.record().snapshot(bo.taskId).task?.unread).toBe(false);
   });
 });
+
+describe("deleting the bot whose turn started them, its work stopped (#2516)", () => {
+  /** Ada's turn running and another of hers queued; Bo's tasks it started, one running, one queued. */
+  function atWork() {
+    const e = handoffs();
+    const ada = e.source();
+    const running = e.sent(ada, "bo");
+    e.commit("turn.begin", { turnId: running.turnId });
+    const queued = e.sent(ada, "bo");
+    const later = String(e.commit("task.create", { botId: "ada" }).events[0]?.taskId);
+    e.commit("message.send", { taskId: later, text: "Later" });
+    const read = (taskId: string) => e.record().snapshot(taskId);
+    return { e, ada, running, queued, later, read };
+  }
+
+  it("stops only Ada's own turns and removes her: Bo's running and queued runs go on", () => {
+    const { e, ada, running, queued, later, read } = atWork();
+    e.commit("bot.remove", { botId: "ada", stopWork: true });
+    expect(read(ada.taskId).turns[0]).toMatchObject({ status: "running", stopRequested: true });
+    // Her queued turn is cancelled before it starts, as Stop cancels one.
+    expect(read(later).turns).toEqual([]);
+    expect(read(running.taskId).turns[0]).toMatchObject({
+      status: "running",
+      stopRequested: false,
+    });
+    expect(read(queued.taskId).turns[0]?.status).toBe("queued");
+    expect(read(queued.taskId).messages.map((message) => message.text)).toEqual(["Help"]);
+    expect(e.outcomes(ada)).toBeUndefined();
+  });
+
+  it("an explicit Stop of Ada's turn still reaches Bo's running and queued runs", () => {
+    const { e, ada, running, queued, read } = atWork();
+    e.commit("turn.stop", { turnId: ada.turnId });
+    expect(read(running.taskId).turns[0]).toMatchObject({ status: "running", stopRequested: true });
+    expect(read(queued.taskId).turns).toEqual([]);
+    expect(read(queued.taskId).messages).toEqual([]);
+  });
+
+  it("without stopWork, a bot at work is still refused and nothing stops", () => {
+    const { e, ada, later, read } = atWork();
+    const command = { id: randomUUID(), kind: "bot.remove", payload: { botId: "ada" }, at: 5000 };
+    expect(e.record().commit(command).receipt).toMatchObject({
+      status: "refused",
+      error: "That bot is working on a task. Stop it first.",
+    });
+    expect(read(ada.taskId).turns[0]).toMatchObject({ status: "running", stopRequested: false });
+    expect(read(later).turns[0]?.status).toBe("queued");
+  });
+});
