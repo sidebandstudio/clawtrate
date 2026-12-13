@@ -1,9 +1,9 @@
-// The iOS host: what `packages/core/src/host.ts` asks for, from React Native
-// and Expo's native modules. The same core runs here as in Electron and Node.
+// The iOS host: what the engine's client and the app's screens ask of the phone, from React
+// Native and Expo's native modules.
 
-import type { ClawtrateHost, WebSocketFactory } from "@clawtrate/core";
+import type { WebSocketFactory } from "@clawtrate/core";
 import { requireNativeModule, requireNativeView } from "expo";
-import { getRandomBytes, randomUUID } from "expo-crypto";
+import { randomUUID } from "expo-crypto";
 import { Directory, Paths } from "expo-file-system";
 import { getIosPushNotificationServiceEnvironmentAsync } from "expo-application";
 import { requestCameraPermissionsAsync } from "expo-image-picker";
@@ -13,26 +13,15 @@ import {
   requestPermissionsAsync,
 } from "expo-notifications";
 import * as SecureStore from "expo-secure-store";
-import { Settings, type ViewProps } from "react-native";
+import type { ViewProps } from "react-native";
 import { devEngineHint, type DevEngineHint, type SimulatorCheck } from "./dev-engine.ts";
 import { createEngineSessions, type EngineSessions } from "./engine-session.ts";
-import {
-  approvalInstructionsFor,
-  DEV_GATEWAY_URL_ARG,
-  devGatewayHint,
-  type DevGatewayHint,
-} from "./dev-gateway.ts";
-import { createHostFetch, type NativeFetch } from "./fetch.ts";
-import { createSetupSocketFactory, type NativeSetupSocket } from "./setup-socket.ts";
 import { createSocketFactory, type WebSocketConstructor } from "./socket.ts";
 import { prepareScanner, type ScannerStatus } from "./scanner.ts";
-import { createKeychainSigner } from "./signer.ts";
-import { createGatewayStore, type GatewayStore } from "./gateways.ts";
-import { createKeychainStore } from "./store.ts";
 import { createDocumentPreviews, type DocumentPreviews, type NativePreview } from "./preview.ts";
 import { createPickers, type CameraCheck, type Pickers } from "./pickers.ts";
 import { pushSender, type PushHost, type PushSystem } from "./push.ts";
-import { createSecrets, learningStore, type Secrets } from "./secrets.ts";
+import { createSecrets, type Secrets } from "./secrets.ts";
 import { createSharing, type ShareFile, type SheetEnd, type ShareSystem } from "./share.ts";
 
 export const SetupCodeScanner = requireNativeView<
@@ -43,27 +32,14 @@ export const SetupCodeScanner = requireNativeView<
 >("ClawtrateCamera");
 
 export const APP_VERSION = "0.2.0";
-/** The name this device gives the gateway when it pairs. */
+/** This device's name in Settings, where no engine session names it. */
 export const DEVICE_NAME = "Clawtrate iPhone";
 
-/**
- * A mark in the app's user defaults, which iOS deletes with the app; the
- * Keychain is not deleted with it. A saved gateway found without the mark was
- * saved by an earlier install, so the app asks before it reconnects to it.
- */
-export const INSTALL_MARK = "ClawtrateInstalled";
-
 export type IosHost = {
-  host: ClawtrateHost;
-  createSetupSocket: WebSocketFactory;
-  gateways: GatewayStore;
-  devGateway: DevGatewayHint | null;
-  /**
-   * Launched with a development gateway's address, as only the Simulator checks launch the app,
-   * whether or not it is one `devGateway` accepts (a check's protected gateway is not loopback).
-   */
-  devGatewayLaunch?: true;
-  /** An engine the app runs on instead of a gateway, named only by the Simulator checks. */
+  /** Opens the engine's socket (React Native's WebSocket). */
+  createWebSocket: WebSocketFactory;
+  randomId: () => string;
+  /** An engine the app runs on, named only by the Simulator checks. */
   devEngine: DevEngineHint | null;
   /** The engine session this phone joined by a code, in the Keychain. */
   engineSessions: EngineSessions;
@@ -72,9 +48,6 @@ export type IosHost = {
   /** The app runs in the iOS Simulator, which shares its computer's loopback. */
   simulator: boolean;
   secrets: Secrets;
-  /** This install has run before: a saved gateway is its own choice. */
-  installedBefore: boolean;
-  markInstalled: () => void;
   /** Offer a file a bot handed over in the share sheet (F-115). */
   shareFile: ShareFile;
   previews: DocumentPreviews;
@@ -148,9 +121,7 @@ const iosPushSystem: PushSystem = {
 
 export function createIosHost(): IosHost {
   const accessible = SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY;
-  const devGateway = devGatewayHint((key) => Settings.get(key));
   const secrets = createSecrets();
-  const gateways = createGatewayStore(createKeychainStore(SecureStore, accessible));
   const sharing = createSharing(iosShareSystem(requireNativeModule<NativeShare>("ClawtrateShare")));
   // What a run closed with the sheet open, or a delete that failed, left: gone before anything else.
   sharing.sweep();
@@ -163,25 +134,17 @@ export function createIosHost(): IosHost {
   const camera = requireNativeModule<CameraCheck>("ClawtrateCamera");
   const pickers = createPickers(camera);
   pickers.sweep();
-  const fetch = requireNativeModule<
-    NativeFetch & NativeSetupSocket & SimulatorCheck & { deviceModel(): string }
-  >("ClawtrateFetch");
+  const fetch = requireNativeModule<SimulatorCheck & { deviceModel(): string }>("ClawtrateFetch");
   const sender = pushSender(process.env.EXPO_PUBLIC_CLAWTRATE_PUSH_URL, fetch);
   return {
     push: sender === null ? null : { sender, system: iosPushSystem },
-    createSetupSocket: createSetupSocketFactory(fetch),
-    devGateway,
-    ...(typeof Settings.get(DEV_GATEWAY_URL_ARG) === "string" && {
-      devGatewayLaunch: true as const,
-    }),
+    createWebSocket: createSocketFactory(WebSocket as unknown as WebSocketConstructor),
+    randomId: randomUUID,
     devEngine: devEngineHint(fetch),
     engineSessions: createEngineSessions(SecureStore, accessible, secrets.learn),
     deviceModel: () => fetch.deviceModel(),
     simulator: fetch.isSimulator(),
-    gateways,
     secrets,
-    installedBefore: Settings.get(INSTALL_MARK) === "1",
-    markInstalled: () => Settings.set({ [INSTALL_MARK]: "1" }),
     shareFile: sharing.share,
     previews,
     pickers,
@@ -191,22 +154,5 @@ export function createIosHost(): IosHost {
         canInspect,
         current,
       ),
-    host: {
-      createWebSocket: createSocketFactory(WebSocket as unknown as WebSocketConstructor),
-      storage: learningStore(gateways.storage, secrets),
-      heldSecrets: secrets.held,
-      // Every credential is a Keychain item of this device's alone (`accessible`).
-      secureCredentials: async () => true,
-      signer: createKeychainSigner(SecureStore, accessible, getRandomBytes),
-      client: { displayName: DEVICE_NAME, version: APP_VERSION, platform: "ios" },
-      randomId: randomUUID,
-      approvalInstructions: approvalInstructionsFor(devGateway),
-      fetch: createHostFetch(fetch),
-      log: (level, message) => {
-        // Only problems reach the console, and never a credential the gateway sent back.
-        if (level === "warn" || level === "error")
-          console[level](`[core] ${secrets.redact(message)}`);
-      },
-    },
   };
 }

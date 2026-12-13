@@ -366,33 +366,6 @@ export function startedTask(botId: string, key: string): Task {
   };
 }
 
-export type ConnectView = "welcome" | "address" | "setup" | "pairing" | "protocol";
-
-/**
- * Which connection screen: the protocol notice for a gateway on another
- * protocol (kept while Retry repeats the handshake), the pairing screen while
- * the device waits for approval, the step list while it connects and loads,
- * the address form once the person chose to connect or something failed, and
- * else the welcome screen.
- */
-export function connectView(
-  state: ClawtrateState,
-  mismatch: ConnectionError | null,
-  addressOpen: boolean,
-): ConnectView {
-  const { connection, discovery } = state;
-  if (mismatch) return "protocol";
-  if (connection.status === "pairing" && connection.pairing) return "pairing";
-  const loadingBots = connection.status === "connected" && discovery.status === "loading";
-  if (loadingBots || connection.status === "connecting") return "setup";
-  if (addressOpen || connection.error) return "address";
-  // A gateway kept but not connected (from an earlier install, or after
-  // Disconnect) is offered on the welcome screen, never reopened by itself.
-  if (connection.status === "disconnected") return "welcome";
-  if (connection.gatewayUrl) return "address";
-  return "welcome";
-}
-
 export type EngineConnectView = "connecting" | "cant-reach" | "versions";
 
 /** On the engine, which connection screen. Can't reach stays through redials (`unreached`). */

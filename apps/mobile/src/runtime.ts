@@ -1,14 +1,11 @@
-// Core runs in the app's own JavaScript runtime: one `ClawtrateClient` on the
-// iOS host, or the engine's client when the app runs on an engine (`engine.ts`),
-// and one bridge session, the app being its one viewer. Screens read
-// the client's state, coalesced to one snapshot per 16 ms as the desktop's
-// hosts do, and act only through the session's validated commands.
+// The app's client runs in its own JavaScript runtime: the engine's client when the app runs on an
+// engine (`engine.ts`), else an idle one until a code joins it to one, and one bridge session, the
+// app being its one viewer. Screens read the client's state, coalesced to one snapshot per 16 ms
+// as the desktop's hosts do, and act only through the session's validated commands.
 
 import {
   AttachmentStore,
   batchSnapshots,
-  ClawtrateClient,
-  createBridgeSession,
   createStore,
   type BridgeCommand,
   type BridgeResultFor,
@@ -24,31 +21,26 @@ import type { ShownStamp } from "../../../packages/ui/src/stamp.ts";
 import { createArrangements, type Arrangements } from "./arrangements.ts";
 import { createAttached, type Attached } from "./attached.ts";
 import { historyStamps } from "./bot-files.ts";
-import { PHONE_CLIENT } from "./client-options.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
-import { engineClient, type PhoneClient } from "./engine.ts";
-import { engineCodes, forgetEngine, type EngineJoin } from "./engine-join.ts";
+import { engineClient, noEngine, type PhoneClient } from "./engine.ts";
+import { engineCodes, forgetEngine, type EngineJoin, type SetupCodes } from "./engine-join.ts";
 import { DEVICE_SESSION_ENDED, ENGINE_ATTACHMENTS } from "@clawtrate/engine-client";
 import { ENGINE_CODE } from "./host/secrets.ts";
 import { engineUrl, machineOf, savedEngineUrl } from "./engine-link.ts";
 import type { EngineSession } from "./host/engine-session.ts";
-import { manageGateways, type Gateways } from "./gateways.ts";
 import { createInlinePictures } from "./inline-pictures.ts";
 import { countedHolds } from "./holds.ts";
 import { createQuestionDrafts, type QuestionDrafts } from "./question-drafts.ts";
 import { createPush, type Push } from "./push.ts";
 import { createIosHost, type IosHost } from "./host/index.ts";
-import { createGatewayStore } from "./host/gateways.ts";
-import type { DevGatewayHint } from "./host/dev-gateway.ts";
 import type { Pickers } from "./host/pickers.ts";
 import type { DocumentPreviews } from "./host/preview.ts";
 import type { ShareFile } from "./host/share.ts";
 import { READS_STORE, removeLegacyConversationSettings } from "./reads-store.ts";
 import { keepMachine, keptMachine } from "./kept-machine.ts";
-import { createReadsForget, hasRead, type ReadsForget, type ReadsStore } from "./reads.ts";
+import { createReadsForget, type ReadsForget, type ReadsStore } from "./reads.ts";
 import { createSampleBots, SAMPLE_READ_ONLY } from "./sample-bots.ts";
 import { SAMPLE_ROW_PROOF_ARG } from "./sample-bot-data.ts";
-import { createSetupCodes, type SetupCodes } from "./setup-code.ts";
 import { createSwitchSaves, type SwitchSaves } from "./switch-saves.ts";
 
 export type ProfilePictureSave = {
@@ -65,16 +57,12 @@ export type Runtime = {
   threadReads: Store<readonly string[]>;
   profilePictures: Store<readonly ProfilePictureSave[]>;
   client: PhoneClient;
-  gateways: Gateways;
   session: BridgeSession;
-  devGateway: DevGatewayHint | null;
-  /** The app was launched with a development gateway's address (`IosHost`). */
-  devGatewayLaunch?: true;
   /** The app runs in the iOS Simulator (`IosHost`), never on a person's iPhone. */
   simulator?: true;
   /** Which runtime this is since the app started: the screens start over on another. */
   generation: number;
-  /** The app runs on an engine (`engine.ts`): what only a gateway answers isn't shown. */
+  /** The app runs on an engine (`engine.ts`); without one, only the welcome screens show. */
   engine?: true;
   /**
    * The session this phone joined the engine by, with a code (`engine-join.ts`), and what the
@@ -104,7 +92,7 @@ export type Runtime = {
   /** The system's pickers for "+" (`host/pickers.ts`). */
   pickers: Pickers;
   prepareScan: IosHost["prepareScan"];
-  /** The phone's entry to core's external setup-code flow. */
+  /** Joining an engine by its code (`engine-join.ts`). */
   setupCodes?: SetupCodes;
   /** Files chosen for each draft and not sent yet, kept while the app runs (`attached.ts`). */
   attached: Attached;
@@ -122,25 +110,6 @@ export type Runtime = {
   /** Notifications while the app is closed, on an engine in a build that names their sender. */
   push?: Push;
 };
-
-export async function eraseLocalGateway(
-  id: string,
-  local: {
-    drafts: Pick<Drafts, "forgetGateway">;
-    attached: Pick<Attached, "forgetGateway">;
-    questions: Pick<QuestionDrafts, "forgetGateway">;
-    arrangements: Pick<Arrangements, "forget">;
-    reads: Pick<ReadsForget, "forget">;
-    profilePictures: Runtime["profilePictures"];
-  },
-) {
-  await local.drafts.forgetGateway(id);
-  local.attached.forgetGateway(id);
-  local.questions.forgetGateway(id);
-  local.arrangements.forget(id);
-  local.reads.forget(id);
-  local.profilePictures.update((saves) => saves.filter((save) => save.gatewayId !== id));
-}
 
 /**
  * How long the app waits for the engine's answers before it lets go of its socket in the
@@ -173,9 +142,8 @@ const NOTHING_KEPT: KeyValueStore = {
 };
 
 /**
- * The app's one client, with the phone's pairing and access options (`PHONE_CLIENT`): on the
- * engine the Simulator's environment names, else on the engine session this phone joined, else
- * on a gateway.
+ * The app's one client: on the engine the Simulator's environment names, else on the engine
+ * session this phone joined, else an idle one until a code joins it to an engine.
  */
 export function startRuntime(): Runtime {
   if (runtime) return runtime;
@@ -195,51 +163,20 @@ function createRuntime(
   const devEngine = on && "credential" in on ? on : null;
   const joined = on && "joined" in on ? on.joined : null;
   const engineAt = devEngine?.url ?? (joined && engineUrl(joined.host));
-  const {
-    host,
-    createSetupSocket,
-    gateways: gatewayStore,
-    devGateway,
-    devGatewayLaunch,
-    simulator,
-    secrets,
-    installedBefore,
-    markInstalled,
-    shareFile,
-    previews,
-    pickers,
-    prepareScan,
-  } = ios;
-  // A gateway saved by an earlier install of the app is kept, not reopened: the
-  // welcome screen offers it as a choice.
-  // Files a message is about to take, read into core's store as it is sent (`attached.ts`); on an
-  // engine, to its limits and in its words.
-  const attachments = new AttachmentStore({
-    newId: host.randomId!,
-    ...(engineAt ? ENGINE_ATTACHMENTS : {}),
-  });
-  const gateway = engineAt
-    ? null
-    : new ClawtrateClient(host, {
-        ...PHONE_CLIENT,
-        devBuild: __DEV__ || devGateway !== null,
-        readQuietTail: (gatewayId, key) => hasRead(READS_STORE, gatewayId, key),
-      });
-  const { client, session, engine, dials } = gateway
-    ? {
-        client: gateway,
-        session: createBridgeSession(gateway, { attachments }),
-        engine: null,
-        dials: null,
-      }
-    : engineClient(
-        host.createWebSocket,
-        engineAt!,
+  const { simulator, secrets, shareFile, previews, pickers, prepareScan } = ios;
+  // Files a message is about to take, read into core's store as it is sent (`attached.ts`), to the
+  // engine's limits and in its words.
+  const attachments = new AttachmentStore({ newId: ios.randomId, ...ENGINE_ATTACHMENTS });
+  const { client, session, engine, dials } = engineAt
+    ? engineClient(
+        ios.createWebSocket,
+        engineAt,
         devEngine
           ? { credential: devEngine.credential }
           : { device: { id: joined!.id, token: joined!.token } },
         attachments,
-      );
+      )
+    : { ...noEngine(), engine: null, dials: null };
   // Once the session ended, or is being let go of here, nothing more of it is dialled or kept.
   let ended = false;
   /** This runtime's client goes, after `drop`; a session it joined is revoked where it can be. */
@@ -283,7 +220,7 @@ function createRuntime(
     });
   // A code read on either moves the app onto the engine session it is redeemed for.
   const join: EngineJoin = {
-    open: host.createWebSocket,
+    open: ios.createWebSocket,
     deviceModel: ios.deviceModel,
     loopback: ios.simulator,
     learn: (code) => secrets.learn(ENGINE_CODE, code),
@@ -294,9 +231,6 @@ function createRuntime(
       show(createRuntime(ios, { joined: next }));
     },
   };
-  // On an engine, nothing is kept in the Keychain or marks the install.
-  const kept = gateway ? host.storage : NOTHING_KEPT;
-  const installed = gateway ? markInstalled : () => {};
   // From before the first connect, so every read of a task's history is stamped.
   const reads = historyStamps({ getState: client.store.get, subscribe: client.store.subscribe });
   const push = engine && ios.push ? createPush(ios.push, engine) : null;
@@ -317,50 +251,17 @@ function createRuntime(
   ): Promise<BridgeResultFor<C>> => {
     if (command.type === "readUsage" && current)
       return (await client.readUsage(command, command.stamp, current)) as BridgeResultFor<C>;
-    if (
-      gateways.status().busy &&
-      (command.type === "connect" ||
-        ((command.type === "retry" ||
-          command.type === "suspend" ||
-          command.type === "requestAccess") &&
-          command.stamp !== undefined) ||
-        command.type === "sendMessage" ||
-        command.type === "sendSetupMessage" ||
-        command.type === "createTask" ||
-        command.type === "retryMessage" ||
-        command.type === "sendAgain" ||
-        command.type === "retryNotRun")
-    )
-      throw new Error("Wait for the current gateway change, then try again.");
     const result = await holds.apply(command);
-    if (command.type === "connect" || command.type === "retry") installed();
     if (command.type === "sendMessage" || command.type === "createTask") push?.sent();
     return result;
   };
-  const drafts = createDrafts(kept, client.store);
+  // Nothing is kept in the Keychain: unsent drafts last while the app runs.
+  const drafts = createDrafts(NOTHING_KEPT, client.store);
   const attached = createAttached(attachments, pickers);
   const questions = createQuestionDrafts(client.store);
   const arrangements = createArrangements(READS_STORE);
   const phoneReads = createReadsForget(READS_STORE);
   const profilePictures = createStore<readonly ProfilePictureSave[]>([]);
-  // On an engine, no gateway is saved or offered.
-  const gateways = manageGateways(
-    gateway ? gatewayStore : createGatewayStore(NOTHING_KEPT),
-    client,
-    installedBefore,
-    installed,
-    (id) =>
-      eraseLocalGateway(id, {
-        drafts,
-        attached,
-        questions,
-        arrangements,
-        reads: phoneReads,
-        profilePictures,
-      }),
-    drafts.reload,
-  );
-  client.store.subscribe(gateways.observe);
   const inlinePictures = createInlinePictures();
   let previous = client.store.get().connection;
   client.store.subscribe(() => {
@@ -414,10 +315,7 @@ function createRuntime(
     inlinePictures,
     profilePictures,
     client,
-    gateways,
     session,
-    devGateway,
-    ...(devGatewayLaunch && { devGatewayLaunch }),
     ...(simulator && { simulator: true as const }),
     ...(engine && { engine: true as const, away }),
     ...(push && { push }),
@@ -448,29 +346,22 @@ function createRuntime(
     drafts,
     pickers,
     prepareScan,
-    ...(gateway && {
-      setupCodes: engineCodes(
-        join,
-        createSetupCodes(gateway, createSetupSocket, markInstalled, gateways.prepareSetup),
-      ),
-    }),
-    ...(joined && { setupCodes: engineCodes(join) }),
+    // Codes join from the welcome screens and from Use another machine; the Simulator's own engine
+    // takes none.
+    ...(!devEngine && { setupCodes: engineCodes(join) }),
     attached,
     questions,
     arrangements,
     reads: phoneReads,
   };
-  void gateways.start();
   if (engineAt) void client.connect({ url: engineAt });
   return shown;
 }
 
 /** Give the same screens a runtime on the engine's shape that dials nothing and keeps no draft. */
 export function sampleRuntime(base: Runtime, close: () => void): Runtime {
-  // A check's launch argument, taken on a development gateway or in the Simulator, where a check
-  // on the engine launches with no gateway: a person's iPhone ignores it.
-  const testLaunch = !!base.devGateway || base.simulator === true;
-  const rowProof = testLaunch && Settings.get(SAMPLE_ROW_PROOF_ARG) === "1";
+  // A check's launch argument, taken in the Simulator: a person's iPhone ignores it.
+  const rowProof = base.simulator === true && Settings.get(SAMPLE_ROW_PROOF_ARG) === "1";
   const { client, session, send, drafts, leave } = createSampleBots(Date.now, rowProof);
   const kept = new Map<string, string>();
   const readsStore: ReadsStore = {
@@ -511,15 +402,6 @@ export function sampleRuntime(base: Runtime, close: () => void): Runtime {
     session,
     send,
     engine: true,
-    devGateway: null,
-    // As on the engine, no gateway is saved or offered.
-    gateways: manageGateways(
-      createGatewayStore(NOTHING_KEPT),
-      client,
-      false,
-      () => {},
-      unavailable,
-    ),
     handOver: () => () => {},
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts,

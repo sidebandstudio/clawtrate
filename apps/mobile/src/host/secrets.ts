@@ -6,7 +6,7 @@
 // it, a quote, backslash or control character escaped, and also as the gateway's own
 // redaction shortens it around "…" (`scrubHeld`).
 
-import { HELD_MARK, scrubHeld, type KeyValueStore } from "@clawtrate/core";
+import { HELD_MARK, scrubHeld } from "@clawtrate/core";
 
 export const REDACTED = HELD_MARK;
 
@@ -127,21 +127,5 @@ export function createSecrets(): Secrets {
     held: forms,
     redact,
     excerpt,
-  };
-}
-
-/** Core's store, learning every credential that passes through it, read or written. */
-export function learningStore(store: KeyValueStore, secrets: Secrets): KeyValueStore {
-  return {
-    get: async (key) => {
-      const value = await store.get(key);
-      secrets.learn(key, value);
-      return value;
-    },
-    set: async (key, value) => {
-      secrets.learn(key, value);
-      await store.set(key, value);
-    },
-    delete: (key) => store.delete(key),
   };
 }

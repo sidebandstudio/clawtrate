@@ -17,7 +17,6 @@ import {
   jobProblems,
   prPattern,
   prProblems,
-  selectedTitles,
   startsOnItsOwn,
   unlisted,
   versionProblems,
@@ -45,41 +44,17 @@ describe("the iOS job lists", () => {
       const titles = checks.map((path) => path[1]!);
       expect(titles.length).toBeGreaterThan(10);
       expect(jobProblems(titles)).toEqual([]);
-      const pictures = selectedTitles(["--tagsFilter=bot-pictures"]);
-      expect(pictures).toHaveLength(1);
-      expect(pictures).toEqual(titles.filter((title) => title.startsWith("F-535:")));
-      const ordinary = selectedTitles(["--tagsFilter=!bot-pictures"]);
-      expect([...ordinary, ...pictures].sort()).toEqual([...titles].sort());
       const left = unlisted(titles);
-      for (const prefix of ["F-230 F-389 F-390:", "F-230 F-507:"]) {
-        expect(titles.some((title) => title.startsWith(prefix))).toBe(true);
-        expect(left.some((title) => title.startsWith(prefix))).toBe(false);
-      }
       // Not a failure: it runs in the last job until someone places it.
       if (left.length > 0)
         console.log(`In no list yet, so in the last iOS job: ${left.join("; ")}`);
       const runs = JOBS.flatMap((_, i) => selected(jobPattern(i + 1), titles));
       expect([...runs].sort()).toEqual([...titles].sort());
       expect(unlisted(titles)).not.toContainEqual(expect.stringMatching(/^F-044 F-045:/));
-      // The first two checks set the app up themselves, and the first after them doesn't.
+      // The first two checks set the app up themselves.
       expect(titles.slice(0, 2).every((title) => startsOnItsOwn(title))).toBe(true);
-      expect(startsOnItsOwn(titles[2]!)).toBe(false);
       // The second is the pairing check, which ends in the session the others start from.
       expect(titles.filter((title) => title.startsWith(PAIRING))).toEqual([titles[1]]);
-    },
-    LISTING,
-  );
-
-  it(
-    "gives each setup-code check its own app launch and places it in one job",
-    async () => {
-      const titles = (await listChecks()).map((path) => path[1]!);
-      const codeChecks = titles.filter((title) => title.startsWith("F-507"));
-      expect(codeChecks).toHaveLength(4);
-      for (const title of codeChecks) {
-        expect(startsOnItsOwn(title)).toBe(true);
-        expect(JOBS.flat().filter((entry) => title.startsWith(entry))).toHaveLength(1);
-      }
     },
     LISTING,
   );
@@ -356,11 +331,11 @@ describe("the pattern for one check, by the start of its title (#1198)", () => {
           (error: { code: number; stdout: string; stderr: string }) => error,
         );
       const [one, none, several] = await Promise.all([
-        run("F-519:"),
+        run("F-648:"),
         run("Gone:"),
         run("on the engine: F-115:"),
       ]);
-      expect(one).toMatchObject({ code: 0, stdout: `${checkPattern("F-519:", titles)}\n` });
+      expect(one).toMatchObject({ code: 0, stdout: `${checkPattern("F-648:", titles)}\n` });
       expect(none).toMatchObject({ code: 1, stdout: "" });
       expect(none.stderr).toContain(`"Gone:" starts no iOS check's title`);
       expect(several).toMatchObject({ code: 1, stdout: "" });

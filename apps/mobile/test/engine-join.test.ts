@@ -9,7 +9,6 @@ import {
   createStore,
   initialState,
   type ClawtrateState,
-  type KeyValueStore,
   type WebSocketLike,
 } from "@clawtrate/core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -24,20 +23,25 @@ import {
 import { startEngine, type Engine } from "../../../packages/engine/src/index.ts";
 import { pairLink } from "../../../packages/engine/src/serve.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { ENGINE_CODE_MS, engineCodes, forgetEngine, type EngineJoin } from "../src/engine-join.ts";
+import {
+  ENGINE_CODE_MS,
+  engineCodes,
+  forgetEngine,
+  setupCodeSelection,
+  type EngineJoin,
+  type SetupCodes,
+} from "../src/engine-join.ts";
 import {
   deviceNameFor,
   isEngineLink,
   parseEngineLink,
   savedEngineUrl,
 } from "../src/engine-link.ts";
-import { createGatewayStore } from "../src/host/gateways.ts";
 import { createEngineSessions, type EngineSession } from "../src/host/engine-session.ts";
 import { createSecrets, ENGINE_CODE } from "../src/host/secrets.ts";
 import type { IosHost } from "../src/host/index.ts";
 import { codeProblemWords, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
 import type { Runtime } from "../src/runtime.ts";
-import { setupCodeSelection, type SetupCodes } from "../src/setup-code.ts";
 import { keptMachine } from "../src/kept-machine.ts";
 import { READS_STORE } from "../src/reads-store.ts";
 
@@ -64,27 +68,12 @@ vi.mock("react-native", () => ({
   },
 }));
 vi.mock("../src/host/index.ts", () => {
-  const storage: KeyValueStore = {
-    get: async () => null,
-    set: async () => {},
-    delete: async () => {},
-  };
-  const unused = () => {
-    throw new Error("not on a gateway");
-  };
   const iosHost: Partial<IosHost> = {
-    host: {
-      client: { displayName: "Clawtrate iPhone", version: "0.1.0", platform: "ios" },
-      storage,
-      createWebSocket: (url) => {
-        host.opened.push(url);
-        return new WebSocket(url) as unknown as WebSocketLike;
-      },
-      signer: { loadIdentity: unused, sign: unused },
-      randomId: randomUUID,
+    createWebSocket: (url) => {
+      host.opened.push(url);
+      return new WebSocket(url) as unknown as WebSocketLike;
     },
-    gateways: createGatewayStore(storage),
-    devGateway: null,
+    randomId: randomUUID,
     devEngine: null,
     engineSessions: {
       read: () => host.session,
@@ -106,13 +95,11 @@ vi.mock("../src/host/index.ts", () => {
       excerpt: (text) => text,
       learn: () => {},
     } as unknown as IosHost["secrets"],
-    installedBefore: false,
-    markInstalled: () => {},
   };
   return { createIosHost: () => iosHost };
 });
 
-// Forgetting the computer starts the app on a gateway again, as a development build would not.
+// Forgetting the computer starts the app on no engine again, as a development build would not.
 (globalThis as { __DEV__?: boolean }).__DEV__ = false;
 
 const CODE = "ABCDEFGHIJKLMNOPQRST";
@@ -162,20 +149,17 @@ function whenState<T>(
 }
 
 /** Engine codes whose joins are recorded, not moved onto. */
-function codes(overrides: Partial<EngineJoin> = {}, gateway?: SetupCodes) {
+function codes(overrides: Partial<EngineJoin> = {}) {
   const joined: EngineSession[] = [];
   const learned: string[] = [];
-  const setup = engineCodes(
-    {
-      open,
-      deviceModel: () => "iPhone18,3",
-      loopback: true,
-      joined: async (host, device, name) => void joined.push({ host, ...device, name }),
-      learn: (code) => void learned.push(code),
-      ...overrides,
-    },
-    gateway,
-  );
+  const setup = engineCodes({
+    open,
+    deviceModel: () => "iPhone18,3",
+    loopback: true,
+    joined: async (host, device, name) => void joined.push({ host, ...device, name }),
+    learn: (code) => void learned.push(code),
+    ...overrides,
+  });
   return { setup, joined, learned };
 }
 
@@ -350,11 +334,7 @@ describe("an engine's link", () => {
     ).toMatchObject({ review: { url: `wss://${dotted(127, 0, 0, 2)}:4410/ws` } });
   });
 
-  it("hands a gateway's setup code to the gateway's own, and refuses one where there is none", () => {
-    const inspect = vi.fn<SetupCodes["inspect"]>(() => ({ problem: "too-old" }));
-    const { setup } = codes({}, { inspect, cancel: async () => {} });
-    expect(setup.inspect("eyJ1cmwiOiJ3c3M6Ly9nYXRld2F5In0")).toEqual({ problem: "too-old" });
-    expect(inspect).toHaveBeenCalledWith("eyJ1cmwiOiJ3c3M6Ly9nYXRld2F5In0");
+  it("refuses a code that isn't an engine's link", () => {
     expect(codes().setup.inspect("eyJ1cmwiOiJ3c3M6Ly9nYXRld2F5In0")).toEqual({
       problem: "invalid",
     });
@@ -419,7 +399,7 @@ describe("joining an engine by its link", () => {
       expect(host.opened).toHaveLength(1);
       expect(runtime.client.state.connection.status).toBe("error");
 
-      // The next launch starts on a gateway: no hello goes with the old token.
+      // The next launch starts on no engine: no hello goes with the old token.
       vi.resetModules();
       const relaunched = (await import("../src/runtime.ts")).startRuntime();
       expect(relaunched.engine).toBeUndefined();
@@ -427,7 +407,7 @@ describe("joining an engine by its link", () => {
       expect(host.opened).toHaveLength(1);
       relaunched.client.stop();
 
-      // Forget, with the engine out of reach, leaves the ended screen for a gateway.
+      // Forget, with the engine out of reach, leaves the ended screen for the welcome screen.
       await runtime.engineSession!.forget();
       const after = shownRuntime.get();
       expect(after).not.toBe(runtime);
@@ -471,7 +451,7 @@ describe("joining an engine by its link", () => {
   });
 
   it.each([
-    ["deletes it on the second try and leaves for a gateway", false],
+    ["deletes it on the second try and leaves for the welcome screen", false],
     ["keeps it, as its failure says, when the Keychain refuses again", true],
   ])(
     "Forget, refused once while the engine ended the session, %s (#2242)",
@@ -672,7 +652,7 @@ describe("joining an engine by its link", () => {
     expect(codeProblemWords("unreachable", at)).toBe(`Could not reach ${at} from your iPhone.`);
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     expect(dials).toBe(2);
-    // A gateway's setup code keeps its own words.
+    // Without a host, the words name none.
     expect(codeProblemWords("unreachable")).toBe(SETUP_CODE_WORDS.problems.unreachable);
     expect(dropped.joined).toEqual([]);
   });

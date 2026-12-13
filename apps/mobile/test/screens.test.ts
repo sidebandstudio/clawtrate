@@ -15,7 +15,6 @@ import {
   type TranscriptItem,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { addressAttemptInProgress, addressSubmission } from "../src/address.ts";
 import { homeModel, keptAfterOpening, taskRows } from "../src/lists.ts";
 import {
   conversationRows,
@@ -25,7 +24,6 @@ import {
 import {
   back,
   backFromTaskList,
-  connectView,
   conversationRoute,
   current,
   HOME,
@@ -34,9 +32,8 @@ import {
   mainRoute,
   type Route,
 } from "../src/navigation.ts";
-import { pairingLede, setupSteps } from "../src/presentation/connect-words.ts";
 import { stripFor, stripText } from "../src/presentation/strip.ts";
-import { gatewayActions, gatewayState, pairingNote } from "../src/presentation/gateway-state.ts";
+import { gatewayActions, gatewayState } from "../src/presentation/gateway-state.ts";
 import { chatRows, runningWords } from "../src/transcript.ts";
 
 const LIVE = { connected: true, closed: false };
@@ -44,124 +41,20 @@ const KEY = "agent:otto:disk";
 
 const NOW = new Date(2026, 10, 18, 9, 30).getTime();
 
-describe("submitting the iPhone gateway address", () => {
-  const saved = "wss://gateway.example/route?tenant=demo";
-  const shown = "wss://gateway.example/route";
-
-  it("keeps the saved endpoint and credential when the form is unchanged", () => {
-    expect(addressSubmission(saved, null, "")).toEqual({ type: "retry" });
-    expect(addressSubmission(saved, null, "replacement")).toEqual({
-      type: "connect",
-      url: saved,
-      token: "replacement",
-    });
-  });
-
-  it("uses the current form values after an edit", () => {
-    expect(addressSubmission(saved, shown, "replacement")).toEqual({
-      type: "connect",
-      url: shown,
-      token: "replacement",
-    });
-    expect(addressSubmission(saved, shown, "")).toEqual({
-      type: "connect",
-      url: shown,
-      token: null,
-    });
-    expect(addressSubmission(saved, " wss://other.example ", "replacement")).toEqual({
-      type: "connect",
-      url: "wss://other.example",
-      token: "replacement",
-    });
-    expect(addressSubmission(saved, " ", "replacement")).toBeNull();
-  });
-
-  it("blocks submissions during an attempt and allows them while waiting to retry", () => {
-    const connection = { ...initialState.connection, status: "connecting" as const };
-    expect(addressAttemptInProgress(connection)).toBe(true);
-    expect(addressAttemptInProgress({ ...connection, retryAt: NOW })).toBe(false);
-    expect(addressAttemptInProgress({ ...connection, status: "error" })).toBe(false);
-  });
-});
-
 describe("iPhone gateway settings", () => {
-  it("F-526: reconnect lines use the name and pairing keeps the safe address beside it", () => {
+  it("F-526: reconnect lines use the name", () => {
     const connection = {
       ...initialState.connection,
       gatewayName: "Print studio",
       gatewayUrl: "wss://studio.example.test/work/?ticket=hidden",
       status: "reconnecting" as const,
     };
-    const gateway = "Print studio (wss://studio.example.test/work)";
-    expect(setupSteps(connection, false, 0)[0]?.label).toBe(`Connecting to ${gateway}`);
-    expect(pairingLede(connection.gatewayUrl, true, connection.gatewayName)).toContain(
-      `${gateway} requires approval`,
-    );
     const retry = stripFor({ ...initialState, connection }, "dropped", null)!;
     expect(stripText(retry, 4)).toBe("Reconnecting to Print studio in 4s");
     expect(
       stripFor({ ...initialState, connection: { ...connection, status: "error" } }, "dropped", null)
         ?.text,
     ).toBe("Can't reach Print studio");
-  });
-
-  it("F-003: once the attempt has stopped, no step is under way and the one that was goes back to its name", () => {
-    const connection = {
-      ...initialState.connection,
-      gatewayUrl: "wss://gateway.example.test",
-      status: "error" as const,
-    };
-    expect(setupSteps(connection, false, 0, true)).toEqual([
-      { state: "pending", label: "Connect to gateway.example.test" },
-      { state: "pending", label: "Pair this device" },
-      { state: "pending", label: "Load bots" },
-    ]);
-    expect(setupSteps({ ...connection, status: "connected" }, true, 0, true)).toEqual([
-      { state: "done", label: "Connected to gateway.example.test" },
-      { state: "done", label: "This device is paired" },
-      { state: "pending", label: "Load bots" },
-    ]);
-    // A connection that hasn't stopped still says what is under way.
-    expect(setupSteps({ ...connection, status: "connecting" }, false, 0)[0]).toEqual({
-      state: "current",
-      label: "Connecting to gateway.example.test",
-    });
-    expect(setupSteps({ ...connection, status: "connected" }, true, 0)[2]).toEqual({
-      state: "current",
-      label: "Loading bots",
-    });
-  });
-
-  it("F-003: an attempt nobody answered stays under way while it dials again, and says when", () => {
-    const connection = {
-      ...initialState.connection,
-      gatewayUrl: "wss://gateway.example.test",
-      status: "connecting" as const,
-      error: {
-        code: "UNREACHABLE",
-        message: "Nothing answered at gateway.example.test.",
-        hint: null,
-      },
-      retryAt: 14_000,
-    };
-    expect(setupSteps(connection, false, 10_000)[0]).toEqual({
-      state: "current",
-      label: "Connecting to gateway.example.test, trying again in 4s",
-    });
-    expect(setupSteps({ ...connection, retryAt: null }, false, 10_000)[0]).toEqual({
-      state: "current",
-      label: "Connecting to gateway.example.test, trying again now",
-    });
-  });
-
-  it("shows a saved pairing only when the connection has confirmed one", () => {
-    const closed = {
-      ...initialState.connection,
-      gatewayUrl: "wss://gateway.example",
-      status: "disconnected" as const,
-    };
-    expect(pairingNote({ ...closed, paired: false })).toBeNull();
-    expect(pairingNote({ ...closed, paired: true })).toContain("keeps this device's pairing");
   });
 
   it("offers reconnect while offline between attempts", () => {
@@ -307,27 +200,13 @@ describe("the iPhone app's screens", () => {
       discovery: { status: "loading", error: null, detail: null, partial: false, tasksRead: null },
     });
     expect(inShell(loading, null)).toBe(false);
-    expect(connectView(loading, null, true)).toBe("setup");
     const withBots = { ...loading, bots: [bot("otto")] };
     expect(inShell(withBots, null)).toBe(true);
     // Until its tasks arrive the row says so.
     expect(homeModel(withBots, {}, NOW).rows[0]!.preview).toBe("Loading tasks");
   });
 
-  it("chooses the welcome screen first, then the address, the steps, the pairing and the protocol notice", () => {
-    const idle = { ...initialState };
-    expect(connectView(idle, null, false)).toBe("welcome");
-    // A gateway kept but not reopened (an earlier install's, or after Disconnect) is a choice on the welcome screen.
-    const kept = state({
-      connection: {
-        ...initialState.connection,
-        status: "disconnected",
-        gatewayUrl: "ws://127.0.0.1:1",
-      },
-    });
-    expect(connectView(kept, null, false)).toBe("welcome");
-    expect(connectView(kept, null, true)).toBe("address");
-    expect(connectView(idle, null, true)).toBe("address");
+  it("keeps the protocol notice while Retry repeats the handshake, and leaves it once a pairing starts", () => {
     const connecting = state({
       connection: {
         ...initialState.connection,
@@ -335,7 +214,6 @@ describe("the iPhone app's screens", () => {
         gatewayUrl: "ws://127.0.0.1:1",
       },
     });
-    expect(connectView(connecting, null, true)).toBe("setup");
     const failed = state({
       connection: {
         ...initialState.connection,
@@ -344,7 +222,6 @@ describe("the iPhone app's screens", () => {
         error: { code: "UNREACHABLE", message: "x", hint: null },
       },
     });
-    expect(connectView(failed, null, false)).toBe("address");
     const pairing = state({
       connection: {
         ...initialState.connection,
@@ -360,7 +237,6 @@ describe("the iPhone app's screens", () => {
         },
       },
     });
-    expect(connectView(pairing, null, true)).toBe("pairing");
     const mismatch = {
       code: "PROTOCOL_MISMATCH",
       message: "m",
@@ -373,7 +249,6 @@ describe("the iPhone app's screens", () => {
     ).toBe(mismatch);
     expect(keptMismatch(connecting, mismatch)).toBe(mismatch);
     expect(keptMismatch(pairing, mismatch)).toBeNull();
-    expect(connectView(connecting, mismatch, true)).toBe("protocol");
     expect(inShell(state({ bots: [bot("otto")] }), mismatch)).toBe(false);
   });
 
