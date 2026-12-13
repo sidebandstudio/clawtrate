@@ -2269,6 +2269,69 @@ describe("a task's files", () => {
     for (const text of [...rows, ...logged]) expect(text).not.toMatch(/ExampleFixture/);
   });
 
+  it("names a network path by its name alone on Windows, and keeps none on POSIX, where its `\\` is part of a name, nor shows a reason that names one", async () => {
+    const e = await engine();
+    const logged: string[] = [];
+    for (const method of ["log", "info", "warn", "error"] as const) {
+      vi.spyOn(console, method).mockImplementation((...args) => void logged.push(args.join(" ")));
+    }
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    mkdirSync(join(folder, "out"));
+    const network = "\\\\example-host\\share\\Users\\ExampleFixture\\network.md";
+    e.plan((cwd) => [
+      [
+        changed("w1", [
+          // With `\` alone, and begun with a `/`, as Windows reads either.
+          { path: network, kind: "changed" },
+          { path: "/\\example-host/share/Users/ExampleFixture/mixed.md", kind: "made" },
+          { path: join(cwd, "out", "plain.md"), kind: "made" },
+        ]),
+        {
+          type: "work",
+          id: "w2",
+          kind: "file_change",
+          title: "Edit",
+          status: "failed",
+          changes: [{ path: network, kind: "changed", applied: false }],
+          detail: `Could not write ${network} as asked`,
+        },
+      ],
+    ]);
+    await turn(e.peer, taskId, 1);
+    e.peer.send({ t: "follow", stream: "task", taskId });
+    const shown = await until(e.peer, (each) => each.t === "task.snapshot");
+    e.peer.send({ t: "unfollow", stream: "task", taskId });
+    const names = WINDOWS ? ["network.md", "mixed.md"] : ["mixed.md"];
+    expect((shown.items as Frame[]).map((item) => [item.title, item.detail])).toEqual([
+      [[...names, "out/plain.md"].join(", "), null],
+      [WINDOWS ? "network.md" : "File change", DETAIL_PATH_LINE],
+    ]);
+    expect((await files(e.peer, taskId)).map((file) => [file.path, file.outside])).toEqual([
+      ["out/plain.md", false],
+      ...names.toReversed().map((name) => [name, true]),
+    ]);
+    // A kept change with one is dropped too, and a `\` that begins no root is kept.
+    expect(
+      checkedChanges([
+        { path: "out/\\\\example-host\\share\\a.md", kind: "made" },
+        { path: "out/\\b.md", kind: "made" },
+        { path: "\\\\example-host", kind: "made", outside: true },
+        { path: "out/x\\y.md", kind: "made" },
+      ]),
+    ).toEqual([{ path: "out/x\\y.md", kind: "made" }]);
+    await e.started.close();
+    const db = new DatabaseSync(join(e.home, "record.sqlite"));
+    const rows = [
+      ...db.prepare("SELECT payload_json AS text FROM events").all(),
+      ...db.prepare("SELECT title || COALESCE(detail_json, '') AS text FROM items").all(),
+      ...db.prepare("SELECT path AS text FROM task_changes").all(),
+    ].map((row) => String(row.text));
+    db.close();
+    for (const text of [...rows, ...logged])
+      expect(text).not.toMatch(/ExampleFixture|example-host/);
+  });
+
   it("keeps a name with a colon in the bot's folder and in a reason as it is, but on Windows, where it may be read as a drive", async () => {
     const e = await engine();
     const { botId } = await newBot(e);

@@ -401,6 +401,11 @@ const SURE_BREAK = process.platform === "win32" ? /[\t\n\r"*<>?|]/ : /[\t\n\r]/;
  * drive's own folder: a letter past no letter or digit, a colon, and anything but a space.
  */
 const DRIVE_PATH = process.platform === "win32" ? /(?<![\p{L}\p{N}])[A-Za-z]:(?=\S)/u : undefined;
+/**
+ * On POSIX, where a `\` is part of a name, a drive's root or a network path's as Windows writes
+ * them with one, as in `C:\Users` or `\\server\share`: another path.
+ */
+const WINDOWS_ROOT = process.platform === "win32" ? undefined : /[A-Za-z]:\\|\\\\/;
 
 /**
  * A pattern that finds a known path, the name shown for it, whether the path surely ends where it
@@ -460,8 +465,8 @@ function firstFound(finders: readonly Finder[], text: string, from: number): Fou
  * can hold a space or a mark, so where such a path ends cannot be told. A separator past either of
  * the first two, before what surely ends any path (`SURE_BREAK`), is taken for that path's however
  * it reads; any other, but one in a hunk's count (`HUNK_COUNT`), for another path's, and so is a
- * drive with a name past it (`DRIVE_PATH`). At most `DETAIL_READ_CHARS` are read, and none past
- * what is shown.
+ * drive with a name past it (`DRIVE_PATH`), and on POSIX a root written with a `\`
+ * (`WINDOWS_ROOT`). At most `DETAIL_READ_CHARS` are read, and none past what is shown.
  */
 function withoutPaths(
   named: NamedReport,
@@ -517,8 +522,12 @@ function withoutPaths(
   // What was not read may go on a count where the reading stopped, so none ends there.
   if (cut) kept += PUT_IN;
   // A separator left outside the names put in, but in a hunk's count, is part of another path, as
-  // is a drive with a name past it.
-  if (SEPARATOR.test(kept.replace(HUNK_COUNT, "")) || DRIVE_PATH?.test(kept)) {
+  // is a drive with a name past it, or on POSIX a root Windows writes with a `\`.
+  if (
+    SEPARATOR.test(kept.replace(HUNK_COUNT, "")) ||
+    DRIVE_PATH?.test(kept) ||
+    WINDOWS_ROOT?.test(kept)
+  ) {
     return DETAIL_PATH_LINE;
   }
   return shownName(`${shown}${cut ? "…" : ""}`.replace(/[\t\n]/g, " "), DETAIL_CHARS);

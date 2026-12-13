@@ -47,6 +47,11 @@ const DRIVE_PREFIX = /^[\\/]{2}[?.][\\/](?=[A-Za-z]:[\\/])/;
 const DRIVE = /(?:^|\\)[A-Za-z]:/;
 /** A drive's root, such as `C:\` or `c:/`, from which Windows reads a path wherever it is written. */
 const DRIVE_ROOT = /[A-Za-z]:[\\/]/;
+/**
+ * A network path's root as Windows writes one, two separators together with a `\` among them, as
+ * in `\\server\share`; on POSIX, where a `\` is part of a name, it holds another path.
+ */
+const NETWORK_ROOT = /\\[\\/]|\/\\/;
 
 /** A short (8.3) name as Windows makes one, such as `PROGRA~1` or `REPORT~2.TXT`. */
 const SHORT_NAME = /^[^.:~]{1,6}~\d{1,6}(?:\.[^.:]{1,3})?$/;
@@ -153,8 +158,9 @@ export interface NamedReport {
  * is taken for a link: nothing is looked at for the path, and it is outside, for its item from
  * then on too. A path that holds a drive's root, as written, where a path cannot begin (past a
  * trusted folder it begins with, past its start on Windows, anywhere elsewhere) holds another
- * path: it is outside and nothing is looked up for it. A name that holds one is dropped, and on
- * Windows so is a name that may be read as a drive. Past `LINK_LOOKUPS` parts a session, compared
+ * path, as on POSIX does one that holds a network path's root (`\\server`): it is outside and
+ * nothing is looked up for it. A name that holds one is dropped, and on Windows so is a name that
+ * may be read as a drive. Past `LINK_LOOKUPS` parts a session, compared
  * or looked at, or `LINKED_PATH_CHARS` of paths items reported through a link, or when a part
  * cannot be looked at, a path is outside too. `report` names a report's changes with each path, as
  * it is written, looked at once, so its title, detail and list name it alike; once the report
@@ -182,10 +188,14 @@ export function changeNamer(folder: string, others: readonly string[]): ChangeNa
   let throughChars = 0;
   // How many times a path was found through a link, for `report`.
   let linksMet = 0;
-  /** Whether `path`, as written, holds a drive's root where a path cannot begin. */
+  /**
+   * Whether `path`, as written, holds a drive's root where a path cannot begin, or on POSIX a
+   * network path's root.
+   */
   const holdsRoot = (path: string): boolean => {
     const base = trusted.find((base) => path === base || path.startsWith(`${base}${sep}`));
-    return DRIVE_ROOT.test(path.slice(base?.length ?? (windows ? 1 : 0)));
+    const rest = path.slice(base?.length ?? (windows ? 1 : 0));
+    return DRIVE_ROOT.test(rest) || (!windows && NETWORK_ROOT.test(rest));
   };
   /**
    * Whether the work item `item` reported `path`, a path in the folder as kept, through a link, as
@@ -353,8 +363,12 @@ export function changeNamer(folder: string, others: readonly string[]): ChangeNa
     const { rel, stale } = holdsRoot(written) ? {} : inFolder(full);
     if (rel === "") return undefined;
     const name = basename(full);
+    // On POSIX a name begins past a `/`, so one that begins with a `\` holds a network root too.
     const away =
-      name === "" || (windows && DRIVE.test(name)) || DRIVE_ROOT.test(name)
+      name === "" ||
+      (windows && DRIVE.test(name)) ||
+      DRIVE_ROOT.test(name) ||
+      (!windows && NETWORK_ROOT.test(`/${name}`))
         ? undefined
         : { path: name, outside: true as const };
     const parts = rel?.split(sep);
@@ -447,7 +461,8 @@ export function fileChangeTitle(changes: readonly TaskChange[]): string {
 
 /**
  * The changes a report or an event carries, each checked; what is not one is dropped, as is a path
- * that holds a drive's root, and on Windows one with a part that may be read as a drive.
+ * that holds a drive's root or a network path's, and on Windows one with a part that may be read
+ * as a drive.
  */
 export function checkedChanges(value: unknown): TaskChange[] | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -457,6 +472,7 @@ export function checkedChanges(value: unknown): TaskChange[] | undefined {
     const parts = path.split("/");
     if (
       DRIVE_ROOT.test(path) ||
+      NETWORK_ROOT.test(path) ||
       parts.some(
         (part) => part === "" || part === "." || part === ".." || (windows && DRIVE.test(part)),
       )
