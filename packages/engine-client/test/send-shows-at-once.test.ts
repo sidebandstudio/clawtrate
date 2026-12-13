@@ -13,7 +13,7 @@ import {
   type ClawtrateState,
   type Transcript,
 } from "@clawtrate/core";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { visibleItems } from "../../../apps/desktop/src/host/saved-view.ts";
 import { sendingLineFor } from "../../ui/src/live.ts";
 import {
@@ -104,11 +104,27 @@ const deliver = (me: Peer, t: string) => {
   for (const each of these) each.deliver();
 };
 
+/**
+ * Resolves once `done` holds, looked at again each time a frame is held: on the frame coming,
+ * however late, and never on a clock.
+ */
+const heldUntil = (me: Peer, done: () => boolean) =>
+  new Promise<void>((resolve) => {
+    const check = () => {
+      if (!done()) return;
+      delete me.hold.onHeld;
+      resolve();
+    };
+    me.hold.onHeld = check;
+    check();
+  });
+
 /** The engine's answer to a command has come to this client, held. */
-const answerHeld = (me: Peer, count = 1) =>
-  vi.waitFor(() =>
-    expect(me.hold.frames.filter((each) => each.frame.t === "result")).toHaveLength(count),
-  );
+const answerHeld = async (me: Peer, count = 1) => {
+  const answers = () => me.hold.frames.filter((each) => each.frame.t === "result");
+  await heldUntil(me, () => answers().length >= count);
+  expect(answers()).toHaveLength(count);
+};
 
 const sendText = (me: Peer, key: string, text: string) =>
   me.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
@@ -276,9 +292,7 @@ describe("a message on its way", () => {
     // Third connection: read whole again, held, then let through.
     me.hold.when = (frame) => frame.t === "task.snapshot" && frame.taskId === key;
     me.clock.advance(2 * RETRY_FIRST_MS);
-    await vi.waitFor(() =>
-      expect(me.hold.frames.some((each) => each.frame.t === "task.snapshot")).toBe(true),
-    );
+    await heldUntil(me, () => me.hold.frames.some((each) => each.frame.t === "task.snapshot"));
     me.hold.when = null;
     deliver(me, "task.snapshot");
     await until(me.client, (state) => state.transcripts[key]?.status === "ready");
