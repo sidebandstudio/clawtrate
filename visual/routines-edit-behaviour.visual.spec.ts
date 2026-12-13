@@ -745,7 +745,7 @@ test.describe("1440", () => {
     await expect(row(page, "Nightly backup check")).toContainText("Every day at 3:30 AM, Berlin");
   });
 
-  test("#450: a new routine's reply that comes back after another identity confirms opens nothing there", async ({
+  test("#450: a new routine's reply that comes back after A to B to A opens nothing", async ({
     page,
   }) => {
     await open(page);
@@ -764,11 +764,16 @@ test.describe("1440", () => {
         });
       };
     });
+    const gatewayId = await connectionValue(page, "gatewayId");
     await fillNew(page);
     await save(page).click();
     await expect.poll(() => sentTypes(page, ROUTINE_WRITES)).toEqual(["createRoutine"]);
     await setConnection(page, { gatewayId: "another-gateway" });
     await expect(editor(page)).toHaveCount(0);
+    // Back on the first before the reply. A control: the editor itself drops a save still out
+    // when it closes (Editor.tsx), so this passes with or without the shell's own guard, which
+    // the delete case above proves.
+    await setConnection(page, { gatewayId });
     await row(page, "Morning digest").locator(".r-row-main").click();
     await expect(view(page).getByRole("heading", { name: "Morning digest" })).toBeVisible();
     await page.evaluate(() => (window as unknown as { releaseCreate(): void }).releaseCreate());
