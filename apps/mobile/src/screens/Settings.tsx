@@ -475,8 +475,9 @@ export function Settings({
   const split = layout?.kind === "split" && usage !== null ? layout : null;
   const leftCovered = usage !== null && !split;
   const settingsShown = page === null && !leftCovered;
-  // The page the Settings row opens, and on the engine the machine's page under it: VoiceOver goes
-  // to the page's heading, and back to the row on Back.
+  // The page the Settings row opens and, on the engine, a machine's page opened from Machines:
+  // VoiceOver goes to the shown page's heading when it opens, so Back from a machine goes to the
+  // Machines heading; Back from the page the row opened goes to that row in Settings.
   const headingShown =
     visible && !leftCovered && (page === "gateway" || (engine && page === "gateways"))
       ? page

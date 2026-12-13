@@ -1366,7 +1366,7 @@ describe("iPhone Settings on the engine", () => {
     native.focus.mockClear();
     press(renderer, "gateway-details-open");
     expect(named(renderer, "machines-title")).toBe("Machines");
-    // VoiceOver goes to the page's heading, and back to the row it was opened from.
+    // VoiceOver goes to the Machines heading when Machines opens.
     expect(native.focus).toHaveBeenLastCalledWith("machines-title", "focus");
     expect(byRole(renderer, "button", "Garden Mac, Over Tailscale")).toHaveLength(1);
     expect(byRole(renderer, "button", "Back to Settings")).toHaveLength(1);
@@ -1384,6 +1384,7 @@ describe("iPhone Settings on the engine", () => {
       expect.objectContaining({ computer: "Garden Mac", destructive: true }),
     );
     native.focus.mockClear();
+    // Back from the machine goes to the Machines heading; Back from Machines to the Machines row.
     press(renderer, "gateway-details-back");
     expect(native.focus).toHaveBeenLastCalledWith("machines-title", "focus");
     press(renderer, "gateways-back");
