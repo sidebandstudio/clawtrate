@@ -205,6 +205,11 @@ export type Step = {
    */
   messaged?: { botId: string; taskId: string };
   /**
+   * On the engine, a `start_task` call that started a task of the bot's own: that task, which
+   * draws the call as its "Started a task" card (`selectStartedTasks`).
+   */
+  startedTask?: string;
+  /**
    * The raw call and result as known so far, inline when its JSON form is at
    * most `RAW_INLINE_LIMIT` characters (set at the tool's start and again when
    * it finishes). Otherwise null; read it with the client's `stepRaw` (bridge
@@ -337,6 +342,13 @@ export function markTurnLimit(
 ): TaskActivity {
   return updateRun(activity, runId, (run) => ({ ...run, turnLimit: minutes }));
 }
+
+/**
+ * On the engine, what a person's Stop of a run did to a run its `message_bot` call started, as the
+ * engine's record keeps it. Only `stopped` is a confirmed stop.
+ */
+export type HandoffStop =
+  "pending" | "cancelled" | "finished" | "refused" | "uncertain" | "stopped";
 
 /**
  * What this client's Stop of a run did to what the run started, each as the gateway said. The
@@ -667,6 +679,13 @@ export type Run = {
    */
   answeredInHistory?: true;
   /**
+   * On the engine, the run gave the person something no message of its own holds after the last
+   * message sent into it: a task it started, also one it started by messaging another bot, or a
+   * question it asked. Also when where it stands against that message is not known. Absent
+   * otherwise.
+   */
+  gaveBack?: true;
+  /**
    * The anchor the run's next reasoning block is numbered from: `t.<toolCallId>`
    * of the latest tool call, `c` when a history window began inside the run
    * so its start is not visible, or null for the run's start.
@@ -712,6 +731,12 @@ export type Run = {
    * (F-296, F-297, F-298). Absent until a Stop of this client's is confirmed.
    */
   stoppedWith?: StoppedWith;
+  /**
+   * On the engine, what a person's Stop of this run did to each run its `message_bot` calls
+   * started, in the order they were started, read from the engine's record: each by the task it
+   * started (two may be one bot's) and that task's bot. Absent when none.
+   */
+  handoffs?: { taskId: string; botId: string; stop: HandoffStop }[];
   /**
    * This client stopped the run because that many of its tool calls in a row timed out
    * (`TIMEOUTS_IN_A_ROW`; F-101). 0 once that stop failed (the gateway refused it): the run goes

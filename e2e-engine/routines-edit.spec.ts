@@ -212,6 +212,50 @@ test("F-189 F-354: a routine made in the form is on the engine as written, and w
   expect(made!.nextRunAt!).toBeGreaterThanOrEqual(before + 300_000);
 });
 
+test("F-196: a new routine for a bot whose routines run on London time is saved and reopens in London", async ({
+  page,
+}) => {
+  // This device is in New York; the bot's routines run on London time.
+  const botId = await seedBot(url(), "Hawthorn");
+  const london = schedule({ kind: "cron", expr: "0 9 * * 1-5", tz: "Europe/London" });
+  await seedRoutine(url(), { botId, name: "Hawthorn first", schedule: london });
+  await seedRoutine(url(), { botId, name: "Hawthorn second", schedule: london });
+  const name = "Hawthorn made here";
+  await openRoutines(page);
+  await view(page).getByTestId("new-routine").click();
+  await editor(page).getByLabel("Bot").selectOption({ label: "Hawthorn" });
+  await expect(editor(page).getByLabel("Time zone")).toHaveValue("Europe/London");
+  await editor(page).getByLabel("Name").fill(name);
+  await editor(page).getByLabel("Instruction").fill("Say hello");
+  await save(page).click();
+  await expect(view(page).getByRole("heading", { name })).toBeVisible();
+  const [made] = await named(botId, name);
+  expect(made?.schedule).toMatchObject({ kind: "cron", expr: "0 8 * * 1-5", tz: "Europe/London" });
+  await view(page).getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(editor(page).getByLabel("Time zone")).toHaveValue("Europe/London");
+});
+
+test("F-196: a cron expression typed in the form is saved in the zone chosen for it", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Wisteria");
+  const name = "Wisteria typed";
+  await openRoutines(page);
+  await view(page).getByTestId("new-routine").click();
+  await editor(page).getByLabel("Bot").selectOption({ label: "Wisteria" });
+  await editor(page).getByLabel("Name").fill(name);
+  await editor(page).getByLabel("Instruction").fill("Say hello");
+  await editor(page).getByRole("radio", { name: "Once" }).click();
+  await editor(page).getByText("More", { exact: true }).click();
+  await editor(page).getByLabel("Cron expression").fill("0 8 15 * *");
+  await editor(page).getByLabel("Time zone").selectOption("Europe/Paris");
+  await expect(editor(page).getByTestId("preview")).toContainText("Paris time");
+  await save(page).click();
+  await expect(view(page).getByRole("heading", { name })).toBeVisible();
+  const [made] = await named(botId, name);
+  expect(made?.schedule).toMatchObject({ kind: "cron", expr: "0 8 15 * *", tz: "Europe/Paris" });
+});
+
 test("F-189: a create whose answer never came is checked, and saving again never overwrites the one that landed late and was changed", async ({
   page,
 }) => {
@@ -299,6 +343,31 @@ test("F-189: a new name leaves a one-time schedule's time and the instruction as
   expect(after?.name).toBe("Tansy once renamed");
   expect(Date.parse(after!.schedule.at!)).toBe(Date.parse(at));
   expect(after?.text).toBe("Please wait");
+});
+
+test("F-189: a new name leaves a routine's own time zone and next run as the engine has them", async ({
+  page,
+}) => {
+  // The viewer is in New York; the routine runs on weekdays at 5:00 PM, London time.
+  const botId = await seedBot(url(), "Yarrow");
+  const made = await seedRoutine(url(), {
+    botId,
+    name: "Yarrow in London",
+    schedule: schedule({ kind: "cron", expr: "0 17 * * 1-5", tz: "Europe/London" }),
+  });
+  await openPage(page, made.name);
+  await view(page).getByRole("button", { name: "Edit", exact: true }).click();
+  await editor(page).getByLabel("Name").fill("Yarrow renamed");
+  await save(page).click();
+  await expect(view(page).getByRole("heading", { name: "Yarrow renamed" })).toBeVisible();
+  const after = await readBack(made.id);
+  expect(after?.name).toBe("Yarrow renamed");
+  expect(after?.schedule).toMatchObject({
+    kind: "cron",
+    expr: "0 17 * * 1-5",
+    tz: "Europe/London",
+  });
+  expect(after?.nextRunAt).toBe(made.nextRunAt);
 });
 
 // The engine's editor has no time zone of its own: a schedule is in this device's zone

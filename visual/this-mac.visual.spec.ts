@@ -2,6 +2,7 @@
 // desktop and phone width: the Computer row on the gateway's own computer in each of its states,
 // and the few words its press shows before set-up.
 import { test, type Page } from "@playwright/test";
+import { onEngine } from "./bots-helpers.ts";
 import { COMPUTER, computerPanel } from "./computer-helpers.ts";
 import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
 
@@ -47,8 +48,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
 }
 
 // First-run setup's last step, once the first bot exists: where it works, this Mac preselected.
-const FIRST_BOT =
-  "scene=first-bot&access=admin&accounts=none&gatewayName=New%20gateway&signin=connected&thismac=off";
+const FIRST_BOT = "scene=first-bot&access=admin&accounts=none&thismac=off";
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
   test.describe(`first-run setup ${size.name} dark`, () => {
     test.use(contextFor(size, "dark"));
@@ -56,10 +56,10 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       page,
     }) => {
       await openFixture(page, FIRST_BOT, "dark");
-      // The first bot, as first-bot.visual.spec.ts makes it: a device-code sign-in, then Create.
+      // The first bot, as first-bot.visual.spec.ts makes it: an account chosen, then Create.
+      await onEngine(page);
       const made = page.getByTestId("new-bot");
-      await made.getByRole("button", { name: /^OpenAI$/ }).click();
-      await made.getByRole("button", { name: "Use a device code", exact: false }).click();
+      await made.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
       await made.getByRole("button", { name: "Create bot" }).click();
       const step = page.getByTestId("bot-computer");
       await expect(step.getByRole("radio", { name: /This Mac/ })).toHaveAttribute(

@@ -665,6 +665,33 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("left"));
       });
 
+      test("6: bots on an agent this version can't run, a row of their own", async ({ page }) => {
+        // Marlow and Pip ran on an agent this version can't run: not brought over, ids none.
+        const notRun: ImportResult = {
+          ...DONE,
+          bots: DONE.bots.map((bot, at) =>
+            at < 2 ? bot : { ...bot, botId: null, came: {}, left: { botNotOffered: 1 }, paused: 0 },
+          ),
+        };
+        const opened = await bringing(page, theme);
+        await answers(page, { importResult: notRun });
+        await running(page, null);
+        await expect(opened.getByRole("heading", { name: "2 bots are here" })).toBeVisible();
+        await opened.getByRole("button", { name: "170 things stayed behind" }).click();
+        await expect(opened.getByRole("heading", { name: "What stayed behind" })).toBeVisible();
+        await expect(
+          opened
+            .getByTestId("bring-left")
+            .filter({ hasText: "Bots that use an unsupported agent" }),
+        ).toContainText(
+          "This version of Clawtrate can't run their agent. Nothing changed for these bots.2",
+        );
+        await expect(
+          opened.getByTestId("bring-left").filter({ hasText: "Couldn't be read" }),
+        ).toHaveCount(0);
+        await picture(page, name("left-unsupported"));
+      });
+
       test("two homes of one product, named apart", async ({ page }) => {
         const opened = await sheet(page, theme, { hermes: false, two: true });
         await expect(opened.getByTestId("bring-source")).toHaveText([
@@ -682,6 +709,50 @@ for (const theme of ["dark", "light"] as const) {
         );
         await expect(opened.getByRole("heading", { name: "Bring your bots over" })).toBeVisible();
         await picture(page, name("after-undo"));
+      });
+
+      test("after Undo of a run again later: its chats went, one written in and one changed since stayed", async ({
+        page,
+      }) => {
+        const opened = await choose(page, theme, AGAIN);
+        await opened.getByRole("button", { name: "Bring over what's new" }).click();
+        await running(page, { ...RUNNING, bots: { done: 0, total: 2 } });
+        await answers(page, {
+          importResult: {
+            id: "i1",
+            status: "done",
+            bots: [
+              {
+                source: AGAIN[0]!.source,
+                botId: "otto",
+                came: { chats: 6 },
+                left: {},
+                paused: 0,
+                added: 6,
+              },
+              {
+                source: AGAIN[2]!.source,
+                botId: "wren",
+                came: { chats: 3, skills: 1 },
+                left: {},
+                paused: 0,
+              },
+            ],
+          },
+          importUndo: {
+            each: [
+              { removed: 1, notRemoved: 0, unsure: 0, kept: 1, changed: 1 },
+              { removed: 1, notRemoved: 0, unsure: 0 },
+            ],
+          },
+        });
+        await running(page, null);
+        await expect(opened.getByRole("heading", { name: "2 bots are here" })).toBeVisible();
+        await opened.getByRole("button", { name: "Undo" }).click();
+        await expect(opened.getByTestId("bring-removed")).toHaveText(
+          "Removed the 1 bot and 4 chats brought over. Kept 1 chat that has new messages. Kept 1 chat that changed after it was brought over. Nothing changed in OpenClaw.",
+        );
+        await picture(page, name("after-undo-chats"));
       });
 
       test("the notice when it ended with the sheet closed, and Show", async ({ page }) => {

@@ -1,11 +1,10 @@
 // Settings' frame (bots.md section 7): six sections in their order, the pages one level down
 // with the section whose row opens them, what search finds, and how the pane moves between them.
-import { initialState, type CheckInsState, type ConnectionState } from "@clawtrate/core";
+import { initialState, type ConnectionState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { checkInsCount } from "../src/check-ins/words.ts";
 import { findIn } from "../src/search/match.ts";
 import { gatewayRowName } from "../src/format.ts";
-import { gatewayRow, SETTINGS_PAGES, SETTINGS_SECTIONS, viewMove } from "../src/Settings.tsx";
+import { gatewayWords, SETTINGS_PAGES, SETTINGS_SECTIONS, viewMove } from "../src/Settings.tsx";
 
 describe("Settings' sections", () => {
   it("are six, Accounts first, named as the iPhone app names Gateway and Usage", () => {
@@ -19,16 +18,9 @@ describe("Settings' sections", () => {
     ]);
   });
 
-  it("open their pages from a row of their own: the default model, other chats, bot voice, check-ins, skills, the gateway's, credits and licenses", () => {
+  it("open their pages from a row of their own: the default model, credits and licenses", () => {
     expect(SETTINGS_PAGES).toEqual({
       models: ["accounts", "Default model"],
-      otherchats: ["general", "Other chats"],
-      voice: ["general", "Bot voice"],
-      checkins: ["general", "Check-ins"],
-      skills: ["general", "Skills"],
-      details: ["gateway", "Details"],
-      t3: ["gateway", "T3 Code"],
-      openclaw: ["gateway", "OpenClaw settings"],
       credits: ["updates", "Credits and licenses"],
     });
   });
@@ -39,11 +31,11 @@ describe("Settings' sections", () => {
         ([id]) => id,
       );
     expect(found("model")).toContain("accounts");
-    expect(found("openclaw")).toContain("gateway");
+    expect(found("openclaw")).toContain("updates");
     expect(found("thinking")).toEqual(["general"]);
-    expect(found("check-ins")).toEqual(["general"]);
     expect(found("machines")).toEqual(["computer"]);
     expect(found("quiet")).toEqual(["general"]);
+    expect(found("device access")).toEqual(["gateway"]);
   });
 
   it("move a page in and back, and cross-fade between sections", () => {
@@ -67,36 +59,20 @@ describe("Settings' sections", () => {
   });
 });
 
-describe("the Gateway's first row", () => {
+describe("the gateway's state in words", () => {
   const at = (change: Partial<ConnectionState>): ConnectionState => ({
     ...initialState.connection,
     gatewayUrl: "wss://gateway.example:18789",
     ...change,
   });
 
-  it("offers Disconnect while connected or trying again by itself, and says it is trying", () => {
-    expect(gatewayRow(at({ status: "connected" }))).toEqual({
-      words: "Connected",
-      action: "suspend",
-    });
-    // Offline between two attempts: Disconnect stops the retries.
-    expect(gatewayRow(at({ status: "reconnecting", retryAt: 1 }))).toEqual({
-      words: "Offline, trying again",
-      action: "suspend",
-    });
-    expect(gatewayRow(at({ status: "connecting", retryAt: null }))).toEqual({
-      words: "Connecting",
-      action: "suspend",
-    });
-  });
-
-  it("offers Reconnect once it is stopped or failed and not retrying, and nothing before a gateway", () => {
-    expect(gatewayRow(at({ status: "error" }))).toEqual({ words: "Offline", action: "retry" });
-    expect(gatewayRow(at({ status: "disconnected" }))).toEqual({
-      words: "Disconnected",
-      action: "retry",
-    });
-    expect(gatewayRow(at({ status: "idle" })).action).toBeNull();
+  it("says it is trying again while offline between two attempts", () => {
+    expect(gatewayWords(at({ status: "connected" }))).toBe("Connected");
+    expect(gatewayWords(at({ status: "reconnecting", retryAt: 1 }))).toBe("Offline, trying again");
+    expect(gatewayWords(at({ status: "connecting", retryAt: null }))).toBe("Connecting");
+    expect(gatewayWords(at({ status: "error" }))).toBe("Offline");
+    expect(gatewayWords(at({ status: "disconnected" }))).toBe("Disconnected");
+    expect(gatewayWords(at({ status: "idle" }))).toBe("Not connected");
   });
 
   it("is named by the gateway's name or where it runs, never by its address", () => {
@@ -113,41 +89,5 @@ describe("the Gateway's first row", () => {
     expect(gatewayRowName({ gatewayName: null, gatewayUrl: "ws://127.0.0.1:18789" })).toBe(
       "This computer",
     );
-  });
-});
-
-describe("General's Check-ins row", () => {
-  const read: CheckInsState = {
-    status: "ready",
-    error: null,
-    stamp: null,
-    model: "heartbeat",
-    scheduler: true,
-    readBotIds: ["otto", "pip"],
-    jobs: [{ botId: "otto", enabled: true, everyMs: 1_800_000, nextRunAtMs: null }],
-    settings: [],
-    defaults: null,
-    save: null,
-  };
-  const bots = [{ id: "otto" }, { id: "pip" }];
-
-  it("counts the bots that check in once a read has landed, and says None only when it says none", () => {
-    expect(checkInsCount(read, bots)).toBe("1 bot");
-    expect(checkInsCount({ ...read, jobs: [] }, bots)).toBe("None");
-  });
-
-  it("has no value while a bot in the list is one the read didn't cover", () => {
-    const later = [...bots, { id: "juniper" }];
-    expect(checkInsCount(read, later)).toBeNull();
-    expect(checkInsCount({ ...read, jobs: [] }, later)).toBeNull();
-  });
-
-  it("has no value before a read has landed, after one failed, or where check-ins are routines", () => {
-    expect(checkInsCount(undefined, bots)).toBeNull();
-    expect(
-      checkInsCount({ ...read, status: "loading", model: null, readBotIds: [] }, bots),
-    ).toBeNull();
-    expect(checkInsCount({ ...read, status: "error", error: "no answer" }, bots)).toBeNull();
-    expect(checkInsCount({ ...read, model: "routines" }, bots)).toBeNull();
   });
 });

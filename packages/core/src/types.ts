@@ -211,6 +211,10 @@ export type SavedMark = {
   at: number;
   tasks: string[];
   url: string | null;
+  /** The engine the view was kept of: the owner of what it shows, drafts included. */
+  engineId?: string | null;
+  /** The tasks the kept view listed, by key: the ones whose old drafts it can prove are this engine's. */
+  covers?: string[];
   /** In the kept chat, where the reader was: the message at the reading line and its offset. */
   place?: ReadingPlace;
 };
@@ -241,6 +245,12 @@ export const sameStamp = (a: GatewayStamp | null | undefined, b: GatewayStamp | 
 export type ReadStamp = GatewayStamp & { connectedAt: number | null };
 /** A phone code's connection (F-506): its gateway, target and hello count (`hello`). */
 export type PhoneStamp = GatewayStamp & { hello: number };
+/**
+ * The connection a window asked a read on, as it drew it: its engine, target and hello count. A
+ * read whose stamp is no longer the client's connection is refused, before it goes and after each
+ * wait, so nothing a window asked of one engine, or of one connection, reaches another.
+ */
+export type HelloStamp = GatewayStamp & { hello: number };
 
 /**
  * Why a write that had already sent part of itself stopped: the connection changed before its
@@ -738,8 +748,9 @@ export type ImportBotPreview = {
 export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] };
 
 /**
- * How an import ended (`import.result`), each bot with what came and what stayed, and `paused`:
- * how many of its routines are paused because they came over (`pausedReason: "imported"`).
+ * How an import ended (`import.result`), each bot with what came and what stayed, `paused`: how
+ * many of its routines are paused because they came over (`pausedReason: "imported"`), and for a
+ * bot already here, `added`: how many chats the run made for it, which its Undo removes.
  */
 export type ImportResult = {
   id: string;
@@ -750,6 +761,7 @@ export type ImportResult = {
     came: ImportCounts;
     left: ImportCounts;
     paused: number;
+    added?: number;
   }[];
 };
 
@@ -897,6 +909,11 @@ export type Transcript = TaskActivity & {
   cut?: string[];
   /** Epoch ms of the latest successful history load. */
   loadedAt: number | null;
+  /**
+   * On the engine, followed on this connection and its follow not answered yet: what it holds is
+   * from before the connection came back. Absent once answered, and on a gateway.
+   */
+  behind?: true;
   /**
    * The task's row as the list held it when this history was asked for: the history holds
    * whatever made that row (`historyHoldsRow`). Absent until the first read.

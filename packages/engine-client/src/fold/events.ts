@@ -4,6 +4,7 @@ import {
   MAX_MESSAGE_COMMAND_ID_CHARS,
   MAX_STARTED_TASK_ID_CHARS,
   type AgentRequest,
+  type HandoffStop,
   type Message,
   type Payload,
   type StoredEvent,
@@ -122,8 +123,9 @@ function lineUndone(record: TaskRecord, match: (line: NonNullable<Message["line"
 }
 
 /**
- * A bot message begins now, after every item its turn holds (`TaskRecord.begun`), unless the
- * record already knows the message: then where it began is known already, or not at all.
+ * A bot message begins now, or a steer is sent into its turn now, after every item its turn holds
+ * (`TaskRecord.begun`), unless the record already knows the message: then where it began is known
+ * already, or not at all.
  */
 export function begin(record: TaskRecord, messageId: string, turnId: string): TaskRecord {
   if (
@@ -162,7 +164,11 @@ export const PROJECT: Record<string, Projector> = {
       createdAt: event.occurredAt,
       ordinal: Number(payload.ordinal),
     };
-    const next = { ...record, messages: [...record.messages, message].sort(byOrdinal) };
+    const at =
+      message.status === "steered" && message.turnId !== null
+        ? begin(record, message.id, message.turnId)
+        : record;
+    const next = { ...at, messages: [...at.messages, message].sort(byOrdinal) };
     const { startsTurn } = payload;
     return typeof startsTurn === "string" ? queue(next, event, startsTurn, message.id) : next;
   },
@@ -306,6 +312,23 @@ export const PROJECT: Record<string, Projector> = {
   // The turn's message was given to the agent's program: from here it can't be removed.
   "turn.handed": (record, event) =>
     editTurn(record, text(event.payload, "turnId"), (turn) => ({ ...turn, handed: true })),
+  /**
+   * What a person's Stop of the turn did to a run its `message_bot` call started: kept in the
+   * order first told, each later word replacing its own.
+   */
+  "handoff.stop": (record, event) =>
+    editTurn(record, text(event.payload, "turnId"), (turn) => {
+      const told = {
+        taskId: text(event.payload, "taskId"),
+        botId: text(event.payload, "botId"),
+        stop: event.payload.stop as HandoffStop,
+      };
+      const known = turn.handoffs ?? [];
+      const handoffs = known.some((each) => each.taskId === told.taskId)
+        ? known.map((each) => (each.taskId === told.taskId ? told : each))
+        : [...known, told];
+      return { ...turn, handoffs };
+    }),
   /** With `reason` `limit` when the engine stopped it at its turn limit, not a person. */
   "turn.stopping": (record, event) =>
     editTurn(record, text(event.payload, "turnId"), (turn) => ({
@@ -337,7 +360,7 @@ export const PROJECT: Record<string, Projector> = {
       items: change(
         ended.items,
         (item) => item.turnId === turnId && item.status === "running",
-        (item) => ({ ...item, status: "interrupted" }),
+        (item) => ({ ...item, status: "interrupted", endedAt: event.occurredAt }),
       ),
       requests: change(
         ended.requests,
@@ -435,12 +458,16 @@ export const PROJECT: Record<string, Projector> = {
       detail: payload.detail ?? null,
       ...startedTask(payload.startedTaskId),
     };
+    // The times the engine's projector keeps: a start only when first seen running, and the
+    // first time it was seen not running.
+    const running = fields.status === "running";
+    const ended = running ? {} : { endedAt: event.occurredAt };
     const known = record.items.find((item) => item.turnId === turnId && item.id === id);
     if (known !== undefined) {
       const items = change(
         record.items,
         (item) => item === known,
-        (item) => ({ ...item, ...fields }),
+        (item) => ({ ...item, ...fields, ...(item.endedAt === undefined ? ended : {}) }),
       );
       return { ...record, items };
     }
@@ -448,7 +475,14 @@ export const PROJECT: Record<string, Projector> = {
       0,
       ...record.items.filter((i) => i.turnId === turnId).map((i) => i.ordinal),
     );
-    const item: WorkItem = { id, turnId, taskId: event.taskId ?? "", ...fields, ordinal: last + 1 };
+    const item: WorkItem = {
+      id,
+      turnId,
+      taskId: event.taskId ?? "",
+      ...fields,
+      ordinal: last + 1,
+      ...(running ? { startedAt: event.occurredAt } : ended),
+    };
     return { ...record, items: [...record.items, item] };
   },
   "request.changed"(record, event) {

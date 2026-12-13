@@ -88,7 +88,7 @@ const idle: BringOver = {
   run: null,
   start: () => {},
   stop: () => {},
-  undo: async () => true,
+  undo: async () => ({ kept: 0, changed: 0 }),
   clear: () => {},
   retry: () => {},
   startUnsure: false,
@@ -413,7 +413,7 @@ describe("the desk's round 2", () => {
   });
 
   it("after Undo, the sources with what went, in the lede's place", () => {
-    const html = text(sheet({ removed: BRING_WORDS.removed(4, "openclaw") }));
+    const html = text(sheet({ removed: BRING_WORDS.removed(4, 0, 0, 0, "openclaw") }));
     expect(html).toContain(
       "\nBring your bots over\nRemoved the 4 bots brought over. Nothing changed in OpenClaw.\n",
     );
@@ -575,6 +575,53 @@ describe("the desk's round 3", () => {
     );
   });
 
+  it("offers Undo for the chats a run added to a bot already here, and says what went and stayed", () => {
+    const filled = (added?: number): BringRun => ({
+      home: HOME,
+      product: "openclaw",
+      bots: [{ ...preview("Otto"), before: true, agent: "claude" }],
+      queue: [],
+      imports: ["i1"],
+      current: null,
+      stopped: false,
+      results: [
+        {
+          id: "i1",
+          status: "done",
+          bots: [
+            {
+              source: preview("Otto").source,
+              botId: "otto",
+              came: { chats: 2 },
+              left: {},
+              paused: 0,
+              ...(added === undefined ? {} : { added }),
+            },
+          ],
+        },
+      ],
+      undoing: false,
+    });
+    expect(text(sheet({ run: filled(2) }))).toContain("\nUndo\n");
+    // A run recorded before the engine kept its chats: nothing of it to undo.
+    expect(text(sheet({ run: filled() }))).not.toContain("\nUndo\n");
+    expect(text(sheet({ run: { ...filled(2), undone: { removed: 0, total: 0 } } }))).toContain(
+      "\nUndo didn't finish. Press Undo to try again.\n",
+    );
+    expect(BRING_WORDS.removed(0, 2, 0, 0, "openclaw")).toBe(
+      "Removed the 2 chats brought over. Nothing changed in OpenClaw.",
+    );
+    expect(BRING_WORDS.removed(4, 1, 2, 0, "openclaw")).toBe(
+      "Removed the 4 bots and 1 chat brought over. Kept 2 chats that have new messages. Nothing changed in OpenClaw.",
+    );
+    expect(BRING_WORDS.removed(0, 0, 1, 1, "hermes")).toBe(
+      "Kept 1 chat that has new messages. Kept 1 chat that changed after it was brought over. Nothing changed in Hermes.",
+    );
+    expect(BRING_WORDS.removed(1, 0, 0, 2, "openclaw")).toBe(
+      "Removed the 1 bot brought over. Kept 2 chats that changed after they were brought over. Nothing changed in OpenClaw.",
+    );
+  });
+
   it("an Undo that stopped says how many bots went on the landed panel, never that all did", () => {
     const landed = (undone?: { removed: number; total: number }): BringRun => ({
       home: HOME,
@@ -650,6 +697,21 @@ describe("the desk's round 3", () => {
     const both = run({ unsure: ["Otto", "Wren"].map((name) => preview(name).source) });
     expect(text(sheet({ run: both }))).toContain(
       "\nWe couldn't confirm which bots were removed. Check the bot list before trying Undo again.\n",
+    );
+    // Otto was here before, and only the chats brought to it were being removed.
+    const chats = run({
+      bots: [
+        { ...preview("Otto"), agent: "claude", before: true },
+        { ...preview("Wren"), agent: "claude" },
+      ],
+      unsure: [preview("Otto").source],
+    });
+    expect(text(sheet({ run: chats }))).toContain("\nOtto\nChat removal unconfirmed\n");
+    expect(text(sheet({ run: chats }))).toContain(
+      "\nWe couldn't confirm whether the chats brought over to Otto were removed. Check Otto before trying Undo again.\n",
+    );
+    expect(text(sheet({ run: { ...chats, unsure: both.unsure ?? [] } }))).toContain(
+      "\nWe couldn't confirm which bots and chats were removed. Check the bot list before trying Undo again.\n",
     );
     expect(text(sheet({ run: run({}) }))).toContain("\nUndo\n");
     expect(text(sheet({ run: run({ unconfirmed: true }) }))).not.toContain("\nUndo\n");
@@ -1028,5 +1090,111 @@ describe("routines that can't run here yet", () => {
     );
     // A routine kind left behind never reads "Couldn't be read".
     expect(one).not.toContain("Couldn't be read");
+  });
+});
+
+describe("bots on an agent this version can't run", () => {
+  const NOT_RUN = { ...preview("Wren"), agent: "codex" as const };
+  /** A run with Otto here and the bots of `notRun` not brought over: their `botId` is null. */
+  const runWith = (notRun: number, more: Partial<BringRun> = {}, left = {}): BringRun => {
+    const others = Array.from({ length: notRun }, (_, at) => ({
+      ...NOT_RUN,
+      source: `${NOT_RUN.source}-${at}`,
+      name: `Wren ${at}`,
+    }));
+    return {
+      home: HOME,
+      product: "openclaw",
+      bots: [{ ...OTTO, agent: "codex" }, ...others],
+      queue: [],
+      imports: ["i1"],
+      current: null,
+      stopped: false,
+      undoing: false,
+      results: [
+        {
+          id: "i1",
+          status: "done",
+          bots: [
+            { source: OTTO.source, botId: "otto", came: { chats: 2 }, left, paused: 0 },
+            ...others.map((bot) => ({
+              source: bot.source,
+              botId: null,
+              came: {},
+              left: { botNotOffered: 1 },
+              paused: 0,
+            })),
+          ],
+        },
+      ],
+      ...more,
+    };
+  };
+
+  it("is its own row for one bot, in the words for one", () => {
+    const { groups, total } = leftGroups({ botNotOffered: 1 }, "openclaw");
+    expect(groups).toEqual([
+      {
+        title: "A bot that uses an unsupported agent",
+        line: "This version of Clawtrate can't run its agent. Nothing changed for this bot.",
+        count: 1,
+      },
+    ]);
+    expect(total).toBe(1);
+    expect(text(sheet({ left: true, run: runWith(1) }))).toContain(
+      "\nA bot that uses an unsupported agent\nThis version of Clawtrate can't run its agent. Nothing changed for this bot.\n1\n",
+    );
+  });
+
+  it("is its own row for several, in the words for several", () => {
+    expect(text(sheet({ left: true, run: runWith(3) }))).toContain(
+      "\nBots that use an unsupported agent\nThis version of Clawtrate can't run their agent. Nothing changed for these bots.\n3\n",
+    );
+  });
+
+  it("is counted apart from other reasons, which keep their own rows and counts", () => {
+    const { groups, total } = leftGroups(
+      { botNotOffered: 2, unreadableChats: 1, scheduleKinds: 1, messagePictures: 4 },
+      "openclaw",
+    );
+    expect(groups.map((group) => [group.title, group.count])).toEqual([
+      ["Pictures and files inside messages", 4],
+      ["Bots that use an unsupported agent", 2],
+      ["Routines that can't run here yet", 1],
+      ["Couldn't be read", 1],
+    ]);
+    expect(total).toBe(8);
+    // Two unsupported bots and one unreadable chat: two rows, 2 and 1, never one row of 3.
+    expect(
+      leftGroups({ botNotOffered: 2, unreadableChats: 1 }, "openclaw").groups.map((group) => [
+        group.title,
+        group.count,
+      ]),
+    ).toEqual([
+      ["Bots that use an unsupported agent", 2],
+      ["Couldn't be read", 1],
+    ]);
+  });
+
+  it("lists such a bot as nowhere here, with no Open, while the rest came", () => {
+    const shown = text(sheet({ run: runWith(1) }));
+    expect(shown).toContain("\n1 bot is here\n");
+    expect(shown).toContain("\n1 thing stayed behind\n");
+    expect(shown).not.toContain("Wren 0");
+  });
+
+  it("is said by an older engine's results not at all, and nothing else changes", () => {
+    expect(
+      leftGroups({ unreadableChats: 1 }, "openclaw").groups.map((group) => group.title),
+    ).toEqual(["Couldn't be read"]);
+  });
+
+  it("feeds nothing after an Undo: only the bots still listed are counted", () => {
+    const after = runWith(2, { went: [], unsure: [], undone: { removed: 0, total: 1 } });
+    const listed = [{ id: "otto", name: "Otto" } as Bot];
+    expect(text(sheet({ run: after, bots: listed }))).not.toContain("stayed behind");
+    expect(text(sheet({ run: after, bots: listed, left: true }))).not.toContain(
+      "unsupported agent",
+    );
   });
 });

@@ -13,10 +13,8 @@ import {
   effectivePrompt,
   lastUserText,
   messageText,
-  gatewayTurnPrompt,
   NO_REPLY_WRITTEN,
   planReply,
-  SILENT_REPLY,
   runtimeFacts,
   toolResults,
   type ChatMessage,
@@ -360,7 +358,7 @@ function nonStreamingBody(model: string, id: string, steps: ReplyStep[]) {
   };
 }
 
-/** Where the scenario check reads the tools the gateway offered in a session. */
+/** Where the seed reads the tools the gateway offered in a session, to explain a failed example. */
 export const OFFERED_TOOLS_PATH = "/scripted/offered-tools";
 /** The latest picture a request carried (a `computer` screenshot), as its data URL: GET only. */
 export const LAST_IMAGE_PATH = "/scripted/last-image";
@@ -400,8 +398,6 @@ function answerKind(steps: ReplyStep[]): ComputerTurn["lastAnswer"] {
           ? "no screenshot size"
           : "other";
 }
-/** The turns the gateway started itself in a session and the scripted model answered quietly, by the prompt each was. */
-export const QUIET_TURNS_PATH = "/scripted/quiet-turns";
 /** Where a check reads the system prompt the latest model request in a session carried. */
 export const SYSTEM_PROMPT_PATH = "/scripted/system-prompt";
 
@@ -457,9 +453,6 @@ export function startFakeProvider(options: FakeProviderOptions) {
   // The model's copy of the latest user message in each session, as evidence of what the
   // gateway adds to a person's words (Clawtrate's marker, #666).
   const users = new Map<string, string>();
-  // Gateway-started turns answered with the silent reply, which leave no trace
-  // in the gateway's history, counted per session.
-  const quiet = new Map<string, string[]>();
   const log = options.log ?? (() => {});
   const server = createServer((req, res) => {
     void (async () => {
@@ -535,11 +528,6 @@ export function startFakeProvider(options: FakeProviderOptions) {
         sendJson(res, 200, holds.state(session));
         return;
       }
-      if (req.method === "GET" && url.pathname === QUIET_TURNS_PATH) {
-        const session = url.searchParams.get("session") ?? "";
-        sendJson(res, 200, { session, prompts: quiet.get(session) ?? [] });
-        return;
-      }
       if (req.method === "POST" && url.pathname === WEB_SEARCH_PATH) {
         // The gateway's Ollama web search provider, pointed here by the config.
         let query = "";
@@ -609,17 +597,6 @@ export function startFakeProvider(options: FakeProviderOptions) {
           pagesOrigin: options.pagesOrigin ?? null,
           skillReview: options.skillReview === true,
         });
-        if (
-          session &&
-          steps.length === 1 &&
-          steps[0]!.kind === "text" &&
-          steps[0]!.text === SILENT_REPLY
-        ) {
-          quiet.set(session, [
-            ...(quiet.get(session) ?? []),
-            gatewayTurnPrompt(messages) ?? "other",
-          ]);
-        }
         const prompt = lastUserText(messages);
         if (prompt !== null && /#computer(?:-hold)?\b/.test(prompt)) {
           const at = messages.findLastIndex((m) => m.role === "user" && messageText(m) === prompt);

@@ -200,8 +200,9 @@ describe("a bot's Runs on row on its Settings tab", () => {
 
   it("on the engine, the bot's agent's logo beside its name; its spoken name the same", () => {
     for (const [agent, logo, name] of [
-      ["claude", "claude-code", "Claude Code"],
-      ["codex", "codex", "Codex"],
+      // The agent's own, with no plan reported: Default.
+      ["claude", "claude-code", "Claude Code\u00a0·\u00a0Default"],
+      ["codex", "codex", "Codex\u00a0·\u00a0Default"],
     ] as const) {
       const html = row(tab(true, folded(agent)));
       expect(tiles(html), agent).toEqual([{ size: "b-value-logo", logo, hidden: true }]);
@@ -212,7 +213,7 @@ describe("a bot's Runs on row on its Settings tab", () => {
     }
   });
 
-  it("an agent without a logo, and the same binding on a gateway, draw the row as before", () => {
+  it("an agent without a logo draws the row with none", () => {
     const codex = folded("codex");
     const other = {
       ...codex,
@@ -220,7 +221,6 @@ describe("a bot's Runs on row on its Settings tab", () => {
       bindings: codex.bindings.map((each) => ({ ...each, provider: "acme" })),
     };
     expect(tiles(row(tab(true, other)))).toEqual([]);
-    expect(tiles(tab(false, codex))).toEqual([]);
   });
 });
 
@@ -253,7 +253,6 @@ describe("Usage's limits", () => {
         connection,
         info,
         accounts,
-        checkIns: undefined,
         bots: [],
         waitingMessages: "",
         initialSection: "usage",

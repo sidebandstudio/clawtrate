@@ -1,14 +1,17 @@
-import type { Routine } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { changedFields, fieldsOf, type Routine } from "@clawtrate/core";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   draftOf,
   fieldsOfDraft,
+  forBot,
   isoAt,
   newDraft,
   nextRuns,
+  openingDraft,
   problems,
   shortestGap,
   usualZone,
+  zoneOf,
   type Draft,
 } from "../src/routines/draft.ts";
 import { zonedTime } from "../src/routines/schedule.ts";
@@ -187,9 +190,10 @@ describe("F-189: the draft", () => {
     expect(isoAt("2035-07-01", "09:00", NY)).toBe("2035-07-01T09:00:00-04:00");
     expect(isoAt("2035-07-01", "09:00", "Asia/Kolkata")).toBe("2035-07-01T09:00:00+05:30");
     const once = draft({ when: "once", date: "2035-01-01", time: "09:00", tz: NY });
+    // Once is read in this device's zone, whatever the draft's zone.
     expect(fieldsOfDraft(once).schedule).toMatchObject({
       kind: "at",
-      at: "2035-01-01T09:00:00-05:00",
+      at: isoAt("2035-01-01", "09:00", Intl.DateTimeFormat().resolvedOptions().timeZone),
     });
     expect(problems({ ...once, date: "2020-01-01" }, NOW, "this Mac").when).toBe(
       "Pick a time in the future.",
@@ -237,5 +241,145 @@ describe("F-189: the draft", () => {
       text: "Say what it should do.",
       when: "Choose at least one day.",
     });
+  });
+});
+
+describe("F-189: editing keeps a routine's own time zone", () => {
+  const LONDON = "Europe/London";
+  const london = routine({
+    name: "Evening wrap-up",
+    schedule: {
+      kind: "cron",
+      expr: "0 17 * * 1-5",
+      tz: LONDON,
+      everyMs: null,
+      at: null,
+      name: null,
+    },
+  });
+  /** A viewer in New York, whatever zone the tests run in. */
+  const inNewYork = () => {
+    const options = Intl.DateTimeFormat.prototype.resolvedOptions;
+    vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockImplementation(function (
+      this: Intl.DateTimeFormat,
+    ) {
+      return { ...options.call(this), timeZone: NY };
+    });
+  };
+  afterEach(() => void vi.restoreAllMocks());
+  const sent = (each: Draft) => changedFields(fieldsOf(london), fieldsOfDraft(each));
+
+  it("F-189: a rename by a viewer in another zone sends only the name, with the schedule as it was", () => {
+    inNewYork();
+    const opened = openingDraft(london, "marlow", [], NOW);
+    expect(opened.tz).toBe(LONDON);
+    const renamed = { ...opened, name: "Evening summary" };
+    expect(sent(renamed)).toEqual(["name"]);
+    expect(fieldsOfDraft(renamed).schedule).toEqual(london.schedule);
+  });
+
+  it("F-189: a changed time sends the schedule in the zone the person sees", () => {
+    inNewYork();
+    const later = { ...openingDraft(london, "marlow", [], NOW), time: "18:00" };
+    expect(sent(later)).toEqual(["schedule"]);
+    expect(fieldsOfDraft(later).schedule).toMatchObject({ expr: "0 18 * * 1-5", tz: LONDON });
+  });
+
+  it("F-189 F-196: a new routine starts in its bot's usual zone, and in the viewer's when it has none", () => {
+    inNewYork();
+    const made = openingDraft(undefined, "marlow", [london], NOW);
+    expect(made.tz).toBe(LONDON);
+    expect(fieldsOfDraft({ ...made, name: "New" }).schedule.tz).toBe(LONDON);
+    const first = openingDraft(undefined, "marlow", [], NOW);
+    expect(first.tz).toBe("auto");
+    expect(fieldsOfDraft({ ...first, name: "New" }).schedule.tz).toBe(NY);
+  });
+});
+
+describe("F-196: a new routine's time zone", () => {
+  const PARIS = "Europe/Paris";
+  const LONDON = "Europe/London";
+  const zoned = (id: string, tz: string | null, botId = "marlow") =>
+    routine({ id, botId, schedule: { ...routine().schedule, tz } });
+
+  it("F-196: is the zone the bot's routines use more than any other", () => {
+    const routines = [
+      zoned("a", LONDON),
+      zoned("b", PARIS),
+      zoned("c", LONDON),
+      zoned("d", NY, "pip"),
+    ];
+    expect(usualZone(routines, "marlow")).toBe(LONDON);
+    expect(newDraft("marlow", routines, NOW).tz).toBe(LONDON);
+  });
+
+  it("F-196: is Auto-detect when two zones share the most, in either order", () => {
+    const tied = [zoned("a", LONDON), zoned("b", PARIS)];
+    expect(usualZone(tied, "marlow")).toBeNull();
+    expect(usualZone([...tied].reverse(), "marlow")).toBeNull();
+    expect(newDraft("marlow", tied, NOW).tz).toBe("auto");
+  });
+
+  it("F-196: is Auto-detect when the bot has no zone, or its list is incomplete", () => {
+    expect(usualZone([], "marlow")).toBeNull();
+    expect(usualZone([zoned("a", null), zoned("b", LONDON, "pip")], "marlow")).toBeNull();
+    expect(usualZone([zoned("a", LONDON)], "marlow", false)).toBeNull();
+    expect(openingDraft(undefined, "marlow", [zoned("a", LONDON)], NOW, false).tz).toBe("auto");
+  });
+
+  it("F-196: leaves out a zone this device doesn't know", () => {
+    const routines = [zoned("a", "Mars/Base"), zoned("b", "Mars/Base"), zoned("c", PARIS)];
+    expect(usualZone(routines, "marlow")).toBe(PARIS);
+  });
+
+  it("F-196: follows a bot switch while untouched, and keeps a chosen zone", () => {
+    const routines = [zoned("a", LONDON), zoned("b", PARIS, "pip")];
+    const opened = openingDraft(undefined, "marlow", routines, NOW);
+    expect(opened.tz).toBe(LONDON);
+    expect(forBot(opened, "pip", routines).tz).toBe(PARIS);
+    expect(forBot(opened, "juniper", routines).tz).toBe("auto");
+    const chosen = { ...opened, tz: NY, tzChosen: true };
+    expect(forBot(chosen, "pip", routines)).toMatchObject({ botId: "pip", tz: NY });
+  });
+
+  it("F-196: a typed expression is in the draft's zone on Once and Every, and clearing it brings the kind back", () => {
+    const opened = openingDraft(undefined, "marlow", [zoned("a", LONDON)], NOW);
+    const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    for (const when of ["once", "every"] as const) {
+      const typed = { ...opened, when, cron: "0 8 15 * *" };
+      expect(zoneOf(typed)).toBe(LONDON);
+      expect(fieldsOfDraft(typed).schedule).toMatchObject({
+        kind: "cron",
+        expr: "0 8 15 * *",
+        tz: LONDON,
+      });
+      // A zone changed while the expression is typed is the one saved.
+      const moved = { ...typed, tz: PARIS, tzChosen: true };
+      expect(fieldsOfDraft(moved).schedule).toMatchObject({ kind: "cron", tz: PARIS });
+      // Cleared, or left as spaces: the kind it was, Once in this device's zone, Every with none.
+      for (const cron of ["", "   "]) {
+        const cleared = fieldsOfDraft({
+          ...moved,
+          cron,
+          date: "2026-12-01",
+          time: "09:00",
+        }).schedule;
+        expect(cleared).toMatchObject(
+          when === "once" ? { kind: "at", tz: null } : { kind: "every", tz: null },
+        );
+        if (when === "once") expect(cleared.at).toBe(isoAt("2026-12-01", "09:00", here));
+      }
+    }
+  });
+
+  it("F-196: leaves Once in this device's zone and Every with none", () => {
+    const opened = openingDraft(undefined, "marlow", [zoned("a", LONDON)], NOW);
+    const once = fieldsOfDraft({ ...opened, when: "once", date: "2026-12-01", time: "09:00" });
+    expect(once.schedule).toMatchObject({ kind: "at", tz: null });
+    expect(once.schedule.at).toBe(
+      isoAt("2026-12-01", "09:00", Intl.DateTimeFormat().resolvedOptions().timeZone),
+    );
+    const every = fieldsOfDraft({ ...opened, when: "every", count: "2", unit: "hours" });
+    expect(every.schedule).toMatchObject({ kind: "every", tz: null });
   });
 });

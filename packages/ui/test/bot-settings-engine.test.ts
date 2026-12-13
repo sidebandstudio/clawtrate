@@ -1,13 +1,11 @@
 // A bot's Settings tab on the engine: where the bot runs and its usage, both the gateway's, are
 // gone; with no account binding nothing waits for one, and once the engine's client fills one the
-// Account, model and "What it's for" rows show. On a gateway the tab still waits for the bot's
-// binding, with both rows.
+// Account, model and "What it's for" rows show.
 import {
   initialAccountsState,
   initialState,
   type AccountsState,
   type Bot,
-  type BotBinding,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
@@ -70,23 +68,6 @@ const SHELL = {
   ],
   agents: [{ agent: "codex", state: "ready" }],
 } as unknown as Parameters<typeof foldAccounts>[1];
-
-/** A gateway's binding for the same bot, on a gateway's account. */
-const GATEWAY_BINDING = {
-  botId: "ada",
-  primary: "codex/default@codex:codex",
-  provider: "codex",
-  model: "default",
-  account: "codex:codex",
-  mode: "account",
-  fallbacks: null,
-  suffixLost: false,
-  accountMissing: false,
-  effort: null,
-  order: null,
-  evidence: { status: "none", error: null, checkedAt: null, lastMatchAt: null, lostAt: null },
-  fallbacksUnwritten: false,
-} as unknown as BotBinding;
 
 const GATEWAY_CODEX: GatewayAccount = {
   id: "codex:codex",
@@ -158,12 +139,6 @@ beforeAll(() => {
 
 describe("a bot's Settings on the engine", () => {
   it("waits for no binding, and has no Runs on or Usage row", () => {
-    const gateway = draw(false);
-    expect(gateway).toContain('data-testid="settings-loading"');
-    expect(gateway).toContain('data-testid="usage-row"');
-    expect(gateway).toContain('data-bs="runs-on"');
-    expect(draw(false, "error")).toContain("The gateway did not answer.");
-
     for (const html of [draw(true), draw(true, "error")]) {
       expect(html).not.toContain('data-testid="settings-loading"');
       expect(html).not.toContain("Couldn't load Ada's settings");
@@ -188,32 +163,24 @@ describe("a bot's Settings on the engine", () => {
     ).accounts;
     expect(folded.bindings).toHaveLength(1);
     const html = draw(true, "ready", folded);
-    expect(html).not.toContain('data-bs="account"');
+    expect(html).not.toContain('aria-label="Account:');
     expect(html).toContain('data-bs="subscription"');
-    expect(html).toContain('aria-label="Runs on, Codex. Open."');
+    expect(html).toContain('aria-label="Runs on, Codex\u00a0·\u00a0Default. Open."');
     expect(html).not.toContain("codex:codex");
     expect(html).not.toContain('data-testid="account-word"');
     expect(html).toContain('data-testid="bot-job"');
     expect(html).toContain("Codex's default");
     expect(html).not.toContain("as the gateway lists them");
-    // The agent alone while it reports no plan, with no line while no limit is read; no fast
+    // The agent's own as Default while it reports no plan, with no line while no limit is read; no fast
     // mode, which an agent that lists no models can't run. Its agent's logo is
     // logos-in-rows.test.ts's.
     expect(html.replace(/<span class="agent-tile[^"]*"[^>]*>.*?<\/span>/, "")).toContain(
-      '<span class="b-open-body b-runs-on"><span class="b-row-main"><span>Runs on</span></span><span class="b-open-value"><span>Codex</span></span></span>',
+      '<span class="b-open-body b-runs-on"><span class="b-row-main"><span>Runs on</span></span><span class="b-open-value"><span>Codex\u00a0·\u00a0Default</span></span></span>',
     );
     expect(html).not.toContain("Through Codex on this Mac.");
     expect(html).not.toContain("Fast mode");
     expect(html).not.toContain('data-testid="usage-row"');
     expect(html).not.toContain('data-bs="runs-on"');
-    // On a gateway, the same binding keeps its line about the gateway's list.
-    const gateway = draw(false, "ready", {
-      bindings: [GATEWAY_BINDING],
-      accounts: [GATEWAY_CODEX],
-      models: folded.models.map(({ supportsFast: _, ...each }) => each),
-    });
-    expect(gateway).toContain("as the gateway lists them");
-    expect(gateway).toContain("Fast mode");
   });
 
   it("offers the effort and fast mode of the model an agent lists as its default", () => {
@@ -291,14 +258,6 @@ describe("a bot's Settings on the engine", () => {
     const levels = drawn(["low", "high"]);
     expect(levels).toContain('data-testid="effort-select"');
     expect(levels).toContain('<div class="b-pair">');
-    // A gateway keeps both, Effort "Not offered".
-    const gateway = draw(false, "ready", {
-      bindings: [GATEWAY_BINDING],
-      accounts: [GATEWAY_CODEX],
-      models: folded([]).models.map(({ supportsFast: _, ...each }) => each),
-    });
-    expect(gateway).toMatch(/aria-label="Effort: Not offered"[^>]*data-testid="effort-select"/);
-    expect(gateway).not.toContain("data-alone");
   });
 });
 
@@ -334,16 +293,6 @@ describe("Ask before changes", () => {
     // As the model menu is: on the engine a device's access is given, so no line asks for more.
     expect(switchOf(html)).toContain("disabled");
     expect(/<button[^>]*data-testid="model-select"[^>]*>/.exec(html)?.[0]).toContain("disabled");
-  });
-
-  it("has no row on a gateway", () => {
-    const gateway = draw(false, "ready", {
-      bindings: [GATEWAY_BINDING],
-      accounts: [GATEWAY_CODEX],
-    });
-    expect(gateway).toContain('data-bs="account"');
-    expect(gateway).not.toContain("Ask before changes");
-    expect(switchOf(gateway)).toBeNull();
   });
 });
 

@@ -16,6 +16,7 @@ import {
   type DeviceDecision,
   type DeviceRequest,
   type DeviceRequestBlock,
+  type DeviceRequestsState,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
@@ -798,6 +799,24 @@ export function DevicesAsking({ onReview }: { onReview: () => void }) {
   );
 }
 
+/** What Settings, Gateway says where it lists no request. */
+export const EMPTY_REQUESTS = "Requests from devices asking for access appear here.";
+/** Said too, only after a list read on this connection worked and found none. */
+export const NONE_ASKING = "No device is asking right now.";
+
+/**
+ * Settings, Gateway's words when it shows no list and no notice: where requests appear, and that
+ * none is asking only once a current, successful read found none. Null while a list or the notice
+ * is shown.
+ */
+export function emptyRequestsWords(state: DeviceRequestsState | undefined): string | null {
+  if (state?.access === "notice") return null;
+  if (state?.access === "admin" && (state.requests.length > 0 || state.error)) return null;
+  // A hello or a close sets `listedOn` back to 0; a read applied since sets it to its connection.
+  const readNone = state?.access === "admin" && state.listedOn > 0;
+  return readNone ? `${EMPTY_REQUESTS} ${NONE_ASKING}` : EMPTY_REQUESTS;
+}
+
 /** Settings, Gateway: the requests waiting, each opening the sheet. */
 export function DeviceRequestsList() {
   const [open, setOpen] = useState<string | null>(null);
@@ -822,7 +841,14 @@ function DeviceRequestRows({ onOpen }: { onOpen: (requestId: string) => void }) 
   useEffect(() => {
     if (admin) void send({ type: "readDeviceRequests" }).catch(() => {});
   }, [admin, send]);
-  if (!deviceRequests || deviceRequests.access === "none") return null;
+  const empty = emptyRequestsWords(deviceRequests);
+  if (empty !== null)
+    return (
+      <p className="settings-note" role="status" data-testid="device-requests-empty">
+        {empty}
+      </p>
+    );
+  if (!deviceRequests) return null;
   if (deviceRequests.access === "notice")
     return (
       <p className="settings-note" data-testid="devices-notice">
@@ -830,7 +856,6 @@ function DeviceRequestRows({ onOpen }: { onOpen: (requestId: string) => void }) 
       </p>
     );
   const { requests, omitted, error } = deviceRequests;
-  if (requests.length === 0 && !error) return null;
   return (
     <section className="device-requests" aria-labelledby="device-requests-title">
       <h4 className="b-group" id="device-requests-title">

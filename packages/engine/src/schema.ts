@@ -757,6 +757,40 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX handoffs_by_turn ON handoffs (turn_id);
     `,
   },
+  {
+    version: 38,
+    // When a work item started and ended, by the engine's clock as it recorded the item's events;
+    // null for one from before, `started_at` null for one first reported already done, and
+    // `ended_at` null while it runs. Never the agent's own times.
+    sql: `
+      ALTER TABLE items ADD COLUMN started_at INTEGER;
+      ALTER TABLE items ADD COLUMN ended_at INTEGER;
+    `,
+  },
+  {
+    version: 39,
+    // A failed turn's retry, which only a person asks for: when it is queued, the subscription it
+    // runs on and the folder it may run in, whether it waits, was queued (with its own turn) or was
+    // cancelled, and why. Beside the turns, the folder each one's named subscription was confirmed on
+    // when it began; a turn from before, or on a default, has none.
+    sql: `
+      CREATE TABLE retries (
+        turn_id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        subscription_id TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('scheduled', 'queued', 'cancelled')),
+        why TEXT CHECK (why IN ('message', 'stop', 'moved', 'cancelled', 'not-latest',
+          'not-runnable', 'gone', 'folder')),
+        retry_turn_id TEXT
+      );
+      CREATE INDEX retries_by_task ON retries (task_id, state);
+      ALTER TABLE retries ADD COLUMN home_identity TEXT;
+      CREATE TABLE turn_homes (turn_id TEXT PRIMARY KEY, home_identity TEXT NOT NULL);
+      CREATE INDEX retries_by_retry_turn ON retries (retry_turn_id);
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

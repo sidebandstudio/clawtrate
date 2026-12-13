@@ -3,8 +3,8 @@
 // and label are buttons on admin that turn into a field in place, the label's empty state "Add a
 // label" in grey. Enter saves, Escape leaves it, a click away saves; what can't be saved stays in
 // the field with the reason; a connection without admin shows them as text with the reason behind
-// an "i". The pictures are dark at 1440 and phone width. The live checks are in
-// e2e/bot-edit.spec.ts.
+// an "i". The pictures are dark at 1440 and phone width. The live checks, on the engine, are in
+// e2e-engine/bot-edit.spec.ts.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/types.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";

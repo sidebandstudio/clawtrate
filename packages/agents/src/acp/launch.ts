@@ -26,6 +26,26 @@ export interface AcpAgent {
    * still uses only what the program advertises when it starts.
    */
   readonly canResumeAfterRestart: boolean;
+  /**
+   * The environment that binds every model call of the program to `model`, for this process only;
+   * undefined when `model` cannot be bound. An agent without one is not bound.
+   */
+  readonly bind?: (model: string) => Readonly<Record<string, string>> | undefined;
+  /**
+   * A setup of the program's own, outside the person's settings, that it reads after the binding
+   * and that can change where a call goes: its path, found by its name alone and never read; or
+   * undefined when there is none.
+   */
+  readonly bindingOverride?: (
+    env: Readonly<Record<string, string>>,
+    host: LaunchHost,
+  ) => string | undefined;
+  /**
+   * The program's major versions this adapter was proven on, as the program reports its version
+   * in its handshake; a program reporting another, or none it can read, is not run. Not given:
+   * any version runs.
+   */
+  readonly majors?: readonly number[];
   /** The agent's own form of a question, read into questions; undefined for any other form. */
   readonly questionForm?: (request: unknown) => QuestionForm | undefined;
 }

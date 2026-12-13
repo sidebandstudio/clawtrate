@@ -66,6 +66,7 @@
     - group: 2 actions · 1 unknown
     - paragraph: Can you check the backup log from last night too?
     - paragraph: Claude Code · Max is used up until 7:20 PM.
+    - button "View in Providers"
     - status
   - button "Attach files"
   - textbox "Message Otto"

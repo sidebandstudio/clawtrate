@@ -17,7 +17,7 @@ import {
   SESSION,
 } from "./scripted.ts";
 
-const BASE: OpenSessionInput = { cwd: "/work", instructions: "", env: {} };
+const BASE: OpenSessionInput = { cwd: "/work", instructions: "", env: {}, model: "local/small" };
 
 /** A turn's input that chooses `model`, and `effort` when given. */
 const choose = (model: string, effort?: string): Pick<TurnInput, "files" | "choice"> => ({
@@ -163,7 +163,7 @@ describe("Stop", () => {
 
   it("before the prompt is sent sends no prompt", async () => {
     const acp = new ScriptedAcp().on("session/set_config_option", undefined);
-    const { session, heard } = await open(acp);
+    const { session, heard } = await open(acp, { model: "local/large" });
     const starting = session.startTurn({
       turnId: "t1",
       text: "hi",
@@ -320,7 +320,7 @@ describe("the session's settings", () => {
   });
 
   it("set a turn's model through the agent's own model option, then send the prompt", async () => {
-    const { session, acp } = await open();
+    const { session, acp } = await open(new ScriptedAcp(), { model: "local/large" });
     await session.startTurn({
       turnId: "t1",
       text: "hi",
@@ -344,15 +344,20 @@ describe("the session's settings", () => {
   });
 
   it("refuse a model chosen through an older agent's model list, which confirms nothing", async () => {
-    const acp = new ScriptedAcp().on("session/new", (call) =>
-      call.answer({
-        sessionId: SESSION,
-        models: { currentModelId: "a", availableModels: [{ modelId: "a" }, { modelId: "b" }] },
-      }),
-    );
-    const { session, heard } = await open(acp);
-    expect(heard.events[0]).toMatchObject({ model: "a" });
-    await session.startTurn({ turnId: "t1", text: "hi", ...choose("b") });
+    const listing = () =>
+      new ScriptedAcp().on("session/new", (call) =>
+        call.answer({
+          sessionId: SESSION,
+          models: {
+            currentModelId: "p/a",
+            availableModels: [{ modelId: "p/a" }, { modelId: "p/b" }],
+          },
+        }),
+      );
+    const acp = listing();
+    const { session, heard } = await open(acp, { model: "p/b" });
+    expect(heard.events[0]).toMatchObject({ model: "p/a" });
+    await session.startTurn({ turnId: "t1", text: "hi", ...choose("p/b") });
     expect(await heard.ended("t1")).toMatchObject({
       failure: {
         kind: "model_refused",
@@ -361,20 +366,22 @@ describe("the session's settings", () => {
     });
     expect(acp.sentOf("session/set_model")).toEqual([]);
     expect(acp.sentOf("session/prompt")).toEqual([]);
-    // The model it says it runs on needs no setting.
-    await session.startTurn({ turnId: "t2", text: "hi", ...choose("a") });
-    await acp.next("session/prompt");
+    await session.close();
+    // A session on the model it says it runs on needs no setting.
+    const again = await open(listing(), { model: "p/a" });
+    await again.session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await again.acp.next("session/prompt");
   });
 
   it("fail a turn whose model the agent offers no way to set, sending nothing", async () => {
     const acp = new ScriptedAcp().on("session/new", (call) => call.answer({ sessionId: SESSION }));
-    const { session, heard } = await open(acp);
+    const { session, heard } = await open(acp, { model: "p/x" });
     expect(heard.events[0]).not.toHaveProperty("model");
     await session.startTurn({
       turnId: "t1",
       text: "hi",
       files: [],
-      choice: { model: "x", fast: false },
+      choice: { model: "p/x", fast: false },
     });
     expect((heard.of("turn_ended")[0] as TurnEndedEvent & { failure: unknown }).failure).toEqual({
       kind: "model_refused",
@@ -388,7 +395,7 @@ describe("the session's settings", () => {
     const acp = new ScriptedAcp().on("session/set_config_option", (call) =>
       call.fail(-32602, "model local/large is unavailable"),
     );
-    const { session, heard } = await open(acp);
+    const { session, heard } = await open(acp, { model: "local/large" });
     await session.startTurn({ turnId: "t1", text: "hi", ...choose("local/large") });
     expect(heard.of("turn_ended")[0]).toMatchObject({
       outcome: "failed",
@@ -419,7 +426,8 @@ describe("a setting taken only when the agent confirms it", () => {
     turn: Pick<TurnInput, "files" | "choice">,
     input: Partial<OpenSessionInput> = {},
   ) {
-    const { session, heard } = await open(acp, input);
+    const model = turn.choice?.model;
+    const { session, heard } = await open(acp, { ...(model ? { model } : {}), ...input });
     await session.startTurn({ turnId: "t1", text: "hi", ...turn });
     const ended = await heard.ended("t1");
     expect(acp.sentOf("session/prompt")).toEqual([]);
@@ -479,7 +487,7 @@ describe("a setting taken only when the agent confirms it", () => {
       // Older than the update: it is not read.
       call.answer({ configOptions: CONFIG });
     });
-    const { session } = await open(acp);
+    const { session } = await open(acp, { model: "local/large" });
     await session.startTurn({ turnId: "t1", text: "hi", ...choose("local/large") });
     await acp.next("session/prompt");
   });
@@ -495,7 +503,7 @@ describe("a setting taken only when the agent confirms it", () => {
 
   it("keeps an update that came after the answer, so the next turn sets the model again", async () => {
     const acp = new ScriptedAcp();
-    const { session, heard } = await open(acp);
+    const { session, heard } = await open(acp, { model: "local/large" });
     await session.startTurn({ turnId: "t1", text: "hi", ...choose("local/large") });
     const first = await acp.next("session/prompt");
     acp.update({ sessionUpdate: "config_option_update", configOptions: CONFIG });
@@ -566,7 +574,7 @@ describe("a setting taken only when the agent confirms it", () => {
 
   it("is a turn's failure to answer, not a refusal, when the agent does not answer in time", async () => {
     const acp = new ScriptedAcp().on("session/set_config_option", undefined);
-    const { session, heard, clock } = await open(acp);
+    const { session, heard, clock } = await open(acp, { model: "local/large" });
     const starting = session.startTurn({ turnId: "t1", text: "hi", ...choose("local/large") });
     await acp.next("session/set_config_option");
     clock.pass(30_000);
@@ -582,13 +590,13 @@ describe("a setting taken only when the agent confirms it", () => {
     const acp = new ScriptedAcp().on("session/new", (call) =>
       call.answer({
         sessionId: SESSION,
-        models: { currentModelId: "a", availableModels: [{ modelId: "a" }] },
+        models: { currentModelId: "p/a", availableModels: [{ modelId: "p/a" }] },
         configOptions: [CONFIG[1]],
       }),
     );
-    const { session } = await open(acp);
+    const { session } = await open(acp, { model: "p/a" });
     acp.update({ sessionUpdate: "config_option_update", configOptions: [CONFIG[1]] });
-    await session.startTurn({ turnId: "t1", text: "hi", ...choose("a") });
+    await session.startTurn({ turnId: "t1", text: "hi", ...choose("p/a") });
     await acp.next("session/prompt");
   });
 });
@@ -612,16 +620,17 @@ describe("a setting the agent did not confirm", () => {
   it("is unknown after an answer that confirms nothing: the next turn sets it again before its prompt", async () => {
     let confirm = false;
     const acp = taking((settings) => (confirm ? { configOptions: settings } : {}));
-    const { session, heard } = await open(acp);
+    const { session, heard } = await open(acp, { model: "local/large" });
     // The agent takes local/large but says nothing of it.
-    await session.startTurn({ turnId: "t1", text: "hi", ...choose("local/large") });
+    await session.startTurn({ turnId: "t1", text: "hi", files: [] });
     expect(await heard.ended("t1")).toMatchObject({ failure: { kind: "model_refused" } });
+    expect(acp.sentOf("session/prompt")).toEqual([]);
     confirm = true;
-    await session.startTurn({ turnId: "t2", text: "hi", ...choose("local/small") });
+    await session.startTurn({ turnId: "t2", text: "hi", files: [] });
     await acp.next("session/prompt");
     expect(acp.sentOf("session/set_config_option")).toMatchObject([
       { params: { value: "local/large" } },
-      { params: { value: "local/small" } },
+      { params: { value: "local/large" } },
     ]);
     expect(acp.sentOf("session/prompt")).toHaveLength(1);
   });
@@ -635,7 +644,7 @@ describe("a setting the agent did not confirm", () => {
       },
       [...CONFIG, EFFORT],
     );
-    const { session, heard } = await open(acp);
+    const { session, heard } = await open(acp, { model: "local/large" });
     await session.startTurn({ turnId: "t1", text: "hi", ...choose("local/large", "high") });
     expect(await heard.ended("t1")).toMatchObject({ failure: { kind: "model_refused" } });
     expect(acp.sentOf("session/prompt")).toEqual([]);
@@ -650,48 +659,20 @@ describe("a setting the agent did not confirm", () => {
     expect(values).toEqual(["model", "effort", "model"]);
   });
 
-  it("ends the process when the agent does not answer it in time, so nothing is prompted on it", async () => {
+  it("retires the process when the agent does not answer it in time, so nothing is prompted on it", async () => {
     const acp = new ScriptedAcp().on("session/set_config_option", undefined);
-    const { session, heard, clock } = await open(acp);
+    const { session, heard, clock } = await open(acp, { model: "local/large" });
     const starting = session.startTurn({ turnId: "t1", text: "hi", ...choose("local/large") });
     const late = await acp.next("session/set_config_option");
     clock.pass(30_000);
     await starting;
     expect(await heard.ended("t1")).toMatchObject({ failure: { kind: "no_answer" } });
-    // Its late answer reaches no one: the process is ended and the session is closed.
+    // Its late answer reaches no one: the process is ended (retire.test.ts has its replacement).
     late.answer({ configOptions: withValues({ model: "local/large" }) });
     expect(acp.stops).toBe(1);
-    expect(heard.events.at(-1)).toMatchObject({ type: "session", status: "closed" });
-    await expect(
-      session.startTurn({ turnId: "t2", text: "hi", ...choose("local/small") }),
-    ).rejects.toThrow("not ready");
-    expect(acp.sentOf("session/prompt")).toEqual([]);
-  });
-
-  it("keeps an older agent's model list through a set's answer, but no longer counts its model as confirmed", async () => {
-    const acp = new ScriptedAcp().on("session/new", (call) =>
-      call.answer({
-        sessionId: SESSION,
-        models: { currentModelId: "a", availableModels: [{ modelId: "a" }] },
-        configOptions: [CONFIG[1]],
-      }),
+    expect(heard.of("session")).toContainEqual(
+      expect.objectContaining({ status: "starting", retired: true }),
     );
-    acp.on("session/set_config_option", (call) =>
-      call.answer({ configOptions: [{ ...CONFIG[1]!, currentValue: "plan" }] }),
-    );
-    const { session, heard } = await open(acp, { mode: "plan" });
-    await session.startTurn({ turnId: "t1", text: "hi", ...choose("a") });
-    expect(await heard.ended("t1")).toMatchObject({
-      failure: {
-        kind: "model_refused",
-        message: "OpenCode cannot confirm a model chosen through its model list",
-      },
-    });
-    expect(acp.sentOf("session/prompt")).toEqual([]);
-    // The mode, confirmed, is not written again: a later turn sends no setting at all.
-    await session.startTurn({ turnId: "t2", text: "hi", ...choose("a") });
-    await heard.ended("t2");
-    expect(acp.sentOf("session/set_config_option")).toHaveLength(1);
     expect(acp.sentOf("session/prompt")).toEqual([]);
   });
 });
@@ -770,14 +751,43 @@ describe("the bot's instructions and the engine's tools", () => {
 });
 
 describe("a turn that cannot finish", () => {
-  it("fails when the agent says it must be signed in", async () => {
+  it("fails as needing a sign-in for the model it went out on, when the agent says so in its code", async () => {
     const { session, heard, acp } = await open();
     await session.startTurn({ turnId: "t1", text: "hi", files: [] });
     (await acp.next("session/prompt")).fail(-32000, "Authentication required");
-    expect(await heard.ended("t1")).toMatchObject({
+    expect(await heard.ended("t1")).toEqual({
+      type: "turn_ended",
+      turnId: "t1",
       outcome: "failed",
-      failure: { kind: "not_signed_in" },
+      failure: { kind: "auth_required", choice: "local/small", message: "Authentication required" },
     });
+    await flush();
+    expect(acp.sentOf("session/prompt")).toHaveLength(1);
+  });
+
+  it("names the model the prompt went out on, though the agent says another is current before it fails", async () => {
+    const { session, heard, acp } = await open();
+    await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    const prompt = await acp.next("session/prompt");
+    acp.update({
+      sessionUpdate: "config_option_update",
+      configOptions: withValues({ model: "local/large" }),
+    });
+    prompt.fail(-32000, "Authentication required");
+    expect(await heard.ended("t1")).toMatchObject({
+      failure: { kind: "auth_required", choice: "local/small" },
+    });
+    expect(acp.sentOf("session/prompt")).toHaveLength(1);
+  });
+
+  it("is not a sign-in failure for the same words without the protocol's code", async () => {
+    const { session, heard, acp } = await open();
+    await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    (await acp.next("session/prompt")).fail(-32603, "Authentication required");
+    expect(await heard.ended("t1")).toMatchObject({
+      failure: { kind: "other", message: "Authentication required" },
+    });
+    expect((heard.of("turn_ended")[0] as { failure: object }).failure).not.toHaveProperty("choice");
   });
 
   it("fails with the provider's own words when the agent refuses untyped, and tries nothing else", async () => {

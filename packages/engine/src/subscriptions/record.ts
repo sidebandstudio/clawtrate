@@ -3,6 +3,7 @@
 // it never signs anything in and never reads inside one. Each agent kind also has its default
 // subscription, the program on its own default home, which is not a row and is always listed.
 import { realpathSync, statSync, type BigIntStats } from "node:fs";
+import { cancelRetriesForFolder, cancelRetriesForMove } from "../turns/retry.ts";
 import { cleanText } from "@clawtrate/agents";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -15,6 +16,7 @@ import {
   isKnown,
   isOffered,
   NOT_OFFERED_LINE,
+  renamedMeanwhile,
   SUBSCRIPTION_NAME_MAX_CHARS,
   type LimitWindow,
   type ShellSubscription,
@@ -478,6 +480,9 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
     "subscription.rename": (state, command) =>
       decide(() => {
         const found = ownSubscription(state, command);
+        const { was } = command.payload;
+        if (was !== undefined && was !== found.name)
+          throw new Refusal(renamedMeanwhile(found.name));
         const name = nameOf(command.payload.name);
         checkFreeName(state.subscriptions(), found.agent, name, found.id);
         const payload = { subscriptionId: found.id, name };
@@ -508,7 +513,13 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
           throw new Refusal("Another subscription of that agent has that home.");
         }
         const payload = { subscriptionId: found.id, identity };
-        return { events: [{ kind: "subscription.home.confirmed", payload }], effects: [] };
+        // Another folder in its place: a retry asked for in the one before is not run in this one.
+        const retries =
+          identity === found.homeIdentity ? [] : cancelRetriesForFolder(state, found.id);
+        return {
+          events: [...retries, { kind: "subscription.home.confirmed", payload }],
+          effects: [],
+        };
       }),
 
     /**
@@ -554,10 +565,11 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         if (to.agent !== found.agent) {
           throw new Refusal("Its bots can move only to another subscription of the same agent.");
         }
-        const moved = bots.map((bot) => ({
-          kind: "bot.subscribed",
-          payload: { botId: bot.id, subscription: to.id },
-        }));
+        // Each bot's retry not run on the subscription removed is not run on the one it moves to.
+        const moved = bots.flatMap((bot) => [
+          ...cancelRetriesForMove(state, bot.id, to.id),
+          { kind: "bot.subscribed", payload: { botId: bot.id, subscription: to.id } },
+        ]);
         return { events: [...moved, removed], effects };
       }),
 
@@ -658,8 +670,14 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
       if (found === undefined || found.isDefault) return NOTHING;
       if (changed === true) {
         if (found.homeChanged) return NOTHING;
+        // The folder a retry was asked for in is gone: that ask ends here, and no folder put back,
+        // confirmed or found again after a restart brings it back. A retry's turn already begun
+        // has its own checks before anything is handed.
         return {
-          events: [{ kind: "subscription.home.changed", payload: { subscriptionId } }],
+          events: [
+            ...cancelRetriesForFolder(state, subscriptionId),
+            { kind: "subscription.home.changed", payload: { subscriptionId } },
+          ],
           effects: [],
         };
       }
@@ -680,6 +698,14 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
 }
 
 const idOf = (payload: Payload): string => String(payload.subscriptionId);
+
+/** A subscription's saved models and what was read of them, cleared. */
+function clearModels(db: DatabaseSync, id: string): void {
+  db.prepare(
+    `UPDATE subscription_state SET models_json = NULL, models_at = NULL, models_seen_json = NULL
+     WHERE subscription_id = ?`,
+  ).run(id);
+}
 
 export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
   "subscription.added"(db, event) {
@@ -708,12 +734,21 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
   },
   "subscription.home.changed"(db, event) {
     db.prepare("UPDATE subscriptions SET home_changed = 1 WHERE id = ?").run(idOf(event.payload));
+    // The models it offered were the folder's that is gone: neither a confirm of the one now
+    // there nor a restart gives them back. A bot's own choice of model is its own, and stays.
+    clearModels(db, idOf(event.payload));
   },
   "subscription.home.confirmed"(db, event) {
+    const id = idOf(event.payload);
+    const identity = String(event.payload.identity);
+    const before = db.prepare("SELECT home_identity FROM subscriptions WHERE id = ?").get(id);
     db.prepare("UPDATE subscriptions SET home_identity = ?, home_changed = 0 WHERE id = ?").run(
-      String(event.payload.identity),
-      idOf(event.payload),
+      identity,
+      id,
     );
+    // Another folder confirmed in its place, whether or not a check found it first: the models
+    // the one before offered go. The same folder confirmed again keeps them.
+    if (before !== undefined && before.home_identity !== identity) clearModels(db, id);
   },
   "subscription.renamed"(db, event) {
     db.prepare("UPDATE subscriptions SET name = ? WHERE id = ?").run(

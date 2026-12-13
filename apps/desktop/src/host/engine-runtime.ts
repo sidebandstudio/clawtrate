@@ -120,7 +120,12 @@ export async function startEngineRuntime(
   );
   /** Connects to `next` with its secret, and keeps the client there only if that engine answers. */
   const attach = async (next: typeof listening) => {
-    await client.connect({ url: engineUrl(next.port), token: next.ownerSecret });
+    await client.connect({
+      url: engineUrl(next.port),
+      token: next.ownerSecret,
+      // The engine on its new port is the same one: what the windows hold stays while it comes back.
+      engineId: next.engineId,
+    });
     try {
       await welcomedBy(client, next.engineId);
     } catch (error) {
