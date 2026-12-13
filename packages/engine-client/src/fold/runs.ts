@@ -198,6 +198,9 @@ export function runOf(
     lastSeq: null,
     ending: null,
     outcomeKnown: true,
+    // The engine records a turn's messages and items only while it runs, so the record of an
+    // ended turn holds every row of it.
+    ...(ENDED[turn.status] === undefined ? {} : { endReadWhole: true as const }),
     attemptErrors: [],
     omittedSteps: 0,
     reasoningAnchor: null,

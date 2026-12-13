@@ -186,6 +186,7 @@ export function unansweredMessage(
     !anchor ||
     anchor.role !== "user" ||
     anchor.brief ||
+    anchor.sender !== undefined ||
     transcript.interSession.some((message) => message.itemId === anchor.id)
   )
     return null;

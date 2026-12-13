@@ -9,6 +9,7 @@ import {
   replyRow,
   retryPlan,
   selectMessageCards,
+  unansweredMessage,
 } from "@clawtrate/core";
 import {
   MAX_MESSAGE_COMMAND_ID_CHARS,
@@ -917,6 +918,18 @@ describe("a turn's reply's place", () => {
     const again = transcriptOf("t1", fromSnapshot(frame, record), 5);
     expect(replyRow(again.runs[0]!, again.items)).toEqual({ itemId: "b2", block: 0 });
   });
+
+  it("F-616: a steer the turn ended without answering has the line under it; an answered one has none", () => {
+    const STEER = { steer: "Only the first part" };
+    const unanswered = (steps: Step[]) => {
+      const { transcript } = turn(steps);
+      return unansweredMessage(transcript.runs[0]!, transcript);
+    };
+    expect(unanswered([STEER, END])).toBe("s2");
+    expect(unanswered([STEER, READ, END])).toBe("s2");
+    expect(unanswered([STEER])).toBeNull();
+    expect(unanswered([STEER, REPLY, END])).toBeNull();
+  });
 });
 
 describe("who wrote a message", () => {
@@ -1258,6 +1271,16 @@ describe("a routine's message", () => {
     expect(whose(transcript)).toEqual(THEIRS);
     expect(transcript.items[0]?.blocks).toEqual([{ kind: "text", text: "byBot words" }]);
     expect(transcript.interSession).toEqual([]);
+  });
+
+  it("F-616: a routine's turn that ended with no reply has no line; the person's own has one", () => {
+    const transcript = transcriptOf("t1", applyEvents(empty, routines), 5);
+    expect(transcript.runs.map((run) => unansweredMessage(run, transcript))).toEqual([
+      null,
+      null,
+      null,
+      "mine",
+    ]);
   });
 
   it("F-125: the same, read back from the record after a restart", () => {
