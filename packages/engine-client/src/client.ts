@@ -149,6 +149,14 @@ export interface EngineClient extends HostClient {
   /** A message of the task still on its way, by its row's id, as it shows. */
   going(taskId: string, rowId: string): Shown | undefined;
   read(kind: string, payload: Payload): Promise<unknown>;
+  /** Whether a socket takes a frame now: welcomed, and open, not closing. */
+  sendsNow(): boolean;
+  /**
+   * A read that goes now or not at all, and goes once: null when no socket takes it now (nothing
+   * is sent or kept). It is never sent again: when its connection ends before the answer, on a
+   * drop, the end of the connection or another engine, it fails with `ReadCutOff`.
+   */
+  readNow(kind: string, payload: Payload): Promise<unknown> | null;
   call(kind: string, payload: Payload): Promise<unknown>;
   /** Follows a task for one more opener; the first one asks the engine for it. */
   follow(taskId: string): void;
@@ -765,6 +773,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       return going?.taskId === taskId ? going.shown : undefined;
     },
     read: (kind, payload) => tracked(requests.add("read", kind, payload, sender())),
+    sendsNow: () => address !== null && ready && socket?.readyState === OPEN,
+    readNow(kind, payload) {
+      if (!client.sendsNow()) return null;
+      return tracked(requests.add("read", kind, payload, sender(), undefined, true));
+    },
     call: (kind, payload) => tracked(requests.add("call", kind, payload, sender())),
     follow(taskId) {
       const openers = follows.get(taskId) ?? 0;

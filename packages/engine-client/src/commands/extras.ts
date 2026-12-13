@@ -10,10 +10,14 @@ import { ITEM_INPUT_MAX_BYTES, type WorkItem } from "@clawtrate/engine/wire";
 import { commandArgs } from "../fold/runs.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
-import { Dropped, folderRead, holdHere, Unanswered, Unsent } from "./work-files.ts";
+import { ReadCutOff } from "../errors.ts";
+import { Dropped, folderRead, holdHere, NotSentOffline, Unanswered, Unsent } from "./work-files.ts";
 
-/** A file search waiting its turn: no longer wanted once its viewer asks for another or closes. */
-type Waiting = { search: number | undefined; wanted: boolean };
+/**
+ * A file search not answered yet, with what cancels it: once its viewer asks for another or its
+ * palette ends its searches, one that hasn't gone is taken out of the line at once.
+ */
+type Waiting = { search: number | undefined; cancel: AbortController };
 /** Each viewer's file searches still waiting (a window, a tab, the phone: one session each). */
 const waitingOf = new WeakMap<Viewer, Set<Waiting>>();
 const waitingSearches = (viewer: Viewer): Set<Waiting> => {
@@ -45,15 +49,22 @@ export const EXTRA_COMMANDS = {
   /**
    * File paths in the bot's folder whose names hold the query. The engine reads one folder at a
    * time a connection, so the search waits its turn behind the Files tab's reads and other searches,
-   * and goes only to the connection it was asked on. One this viewer no longer wants by its turn
-   * (its palette asked for another query, or closed) is not sent, and comes back dropped.
+   * and goes only to the connection it was asked on, when its socket takes it, and once. One this
+   * viewer no longer wants before it went (its palette asked for another query, ended its searches,
+   * or the viewer went) leaves the line at once and comes back dropped. What became of the rest is
+   * said apart: not sent behind another folder read (`unsent`) or for lack of a connection
+   * (`not-connected`), sent and not answered in time (`timed-out`), or sent and cut off by its
+   * connection ending (`cut-off`), never sent again. A refusal is the engine's, and is thrown.
    */
   async searchFiles(command, viewer): Promise<FileSearch> {
     const { botId, query, search } = command;
     const waiting = waitingSearches(viewer);
-    // A search of another number from this viewer: the ones still waiting are no longer wanted.
-    for (const each of waiting) if (each.search !== search) each.wanted = false;
-    const own = { search, wanted: true };
+    // A search of another number from this viewer: the ones not gone yet are no longer wanted.
+    for (const each of [...waiting]) if (each.search !== search) each.cancel.abort();
+    const own = { search, cancel: new AbortController() };
+    if (viewer.signal.aborted) own.cancel.abort();
+    const gone = () => own.cancel.abort();
+    viewer.signal.addEventListener("abort", gone);
     waiting.add(own);
     let found: { hits: { path: string }[]; complete: boolean };
     try {
@@ -62,17 +73,17 @@ export const EXTRA_COMMANDS = {
         holdHere(viewer.client),
         "bot.workspace.search",
         { botId, query, limit: MAX_FILE_HITS },
-        {
-          wanted: () => own.wanted && !viewer.signal.aborted,
-          bound: { clock: viewer.clock, ms: FILE_SEARCH_WAIT_MS },
-        },
+        { signal: own.cancel.signal, bound: { clock: viewer.clock, ms: FILE_SEARCH_WAIT_MS } },
       )) as { hits: { path: string }[]; complete: boolean };
     } catch (error) {
       if (error instanceof Dropped) return { status: "dropped", botId };
       if (error instanceof Unsent) return { status: "unsent", botId };
+      if (error instanceof NotSentOffline) return { status: "not-connected", botId };
       if (error instanceof Unanswered) return { status: "timed-out", botId };
+      if (error instanceof ReadCutOff) return { status: "cut-off", botId };
       throw error;
     } finally {
+      viewer.signal.removeEventListener("abort", gone);
       waiting.delete(own);
     }
     return {
@@ -83,9 +94,12 @@ export const EXTRA_COMMANDS = {
       truncated: !found.complete,
     };
   },
-  /** The palette closed: this viewer's searches still waiting their turn are not sent. */
+  /**
+   * The palette's query changed, was cleared or cut short, or it closed: this viewer's searches
+   * not gone yet leave the line at once, never sent.
+   */
   async endFileSearches(_command, viewer) {
-    for (const each of waitingSearches(viewer)) each.wanted = false;
+    for (const each of [...waitingSearches(viewer)]) each.cancel.abort();
   },
   /** A step's whole call and result, as the engine kept them; null for a step it doesn't hold. */
   async readStepRaw(command, { client, mine }): Promise<StepRead | null> {

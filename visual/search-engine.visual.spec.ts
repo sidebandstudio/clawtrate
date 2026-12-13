@@ -58,8 +58,9 @@ async function stuckFirstSearch(page: Page) {
       }
     ).clawtrateFixture;
     const original = fixture.invoke.bind(fixture);
-    const wire = { asked: [] as string[], sent: [] as string[], out: false, at: 0 };
+    const wire = { asked: [] as string[], sent: [] as string[], out: false, at: 0, ends: 0 };
     fixture.invoke = (command) => {
+      if (command.type === "endFileSearches") wire.ends += 1;
       if (command.type !== "searchFiles") return original(command);
       const botId = command.botId!;
       wire.asked.push(botId);
@@ -79,7 +80,11 @@ async function stuckFirstSearch(page: Page) {
 const fileWire = (page: Page) =>
   page.evaluate(
     () =>
-      (window as unknown as { fileWire: { asked: string[]; sent: string[]; at: number } }).fileWire,
+      (
+        window as unknown as {
+          fileWire: { asked: string[]; sent: string[]; at: number; ends: number };
+        }
+      ).fileWire,
   );
 
 /** Eight bots in the sidebar: the scene's five and three more. */
@@ -113,76 +118,113 @@ const OTHERS = [
   "Ivy",
 ];
 
-test.describe("The engine's search palette behind a stuck folder read", () => {
-  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+/** The connection as the client folds it when its socket drops, and when it is back. */
+const connectionNow = (page: Page, status: "reconnecting" | "connected") =>
+  page.evaluate((status) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, status },
+    }));
+  }, status);
 
-  test("F-033: eight bots, the first search unanswered: one read goes, the rest say unsent within one bound, and Try again goes once the late answer frees it (#2570)", async ({
-    page,
-  }) => {
-    await page.clock.install({ time: NOW });
-    await openFixture(page, `scene=main&${OTTO_DISK}&search=on&marlow=workspace`);
-    await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
-    // The fixture's fixed time let go of, so the time moves as the clock runs.
-    await page.clock.setSystemTime(new Date(NOW.getTime() + 60_000));
-    await onEngine(page);
-    await eightBots(page);
-    await stuckFirstSearch(page);
-    await page.keyboard.press("ControlOrMeta+K");
-    const palette = page.getByTestId("search-palette");
-    const files = palette.getByTestId("search-group-files");
-    const lines = files.locator(".s-line");
-    const retries = files.getByRole("option").filter({ hasText: /^Try again for / });
-    const message = palette.getByTestId("search-group-messages").getByRole("option");
-    await page.keyboard.type("notes");
-    await page.clock.runFor(1_000);
-    // A message result is shown; the first bot's search went, and nothing else was asked.
-    await expect(message).toHaveCount(1);
-    await expect(palette).toContainText("Searching…");
-    expect(await fileWire(page)).toMatchObject({ asked: [FIRST], sent: [FIRST] });
-    const { at: went } = await fileWire(page);
-    await page.clock.runFor(1_000);
-    expect(await fileWire(page)).toMatchObject({ asked: [FIRST], sent: [FIRST] });
-    // Just short of the bound, nothing is said yet; at it, every bot is.
-    await page.clock.runFor(went + 7_900 - (await page.evaluate(() => Date.now())));
-    await expect(palette).toContainText("Searching…");
-    await expect(lines).toHaveCount(0);
-    await page.clock.runFor(100);
-    await expect(retries).toHaveCount(8);
-    expect(await page.evaluate(() => Date.now())).toBe(went + 8_000);
-    const unsent = OTHERS.map(
-      (name) => `${name}'s files weren't searched. Clawtrate was waiting for another folder.`,
-    );
-    const said = [`${FIRST_NAME}: this Mac didn't answer in 8 seconds.`, ...unsent];
-    await expect(lines).toHaveText(said);
-    await expect(retries).toHaveText(
-      [FIRST_NAME, ...OTHERS].map((name) => `Try again for ${name}`),
-    );
-    // One read on the wire, one bound of time: the seven behind it were never asked.
-    expect(await fileWire(page)).toMatchObject({ asked: [FIRST], sent: [FIRST] });
-    await expect(message).toHaveCount(1);
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+  test.describe(`The engine's search palette behind a stuck folder read at ${size.name}`, () => {
+    test.use(contextFor(size));
 
-    // The late answer comes: nothing stale is shown, nothing more is sent, and what was shown stays.
-    await page.evaluate(() => (window as unknown as { late(): void }).late());
-    await page.clock.runFor(8_000);
-    await expect(lines).toHaveText(said);
-    await expect(files.getByRole("option").filter({ hasNotText: /^Try again for / })).toHaveCount(
-      0,
-    );
-    expect(await fileWire(page)).toMatchObject({ asked: [FIRST], sent: [FIRST] });
-    await expect(message).toHaveCount(1);
+    test("F-033: eight bots, the first search unanswered: one read goes, the rest say unsent within one bound, and Try again goes once the late answer frees it (#2570)", async ({
+      page,
+    }) => {
+      await page.clock.install({ time: NOW });
+      await openFixture(page, `scene=main&${OTTO_DISK}&search=on&marlow=workspace`);
+      await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+      // The fixture's fixed time let go of, so the time moves as the clock runs.
+      await page.clock.setSystemTime(new Date(NOW.getTime() + 60_000));
+      await onEngine(page);
+      await eightBots(page);
+      await stuckFirstSearch(page);
+      await page.keyboard.press("ControlOrMeta+K");
+      const palette = page.getByTestId("search-palette");
+      const files = palette.getByTestId("search-group-files");
+      const lines = files.locator(".s-line");
+      const retries = files.getByRole("option").filter({ hasText: /^Try again for / });
+      const message = palette.getByTestId("search-group-messages").getByRole("option");
+      await page.keyboard.type("notes");
+      await page.clock.runFor(1_000);
+      // A message result is shown; the first bot's search went, and nothing else was asked.
+      await expect(message).toHaveCount(1);
+      await expect(palette).toContainText("Searching…");
+      expect(await fileWire(page)).toMatchObject({ asked: [FIRST], sent: [FIRST] });
+      const { at: went } = await fileWire(page);
+      await page.clock.runFor(1_000);
+      expect(await fileWire(page)).toMatchObject({ asked: [FIRST], sent: [FIRST] });
+      // Just short of the bound, nothing is said yet; at it, every bot is.
+      await page.clock.runFor(went + 7_900 - (await page.evaluate(() => Date.now())));
+      await expect(palette).toContainText("Searching…");
+      await expect(lines).toHaveCount(0);
+      await page.clock.runFor(100);
+      await expect(retries).toHaveCount(8);
+      expect(await page.evaluate(() => Date.now())).toBe(went + 8_000);
+      const unsent = OTHERS.map(
+        (name) => `${name}'s files weren't searched. Clawtrate was waiting for another folder.`,
+      );
+      const said = [`${FIRST_NAME}: this Mac didn't answer in 8 seconds.`, ...unsent];
+      await expect(lines).toHaveText(said);
+      await expect(retries).toHaveText(
+        [FIRST_NAME, ...OTHERS].map((name) => `Try again for ${name}`),
+      );
+      // One read on the wire, one bound of time: the seven behind it were never asked.
+      expect(await fileWire(page)).toMatchObject({ asked: [FIRST], sent: [FIRST] });
+      await expect(message).toHaveCount(1);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`search-engine-stuck-dark-${size.name}.png`);
 
-    // Try again for one bot: one new search, and its answer is shown.
-    await retries.filter({ hasText: "Try again for Otto" }).click();
-    await page.clock.runFor(1_000);
-    await expect(files.getByRole("option").filter({ hasText: "media-box.md" })).toBeVisible();
-    expect(await fileWire(page)).toMatchObject({ asked: [FIRST, "otto"], sent: [FIRST, "otto"] });
-    await expect(lines).toHaveText([
-      said[0]!,
-      ...unsent.filter((line) => !line.startsWith("Otto")),
-    ]);
-    await expect(message).toHaveCount(1);
+      // The late answer comes: nothing stale is shown, nothing more is sent, and what was shown stays.
+      await page.evaluate(() => (window as unknown as { late(): void }).late());
+      await page.clock.runFor(8_000);
+      await expect(lines).toHaveText(said);
+      await expect(files.getByRole("option").filter({ hasNotText: /^Try again for / })).toHaveCount(
+        0,
+      );
+      expect(await fileWire(page)).toMatchObject({ asked: [FIRST], sent: [FIRST] });
+      await expect(message).toHaveCount(1);
+
+      // Try again for one bot: one new search, and its answer is shown.
+      await retries.filter({ hasText: "Try again for Otto" }).click();
+      await page.clock.runFor(1_000);
+      await expect(files.getByRole("option").filter({ hasText: "media-box.md" })).toBeVisible();
+      expect(await fileWire(page)).toMatchObject({ asked: [FIRST, "otto"], sent: [FIRST, "otto"] });
+      await expect(lines).toHaveText([
+        said[0]!,
+        ...unsent.filter((line) => !line.startsWith("Otto")),
+      ]);
+      await expect(message).toHaveCount(1);
+
+      // The connection drops: the existing offline line, and no line of any bot's.
+      const ends = (await fileWire(page)).ends;
+      await connectionNow(page, "reconnecting");
+      await expect(palette.getByTestId("search-status").locator("p")).toHaveText([
+        "No results for “notes”.",
+        "Messages and files weren't searched. Clawtrate isn't connected to this Mac.",
+      ]);
+      await expect(palette.getByTestId("search-group-files")).toHaveCount(0);
+      expect((await fileWire(page)).ends).toBe(ends + 1);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`search-engine-dropped-dark-${size.name}.png`);
+
+      // Back on the same engine: one batch, afresh, for each of the eight; nothing else.
+      const asked = (await fileWire(page)).asked.length;
+      await connectionNow(page, "connected");
+      await page.clock.runFor(2_000);
+      await expect(files.getByRole("option").filter({ hasText: "media-box.md" })).toBeVisible();
+      expect((await fileWire(page)).asked.length).toBe(asked + 8);
+      await page.clock.runFor(2_000);
+      expect((await fileWire(page)).asked.length).toBe(asked + 8);
+      await expect(lines).toHaveCount(0);
+    });
   });
-});
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`The engine's search palette at ${size.name}`, () => {

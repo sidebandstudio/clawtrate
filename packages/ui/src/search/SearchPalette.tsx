@@ -97,6 +97,12 @@ type FileBot = {
   timedOut?: boolean;
   /** On the engine: not searched, as another folder read on the connection didn't finish. */
   unsent?: boolean;
+  /**
+   * On the engine: not searched for lack of a connection, or cut off by its connection ending. It
+   * has no line of its own: the palette's offline line says it, and the same engine's return asks
+   * afresh.
+   */
+  offline?: boolean;
 };
 type FilesState =
   | { status: "idle" }
@@ -265,6 +271,15 @@ export function SearchPalette({
   });
   const lanes = useRef({ messages: Promise.resolve(), routines: Promise.resolve() });
   const pool = useRef<{ busy: number; queue: Array<() => void> }>({ busy: 0, queue: [] });
+  /** The pause after typing before a query is asked: one at a time, cleared by every restart. */
+  const debounce = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** The engine this palette asked last, once one welcomed it: a return to it asks afresh. */
+  const engineAsked = useRef<string | null>(null);
+  /** On the engine: before its first welcome too, when the host runs on it. */
+  const onEngine = () =>
+    latest.current.state.connection.engine === true || bridge.info?.engine === true;
+  /** What a timer or a connection's change calls: the latest of each, never one of an older render. */
+  const callLatest = useRef({ ask: (_gen: number) => {}, close: () => {} });
   const opened = useRef<string | null>(null);
   /** The result last asked for: a late answer about any other opens and closes nothing. */
   const asked = useRef<Opening | null>(null);
@@ -300,8 +315,8 @@ export function SearchPalette({
     () => () => {
       generation.current += 1;
       pool.current.queue = [];
-      if (latest.current.state.connection.engine === true)
-        void bridge.invoke({ type: "endFileSearches" }).catch(() => {});
+      clearTimeout(debounce.current);
+      if (onEngine()) void bridge.invoke({ type: "endFileSearches" }).catch(() => {});
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the palette closes.
     [],
@@ -415,7 +430,7 @@ export function SearchPalette({
                 ...(engine ? { search: gen } : {}),
               });
               const result = engine ? await asked : await withDeadline(asked, where);
-              // No longer wanted by its turn: the query changed or the palette closed.
+              // No longer wanted before it went: the query changed or the palette closed.
               if (result.status === "dropped") return;
               if (result.status === "unsent" || result.status === "timed-out") stuck = true;
               settled =
@@ -423,7 +438,9 @@ export function SearchPalette({
                   ? { botId, state: "failed", unsent: true }
                   : result.status === "timed-out"
                     ? { botId, state: "failed", timedOut: true }
-                    : { botId, state: "done", result };
+                    : result.status === "not-connected" || result.status === "cut-off"
+                      ? { botId, state: "failed", offline: true }
+                      : { botId, state: "done", result };
             } catch (error) {
               settled = {
                 botId,
@@ -444,9 +461,10 @@ export function SearchPalette({
     [bridge, pooled, where],
   );
 
-  /** Ask every gateway source for the latest text, once. */
+  /** Ask every gateway source for the latest text, once: only for the generation in use now. */
   const ask = useCallback(
     (gen: number) => {
+      if (gen !== generation.current) return;
       const { query: q, state: now, connected: online } = latest.current;
       if (!q) return;
       if (!online) {
@@ -455,6 +473,7 @@ export function SearchPalette({
         setFiles({ status: "offline" });
         return;
       }
+      engineAsked.current = now.connection.gatewayId;
       void searchMessages(gen, q);
       if (asksRoutines(now.connection)) void routinePage(gen, q, 0);
       // Files only of the bots the sidebar lists (F-562).
@@ -471,30 +490,48 @@ export function SearchPalette({
     [searchMessages, routinePage, searchFileBots],
   );
 
-  /** A new generation: the gateway's groups lose the previous answer at once. */
-  const restart = useCallback((q: string, online: boolean, moved = false) => {
-    generation.current += 1;
-    // Another connection reads on its own: a search still out on the old one holds nothing here.
-    if (moved) pool.current = { busy: 0, queue: [] };
-    else pool.current.queue = [];
-    setShown(new Set());
-    setActiveKey(null);
-    setOpening(null);
-    setFileNote(null);
-    setSaid("");
-    const idle = !q ? "idle" : online ? "searching" : "offline";
-    setMessages({ status: idle });
-    setRoutines({ status: idle });
-    setFiles({ status: !q ? "idle" : online ? (q.length < 2 ? "short" : "idle") : "offline" });
-    return generation.current;
-  }, []);
+  /**
+   * A new generation: the gateway's groups lose the previous answer at once. On the engine, this
+   * palette's file searches not gone yet leave the client's line at once, never sent, and a query
+   * still waiting out its pause is not asked.
+   */
+  const restart = useCallback(
+    (q: string, online: boolean, moved = false) => {
+      clearTimeout(debounce.current);
+      const engine =
+        latest.current.state.connection.engine === true || bridge.info?.engine === true;
+      if (generation.current > 0 && engine)
+        void bridge.invoke({ type: "endFileSearches" }).catch(() => {});
+      generation.current += 1;
+      // Another connection reads on its own: a search still out on the old one holds nothing here.
+      if (moved) pool.current = { busy: 0, queue: [] };
+      else pool.current.queue = [];
+      setShown(new Set());
+      setActiveKey(null);
+      setOpening(null);
+      setFileNote(null);
+      setSaid("");
+      const idle = !q ? "idle" : online ? "searching" : "offline";
+      setMessages({ status: idle });
+      setRoutines({ status: idle });
+      setFiles({ status: !q ? "idle" : online ? (q.length < 2 ? "short" : "idle") : "offline" });
+      return generation.current;
+    },
+    [bridge],
+  );
 
+  useEffect(() => {
+    callLatest.current = { ask, close: onClose };
+  });
+
+  // The text alone starts a batch, once its pause is over; a change of connection starts its own
+  // below, and a restart clears a pause still running, so one batch at most goes for each.
   useEffect(() => {
     const gen = restart(query, latest.current.connected);
     if (!query || !latest.current.connected) return;
-    const timer = setTimeout(() => ask(gen), PAUSE_MS);
-    return () => clearTimeout(timer);
-  }, [query, ask, restart]);
+    debounce.current = setTimeout(() => callLatest.current.ask(gen), PAUSE_MS);
+    return () => clearTimeout(debounce.current);
+  }, [query, restart]);
 
   // Asked before any bot was known, Files starts when the roster comes; the other groups stay.
   useEffect(() => {
@@ -508,12 +545,21 @@ export function SearchPalette({
 
   const connectionKey = `${state.connection.status}\n${state.connection.gatewayUrl}\n${state.connection.scopes.join(",")}`;
   const lastConnection = useRef(connectionKey);
+  // The connection changed: what was asked of it is dropped. Connected again, to the engine asked
+  // last or at a first welcome, the palette asks once, afresh, for the text, access and bots it has
+  // now. Another engine in its place is asked nothing: the palette closes.
   useEffect(() => {
     if (lastConnection.current === connectionKey) return;
     lastConnection.current = connectionKey;
     const gen = restart(latest.current.query, latest.current.connected, true);
-    if (latest.current.connected) ask(gen);
-  }, [connectionKey, ask, restart]);
+    if (!latest.current.connected) return;
+    const now = latest.current.state.connection.gatewayId;
+    if (engineAsked.current !== null && now !== engineAsked.current) {
+      callLatest.current.close();
+      return;
+    }
+    callLatest.current.ask(gen);
+  }, [connectionKey, restart]);
 
   const searchEach = useCallback(
     (gen: number, q: string, asked: string[]) => {
@@ -980,6 +1026,8 @@ export function SearchPalette({
       for (const bot of fileBots) {
         const name = botName(bot.botId);
         if (bot.state === "pending") continue;
+        // Cut off with its connection, or never sent for lack of one: the offline line says it.
+        if (bot.state === "failed" && bot.offline) continue;
         if (bot.state === "failed") {
           lines.push(
             bot.unsent

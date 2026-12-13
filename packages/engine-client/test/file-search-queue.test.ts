@@ -1,13 +1,16 @@
 // A search of a bot's folder waits its turn behind the connection's other folder reads (#2570,
-// F-033): one no longer wanted by its turn is never sent; one whose turn or answer doesn't come in
-// time settles as such, the batch behind a stuck read at once, while the stuck read keeps its place
-// and nothing else waits. The engine's answers are held on the wire; time is the test's own clock.
+// F-033): one no longer wanted before it went is never sent; one whose turn or answer doesn't come
+// in time settles as such, the batch behind a stuck read at once, while the stuck read keeps its
+// place and nothing else waits. A search goes only when a socket takes it, and once: never kept for
+// a later welcome, and never sent again after its connection ends. The engine's answers are held on
+// the wire; time is the test's own clock.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CHANGED_WHILE_CHOOSING } from "@clawtrate/core";
 import { createEngineSession, RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, engine, peer, until, type Peer } from "./engine.ts";
+import type { ScriptStep } from "@clawtrate/agents";
 
 const WAIT = 8_000;
 
@@ -219,5 +222,202 @@ describe("a file search waiting its turn on the engine (F-033, #2570)", () => {
       await me.apply({ type: "searchFiles", query: "garden", botId, search: 2 }),
     ).toMatchObject({ status: "searched", paths: ["garden-plan.txt"] });
     expect(queries(me)).toEqual(["garden", "garden"]);
+  });
+});
+
+/** Every file search this client sent, on every socket, in order. */
+const allSearches = (me: Peer) =>
+  me.sockets.flatMap((socket) =>
+    socket.sent.filter((frame) => frame.t === "read" && frame.kind === "bot.workspace.search"),
+  );
+const searchQueries = (me: Peer) =>
+  allSearches(me).map((frame) => (frame.payload as { query: string }).query);
+/** How many file searches went on each socket. */
+const perSocket = (me: Peer) =>
+  me.sockets.map(
+    (socket) => socket.sent.filter((frame) => frame.kind === "bot.workspace.search").length,
+  );
+const welcomedAgain = (me: Peer, hello: number) =>
+  until(
+    me.client,
+    ({ connection }) => connection.status === "connected" && connection.hello > hello,
+  );
+
+describe("a file search and its connection (F-033, #2570)", () => {
+  // The socket is closing but the connection still reads as connected: nothing goes on it, and
+  // what was not sent is not kept for the next welcome.
+  for (const change of ["closed", "replaced", "disposed", "out of time", "still wanted"] as const)
+    it(`F-033: a search asked as its socket closes, then ${change}: ${change === "still wanted" ? "goes once on the next welcome, as a new request" : "nothing goes on the next welcome"}`, async () => {
+      const started = await engine([]);
+      const me = await peer(started.address);
+      const botId = await gardenBot(me, started.home);
+      const viewer = createEngineSession(me.client, {}, me.clock);
+      const hello = me.client.state.connection.hello;
+      me.sockets[0]!.socket.close();
+      expect(me.client.state.connection.status).toBe("connected");
+      const asked = viewer
+        .apply({ type: "searchFiles", query: "garden", botId, search: 1 })
+        .catch((error: unknown) => error);
+      const unrelated = me.client.read("bot.commands", { botId });
+      await Promise.resolve();
+      if (change === "closed") await viewer.apply({ type: "endFileSearches" });
+      if (change === "disposed") viewer.dispose();
+      const replacement =
+        change === "replaced"
+          ? viewer.apply({ type: "searchFiles", query: "plan", botId, search: 2 })
+          : null;
+      await until(me.client, ({ connection }) => connection.status === "reconnecting");
+      expect(allSearches(me)).toEqual([]);
+      me.clock.advance(change === "out of time" ? WAIT + 100 : RETRY_FIRST_MS);
+      await welcomedAgain(me, hello);
+      // Ordinary reads are kept for the next welcome, as before.
+      expect(await unrelated).toBeDefined();
+      const outcome = await asked;
+      if (change === "still wanted") {
+        expect(outcome).toMatchObject({ status: "searched", paths: ["garden-plan.txt"] });
+        expect(searchQueries(me)).toEqual(["garden"]);
+        expect(perSocket(me)).toEqual([0, 1]);
+      } else {
+        await settle();
+        expect(searchQueries(me)).not.toContain("garden");
+        if (change === "closed") expect(outcome).toEqual({ status: "dropped", botId });
+        // Its time ran out with no socket to take it: not sent for lack of a connection.
+        if (change === "out of time") expect(outcome).toEqual({ status: "not-connected", botId });
+        if (change === "replaced") {
+          expect(outcome).toEqual({ status: "dropped", botId });
+          expect(await replacement).toMatchObject({ status: "searched" });
+          expect(searchQueries(me)).toEqual(["plan"]);
+        }
+      }
+      viewer.dispose();
+    });
+
+  // Sent once, its answer held: the connection ends, and the same engine comes back.
+  for (const change of ["closed", "disposed", "out of time", "still wanted"] as const)
+    it(`F-033: a search sent once, then ${change}, and its connection ends: never sent again${change === "still wanted" ? ", and said cut off" : ""}`, async () => {
+      const started = await engine([]);
+      const me = await peer(started.address);
+      const botId = await gardenBot(me, started.home);
+      const viewer = createEngineSession(me.client, {}, me.clock);
+      const hello = me.client.state.connection.hello;
+      const held = holdAnswers(me, new Set(["bot.workspace.search"]));
+      const asked = viewer
+        .apply({ type: "searchFiles", query: "garden", botId, search: 1 })
+        .catch((error: unknown) => error);
+      await settle();
+      expect(perSocket(me)).toEqual([1]);
+      if (change === "closed") await viewer.apply({ type: "endFileSearches" });
+      if (change === "disposed") viewer.dispose();
+      if (change === "out of time") {
+        me.clock.advance(WAIT);
+        expect(await asked).toEqual({ status: "timed-out", botId });
+      }
+      me.sockets[0]!.socket.close();
+      await until(me.client, ({ connection }) => connection.status === "reconnecting");
+      held.free();
+      if (change === "still wanted") expect(await asked).toEqual({ status: "cut-off", botId });
+      me.clock.advance(RETRY_FIRST_MS);
+      await welcomedAgain(me, hello);
+      await settle();
+      expect(perSocket(me)).toEqual([1, 0]);
+      viewer.dispose();
+    });
+
+  it("F-033: an ordinary Files read sent once is still sent again when the same engine comes back", async () => {
+    const started = await engine([]);
+    const me = await peer(started.address);
+    const botId = await gardenBot(me, started.home);
+    const hello = me.client.state.connection.hello;
+    const held = holdAnswers(me, new Set(["bot.workspace"]));
+    const tab = me.apply({ type: "listWorkspace", botId, path: "", offset: 0 });
+    await settle();
+    me.sockets[0]!.socket.close();
+    await until(me.client, ({ connection }) => connection.status === "reconnecting");
+    held.free();
+    me.clock.advance(RETRY_FIRST_MS);
+    await welcomedAgain(me, hello);
+    expect((await tab).entries.map((entry) => entry.name)).toContain("garden-plan.txt");
+    const reads = me.sockets.map(
+      (socket) => socket.sent.filter((frame) => frame.kind === "bot.workspace").length,
+    );
+    expect(reads).toEqual([1, 1]);
+  });
+
+  it("F-033: a search out when another engine takes the same address is cut off, and nothing goes to the new one", async () => {
+    const old = await engine([]);
+    const me = await peer(old.address);
+    const botId = await gardenBot(me, old.home);
+    holdAnswers(me, new Set(["bot.workspace.search"]));
+    const asked = me.apply({ type: "searchFiles", query: "garden", botId, search: 1 });
+    await settle();
+    expect(perSocket(me)).toEqual([1]);
+    await old.close();
+    expect(await asked).toEqual({ status: "cut-off", botId });
+    me.hold.when = null;
+    const fresh = await engine([], { port: old.port });
+    me.clock.advance(RETRY_FIRST_MS);
+    await until(me.client, (state) => state.connection.gatewayId === fresh.engineId);
+    await settle();
+    expect(perSocket(me).slice(1)).toEqual(me.sockets.slice(1).map(() => 0));
+  });
+
+  // A search at the front waiting for a connection runs out of time: the reads behind it go on.
+  for (const ahead of [true, false])
+    it(`F-033: with no connection, the Files tab's read is refused at once${ahead ? ", also behind a search that waited for one" : ""}`, async () => {
+      const started = await engine([]);
+      const me = await peer(started.address);
+      const botId = await gardenBot(me, started.home);
+      me.client.disconnect();
+      const search = ahead
+        ? me.apply({ type: "searchFiles", query: "garden", botId, search: 1 })
+        : null;
+      let tab = "pending";
+      void me.apply({ type: "listWorkspace", botId, path: "", offset: 0 }).then(
+        () => (tab = "loaded"),
+        () => (tab = "refused"),
+      );
+      await settle();
+      if (search !== null) {
+        expect(tab).toBe("pending");
+        me.clock.advance(WAIT);
+        expect(await search).toEqual({ status: "not-connected", botId });
+        await settle();
+      }
+      expect(tab).toBe("refused");
+      expect(allSearches(me)).toEqual([]);
+    });
+
+  it("F-033: the \"@\" menu's folder read behind a search waiting for a connection settles once that search's time runs out", async () => {
+    const SAY: ScriptStep = { type: "say", pieces: ["Done."] };
+    const started = await engine([[SAY]]);
+    const me = await peer(started.address);
+    const botId = await gardenBot(me, started.home);
+    const { key } = await me.apply({ type: "createTask", botId, label: null, text: "Plan." });
+    await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+    // The Files tab's read is out, its answer held: the search, then the menu's read, wait behind it.
+    holdAnswers(me, new Set(["bot.workspace"]));
+    const tab = me
+      .apply({ type: "listWorkspace", botId, path: "", offset: 0 })
+      .catch((error: unknown) => error);
+    await settle();
+    const search = me.apply({ type: "searchFiles", query: "garden", botId, search: 1 });
+    let menu = "pending";
+    void me.apply({ type: "readComposerMenu", key, trigger: "@", query: "garden" }).then(
+      () => (menu = "answered"),
+      () => (menu = "refused"),
+    );
+    await settle();
+    expect(menu).toBe("pending");
+    // The connection ends: the Files read with it; the search waits at the front for a connection.
+    me.client.disconnect();
+    await tab;
+    await settle();
+    expect(menu).toBe("pending");
+    me.clock.advance(WAIT);
+    expect(await search).toEqual({ status: "not-connected", botId });
+    await settle();
+    // Its read goes on and the menu settles, as it does when its connection ends under it.
+    expect(menu).toBe("refused");
+    expect(allSearches(me)).toEqual([]);
   });
 });
