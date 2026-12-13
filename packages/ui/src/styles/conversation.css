@@ -1923,6 +1923,16 @@ button.reaction {
   font-size: var(--text-md);
 }
 
+/* "Type more": held at the menu's foot while its rows scroll, so it is read without scrolling. */
+.composer-menu-more {
+  position: sticky;
+  bottom: -5px;
+  margin: 0 -5px -5px;
+  padding-inline: 15px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+
 .composer-tokens {
   margin: 0 0 4px;
   padding: 2px 4px 0;

@@ -13,10 +13,10 @@ import {
 } from "@clawtrate/core";
 import type { Task } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
-import { EngineRefusal } from "../requests.ts";
+import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 import { titleOf } from "../fold/shell.ts";
-import { heldTo } from "./bots.ts";
+import { heldTo, heldToHello } from "./bots.ts";
 
 /** The engine's reasons for refusing to archive a task that is working or waiting on the person. */
 const STILL_WORKING = new Set(["That task has a turn running.", "That task has a question open."]);
@@ -113,7 +113,24 @@ export const TASK_LIST_COMMANDS = {
     return { tasks: tasks.map(archived), more: next !== null };
   },
 
+  /**
+   * With the palette's `stamp`, held to the connection it asked on: refused at once, and before
+   * and after each page, on any other engine or connection; each page goes once, when a socket
+   * takes it, never again after its connection ends.
+   */
   async searchMessages(command, { client }) {
+    const { stamp } = command;
+    if (stamp !== undefined) heldToHello(client, stamp);
+    const read = (payload: Record<string, unknown>) => {
+      if (stamp === undefined) return client.read("messages.search", payload);
+      heldToHello(client, stamp);
+      const once = client.readNow("messages.search", payload);
+      if (once === null) throw new Error(NOT_CONNECTED);
+      return once.then((answer) => {
+        heldToHello(client, stamp);
+        return answer;
+      });
+    };
     const found: MessageSearch = {
       hits: [],
       titles: {},
@@ -129,7 +146,7 @@ export const TASK_LIST_COMMANDS = {
     const excluded = new Set<string>();
     let after: unknown = null;
     for (let pages = 1; ; pages += 1) {
-      const { hits, next } = (await client.read("messages.search", {
+      const { hits, next } = (await read({
         text: command.query,
         ...(command.botId === null ? {} : { botId: command.botId }),
         limit: MESSAGE_SEARCH_LIMIT - found.hits.length,

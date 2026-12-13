@@ -1,7 +1,6 @@
 // Clawtrate's guides as a marked section in a bot's AGENTS.md (#532, #544, #628, #795): render,
 // find and keep current; each bot's state; Clawtrate's own pass, with nothing asked and no
-// switch; and the client's guards. The gateway's half is the guide checks of `pnpm scenarios`
-// (guide-checks.ts).
+// switch; and the client's guards.
 import { describe, expect, it, vi } from "vitest";
 import { sha256Hex, utf8Bytes } from "../src/bytes.ts";
 import { VOICE_GUIDE, WHERE_GUIDE } from "../src/guide-text.ts";

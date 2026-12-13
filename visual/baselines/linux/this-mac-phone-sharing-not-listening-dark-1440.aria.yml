@@ -22,6 +22,11 @@
     - text: Not reachable on your Wi-Fi right now. Another program on this Mac is using port 4791. Close it, then press Try again.
     - button "Try again"
     - button "Turn off sharing…"
+    - region "Paired devices":
+      - heading "Paired devices" [level=4]
+      - text: iPhone Connected
+      - button "Rename iPhone": Rename
+      - button "Remove iPhone": Remove
     - button "Details"
   - status
 - navigation "Bots":

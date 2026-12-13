@@ -781,7 +781,7 @@ test.describe("1440", () => {
     // A bot shortcut opens the bot's main conversation, also the open bot's
     // (docs/design/bot-opens-main.md): Otto has none yet, so it is empty.
     await expect(page.locator(".title-pill")).toHaveAccessibleName("Otto. Show details.");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nothing here yet");
+    await expect(page.getByRole("heading", { level: 2 })).toHaveText("Nothing here yet");
   });
 
   test("the view has Back to the conversation, closes Work, and returns focus to the Routines button", async ({

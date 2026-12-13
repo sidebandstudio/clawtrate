@@ -16,7 +16,7 @@ import {
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import type { Message, Task, TaskFile, Turn, WorkItem } from "@clawtrate/engine/wire";
+import type { AgentRequest, Message, Task, TaskFile, Turn, WorkItem } from "@clawtrate/engine/wire";
 import { approvalCard, drawnAs, questionCard } from "./cards.ts";
 import type { TaskRecord } from "./record.ts";
 import { type Messaged, runOf } from "./runs.ts";
@@ -117,16 +117,32 @@ function senderOf(message: Message): NonNullable<TranscriptItem["sender"]> | nul
   return message.fromBot !== null ? "bot" : null;
 }
 
+/**
+ * In a task its own bot started (`start_task`), the message that started it: the bot's brief,
+ * which the engine stores in the person's place without `fromBot`. Only the task's first message,
+ * when the record reaches the task's start; a routine's run is never one.
+ */
+function briefOf(record: TaskRecord): string | null {
+  const { task, messages, earlier } = record;
+  const first = messages[0];
+  if (!task?.startedBy || task.startedBy.botId !== task.botId || earlier || first === undefined)
+    return null;
+  return first.role === "person" && first.checkInId === null && first.fromBot === null
+    ? first.id
+    : null;
+}
+
 /** One item a stored message: the same message object always gives the same item. */
 const items = new WeakMap<Message, TranscriptItem>();
 
-function itemOf(message: Message): TranscriptItem {
+/** `brief`: the message is the bot's brief (`briefOf`), drawn as its words, never the person's. */
+function itemOf(message: Message, brief = false): TranscriptItem {
   const known = items.get(message);
-  if (known !== undefined) return known;
+  if (known !== undefined && (known.brief === true) === brief) return known;
   const role = ROLES[message.role] ?? "system";
   const bot = role === "assistant";
   const line = message.line === null ? null : drawnLine(message.line);
-  const sender = senderOf(message);
+  const sender = brief ? "bot" : senderOf(message);
   const item: TranscriptItem = {
     id: message.id,
     role,
@@ -142,6 +158,7 @@ function itemOf(message: Message): TranscriptItem {
     ...(message.status === "steered" ? { steered: true } : {}),
     // In the person's place, sent by a routine or a bot: said, so nothing takes it as the person's.
     ...(sender === null ? {} : { sender }),
+    ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
     ...handedOf(message),
@@ -201,6 +218,17 @@ function messagedOf(
   if (botId === undefined || task === null || botId === task.botId) return null;
   const name = bots.find((bot) => bot.id === botId)?.name;
   return name === undefined ? null : { botId, name, taskId };
+}
+
+/**
+ * The task a call of this task's bot started of its own (`start_task`): a call that ended well and
+ * names the task it started, when the state lists that task under this task's bot.
+ */
+function startedOf(item: WorkItem, task: Task | null, tasks: Listed): string | null {
+  const taskId = item.startedTaskId;
+  if (item.kind !== "tool_call" || item.status !== "completed" || taskId === undefined) return null;
+  const own = task === null ? undefined : tasks[task.botId];
+  return own?.some((each) => each.key === taskId) ? taskId : null;
 }
 
 /** A link written as `threadLinkMarkdown` writes it, and a run of them, as `withThreadLinks` does. */
@@ -274,6 +302,37 @@ function replyOf(
   const at = record.messages.indexOf(last);
   const first = record.messages.slice(from + 1, at).every((message) => !drawn.has(message.id));
   return afterCalls && first ? { messageId: last.id, text: last.text, whole: true, first } : null;
+}
+
+/**
+ * Whether the turn gave the person something no message of its own holds after the last message
+ * sent into it (`Run.gaveBack`): a task it started, also by messaging another bot, or a question.
+ * Against a steer, a call stands where the steer found its turn's items (`TaskRecord.begun`) and a
+ * question by its time; a call whose place is not known counts.
+ */
+function gaveBack(
+  record: TaskRecord,
+  turn: Turn,
+  work: readonly WorkItem[],
+  requests: readonly AgentRequest[],
+): boolean {
+  const steer = record.messages.findLast(
+    (message) => message.turnId === turn.id && message.status === "steered",
+  );
+  const found = steer === undefined ? undefined : record.begun?.[steer.id];
+  return (
+    work.some(
+      (item) =>
+        item.status === "completed" &&
+        item.startedTaskId !== undefined &&
+        (found === undefined || item.ordinal > found),
+    ) ||
+    requests.some(
+      (request) =>
+        drawnAs(request) === "question" &&
+        (steer === undefined || request.createdAt >= steer.createdAt),
+    )
+  );
 }
 
 /**
@@ -358,22 +417,25 @@ export function transcriptOf(
   const outbox: OutgoingMessage[] = [];
   const shown: TranscriptItem[] = [];
   const incoming: InterSessionMessage[] = [];
+  const brief = briefOf(record);
   for (const message of record.messages) {
     const turn = waiting.get(message.id);
     const from = incomingOf(message, record.task, bots);
     // The person's own queued message waits in the outbox, also while nothing runs in its task
     // (the engine's lanes are all busy), so Send now and Cancel stay within reach. A routine's or
     // another bot's never does: it is theirs, in place.
-    const own = message.role === "person" && senderOf(message) === null;
+    const own = message.role === "person" && senderOf(message) === null && message.id !== brief;
     if (from !== null) incoming.push(from);
     if (turn !== undefined && own) outbox.push(outgoing(message, turn));
     // A system line is drawn from its fields, in place: one of a kind this build does not draw
     // is left out (`drawnLine`).
     else if (message.line && drawnLine(message.line) === null) continue;
-    else if (message.role !== "bot" || message.status !== "streaming") shown.push(itemOf(message));
+    else if (message.role !== "bot" || message.status !== "streaming")
+      shown.push(itemOf(message, message.id === brief));
   }
   const drawn = new Set(shown.map((item) => item.id));
   const messaged = (item: WorkItem) => messagedOf(item, record.task, bots, tasks);
+  const started = (item: WorkItem) => startedOf(item, record.task, tasks);
   const runs = record.turns.map((turn) => {
     const work = record.items
       .filter((item) => item.turnId === turn.id)
@@ -381,11 +443,16 @@ export function transcriptOf(
     const requests = record.requests.filter((request) => request.turnId === turn.id);
     const reply = replyOf(record, turn, drawn);
     const limit = turn.stopReason === "limit" ? turnLimitMinutes : undefined;
-    const from = [work, requests, reply, work.map(messaged), limit];
+    const gave = gaveBack(record, turn, work, requests);
+    const from = [work, requests, reply, work.map(messaged), work.map(started), limit, gave];
     const held = folded.get(turn);
     if (held !== undefined && alike(held.from, from)) return held.run;
-    const made = runOf(turn, work, requests, reply, messaged);
-    const run = limit === undefined ? made : { ...made, turnLimit: limit };
+    const made = runOf(turn, work, requests, reply, messaged, started);
+    const run = {
+      ...made,
+      ...(limit === undefined ? {} : { turnLimit: limit }),
+      ...(gave ? { gaveBack: true as const } : {}),
+    };
     folded.set(turn, { from, run });
     return run;
   });

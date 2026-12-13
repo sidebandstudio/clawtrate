@@ -59,6 +59,7 @@ import {
 import type { ServerOwner } from "../src/server.ts";
 import { connect, manualClock, SECRET } from "./socket.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
+import { SERVICE_ENV } from "../src/service.ts";
 import { Refusal, refusalJson, refusalOf } from "../src/refusal.ts";
 import { ENGINE_VERSION } from "../src/version.ts";
 
@@ -171,14 +172,20 @@ function setUpStand(personHome: string) {
   return { launches, setUp };
 }
 
-async function serveIn(personHome: string, argv: string[], tunnel?: TunnelStarter, lan?: LanSetUp) {
+async function serveIn(
+  personHome: string,
+  argv: string[],
+  tunnel?: TunnelStarter,
+  lan?: LanSetUp,
+  env: Record<string, string> = {},
+) {
   const out = output();
   const stop = new AbortController();
   const { setUp, launches } = setUpStand(personHome);
   const serving = await runServe({
     argv,
     agents: agents(),
-    env: { ENGINE_TEST: "yes" },
+    env: { ENGINE_TEST: "yes", ...env },
     personHome,
     platform: process.platform,
     setUp,
@@ -289,6 +296,25 @@ describe("serve", () => {
     expect(serving.out.text).toContain("run: clawtrate-engine pair\n");
     expect(existsSync(join(defaultServeHome(personHome), CONTROL_SOCKET))).toBe(true);
   });
+
+  for (const underService of [true, false]) {
+    it(`tells the shell it goes on when Clawtrate is closed only under its own service${underService ? "" : ": not without its variable"}`, async () => {
+      const { personHome, home } = homes();
+      const port = await freePort();
+      await serveIn(
+        personHome,
+        ["--home", home, "--port", String(port)],
+        undefined,
+        undefined,
+        underService ? { [SERVICE_ENV]: "1" } : {},
+      );
+      const peer = await connect(port);
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: RUN_SECRET });
+      expect(await peer.next()).toMatchObject({ t: "welcome" });
+      peer.send({ t: "follow", stream: "shell" });
+      expect(await peer.next()).toMatchObject({ t: "shell", runsOnItsOwn: underService });
+    });
+  }
 
   it("fails plainly on a port in use and never picks another", async () => {
     const { personHome, home } = homes();

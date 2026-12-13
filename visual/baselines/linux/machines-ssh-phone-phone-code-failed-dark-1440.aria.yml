@@ -20,6 +20,11 @@
     - text: Connect a phone
     - alert: Couldn't make a code for your phone. Press Try again.
     - button "Try again"
+    - region "Paired devices":
+      - heading "Paired devices" [level=4]
+      - text: iPhone Connected
+      - button "Rename iPhone": Rename
+      - button "Remove iPhone": Remove
     - button "Details"
     - button "Remove Clawtrate from homelab…"
   - status

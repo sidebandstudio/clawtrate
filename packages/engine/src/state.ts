@@ -10,6 +10,7 @@ import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
 import { queueTurn, refreshTask, TURN_PROJECTORS, turnView } from "./turns/state.ts";
+import { RETRY_PROJECTORS, retryView } from "./turns/retry.ts";
 import type {
   LinkState,
   Message,
@@ -120,6 +121,18 @@ export function stateView(db: DatabaseSync): StateView {
       const row = db.prepare("SELECT * FROM messages WHERE id = ?").get(id);
       return row === undefined ? undefined : toMessages(db, [row])[0];
     },
+    receipt(commandId) {
+      const row = db
+        .prepare("SELECT kind, status, made_json FROM receipts WHERE command_id = ?")
+        .get(commandId);
+      return row === undefined
+        ? undefined
+        : {
+            kind: String(row.kind),
+            status: row.status === "refused" ? "refused" : "accepted",
+            made: JSON.parse(String(row.made_json)) as string[],
+          };
+    },
     personWrote(id) {
       return (
         db.prepare(`SELECT 1 FROM messages WHERE id = ? AND ${PERSON_WROTE}`).get(id) !== undefined
@@ -178,6 +191,7 @@ export function stateView(db: DatabaseSync): StateView {
         });
     },
     ...turnView(db),
+    ...retryView(db),
     ...botView(db),
     ...makeView(db),
     ...importView(db),
@@ -336,6 +350,16 @@ export const PROJECTORS: Record<string, Projector> = {
   ...BOT_COMMANDS_PROJECTORS,
   ...IMPORT_PROJECTORS,
   ...TOOL_PROJECTORS,
+  // A retry's change can remove its own queued turn: the task's status follows.
+  ...Object.fromEntries(
+    Object.entries(RETRY_PROJECTORS).map(([kind, project]) => [
+      kind,
+      (db: DatabaseSync, event: StoredEvent) => {
+        project(db, event);
+        refreshTask(db, event);
+      },
+    ]),
+  ),
   ...PUT_PROJECTORS,
   ...CHECKIN_PROJECTORS,
   ...SUBSCRIPTION_PROJECTORS,

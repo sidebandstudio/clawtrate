@@ -1,4 +1,3 @@
-import { useOpenHelp } from "./GetHelp.tsx";
 import type {
   ArchivedTask,
   Bot,
@@ -709,8 +708,6 @@ export function Rail({
   updating?: UpdatingHere | null;
 }) {
   const send = useCommand();
-  // Get help (#1649), where the app offers it.
-  const openHelp = useOpenHelp();
   const bridge = useBridge();
   const now = useMinuteClock();
   /**
@@ -1614,12 +1611,7 @@ export function Rail({
     {
       kind: "head",
       title: gateway,
-      lines: engineAt
-        ? [engineAt.state]
-        : [
-            `${words} · ${connection.gatewayUrl ?? "no address"}`,
-            ...(connection.serverVersion ? [`OpenClaw ${connection.serverVersion}`] : []),
-          ],
+      lines: engineAt ? [engineAt.state] : [`${words} · ${connection.gatewayUrl ?? "no address"}`],
     },
     // The engine doesn't answer `nameGateway` yet.
     ...(forgetUrl && !connection.engine
@@ -1722,19 +1714,6 @@ export function Rail({
         onOpenSettings();
       },
     },
-    // Get help's checks aren't the engine's yet.
-    ...(openHelp && !connection.engine
-      ? [
-          {
-            kind: "item",
-            label: "Get help…",
-            onSelect: () => {
-              closeMenu(true);
-              openHelp();
-            },
-          } satisfies MenuEntry,
-        ]
-      : []),
     // A window may not disconnect the engine.
     ...(forgetUrl && !connection.engine
       ? [
@@ -2545,12 +2524,10 @@ export function Rail({
             (discovery.status === "loading" ? (
               <li className="rail-empty">
                 <strong>Loading bots</strong>
-                {!connection.engine && "Loading this gateway's bots."}
               </li>
             ) : (
               <li className="rail-empty">
                 <strong>No bots</strong>
-                {!connection.engine && "Bots appear here once the gateway has one."}
               </li>
             ))}
           {matches ? (
@@ -2667,11 +2644,6 @@ export function Rail({
             <CloseIcon />
           </button>
         </div>
-      )}
-      {interactive && connection.upgrade.status === "pending" && (
-        <p className="rail-notice" data-tone="wait" role="status" data-testid="rail-access-wait">
-          Waiting for the gateway's owner to approve access. The change is made once they do.
-        </p>
       )}
       {notice}
       <div className="rail-footer">

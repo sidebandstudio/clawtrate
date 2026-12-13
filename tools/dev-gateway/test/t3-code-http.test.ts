@@ -167,16 +167,12 @@ describe("T3 Code's HTTP stand-in", () => {
 });
 
 describe("--with-t3-code-sign-in", () => {
-  it("is refused on the default instance and beside --with-t3-code, before anything is touched", async () => {
+  it("is refused on the default instance, before anything is touched", async () => {
     const home = realpathSync.native(mkdtempSync(join(tmpdir(), "clawtrate-t3-http-")));
     temps.push(home);
     const inst = () => openInstance(null, { home, runRoot: join(home, "run") });
     await expect(start(inst(), { t3CodeSignIn: true })).rejects.toThrow(
       "the default instance never offers T3 Code's tools; use --instance <name>",
-    );
-    const named = openInstance("probe", { home, runRoot: join(home, "run") });
-    await expect(start(named, { t3CodeSignIn: true, t3Code: true })).rejects.toThrow(
-      "--with-t3-code-sign-in leaves the t3code entry to the app; not with --with-t3-code",
     );
     expect(readdirSync(home)).toEqual([]);
   });

@@ -4,6 +4,7 @@
 // Details. The fixture's host is a stand-in: no system notification is shown, and one
 // can't be pictured here.
 import { test, type Page } from "@playwright/test";
+import { onEngine } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -145,6 +146,7 @@ test.describe("1440 dark", () => {
 
   test("F-202: the Notifications switch in a bot's settings", async ({ page }) => {
     await openFixture(page, `${PANE}&notify=on`);
+    await onEngine(page);
     const row = page.getByTestId("bot-notifications");
     await row.scrollIntoViewIfNeeded();
     await settle(page);
@@ -153,6 +155,7 @@ test.describe("1440 dark", () => {
 
   test("F-204: the switch while the system has notifications off, its i open", async ({ page }) => {
     await openFixture(page, `${PANE}&notify=system-off`);
+    await onEngine(page);
     const row = page.getByTestId("bot-notifications");
     await row.scrollIntoViewIfNeeded();
     await row.getByRole("button", { name: "About Notifications" }).focus();

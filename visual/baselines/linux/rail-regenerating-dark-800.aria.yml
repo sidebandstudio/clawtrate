@@ -37,13 +37,14 @@
     - listitem:
       - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status: Started a new task for Otto.
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
   - button "Otto, New task. Show details.": Otto ·New task
   - button "Show work panel"
-  - heading "Nothing here yet" [level=1]
+  - heading "New task" [level=1]
+  - heading "Nothing here yet" [level=2]
   - paragraph: Messages between you and Otto in this task will appear here.
   - button "Attach files"
   - textbox "Message Otto"
