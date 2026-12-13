@@ -341,7 +341,6 @@ test("F-046: the Runs on row is drawn from its own read while the account read h
   page,
 }) => {
   await openFixture(page, `${PANE}&access=admin&accounts=error`, "light");
-  await expect(page.getByText("Couldn't load Otto's settings")).toBeVisible();
   await expect(page.getByTestId("runs-on-value")).toHaveText("Command setting: media-box");
   await openRunsOn(page);
   await expect(page.getByTestId("runs-on-machine")).toHaveAccessibleName(

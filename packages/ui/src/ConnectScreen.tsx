@@ -16,6 +16,7 @@ import {
   GENERIC_CONNECT_REFUSAL,
   NAMED_CONNECT_CODES,
   plainRemoteGatewayUrl,
+  protocolMessage,
   protectedGatewayUrl,
   spokenCode,
 } from "@clawtrate/core";
@@ -35,7 +36,7 @@ import { selectContents } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { useForget } from "./forget.ts";
 import { FullControlConsent } from "./FullControl.tsx";
-import { gatewayLabel, gatewayTitle } from "./format.ts";
+import { gatewayLabel } from "./format.ts";
 import { ChevronIcon, CopyIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { PROFILE_LINE, TAILSCALE_COMMAND, tailscaleAddress } from "./tailscale.ts";
@@ -43,11 +44,9 @@ import { CommandText } from "./CommandText.tsx";
 
 export const PRODUCT_NAME = "Clawtrate";
 /**
- * What Clawtrate asks for at a plain ws:// address (#1880), as one grey line: connected, what the
- * connection asked for; in the address form, what a new pairing asks for. Never the gateway's
- * grant, nor why it granted what it did.
+ * What a new pairing asks for at a plain ws:// address (#1880), as one grey line in the address
+ * form. Never the gateway's grant, nor why it granted what it did.
  */
-export const ASKS_READ_LINE = "Clawtrate asks this gateway for read access only.";
 export const NEW_ASKS_READ_LINE = "A new pairing at this address asks for read access only.";
 /** Behind the "i": what read access means. */
 export const READ_MEANS =
@@ -62,9 +61,11 @@ export const PLAIN_ASKS_WHY =
 export const TAILSCALE_FULL_LINE =
   "For full control, turn on Tailscale Serve for OpenClaw on the gateway's computer, then connect with its wss:// address:";
 export const SLOGAN = "Your agents, orchestrated.";
+/** After a protocol mismatch's two versions: what to do. */
+export const PROTOCOL_NEXT = "Update the one that is older, then try again.";
 
 /**
- * The longer explanation behind the "i" of an asks-read line (`ASKS_READ_LINE`): what read access
+ * The longer explanation behind the "i" of an asks-read line (`NEW_ASKS_READ_LINE`): what read access
  * means, and on a host that pairs with full control, why, with Tailscale Serve's command from a
  * Tailscale address.
  */
@@ -289,7 +290,8 @@ export type ConnectErrorView = {
  * hint; any gateway refusal gets a fixed Clawtrate sentence (`connectRefusalLine`) with the
  * gateway's code and scrubbed words behind the info button (#1738); a local stop (`STOPPED`, from
  * `onReconnectStopped`) gets a fixed sentence with its scrubbed local detail behind an info button
- * labelled as from this device, never the gateway.
+ * labelled as from this device, never the gateway. A gateway on another protocol gets both versions
+ * and what to do, in Clawtrate's words, with no code on the first level.
  */
 export function connectErrorView(
   error: ConnectionError,
@@ -312,11 +314,19 @@ export function connectErrorView(
       detail: message ? { source: "local", message } : null,
     };
   }
+  if (error.code === "PROTOCOL_MISMATCH") {
+    const versions = error.protocol ? protocolMessage(error.protocol) : error.message;
+    return {
+      title,
+      line: `${versions} ${PROTOCOL_NEXT}`,
+      code: error.code,
+      firstLevelCode: false,
+      detail: null,
+    };
+  }
   // Only a refusal (a code the pinned protocol names, or core's own for any other) carries the
-  // gateway's words; every other code is Clawtrate's. A protocol mismatch has its own notice.
-  const gatewayRefusal =
-    error.code === CONNECT_REFUSED ||
-    (NAMED_CONNECT_CODES.has(error.code) && error.code !== "PROTOCOL_MISMATCH");
+  // gateway's words; every other code is Clawtrate's.
+  const gatewayRefusal = error.code === CONNECT_REFUSED || NAMED_CONNECT_CODES.has(error.code);
   if (!gatewayRefusal) {
     return {
       title,
@@ -746,68 +756,6 @@ function SetupPanel({
   );
 }
 
-/** The gateway speaks a protocol this client does not: nothing is asked of it. */
-function ProtocolNotice({
-  connection,
-  error,
-  onForgot,
-}: {
-  connection: ConnectionState;
-  error: ConnectionError;
-  onForgot: () => void;
-}) {
-  const send = useCommand();
-  const { forget, failure } = useForget();
-  const gatewayUrl = connection.gatewayUrl;
-  const protocol = error.protocol;
-  const retrying = connection.status === "connecting" || connection.status === "reconnecting";
-  const gateway = gatewayTitle(connection);
-  return (
-    <section className="panel" aria-labelledby="protocol-title" data-testid="protocol-notice">
-      <h2 id="protocol-title">This gateway speaks another protocol</h2>
-      <p className="panel-lede">
-        {protocol?.gateway === null || protocol?.gateway === undefined
-          ? `${gateway} does not speak protocol ${protocol?.client ?? ""}, the one this version of ${PRODUCT_NAME} speaks.`
-          : `${gateway} speaks protocol ${protocol.gateway}. This version of ${PRODUCT_NAME} speaks protocol ${protocol.client}.`}{" "}
-        Update the one that is older, then retry.
-      </p>
-      <div className="actions">
-        <button
-          type="button"
-          className="button"
-          data-size="lg"
-          aria-disabled={retrying || undefined}
-          onClick={() => {
-            if (!retrying) void send({ type: "retry" });
-          }}
-        >
-          {retrying ? "Retrying…" : "Retry"}
-        </button>
-        {gatewayUrl && (
-          <button
-            type="button"
-            className="button"
-            data-variant="quiet"
-            data-size="lg"
-            onClick={() =>
-              void forget(gatewayUrl).then((forgot) => {
-                if (forgot) onForgot();
-              })
-            }
-          >
-            Choose another gateway
-          </button>
-        )}
-      </div>
-      {failure && (
-        <div className="form-error" role="alert" data-testid="forget-problem">
-          {failure}
-        </div>
-      )}
-    </section>
-  );
-}
-
 /** The creatures along the foot of the connection screens. Decoration only. */
 const ENSEMBLE: Array<{
   choice: AvatarChoice;
@@ -1014,17 +962,6 @@ export function ConnectScreen({
         {/* On the engine the gateway's form, steps and buttons are never drawn. */}
         {info.engine === true ? (
           <EngineConnect connection={connection} mismatch={mismatch} />
-        ) : mismatch ? (
-          <>
-            <header className="connect-brand">
-              <img src={logoUrl} alt={PRODUCT_NAME} width={56} height={56} />
-            </header>
-            <ProtocolNotice connection={connection} error={mismatch} onForgot={clearDraft} />
-            <p className="connect-foot">
-              {gatewayLabel(connection.gatewayUrl)}
-              {connection.serverVersion ? ` · OpenClaw ${connection.serverVersion}` : ""} · {host}
-            </p>
-          </>
         ) : pairing ? (
           <>
             <header className="connect-brand">

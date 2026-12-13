@@ -243,8 +243,7 @@ export default async function globalSetup() {
   if (!/^[0-9a-f]{8}$/.test(run)) throw new Error(`CLAWTRATE_E2E_RUN must be 8 hex digits`);
   const name = `e2e-${run}`;
   const sentinel = `e2e-${run}-other`;
-  // An instance only some specs use is started by those specs, only where they run: the accounts
-  // instance by e2e/accounts-instance.ts, and the others by the spec files that use them.
+  // An instance only some specs use is started by the spec files that use it, only where they run.
   const own = [name, sentinel];
   // The spec's own dev-gateway calls address this run's instance.
   process.env.CLAWTRATE_DEV_INSTANCE = name;

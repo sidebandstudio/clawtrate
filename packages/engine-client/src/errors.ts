@@ -26,3 +26,14 @@ export class OutcomeUnknownError extends Error {
     this.made = made;
   }
 }
+
+/**
+ * A read sent once (`readNow`) whose connection ended before its answer came: it is never sent
+ * again, on this connection or the next. Not a refusal: the engine said nothing of it.
+ */
+export class ReadCutOff extends Error {
+  constructor() {
+    super("The connection ended before this read was answered.");
+    this.name = "ReadCutOff";
+  }
+}

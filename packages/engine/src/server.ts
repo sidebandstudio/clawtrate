@@ -12,8 +12,10 @@ import type { EngineRecord } from "./record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
 import type { Live } from "./turns/live.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
+import { olderEvent, olderTurns } from "./older-view.ts";
 import type { FollowResult, Payload, StoredEvent } from "./types.ts";
-import { LINK_NOT_YOURS } from "./wire/frames.ts";
+import { isSettleId, isStartId, LINK_NOT_YOURS, settleIdOf } from "./wire/frames.ts";
+import { NOT_SETTLEABLE } from "./import/started.ts";
 import { ENGINE_VERSION } from "./version.ts";
 import {
   decodeClientFrame,
@@ -24,7 +26,14 @@ import {
   type Scope,
   type ServerFrame,
 } from "./wire/protocol.ts";
-import type { BotPurged, DevicePaired, Sharing, ShellLan, ShellTunnel } from "./wire/frames.ts";
+import type {
+  BotPurged,
+  DevicePaired,
+  Sharing,
+  ShellLan,
+  ShellTunnel,
+  Turn,
+} from "./wire/frames.ts";
 import {
   callScope,
   commandScope,
@@ -174,6 +183,9 @@ export interface ServerOwner {
 export type OwnerCall =
   "device.code.create" | "sharing.off" | "tunnel.on" | "tunnel.off" | "lan.on" | "lan.off";
 
+/** The call by which a connection says what its app understands, before a task is sent to it. */
+const UNDERSTANDS = "connection.understands";
+
 interface Connection {
   socket: WebSocket;
   /** Set once refused: it no longer holds a pending place. */
@@ -200,6 +212,14 @@ interface Connection {
   answered: boolean;
   /** What waited to go out to it when it was last pinged. */
   bufferedAtPing: number;
+  /**
+   * It said it understands retries (`connection.understands`) before anything of a task was sent
+   * to it: it is sent tasks as they are kept. Otherwise it is sent the older view
+   * (`older-view.ts`). Never changed once a task has been sent, so no stream switches views.
+   */
+  retries: boolean;
+  /** Something of a task has been sent to it: what it understands is fixed. */
+  delivered: boolean;
 }
 
 const STATUS_TEXT: Record<number, string> = {
@@ -377,9 +397,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { id, kind, payload } = frame;
     if (id.startsWith(REPORT_ID_PREFIX))
       return { t: "result", id, ok: false, reason: "reserved id" };
+    // A start's own id is for an import.start alone, and a settle's for its import.settle.
+    if ((isStartId(id) && kind !== "import.start") || (isSettleId(id) && kind !== "import.settle"))
+      return { t: "result", id, ok: false, reason: "reserved id" };
     const needs = commandScope(kind);
     if (needs === undefined) return { t: "result", id, ok: false, reason: "unknown command" };
     if (!scopes.includes(needs)) return { t: "result", id, ok: false, reason: "not allowed" };
+    // A settle goes under the one id made from its start's, checked before the record, so no other
+    // receipt kept under the id it came with is read out or given back: the same words for all.
+    if (
+      kind === "import.settle" &&
+      !(isStartId(payload.commandId) && id === settleIdOf(payload.commandId))
+    ) {
+      return { t: "result", id, ok: false, reason: NOT_SETTLEABLE };
+    }
     // A task a message links is one its bot may read from then on: only a caller that may read
     // it links it. The refusal is about every link at once, so it names none.
     const links = kind === "message.send" || kind === "task.create" ? payload.links : undefined;
@@ -388,6 +419,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     try {
       const { committed, receipt } = record.commit({ id, kind, payload, at: clock.now() });
+      // A start, under any id, or a settle answers only from its own kind's receipt, or a start
+      // from a settle made before it came: one of another kind kept under the id, as a record from
+      // before these formats may hold, is never given back, nor any of its words or ids.
+      if (
+        (kind === "import.settle" && receipt.kind !== "import.settle") ||
+        (kind === "import.start" &&
+          receipt.kind !== "import.start" &&
+          receipt.kind !== "import.settled")
+      ) {
+        return { t: "result", id, ok: false, reason: NOT_SETTLEABLE };
+      }
       if (receipt.status === "refused") {
         const { refusedFor } = receipt;
         const reason = receipt.error ?? "refused";
@@ -443,6 +485,30 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
+  /**
+   * `connection.understands`: what this connection's app understands, said once before anything of
+   * a task is sent to it. `retries`: it folds a retry's own turn as kept. Answered with what the
+   * connection is sent from here on, which, once a task has been sent, stays what it was. It gives
+   * no permission; a new connection starts again without it.
+   */
+  const understands = (
+    connection: Connection,
+    scopes: readonly Scope[],
+    frame: ClientFrame & { t: "call" },
+  ): ServerFrame => {
+    const { id, payload } = frame;
+    if (!scopes.includes(callScope(UNDERSTANDS)!)) {
+      return { t: "answer", id, ok: false, reason: "not allowed" };
+    }
+    if (payload.retries !== undefined && typeof payload.retries !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
+    if (!connection.delivered && payload.retries !== undefined) {
+      connection.retries = payload.retries;
+    }
+    return { t: "answer", id, ok: true, value: { retries: connection.retries } };
+  };
+
   const follow = (connection: Connection, frame: ClientFrame & { t: "follow" }): void => {
     if (frame.stream === "shell") {
       connection.shell = true;
@@ -451,6 +517,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return programs?.followed();
     }
     const { taskId } = frame;
+    connection.delivered = true;
     if (live !== undefined && !connection.live.has(taskId)) {
       const unfollow = live.follow(taskId, (piece) => {
         // A slow socket never holds a turn up: the piece is dropped, the stored message follows.
@@ -468,11 +535,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (result.mode === "events") {
       const { events } = result;
       connection.tasks.set(taskId, events.at(-1)?.sequence ?? frame.after ?? 0);
-      return send(connection, { t: "task.events", taskId, events });
+      const sent = connection.retries ? events : events.map(olderEvent);
+      return send(connection, { t: "task.events", taskId, events: sent });
     }
     const { sequence, task, ...rest } = result.snapshot;
     connection.tasks.set(taskId, sequence);
-    send(connection, { t: "task.snapshot", taskId, sequence, task: task ?? null, ...rest });
+    const held = connection.retries ? rest : olderTurns(rest);
+    send(connection, { t: "task.snapshot", taskId, sequence, task: task ?? null, ...held });
   };
 
   const unfollowTask = (connection: Connection, taskId: string): void => {
@@ -586,8 +655,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return send(connection, command(scopes, frame));
       case "read":
       case "call": {
+        if (frame.t === "call" && frame.kind === UNDERSTANDS) {
+          return send(connection, understands(connection, scopes, frame));
+        }
+        // A page of a task's history is a task sent, in the connection's view.
+        const history = frame.t === "read" && frame.kind === "task.history";
+        if (history) connection.delivered = true;
+        const viewed = (answer: ServerFrame): ServerFrame =>
+          history && !connection.retries && answer.t === "answer" && answer.ok
+            ? { ...answer, value: olderTurns(answer.value as { turns: Turn[] }) }
+            : answer;
         const reply = (answer: ServerFrame): void => {
-          const text = JSON.stringify(answer);
+          const text = JSON.stringify(viewed(answer));
           if (Buffer.byteLength(text) <= MAX_ANSWER_BYTES) return sendText(connection, text);
           send(connection, { t: "answer", id: frame.id, ok: false, reason: "too large" });
         };
@@ -625,6 +704,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       gone: new AbortController(),
       answered: true,
       bufferedAtPing: 0,
+      retries: false,
+      delivered: false,
     };
     connections.add(connection);
     const cancelDeadline = clock.after(HELLO_DEADLINE_MS, () => {
@@ -890,13 +971,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     markUnread(event);
     notify(event);
     if (event.taskId === null) return;
+    // One text for each view: as kept, and the older one.
     let text: string | undefined;
+    let older: string | undefined;
     for (const connection of connections) {
       const last = connection.tasks.get(event.taskId);
       if (last === undefined || event.sequence <= last) continue;
       connection.tasks.set(event.taskId, event.sequence);
-      text ??= JSON.stringify({ t: "task.events", taskId: event.taskId, events: [event] });
-      sendText(connection, text);
+      const taskId = event.taskId;
+      if (connection.retries) {
+        text ??= JSON.stringify({ t: "task.events", taskId, events: [event] });
+        sendText(connection, text);
+      } else {
+        older ??= JSON.stringify({ t: "task.events", taskId, events: [olderEvent(event)] });
+        sendText(connection, older);
+      }
       // Nothing of a deleted task is sent after its deletion.
       if (event.kind === "task.deleted") unfollowTask(connection, event.taskId);
     }

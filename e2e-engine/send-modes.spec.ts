@@ -35,7 +35,7 @@ async function newBot(page: Page, bot: string, url = URL): Promise<void> {
   await botRow(page, bot).click();
   await expect(
     transcript(page).getByRole("heading", {
-      level: 1,
+      level: 2,
       name: /^(Send a message to start|Nothing here yet)$/,
     }),
   ).toBeVisible();

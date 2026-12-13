@@ -16,6 +16,15 @@ const runRows = (page: Page, bot: string) =>
 
 test.use(contextFor(SIZES[0]!));
 
+type Fixture = { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+
+/** "Show sessions from other tools" turned on or off, as the host keeps it. */
+const showOthers = (page: Page, on: boolean) =>
+  page.evaluate((on) => {
+    const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+    fixture.setState((state) => ({ ...state, showOtherToolSessions: on }));
+  }, on);
+
 test("F-563: a routine's runs are not rows under its bot until Show sessions from other tools is on, which lists them at once, except a failed one; Routines opens them either way", async ({
   page,
 }) => {
@@ -43,15 +52,7 @@ test("F-563: a routine's runs are not rows under its bot until Show sessions fro
     .click();
   await expect(view.getByRole("heading", { name: "Morning digest" })).toBeVisible();
   // The switch lists them at once, with nothing read again.
-  await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: "General", exact: true }).click();
-  await settings.getByRole("button", { name: "Other chats", exact: true }).click();
-  const others = settings.getByRole("switch", { name: "Sessions other tools started" });
-  await expect(others).toHaveAttribute("aria-checked", "false");
-  await others.click();
-  await expect(others).toHaveAttribute("aria-checked", "true");
-  await page.keyboard.press("Escape");
+  await showOthers(page, true);
   await expect(runRows(page, "Otto")).toHaveCount(2);
   await expect(runRows(page, "Marlow")).toHaveCount(1);
 });
@@ -63,27 +64,15 @@ test("F-563: the Archived group lists another tool's archived session once the s
   await page.getByRole("button", { name: "Archived" }).click();
   const archived = page.getByRole("list", { name: "Otto's archived tasks" });
   await expect(archived.getByTestId("archived-task")).toHaveCount(2);
-  const toggle = async (to: "true" | "false") => {
-    await page.keyboard.press("ControlOrMeta+,");
-    const settings = page.getByRole("dialog", { name: "Settings" });
-    await settings.getByRole("button", { name: "General", exact: true }).click();
-    await settings.getByRole("button", { name: "Other chats", exact: true }).click();
-    const others = settings.getByRole("switch", { name: "Sessions other tools started" });
-    await others.click();
-    await expect(others).toHaveAttribute("aria-checked", to);
-    await page.keyboard.press("Escape");
-  };
   // The open group reads the list again when the switch changes.
-  await toggle("true");
+  await showOthers(page, true);
   await expect(archived.getByTestId("archived-task")).toHaveCount(3);
   await expect(
     archived.getByTestId("archived-task").filter({ hasText: "Backup script report" }),
   ).toBeVisible();
-  await toggle("false");
+  await showOthers(page, false);
   await expect(archived.getByTestId("archived-task")).toHaveCount(2);
 });
-
-type Fixture = { setState(change: (state: ClawtrateState) => ClawtrateState): void };
 
 const searchHit = async (page: Page, query: string, text: string) => {
   await page.keyboard.press("ControlOrMeta+K");

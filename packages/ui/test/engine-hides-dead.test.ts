@@ -288,9 +288,11 @@ describe("no bots on the engine", () => {
     expect(none).not.toContain("This gateway has no bots yet.");
   });
 
-  it("keeps a gateway's lines", () => {
+  it("keeps a gateway's lines in the conversation, and none in the rail", () => {
     const loading = text(draw(false, READS, noBots("loading")));
-    expect(loading.split("Loading this gateway's bots.")).toHaveLength(3);
+    expect(loading).toContain("<strong>Loading bots</strong></li>");
+    expect(loading.split("Loading this gateway's bots.")).toHaveLength(2);
+    expect(text(draw(false, READS, noBots("ready")))).toContain("<strong>No bots</strong></li>");
     expect(text(draw(false, READS, noBots("ready")))).toContain("This gateway has no bots yet.");
   });
 });

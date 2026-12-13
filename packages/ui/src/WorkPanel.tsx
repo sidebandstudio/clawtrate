@@ -13,6 +13,7 @@ import {
 } from "@clawtrate/core";
 import { TaskModel, taskModelRef } from "./TaskModel.tsx";
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useMachineChange } from "./machine-change.ts";
 import { Avatar } from "./Avatar.tsx";
 import { EditPicture } from "./bots/EditPicture.tsx";
 import { HeroText } from "./bots/InPlace.tsx";
@@ -106,9 +107,12 @@ export function WorkPanel({
   transcripts,
   info,
   edge = null,
+  machine = null,
 }: {
   /** The pane's inner edge, to drag its width (`PanelEdge`); null where it has no width of its own. */
   edge?: ReactNode;
+  /** The engine or gateway last verified, by its id (the shell's): another is another machine. */
+  machine?: string | null;
   bot: Bot | undefined;
   task: Task | null;
   transcript: Transcript | undefined;
@@ -180,6 +184,8 @@ export function WorkPanel({
   const notifyTarget = task ? taskNotifyTarget(task, discovery.tasksRead, connection) : null;
   const notifyScope = notifyTarget && taskIdentity(notifyTarget);
   if (announcement?.task && announcement.task !== notifyScope) setAnnouncement(null);
+  // Nothing the pane said on another machine is left to be read, or said late (#2652).
+  const stillOn = useMachineChange(machine, () => setAnnouncement(null));
   const botsShown = botListStamp(connection, discovery);
   const mayEditHero = connection.canAdmin && online && !info.readOnly;
   const canEditHero = mayEditHero && botsShown !== null;
@@ -260,10 +266,16 @@ export function WorkPanel({
   useEffect(() => {
     current.current = liveToken;
   }, [liveToken]);
-  const announce = useCallback((text: string, taskScope: string | null = null) => {
-    setAnnouncement(null);
-    requestAnimationFrame(() => setAnnouncement({ text, task: taskScope }));
-  }, []);
+  const announce = useCallback(
+    (text: string, taskScope: string | null = null) => {
+      if (!stillOn()) return;
+      setAnnouncement(null);
+      requestAnimationFrame(() => {
+        if (stillOn()) setAnnouncement({ text, task: taskScope });
+      });
+    },
+    [stillOn],
+  );
   // The Computer tab's mark: a browser call is running in the task (F-139).
   const active = browserUse(transcript).active;
   // The engine has no Computer tab: it shows the gateway's computer.

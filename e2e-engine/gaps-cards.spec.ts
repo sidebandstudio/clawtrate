@@ -405,7 +405,7 @@ test.describe("calls of another tool server's tools", () => {
     await expect(page.getByTestId("t3-card")).toHaveCount(0);
   });
 
-  test("F-134: a slow call ends as an ordinary step, and a call stopped mid-way leaves an ordinary stopped run", async ({
+  test("F-134: #2611 a slow call ends as an ordinary step, and a call stopped mid-way shows as a stopped step, live and after a reload", async ({
     page,
   }) => {
     await seedBot(own.url, "Siskin");
@@ -422,17 +422,26 @@ test.describe("calls of another tool server's tools", () => {
     await expect(await openStep(page, "coder-slow")).toContainText("All 12 checks passed.");
     await expect(page.getByTestId("t3-card")).toHaveCount(0);
 
-    // Stopped while its call runs: the run line counts the call, and no card stands for it.
+    // Stopped while its call runs, before it said anything: the call is a stopped step, and the
+    // run line counts it as shown.
     await send(page, "Please make a long call");
     await expect.poll(() => own.pausing()).toBe(1);
     const stop = page.getByRole("button", { name: "Stop Siskin" });
     await stop.click();
     await expect(page.getByRole("status").filter({ hasText: /^Stopped$/ })).toBeVisible();
-    await expect(
-      transcript(page).getByTestId("run-line").last().locator(":scope > summary"),
-    ).toHaveAttribute("aria-label", /^Stopped · 1 action\b/);
-    await expect(page.getByTestId("t3-card")).toHaveCount(0);
-    await expect(page.getByTestId("messaged-card")).toHaveCount(0);
+    for (const reloaded of [false, true]) {
+      if (reloaded) {
+        await page.reload();
+        await botRow(page, "Siskin").click();
+      }
+      await expect(
+        transcript(page).getByTestId("run-line").last().locator(":scope > summary"),
+      ).toHaveAttribute("aria-label", /^Stopped( after [^·]+)? · 1 action · 1 stopped$/);
+      await openLastRun(page);
+      await expect(step(page, "coder-watch")).toHaveAttribute("data-status", "stopped");
+      await expect(page.getByTestId("t3-card")).toHaveCount(0);
+      await expect(page.getByTestId("messaged-card")).toHaveCount(0);
+    }
   });
 });
 

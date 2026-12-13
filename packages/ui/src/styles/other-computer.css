@@ -503,3 +503,42 @@
     color: var(--text-faint);
   }
 }
+
+/* Paired devices: a row's buttons sit at its end, and go under its words on a narrow card. */
+.pd-row {
+  flex-wrap: wrap;
+}
+
+.pd-row > .settings-card-text {
+  min-width: min(100%, 12rem);
+}
+
+.pd-acts {
+  display: flex;
+  flex: none;
+  gap: 8px;
+}
+
+.pd-rename {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.pd-rename > .input {
+  flex: 1 1 12rem;
+  min-width: 0;
+  height: 34px;
+  padding: 0 14px;
+}
+
+.pd-section > .pd-note {
+  margin: 0 0 10px;
+}
+
+.mh-cards > .pd-section + .settings-card {
+  margin-top: 12px;
+}
