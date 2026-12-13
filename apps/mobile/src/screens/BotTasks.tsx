@@ -77,6 +77,7 @@ export function BotTasks({
     now,
     current,
     unreadSeenOnPhone(state, seen),
+    state.connection.engine,
   ).map((row) => {
     const regenerating = actions.regenerating(row.task);
     const rowState = regenerating ? "working" : row.state;

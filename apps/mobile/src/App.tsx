@@ -533,7 +533,10 @@ function Screens({
     setArrive(null);
   }
   const found = current(route, state);
-  const bot = found.name === "home" ? undefined : state.bots.find((b) => b.id === found.botId);
+  const bot =
+    found.name === "home" || found.name === "all"
+      ? undefined
+      : state.bots.find((b) => b.id === found.botId);
   const task = routeTask(state, found);
   // A task the list has not sent yet shows its bot's tasks until it arrives.
   const shown = found.name === "task" && !task ? back(found) : found;
