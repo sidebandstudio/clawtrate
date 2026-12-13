@@ -638,8 +638,11 @@ export type BridgeCommand =
   | { type: "removeRoutine"; id: string; listedOn: number; stamp: GatewayStamp }
   | { type: "readGatewayHooks" }
   // Provider accounts (bots.md sections 3 to 11). Writes need admin.
-  /** Read the accounts, sign-ins, bindings and catalogue again. */
-  | { type: "refreshAccounts" }
+  /**
+   * Read the accounts, sign-ins, bindings and catalogue again. `named`, from Providers only: on the
+   * engine, each added subscription is also looked at on its own folder.
+   */
+  | { type: "refreshAccounts"; named?: true }
   /** Ask the gateway's finder for model accounts on its computer: admin, once a connection. */
   | { type: "findAccounts" }
   /**
@@ -2650,6 +2653,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: gatewayStampOf(command.stamp),
       };
     case "refreshAccounts":
+      return { type: command.type, ...(command.named === true ? { named: true as const } : {}) };
     case "findAccounts":
     case "recheckSignIn":
       return { type: command.type };

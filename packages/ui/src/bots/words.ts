@@ -105,6 +105,12 @@ const CONNECTED = "Connected";
 export const PROVIDER_ROW_WORDS = {
   /** A named one no look of its own folder has finished on yet: nothing is known either way. */
   notCheckedYet: "Not checked yet",
+  /** A named one's own folder is confirmed signed out: "Signed out", or "Signed out · 1 bot". */
+  signedOut: "Signed out",
+  /** A named one's own program couldn't be reached, so its sign-out isn't confirmed. */
+  unreachable: "Clawtrate can’t reach this sign-in.",
+  /** A named one's own look finished, and nothing it gave says whether it is signed in. */
+  unknown: "Sign-in status unknown",
   /** "Used up until 4:20 PM": its usage limit's reset, while still ahead. */
   usedUpUntil: (time: string) => `Used up until ${time}`,
   /** Its agent gave no time the limit resets. */

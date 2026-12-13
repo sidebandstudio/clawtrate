@@ -114,7 +114,12 @@ function accountOf(
     ...(subscription.homeChanged ? { homeChanged: true as const } : {}),
     ...(subscription.out ? { out: { until: subscription.out.until } } : {}),
     ...(!subscription.isDefault && subscription.state !== undefined
-      ? { ownSignIn: subscription.state }
+      ? {
+          ownSignIn: subscription.state,
+          ...(subscription.state === "not-signed-in" && subscription.signedOutBecause
+            ? { ownSignedOutBecause: subscription.signedOutBecause }
+            : {}),
+        }
       : {}),
     subscription: subscription.id,
   };

@@ -192,6 +192,8 @@ export type GatewayAccount = {
    * agent's, and from an engine that doesn't say.
    */
   ownSignIn?: "ready" | "not-signed-in" | "not-found" | "unchecked" | "unknown";
+  /** With `ownSignIn` `not-signed-in`: its program couldn't be reached, so it isn't confirmed. */
+  ownSignedOutBecause?: "unreachable";
   /** On the engine, the engine's own id of the subscription, as a run names the one it ran on. */
   subscription?: string;
 };

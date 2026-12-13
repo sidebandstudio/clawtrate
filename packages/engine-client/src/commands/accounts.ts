@@ -46,25 +46,51 @@ async function folderAfter(client: EngineClient, subscriptionId: string): Promis
 }
 
 /**
- * Each named subscription looked at on its own folder, so its row says its own sign-in: an agent's
- * own is looked at with the agents. One refused, as one whose folder moved is, changes nothing of
- * the others; nothing is written.
+ * How many added subscriptions' looks Providers' Refresh runs at once, and at most in all. Each
+ * look starts the agent's program on the engine's computer, so two at a time keeps that computer
+ * responsive while a long list still moves; past the first 24, a row keeps what it last said until
+ * the next Refresh.
+ */
+export const NAMED_LOOKS_AT_ONCE = 2;
+export const NAMED_LOOKS_MAX = 24;
+
+/** The connection as it is now: another engine, another target or a new hello is another one. */
+const connectionNow = (client: EngineClient) => {
+  const { gatewayId, target, connectedAt } = client.state.connection;
+  return `${gatewayId}:${target}:${connectedAt}`;
+};
+
+/**
+ * Each added subscription looked at on its own folder, so its row on Providers says its own
+ * sign-in: an agent's own is looked at with the agents. Only Providers asks (`named`), so no other
+ * screen starts a look of every folder. Bound by `NAMED_LOOKS_AT_ONCE` and `NAMED_LOOKS_MAX`, and
+ * to the connection it began on: once that is replaced, no look left is sent on the new one. One
+ * refused, as one whose folder moved is, holds up none of the others. Nothing is written, and an
+ * answer changes nothing here: each row follows the engine's shell.
  */
 async function lookAtNamed(client: EngineClient): Promise<void> {
-  const named = client.state.accounts.accounts.filter(
-    (account) =>
-      account.kind === "subscription" &&
-      account.subscription !== undefined &&
-      account.subscription !== account.provider,
-  );
-  await Promise.allSettled(
-    named.map((account) => client.call("agents.look", { subscription: account.subscription })),
-  );
+  const began = connectionNow(client);
+  const left = client.state.accounts.accounts
+    .filter(
+      (account) =>
+        account.kind === "subscription" &&
+        account.subscription !== undefined &&
+        account.subscription !== account.provider,
+    )
+    .slice(0, NAMED_LOOKS_MAX)
+    .map((account) => account.subscription!);
+  const lane = async (): Promise<void> => {
+    for (let next = left.shift(); next !== undefined; next = left.shift()) {
+      if (connectionNow(client) !== began) return;
+      await client.call("agents.look", { subscription: next }).catch(() => undefined);
+    }
+  };
+  await Promise.all(Array.from({ length: NAMED_LOOKS_AT_ONCE }, lane));
 }
 
 export const ACCOUNT_COMMANDS = {
-  async refreshAccounts(_command, { client }) {
-    await Promise.all([client.call("agents.look", {}), lookAtNamed(client)]);
+  async refreshAccounts(command, { client }) {
+    await Promise.all([client.call("agents.look", {}), command.named ? lookAtNamed(client) : null]);
   },
   async findAccounts(_command, { client }) {
     await client.call("agents.look", {});

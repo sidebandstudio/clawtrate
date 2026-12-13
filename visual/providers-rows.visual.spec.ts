@@ -83,10 +83,15 @@ async function providers(page: Page, rows: Record<string, Partial<GatewayAccount
   }, rows);
 }
 
-/** Settings › Providers, with the rows as `rows` changes them. */
-async function openProviders(page: Page, rows: Record<string, Partial<GatewayAccount>>) {
+/** Settings › Providers, with the rows as `rows` changes them; `before` runs as Settings opens. */
+async function openProviders(
+  page: Page,
+  rows: Record<string, Partial<GatewayAccount>>,
+  before?: () => Promise<void>,
+) {
   await openFixture(page, ADMIN);
   await providers(page, rows);
+  await before?.();
   await page.keyboard.press("ControlOrMeta+,");
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings
@@ -97,17 +102,15 @@ async function openProviders(page: Page, rows: Record<string, Partial<GatewayAcc
   return settings;
 }
 
-/** Every bridge command from here on, kept on the page and answered as done. */
+/** Every bridge command from here on, sent or invoked, kept on the page and answered as done. */
 async function keepCommands(page: Page) {
   await page.evaluate(() => {
-    const fixture = (
-      window as unknown as {
-        clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
-      }
-    ).clawtrateFixture;
+    type Send = (command: { type: string }) => Promise<unknown>;
+    const fixture = (window as unknown as { clawtrateFixture: { invoke: Send; send: Send } })
+      .clawtrateFixture;
     const kept = window as unknown as { commands: { type: string }[] };
     kept.commands = [];
-    fixture.invoke = (command) => {
+    fixture.invoke = fixture.send = (command) => {
       kept.commands.push(command);
       return Promise.resolve();
     };
@@ -133,7 +136,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         "claude:work": { ownSignIn: "not-signed-in" },
         "codex:side": { ownSignIn: "unchecked" },
       });
-      await expect(line(page, "claude:work")).toHaveText("Signed out. Its bot waits.");
+      await expect(line(page, "claude:work")).toHaveText("Signed out · 1 bot");
       await expect(line(page, "claude:work").locator("[data-tone=warn]")).toHaveCount(1);
       await expect(row(page, "claude:work")).toHaveAttribute("data-sign-in", "not-signed-in");
       await expect(line(page, "codex:side")).toHaveText("Not checked yet");
@@ -145,6 +148,54 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       // Signing a named one in is not offered here.
       await expect(settings.locator("[data-bs=sign-in]")).toHaveCount(0);
       await picture(page, `providers-rows-sign-in-dark-${size.name}.png`);
+    });
+
+    test("a named one's sign-in it can't reach, or can't tell, says so; its own missing program too", async ({
+      page,
+    }) => {
+      await openProviders(page, {
+        "claude:work": { ownSignIn: "not-signed-in", ownSignedOutBecause: "unreachable" },
+        "codex:side": { ownSignIn: "unknown" },
+      });
+      await expect(line(page, "claude:work")).toHaveText("Clawtrate can’t reach this sign-in.");
+      await expect(row(page, "claude:work")).toHaveAttribute("data-sign-in", "unreachable");
+      await expect(row(page, "claude:work")).toHaveAttribute(
+        "aria-label",
+        /^Claude Code\s·\sWork, Clawtrate can’t reach this sign-in\. Open\.$/,
+      );
+      await expect(line(page, "codex:side")).toHaveText("Sign-in status unknown");
+      await expect(row(page, "codex:side")).toHaveAttribute("data-sign-in", "unknown");
+      await picture(page, `providers-rows-unreachable-dark-${size.name}.png`);
+
+      await providers(page, { "claude:work": { ownSignIn: "not-found" } });
+      await expect(line(page, "claude:work")).toHaveText("Not on this Mac");
+      await expect(row(page, "claude:work")).toHaveAttribute("data-sign-in", "not-found");
+    });
+
+    test("only Providers asks for the added subscriptions' own looks, once as it opens", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page, {}, () => keepCommands(page));
+      const refreshes = async () =>
+        (await commands(page)).filter((each) => each.type === "refreshAccounts");
+      await expect
+        .poll(async () => (await refreshes()).filter((each) => "named" in each))
+        .toEqual([{ type: "refreshAccounts", named: true }]);
+      // Settings' own read as it opened asked for none.
+      expect((await refreshes()).filter((each) => !("named" in each)).length).toBeGreaterThan(0);
+      // Another section and back, where the sections sit side by side: once more.
+      if (size.phone) return;
+      await settings
+        .getByRole("button", { name: /^Usage/ })
+        .first()
+        .click();
+      await settings
+        .getByRole("button", { name: /^Providers/ })
+        .first()
+        .click();
+      await expect
+        .poll(async () => (await refreshes()).filter((each) => "named" in each).length)
+        .toBe(2);
     });
 
     test("a used-up one says so, until its reset or for now; another of its agent's is untouched", async ({

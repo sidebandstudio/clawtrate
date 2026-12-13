@@ -1,7 +1,8 @@
 // Each subscription row on Providers says its own sign-in and its own used-up mark, from what the
 // engine carries of that subscription alone: a named one's from looks of its own folder, never its
 // agent's; an agent's own as its agent's row says.
-import { realpathSync } from "node:fs";
+import { realpathSync, renameSync } from "node:fs";
+import { join } from "node:path";
 import type { AgentLook } from "@clawtrate/agents";
 import { initialState } from "@clawtrate/core";
 import type { Shell, ShellSubscription } from "@clawtrate/engine/wire";
@@ -9,6 +10,11 @@ import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { LOOK_AGAIN_MS } from "../../engine/src/agents/setup.ts";
 import { foldAccounts } from "../src/fold/accounts.ts";
+import {
+  ACCOUNT_COMMANDS,
+  NAMED_LOOKS_AT_ONCE,
+  NAMED_LOOKS_MAX,
+} from "../src/commands/accounts.ts";
 import { accountIdOf } from "../src/index.ts";
 import { connected, engine, peer, until } from "./engine.ts";
 
@@ -61,12 +67,24 @@ describe("a subscription row's own state on the engine", () => {
     ]);
   });
 
+  it("a named one's unreachable sign-in carries its reason; a confirmed one none", () => {
+    const signIn = { signingIn: false, lastSignIn: null };
+    const rows = fold([
+      named("work", { state: "not-signed-in", signedOutBecause: "unreachable", ...signIn }),
+      named("home", { state: "not-signed-in", ...signIn }),
+    ]);
+    expect(rows.map((each) => [each.ownSignIn, each.ownSignedOutBecause])).toEqual([
+      ["not-signed-in", "unreachable"],
+      ["not-signed-in", undefined],
+    ]);
+  });
+
   it("from an engine that doesn't say, a named one carries nothing of its own", () => {
     expect(fold([named("work")])[0]).not.toHaveProperty("ownSignIn");
   });
 
   it("a named one's plan is its own look's first, else its sessions'", () => {
-    const limits = { plan: "pro", windows: [], updatedAt: 1 } as ShellSubscription["limits"];
+    const limits: ShellSubscription["limits"] = { plan: "pro", windows: [], seenAt: 1 };
     const signIn = { state: "ready" as const, signingIn: false, lastSignIn: null };
     expect(fold([named("work", { ...signIn, plan: "max", limits })])[0]?.plan).toBe("max");
     expect(fold([named("work", { limits })])[0]?.plan).toBe("pro");
@@ -87,36 +105,146 @@ describe("a subscription row's own state on the engine", () => {
 });
 
 describe("Refresh on the engine", () => {
-  it("looks at each named subscription on its own folder, and its row says what that look found", async () => {
-    const home = realpathSync(tempDir("provider-rows-"));
-    let signedIn = false;
-    // The agent's own is signed in; the named one's folder is not, until it is.
-    const look = async (input: { home?: string }): Promise<AgentLook> => ({
-      found: true,
-      signedIn: input.home === home ? signedIn : true,
-    });
+  /** An engine whose added subscriptions are looked at by the scripted `look`, counted by folder. */
+  async function withNamed(count: number, signedIn: (home: string) => boolean) {
+    const looked = new Map<string, number>();
+    const homes: string[] = [];
+    const look = async (input: { home?: string }): Promise<AgentLook> => {
+      if (input.home !== undefined) looked.set(input.home, (looked.get(input.home) ?? 0) + 1);
+      return { found: true, signedIn: input.home === undefined ? true : signedIn(input.home) };
+    };
     const { address, clock } = await engine([], { look });
     const me = await peer(address);
     await connected(me.client);
-    const { made } = await me.client.command("subscription.add", {
-      agent: "codex",
-      name: "Work",
-      home,
-    });
-    const id = accountIdOf({ agent: "codex", id: made[0]! });
-    const row = (accountId: string) =>
-      me.client.state.accounts.accounts.find((each) => each.id === accountId);
-    await until(me.client, () => row(id));
+    const ids: string[] = [];
+    for (let n = 0; n < count; n++) {
+      const home = realpathSync(tempDir(`provider-rows-${n}-`));
+      homes.push(home);
+      const { made } = await me.client.command("subscription.add", {
+        agent: "codex",
+        name: `Work ${n + 1}`,
+        home,
+      });
+      ids.push(accountIdOf({ agent: "codex", id: made[0]! }));
+    }
+    await until(me.client, () =>
+      ids.every((id) => me.client.state.accounts.accounts.some((each) => each.id === id)),
+    );
+    const row = (id: string) => me.client.state.accounts.accounts.find((each) => each.id === id);
+    return { me, clock, ids, homes, looked, row };
+  }
 
+  it("from first run, New bot and every other screen, Refresh looks at no added subscription's folder", async () => {
+    const { me, clock, looked } = await withNamed(2, () => true);
+    looked.clear();
     clock.advance(LOOK_AGAIN_MS);
+    // The Refresh first run, New bot, bot settings, models and Check again send.
     await me.apply({ type: "refreshAccounts" });
-    await until(me.client, () => row(id)?.ownSignIn === "not-signed-in");
+    expect([...looked.values()]).toEqual([]);
+  });
+
+  it("from Providers, looks at each added subscription once on its own folder, and its row says what that look found", async () => {
+    let signedIn = false;
+    const { me, clock, ids, homes, looked, row } = await withNamed(2, () => signedIn);
+    looked.clear();
+    clock.advance(LOOK_AGAIN_MS);
+    await me.apply({ type: "refreshAccounts", named: true });
+    expect(homes.map((home) => looked.get(home))).toEqual([1, 1]);
+    await until(me.client, () => ids.every((id) => row(id)?.ownSignIn === "not-signed-in"));
     expect(row("codex:codex")?.status).toBe("ok");
     expect(row("codex:codex")).not.toHaveProperty("ownSignIn");
 
     signedIn = true;
     clock.advance(LOOK_AGAIN_MS);
-    await me.apply({ type: "refreshAccounts" });
-    await until(me.client, () => row(id)?.ownSignIn === "ready");
+    await me.apply({ type: "refreshAccounts", named: true });
+    await until(me.client, () => ids.every((id) => row(id)?.ownSignIn === "ready"));
+  });
+
+  it("one look refused, as a moved folder's is, holds up none: the other's row takes its answer, the refused one's never does", async () => {
+    let signedIn = true;
+    const { me, clock, ids, homes, row } = await withNamed(2, () => signedIn);
+    await me.apply({ type: "refreshAccounts", named: true });
+    await until(me.client, () => ids.every((id) => row(id)?.ownSignIn === "ready"));
+    // The first one's folder is moved away: its look is refused.
+    renameSync(homes[0]!, join(tempDir("provider-rows-moved-"), "away"));
+    signedIn = false;
+    clock.advance(LOOK_AGAIN_MS);
+    await me.apply({ type: "refreshAccounts", named: true });
+    await until(me.client, () => row(ids[1]!)?.ownSignIn === "not-signed-in");
+    // The engine says nothing of a folder that is no longer the one added: its row is not checked,
+    // never the other's answer.
+    expect(row(ids[0]!)?.ownSignIn).toBe("unchecked");
+  });
+});
+
+describe("Providers' looks at added subscriptions", () => {
+  /** A client with `count` added subscriptions, whose looks `call` answers. */
+  function client(count: number, call: (payload: { subscription: string }) => Promise<unknown>) {
+    const accounts = [
+      { id: "codex:codex", provider: "codex", kind: "subscription", subscription: "codex" },
+      ...Array.from({ length: count }, (_, n) => ({
+        id: `codex:s${n}`,
+        provider: "codex",
+        kind: "subscription",
+        subscription: `s${n}`,
+      })),
+    ];
+    const state = {
+      connection: { gatewayId: "engine", target: 1, connectedAt: 9 },
+      accounts: { accounts },
+    };
+    const calls: string[] = [];
+    const fake = {
+      state,
+      call: (kind: string, payload: { subscription?: string }) => {
+        if (payload.subscription === undefined) return Promise.resolve({});
+        calls.push(payload.subscription);
+        return call(payload as { subscription: string });
+      },
+    };
+    const refresh = () =>
+      ACCOUNT_COMMANDS.refreshAccounts({ type: "refreshAccounts", named: true }, {
+        client: fake,
+      } as unknown as Parameters<typeof ACCOUNT_COMMANDS.refreshAccounts>[1]);
+    return { state, calls, refresh };
+  }
+
+  it("run two at a time, and at most the first 24 of many", async () => {
+    let running = 0;
+    let most = 0;
+    const { calls, refresh } = client(40, async () => {
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise((done) => setTimeout(done, 1));
+      running -= 1;
+    });
+    await refresh();
+    expect(most).toBe(NAMED_LOOKS_AT_ONCE);
+    expect(NAMED_LOOKS_AT_ONCE).toBe(2);
+    expect(calls).toHaveLength(NAMED_LOOKS_MAX);
+    expect(NAMED_LOOKS_MAX).toBe(24);
+    expect(new Set(calls).size).toBe(24);
+  });
+
+  it("once the connection is replaced, none left is sent on the new one", async () => {
+    const held: (() => void)[] = [];
+    const { state, calls, refresh } = client(6, () => new Promise<void>((done) => held.push(done)));
+    const done = refresh();
+    await Promise.resolve();
+    expect(calls).toEqual(["s0", "s1"]);
+    // A reconnect: the same engine, a new hello.
+    state.connection = { ...state.connection, connectedAt: 10 };
+    for (const answer of held.splice(0)) answer();
+    await done;
+    expect(calls).toEqual(["s0", "s1"]);
+  });
+
+  it("a refused look holds up none of the rest", async () => {
+    const { calls, refresh } = client(4, async ({ subscription }) => {
+      if (subscription === "s0")
+        throw new Error("That subscription's folder has moved or changed.");
+    });
+    await expect(refresh()).resolves.toBeUndefined();
+    expect(calls).toEqual(["s0", "s1", "s2", "s3"]);
   });
 });

@@ -67,6 +67,18 @@ export function useProvidersSection({
 }): SectionView {
   const bridge = useBridge();
   const now = useUsedUpClock(accounts.accounts);
+  // Each time Providers is shown on the engine, each added subscription is looked at on its own
+  // folder, so its row says its own sign-in. No other screen asks for those looks.
+  const looked = useRef(false);
+  useEffect(() => {
+    if (!open) {
+      looked.current = false;
+      return;
+    }
+    if (looked.current || connection.engine !== true) return;
+    looked.current = true;
+    void bridge.send({ type: "refreshAccounts", named: true }).catch(() => {});
+  }, [open, connection.engine, bridge]);
   // The engine's agent rows: first run's page opens only at an agent the record has a row for.
   const { engineAgents } = useClawtrateState();
   const [shown, setShown] = useState<string | null>(initialShown);
@@ -598,11 +610,76 @@ function usedUpLine(account: GatewayAccount, now: number): string | null {
 }
 
 /**
- * A subscription's row: its name, then its plan, how many bots are on it and whether new bots start
- * here, or signed out, or that its folder moved or changed, with Confirm, or that it's used up. A
- * named one says its own sign-in: signed out, or not checked yet, never its agent's.
+ * What a subscription's row says under its name, whether in amber, and its sign-in as the row's
+ * hook gives it. An agent's own row reads its agent's state, as ever. An added one reads only its
+ * own evidence, looks of its own folder, never its agent's. From an engine that doesn't say, it
+ * makes no sign-in claim, and only a program found missing from the computer is said. A moved or changed folder is said first; then an added one's confirmed
+ * sign-out, unreachable sign-in or missing program; then a used-up mark; then an added one's
+ * unknown or unchecked sign-in; else its plan, its bots and whether new bots start here.
  */
-function ProviderRow({
+export function providerRowState(
+  account: GatewayAccount,
+  bots: number,
+  computer: string,
+  now: number,
+): { line: string; warn: boolean; signIn: string | undefined } {
+  const plain = (line: string) => ({ line, warn: false });
+  const warn = (line: string) => ({ line, warn: true });
+  const usedUp = usedUpLine(account, now);
+  const normal = () =>
+    plain(
+      // Its plan, unless that is already its name or it has none, then its bots.
+      [
+        planWord(account) !== ownName(account) ? planWord(account) : null,
+        botsWord(bots),
+        account.startsHere ? W.startsHere : null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    );
+  if (isAgentsOwn(account)) {
+    const signIn = account.status ?? undefined;
+    // Its agent's program couldn't be looked at: nothing is known of it but that, with Check again.
+    const said =
+      account.status === "unchecked"
+        ? warn(uncheckedLine(account))
+        : account.status === "not-found"
+          ? warn(stateWord(account, 0, computer).word)
+          : account.homeChanged
+            ? warn(W.homeChanged)
+            : signedOut(account)
+              ? warn(signedOutLine(bots))
+              : usedUp !== null
+                ? warn(usedUp)
+                : normal();
+    return { ...said, signIn };
+  }
+  const own = account.ownSignIn;
+  const signIn =
+    own === "not-signed-in" && account.ownSignedOutBecause === "unreachable" ? "unreachable" : own;
+  const said = account.homeChanged
+    ? warn(W.homeChanged)
+    : signIn === "unreachable"
+      ? warn(R.unreachable)
+      : own === "not-signed-in"
+        ? warn(bots > 0 ? `${R.signedOut} · ${botsWord(bots)}` : R.signedOut)
+        : own === "not-found" || (own === undefined && account.status === "not-found")
+          ? warn(`Not on ${computer}`)
+          : usedUp !== null
+            ? warn(usedUp)
+            : own === "unknown"
+              ? plain(R.unknown)
+              : own === "unchecked"
+                ? plain(R.notCheckedYet)
+                : normal();
+  return { ...said, signIn };
+}
+
+/**
+ * A subscription's row: its name, then what `providerRowState` says, with Confirm beside it when its
+ * folder moved or changed, or an agent's own Sign in when signed out.
+ */
+export function ProviderRow({
   account,
   bots,
   computer,
@@ -623,35 +700,9 @@ function ProviderRow({
   const self = useRef<HTMLButtonElement>(null);
   const logo = engineAgentLogo(account.provider);
   const name = subscriptionName(account);
-  // Its agent's program couldn't be looked at: nothing is known of it but that, with Check again.
   const unchecked = isAgentsOwn(account) && account.status === "unchecked";
-  const missing = account.status === "not-found";
-  const changed = account.homeChanged === true;
-  // A named one's own sign-in, as a look of its own folder found it.
-  const ownOut = account.ownSignIn === "not-signed-in";
-  const notChecked = account.ownSignIn === "unchecked";
   const usedUp = usedUpLine(account, now);
-  const out = signedOut(account) || ownOut || unchecked || missing || changed || usedUp !== null;
-  const line = unchecked
-    ? uncheckedLine(account)
-    : missing
-      ? stateWord(account, 0, computer).word
-      : changed
-        ? W.homeChanged
-        : signedOut(account) || ownOut
-          ? signedOutLine(bots)
-          : usedUp !== null
-            ? usedUp
-            : notChecked
-              ? R.notCheckedYet
-              : // Its plan, unless that is already its name or it has none, then its bots.
-                [
-                  planWord(account) !== ownName(account) ? planWord(account) : null,
-                  botsWord(bots),
-                  account.startsHere ? W.startsHere : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · ");
+  const { line, warn: out, signIn } = providerRowState(account, bots, computer, now);
   return (
     <li>
       <button
@@ -659,9 +710,13 @@ function ProviderRow({
         className="b-choice"
         ref={self}
         data-account={account.id}
-        data-sign-in={account.ownSignIn ?? account.status ?? undefined}
+        data-sign-in={signIn}
         data-used-up={
-          usedUp === null ? undefined : account.out?.until === null ? "for-now" : "until"
+          usedUp === null || line !== usedUp
+            ? undefined
+            : account.out?.until === null
+              ? "for-now"
+              : "until"
         }
         aria-label={openLabel([name, line])}
         onClick={onOpen}
