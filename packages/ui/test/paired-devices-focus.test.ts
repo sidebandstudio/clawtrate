@@ -163,6 +163,12 @@ const save = (id: string) =>
 const focusedNow = () => (page.activeElement as Focusable | null)?.props ?? null;
 /** The Rename button drawn now in the row of device `id`. */
 const renameOf = (id: string) => within(row(id)!, "device-rename")[0]!.props;
+/** The element focused is the Rename button of device `id`: its kind and its own label. */
+const renameFocused = (id: string) => {
+  const focused = focusedNow();
+  expect(focused?.["data-testid"]).toBe("device-rename");
+  expect(focused?.["aria-label"]).toBe(renameOf(id)["aria-label"]);
+};
 
 describe("Paired devices: where the keyboard goes after a name field closes (#2700)", () => {
   it("#2700: a confirmed Save goes back to that device's own Rename, by its id, with two devices of one name; said once", async () => {
@@ -173,9 +179,9 @@ describe("Paired devices: where the keyboard goes after a name field closes (#27
     page.activeElement = page.body;
     await save("ipad-2");
     expect(at.said).toEqual(["Renamed to Hall iPad"]);
-    expect(focusedNow()).toEqual(renameOf("ipad-2"));
+    renameFocused("ipad-2");
     expect(focusedNow()?.["aria-label"]).toBe("Rename Hall iPad");
-    expect(focusedNow()).not.toEqual(renameOf("ipad-1"));
+    expect(focusedNow()?.["aria-label"]).not.toBe(renameOf("ipad-1")["aria-label"]);
   });
 
   it("#2700: its row gone by the time the list is read again, the keyboard goes to the Paired devices heading", async () => {
@@ -240,7 +246,133 @@ describe("Paired devices: where the keyboard goes after a name field closes (#27
         );
       }
       expect(within(row("ipad-2")!, "device-rename-input")).toHaveLength(0);
-      expect(focusedNow()).toEqual(renameOf("ipad-2"));
+      renameFocused("ipad-2");
       expect(at.said).toEqual([]);
     });
+
+  /**
+   * Every other way the field closes, and the two kept as they were. `outcome` is the host's answer
+   * to the rename (thrown: no answer at all); `listAfter` fails the list read after it.
+   */
+  const closes: {
+    name: string;
+    typed: string;
+    outcome?: "refused" | "unknown" | "gone" | "stale" | "name";
+    listAfter?: "failed";
+    writes: number;
+    focus: "rename" | "heading" | "field" | "elsewhere";
+  }[] = [
+    {
+      name: "Save with the same name closes as Cancel does",
+      typed: "Kitchen iPad",
+      writes: 0,
+      focus: "rename",
+    },
+    {
+      name: "Save with the same name once trimmed closes as Cancel does",
+      typed: "  Kitchen iPad ",
+      writes: 0,
+      focus: "rename",
+    },
+    {
+      name: "refused for a reason other than its name",
+      typed: "Hall iPad",
+      outcome: "refused",
+      writes: 1,
+      focus: "rename",
+    },
+    {
+      name: "its outcome unknown",
+      typed: "Hall iPad",
+      outcome: "unknown",
+      writes: 1,
+      focus: "rename",
+    },
+    {
+      name: "its outcome unknown, and the list then not read",
+      typed: "Hall iPad",
+      outcome: "unknown",
+      listAfter: "failed",
+      writes: 1,
+      focus: "heading",
+    },
+    { name: "the device gone", typed: "Hall iPad", outcome: "gone", writes: 1, focus: "heading" },
+    {
+      name: "the list changed under it (stale)",
+      typed: "Hall iPad",
+      outcome: "stale",
+      writes: 1,
+      focus: "rename",
+    },
+    {
+      name: "refused for its name: the field stays open",
+      typed: "Hall iPad",
+      outcome: "name",
+      writes: 1,
+      focus: "field",
+    },
+    {
+      name: "its outcome unknown, with focus put elsewhere",
+      typed: "Hall iPad",
+      outcome: "unknown",
+      writes: 1,
+      focus: "elsewhere",
+    },
+  ];
+  for (const each of closes)
+    it(`#2700: ${each.name}: ${each.focus === "rename" ? "back to that device's Rename" : each.focus === "heading" ? "to the heading" : each.focus === "field" ? "focus stays in the field" : "focus left where it was"}; no extra write, nothing said`, async () => {
+      const at = engine();
+      await mount(at);
+      const asked = bridge.invoke.bind(bridge);
+      let writes = 0;
+      bridge.invoke = (async (command: { type: string }) => {
+        if (command.type === "pairedDeviceRename") {
+          writes += 1;
+          if (each.outcome === "unknown") throw new Error("No answer came.");
+          if (each.outcome === "stale") return { kind: "stale" };
+          if (each.outcome === "gone") at.gone.add("ipad-2");
+          if (each.outcome !== undefined)
+            return { kind: "failed", reason: each.outcome === "refused" ? "other" : each.outcome };
+        }
+        if (command.type === "pairedDevices" && writes > 0 && each.listAfter === "failed")
+          throw new Error("The list didn't come back.");
+        return asked(command as never);
+      }) as typeof bridge.invoke;
+      await typeName("ipad-2", each.typed);
+      const elsewhere = { type: "input", props: { "aria-label": "Search" } };
+      page.activeElement = each.focus === "elsewhere" ? elsewhere : page.body;
+      await save("ipad-2");
+      expect(writes).toBe(each.writes);
+      expect(at.said).toEqual([]);
+      if (each.focus === "field") {
+        expect(within(row("ipad-2")!, "device-rename-input")).toHaveLength(1);
+        expect(focusables.some((node) => node.focused > 0)).toBe(false);
+      } else if (each.focus === "elsewhere") {
+        expect(page.activeElement).toBe(elsewhere);
+        expect(focusables.some((node) => node.focused > 0)).toBe(false);
+      } else if (each.focus === "heading") {
+        expect(focusedNow()).toMatchObject({ id: "paired-devices-title" });
+      } else {
+        renameFocused("ipad-2");
+      }
+    });
+
+  it("#2700: a return not made at once is never made later: focus reaching the page body afterwards, then any drawing, moves nothing", async () => {
+    const at = engine();
+    await mount(at);
+    await typeName("ipad-2", "Hall iPad");
+    at.holdWrites();
+    await save("ipad-2");
+    const elsewhere = { type: "input", props: { "aria-label": "Search" } };
+    page.activeElement = elsewhere;
+    await act(async () => at.release());
+    expect(page.activeElement).toBe(elsewhere);
+    // Later, focus reaches the page body some other way (a dialog closing), and the list is drawn
+    // again for something else: nothing is focused.
+    page.activeElement = page.body;
+    await act(async () => tree!.update(view(at)));
+    await act(async () => tree!.update(view(at)));
+    expect(page.activeElement).toBe(page.body);
+    expect(focusables.some((node) => node.focused > 0)).toBe(false);
+  });
 });

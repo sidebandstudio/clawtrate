@@ -399,3 +399,61 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
   });
 }
+
+// Where the keyboard goes once a device's name field closes (#2700), with the page's own focus.
+test.describe("Settings › Machines › Paired devices: focus after a rename", () => {
+  test.use(
+    contextFor(
+      SIZES.find(({ name }) => name === "1440")!,
+      "dark",
+    ),
+  );
+
+  test("#2700: a confirmed Save, then Escape, then Cancel each put the keyboard on that device's own Rename", async ({
+    page,
+  }) => {
+    const renamed = listed([OWN, PHONE_OLD, PHONE_NEW, { ...IPAD, name: "Kitchen iPad" }]);
+    const { settings, section } = await open(page, [ALL, renamed], [{ kind: "done" }]);
+    await row(section, IPAD.id).getByTestId("device-rename").click();
+    await row(section, IPAD.id).getByTestId("device-rename-input").fill("Kitchen iPad");
+    await page.keyboard.press("Enter");
+    await expect(settings.getByTestId("b-announcer")).toHaveText("Renamed to Kitchen iPad");
+    await expect(row(section, IPAD.id).getByTestId("device-rename")).toBeFocused();
+    for (const close of ["Escape", "Cancel"] as const) {
+      await row(section, PHONE_NEW.id).getByTestId("device-rename").click();
+      await row(section, PHONE_NEW.id).getByTestId("device-rename-input").fill("Nope");
+      if (close === "Escape") await page.keyboard.press("Escape");
+      else await row(section, PHONE_NEW.id).getByRole("button", { name: "Cancel" }).click();
+      await expect(row(section, PHONE_NEW.id).getByTestId("device-rename")).toBeFocused();
+      await expect(settings).toBeVisible();
+    }
+    expect(await sentOf(page, "pairedDeviceRename")).toHaveLength(1);
+  });
+
+  test("#2700: another Settings section shown while the Save is answered: nothing in Paired devices takes the keyboard", async ({
+    page,
+  }) => {
+    const renamed = listed([OWN, PHONE_OLD, PHONE_NEW, { ...IPAD, name: "Kitchen iPad" }]);
+    const { settings, section } = await open(page, [ALL, renamed], [{ held: { kind: "done" } }]);
+    await row(section, IPAD.id).getByTestId("device-rename").click();
+    await row(section, IPAD.id).getByTestId("device-rename-input").fill("Kitchen iPad");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => sentOf(page, "pairedDeviceRename")).toHaveLength(1);
+    await settings
+      .getByRole("button", { name: /^General/ })
+      .first()
+      .click();
+    await expect(settings.getByTestId("paired-devices")).toBeHidden();
+    const before = await page.evaluate(
+      () => document.activeElement?.outerHTML.slice(0, 80) ?? null,
+    );
+    await releaseHeld(page);
+    await page.waitForTimeout(500);
+    const after = await page.evaluate(() => ({
+      html: document.activeElement?.outerHTML.slice(0, 80) ?? null,
+      inPaired: document.activeElement?.closest('[data-testid="paired-devices"]') !== null,
+    }));
+    expect(after.inPaired).toBe(false);
+    expect(after.html).toBe(before);
+  });
+});

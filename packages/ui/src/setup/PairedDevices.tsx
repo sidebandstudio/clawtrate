@@ -147,18 +147,20 @@ export function PairedDevices({
   const heading = useRef<HTMLHeadingElement>(null);
   // Each row's Rename, by its device's id: never by position or name, which two devices can share.
   const renameButtons = useRef(new Map<string, HTMLButtonElement>());
-  // The device whose name field just closed on a confirmed Save or a Cancel: the keyboard goes back
-  // to its Rename, or to the heading once its row is gone.
+  // The device whose name field just closed, however it closed: the keyboard goes back to its
+  // Rename, or to the heading once its row, or the whole list, is gone. Set only together with the
+  // field's closing, and taken in the effect of that same render, the only one that runs it: a later
+  // render for anything else never moves the keyboard.
   const returnTo = useRef<string | null>(null);
   useEffect(() => {
     const id = returnTo.current;
-    if (id === null) return;
     returnTo.current = null;
+    if (editing !== null || id === null) return;
     // Only from where the closed field left it: focus the person put anywhere else stays there.
     const active = document.activeElement;
     if (active !== null && active !== document.body) return;
     (renameButtons.current.get(id) ?? heading.current)?.focus();
-  });
+  }, [editing]);
   // Another connection or grant: nothing open on the last one stays.
   const [shownFor, setShownFor] = useState(boundTo);
   if (shownFor !== boundTo) {
@@ -225,8 +227,10 @@ export function PairedDevices({
     if (lived !== life.current) return;
     // Once the list is in: a refused name keeps the field open to change it; anything else closes
     // it, so what was sent stays on screen until then.
-    if (!(answer.kind === "failed" && answer.reason === "name")) setEditing(null);
-    if (action === "rename" && answer.kind === "done") returnTo.current = pressed.device.id;
+    if (!(answer.kind === "failed" && answer.reason === "name")) {
+      if (action === "rename") returnTo.current = pressed.device.id;
+      setEditing(null);
+    }
     setNote(outcomeNote(answer, action, pressed.device.name, machine, again));
     // Its row gone, the keyboard goes to the list's heading, whatever the list now holds.
     if (action === "remove" && answer.kind !== "failed") heading.current?.focus();
@@ -236,7 +240,8 @@ export function PairedDevices({
     if (busy || editing === null) return;
     const pressed = editing;
     const name = pressed.draft.trim();
-    if (name === pressed.device.name) return setEditing(null);
+    // The same name: closed as Cancel closes it, with nothing sent or said.
+    if (name === pressed.device.name) return cancelRename();
     if (!isDeviceName(name)) {
       setNote({ text: W.refused("name", pressed.device.name, "rename", machine), alert: true });
       return;
