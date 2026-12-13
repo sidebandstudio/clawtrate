@@ -10,6 +10,7 @@ import type {
   Bot,
   ConnectionState,
   EngineAgentKind,
+  FolderRemoval,
   GatewayAccount,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -72,6 +73,11 @@ export function useProvidersSection({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
+  // What became of a removed subscription's folder, said on the list whatever it was, with the
+  // engine it was removed from and that machine's name then: shown only while that engine is.
+  const [removal, setRemoval] = useState<Removal | null>(null);
+  // Each removal pressed, counted: an answer acts only while its removal is the newest one.
+  const removals = useRef(0);
   // The subscriptions whose folder is being confirmed: each Confirm is off until its own answer.
   const [confirming, setConfirming] = useState<ReadonlySet<string>>(new Set());
   // Each Confirm's refusal, by subscription: shown only on its own page, while its folder still
@@ -89,15 +95,26 @@ export function useProvidersSection({
   useEffect(() => {
     shownNow.current = shown;
   });
+  // Another engine connected: a removal sent to the one before, said or still waiting for its
+  // answer, ends here, and holds nothing on this one.
+  const placeSeen = useRef<Place>(connection);
+  useEffect(() => {
+    if (samePlace(placeSeen.current, connection)) return;
+    placeSeen.current = connection;
+    removals.current += 1;
+    setBusy(false);
+    setRemoval(null);
+  }, [connection]);
   const admin = connection.canAdmin;
   // Only the owner's own app says a folder is still theirs.
   const owner = connection.scopes.includes("owner");
   // Another section shown: back to the list, with nothing being edited or asked.
-  if (!open && (shown !== null || editing || asking)) {
+  if (!open && (shown !== null || editing || asking || removal !== null)) {
     setShown(null);
     setEditing(false);
     setAsking(false);
     setError(null);
+    setRemoval(null);
   }
 
   // Opening a page puts focus on its heading; back to the list, on the row that opened it.
@@ -188,6 +205,18 @@ export function useProvidersSection({
     rows.length === 0 && (accounts.status === "loading" || accounts.status === "idle");
   const body = (
     <div className="settings-cards settings-accounts">
+      {removal && samePlace(removal.place, connection) && (
+        <p className="b-hint" role="status" data-testid="removed-folder">
+          {W.folderAfter[removal.folder.outcome](removal.machine)}
+          {removal.folder.home !== undefined &&
+            (removal.folder.outcome === "kept" || removal.folder.outcome === "given") && (
+              <>
+                {" "}
+                <code>{removal.folder.home}</code>
+              </>
+            )}
+        </p>
+      )}
       {loading ? (
         <div aria-busy="true" aria-label="Loading" style={{ marginTop: 16 }}>
           <div className="skeleton" style={{ height: 58, width: "100%" }} />
@@ -265,20 +294,34 @@ export function useProvidersSection({
     const to = on.length === 0 ? undefined : movesTo(account, accounts.accounts);
     const remove = async () => {
       const shownOn = accounts.readOn ?? shownStamp(connection);
+      const mine = (removals.current += 1);
+      const machine = connection.computer ?? "this computer";
+      let place: Place = shownOn;
+      // Its answer acts only while no removal was pressed since and its engine is still the one
+      // connected: never on another machine's screen, its page or its focus.
+      const ours = () =>
+        removals.current === mine && samePlace(place, bridge.getState().connection);
       setBusy(true);
+      setRemoval(null);
       try {
-        await bridge.invoke({
+        const stamp = await screenStamp(bridge, shownOn);
+        place = stamp;
+        const removed = await bridge.invoke({
           type: "disconnectAccount",
           profileId: account.id,
-          stamp: await screenStamp(bridge, shownOn),
+          stamp,
           ...(to === undefined ? {} : { moveBotsTo: to.id }),
         });
+        if (!ours()) return;
+        const folder = removed ? removed.folder : undefined;
+        if (folder !== undefined) setRemoval({ folder, machine, place });
         go(null);
       } catch (failure) {
+        if (!ours()) return;
         setAsking(false);
         failed(failure);
       } finally {
-        setBusy(false);
+        if (removals.current === mine) setBusy(false);
       }
     };
     const startHere = async () => {
@@ -428,8 +471,8 @@ export function useProvidersSection({
             title={W.removeTitle(subscriptionName(account))}
             text={
               to === undefined
-                ? W.signInAgain
-                : `${W.movesTo(on, subscriptionName(to))} ${W.signInAgain}`
+                ? W.keepsFolders
+                : `${W.movesTo(on, subscriptionName(to))} ${W.keepsFolders}`
             }
             action={W.remove}
             busy={busy}
@@ -439,7 +482,7 @@ export function useProvidersSection({
         )}
       </div>
     );
-    // Removing deletes the sign-in folder Clawtrate made for it: asked once, then one write.
+    // Removing it is asked once, then one write; its own folder goes only when nothing is in it.
     function removeButton(describedBy?: string) {
       return (
         <button
@@ -476,6 +519,16 @@ export function useProvidersSection({
     };
   }
 }
+
+/** The engine a screen's write went to: the host's target, and the engine's own id once known. */
+type Place = Pick<ConnectionState, "target" | "gatewayId">;
+
+/** The same engine: one target, and no two different ids (one not named yet is no other). */
+const samePlace = (a: Place, b: Place) =>
+  a.target === b.target && (a.gatewayId === b.gatewayId || !a.gatewayId || !b.gatewayId);
+
+/** A removal's answer: its folder, the machine's name when it was pressed, and its engine. */
+type Removal = { folder: FolderRemoval; machine: string; place: Place };
 
 /**
  * A subscription's row: its name, then its plan, how many bots are on it and whether new bots start

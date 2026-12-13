@@ -3,6 +3,7 @@
 // its rule is broken.
 
 import { describe, expectTypeOf, it } from "vitest";
+import type { FolderRemoval } from "../src/accounts.ts";
 import type { BridgeCommand, BridgeResultByType, BridgeResultFor } from "../src/bridge.ts";
 import type {
   ApprovalsFile,
@@ -460,7 +461,6 @@ type TypeBefore =
   | "chooseSignInAccount"
   | "saveApiKey"
   | "setAccountLabel"
-  | "disconnectAccount"
   | "createBot"
   | "dismissBotCreation"
   | "sendSetupMessage"
@@ -581,6 +581,12 @@ describe("BridgeResultFor", () => {
     expectTypeOf<
       Changed<Extract<BridgeCommand, { type: TypeBefore }> | Narrowed>
     >().toEqualTypeOf<never>();
+  });
+
+  it("answers a removed account with what became of its folder, on the engine", () => {
+    expectTypeOf<
+      BridgeResultFor<Extract<BridgeCommand, { type: "disconnectAccount" }>>
+    >().toEqualTypeOf<{ folder?: FolderRemoval } | void>();
   });
 
   it("has an entry for every command's type", () => {
