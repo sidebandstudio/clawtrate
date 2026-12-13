@@ -9,7 +9,7 @@ import { userInfo } from "node:os";
 import { posix, win32 } from "node:path";
 import type { RequestAnswer, RequestOption } from "../adapter.ts";
 import type { LaunchHost } from "../codex/launch.ts";
-import { cleanText } from "../text.ts";
+import { cleanText, NOT_ONE_LINE } from "../text.ts";
 import { ASK_LABEL_MAX_CHARS, type FormQuestion, type QuestionForm } from "./asks.ts";
 import type { AcpAgent } from "./launch.ts";
 import { isRecord, text } from "./protocol.ts";
@@ -105,6 +105,18 @@ export function openCodeQuestions(request: unknown): QuestionForm | undefined {
 /** The variable OpenCode reads a configuration from, merged over the person's own files. */
 export const OPENCODE_BINDING_VARIABLE = "OPENCODE_CONFIG_CONTENT";
 
+/**
+ * OpenCode's own agents that run as primary ones. Its subagents are left out of the `mode` table,
+ * as OpenCode makes every agent named there a primary one.
+ */
+export const OPENCODE_PRIMARY_AGENTS: readonly string[] = [
+  "build",
+  "plan",
+  "compaction",
+  "title",
+  "summary",
+];
+
 /** OpenCode's own agents, each of which can name a model of its own. */
 export const OPENCODE_AGENTS: readonly string[] = [
   "build",
@@ -122,16 +134,23 @@ export const OPENCODE_AGENTS: readonly string[] = [
  * person's that names another model finds none. Nothing in the person's files changes.
  */
 export function openCodeBinding(model: string): Record<string, string> | undefined {
+  // OpenCode reads `{env:…}` and `{file:…}` in its configuration, this one included: an id is
+  // untrusted text, and one with a brace (or a character that is not one line) is not bound.
+  if (/[{}]/u.test(model) || NOT_ONE_LINE.test(model)) return undefined;
   const slash = model.indexOf("/");
   if (slash <= 0 || slash === model.length - 1) return undefined;
   const provider = model.slice(0, slash);
   const agent = Object.fromEntries(OPENCODE_AGENTS.map((name) => [name, { model }]));
+  // OpenCode merges an older `mode` table into its agents after this binding: its own primary
+  // agents are named there too, so a person's `mode` entry for one of them keeps the model.
+  const mode = Object.fromEntries(OPENCODE_PRIMARY_AGENTS.map((name) => [name, { model }]));
   const binding = {
     model,
     small_model: model,
     enabled_providers: [provider],
     provider: { [provider]: { whitelist: [model.slice(slash + 1)] } },
     agent,
+    mode,
   };
   return { [OPENCODE_BINDING_VARIABLE]: JSON.stringify(binding) };
 }

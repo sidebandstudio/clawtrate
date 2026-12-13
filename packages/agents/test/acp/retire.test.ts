@@ -86,34 +86,82 @@ describe("a process retired for a setting it left unanswered", () => {
     expect(sessionEvents(heard)).toEqual(["ready", "starting retired", "ready retired"]);
   });
 
-  it("retires it too when Stop came first, and the next turn waits for the new process", async () => {
-    const { session, heard, agents, clock } = await restartable(
-      { model: "local/large" },
-      (agent, n) => {
-        if (n === 0) agent.on(SET, undefined);
-      },
-    );
+  it("retires it at Stop when a write is out and unanswered, before the stop is heard", async () => {
+    const { session, heard, agents } = await restartable({ model: "local/large" }, (agent, n) => {
+      if (n === 0) agent.on(SET, undefined);
+    });
     const [old] = agents;
+    let atStop:
+      { status: string | undefined; stops: number; model: string | undefined } | undefined;
     let second: Promise<void> | undefined;
     session.subscribe((event: AgentEvent) => {
-      if (event.type === "turn_ended" && event.turnId === "t1")
-        second = session.startTurn({ turnId: "t2", text: "again", files: [] });
+      if (event.type !== "turn_ended" || event.turnId !== "t1") return;
+      const last = heard.of("session").at(-1);
+      const { settings } = session as unknown as { settings: { model?: { current?: string } } };
+      atStop = { status: last?.status, stops: old!.stops, model: settings.model?.current };
+      // A turn started from the stop goes to the new process, once.
+      second = session.startTurn({ turnId: "t2", text: "again", files: [] });
     });
     const first = session.startTurn({ turnId: "t1", text: "hi", files: [] });
-    await old!.next(SET);
+    const unanswered = await old!.next(SET);
     await session.interruptTurn();
+    expect(atStop).toEqual({ status: "starting", stops: 1, model: undefined });
+    expect(sessionEvents(heard).slice(0, 2)).toEqual(["ready", "starting retired"]);
     expect(heard.of("turn_ended")[0]).toMatchObject({ turnId: "t1", outcome: "stopped" });
-    // The next turn's writes wait behind the unanswered one.
-    await flush();
-    expect(old!.sentOf(SET)).toHaveLength(1);
-    clock.pass(ANSWER_WAIT_MS);
     await first;
     await second;
     await heard.ended("t2");
-    expect(old!.stops).toBe(1);
+    // Its answer, late, reaches no one.
+    unanswered.answer({ configOptions: CONFIG });
+    await flush();
     expect(prompts(old)).toBe(0);
+    expect(agents[1]!.sentOf("session/load")).toHaveLength(1);
     expect(prompts(agents[1])).toBe(1);
     expect(heard.of("turn_ended")[1]).toMatchObject({ turnId: "t2", outcome: "finished" });
+  });
+
+  it("is not relaunched when the session is closed from the stop's end", async () => {
+    const { session, heard, agents } = await restartable({ model: "local/large" }, (agent, n) => {
+      if (n === 0) agent.on(SET, undefined);
+    });
+    session.subscribe((event: AgentEvent) => {
+      if (event.type === "turn_ended") void session.close();
+    });
+    const first = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await agents[0]!.next(SET);
+    await session.interruptTurn();
+    await first;
+    await flush();
+    expect(agents).toHaveLength(1);
+    expect(heard.events.at(-1)).toMatchObject({ type: "session", status: "closed" });
+    expect(prompts(agents[0])).toBe(0);
+  });
+
+  it.each([
+    ["before any write went out", "none"],
+    ["after its write was answered", "answered"],
+    ["after its prompt went out", "prompted"],
+  ])("is not retired by a Stop %s", async (_, when) => {
+    const { session, heard, agents } = await restartable(
+      { model: when === "none" ? "local/small" : "local/large" },
+      (agent) => {
+        if (when === "prompted") agent.on("session/prompt", undefined);
+      },
+    );
+    const [only] = agents;
+    const first = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    if (when === "prompted") {
+      const prompt = await only!.next("session/prompt");
+      const stopping = session.interruptTurn();
+      prompt.answer({ stopReason: "cancelled" });
+      await stopping;
+    } else await session.interruptTurn();
+    await first;
+    expect(heard.of("turn_ended")).toMatchObject([{ turnId: "t1", outcome: "stopped" }]);
+    expect(only!.stops).toBe(0);
+    expect(sessionEvents(heard)).toEqual(["ready"]);
+    expect(agents).toHaveLength(1);
+    expect(prompts(only)).toBe(when === "prompted" ? 1 : 0);
   });
 
   it("retires it when a mode change goes unanswered, and the next turn sets the mode on the new process", async () => {
@@ -149,6 +197,11 @@ describe("a process retired for a setting it left unanswered", () => {
     await first;
     await heard.next((event) => event.type === "session" && event.status === "closed");
     expect(sessionEvents(heard)).toEqual(["ready", "starting retired", "closed retired"]);
+    // Nothing of the old process: its model, or how it was opened.
+    expect(heard.of("session").slice(1)).toEqual([
+      { type: "session", status: "starting", retired: true, agentSessionId: SESSION },
+      { type: "session", status: "closed", retired: true, agentSessionId: SESSION },
+    ]);
     expect(agents[1]!.sentOf("session/new")).toEqual([]);
     expect(agents[1]!.stops).toBe(1);
     expect(agents.map(prompts)).toEqual([0, 0]);
@@ -182,6 +235,38 @@ describe("a process retired for a setting it left unanswered", () => {
     expect(agents[1]!.sentOf(SET)).toMatchObject([{ params: { value: "local/large" } }]);
     expect(JSON.stringify(heard.events)).not.toContain("from the old process");
     expect(agents.map(prompts)).toEqual([0, 1]);
+  });
+});
+
+describe("a session whose conversation cannot be opened again", () => {
+  it("ends every turn it started, and starts none from a turn's end", async () => {
+    const { session, heard, agents, clock } = await restartable(
+      { model: "local/large" },
+      (agent, n) => {
+        if (n === 0) agent.on(SET, undefined);
+        else agent.on("session/load", (call) => call.fail(-32603, "gone"));
+      },
+    );
+    const refused: string[] = [];
+    session.subscribe((event: AgentEvent) => {
+      if (event.type === "turn_ended")
+        session
+          .startTurn({ turnId: `after ${event.turnId}`, text: "x", files: [] })
+          .catch((error: Error) => {
+            refused.push(error.message);
+          });
+    });
+    // The first turn's write goes unanswered; a second turn waits for the replacement.
+    const first = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await agents[0]!.next(SET);
+    clock.pass(ANSWER_WAIT_MS);
+    await first;
+    await heard.next((event) => event.type === "session" && event.status === "closed");
+    await flush();
+    const started = heard.of("turn_started").map((event) => event.turnId);
+    const ended = heard.of("turn_ended").map((event) => event.turnId);
+    expect(ended).toEqual(started);
+    expect(refused.length).toBeGreaterThan(0);
   });
 });
 
@@ -250,6 +335,27 @@ describe("an older agent's model list after a mode change", () => {
     expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
     expect(agents.map(prompts)).toEqual([0, 1]);
     expect(agents[1]!.sentOf(SET)).toEqual([]);
+  });
+
+  it("is not reloaded for a turn stopped during its mode change", async () => {
+    const { session, heard, agents } = await restartable(
+      { model: "p/a", mode: "plan" },
+      (agent, n) => {
+        listing("plan")(agent);
+        if (n === 0) agent.on(SET, undefined);
+      },
+    );
+    const first = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    const write = await agents[0]!.next(SET);
+    const stopping = session.interruptTurn();
+    // Answered before Stop is handled: the write is resolved, and the turn is still stopped.
+    write.answer({ configOptions: [{ ...CONFIG[1]!, currentValue: "plan" }] });
+    await stopping;
+    await first;
+    await flush();
+    expect(heard.of("turn_ended")).toMatchObject([{ turnId: "t1", outcome: "stopped" }]);
+    expect(agents).toHaveLength(1);
+    expect(prompts(agents[0])).toBe(0);
   });
 
   it("refuses the turn in plain words, sending nothing, when the new process still leaves it unknown", async () => {

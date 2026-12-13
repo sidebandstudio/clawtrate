@@ -61,6 +61,8 @@ interface Turn {
   dispatched: boolean;
   /** `session/cancel` was sent. */
   stopping: boolean;
+  /** Stop was asked before its prompt was sent: nothing more is written or sent for it. */
+  stopWanted: boolean;
   readonly ended: Promise<void>;
   readonly settle: () => void;
 }
@@ -73,6 +75,7 @@ const newTurn = (id: string): Turn => {
     updates: new TurnUpdates(id),
     dispatched: false,
     stopping: false,
+    stopWanted: false,
     ended,
     settle,
   };
@@ -114,6 +117,10 @@ export class AcpSession implements AgentSession {
   /** The settings being written, one after another: a later write waits for those before it. */
   #writing: Promise<unknown> = Promise.resolve();
   #inFlight = 0;
+  /** Settings written and not answered yet. */
+  #writes = 0;
+  /** A restore failed: no turn starts while the session closes. */
+  #notReady = false;
   /** How many `config_option_update`s arrived: an answer to a set they overtook is older. */
   #configUpdates = 0;
   /** The session's mode as the person chose it, set again before each prompt. */
@@ -225,10 +232,13 @@ export class AcpSession implements AgentSession {
     this.#rpc.detach();
     this.#process.stop();
     this.#forgetAll();
-    this.#emit({ ...this.#state, status: "starting", retired: true });
-    // Closed by a listener of that event: nothing is started again.
+    this.#emit(this.#retiredEvent("starting"));
+    // Closed by a listener of that event: nothing is started again. Otherwise the new process
+    // starts a moment later, so a close from what follows (a turn's end) still wins.
     if (this.#isClosed()) return;
-    this.#restoring = this.#restore().finally(() => (this.#restoring = null));
+    this.#restoring = Promise.resolve()
+      .then(() => this.#restore())
+      .finally(() => (this.#restoring = null));
   }
 
   /**
@@ -268,8 +278,10 @@ export class AcpSession implements AgentSession {
     } catch {
       this.#rpc.detach();
       this.#process.stop();
+      // No turn may start from here: the one waiting ends, and the session closes.
+      this.#notReady = true;
       if (this.#turn) this.#end(this.#turn, { failure: this.#notRestored() });
-      this.#emit({ ...this.#state, status: "closed", retired: true });
+      this.#emit(this.#retiredEvent("closed"));
     }
   }
 
@@ -281,7 +293,18 @@ export class AcpSession implements AgentSession {
   #notRestored(): TurnFailure {
     return {
       kind: "process_ended",
-      message: `${this.#agent.name} was restarted after a setting went unanswered, and the conversation could not be opened again`,
+      message: `${this.#agent.name} was restarted because its settings could not be confirmed, and the conversation could not be opened again`,
+    };
+  }
+
+  /** A retired process's session event: what is known now, and nothing of the old process. */
+  #retiredEvent(status: "starting" | "closed"): SessionEvent {
+    const sessionId = this.#sessionId;
+    return {
+      type: "session",
+      status,
+      retired: true,
+      ...(sessionId === null ? {} : { agentSessionId: sessionId }),
     };
   }
 
@@ -300,13 +323,26 @@ export class AcpSession implements AgentSession {
    * or running it is only kept, and the next turn sets and confirms it before its prompt.
    */
   async setMode(value: string): Promise<void> {
-    if (!this.#settings.mode) throw new Error(`${this.#agent.name} offers no mode to set`);
+    const mode = this.#settings.mode;
+    if (!mode) throw new Error(`${this.#agent.name} offers no mode to set`);
+    if (!mode.values.includes(value)) throw new Error(this.#unlisted("mode", value));
+    // While a turn is under way the mode is kept for the next one, which sets and confirms it.
+    if (this.#turn) {
+      this.#mode = value;
+      return;
+    }
+    try {
+      await this.#serially(async () => {
+        if (this.#restoring || this.#state.status === "closed") await this.#onCurrent();
+        await this.#set("mode", value);
+      });
+    } catch (error) {
+      // Unanswered, it may have taken effect: kept, and set again and confirmed before a prompt.
+      // Refused, it is not kept, and the mode chosen before stays the one asked for.
+      if (error instanceof AcpNoAnswerError) this.#mode = value;
+      throw error;
+    }
     this.#mode = value;
-    if (this.#turn) return;
-    await this.#serially(async () => {
-      if (this.#restoring || this.#state.status === "closed") await this.#onCurrent();
-      await this.#set("mode", value);
-    });
   }
 
   subscribe(listener: (event: AgentEvent) => void): () => void {
@@ -319,7 +355,8 @@ export class AcpSession implements AgentSession {
   async startTurn(input: TurnInput): Promise<void> {
     // While a retired process is being replaced, a turn waits for the new one.
     const { status } = this.#state;
-    const ready = status === "ready" || (status === "starting" && this.#restoring !== null);
+    const restoring = status === "starting" && this.#restoring !== null;
+    const ready = !this.#notReady && (status === "ready" || restoring);
     if (!ready || !this.#sessionId) throw new Error("the session is not ready");
     if (this.#turn) throw new Error(`turn ${this.#turn.id} is still running`);
     const turn = newTurn(input.turnId);
@@ -332,6 +369,7 @@ export class AcpSession implements AgentSession {
     const failed = await this.#serially(() => this.#applyChoice(plan.wanted, turn));
     // Stopped, or closed, while it was being set up.
     if (this.#turn !== turn) return;
+    if (turn.stopWanted) return this.#end(turn, { outcome: "stopped" });
     if (failed !== undefined) return this.#end(turn, { failure: failed });
     // From here to the prompt's write nothing is awaited, so no update can come between them.
     const refused = this.#confirmed(plan.wanted);
@@ -364,6 +402,15 @@ export class AcpSession implements AgentSession {
   async interruptTurn(): Promise<void> {
     const turn = this.#turn;
     if (!turn) return;
+    if (!turn.dispatched) turn.stopWanted = true;
+    if (!turn.dispatched && this.#writes > 0) {
+      // What has already arrived is read first: a write answered by now was answered.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      if (this.#turn !== turn) return;
+      // A write still unanswered may be applied later, in an order nothing proves: the process
+      // is retired before the turn is said to have stopped.
+      if (!turn.dispatched && this.#writes > 0) this.#retire();
+    }
     // Before its prompt is sent it ends now, and no further setting is written for it.
     if (!turn.dispatched) return this.#end(turn, { outcome: "stopped" });
     if (!turn.stopping) {
@@ -474,7 +521,8 @@ export class AcpSession implements AgentSession {
     const agent = this.#agent.name;
     const refused = (message: string) => ({ refused: { kind: "model_refused" as const, message } });
     const { choice } = input;
-    if (choice?.fast === true) return refused(`${agent} has no faster mode`);
+    const fast = choice === undefined ? this.#input.fast : choice.fast;
+    if (fast === true) return refused(`${agent} has no faster mode`);
     const held = this.#heldTo;
     if (held === null)
       return refused(
@@ -505,7 +553,9 @@ export class AcpSession implements AgentSession {
       // a new load. Once a turn, the conversation is opened again on a new process for it.
       const model = wanted.find(([name]) => name === "model")?.[1];
       const listed = this.#settings.model;
-      if (model !== undefined && listed?.route === "model-list" && listed.current === undefined) {
+      const unknown = listed?.route === "model-list" && listed.current === undefined;
+      // Only for the turn still under way: a stopped one starts nothing.
+      if (this.#turn === turn && !turn.stopWanted && model !== undefined && unknown) {
         this.#retire();
         if (this.#restoring || this.#state.status === "closed") await this.#onCurrent();
         await this.#setEach(wanted, turn);
@@ -525,7 +575,7 @@ export class AcpSession implements AgentSession {
    */
   async #setEach(wanted: Wanted, turn: Turn): Promise<void> {
     for (const [name, value] of wanted) {
-      if (this.#turn !== turn) return;
+      if (this.#turn !== turn || turn.stopWanted) return;
       if (name === "model" && this.#settings.model?.route === "model-list") continue;
       if (value !== undefined && value !== this.#settings[name]?.current)
         await this.#set(name, value);
@@ -573,6 +623,7 @@ export class AcpSession implements AgentSession {
     // Nothing updates an older agent's model list: once any setting is sent, its model is unknown.
     this.#forget(this.#settings.model?.route === "model-list" ? "model" : undefined);
     let answer: SessionSetup | null;
+    this.#writes += 1;
     try {
       answer = await this.#rpc.request<SessionSetup | null>(method, params);
     } catch (error) {
@@ -583,6 +634,8 @@ export class AcpSession implements AgentSession {
       // before the caller hears of it.
       if (error instanceof AcpNoAnswerError) this.#retire();
       throw error;
+    } finally {
+      this.#writes -= 1;
     }
     if (
       this.#configUpdates === updatesBefore &&

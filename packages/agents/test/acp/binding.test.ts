@@ -69,6 +69,12 @@ describe("the program", () => {
       enabled_providers: ["local"],
       provider: { local: { whitelist: ["small"] } },
       agent: Object.fromEntries(OPENCODE_AGENTS.map((name) => [name, { model: "local/small" }])),
+      mode: Object.fromEntries(
+        ["build", "plan", "compaction", "title", "summary"].map((name) => [
+          name,
+          { model: "local/small" },
+        ]),
+      ),
     });
     expect(OPENCODE_AGENTS).toEqual(
       expect.arrayContaining(["build", "plan", "title", "summary", "compaction"]),
@@ -90,6 +96,13 @@ describe("the program", () => {
     );
     expect(acp.sent).toEqual([]);
     expect(openCodeBinding("local/")).toBeUndefined();
+    // OpenCode expands `{env:…}` and `{file:…}` in its configuration: never in a bound id.
+    for (const model of ["local/{env:HOME}", "{file:/etc/hosts}/x", "local/a}b", "local/a\nb"]) {
+      const refused = new ScriptedAcp();
+      await expect(open({ model }, refused)).rejects.toThrow("cannot be held to the model");
+      expect(refused.sent).toEqual([]);
+      expect(openCodeBinding(model)).toBeUndefined();
+    }
     expect(openCodeBinding("/small")).toBeUndefined();
   });
 
@@ -291,34 +304,51 @@ describe("a process started with no model chosen", () => {
 });
 
 describe("the model a process is held to", () => {
-  it("is the one it was started with, whatever the caller's object says later", async () => {
+  it("is the one it was started with, though the caller's object changes while it opens", async () => {
     const acp = new ScriptedAcp();
     acp.on("session/prompt", (call) => call.answer({ stopReason: "end_turn" }));
-    const adapter = new AcpAdapter({
-      agent: OPENCODE,
-      version: "1",
-      clock: new ManualClock(),
-      host: NO_FILES,
-      start: () => acp.process,
-    });
     const given: OpenSessionInput = {
       cwd: "/work",
       instructions: "",
       env: {},
       model: "local/small",
     };
+    const change = (model: string) => ((given as { model?: string }).model = model);
+    const launched: ProgramLaunch[] = [];
+    const answerInit = acp.process;
+    acp.on("initialize", (call) => {
+      // Changed while the session waits for the handshake.
+      change("local/large");
+      call.answer({
+        protocolVersion: 1,
+        agentCapabilities: OPENCODE_CAPABILITIES,
+        agentInfo: { name: "OpenCode", version: "1.19.6" },
+      });
+    });
+    const adapter = new AcpAdapter({
+      agent: OPENCODE,
+      version: "1",
+      clock: new ManualClock(),
+      host: NO_FILES,
+      start: (launch) => {
+        launched.push(launch);
+        // And changed again as the program starts.
+        change("other/model");
+        return answerInit;
+      },
+    });
     const session = await adapter.openSession(given);
     const heard = new Heard(session);
-    (given as { model?: string }).model = "local/large";
+    expect(JSON.parse(launched[0]!.env.OPENCODE_CONFIG_CONTENT!).model).toBe("local/small");
+    await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await heard.ended("t1");
     await session.startTurn({
-      turnId: "t1",
+      turnId: "t2",
       text: "hi",
       files: [],
       choice: { model: "local/large", fast: false },
     });
-    expect(await heard.ended("t1")).toMatchObject({ failure: { kind: "model_refused" } });
-    await session.startTurn({ turnId: "t2", text: "hi", files: [] });
-    await heard.ended("t2");
+    expect(await heard.ended("t2")).toMatchObject({ failure: { kind: "model_refused" } });
     expect(acp.sentOf(SET_OPTION)).toEqual([]);
     expect(acp.sentOf("session/prompt")).toHaveLength(1);
   });
@@ -364,5 +394,41 @@ describe("the program's reported version", () => {
     expect(failed).not.toBeInstanceOf(UnsupportedVersionError);
     expect((failed as Error).message).toContain("crashed");
     expect(acp.sent.map((frame) => frame.method)).toEqual(["initialize"]);
+  });
+});
+
+describe("a session's own choices", () => {
+  it("refuses a faster mode asked for when it opened, as a turn's own", async () => {
+    const { session, heard, acp } = await open({ fast: true });
+    await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    expect(await heard.ended("t1")).toMatchObject({
+      failure: { kind: "model_refused", message: "OpenCode has no faster mode" },
+    });
+    expect(acp.sentOf("session/prompt")).toEqual([]);
+  });
+
+  it.each([
+    ["one it does not list", "bogus", undefined],
+    ["one it refuses", "plan", -32602],
+  ])("keeps no mode change refused, %s, so later turns run", async (_, value, code) => {
+    const acp = new ScriptedAcp();
+    // It refuses the mode, and confirms any other setting.
+    if (code !== undefined)
+      acp.on(SET_OPTION, (call) => {
+        const { configId, value } = call.params as { configId: string; value: string };
+        if (configId === "mode") return call.fail(code, "not now");
+        call.answer({
+          configOptions: CONFIG.map((option) =>
+            option.id === configId ? { ...option, currentValue: value } : option,
+          ),
+        });
+      });
+    const { session, heard } = await open({}, acp);
+    acp.on("session/prompt", (call) => call.answer({ stopReason: "end_turn" }));
+    const setMode = (session as unknown as { setMode(v: string): Promise<void> }).setMode;
+    await expect(setMode.call(session, value)).rejects.toThrow();
+    await session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
+    expect(acp.sentOf("session/prompt")).toHaveLength(1);
   });
 });

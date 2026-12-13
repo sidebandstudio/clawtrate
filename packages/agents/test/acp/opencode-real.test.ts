@@ -187,6 +187,17 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
   let adapter: AcpAdapter;
   const open: AgentSession[] = [];
   let from = 0;
+  /** The profile's own settings, as a person's could be. */
+  let profile: Record<string, unknown> = {};
+  let profiles = 0;
+
+  /** The environment of a profile whose settings are the suite's with `extra` over them. */
+  const profileWith = (extra: Record<string, unknown>): Record<string, string> => {
+    const folder = join(root, `config-${++profiles}`);
+    mkdirSync(join(folder, "opencode"), { recursive: true });
+    writeFileSync(join(folder, "opencode/opencode.json"), JSON.stringify({ ...profile, ...extra }));
+    return { ...base.env, XDG_CONFIG_HOME: folder };
+  };
 
   beforeAll(async () => {
     root = realpathSync(mkdtempSync(join(tmpdir(), "clawtrate-opencode-")));
@@ -195,28 +206,26 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
     const port = await listen(providers.server);
     const toolsPort = await listen(tools.server);
     // The profile's own settings, as a person's could be: every helper sent somewhere else.
-    writeFileSync(
-      join(root, "config/opencode/opencode.json"),
-      JSON.stringify({
-        provider: { alpha: provider("alpha", port), bravo: provider("bravo", port) },
-        model: "alpha/small",
-        small_model: "alpha/large",
-        agent: {
-          title: { model: "alpha/small" },
-          summary: { model: "alpha/large" },
-          compaction: { model: "alpha/small" },
-          reviewer: {
-            description: "Reviews a change",
-            mode: "subagent",
-            model: "bravo/large",
-            prompt: "You review changes.",
-          },
+    profile = {
+      provider: { alpha: provider("alpha", port), bravo: provider("bravo", port) },
+      model: "alpha/small",
+      small_model: "alpha/large",
+      agent: {
+        title: { model: "alpha/small" },
+        summary: { model: "alpha/large" },
+        compaction: { model: "alpha/small" },
+        reviewer: {
+          description: "Reviews a change",
+          mode: "subagent",
+          model: "bravo/large",
+          prompt: "You review changes.",
         },
-        autoupdate: false,
-        share: "disabled",
-        permission: { bash: "ask" },
-      }),
-    );
+      },
+      autoupdate: false,
+      share: "disabled",
+      permission: { bash: "ask" },
+    };
+    writeFileSync(join(root, "config/opencode/opencode.json"), JSON.stringify(profile));
     // And the project's own, read as well: its title on the other provider.
     writeFileSync(
       join(root, "work/opencode.json"),
@@ -356,6 +365,33 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
     expect(routes().filter((request) => request.route !== CHOSEN)).toEqual([]);
     await session.close();
   }, 60_000);
+
+  // OpenCode merges an older `mode` table into its agents after the binding; the binding names
+  // its own primary agents there too, and keeps to one provider and one model of it.
+  it.each([
+    ["on the other provider", { build: "alpha/large", plan: "alpha/small", title: "alpha/large" }],
+    ["on the chosen provider's other model", { build: "bravo/large", title: "bravo/large" }],
+  ])(
+    "holds a profile's older mode entries %s to the chosen model, title included",
+    async (_, modes) => {
+      providers.replies.push({ say: ["Held."] });
+      const mode = Object.fromEntries(
+        Object.entries(modes).map(([name, model]) => [name, { model }]),
+      );
+      const { session, heard } = await start({ env: profileWith({ mode }) });
+      await session.startTurn({ turnId: "t1", text: words("Hello under older modes"), files: [] });
+      expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
+      expect(routes()).toEqual(
+        expect.arrayContaining([
+          { route: CHOSEN, purpose: "title", carriesPrompt: true },
+          { route: CHOSEN, purpose: "response", carriesPrompt: true },
+        ]),
+      );
+      expect(routes().filter((request) => request.route !== CHOSEN)).toEqual([]);
+      await session.close();
+    },
+    60_000,
+  );
 
   it("calls the engine's tool over HTTP with its token", async () => {
     providers.replies.push(
