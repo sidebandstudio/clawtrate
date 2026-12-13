@@ -124,6 +124,22 @@ function lineUndone(record: TaskRecord, match: (line: NonNullable<Message["line"
   };
 }
 
+/**
+ * A bot message begins now, or a steer is sent into its turn now, after every item its turn holds
+ * (`TaskRecord.begun`), unless the record already knows the message: then where it began is known
+ * already, or not at all.
+ */
+export function begin(record: TaskRecord, messageId: string, turnId: string): TaskRecord {
+  if (
+    record.begun?.[messageId] !== undefined ||
+    record.live[messageId] !== undefined ||
+    record.messages.some((message) => message.id === messageId)
+  )
+    return record;
+  const items = record.items.filter((item) => item.turnId === turnId).map((item) => item.ordinal);
+  return { ...record, begun: { ...record.begun, [messageId]: Math.max(0, ...items) } };
+}
+
 /** One an event kind; the kinds a transcript doesn't draw are left out. */
 export const PROJECT: Record<string, Projector> = {
   "message.sent"(record, event) {
@@ -151,7 +167,11 @@ export const PROJECT: Record<string, Projector> = {
       ordinal: Number(payload.ordinal),
       ...callsBeforeOf(payload.callsBefore),
     };
-    const next = { ...record, messages: [...record.messages, message].sort(byOrdinal) };
+    const at =
+      message.status === "steered" && message.turnId !== null
+        ? begin(record, message.id, message.turnId)
+        : record;
+    const next = { ...at, messages: [...at.messages, message].sort(byOrdinal) };
     const { startsTurn } = payload;
     return typeof startsTurn === "string" ? queue(next, event, startsTurn, message.id) : next;
   },
@@ -396,6 +416,7 @@ export const PROJECT: Record<string, Projector> = {
     const id = text(payload, "messageId");
     const known = record.messages.find((message) => message.id === id);
     if (known?.status === "whole") return record;
+    const begun = begin(record, id, text(payload, "turnId"));
     const message: Message = {
       id,
       taskId: event.taskId ?? "",
@@ -416,7 +437,7 @@ export const PROJECT: Record<string, Projector> = {
       ...callsBeforeOf(payload.callsBefore ?? known?.callsBefore),
     };
     const others = record.messages.filter((each) => each.id !== id);
-    return { ...record, messages: [...others, message].sort(byOrdinal) };
+    return { ...begun, messages: [...others, message].sort(byOrdinal) };
   },
   "item.changed"(record, event) {
     const { payload } = event;
