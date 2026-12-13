@@ -708,6 +708,12 @@ export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
   },
   "subscription.home.changed"(db, event) {
     db.prepare("UPDATE subscriptions SET home_changed = 1 WHERE id = ?").run(idOf(event.payload));
+    // The models it offered were the folder's that is gone: neither a confirm of the one now
+    // there nor a restart gives them back. A bot's own choice of model is its own, and stays.
+    db.prepare(
+      `UPDATE subscription_state SET models_json = NULL, models_at = NULL, models_seen_json = NULL
+       WHERE subscription_id = ?`,
+    ).run(idOf(event.payload));
   },
   "subscription.home.confirmed"(db, event) {
     db.prepare("UPDATE subscriptions SET home_identity = ?, home_changed = 0 WHERE id = ?").run(

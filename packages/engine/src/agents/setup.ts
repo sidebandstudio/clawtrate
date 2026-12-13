@@ -569,6 +569,11 @@ const sameEnv = (
 const CLOSING = { refused: "The engine is closing." };
 /** Every refusal of a code that is not about the code itself: it tells nothing of the sign-in. */
 const NO_CODE_WAITED = { refused: "No sign-in of yours is waiting for a code." };
+/**
+ * A named subscription's look whose folder was replaced before it answered: nothing is said of
+ * the folder now there, and nothing is started on it.
+ */
+const STALE_LOOK = { state: "unchecked", checkFailed: "could-not-look", finished: false } as const;
 const NOT_A_CODE = { refused: "That is not a code the sign-in can take." };
 const NOT_YOURS = { refused: "No sign-in of yours is running." };
 const AWAY_ELSEWHERE = { refused: "A sign-in from another computer is agent.sign-in.away." };
@@ -609,6 +614,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     }
     return seen;
   };
+  /** What shares a look: a default by its id; a named one by its id and the folder it is of. */
+  const lookKey = (target: Target): string =>
+    target.home === undefined ? target.id : `${target.id}\u0000${target.identity ?? ""}`;
+  /** A named target whose folder is no longer the one it was checked on. */
+  const stale = (target: Target): boolean =>
+    target.home !== undefined && currentFolder(target.id)?.identity !== (target.identity ?? null);
   const looks = new Map<string, Promise<LookResult>>();
   /** Defaults with a look under way that a client asked for: they show `looking`. */
   const showing = new Set<BotAgent>();
@@ -757,7 +768,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       showing.add(target.agent);
       changed();
     }
-    const running = looks.get(target.id);
+    const key = lookKey(target);
+    const running = looks.get(key);
     if (running !== undefined) return running;
     /** What a look that did not finish answers: the state the last finished one gave, if any. */
     const unfinished = (checkFailed: CheckFailure): LookResult => {
@@ -828,19 +840,21 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         closing.signal.removeEventListener("abort", stop);
       }
     })();
-    looks.set(target.id, looking);
+    looks.set(key, looking);
     void looking.then(({ finished, models, read, facts, chosen, ...looked }) => {
-      looks.delete(target.id);
+      // Only its own: a look of a folder confirmed since may be under way under another key.
+      if (looks.get(key) === looking) looks.delete(key);
       if (closed) return;
+      // A named one's folder replaced while it looked: nothing of it is kept, its models included.
+      if (stale(target)) return changed();
       const lookedAt = clock.now();
       // A finished look that read the models replaces the list kept, an empty answer included.
       if (finished && read === true)
         keepModels(target.id, models ?? null, facts ?? null, chosen === true);
       if (!isDefault) {
-        // Kept only as the look of the folder it began on, and only while that is still the one.
-        const identity = target.identity ?? null;
-        if (finished && currentFolder(target.id)?.identity === identity)
-          named.set(target.id, { ...looked, lookedAt, identity });
+        // Kept as the look of the folder it began on, which is still the one.
+        if (finished)
+          named.set(target.id, { ...looked, lookedAt, identity: target.identity ?? null });
         changed();
         return;
       }
@@ -853,7 +867,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       defaults.set(target.agent, { ...looked, lookedAt, installUnfinished, finished });
       changed();
     });
-    return looking;
+    // Its answer is of the folder it began on: once another is confirmed, its caller learns only
+    // that the folder is not the one it looked at.
+    return looking.then((result) => (stale(target) ? STALE_LOOK : result));
   };
 
   const keepModels = (
@@ -1179,6 +1195,11 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       .signInLaunch?.(away ? { ...given, away } : given)
       .catch(() => undefined);
     if (going.over || closed) return { result: "failed", reason: "could-not-start" };
+    // Never started on a folder other than the one checked.
+    if (stale(target)) {
+      release();
+      return { result: "failed", reason: "could-not-start" };
+    }
     if (launch === undefined) {
       release();
       return { result: "failed", reason: "not-found" };

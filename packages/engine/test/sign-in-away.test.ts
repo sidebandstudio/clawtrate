@@ -914,13 +914,19 @@ describe("a named subscription's sign-in is of its own folder", () => {
       deciders: subscriptionDeciders({ engineHome: cwd }),
     });
     const clock = manualClock();
-    const state = { answer: { found: true, signedIn: false } as Record<string, unknown>, looks: 0 };
+    const state = {
+      answer: { found: true, signedIn: false } as Record<string, unknown>,
+      looks: 0,
+      /** Each look takes the first of these, when there is one, and answers when it is let go. */
+      held: [] as Promise<Record<string, unknown>>[],
+    };
     const adapter = {
       kind: "claude",
       look: async () => {
         state.looks += 1;
-        return state.answer;
+        return (await state.held.shift()) ?? state.answer;
       },
+      signInLaunch: async () => undefined,
     } as unknown as AgentAdapter;
     const work = createAgentWork({
       record,
@@ -928,7 +934,14 @@ describe("a named subscription's sign-in is of its own folder", () => {
       env: {},
       cwd,
       clock,
+      setUp: { home: cwd, platform: "darwin" } as never,
     });
+    /** The next look waits until `answer` is called with what it says. */
+    const hold = () => {
+      let answer: (said: Record<string, unknown>) => void = () => {};
+      state.held.push(new Promise((resolve) => (answer = resolve)));
+      return answer;
+    };
     onTestFinished(() => work.close());
     const home = join(realpathSync(tempDir("named-folder-")), "work");
     mkdirSync(home);
@@ -945,8 +958,180 @@ describe("a named subscription's sign-in is of its own folder", () => {
       work.callers["agents.look"]!({ subscription: id }, new AbortController().signal);
     let told = 0;
     work.subscribe(() => (told += 1));
-    return { record, clock, state, home, id, row, signIn, look, told: () => told };
+    /** Its folder replaced at the same path by a fresh, empty one, which is then confirmed. */
+    const replace = async () => {
+      renameSync(home, `${home}-old-${clock.now()}`);
+      mkdirSync(home);
+      clock.jump(1);
+      expect(await look()).toMatchObject({ refused: expect.stringMatching(/moved or changed/) });
+      record.commit({
+        id: `confirm-${clock.now()}`,
+        kind: "subscription.home.confirm",
+        payload: { subscriptionId: id },
+        at: clock.now(),
+      });
+    };
+    const models = () =>
+      record.view((view) => view.subscriptionState(id)?.models ?? null) as string | null;
+    const signInAway = () =>
+      work.callers["agent.sign-in.away"]!({ subscription: id }, new AbortController().signal);
+    return {
+      record,
+      clock,
+      state,
+      home,
+      id,
+      row,
+      signIn,
+      look,
+      hold,
+      replace,
+      models,
+      signInAway,
+      told: () => told,
+    };
   }
+
+  const readyOn = (model: string) => ({
+    found: true,
+    signedIn: true,
+    plan: "max",
+    models: [{ id: model, name: model }],
+  });
+  /** Found, with a model list, and nothing said of its sign-in: a list is kept for it. */
+  const unknownOn = (model: string) => ({ found: true, models: [{ id: model, name: model }] });
+  const listed = (kept: string | null) =>
+    kept === null ? null : (JSON.parse(kept) as { id: string }[]).map((model) => model.id);
+
+  for (const order of [
+    "the old folder's look answers first",
+    "the new folder's look answers first",
+  ]) {
+    it(`a look of the folder replaced while it ran says nothing of the new one: ${order}`, async () => {
+      const e = named();
+      const answerA = e.hold();
+      const onA = e.look();
+      await e.replace();
+      expect(e.signIn()).toMatchObject({ state: "unchecked" });
+      const answerB = e.hold();
+      const onB = e.look();
+      // A sign-in asked for now is of the new folder: it shares the new folder's look.
+      const away = e.signInAway();
+      const first = order.startsWith("the old") ? answerA : answerB;
+      const second = first === answerA ? answerB : answerA;
+      first(first === answerA ? readyOn("model-a") : unknownOn("model-b"));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      second(second === answerA ? readyOn("model-a") : unknownOn("model-b"));
+      // The old folder's caller learns nothing of either folder; the new one's gets its own.
+      expect(await onA).toMatchObject({ value: { state: "unchecked" } });
+      expect(await onB).toMatchObject({ value: { state: "unknown" } });
+      // Never "already" from the old folder: the new one is looked at, and says nothing either way.
+      expect(await away).toEqual({ value: { result: "failed", reason: "not-found" } });
+      expect(listed(e.models())).toEqual(["model-b"]);
+      expect(e.signIn()).toMatchObject({ state: "unknown" });
+      expect(e.signIn()?.plan).toBeUndefined();
+      // The old folder's look and one of the new folder's ran: its call and the sign-in shared it.
+      expect(e.state.looks).toBe(2);
+    });
+  }
+
+  it("a replaced folder's models are not offered again: not after the confirmation, a restart or a failed look", async () => {
+    const cwd = realpathSync(tempDir("named-home-"));
+    const path = recordPath();
+    const home = join(realpathSync(tempDir("named-folder-")), "work");
+    mkdirSync(home);
+    let failing = false;
+    const adapter = {
+      kind: "claude",
+      look: async () => {
+        if (failing) throw new Error("could not look");
+        return {
+          found: true,
+          signedIn: true,
+          plan: "max",
+          models: [{ id: "alpha-model", name: "Alpha" }],
+        };
+      },
+    } as unknown as AgentAdapter;
+    const clock = manualClock();
+    const open = () => {
+      const record = testRecord(path, { deciders: subscriptionDeciders({ engineHome: cwd }) });
+      const work = createAgentWork({
+        record,
+        agents: new Map([["claude", adapter]]),
+        env: {},
+        cwd,
+        clock,
+      });
+      onTestFinished(() => work.close());
+      return { record, work };
+    };
+    let { record, work } = open();
+    const id = String(
+      record.commit({
+        id: "add-work",
+        kind: "subscription.add",
+        payload: { agent: "claude", name: "Work", home },
+        at: 1,
+      }).receipt.made[0],
+    );
+    // A bot on it that chose the model the old folder offered.
+    const raw = new DatabaseSync(path);
+    raw
+      .prepare(
+        `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription,
+           model, model_subscription)
+         VALUES ('ada', 'Ada', 'null', 'claude', 'full', 0, 'ready', ?, 'alpha-model', ?)`,
+      )
+      .run(id, id);
+    raw.close();
+    const look = () =>
+      work.callers["agents.look"]!({ subscription: id }, new AbortController().signal);
+    const offered = (what: unknown) => JSON.stringify(what ?? null).includes("alpha-model");
+    const row = () => record.shell(clock.now()).subscriptions.find((each) => each.id === id)!;
+    const stored = () => record.view((view) => view.subscriptionState(id)?.models ?? null);
+    expect(offered(await look())).toBe(true);
+    expect(offered(stored())).toBe(true);
+
+    renameSync(home, `${home}-prior`);
+    mkdirSync(home);
+    failing = true;
+    clock.jump(1);
+    expect(await look()).toMatchObject({ refused: expect.stringMatching(/moved or changed/) });
+    expect([offered(row()), offered(stored())]).toEqual([false, false]);
+    record.commit({
+      id: "confirm-work",
+      kind: "subscription.home.confirm",
+      payload: { subscriptionId: id },
+      at: 2,
+    });
+    expect([offered(row()), offered(stored())]).toEqual([false, false]);
+    await work.close();
+    record.close();
+    ({ record, work } = open());
+    expect([offered(row()), offered(stored())]).toEqual([false, false]);
+    const failed = await look();
+    expect(failed).toMatchObject({ value: { state: "unchecked", checkFailed: "failed" } });
+    expect(offered(failed)).toBe(false);
+    // The bot's own choice is its own: it stays.
+    expect(record.shell(clock.now()).bots.find((bot) => bot.id === "ada")?.model).toBe(
+      "alpha-model",
+    );
+  });
+
+  it("a second look of the new folder while its first runs shares it", async () => {
+    const e = named();
+    await e.replace();
+    const answer = e.hold();
+    const looks = e.state.looks;
+    const one = e.look();
+    const two = e.look();
+    answer(unknownOn("model-b"));
+    expect(await one).toMatchObject({ value: { state: "unknown" } });
+    expect(await two).toMatchObject({ value: { state: "unknown" } });
+    expect(e.state.looks).toBe(looks + 1);
+    expect(listed(e.models())).toEqual(["model-b"]);
+  });
 
   it("keeps nothing of a folder replaced at its path: not while it waits to be confirmed, not after, not from the look cache", async () => {
     const e = named();
