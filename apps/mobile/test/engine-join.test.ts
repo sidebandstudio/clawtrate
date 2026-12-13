@@ -57,6 +57,8 @@ const host = vi.hoisted(() => ({
   forgetHeld: undefined as Promise<void> | undefined,
   /** The phone's settings (UserDefaults). */
   settings: new Map<string, unknown>(),
+  /** The Keychain items the runtime keeps of its own: a joined session's drafts. */
+  keychain: new Map<string, string>(),
 }));
 
 vi.mock("react-native", () => ({
@@ -75,6 +77,11 @@ vi.mock("../src/host/index.ts", () => {
     },
     randomId: randomUUID,
     devEngine: null,
+    keychain: {
+      get: async (key) => host.keychain.get(key) ?? null,
+      set: async (key, value) => void host.keychain.set(key, value),
+      delete: async (key) => void host.keychain.delete(key),
+    },
     engineSessions: {
       read: () => host.session,
       save: async (session) => {
@@ -416,6 +423,39 @@ describe("joining an engine by its link", () => {
     } finally {
       runtime.client.stop();
       host.opened = [];
+      vi.resetModules();
+    }
+  });
+
+  it("keeps a joined session's unsent drafts in the Keychain under that session's own item, and Forget lets go of them; the app before any engine keeps none", async () => {
+    const { setup, joined } = codes();
+    expect(await redeem(setup, await newLink())).toBe("paired");
+    host.session = joined[0]!;
+    const item = `engine.drafts.${joined[0]!.id}`;
+    const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
+    const runtime = startRuntime();
+    try {
+      await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      await runtime.drafts.ready;
+      const at = runtime.drafts.place(runtime.client.state.connection, "a-task").key;
+      runtime.drafts.set(at, "Water the roses");
+      await vi.waitFor(() => expect(host.keychain.get(item)).toContain("Water the roses"));
+      expect([...host.keychain.keys()]).toEqual([item]);
+      await runtime.engineSession!.forget();
+      await vi.waitFor(() => expect(host.keychain.has(item)).toBe(false));
+      // Back on the welcome screens, with no engine: nothing is kept.
+      const after = shownRuntime.get();
+      expect(after.engine).toBeUndefined();
+      await after.drafts.ready;
+      after.drafts.set(after.drafts.place(after.client.state.connection, "b-task").key, "Prune");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect([...host.keychain.keys()]).toEqual([]);
+      after.client.stop();
+    } finally {
+      runtime.client.stop();
+      host.session = null;
+      host.opened = [];
+      host.keychain.clear();
       vi.resetModules();
     }
   });

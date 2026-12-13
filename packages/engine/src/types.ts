@@ -8,6 +8,7 @@ import type { SubscriptionView } from "./subscriptions/record.ts";
 import type { StoredFile } from "./tools/put.ts";
 import type {
   AgentRequest,
+  HandoffStop,
   LinkState,
   Message,
   Payload,
@@ -20,6 +21,8 @@ import type {
 export type {
   AgentRequest,
   FailureKind,
+  HandoffOutcome,
+  HandoffStop,
   Message,
   Payload,
   Shell,
@@ -115,6 +118,14 @@ export interface StateView
   /** The task's turns running or queued, oldest first. */
   activeTurns(taskId: string): Turn[];
   turnOfMessage(messageId: string): Turn | undefined;
+  /** The tasks the turn's tools started, as each was bound when made, in the order made. */
+  handoffsOf(turnId: string): Handoff[];
+  /** The started task whose first turn this is, if a tool started one with it. */
+  handoffTo(turnId: string): Handoff | undefined;
+  /** The bot's started tasks whose first turn a Stop asked to stop and has not ended yet. */
+  pendingHandoffsTo(botId: string): Handoff[];
+  /** The task's own binding, if a tool started it. */
+  handoffOf(taskId: string): Handoff | undefined;
   /**
    * Whether the message is a person's own: not a bot's, not a check-in's, not an imported one.
    * The same condition the reach of its links goes by.
@@ -140,6 +151,21 @@ export interface StateView
   unsentFiles(before: number): StoredFile[];
   /** The bytes of every file put and not sent with a message, across the engine. */
   unsentFileBytes(): number;
+}
+
+/**
+ * A task a bot's tool started, bound when it was made: the turn whose call made it and the tool,
+ * the bot it went to and that bot's first turn for it; and what a Stop of that turn did to that
+ * first turn, null until a Stop reached it.
+ */
+export interface Handoff {
+  taskId: string;
+  sourceTaskId: string;
+  sourceTurnId: string;
+  tool: "message_bot" | "start_task";
+  botId: string;
+  turnId: string | null;
+  stop: HandoffStop | null;
 }
 
 /** A link the person unlinked, by its message and the task it linked, with that task's name. */

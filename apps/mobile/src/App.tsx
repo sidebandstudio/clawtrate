@@ -9,10 +9,19 @@
 
 import type { ConnectionError, ThreadLink } from "@clawtrate/core";
 import { DEVICE_SESSION_ENDED } from "@clawtrate/engine-client";
+import { rowTime } from "../../../packages/ui/src/format.ts";
 import { canWrite } from "../../../packages/ui/src/access.ts";
 import { createSetupAsks } from "./setup-asks.ts";
 import { setSetupAskHandler } from "../../../packages/ui/src/bots/setup-ask.ts";
-import { useCallback, useEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   AppState,
   Keyboard,
@@ -70,6 +79,7 @@ import {
   opened,
   panesFor,
   statusPane,
+  recentVisits,
   routeTask,
   settled,
   settledUnder,
@@ -77,11 +87,21 @@ import {
   taskFromList,
   type ProfileRoute,
   type Route,
+  type WorkList,
 } from "./navigation.ts";
 import { chatPane, panes, setupWindowInsets } from "./presentation/panes.ts";
 import { phoneMachine } from "./presentation/gateway-state.ts";
 import { SEARCH_SCREEN_WORDS } from "./presentation/search.ts";
-import { homeThreadList, keptAfterOpening, openHomeThread } from "./lists.ts";
+import type { ReadingPlace } from "./presentation/reading-place.ts";
+import type { MenuActions } from "./presentation/chat-menu.ts";
+import {
+  homeThreadList,
+  homeWork,
+  newTaskBots,
+  keptAfterOpening,
+  openHomeThread,
+  type WorkRow,
+} from "./lists.ts";
 import { TASK_WORDS } from "./presentation/summary.ts";
 import { READS_STORE } from "./reads-store.ts";
 import { usePhoneReads } from "./reads.ts";
@@ -122,7 +142,19 @@ function Screens({
 }) {
   const state = useClawtrateState();
   const taskSync = useTaskSync(state);
-  const { client, reads, send, setupCodes, sample, engine, engineSession } = useRuntime();
+  const {
+    client,
+    reads,
+    send,
+    setupCodes,
+    sample,
+    engine,
+    work: workClient,
+    engineSession,
+    drafts,
+    redactExcerpt,
+    arrangements,
+  } = useRuntime();
   const [adding, setAdding] = useState(false);
   const now = useMinuteClock();
   const theme = useTheme();
@@ -130,6 +162,37 @@ function Screens({
   const layout = panes(shape);
   const split = layout.kind === "split";
   const [route, setRoute] = useState<Route>(HOME);
+  const workFirst = !!engine && !sample && !split;
+  const [places] = useState(() => new Map<string, ReadingPlace>());
+  const [visits, setVisits] = useState<string[]>([]);
+  const visiting = route.name === "task" || route.name === "new" ? route.key : null;
+  if (engine && visiting && visits[0] !== visiting) setVisits(recentVisits(visits, visiting));
+  const following = useRef(new Set<string>());
+
+  // A task can have several requests, including an older one while a newer turn runs.
+  // The engine client counts these follows separately from the viewer's open chats.
+  useEffect(() => {
+    if (!workClient) return;
+    const keys = new Set(
+      workFirst
+        ? Object.values(state.tasksByBot).flatMap((tasks) =>
+            tasks
+              .filter((t) => ["waiting", "running", "queued"].includes(t.status))
+              .map((t) => t.key),
+          )
+        : [],
+    );
+    for (const key of following.current) if (!keys.has(key)) workClient.unfollow(key);
+    for (const key of keys) if (!following.current.has(key)) workClient.follow(key);
+    following.current = keys;
+  }, [workFirst, state.tasksByBot, workClient]);
+  useEffect(
+    () => () => {
+      for (const key of following.current) workClient?.unfollow(key);
+      following.current.clear();
+    },
+    [workClient],
+  );
   const [readProfile] = useState(createProfileReader);
   const [codeSource, setCodeSource] = useState<SetupCodeSource | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -164,6 +227,15 @@ function Screens({
   );
   // Search in the stack over Home, and the message it last opened, for that task's chat.
   const [searching, setSearching] = useState(false);
+  const watchDrafts =
+    workFirst &&
+    !newBotOpen &&
+    !settingsOpen &&
+    !searching &&
+    (route.name === "home" || route.name === "all");
+  useSyncExternalStore(watchDrafts ? drafts.subscribe : () => () => {}, () =>
+    watchDrafts ? drafts.revision() : 0,
+  );
   const [paneSearching, setPaneSearching] = useState(false);
   const [listHidden, setListHidden] = useState(false);
   const paneGateway = JSON.stringify([state.connection.target, state.connection.gatewayId]);
@@ -324,7 +396,10 @@ function Screens({
     setArrive(null);
   }
   const found = current(route, state);
-  const bot = found.name === "home" ? undefined : state.bots.find((b) => b.id === found.botId);
+  const bot =
+    found.name === "home" || found.name === "all"
+      ? undefined
+      : state.bots.find((b) => b.id === found.botId);
   const task = routeTask(state, found);
   // A task the list has not sent yet shows its bot's tasks until it arrives.
   const shown = found.name === "task" && !task ? back(found) : found;
@@ -448,7 +523,60 @@ function Screens({
     setSearchAt(null);
     setRoute((now) => newTask(now, botId));
   };
-  const home = (
+  const openWork = (row: WorkRow, from: WorkList) => {
+    setSearchAt(null);
+    setArrive(null);
+    setUnder(null);
+    setSearching(false);
+    setPaneSearching(false);
+    setRoute(
+      row.task
+        ? {
+            ...conversationRoute(state, row.task, from),
+            ...("question" in row ? { question: row.question } : {}),
+          }
+        : { name: "new", botId: row.bot.id, key: null, from },
+    );
+  };
+  const work = workFirst ? homeWork(state, seen, drafts.list(state.connection.gatewayId)) : null;
+  const previous = visits
+    .filter((key) => key !== visiting)
+    .flatMap((key) => work?.all.find((row) => row.key === key) ?? [])
+    .slice(0, 5);
+  const backMenu: MenuActions | undefined = workFirst
+    ? {
+        menu: {
+          offer: state.connection.target,
+          rows: [
+            { id: "home", title: "Home", symbol: "house" },
+            ...previous.map((row) => ({
+              id: `visit:${row.key}` as const,
+              title: redactExcerpt(row.title),
+              symbol: "bubble.left",
+              subtitle: [
+                row.task?.isMain ? null : redactExcerpt(row.bot.name),
+                row.badge ?? (row.unread ? "Unread" : rowTime(row.at, now)),
+                row.draft ? redactExcerpt(row.draft) : null,
+              ]
+                .filter(Boolean)
+                .join(" · "),
+            })),
+          ],
+        },
+        choose: ({ id, offer }) => {
+          if (offer !== client.store.get().connection.target) return;
+          if (id === "home") {
+            setUnder(null);
+            closeSearch();
+            setArrive(null);
+            return;
+          }
+          const other = previous.find((row) => id === `visit:${row.key}`);
+          if (other) openWork(other, "home");
+        },
+      }
+    : undefined;
+  const showHome = (all: boolean) => (
     <Home
       state={state}
       seen={seen}
@@ -456,7 +584,19 @@ function Screens({
       kept={keptBot}
       besideChat={split}
       showStatus={statusInList}
-      active={show.list === "home" && !newBotOpen && !settingsOpen}
+      active={show.list === (all ? "all" : "home") && !newBotOpen && !settingsOpen}
+      work={
+        work
+          ? {
+              ...work,
+              allTasks: all,
+              open: (row) => openWork(row, all ? "all" : "home"),
+              start: (botId) =>
+                setRoute({ name: "new", botId, key: null, from: all ? "all" : "home" }),
+              toggle: () => setRoute(all ? HOME : { name: "all" }),
+            }
+          : undefined
+      }
       onOpenBot={openBot}
       onNewBot={() => setNewBotOpen(true)}
       onProfile={(botId) => openProfile(botId, true)}
@@ -464,6 +604,12 @@ function Screens({
       onSettings={() => setSettingsOpen(true)}
       onSearch={() => setSearching(true)}
     />
+  );
+  const home = showHome(false);
+  const allTasks = (
+    <SwipeBack page="all" left={listLeft} onBack={() => setRoute(HOME)} preview={home}>
+      {showHome(true)}
+    </SwipeBack>
   );
   const list = conversations ? (
     <>
@@ -517,6 +663,8 @@ function Screens({
     >
       {botTasks(bot, task?.key ?? null, split)}
     </SwipeBack>
+  ) : show.list === "all" ? (
+    allTasks
   ) : show.list === "home" ? (
     home
   ) : null;
@@ -602,6 +750,8 @@ function Screens({
         : null);
   const chatPreview = chatUnder ? null : split ? (
     <NoChat />
+  ) : destination.name === "all" ? (
+    allTasks
   ) : fallbackBot ? (
     botTasks(fallbackBot, null)
   ) : (
@@ -647,7 +797,27 @@ function Screens({
     show.chat === "task" && shown.name === "new" && !shown.key && bot ? (
       <SwipeBack page={`new:${bot.id}`} left={chatLeft} onBack={onChatBack} preview={chatPreview}>
         <NewTask
-          key={`new:${bot.id}`}
+          key={workFirst ? "new" : bot.id}
+          backMenu={backMenu}
+          backLabel={
+            shown.from === "home"
+              ? "Back to Home"
+              : shown.from === "all"
+                ? "Back to All tasks"
+                : undefined
+          }
+          choices={
+            workFirst
+              ? newTaskBots(
+                  state,
+                  (
+                    arrangements.get(state.connection.gatewayId) ?? state.sidebar?.prefs
+                  )?.pins.flatMap((id) => state.bots.find((bot) => bot.id === id) ?? []) ?? [],
+                  null,
+                ).bots
+              : undefined
+          }
+          onSwitch={(botId) => setRoute({ ...shown, botId })}
           state={state}
           bot={bot}
           onBack={onChatBack}
@@ -667,6 +837,10 @@ function Screens({
         duo={shape?.hasHinge === true}
         // The message Search opened it at is that visit's only: the next opens at the end.
         onBack={onChatBack}
+        backMenu={backMenu}
+        places={workFirst ? places : undefined}
+        resume={shown.from === "home" && !("question" in shown)}
+        question={"question" in shown ? shown.question : undefined}
         backSwipe={backSwipe}
         onRead={onRead}
         autoFocus={shown.name === "new"}
@@ -689,13 +863,17 @@ function Screens({
         }
         {...(backPanes.list === "search"
           ? { backLabel: SEARCH_SCREEN_WORDS.back }
-          : shown.name === "task" && shown.from === "routines"
-            ? { backLabel: HISTORY_BACK }
-            : task.isMain && backPage.name === "home"
-              ? { backLabel: TASK_WORDS.back }
-              : task.isMain && beneathBot
-                ? { backLabel: `Back to ${beneathBot.name}` }
-                : {})}
+          : backPage.name === "all"
+            ? { backLabel: "Back to All tasks" }
+            : shown.from === "home"
+              ? { backLabel: "Back to Home" }
+              : shown.name === "task" && shown.from === "routines"
+                ? { backLabel: HISTORY_BACK }
+                : task.isMain && backPage.name === "home"
+                  ? { backLabel: TASK_WORDS.back }
+                  : task.isMain && beneathBot
+                    ? { backLabel: `Back to ${beneathBot.name}` }
+                    : {})}
       />
     ) : show.chat === "none" && show.list !== "search" ? (
       <NoChat />

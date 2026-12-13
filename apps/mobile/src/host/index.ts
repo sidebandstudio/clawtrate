@@ -1,7 +1,7 @@
 // The iOS host: what the engine's client and the app's screens ask of the phone, from React
 // Native and Expo's native modules.
 
-import type { WebSocketFactory } from "@clawtrate/core";
+import type { KeyValueStore, WebSocketFactory } from "@clawtrate/core";
 import { requireNativeModule, requireNativeView } from "expo";
 import { randomUUID } from "expo-crypto";
 import { Directory, Paths } from "expo-file-system";
@@ -18,6 +18,7 @@ import { devEngineHint, type DevEngineHint, type SimulatorCheck } from "./dev-en
 import { createEngineSessions, type EngineSessions } from "./engine-session.ts";
 import { createSocketFactory, type WebSocketConstructor } from "./socket.ts";
 import { prepareScanner, type ScannerStatus } from "./scanner.ts";
+import { createKeychainStore } from "./store.ts";
 import { createDocumentPreviews, type DocumentPreviews, type NativePreview } from "./preview.ts";
 import { createPickers, type CameraCheck, type Pickers } from "./pickers.ts";
 import { pushSender, type PushHost, type PushSystem } from "./push.ts";
@@ -43,6 +44,8 @@ export type IosHost = {
   devEngine: DevEngineHint | null;
   /** The engine session this phone joined by a code, in the Keychain. */
   engineSessions: EngineSessions;
+  /** Items of this device's alone in the Keychain: a joined session's unsent drafts. */
+  keychain: KeyValueStore;
   /** The model's machine identifier, such as "iPhone18,3". */
   deviceModel: () => string | null;
   /** The app runs in the iOS Simulator, which shares its computer's loopback. */
@@ -142,6 +145,7 @@ export function createIosHost(): IosHost {
     randomId: randomUUID,
     devEngine: devEngineHint(fetch),
     engineSessions: createEngineSessions(SecureStore, accessible, secrets.learn),
+    keychain: createKeychainStore(SecureStore, accessible),
     deviceModel: () => fetch.deviceModel(),
     simulator: fetch.isSimulator(),
     secrets,

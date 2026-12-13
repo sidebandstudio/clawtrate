@@ -24,7 +24,11 @@ import { historyStamps } from "./bot-files.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
 import { engineClient, noEngine, type PhoneClient } from "./engine.ts";
 import { engineCodes, forgetEngine, type EngineJoin, type SetupCodes } from "./engine-join.ts";
-import { DEVICE_SESSION_ENDED, ENGINE_ATTACHMENTS } from "@clawtrate/engine-client";
+import {
+  DEVICE_SESSION_ENDED,
+  ENGINE_ATTACHMENTS,
+  type EngineClient,
+} from "@clawtrate/engine-client";
 import { ENGINE_CODE } from "./host/secrets.ts";
 import { engineUrl, machineOf, savedEngineUrl } from "./engine-link.ts";
 import type { EngineSession } from "./host/engine-session.ts";
@@ -64,6 +68,7 @@ export type Runtime = {
   generation: number;
   /** The app runs on an engine (`engine.ts`); without one, only the welcome screens show. */
   engine?: true;
+  work?: Pick<EngineClient, "follow" | "unfollow">;
   /**
    * The session this phone joined the engine by, with a code (`engine-join.ts`), and what the
    * computer is called until the engine says its name: its host.
@@ -177,25 +182,32 @@ function createRuntime(
         attachments,
       )
     : { ...noEngine(), engine: null, dials: null };
+  // Unsent drafts are kept in the Keychain only for an engine session this phone joined, each under
+  // its own item; the Simulator's engine and the app before any engine keep them while it runs.
+  const drafts = createDrafts(joined ? ios.keychain : NOTHING_KEPT, client.store, joined?.id);
   // Once the session ended, or is being let go of here, nothing more of it is dialled or kept.
   let ended = false;
   /** This runtime's client goes, after `drop`; a session it joined is revoked where it can be. */
   const letGo = async (drop: () => Promise<void>) => {
     ended = true;
     if (engine && dials && joined)
-      return forgetEngine(engine, joined.id, drop, dials).catch(async (error: unknown) => {
-        // One that failed let go of nothing: the session's own end still clears it then.
-        if (client.state.connection.error?.code !== DEVICE_SESSION_ENDED) {
-          ended = false;
-          throw error;
-        }
-        // The engine ended it while `drop` was pending, a change the store's listener skipped: no
-        // revoke is owed and nothing more is dialled, and `drop` once more says what was let go
-        // of (#2242).
-        dials(0);
-        await drop();
-        engine.stop();
-      });
+      return forgetEngine(engine, joined.id, drop, dials)
+        .catch(async (error: unknown) => {
+          // One that failed let go of nothing: the session's own end still clears it then.
+          if (client.state.connection.error?.code !== DEVICE_SESSION_ENDED) {
+            ended = false;
+            throw error;
+          }
+          // The engine ended it while `drop` was pending, a change the store's listener skipped: no
+          // revoke is owed and nothing more is dialled, and `drop` once more says what was let go
+          // of (#2242).
+          dials(0);
+          await drop();
+          engine.stop();
+        })
+        .then(() => {
+          void drafts.forget().catch(() => {});
+        });
     await drop();
     client.stop();
   };
@@ -207,6 +219,7 @@ function createRuntime(
       dials(0);
       keepMachine(READS_STORE, joined.id, null);
       void ios.engineSessions.forget().catch(() => {});
+      void drafts.forget().catch(() => {});
     });
   // The name the machine gives in each hello is kept for the next launch (`kept-machine.ts`).
   let keptName = joined && keptMachine(READS_STORE, joined.id);
@@ -251,12 +264,13 @@ function createRuntime(
   ): Promise<BridgeResultFor<C>> => {
     if (command.type === "readUsage" && current)
       return (await client.readUsage(command, command.stamp, current)) as BridgeResultFor<C>;
+    const engineId = engine?.state.connection.gatewayId;
     const result = await holds.apply(command);
+    if (command.type === "createTask" && engineId && !ended)
+      drafts.started(engineId, command.botId);
     if (command.type === "sendMessage" || command.type === "createTask") push?.sent();
     return result;
   };
-  // Nothing is kept in the Keychain: unsent drafts last while the app runs.
-  const drafts = createDrafts(NOTHING_KEPT, client.store);
   const attached = createAttached(attachments, pickers);
   const questions = createQuestionDrafts(client.store);
   const arrangements = createArrangements(READS_STORE);
@@ -317,7 +331,7 @@ function createRuntime(
     client,
     session,
     ...(simulator && { simulator: true as const }),
-    ...(engine && { engine: true as const, away }),
+    ...(engine && { engine: true as const, work: engine, away }),
     ...(push && { push }),
     ...(engine &&
       joined && {

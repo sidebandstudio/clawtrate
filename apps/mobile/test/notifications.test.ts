@@ -90,6 +90,7 @@ vi.mock("../src/host/index.ts", () => {
     },
     randomId: randomUUID,
     devEngine: null,
+    keychain: { get: async () => null, set: async () => {}, delete: async () => {} },
     engineSessions: {
       read: () => host.session,
       save: async (session) => {

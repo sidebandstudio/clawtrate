@@ -57,19 +57,16 @@ export function VerticalBar({
       accessibilityElementsHidden
       focusItem={focusItem}
       items={actions.map((action) => {
-        if ("choose" in action) {
-          const { choose: _choose, ...item } = action;
-          return item;
-        }
-        const { press: _press, ...item } = action;
+        const { choose: _choose, ...rest } = action;
+        if (!("press" in rest)) return rest;
+        const { press: _press, ...item } = rest;
         return item;
       })}
       onItemPress={({ nativeEvent }) => {
         const action = actions.find((item) => item.id === nativeEvent.id);
         if (!action) return;
-        if ("choose" in action) {
-          if (nativeEvent.choice) action.choose(nativeEvent.choice);
-        } else if (action.enabled) {
+        if (nativeEvent.choice) action.choose?.(nativeEvent.choice);
+        else if ("press" in action && action.enabled) {
           action.press();
         }
       }}
