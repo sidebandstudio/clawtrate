@@ -245,7 +245,7 @@ test.describe("questions", () => {
 });
 
 test.describe("a message to another bot", () => {
-  test("F-119 F-121 F-124: the agent's message_bot is a Messaged card, live and after a reload; Open goes to the message in the other bot's task, and back", async ({
+  test("F-119 F-121 F-124: the agent's message_bot is a Messaged card, live and after a reload; Open lands on the message in the other bot's task, open and focused, and back", async ({
     page,
   }) => {
     await seedBot(own.url, "Sanderling");
@@ -272,11 +272,14 @@ test.describe("a message to another bot", () => {
     );
     await messaged.locator(":scope > summary").click();
     await messaged.getByRole("button", { name: "Open this message in Turnstone's task" }).click();
-    // Turnstone's task, the one the engine lists under it, at the message from Sanderling.
+    // Turnstone's task, the one the engine lists under it, at the message from Sanderling: that
+    // card open, in view and focused.
     const received = page.getByTestId("received-card");
     await expect(received).toHaveCount(1);
     await expect(received).toContainText("the shed key under the pot");
-    await received.locator(":scope > summary").click();
+    await expect(received).toHaveAttribute("open", "");
+    await expect(received.locator(":scope > summary")).toBeFocused();
+    await expect(received).toBeInViewport();
     const viewer = await openViewer(own.url);
     try {
       const listed = viewer.state().tasksByBot[turnstone] ?? [];
