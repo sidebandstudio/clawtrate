@@ -150,6 +150,7 @@ type TurnView = Pick<
   | "activeTurns"
   | "turnOfMessage"
   | "lastTurn"
+  | "turnsOfMessage"
   | "handoffsOf"
   | "handoffTo"
   | "pendingHandoffsTo"
@@ -181,6 +182,8 @@ export function turnView(db: DatabaseSync): TurnView {
         messageId,
       ),
     lastTurn: (taskId) => turn(`${TURNS} WHERE task_id = ? ORDER BY rowid DESC LIMIT 1`, taskId),
+    turnsOfMessage: (messageId) =>
+      db.prepare(`${TURNS} WHERE message_id = ? ORDER BY rowid`).all(messageId).map(toTurn),
     handoffsOf: (turnId) =>
       db
         .prepare("SELECT * FROM handoffs WHERE source_turn_id = ? ORDER BY rowid")
@@ -293,7 +296,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     queueTurn(db, event, value(event, "turnId"), value(event, "messageId"));
   },
   "turn.began"(db, event) {
-    // The subscription it runs on, kept whatever the bot runs on later.
+    // The subscription it runs on, kept whatever the bot runs on later, and, for a named one, the
+    // folder it was confirmed on then: what a retry of this turn may run in.
     const { subscriptionId } = event.payload;
     db.prepare(
       `UPDATE turns SET status = 'running', started_at = ?, can_steer = ?, subscription_id = ?
@@ -304,6 +308,12 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       typeof subscriptionId === "string" ? subscriptionId : null,
       value(event, "turnId"),
     );
+    if (typeof subscriptionId === "string") {
+      db.prepare(
+        `INSERT OR REPLACE INTO turn_homes (turn_id, home_identity)
+         SELECT ?, home_identity FROM subscriptions WHERE id = ? AND home_identity IS NOT NULL`,
+      ).run(value(event, "turnId"), subscriptionId);
+    }
     // Whether this turn was asked to run fast on a model the agent does not say can.
     db.prepare("UPDATE tasks SET fast_unavailable = ? WHERE id = ?").run(
       event.payload.fastUnavailable === true ? 1 : 0,

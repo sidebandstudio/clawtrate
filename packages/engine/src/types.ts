@@ -128,8 +128,14 @@ export interface StateView
   lastTurn(taskId: string): Turn | undefined;
   /** A failed turn's retry, if a person asked for one. */
   retryOf(turnId: string): Retry | undefined;
-  /** The retries not yet run, of a task or of a bot's tasks, oldest first. */
-  pendingRetries(of: { taskId: string } | { botId: string }): Retry[];
+  /** The retries not yet run, of a task, of a bot's tasks or of one message, oldest first. */
+  pendingRetries(
+    of: { taskId: string } | { botId: string } | { messageId: string } | { subscriptionId: string },
+  ): Retry[];
+  /** The folder a named subscription was confirmed on when the turn began; null with none kept. */
+  turnHome(turnId: string): string | null;
+  /** Every attempt of a message: its own turn, then each retry of it, in order. */
+  turnsOfMessage(messageId: string): Turn[];
   /** The tasks the turn's tools started, as each was bound when made, in the order made. */
   handoffsOf(turnId: string): Handoff[];
   /** The started task whose first turn this is, if a tool started one with it. */

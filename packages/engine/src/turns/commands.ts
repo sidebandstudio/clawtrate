@@ -1,5 +1,5 @@
 import { cleanText } from "@clawtrate/agents";
-import { cancelled, cancelRetriesForMessage } from "./retry.ts";
+import { cancelRetriesForMessage, deleteAttempts, folderHolds } from "./retry.ts";
 import { isId as isModelId } from "../agents/models.ts";
 import { TITLE_MAX_CHARS, titleEvents, UNTITLED } from "../tasks/commands.ts";
 import { MAX_UNSENT_FILE_BYTES, messageFiles, type NamedFile, ownFiles } from "../tools/put.ts";
@@ -567,12 +567,10 @@ const PERSON: Record<string, Decider> = {
     if (turn === undefined || turn.status === "running" || turn.handed) {
       return { refused: ALREADY_READ };
     }
-    // Its retry not run goes with it, in the same commit: nothing is left to run a removed message.
-    const retries = state
-      .pendingRetries({ taskId: turn.taskId })
-      .filter((retry) => retry.turnId === turn.id)
-      .map((retry) => cancelled(retry, "gone"));
-    return { events: [...retries, removed(turn)], effects: [] };
+    // Tried again: every attempt of it weighed, the whole chain, in the same commit.
+    const chain = deleteAttempts(state, message.id);
+    if (chain !== undefined) return "refused" in chain ? chain : { ...chain, effects: [] };
+    return { events: [removed(turn)], effects: [] };
   },
 
   /**
@@ -766,14 +764,23 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "queued") return NOTHING;
     const subscriptionId = text(command, "subscriptionId");
-    // A retry runs on the subscription it was asked for, never one its bot was moved to since.
+    // A retry runs on the subscription it was asked for, never one its bot was moved to since, and
+    // only in the folder it may run in.
     const retry = turn.retryOf === undefined ? undefined : state.retryOf(turn.retryOf);
-    if (retry !== undefined && subscriptionId !== retry.subscriptionId) {
-      const payload = { turnId: retry.turnId, why: "moved", retryTurnId: turn.id };
-      return {
-        events: [{ kind: "turn.retry.cancelled", taskId: turn.taskId, payload }],
-        effects: [],
-      };
+    if (retry !== undefined) {
+      const why =
+        subscriptionId !== retry.subscriptionId
+          ? "moved"
+          : !folderHolds(state, retry)
+            ? "folder"
+            : undefined;
+      if (why !== undefined) {
+        const payload = { turnId: retry.turnId, why, retryTurnId: turn.id };
+        return {
+          events: [{ kind: "turn.retry.cancelled", taskId: turn.taskId, payload }],
+          effects: [],
+        };
+      }
     }
     const payload = {
       turnId: turn.id,

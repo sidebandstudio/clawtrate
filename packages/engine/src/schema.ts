@@ -760,7 +760,9 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   {
     version: 38,
     // A failed turn's retry, which only a person asks for: when it is queued, the subscription it
-    // runs on, whether it waits, was queued (with its own turn) or was cancelled, and why.
+    // runs on and the folder it may run in, whether it waits, was queued (with its own turn) or was
+    // cancelled, and why. Beside the turns, the folder each one's named subscription was confirmed on
+    // when it began; a turn from before, or on a default, has none.
     sql: `
       CREATE TABLE retries (
         turn_id TEXT PRIMARY KEY,
@@ -770,10 +772,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         at INTEGER NOT NULL,
         state TEXT NOT NULL CHECK (state IN ('scheduled', 'queued', 'cancelled')),
         why TEXT CHECK (why IN ('message', 'stop', 'moved', 'cancelled', 'not-latest',
-          'not-runnable', 'gone')),
+          'not-runnable', 'gone', 'folder')),
         retry_turn_id TEXT
       );
       CREATE INDEX retries_by_task ON retries (task_id, state);
+      ALTER TABLE retries ADD COLUMN home_identity TEXT;
+      CREATE TABLE turn_homes (turn_id TEXT PRIMARY KEY, home_identity TEXT NOT NULL);
       CREATE INDEX retries_by_retry_turn ON retries (retry_turn_id);
     `,
   },

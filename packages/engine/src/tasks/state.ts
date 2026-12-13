@@ -153,6 +153,9 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
    */
   "task.deleted"(db, event) {
     const taskId = String(event.taskId);
+    db.prepare(
+      "DELETE FROM turn_homes WHERE turn_id IN (SELECT id FROM turns WHERE task_id = ?)",
+    ).run(taskId);
     for (const table of ["files", "task_changes", "items", "requests", "turns", "messages"]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(taskId);
     }

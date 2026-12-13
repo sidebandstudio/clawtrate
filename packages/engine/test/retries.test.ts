@@ -9,9 +9,11 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { Effect, EngineRecord } from "../src/index.ts";
+import { ScriptedAgent } from "@clawtrate/agents";
+import { createTurnRunner, Live } from "../src/index.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
 import { BEFORE_RETRIES, recordPath, testRecord } from "./helpers.ts";
-import { owner, serve } from "./socket.ts";
+import { manualClock, owner, serve } from "./socket.ts";
 
 const RESET = 50_000;
 
@@ -460,7 +462,7 @@ describe("a retry checked again when its time comes (B76)", () => {
     expect(fired?.events.map((event) => event.kind)).toEqual(["turn.retry.cancelled"]);
     expect(e.retryOf(f.taskId, f.turnId)).toMatchObject({
       state: "cancelled",
-      why: "not-runnable",
+      why: "folder",
     });
   });
 
@@ -552,7 +554,7 @@ describe("migration 38", () => {
     const e = retries();
     const f = e.failed();
     e.record().close();
-    e.raw(`${BEFORE_RETRIES.replace(";", "")}`);
+    for (const step of BEFORE_RETRIES.split(";").filter((each) => each.trim() !== "")) e.raw(step);
     e.raw("UPDATE meta SET value = '37' WHERE key = 'schema_version'");
     e.restart();
     expect(e.count("SELECT count(*) AS n FROM retries")).toBe(0);
@@ -563,5 +565,132 @@ describe("migration 38", () => {
          VALUES ('t', 'k', 'm', 'codex', 1, 'started')`,
       ),
     ).toThrow();
+  });
+});
+
+describe("the runner and a retry whose folder is no longer its own (B76)", () => {
+  for (const when of ["at its begin", "once its session is open"]) {
+    it(`gives the agent nothing, ${when}, and never marks it handed`, async () => {
+      const e = retries();
+      const folder = tempDir("retry-home-");
+      const home = join(folder, "Work");
+      mkdirSync(home);
+      const work = String(
+        e.ok("subscription.add", { agent: "codex", name: "Work", home }).receipt.made[0],
+      );
+      e.ok("bot.update", { botId: "ada", subscription: work });
+      const f = e.failed({ subscription: work });
+      e.ok("turn.retry.schedule", { turnId: f.turnId });
+      const retryTurnId = String((await e.fire(f.turnId))?.events[1]?.payload.turnId);
+      // Another folder recorded for it with no confirm to cancel the retry: only the checks catch it.
+      const change = () =>
+        e.raw("UPDATE subscriptions SET home_identity = 'another' WHERE id = ?", work);
+      if (when === "at its begin") change();
+      const agent = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["OK"] }]] });
+      const open = agent.openSession.bind(agent);
+      agent.openSession = async (input) => {
+        const session = await open(input);
+        if (when !== "at its begin") change();
+        return session;
+      };
+      const clock = manualClock();
+      clock.advance(RESET + 50);
+      const runner = createTurnRunner({
+        record: e.record(),
+        clock,
+        live: new Live(),
+        agents: new Map([["codex", agent]]),
+        resolveBot: async () => ({
+          agent: "codex",
+          folder,
+          home,
+          subscription: work,
+          instructions: "Be brief.",
+        }),
+      });
+      try {
+        await runner.handlers["turn.start"]!({
+          payload: { turnId: retryTurnId },
+          taskId: f.taskId,
+        } as unknown as Effect);
+        expect(agent.started).toHaveLength(0);
+        expect(agent.opened).toHaveLength(when === "at its begin" ? 0 : 1);
+        const turns = e.record().snapshot(f.taskId).turns;
+        expect(turns.every((turn) => !turn.handed)).toBe(true);
+        if (when === "at its begin") {
+          expect(e.retryOf(f.taskId, f.turnId)).toMatchObject({
+            state: "cancelled",
+            why: "folder",
+          });
+        } else {
+          expect(turns.find((turn) => turn.id === retryTurnId)).toMatchObject({
+            status: "failed",
+            failureKind: "home-changed",
+          });
+        }
+      } finally {
+        await runner.close();
+      }
+    });
+  }
+});
+
+describe("the runner and a retry whose bot was moved with nothing cancelling it (B76)", () => {
+  it("is cancelled at its begin, and the runner opens no session and gives no prompt", async () => {
+    const e = retries();
+    const home = join(tempDir("retry-home-"), "Work");
+    mkdirSync(home);
+    const work = String(
+      e.ok("subscription.add", { agent: "codex", name: "Work", home }).receipt.made[0],
+    );
+    e.ok("bot.update", { botId: "ada", subscription: work });
+    const f = e.failed({ subscription: work });
+    e.ok("turn.retry.schedule", { turnId: f.turnId });
+    const retryTurnId = String((await e.fire(f.turnId))?.events[1]?.payload.turnId);
+    const agent = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["OK"] }]] });
+    const clock = manualClock();
+    clock.advance(RESET + 50);
+    // The bot is found on its default now, as if moved with nothing to cancel the retry.
+    const runner = createTurnRunner({
+      record: e.record(),
+      clock,
+      live: new Live(),
+      agents: new Map([["codex", agent]]),
+      resolveBot: async () => ({
+        agent: "codex",
+        folder: tempDir("retry-bot-"),
+        subscription: "codex",
+        instructions: "Be brief.",
+      }),
+    });
+    try {
+      await runner.handlers["turn.start"]!({
+        payload: { turnId: retryTurnId },
+        taskId: f.taskId,
+      } as unknown as Effect);
+      expect([agent.opened.length, agent.started.length]).toEqual([0, 0]);
+      expect(e.retryOf(f.taskId, f.turnId)).toMatchObject({ state: "cancelled", why: "moved" });
+    } finally {
+      await runner.close();
+    }
+  });
+});
+
+describe("a client and the retry commands (B76)", () => {
+  it("can't send turn.retry.schedule or turn.retry.move yet: refused, nothing written", async () => {
+    const record = testRecord(recordPath());
+    const server = await serve(record);
+    const me = await owner(server.port);
+    const before = record.eventsAfter(0).length;
+    for (const kind of ["turn.retry.schedule", "turn.retry.move"]) {
+      me.send({
+        t: "command",
+        id: `client-${kind}`,
+        kind,
+        payload: { turnId: "t", subscriptionId: "s" },
+      });
+      expect(await me.next()).toMatchObject({ t: "result", ok: false, reason: "unknown command" });
+    }
+    expect(record.eventsAfter(0)).toHaveLength(before);
   });
 });

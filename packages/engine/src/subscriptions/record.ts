@@ -3,7 +3,7 @@
 // it never signs anything in and never reads inside one. Each agent kind also has its default
 // subscription, the program on its own default home, which is not a row and is always listed.
 import { realpathSync, statSync, type BigIntStats } from "node:fs";
-import { cancelRetriesForMove } from "../turns/retry.ts";
+import { cancelRetriesForFolder, cancelRetriesForMove } from "../turns/retry.ts";
 import { cleanText } from "@clawtrate/agents";
 import { isAbsolute, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -509,7 +509,13 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
           throw new Refusal("Another subscription of that agent has that home.");
         }
         const payload = { subscriptionId: found.id, identity };
-        return { events: [{ kind: "subscription.home.confirmed", payload }], effects: [] };
+        // Another folder in its place: a retry asked for in the one before is not run in this one.
+        const retries =
+          identity === found.homeIdentity ? [] : cancelRetriesForFolder(state, found.id);
+        return {
+          events: [...retries, { kind: "subscription.home.confirmed", payload }],
+          effects: [],
+        };
       }),
 
     /**

@@ -469,10 +469,11 @@ export interface Turn {
 /**
  * Why a retry was cancelled before its turn began: a new message in its task, a Stop, its bot
  * moved to another subscription, cancelled by a person, a later turn in its task, its bot unable to
- * run on its subscription then, or its turn, task or bot gone.
+ * run on its subscription then, its turn, task or bot gone, or another folder confirmed in its
+ * subscription's place.
  */
 export type RetryWhy =
-  "message" | "stop" | "moved" | "cancelled" | "not-latest" | "not-runnable" | "gone";
+  "message" | "stop" | "moved" | "cancelled" | "not-latest" | "not-runnable" | "gone" | "folder";
 
 export interface TurnRetry {
   at: number;

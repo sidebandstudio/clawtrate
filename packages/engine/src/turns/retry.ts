@@ -18,7 +18,7 @@ import type {
 } from "../types.ts";
 import type { EffectHandler } from "../worker.ts";
 import type { RetryWhy, TurnRetry } from "../wire/frames.ts";
-import { queueTurn, whyTaskNotRunnable } from "./commands.ts";
+import { ALREADY_READ, queueTurn, whyTaskNotRunnable } from "./commands.ts";
 
 /** A failed turn's retry, as the record keeps it. */
 export interface Retry {
@@ -34,6 +34,26 @@ export interface Retry {
   why: RetryWhy | null;
   /** The retry's own turn, once queued. */
   retryTurnId: string | null;
+  /**
+   * For a named subscription, the folder it may run in: the one its subscription was confirmed on
+   * when the failed turn began, or, moved, the one it was moved to. Never on the wire.
+   */
+  identity: string | null;
+}
+
+/**
+ * Whether the folder `retry` may run in is still its subscription's: a default always is; a named
+ * one only while its folder is the one recorded with the retry and has not moved or changed.
+ */
+export function folderHolds(state: StateView, retry: Retry): boolean {
+  const subscription = state.subscription(retry.subscriptionId);
+  if (subscription === undefined) return false;
+  if (subscription.home === null) return true;
+  return (
+    !subscription.homeChanged &&
+    retry.identity !== null &&
+    subscription.homeIdentity === retry.identity
+  );
 }
 
 type Decided = { events: NewEvent[]; effects: NewEffect[] };
@@ -87,6 +107,39 @@ export const cancelled = (retry: Retry, why: RetryWhy): NewEvent =>
 const pendingOf = (state: StateView, of: { taskId: string } | { botId: string }) =>
   state.pendingRetries(of);
 
+/**
+ * Deleting a person's message: refused while any attempt of it runs, a retry of a retry included,
+ * and once its program was given it; otherwise each attempt of it not run is cancelled, and every
+ * attempt of it goes with it, in the same commit. Undefined when there is nothing of a retry to
+ * weigh, and the message is deleted as ever.
+ */
+export function deleteAttempts(
+  state: StateView,
+  messageId: string,
+): { refused: string } | { events: NewEvent[] } | undefined {
+  const attempts = state.turnsOfMessage(messageId);
+  const pending = state.pendingRetries({ messageId });
+  if (attempts.length <= 1 && pending.length === 0) return undefined;
+  if (attempts.some((attempt) => attempt.status === "running")) {
+    return { refused: "A retry of this message is running. Stop it first." };
+  }
+  if (attempts.some((attempt) => attempt.handed)) return { refused: ALREADY_READ };
+  const cancels = pending.map((retry) => cancelled(retry, "gone"));
+  // Each attempt is removed as a cancel removes one: its turn, and the message with the first.
+  const gone = attempts
+    .filter((attempt) => attempt.status !== "queued" || attempt.retryOf === undefined)
+    .map((attempt): NewEvent => ({
+      kind: "turn.cancelled",
+      taskId: attempt.taskId,
+      payload: { turnId: attempt.id, messageId },
+    }));
+  return { events: [...cancels, ...gone] };
+}
+
+/** Another folder confirmed in a subscription's place: its retries not run are cancelled with it. */
+export const cancelRetriesForFolder = (state: StateView, subscriptionId: string): NewEvent[] =>
+  state.pendingRetries({ subscriptionId }).map((retry) => cancelled(retry, "folder"));
+
 /** A new message in the task: a retry not run there is cancelled. */
 export const cancelRetriesForMessage = (state: StateView, taskId: string): NewEvent[] =>
   pendingOf(state, { taskId }).map((retry) => cancelled(retry, "message"));
@@ -101,8 +154,13 @@ export const cancelRetriesForMove = (state: StateView, botId: string, subscripti
 function queueRetry(state: StateView, retry: Retry, newId: () => string): Decided {
   const queued = queueTurn(retry.taskId, retry.messageId, newId, state.given(retry.messageId));
   const retryTurnId = String(queued.events[0]?.payload.turnId);
+  // Its own turn says it is a retry, and of which failed turn, from its first event.
+  const events = queued.events.map((event) => ({
+    ...event,
+    payload: { ...event.payload, retryOf: retry.turnId },
+  }));
   return {
-    events: [retryEvent(retry, "turn.retry.queued", { retryTurnId }), ...queued.events],
+    events: [retryEvent(retry, "turn.retry.queued", { retryTurnId }), ...events],
     effects: queued.effects,
   };
 }
@@ -124,6 +182,21 @@ export const RETRY_DECIDERS: Record<string, Decider> = {
     }
     const why = whyNotRetried(state, turn, turn.subscriptionId ?? "");
     if (why !== undefined) return { refused: why };
+    // A named subscription's folder must be the one the turn ran in, as recorded then: a turn
+    // from before that record, or a folder confirmed in its place since, gives no permission.
+    const ranOn = state.subscription(turn.subscriptionId!);
+    if (ranOn !== undefined && ranOn.home !== null) {
+      const recorded = state.turnHome(turn.id);
+      if (recorded === null || ranOn.homeChanged || ranOn.homeIdentity !== recorded) {
+        return { refused: "That subscription's folder has changed since this turn ran." };
+      }
+    }
+    // Its bot moved since: the card it was asked from is out of date. Moving back, or Move and
+    // try again, is the person's own choice.
+    const botId = state.task(turn.taskId)?.botId;
+    if (botId !== undefined && state.bot(botId)?.subscription !== turn.subscriptionId) {
+      return { refused: "Its bot is on another subscription now." };
+    }
     if (turn.resetsAt === null || turn.resetsAt <= command.at) {
       return { refused: "That limit has no reset still to come." };
     }
@@ -156,6 +229,7 @@ export const RETRY_DECIDERS: Record<string, Decider> = {
     if (state.bot(bot)?.subscription !== retry.subscriptionId) {
       return { events: [cancelled(retry, "moved")], effects: [] };
     }
+    if (!folderHolds(state, retry)) return { events: [cancelled(retry, "folder")], effects: [] };
     const why = whyNotRetried(state, turn, retry.subscriptionId);
     if (why !== undefined) {
       const latest = state.lastTurn(turn.taskId)?.id === turn.id;
@@ -213,6 +287,7 @@ export const RETRY_DECIDERS: Record<string, Decider> = {
       state: "scheduled",
       why: null,
       retryTurnId: null,
+      identity: state.subscription(to)?.homeIdentity ?? null,
     };
     const take: NewEvent[] =
       known === undefined
@@ -252,19 +327,33 @@ function changeRetry(
 
 export const RETRY_PROJECTORS: Record<string, Projector> = {
   "turn.retry.scheduled"(db, event) {
+    // The folder it may run in: the failed turn's own, on the subscription it ran on; the one now
+    // confirmed for another it was moved to. Kept here, never in the event.
     db.prepare(
-      `INSERT INTO retries (turn_id, task_id, message_id, subscription_id, at, state)
-       VALUES (?, ?, ?, ?, ?, 'scheduled')`,
+      `INSERT INTO retries (turn_id, task_id, message_id, subscription_id, at, state, home_identity)
+       VALUES (?, ?, ?, ?, ?, 'scheduled', (SELECT CASE WHEN turns.subscription_id = ?
+         THEN (SELECT home_identity FROM turn_homes WHERE turn_homes.turn_id = turns.id)
+         ELSE (SELECT home_identity FROM subscriptions WHERE subscriptions.id = ?) END
+         FROM turns WHERE turns.id = ?))`,
     ).run(
       text(event, "turnId"),
       String(event.taskId),
       text(event, "messageId"),
       text(event, "subscriptionId"),
       Number(event.payload.at),
+      text(event, "subscriptionId"),
+      text(event, "subscriptionId"),
+      text(event, "turnId"),
     );
   },
   "turn.retry.moved"(db, event) {
-    changeRetry(db, event, "subscription_id = ?", [text(event, "subscriptionId")], "'scheduled'");
+    changeRetry(
+      db,
+      event,
+      `subscription_id = ?, home_identity = (SELECT home_identity FROM subscriptions WHERE id = ?)`,
+      [text(event, "subscriptionId"), text(event, "subscriptionId")],
+      "'scheduled'",
+    );
   },
   "turn.retry.queued"(db, event) {
     changeRetry(
@@ -301,16 +390,43 @@ export const toRetry = (row: Record<string, unknown>): Retry => ({
   state: row.state === "queued" ? "queued" : row.state === "cancelled" ? "cancelled" : "scheduled",
   why: row.why == null ? null : (String(row.why) as RetryWhy),
   retryTurnId: row.retry_turn_id == null ? null : String(row.retry_turn_id),
+  identity: row.home_identity == null ? null : String(row.home_identity),
 });
 
 /** The reads the deciders use. */
-export function retryView(db: DatabaseSync): Pick<StateView, "retryOf" | "pendingRetries"> {
+export function retryView(
+  db: DatabaseSync,
+): Pick<StateView, "retryOf" | "pendingRetries" | "turnHome"> {
   return {
+    turnHome(turnId) {
+      const row = db.prepare("SELECT home_identity FROM turn_homes WHERE turn_id = ?").get(turnId);
+      return row?.home_identity == null ? null : String(row.home_identity);
+    },
     retryOf(turnId) {
       const row = db.prepare("SELECT * FROM retries WHERE turn_id = ?").get(turnId);
       return row === undefined ? undefined : toRetry(row);
     },
     pendingRetries(of) {
+      if ("subscriptionId" in of) {
+        return db
+          .prepare(
+            `SELECT * FROM retries WHERE subscription_id = ? AND (state = 'scheduled' OR (state =
+               'queued' AND EXISTS (SELECT 1 FROM turns WHERE turns.id = retries.retry_turn_id
+                 AND turns.status = 'queued'))) ORDER BY rowid`,
+          )
+          .all(of.subscriptionId)
+          .map(toRetry);
+      }
+      if ("messageId" in of) {
+        return db
+          .prepare(
+            `SELECT * FROM retries WHERE message_id = ? AND (state = 'scheduled' OR (state = 'queued'
+               AND EXISTS (SELECT 1 FROM turns WHERE turns.id = retries.retry_turn_id
+                 AND turns.status = 'queued'))) ORDER BY rowid`,
+          )
+          .all(of.messageId)
+          .map(toRetry);
+      }
       // Scheduled, or queued with its own turn not begun.
       const pending = `(retries.state = 'scheduled' OR (retries.state = 'queued' AND EXISTS (
           SELECT 1 FROM turns WHERE turns.id = retries.retry_turn_id AND turns.status = 'queued')))`;
