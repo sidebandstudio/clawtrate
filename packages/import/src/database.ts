@@ -145,25 +145,30 @@ type Looked = { path: string; files: (FileSeen | undefined)[] };
  * can't be read: `root` must still lead where it was seen (`stillLeads`), no part below it may be a
  * link (`findInside`), and no file of `BESIDE` may be a link, which is never followed, nor have a
  * second name, as one put there from elsewhere would. Ids are read as bigints: as numbers, two
- * large file ids can round to one.
+ * large file ids can round to one. A look the system refuses, as one with access denied, is a
+ * reason, never a throw, whether before the open or after a read.
  */
 function look(root: string, seen: RootSeen, rel: string): Looked | { why: string } {
   if (!stillLeads(root, seen)) return { why: WHY.outside };
-  const found = findInside(root, rel);
-  if (!isFile(found)) return { why: "why" in found ? found.why : WHY.notFile };
-  const files: (FileSeen | undefined)[] = [];
-  for (const end of BESIDE) {
-    const stat = lstatSync(`${found.path}${end}`, { bigint: true, throwIfNoEntry: false });
-    if (stat === undefined && end !== "") {
-      files.push(undefined);
-      continue;
+  try {
+    const found = findInside(root, rel);
+    if (!isFile(found)) return { why: "why" in found ? found.why : WHY.notFile };
+    const files: (FileSeen | undefined)[] = [];
+    for (const end of BESIDE) {
+      const stat = lstatSync(`${found.path}${end}`, { bigint: true, throwIfNoEntry: false });
+      if (stat === undefined && end !== "") {
+        files.push(undefined);
+        continue;
+      }
+      // A volume that gives no file id can't show the file is the one looked at.
+      if (stat === undefined || !stat.isFile() || stat.ino === 0n) return { why: WHY.unreadable };
+      if (stat.nlink !== 1n) return { why: WHY.hardLink };
+      files.push({ size: Number(stat.size), id: `${stat.dev}:${stat.ino}` });
     }
-    // A volume that gives no file id can't show the file is the one looked at.
-    if (stat === undefined || !stat.isFile() || stat.ino === 0n) return { why: WHY.unreadable };
-    if (stat.nlink !== 1n) return { why: WHY.hardLink };
-    files.push({ size: Number(stat.size), id: `${stat.dev}:${stat.ino}` });
+    return { path: found.path, files };
+  } catch {
+    return { why: WHY.unreadable };
   }
-  return { path: found.path, files };
 }
 
 /**

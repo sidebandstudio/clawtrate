@@ -20,17 +20,19 @@ import {
   writeFileSync,
 } from "node:fs";
 import type * as Fs from "node:fs";
-import { dirname, join, parse, resolve, sep } from "node:path";
+import { dirname, join, parse, relative, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { chosenHomeKind } from "../src/chosen.ts";
 import { MAX_SETTINGS_BYTES } from "../src/config.ts";
+import { withDatabase } from "../src/database.ts";
 import {
   WHY,
   fileFacts,
   openNoFollow,
   readText,
+  seeInside,
   seeRoot,
   stillLeads,
   within,
@@ -46,6 +48,7 @@ import {
   whyCantReadOpenClawHome,
   type OpenClawHome,
 } from "../src/index.ts";
+import { builtRoot, homePolicy } from "../src/roots.ts";
 import { openInside } from "../src/streams.ts";
 import {
   makeHermesHome,
@@ -68,6 +71,8 @@ import {
 const fake = vi.hoisted(() => ({
   /** Runs once, just after the next lstat of `path`: a file changed between a look and an open. */
   lstat: undefined as { path: string; run: () => void } | undefined,
+  /** Runs once, just after the next stat of `path`: a folder changed once the reader saw it. */
+  stat: undefined as { path: string; run: () => void } | undefined,
   /** The code lstat throws for a path here, as for a name in a folder where letter case counts. */
   lstatFails: new Map<string, string>(),
   /** Runs once, just after the next listing of the folder `path`. */
@@ -139,7 +144,13 @@ vi.mock("node:fs", async (importOriginal) => {
     }) as typeof original.lstatSync,
     statSync: ((path: Fs.PathLike, ...rest: never[]) => {
       asked("stat", path);
-      return original.statSync(path, ...rest);
+      const stat = original.statSync(path, ...rest);
+      const armed = fake.stat;
+      if (armed?.path === String(path)) {
+        fake.stat = undefined;
+        armed.run();
+      }
+      return stat;
     }) as typeof original.statSync,
     realpathSync: Object.assign(
       ((path: Fs.PathLike, ...rest: never[]) => {
@@ -210,6 +221,7 @@ vi.mock("node:fs", async (importOriginal) => {
 
 beforeEach(() => {
   fake.lstat = undefined;
+  fake.stat = undefined;
   fake.lstatFails.clear();
   fake.readdir = undefined;
   fake.links.clear();
@@ -1499,6 +1511,12 @@ function afterLstat(path: string, run: () => void): void {
   onTestFinished(() => void (fake.lstat = undefined));
 }
 
+/** Runs `run` once, just after the next stat of `path`. */
+function afterStat(path: string, run: () => void): void {
+  fake.stat = { path, run };
+  onTestFinished(() => void (fake.stat = undefined));
+}
+
 /** Runs `run` once, just after the next listing of the folder `path`. */
 function afterListing(path: string, run: () => void): void {
   fake.readdir = { path, run };
@@ -1587,12 +1605,14 @@ describe("a root a link takes the place of", () => {
 
   it("is no Hermes profile when the link takes its place between the listing of profiles and the look at where it leads", () => {
     const made = makeHermesHome();
-    afterListing(
-      join(made.dir, "profiles"),
-      junctionFor(made.coder, away(join(made.root, "away"))),
-    );
+    const there = away(join(made.root, "away"));
+    afterListing(join(made.dir, "profiles"), junctionFor(made.coder, there));
+    fake.calls.length = 0;
     const home = readHermesHome(made.dir);
     expect(fake.readdir).toBeUndefined();
+    // The profile is found to be a link below the home before it is resolved or looked at there.
+    expect(callsAt(there)).toEqual([]);
+    expect(callsAt(made.coder).map(([call]) => call)).toEqual(["lstat"]);
     expect(JSON.stringify(home)).not.toContain(DECOY);
     expect(home.bots.map((bot) => bot.id)).toEqual(["default", "writer"]);
     expect(home.skipped).toContainEqual({ what: "profile", where: made.coder, why: WHY.link });
@@ -1654,6 +1674,39 @@ describe("a root a link takes the place of", () => {
     afterLstat(join(made.dir, "openclaw.json"), junctionFor(made.dir, other));
     expect(thrown(() => readOpenClawHome(made.dir))).toBeInstanceOf(Error);
     expect(fake.lstat).toBeUndefined();
+  });
+});
+
+describe("a folder the reader names below a root", () => {
+  it("is not looked at, nor resolved, below the root or where it leads once a link takes the root's place", () => {
+    const made = homeWith({});
+    mkdirSync(join(made.dir, "agents", "main", "agent"), { recursive: true });
+    const seen = seenAt(made.dir);
+    const policy = homePolicy(made.dir, seen);
+    const other = join(made.root, "other");
+    cpSync(made.dir, other, { recursive: true });
+    replaceFolder(made.dir, other);
+    fake.calls.length = 0;
+    const rel = join("agents", "main", "agent");
+    expect(seeInside(made.dir, seen, rel)).toEqual({ why: WHY.outside });
+    expect(builtRoot(policy, made.dir, seen, rel)).toEqual({ why: WHY.outside });
+    expect(builtRoot(policy, made.dir, seen, "workspace")).toEqual({ why: WHY.outside });
+    for (const below of ["agents", "workspace"]) {
+      expect(callsAt(join(made.dir, below)), below).toEqual([]);
+      expect(callsAt(join(other, below)), below).toEqual([]);
+    }
+  });
+
+  it("is not resolved, nor where it leads looked at, once a link takes its own place", () => {
+    const made = homeWith({});
+    const agent = join(made.dir, "agents", "main");
+    mkdirSync(agent, { recursive: true });
+    const seen = seenAt(made.dir);
+    junctionFor(agent, made.outside)();
+    fake.calls.length = 0;
+    expect(seeInside(made.dir, seen, join("agents", "main"))).toEqual({ why: WHY.link });
+    expect(callsAt(agent).map(([call]) => call)).toEqual(["lstat"]);
+    expect(callsAt(made.outside)).toEqual([]);
   });
 });
 
@@ -2058,6 +2111,45 @@ describe("a database the reader opens by its name", () => {
     );
   });
 
+  it("gives the reason, never a throw, when the look once a read is done is refused, and closes the connection", () => {
+    for (const end of ["", "-wal", "-shm", "-journal"]) {
+      const made = homeWith({});
+      const path = agentDb(made.dir);
+      chatDatabase(path, "kept");
+      let opened: DatabaseSync | undefined;
+      let reads = 0;
+      const rel = relative(made.dir, path);
+      const read = withDatabase(made.dir, seenAt(made.dir), rel, "agent", (db) => {
+        opened = db;
+        reads += 1;
+        // Access denied from now on, to the database or a file beside it.
+        fake.lstatFails.set(`${path}${end}`, "EACCES");
+        return "read";
+      });
+      fake.lstatFails.clear();
+      expect(read, end).toEqual({ why: WHY.unreadable });
+      expect(reads, end).toBe(1);
+      expect(opened?.isOpen, end).toBe(false);
+    }
+  });
+
+  it("ends a chat's page with the reason, never a throw, when the look once it is read is refused", async () => {
+    const made = homeWith({});
+    const path = agentDb(made.dir);
+    chatDatabase(path, "kept");
+    const chat = readOpenClawHome(made.dir).bots[0]?.chats[0];
+    // The last file beside it is looked at before the open and again with it open; the look once
+    // the page is read is refused.
+    afterLstat(`${path}-journal`, () =>
+      afterLstat(`${path}-journal`, () => fake.lstatFails.set(`${path}-shm`, "EACCES")),
+    );
+    expect(await textsOf(chat)).toEqual([]);
+    expect(fake.lstat).toBeUndefined();
+    expect(chat?.skipped).toEqual([
+      expect.objectContaining({ why: WHY.unreadable, left: "unreadableChats", count: 1 }),
+    ]);
+  });
+
   it("tells apart two file ids a number can't, and is read while its file id stays the same", () => {
     const made = homeWith({});
     const path = agentDb(made.dir);
@@ -2090,5 +2182,22 @@ describe("a home's settings", () => {
     const isSettings = (path: string) => path.endsWith("openclaw.json");
     expect(fake.opens.filter((open) => isSettings(open.path))).toEqual([]);
     expect(fake.reads.filter(isSettings)).toEqual([]);
+  });
+
+  it("are not looked for once the home is a link to another after it was seen, whether the other has them or not", () => {
+    const roster = { agents: { list: [{ id: "decoy", name: DECOY }] } };
+    for (const settings of [undefined, JSON.stringify(roster)]) {
+      const made = homeWith({});
+      const other = join(made.root, "other");
+      mkdirSync(other);
+      if (settings !== undefined) write(join(other, "openclaw.json"), settings);
+      // Just after the look at where the home leads, before its settings are looked for.
+      afterStat(made.dir, () => replaceFolder(made.dir, other));
+      fake.calls.length = 0;
+      expect(whyCantReadOpenClawHome(made.dir), settings).toBe("settings");
+      expect(fake.stat).toBeUndefined();
+      expect(callsAt(join(made.dir, "openclaw.json")), settings).toEqual([]);
+      expect(callsAt(join(other, "openclaw.json")), settings).toEqual([]);
+    }
   });
 });

@@ -170,18 +170,23 @@ function readSettingsText(dir: string, seen: RootSeen): string {
 
 /**
  * Reads `<dir>/openclaw.json` as OpenClaw does, as JSON5 (json5.ts says how much of it), while the
- * home still leads where it was seen as `seen`; a home without one has no roster. Undefined when
- * it can't be read.
+ * home still leads where it was seen as `seen`; a home without one has no roster. The home is
+ * checked before the file is looked for, and again when it is not there: a link put in place of
+ * the home leads to other settings, or to none. Undefined when it can't be read.
  */
 export function readConfig(
   dir: string,
   seen: RootSeen,
   skipped: Skipped[],
 ): HomeConfig | undefined {
-  const found = findInside(dir, "openclaw.json");
-  if ("why" in found && found.why === WHY.missing) return { explicitOwnership: false };
   let raw: unknown;
   try {
+    if (!stillLeads(dir, seen)) throw new Error(WHY.outside);
+    const found = findInside(dir, "openclaw.json");
+    if ("why" in found && found.why === WHY.missing) {
+      if (!stillLeads(dir, seen)) throw new Error(WHY.outside);
+      return { explicitOwnership: false };
+    }
     raw = parseJson5(readSettingsText(dir, seen));
   } catch {
     skipped.push({ what: "settings", where: join(dir, "openclaw.json"), why: WHY.unreadable });

@@ -10,6 +10,7 @@ import {
   seeInside,
   seeRoot,
   staysLocal,
+  stillLeads,
   within,
 } from "./files.ts";
 import type { RootSeen } from "./types.ts";
@@ -105,11 +106,13 @@ export function checkRoot(policy: HomePolicy, path: string): Root {
 /**
  * A folder the reader names itself, `rel` inside `root`, a folder seen as `seen`: never through a
  * link, and only where it is `root`'s own once resolved (`seeInside`), so a link put in its place
- * since the reader looked at it leads nowhere. Refused, as every folder the settings name is, when
- * the policy can't show it is outside the folders never read (`unsure`, `linkedAgents`): an
- * `agents` link can make a bot's Codex home any folder below it.
+ * since the reader looked at it leads nowhere. Nothing below `root` is looked at once it no longer
+ * leads where it was seen (`stillLeads`). Refused, as every folder the settings name is, when the
+ * policy can't show it is outside the folders never read (`unsure`, `linkedAgents`): an `agents`
+ * link can make a bot's Codex home any folder below it.
  */
 export function builtRoot(policy: HomePolicy, root: string, seen: RootSeen, rel: string): Root {
+  if (!stillLeads(root, seen)) return { why: WHY.outside };
   const found = findInside(root, rel);
   if (!isDir(found)) return { why: "why" in found ? found.why : WHY.missing };
   if (policy.unsure || policy.linkedAgents) return { why: WHY.unsure };

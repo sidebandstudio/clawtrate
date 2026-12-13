@@ -284,18 +284,23 @@ export function listInside(root: string, seen: RootSeen, rel: string): Dirent[] 
 }
 
 /**
- * Where the folder `rel` inside `root` leads (`seeRoot`), when it is `root`'s own: found again
- * below `root` once resolved (`folderInside`), as the same folder by its volume and file id,
- * inside where `root` leads. A link put in its place, or in place of a folder on the way, since
- * the reader listed or looked at it would lead out of `root`, and every read below it after.
- * Otherwise why not.
+ * Where the folder `rel` inside `root` leads (`seeRoot`), when it is `root`'s own: found below
+ * `root` before it is resolved, and again once resolved (`folderInside`), as the same folder by
+ * its volume and file id both times, inside where `root` leads. Nothing at `rel` is resolved or
+ * looked at through a link until `root` still leads where it was seen and no part below it is a
+ * link. A link put in its place, or in place of a folder on the way, since the reader listed or
+ * looked at it would lead out of `root`, and every read below it after. Otherwise why not.
  */
 export function seeInside(root: string, seen: RootSeen, rel: string): RootSeen | { why: string } {
-  const now = seeRoot(join(root, rel));
-  const found = folderInside(root, seen, rel);
-  if (!("id" in found)) return { why: "why" in found ? found.why : WHY.missing };
+  const before = folderInside(root, seen, rel);
+  if (!("id" in before)) return { why: "why" in before ? before.why : WHY.missing };
+  const now = seeRoot(before.path);
+  const after = folderInside(root, seen, rel);
+  if (!("id" in after)) return { why: "why" in after ? after.why : WHY.missing };
   if (now === undefined) return { why: WHY.missing };
-  return now.id === found.id && within(now.real, seen.real) ? now : { why: WHY.link };
+  return now.id === before.id && after.id === before.id && within(now.real, seen.real)
+    ? now
+    : { why: WHY.link };
 }
 
 /**
