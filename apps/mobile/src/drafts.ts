@@ -104,7 +104,9 @@ export type Drafts = {
   list(engineId: string | null): Map<string, DraftPreview>;
   lastBot(engineId: string | null): string | null;
   started(engineId: string, botId: string): void;
-  moveNew(from: string, to: string): void;
+  /** Returns the field to edit. A destination's own saved draft stays separate until Back. */
+  moveNew(from: string, to: string): string;
+  closeNew(key: string): void;
   /** The draft for a key (`draftKey`): "" when there is none, or until `ready`. */
   get(key: string): string;
   /** Keep a draft; an empty one is removed. With `chip`, its chip changes in the same store change. */
@@ -478,6 +480,25 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     put(key, text);
   };
 
+  let activeField: string | null = null;
+  // A switch into a bot with a draft keeps the field separately, including across an
+  // interruption. Only leaving New task combines the two, never sending or switching away.
+  const mergeNew = (field: string) => {
+    const task = taskOf(field);
+    if (field === activeField || !task.startsWith("field:new:") || !order.has(field)) return false;
+    const saved = field.replace("|field:new:", "|new:");
+    const words = [get(saved), get(field)].filter(Boolean).join("\n\n");
+    const links = [...new Set([...getTaskKeys(saved), ...getTaskKeys(field)])];
+    const at = edited.get(field);
+    const restored = returned.has(field);
+    put(field, "");
+    putTasks(field, NO_TASKS);
+    put(saved, words);
+    putTasks(saved, links);
+    if (at !== undefined) edited.set(saved, at);
+    if (restored) returned.add(saved);
+    return true;
+  };
   const load = () =>
     store.get(item).then((value) => {
       const kept = parse(forgotten ? null : value);
@@ -531,6 +552,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
         ]);
         returned.add(key);
       }
+      // The app may have ended with the bot strip still open.
+      for (const key of [...order]) if (mergeNew(key)) again = true;
       early.clear();
       read = true;
       if (again || kept.held.length > 0) void write();
@@ -650,7 +673,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     list: (engineId) => {
       const rows = new Map<string, DraftPreview>();
       for (const key of order) {
-        if (gatewayOf(key) !== engineId) continue;
+        if (gatewayOf(key) !== engineId || taskOf(key).startsWith("field:new:")) continue;
         const text = bodyOf(chips.get(key) ?? null, get(key)).trim();
         if (text || getTaskKeys(key).length)
           rows.set(taskOf(key), { text, at: edited.get(key) ?? 0 });
@@ -664,13 +687,25 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       notify();
     },
     moveNew: (from, to) => {
-      if (from === to || !order.has(from) || gatewayOf(from) !== gatewayOf(to)) return;
-      const words = [get(to), get(from)].filter(Boolean).join("\n");
-      const links = [...new Set([...getTaskKeys(to), ...getTaskKeys(from)])];
-      assign(from, "");
-      assignTasks(from, NO_TASKS);
-      assign(to, words);
-      assignTasks(to, links);
+      if (from === to || gatewayOf(from) !== gatewayOf(to)) return taskOf(from);
+      const field = order.has(to) || !read ? to.replace("|new:", "|field:new:") : to;
+      activeField = field;
+      const words = get(from);
+      const links = getTaskKeys(from);
+      if (words || links.length) {
+        if (returned.delete(from)) returned.add(field);
+        assign(from, "");
+        assignTasks(from, NO_TASKS);
+        assign(field, words);
+        assignTasks(field, links);
+        void write();
+        notify();
+      }
+      return taskOf(field);
+    },
+    closeNew: (key) => {
+      if (key === activeField) activeField = null;
+      if (!read || !mergeNew(key)) return;
       void write();
       notify();
     },
@@ -764,6 +799,13 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
           notify();
         },
         sent: (task, id) => {
+          // The engine returns the recorded message ID. Closing the chat can already
+          // have dropped the transcript by then, so no later store event is required.
+          if (state?.get().connection.engine) {
+            held = held.filter((other) => other !== each);
+            void write();
+            return;
+          }
           each.task = task;
           each.id = id;
         },
@@ -778,6 +820,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
           if (lostAt === clears && held.includes(each)) loseFiles(key);
           held = held.filter((other) => other !== each);
           bringBack(each, key);
+          if (read) mergeNew(key);
           void write();
           notify();
         },

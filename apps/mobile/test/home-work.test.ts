@@ -1,4 +1,5 @@
 import {
+  createStore,
   emptyActivity,
   initialState,
   type Bot,
@@ -80,6 +81,30 @@ const transcript = (task: Task): Transcript => ({
 });
 
 describe("F-707: work across bots", () => {
+  it("keeps a row for each waiting task until its cards load, in waiting order", () => {
+    const waiting = {
+      ...state,
+      tasksByBot: { Pip: [{ ...hike, waitingSince: 8 }], Otto: [{ ...beds, waitingSince: 12 }] },
+    };
+    for (const transcripts of [
+      {},
+      { Hike: { ...transcript(hike), status: "loading" as const }, Beds: transcript(beds) },
+    ]) {
+      const work = homeWork(
+        { ...waiting, transcripts },
+        {},
+        new Map([["Hike", { text: "Unsent", at: 12 }]]),
+      );
+      expect(work.needs[0]).not.toHaveProperty("draft");
+      expect(work.all.find((row) => row.key === "Hike")?.draft).toBe("Unsent");
+      expect(work.needs.map((row) => [row.key, row.badge, row.preview])).toEqual([
+        ["Hike", "Question", "Ready"],
+        ["Beds", "Approval", "Ready"],
+      ]);
+      expect(work.needs[0]).not.toHaveProperty("question");
+      expect(work.recent).toEqual([]);
+    }
+  });
   it("counts approvals and targets each pending question by its own id", () => {
     expect(homeModel(state, {}, 100).rows.find((row) => row.bot.id === otto.id)?.state).toBe(
       "waiting",
@@ -179,6 +204,107 @@ it("F-708: moving a new draft preserves the words, linked tasks and edit time ac
   await next.forget();
   expect(next.list("garden").size).toBe(0);
   expect(next.lastBot("garden")).toBeNull();
+});
+
+describe("F-708: the field moves independently of a bot's saved new task", () => {
+  const ada = draftKey(state.connection, "new:Ada");
+  const pip = draftKey(state.connection, "new:Pip");
+  const ready = async () => {
+    const store = memoryStorage();
+    const drafts = createDrafts(store, undefined, "paired");
+    await drafts.ready;
+    drafts.set(ada, "Buy seeds", null, ["Beds"]);
+    return { drafts, store };
+  };
+  it("switching from an empty Pip to Ada and back leaves Buy seeds with Ada", async () => {
+    const { drafts } = await ready();
+    const field = draftKey(state.connection, drafts.moveNew(pip, ada));
+    expect.soft(drafts.get(field)).toBe("");
+    expect.soft(drafts.taskKeys(field)).toEqual([]);
+    drafts.moveNew(field, pip);
+    expect(drafts.get(pip)).toBe("");
+    expect(drafts.get(ada)).toBe("Buy seeds");
+    expect(drafts.taskKeys(ada)).toEqual(["Beds"]);
+  });
+  it("starting with Ada's words moves them to Pip on purpose", async () => {
+    const { drafts } = await ready();
+    const field = draftKey(state.connection, drafts.moveNew(ada, pip));
+    expect(drafts.get(field)).toBe("Buy seeds");
+    expect(drafts.taskKeys(field)).toEqual(["Beds"]);
+    expect(drafts.get(ada)).toBe("");
+  });
+  it("switching carries only the current words and links, saving both drafts on leaving", async () => {
+    const { drafts, store } = await ready();
+    drafts.set(pip, "Water roses", null, ["Hike"]);
+    const field = draftKey(state.connection, drafts.moveNew(pip, ada));
+    expect(drafts.get(field)).toBe("Water roses");
+    expect(drafts.taskKeys(field)).toEqual(["Hike"]);
+    expect(drafts.get(ada)).toBe("Buy seeds");
+    drafts.closeNew(field);
+    expect(drafts.get(ada)).toBe("Buy seeds\n\nWater roses");
+    expect(drafts.taskKeys(ada)).toEqual(["Beds", "Hike"]);
+    await drafts.drop(pip);
+    const next = createDrafts(store, undefined, "paired");
+    await next.ready;
+    expect(next.get(ada)).toBe("Buy seeds\n\nWater roses");
+  });
+  it("restores both drafts after the app ends with the field still open", async () => {
+    const { drafts, store } = await ready();
+    drafts.set(pip, "Water roses");
+    drafts.moveNew(pip, ada);
+    await drafts.drop(pip);
+    const next = createDrafts(store, undefined, "paired");
+    await next.ready;
+    expect(next.get(ada)).toBe("Buy seeds\n\nWater roses");
+    expect(next.get(pip)).toBe("");
+  });
+  it("a late read of Ada's draft keeps it out of the field until leaving", async () => {
+    const { drafts, store } = await ready();
+    await drafts.drop(pip);
+    const next = createDrafts(store, undefined, "paired");
+    next.set(pip, "Water roses");
+    const field = draftKey(state.connection, next.moveNew(pip, ada));
+    await next.ready;
+    expect(next.get(field)).toBe("Water roses");
+    expect(next.get(ada)).toBe("Buy seeds");
+    next.closeNew(field);
+    expect(next.get(ada)).toBe("Buy seeds\n\nWater roses");
+  });
+  it("a refused send after Back returns the words to the selected bot", async () => {
+    const { drafts } = await ready();
+    drafts.set(pip, "Water roses");
+    const field = draftKey(state.connection, drafts.moveNew(pip, ada));
+    const held = drafts.hold(field, drafts.get(field), "Ada");
+    drafts.closeNew(field);
+    held.back();
+    expect(drafts.get(ada)).toBe("Buy seeds\n\nWater roses");
+  });
+  it("sending the carried words leaves the saved draft alone", async () => {
+    const { drafts } = await ready();
+    drafts.set(pip, "Water roses");
+    const field = draftKey(state.connection, drafts.moveNew(pip, ada));
+    drafts.hold(field, drafts.get(field), "Ada").release();
+    expect(drafts.get(ada)).toBe("Buy seeds");
+  });
+});
+it("F-708: a recorded send stays gone when the chat closes before the reply and the phone relaunches", async () => {
+  const store = memoryStorage();
+  const source = createStore<ClawtrateState>({
+    ...state,
+    transcripts: { Hike: transcript(hike) },
+  });
+  const drafts = createDrafts(store, source, "paired");
+  await drafts.ready;
+  const key = draftKey(state.connection, hike.key);
+  drafts.set(key, "Water roses");
+  const send = drafts.hold(key, drafts.get(key));
+  source.set({ ...state, transcripts: {} });
+  send.sent(hike.key, "recorded");
+  await drafts.drop(draftKey(state.connection, beds.key));
+  const next = createDrafts(store, undefined, "paired");
+  await next.ready;
+  expect(next.get(key)).toBe("");
+  expect(next.list("garden").has(hike.key)).toBe(false);
 });
 
 it("F-706: Back remembers the last five other tasks, without duplicates, and preserves the opening list", () => {

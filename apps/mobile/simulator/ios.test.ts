@@ -6362,7 +6362,14 @@ describe("the iOS app", () => {
             else expect(center, id).toBeGreaterThan(seen!.width - seen!.safe.right);
           }
         };
-        await inBar("settings-button", "search-button");
+        await inBar("settings-button", "search-button", "home-new-task");
+        await steps("engine-duo-bar-new-task", [
+          tap({ id: "home-new-task" }),
+          waitFor({ id: "new-task" }),
+          waitFor({ id: "composer-field" }),
+          tap({ id: "back" }),
+          waitFor({ id: "home" }),
+        ]);
         await shoot("engine-duo-bar-home");
         await steps("engine-duo-bar-settings", [
           tap({ id: "settings-button" }),
@@ -9950,7 +9957,7 @@ describe("the iOS app", () => {
   };
 
   it(
-    "on the engine: F-707 F-708 F-706 F-238: iPhone Home opens waiting work, starts tasks, keeps drafts and switches chats",
+    "on the engine: F-707 F-708 F-706 F-238 F-622: iPhone Home opens waiting work, starts tasks, keeps drafts and switches chats",
     { tags: ["engine"], timeout: 40 * 60_000 },
     async () => {
       const { url, credential } = ownEngine();
@@ -9991,8 +9998,47 @@ describe("the iOS app", () => {
         waitFor({ id: `recent-${recent}` }),
         waitFor({ id: `recent-${working}`, text: ".*Working.*" }),
         see(start),
+        see({ id: "settings-button" }),
+        see({ id: "search-button" }),
+        see({ id: "home-needs", text: "Needs you" }),
+        see({ id: "home-recent", text: "Recent" }),
+        see({ id: "home-bots", text: "Bots" }),
+        see({ id: "new-bot-open" }),
       ]);
-      const bottom = (await layout()).get("home")![0]!.y2;
+      const boxes = await layout();
+      const box = (id: string) => {
+        expect(boxes.get(id), id).toHaveLength(1);
+        return boxes.get(id)![0]!;
+      };
+      const list = box("home");
+      const bottom = list.y2;
+      const needs = box("home-needs");
+      const recentHeading = box("home-recent");
+      const bots = box("home-bots");
+      expect(needs.y2).toBeLessThanOrEqual(recentHeading.y1);
+      expect(recentHeading.y2).toBeLessThanOrEqual(bots.y1);
+      const besideBots = (id: string) => {
+        const item = box(id);
+        expect(item.x1).toBeGreaterThanOrEqual(bots.x2);
+        expect(Math.abs(item.y1 + item.y2 - bots.y1 - bots.y2)).toBeLessThanOrEqual(4);
+      };
+      besideBots("new-bot-open");
+      // F-624 also checks that Sort is absent when the engine offers no arrangement.
+      if (boxes.has("home-sort")) besideBots("home-sort");
+      const controls = ["settings-button", "search-button", start.id];
+      if (isDuo) {
+        const shape = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1)!;
+        expect(["left", "right"]).toContain(shape.bar);
+        for (const id of controls) {
+          const item = box(id);
+          const x = (item.x1 + item.x2) / 2;
+          if (shape.bar === "left") expect(x, id).toBeLessThan(shape.safe.left);
+          else expect(x, id).toBeGreaterThan(shape.width - shape.safe.right);
+        }
+      } else {
+        for (const id of controls) expect(box(id).y2, id).toBeLessThanOrEqual(list.y1 + 1);
+        expect(box(start.id).x1).toBeGreaterThanOrEqual(box("search-button").x2);
+      }
       const keyboard = () =>
         until("the composer above the keyboard", async () => {
           const composer = (await layout()).get("composer")?.[0];
@@ -10036,6 +10082,7 @@ describe("the iOS app", () => {
         tap(back),
         waitFor(start),
         tap(start),
+        waitFor({ id: "new-task" }),
         waitFor(field),
       ]);
       await keyboard();

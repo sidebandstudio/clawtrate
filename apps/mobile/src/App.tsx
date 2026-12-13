@@ -13,7 +13,15 @@ import { rowTime } from "../../../packages/ui/src/format.ts";
 import { canWrite } from "../../../packages/ui/src/access.ts";
 import { createSetupAsks } from "./setup-asks.ts";
 import { setSetupAskHandler } from "../../../packages/ui/src/bots/setup-ask.ts";
-import { useCallback, useEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   ActivityIndicator,
   AppState,
@@ -156,6 +164,7 @@ function Screens({
     setupCodes,
     sample,
     engine,
+    work: workClient,
     engineSession,
     devGateway,
     drafts,
@@ -177,8 +186,31 @@ function Screens({
   const [visits, setVisits] = useState<string[]>([]);
   const visiting = route.name === "task" || route.name === "new" ? route.key : null;
   if (engine && visiting && visits[0] !== visiting) setVisits(recentVisits(visits, visiting));
-  useSyncExternalStore(workFirst && !visiting ? drafts.subscribe : () => () => {}, () =>
-    workFirst && !visiting ? drafts.revision() : 0,
+  const following = useRef(new Set<string>());
+
+  // A task can have several requests, including an older one while a newer turn runs.
+  // The engine client counts these follows separately from the viewer's open chats.
+  useEffect(() => {
+    if (!workClient) return;
+    const keys = new Set(
+      workFirst
+        ? Object.values(state.tasksByBot).flatMap((tasks) =>
+            tasks
+              .filter((t) => ["waiting", "running", "queued"].includes(t.status))
+              .map((t) => t.key),
+          )
+        : [],
+    );
+    for (const key of following.current) if (!keys.has(key)) workClient.unfollow(key);
+    for (const key of keys) if (!following.current.has(key)) workClient.follow(key);
+    following.current = keys;
+  }, [workFirst, state.tasksByBot, workClient]);
+  useEffect(
+    () => () => {
+      for (const key of following.current) workClient?.unfollow(key);
+      following.current.clear();
+    },
+    [workClient],
   );
   const [readProfile] = useState(createProfileReader);
   const [addressOpen, setAddressOpen] = useState(false);
@@ -222,6 +254,15 @@ function Screens({
   );
   // Search in the stack over Home, and the message it last opened, for that task's chat.
   const [searching, setSearching] = useState(false);
+  const watchDrafts =
+    workFirst &&
+    !newBotOpen &&
+    !settingsOpen &&
+    !searching &&
+    (route.name === "home" || route.name === "all");
+  useSyncExternalStore(watchDrafts ? drafts.subscribe : () => () => {}, () =>
+    watchDrafts ? drafts.revision() : 0,
+  );
   const [paneSearching, setPaneSearching] = useState(false);
   const [listHidden, setListHidden] = useState(false);
   const paneGateway = JSON.stringify([state.connection.target, state.connection.gatewayId]);

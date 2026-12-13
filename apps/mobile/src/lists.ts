@@ -324,13 +324,13 @@ export function homeWork(
         at: Math.max(task.updatedAt ?? 0, draft?.at ?? 0),
       };
       all.push(row);
-      const transcript = state.transcripts[task.key];
+      const loaded = state.transcripts[task.key];
+      const transcript = loaded?.status === "ready" ? loaded : null;
       if (current && task.status === "waiting" && task.waitingFor)
         row.badge = task.waitingFor === "approval" ? "Approval" : "Question";
-      if (!current || !transcript || !["waiting", "running", "queued"].includes(task.status))
-        continue;
+      if (!current || !["waiting", "running", "queued"].includes(task.status)) continue;
       const cards = [
-        ...transcript.questions
+        ...(transcript?.questions ?? [])
           .filter((card) => card.status === "pending")
           .map((card) => ({
             card: card.id,
@@ -338,7 +338,7 @@ export function homeWork(
             at: card.createdAt ?? 0,
             preview: card.questions[0]?.question ?? "",
           })),
-        ...transcript.approvals
+        ...(transcript?.approvals ?? [])
           .filter((card) => card.status === "pending")
           .map((card) => ({
             card: card.id,
@@ -348,10 +348,22 @@ export function homeWork(
           })),
       ].sort((a, b) => a.at - b.at);
       const first = cards[0];
-      if (first) {
+      const request = { ...row };
+      delete request.draft;
+      if (!first && (row.badge === "Question" || row.badge === "Approval")) {
+        needs.push({
+          ...request,
+          preview: task.preview ?? "",
+          at: task.waitingSince ?? task.updatedAt ?? 0,
+        });
+      } else if (first) {
         row.badge ??= first.badge;
         for (const card of cards)
-          needs.push({ ...row, ...card, question: card.badge === "Question" ? card.card : null });
+          needs.push({
+            ...request,
+            ...card,
+            question: card.badge === "Question" ? card.card : null,
+          });
       }
     }
   }

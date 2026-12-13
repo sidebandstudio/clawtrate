@@ -11,7 +11,7 @@
 // for the task.
 
 import type { Bot, ClawtrateState } from "@clawtrate/core";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
@@ -60,6 +60,9 @@ export function NewTask({
   const vertical = useVerticalBar();
   const { send, redact, drafts } = useRuntime();
   const [choosing, setChoosing] = useState(false);
+  const [draft, setDraft] = useState(`new:${bot.id}`);
+  const field = drafts.place(state.connection, draft).key;
+  useLayoutEffect(() => () => drafts.closeNew(field), [drafts, field]);
   const back = backLabel ?? redact(`Back to ${bot.name}'s tasks`);
   const writes = canWrite(state.connection);
   const connected = state.connection.status === "connected";
@@ -233,7 +236,7 @@ export function NewTask({
             connection={state.connection}
             opened={opened}
             wait={wait}
-            draft={`new:${bot.id}`}
+            draft={draft}
             autoFocus
             outside={outside}
             onCreated={onCreated}
@@ -269,8 +272,8 @@ export function NewTask({
                 onPress={() => {
                   setChoosing(false);
                   if (other.id === bot.id) return;
-                  const where = (id: string) => drafts.place(state.connection, `new:${id}`).key;
-                  drafts.moveNew(where(bot.id), where(other.id));
+                  const destination = drafts.place(state.connection, `new:${other.id}`).key;
+                  setDraft(drafts.moveNew(field, destination));
                   onSwitch?.(other.id);
                 }}
                 style={{

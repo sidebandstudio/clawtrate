@@ -1823,4 +1823,4 @@ Each command of an install attempt is watched by a keeper that holds a shared lo
 
 ## iPhone Home starts with the work
 
-**On iPhone, Home lists what needs you, then recent tasks, then bots.** The left pane of the open Duo uses the same Home. People come back to the phone to pick up a task, while on the desktop they work beside one bot at a time, so the desktop stays bots-first.
+**On the iPhone and folded Duo, Home lists what needs you, then recent tasks, then bots.** People come back to the phone to pick up a task. The desktop stays bots-first because people work beside one bot at a time.

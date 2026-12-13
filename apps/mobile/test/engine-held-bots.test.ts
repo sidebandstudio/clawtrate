@@ -128,7 +128,7 @@ type Drawn = { renderer: ReactTestRenderer; chat: EngineChat; arrangements: Arra
  * arrangements; `hidden` is what this phone kept hidden for the engine before, and `also` names
  * one more bot made there.
  */
-async function home(hidden: string[] = [], also?: string): Promise<Drawn> {
+async function home(hidden: string[] = [], also?: string, editable = false): Promise<Drawn> {
   const chat = await engineChat([[{ type: "say", pieces: ["The disk is 91% full."] }]]);
   await chat.session.apply({
     type: "sendMessage",
@@ -154,7 +154,7 @@ async function home(hidden: string[] = [], also?: string): Promise<Drawn> {
     chat,
     (state) =>
       createElement(Home, {
-        state,
+        state: editable ? { ...state, sidebar: { status: "ok", prefs: null } } : state,
         seen: {},
         work: {
           ...homeWork(state, {}, runtime.drafts.list(gatewayId)),
@@ -260,6 +260,15 @@ describe("Home on the engine", () => {
     expect(drawn.chat.me.client.state.bots.map((each) => each.id)).toContain("clawtrate-main-bot");
     expect(has(drawn, "bot-clawtrate-main-bot")).toBe(true);
     expect(has(drawn, "main-bot-face")).toBe(false);
+  });
+
+  it("F-238: an editable roster keeps Sort and New bot beside Bots", async () => {
+    const drawn = await home([], undefined, true);
+    const heading = one(drawn, "home-bots").parent!.parent!;
+    for (const id of ["home-sort", "new-bot-open"]) {
+      const control = one(drawn, id);
+      expect(heading.findAll((node) => node === control)).toHaveLength(1);
+    }
   });
 
   it("F-034: Home shows New bot on the engine, whose phone writes", async () => {

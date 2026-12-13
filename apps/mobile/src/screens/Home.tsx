@@ -1,7 +1,7 @@
 import { createStore, type ClawtrateState } from "@clawtrate/core";
 import { LIST_WORDS, listNote } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useState } from "react";
 import {
   Pressable,
   RefreshControl,
@@ -448,34 +448,8 @@ export function Home({
   /** The round button at the top right: Search, pushed over Home. */
   onSearch: () => void;
 }) {
-  const { send, redact, sample, drafts, work: engine } = useRuntime();
+  const { send, redact, sample, drafts } = useRuntime();
   const [hosts] = useState(() => createStore<ReadonlyMap<string, TaskActions>>(new Map()));
-  const following = useRef(new Set<string>());
-  const reading = !!work && active;
-  // A task can have several requests, including an older one while a newer turn runs.
-  // The engine client counts these follows separately from the viewer's open chats.
-  useEffect(() => {
-    if (!engine) return;
-    const keys = new Set(
-      reading
-        ? Object.values(state.tasksByBot).flatMap((tasks) =>
-            tasks
-              .filter((t) => ["waiting", "running", "queued"].includes(t.status))
-              .map((t) => t.key),
-          )
-        : [],
-    );
-    for (const key of following.current) if (!keys.has(key)) engine.unfollow(key);
-    for (const key of keys) if (!following.current.has(key)) engine.follow(key);
-    following.current = keys;
-  }, [reading, state.tasksByBot, engine]);
-  useEffect(
-    () => () => {
-      for (const key of following.current) engine?.unfollow(key);
-      following.current.clear();
-    },
-    [engine],
-  );
   const { c } = useTheme();
   const [refreshing, setRefreshing] = useState(false);
   const actions = useBotActions({ state, kept, onNewTask, onProfile });
@@ -854,6 +828,7 @@ export function Home({
                 >
                   <Txt
                     accessibilityRole="header"
+                    testID={`home-${item.id}`}
                     weight="strong"
                     size={S["text-lg"]}
                     style={{ flex: 1 }}
