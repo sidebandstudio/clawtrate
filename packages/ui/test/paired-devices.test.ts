@@ -83,7 +83,7 @@ describe("a device's name, as the window checks it before sending", () => {
   it("is the engine's own rule", () => {
     for (const name of [
       "iPhone",
-      "Ali's iPad",
+      "Sam's iPad",
       "  spaced  ",
       "x".repeat(60),
       "x".repeat(61),

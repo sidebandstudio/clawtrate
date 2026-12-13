@@ -90,13 +90,16 @@ export function PairedDevices({
     );
   }, [bridge]);
 
+  // A read still on its way when the list is left, or read again on a new connection, is dropped.
+  const drop = useCallback(() => {
+    asked.current++;
+  }, []);
+
   useEffect(() => {
     if (!canManage) return;
     void load();
-    return () => {
-      asked.current++;
-    };
-  }, [canManage, connectedOn, load]);
+    return drop;
+  }, [canManage, connectedOn, load, drop]);
 
   const notAllowed = (
     <div className="facts settings-card" data-testid="paired-devices-not-allowed">

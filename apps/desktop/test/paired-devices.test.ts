@@ -1,13 +1,14 @@
 // Paired devices on the desktop host (`host/paired-devices.ts`), on a real engine made up in this
 // process: the list read on the client in use, and a rename or remove sent only on the list it was
 // pressed on. Nothing dials anything but that engine's loopback port.
-import { parseBridgeCommand, type ClawtrateState, type PairedDevice } from "@clawtrate/core";
+import { parseBridgeCommand, type ClawtrateState } from "@clawtrate/core";
 import {
   createEngineClient,
   EngineRefusal,
   OutcomeUnknownError,
   type EngineClient,
   type EngineSocket,
+  type PairedDevice,
 } from "@clawtrate/engine-client";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
