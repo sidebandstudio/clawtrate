@@ -422,10 +422,12 @@ describe("one write at a time, through the list read after it", () => {
     expect(renames(at)).toEqual([]);
   });
 
-  it("a name being typed on another row while a removal goes: held as it is, Save does nothing, then closed with nothing sent", async () => {
+  it("a name field left unchanged on another row while a removal goes: held as it is, Save does nothing, then closed with nothing sent", async () => {
     const at = engine();
     await mount(at);
-    await typeName("tablet-1", "Typed before");
+    // Rename opened, nothing typed: it holds nothing back.
+    await press(within(row("tablet-1"), "device-rename")[0]!);
+    expect(disabled(within(row("phone-1"), "device-remove")[0]!)).toBe(false);
     at.holdWrites();
     await openRemove("phone-1");
     await confirmRemove();
@@ -436,5 +438,33 @@ describe("one write at a time, through the list read after it", () => {
     await act(async () => at.release());
     expect(within(row("tablet-1"), "device-rename-input")).toHaveLength(0);
     expect(at.writes()).toEqual([["device.revoke@1", { deviceId: "phone-1" }]]);
+  });
+
+  it("a changed name not yet saved: another row's Rename and Remove can't be pressed, start nothing, and the name stays until its own Cancel", async () => {
+    const at = engine();
+    await mount(at);
+    await typeName("tablet-1", "Kitchen tablet");
+    const rename = within(row("phone-1"), "device-rename")[0]!;
+    const remove = within(row("phone-1"), "device-remove")[0]!;
+    expect([disabled(rename), disabled(remove)]).toEqual([true, true]);
+    await press(rename);
+    await press(within(row("phone-1"), "device-remove")[0]!);
+    expect(all("device-remove-confirm")).toHaveLength(0);
+    expect(within(row("phone-1"), "device-rename-input")).toHaveLength(0);
+    expect(at.writes()).toEqual([]);
+    expect(within(row("tablet-1"), "device-rename-input")[0]!.props.value).toBe("Kitchen tablet");
+    // Its own Cancel: the other row's buttons come back, and Remove asks first, sending nothing.
+    const cancel = row("tablet-1")
+      .findAllByType("button")
+      .find((button) => textOf(button) === "Cancel")!;
+    await press(cancel);
+    const back = within(row("phone-1"), "device-remove")[0]!;
+    expect(disabled(back)).toBe(false);
+    await press(back);
+    const confirm = one("device-remove-confirm");
+    // Cancel is the one the dialog focuses as it opens.
+    expect(confirm.findAllByType("button")[0]!.props["data-b-focus"]).toBe(true);
+    expect(textOf(confirm.findAllByType("button")[0]!)).toBe("Cancel");
+    expect(at.writes()).toEqual([]);
   });
 });

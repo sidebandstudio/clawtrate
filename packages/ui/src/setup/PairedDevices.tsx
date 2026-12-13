@@ -139,6 +139,11 @@ export function PairedDevices({
   // nothing typed or pressed meanwhile is taken, so nothing is queued and nothing is lost.
   const [pending, setPending] = useState<Action | null>(null);
   const busy = pending !== null;
+  // A name typed and not yet saved or cancelled: another row's Rename or Remove waits for it, so
+  // it is never dropped unsaved. A field left as it was holds nothing back.
+  const unsaved = editing !== null && editing.draft !== editing.device.name;
+  // Another row's Rename and Remove can't be pressed while either holds.
+  const held = busy || unsaved;
   const heading = useRef<HTMLHeadingElement>(null);
   // Another connection or grant: nothing open on the last one stays.
   const [shownFor, setShownFor] = useState(boundTo);
@@ -407,9 +412,9 @@ export function PairedDevices({
                         className="button"
                         data-testid="device-rename"
                         aria-label={`${W.rename} ${which}`}
-                        aria-disabled={busy || undefined}
+                        aria-disabled={held || undefined}
                         onClick={() => {
-                          if (busy) return;
+                          if (held) return;
                           setNote(null);
                           setEditing({ ...pressedOn(device), draft: device.name });
                         }}
@@ -423,9 +428,9 @@ export function PairedDevices({
                           data-tone="danger"
                           data-testid="device-remove"
                           aria-label={`${W.remove} ${which}`}
-                          aria-disabled={busy || undefined}
+                          aria-disabled={held || undefined}
                           onClick={() => {
-                            if (busy) return;
+                            if (held) return;
                             setNote(null);
                             setAsking(pressedOn(device));
                           }}
