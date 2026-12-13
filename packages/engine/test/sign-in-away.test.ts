@@ -19,6 +19,7 @@ import { PassThrough } from "node:stream";
 import {
   ClaudeAdapter,
   SIGN_IN_BROWSER,
+  THIS_HOST,
   claudeSignInAddress,
   CodexAdapter,
   type AgentAdapter,
@@ -1430,13 +1431,17 @@ describe("a sign-in under way belongs to the folder it began on", () => {
   /**
    * A named subscription with stand-in programs only: Claude Code's sign-in, local or from another
    * computer, as a child that records its starts, stops and the code written to it; and Codex's
-   * device way, as a start that hands back a child the test ends.
+   * device way, as a start that hands back a child the test ends. Claude Code's program is a file
+   * named as this computer's look finds it (on Windows `claude.exe`, starting as a program does,
+   * `PROGRAM`), which nothing runs.
    */
   function underWay(agent: "claude" | "codex") {
     const cwd = realpathSync(tempDir("under-way-"));
     const home = join(realpathSync(tempDir("under-way-folder-")), "work");
     mkdirSync(home);
-    writeFileSync(join(cwd, "claude"), "", { mode: 0o700 });
+    const windows = process.platform === "win32";
+    const program = join(cwd, windows ? "claude.exe" : "claude");
+    writeFileSync(program, windows ? PROGRAM : "", { mode: 0o700 });
     const record = testRecord(recordPath(), {
       deciders: subscriptionDeciders({ engineHome: cwd }),
     });
@@ -1459,8 +1464,11 @@ describe("a sign-in under way belongs to the folder it began on", () => {
         write: (text: string) => (state.writes.push(text), true),
       };
     };
-    /** Set to swap the folder while the launch is being made, before its program would start. */
-    const during = { launch: () => {} };
+    /**
+     * Set to swap the folder while the launch is being made, before its program would start;
+     * `check` runs at each file the engine looks at as it checks that program.
+     */
+    const during = { launch: () => {}, check: () => {} };
     const adapter = {
       kind: agent,
       look: async () => {
@@ -1471,7 +1479,7 @@ describe("a sign-in under way belongs to the folder it began on", () => {
         during.launch();
         return {
           cwd,
-          command: join(cwd, "claude"),
+          command: program,
           env: {
             PATH: cwd,
             CLAUDE_CONFIG_DIR: home,
@@ -1506,6 +1514,8 @@ describe("a sign-in under way belongs to the folder it began on", () => {
         start: child,
         startAway: child,
         canRun: () => true,
+        // This computer, as the engine looks for the program on it, with `during.check` at each file.
+        host: { ...THIS_HOST, exists: (path: string) => (during.check(), THIS_HOST.exists(path)) },
       } as never,
     });
     onTestFinished(() => work.close());
@@ -1541,8 +1551,17 @@ describe("a sign-in under way belongs to the folder it began on", () => {
   for (const kind of ["agent.sign-in", "agent.sign-in.away"]) {
     it(`${kind} on a folder replaced while its program is checked starts nothing, and the change is recorded`, async () => {
       const e = underWay("claude");
-      // Swapped once the launch is made, while its program is still being checked.
-      e.during.launch = () => process.nextTick(e.replace);
+      // Swapped once the launch is made, while its program is still being checked: at the first file
+      // the check looks at, or on the next turn while it waits on the file system, whichever comes
+      // first. On Windows the check reads each file with no wait between.
+      let swap = () => {
+        swap = () => {};
+        e.replace();
+      };
+      e.during.launch = () => {
+        e.during.check = () => swap();
+        process.nextTick(() => swap());
+      };
       expect(await e.call(kind)).toEqual({
         value: { result: "failed", reason: "could-not-start" },
       });
