@@ -658,7 +658,8 @@ export type BridgeCommand =
    * On the engine, bringing bots over from another product's home on its computer: the homes it
    * found, one home's bots, start bringing the chosen ones over on `agent`, stop, how one ended,
    * and undo: remove the bots of `sources` that import made. `path` is a folder the person chose:
-   * the engine keeps none, so it goes with each call about that home.
+   * the engine keeps none, so it goes with each call about that home. `stamp`: the connection a
+   * start, stop or undo was sent on; the engine's side refuses one sent on another.
    */
   | { type: "importHomes"; path?: string }
   | { type: "importPreview"; home: string; path?: string }
@@ -670,10 +671,11 @@ export type BridgeCommand =
       agent: EngineAgentKind;
       /** For some of `bots`, by source: the picture the list showed, base64 of a PNG. */
       pictures?: Record<string, string>;
+      stamp?: ReadStamp;
     }
-  | { type: "importStop"; importId: string }
+  | { type: "importStop"; importId: string; stamp?: ReadStamp }
   | { type: "importResult"; importId: string }
-  | { type: "importUndo"; importId: string; sources: string[] }
+  | { type: "importUndo"; importId: string; sources: string[]; stamp?: ReadStamp }
   /**
    * Claude Code on the Mac that runs the gateway (#1657): whether it is there and signed in to a
    * Claude plan. Answered by the desktop host for a gateway on its own Mac; any other host, and
@@ -2666,8 +2668,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         bots: importSources(command.bots),
         agent: command.agent,
         ...(command.pictures === undefined ? {} : { pictures: importPictures(command.pictures) }),
+        ...(command.stamp === undefined ? {} : { stamp: readStampOf(command.stamp) }),
       };
     case "importStop":
+      return {
+        type: "importStop",
+        importId: id(command.importId, "import"),
+        ...(command.stamp === undefined ? {} : { stamp: readStampOf(command.stamp) }),
+      };
     case "importResult":
       return { type: command.type, importId: id(command.importId, "import") };
     case "importUndo":
@@ -2675,6 +2683,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "importUndo",
         importId: id(command.importId, "import"),
         sources: importSources(command.sources),
+        ...(command.stamp === undefined ? {} : { stamp: readStampOf(command.stamp) }),
       };
     case "dismissBotCreation":
       return command.failedOnly === true

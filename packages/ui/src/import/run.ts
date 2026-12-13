@@ -14,6 +14,7 @@ import {
   type ImportHome,
   type ImportProduct,
   type ImportResult,
+  type ReadStamp,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BRING_WORDS, leftGroups } from "./words.ts";
@@ -350,51 +351,108 @@ const groupAgent = (run: BringRun): EngineAgentKind | undefined => {
 };
 
 /**
- * The shell's hold on a bringing over: start, stop, undo and clear, and the run itself, which goes
- * on to its next agent's run when one ends, whether or not the sheet is open.
- */
-/**
  * How long a run that read as running is read again after, while the shell doesn't show it running:
- * it may have started and ended between two shells, and then no shell would ask.
+ * it may have started and ended between two shells, and then no shell would ask. A read that
+ * failed is read again after it too.
  */
 export const RECHECK_MS = 1_000;
+/** The most reads again of a run that the shell doesn't show, before only the shell asks. */
+export const RECHECK_LIMIT = 30;
+/** How many reads of a run may fail in a row before the bringing over ends partway. */
+export const FAILED_READ_LIMIT = 5;
 
+/** What a run is bound to: the engine it began on, and which run it is. */
+type Bound = { readonly engine: string; readonly run: number };
+
+/**
+ * The shell's hold on a bringing over: start, stop, undo and clear, and the run itself, which goes
+ * on to its next agent's run when one ends, whether or not the sheet is open. Everything a run does
+ * is bound to the engine it began on and to that run: nothing is sent, and no answer is taken,
+ * once the app is on another engine, the run was replaced or cleared, or the shell is gone.
+ */
 export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | undefined) {
   const [run, setRun] = useState<BringRun | null>(null);
   const held = useRef<BringRun | null>(null);
+  const bound = useRef<Bound | null>(null);
+  const runs = useRef(0);
   const checking = useRef(false);
   const askedAgain = useRef(false);
   /** The import the shell shows running, as of the last draw. */
   const shown = useRef(running);
   /** The one read again that waits (`RECHECK_MS`), if any. */
   const recheck = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Reads again of the run under way that the shell didn't show, and reads that failed in a row. */
+  const rechecks = useRef(0);
+  const failures = useRef(0);
+  const { connection } = bridge.getState();
+  const engine = connectedEngine(connection);
+  const connectedAt = connection.connectedAt ?? null;
+
   const put = useCallback((next: BringRun | null) => {
     held.current = next;
     setRun(next);
   }, []);
+  const stopRecheck = useCallback(() => {
+    if (recheck.current !== null) clearTimeout(recheck.current);
+    recheck.current = null;
+  }, []);
+  /** Whether `mine` is still the run under way, with the app on its engine now. */
+  const live = useCallback(
+    (mine: Bound | null): mine is Bound =>
+      mine !== null &&
+      bound.current === mine &&
+      connectedEngine(bridge.getState().connection) === mine.engine,
+    [bridge],
+  );
+  /** Where a write is sent: the engine receiving it refuses it unless it is still this one. */
+  const stamp = useCallback((): ReadStamp => {
+    const now = bridge.getState().connection;
+    return { gatewayId: now.gatewayId, target: now.target, connectedAt: now.connectedAt ?? null };
+  }, [bridge]);
+  /** No run under way any more: nothing it left waiting may act. */
+  const unbind = useCallback(() => {
+    bound.current = null;
+    stopRecheck();
+  }, [stopRecheck]);
 
   /** Starts the queue's next agent's run, or ends the bringing over when none is left. */
   const next = useCallback(
-    async (was: BringRun) => {
+    async (was: BringRun, mine: Bound) => {
+      if (!live(mine)) return;
       const [agent, ...queue] = was.queue;
       if (agent === undefined || was.stopped) return put({ ...was, queue: [], current: null });
       const bots = was.bots.filter((bot) => bot.agent === agent).map((bot) => bot.source);
       const pictures = listedPictures(bots);
+      let importId: string;
       try {
-        const { importId } = await bridge.invoke({
+        ({ importId } = await bridge.invoke({
           type: "importStart",
           home: was.home,
           ...(was.path === undefined ? {} : { path: was.path }),
           bots,
           agent,
           pictures,
-        });
-        put({ ...was, queue, imports: [...was.imports, importId], current: importId });
+          stamp: stamp(),
+        }));
       } catch {
-        put({ ...was, queue: [], current: null });
+        if (live(mine) && held.current !== null) put({ ...held.current, queue: [], current: null });
+        return;
       }
+      // Replaced, cleared, gone or on another engine while it started: this run does nothing more.
+      if (!live(mine) || held.current === null) return;
+      const now = held.current;
+      rechecks.current = 0;
+      failures.current = 0;
+      if (now.stopped) {
+        // Stopped while it started: it stays stopped, that run is asked to stop once, and no
+        // further agent's run starts.
+        put({ ...now, queue: [], imports: [...now.imports, importId], current: importId });
+        void bridge.invoke({ type: "importStop", importId, stamp: stamp() }).catch(() => {});
+        return;
+      }
+      put({ ...now, queue, imports: [...now.imports, importId], current: importId });
     },
-    [bridge, put],
+    [bridge, put, live, stamp],
   );
 
   /** Whether the run under way has ended; if so, its result is kept and the next one starts. */
@@ -405,42 +463,73 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
       askedAgain.current = true;
       return;
     }
+    const mine = bound.current;
+    if (!live(mine)) return;
+    // This read stands for any read again that was waiting.
+    stopRecheck();
     checking.current = true;
-    let unshown = false;
+    let again: "unshown" | "failed" | null = null;
     try {
       do {
         askedAgain.current = false;
-        unshown = false;
-        const was = held.current;
-        if (was?.current == null) return;
+        again = null;
+        const asked = held.current?.current;
+        if (!live(mine) || asked == null) return;
         try {
-          const result = await bridge.invoke({ type: "importResult", importId: was.current });
+          const result = await bridge.invoke({ type: "importResult", importId: asked });
+          // An answer that comes after the run moved on, or to another engine, is not taken.
+          const now = held.current;
+          if (!live(mine) || now?.current !== asked) return;
+          failures.current = 0;
           if (result.status !== "running") {
-            if (held.current === was)
-              await next({ ...was, results: [...was.results, result], current: null });
-          } else unshown = shown.current?.id !== was.current;
+            const ended = { ...now, results: [...now.results, result], current: null };
+            put(ended);
+            await next(ended, mine);
+          } else if (shown.current?.id !== asked) again = "unshown";
         } catch {
-          // Asked again with the next shell.
+          if (!live(mine)) return;
+          failures.current += 1;
+          // A read that keeps failing ends the bringing over partway, which offers Try again.
+          if (failures.current >= FAILED_READ_LIMIT) {
+            if (held.current !== null) put({ ...held.current, queue: [], current: null });
+            return;
+          }
+          again = "failed";
         }
       } while (askedAgain.current);
     } finally {
       checking.current = false;
-      // Running, and not in the shell: its end may come with no shell to say so.
-      if (unshown && recheck.current === null)
+      // Running and not in the shell, or a read that failed: read again a moment later, on the
+      // same engine and run only; a run the shell doesn't show only so many times.
+      const room = again === "failed" || rechecks.current < RECHECK_LIMIT;
+      if (again !== null && room && live(mine) && recheck.current === null) {
+        const why = again;
         recheck.current = setTimeout(() => {
           recheck.current = null;
+          if (!live(mine)) return;
+          if (why === "unshown") rechecks.current += 1;
           void check();
         }, RECHECK_MS);
+      }
     }
-  }, [bridge, next]);
+  }, [bridge, next, live, put, stopRecheck]);
 
   useEffect(() => {
     shown.current = running;
   }, [running]);
 
   useEffect(() => {
-    if (run?.current != null && running?.id !== run.current) void check();
-  }, [running, run, check]);
+    // Back on the run's engine, or connected to it again: what was left unread is read again.
+    rechecks.current = 0;
+    failures.current = 0;
+  }, [engine, connectedAt]);
+
+  useEffect(() => {
+    if (run?.current != null && running?.id !== run.current && live(bound.current)) void check();
+  }, [running, run, check, live, engine, connectedAt]);
+
+  // Gone with the shell: nothing the run left waiting acts.
+  useEffect(() => unbind, [unbind]);
 
   const start = useCallback(
     (home: string, product: ImportProduct, bots: BringRun["bots"], path?: string) => {
@@ -457,30 +546,49 @@ export function useBringOver(bridge: ClawtrateBridge, running: EngineImport | un
         results: [],
         undoing: false,
       };
+      unbind();
+      const on = connectedEngine(bridge.getState().connection);
+      // Not connected: nothing can start, and the bringing over ends partway.
+      if (on === null) return put({ ...was, queue: [] });
+      const mine: Bound = { engine: on, run: ++runs.current };
+      bound.current = mine;
+      rechecks.current = 0;
+      failures.current = 0;
       put(was);
-      void next(was).then(() => check());
+      void next(was, mine).then(() => check());
     },
-    [put, next, check],
+    [bridge, put, next, check, unbind],
   );
   // Stop keeps what has landed; running it again finishes the rest.
   const stop = useCallback(() => {
     const was = held.current;
     if (was === null) return;
     put({ ...was, stopped: true, queue: [] });
-    if (was.current !== null)
-      void bridge.invoke({ type: "importStop", importId: was.current }).catch(() => {});
-  }, [bridge, put]);
+    if (was.current !== null && live(bound.current))
+      void bridge
+        .invoke({ type: "importStop", importId: was.current, stamp: stamp() })
+        .catch(() => {});
+  }, [bridge, put, live, stamp]);
   // Undo removes the bots this bringing over made, with their chats and routines, and nothing
-  // else; the sheet closes once it has.
+  // else; the sheet closes once it has. Only on the engine the run was on.
   const undo = useCallback(async () => {
     const was = held.current;
+    const mine = bound.current;
     if (was === null || was.undoing) return;
+    unbind();
     put({ ...was, undoing: true });
     const made = was.bots.filter((bot) => !bot.before).map((bot) => bot.source);
-    for (const importId of was.imports)
-      await bridge.invoke({ type: "importUndo", importId, sources: made }).catch(() => {});
-  }, [bridge, put]);
-  const clear = useCallback(() => put(null), [put]);
+    for (const importId of was.imports) {
+      if (mine === null || connectedEngine(bridge.getState().connection) !== mine.engine) return;
+      await bridge
+        .invoke({ type: "importUndo", importId, sources: made, stamp: stamp() })
+        .catch(() => {});
+    }
+  }, [bridge, put, unbind, stamp]);
+  const clear = useCallback(() => {
+    unbind();
+    put(null);
+  }, [put, unbind]);
   // Try again brings only what's missing: the same bots, the engine adding only what isn't here;
   // the ones already here are no longer this run's to undo.
   const retry = useCallback(() => {

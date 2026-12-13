@@ -1,12 +1,33 @@
 // Bringing bots over from another product's home on the engine's computer (`import.*`): the homes
 // it found, one home's bots page by page, start and stop, how a run ended, and undo, which removes
 // the bots that run made. How far a run has come reaches the screens with each shell.
-import { MAX_IMPORT_BOTS, type ImportBotPreview, type ImportProduct } from "@clawtrate/core";
+import {
+  gatewayStamp,
+  MAX_IMPORT_BOTS,
+  sameStamp,
+  type ImportBotPreview,
+  type ImportProduct,
+  type ReadStamp,
+} from "@clawtrate/core";
 import type { EngineClient } from "../client.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 
 type Counts = Record<string, number>;
+
+/** Why a bringing over's start, stop or undo was not sent: the window wrote on another connection. */
+export const IMPORT_MOVED = "That was asked on another connection, so nothing was sent.";
+
+/**
+ * Refuses a start, stop or undo the window sent while connected elsewhere: a window may still be
+ * drawing the engine it was on when the host has moved to another. One with no stamp is sent.
+ */
+function onThisConnection(client: EngineClient, stamp: ReadStamp | undefined): void {
+  if (stamp === undefined) return;
+  const now = client.state.connection;
+  if (!sameStamp(stamp, gatewayStamp(now)) || stamp.connectedAt !== now.connectedAt)
+    throw new Error(IMPORT_MOVED);
+}
 
 // The engine's reads, as `packages/engine/src/import/work.ts` gives them.
 interface Home {
@@ -100,7 +121,8 @@ export const IMPORT_COMMANDS = {
     }
     return { product, bots: bots.slice(0, MAX_IMPORT_BOTS) };
   },
-  async importStart({ home, path, bots, agent, pictures }, { client }) {
+  async importStart({ home, path, bots, agent, pictures, stamp }, { client }) {
+    onThisConnection(client, stamp);
     const { made } = await client.command("import.start", {
       home,
       ...(path === undefined ? {} : { path }),
@@ -110,12 +132,15 @@ export const IMPORT_COMMANDS = {
     });
     return { importId: made[0] ?? "" };
   },
-  async importStop({ importId }, { client }) {
+  async importStop({ importId, stamp }, { client }) {
+    onThisConnection(client, stamp);
     await client.command("import.stop", { importId });
   },
   async importResult({ importId }, { client }) {
     const result = (await client.read("import.result", { importId })) as Result;
-    const paused = await pausedByBot(client);
+    // Routines are read only once the run has ended: a running one is asked about often.
+    const paused =
+      result.status === "running" ? new Map<string, number>() : await pausedByBot(client);
     return {
       id: result.id,
       status: result.status,
@@ -136,7 +161,8 @@ export const IMPORT_COMMANDS = {
   // The bots of `sources` the run made, each removed with its chats and routines. Made by the run
   // is the engine's record (`made`), never a screen's. One an earlier run made, which this run only
   // added to, stays; one already gone is left as it is.
-  async importUndo({ importId, sources }, { client }) {
+  async importUndo({ importId, sources, stamp }, { client }) {
+    onThisConnection(client, stamp);
     const result = (await client.read("import.result", { importId })) as Result;
     const chosen = new Set(sources);
     for (const bot of result.bots) {

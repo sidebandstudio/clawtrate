@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { listedCreature, listedPictures } from "../../ui/src/import/run.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { makeHome, message, writeChat } from "../../import/test/make-home.ts";
+import { IMPORT_MOVED } from "../src/commands/imports.ts";
 import { engine, peer, until } from "./engine.ts";
 
 async function broughtOver() {
@@ -180,5 +181,63 @@ describe("bringing bots over through the client", () => {
     expect((await me.apply({ type: "importResult", importId })).status).toBe("done");
     // Without the folder, the engine doesn't know the home.
     await expect(me.apply({ type: "importPreview", home })).rejects.toThrow();
+  });
+});
+
+describe("a bringing over's writes, on the connection they were asked on", () => {
+  /** The client's connection now, as a window would have stamped it. */
+  const stampOf = (state: {
+    connection: { gatewayId: string | null; target: number; connectedAt: number | null };
+  }) => ({
+    gatewayId: state.connection.gatewayId,
+    target: state.connection.target,
+    connectedAt: state.connection.connectedAt,
+  });
+
+  it("refuses a start asked on another connection, and starts nothing", async () => {
+    const made = makeHome();
+    const { address } = await engine([], {
+      importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
+    });
+    const me = await peer(address);
+    const [home] = await me.apply({ type: "importHomes" });
+    const bots = (await me.apply({ type: "importPreview", home: home!.id })).bots.map(
+      (bot) => bot.source,
+    );
+    const now = stampOf(me.client.state);
+    for (const stale of [
+      { ...now, gatewayId: "another-engine" },
+      { ...now, target: now.target + 1 },
+      { ...now, connectedAt: (now.connectedAt ?? 0) - 1 },
+    ]) {
+      await expect(
+        me.apply({ type: "importStart", home: home!.id, bots, agent: "codex", stamp: stale }),
+      ).rejects.toThrow(IMPORT_MOVED);
+    }
+    expect(me.client.state.engineImport).toBeUndefined();
+    expect(me.client.state.bots).toEqual([]);
+    // On the connection it is on, it starts.
+    const { importId } = await me.apply({
+      type: "importStart",
+      home: home!.id,
+      bots,
+      agent: "codex",
+      stamp: now,
+    });
+    expect(importId).not.toBe("");
+  });
+
+  it("refuses an undo or a stop asked on another connection, and removes nothing", async () => {
+    const { me, importId, result } = await broughtOver();
+    const stale = { ...stampOf(me.client.state), gatewayId: "another-engine" };
+    const sources = result.bots.map((bot) => bot.source);
+    await expect(me.apply({ type: "importUndo", importId, sources, stamp: stale })).rejects.toThrow(
+      IMPORT_MOVED,
+    );
+    await expect(me.apply({ type: "importStop", importId, stamp: stale })).rejects.toThrow(
+      IMPORT_MOVED,
+    );
+    const ids = result.bots.map((bot) => bot.botId);
+    expect(ids.every((id) => me.client.state.bots.some((bot) => bot.id === id))).toBe(true);
   });
 });
