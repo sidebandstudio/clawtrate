@@ -39,7 +39,7 @@ import {
   type Payload,
   type Shell,
 } from "../src/index.ts";
-import { BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
+import { BEFORE_MADE_HOME, BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { connect, manualClock, owner, serve } from "./socket.ts";
 
@@ -1016,6 +1016,7 @@ describe("migration 34", () => {
           ('u2', 't1', 'm2', 'stopped', 0, 1, 5, 6, 7, NULL, NULL, NULL, 'limit', NULL),
           ('u3', 't1', 'm3', 'failed', 0, 0, 8, 9, 10, 'model-refused', 'No.', NULL, NULL, 'x');
       ALTER TABLE bots DROP COLUMN model_subscription;
+      ${BEFORE_MADE_HOME}
       UPDATE meta SET value = '33' WHERE key = 'schema_version';
     `);
     const before = db.prepare("SELECT * FROM turns ORDER BY id").all();

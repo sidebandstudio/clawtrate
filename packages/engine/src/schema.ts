@@ -716,6 +716,26 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE bots ADD COLUMN model_subscription TEXT;
     `,
   },
+  {
+    version: 36,
+    // A subscription whose folder the engine made for it, with that folder's identity as made,
+    // which a confirm never changes; and, for each one removed, what became of its folder, why, and
+    // where it is, kept after the subscription is gone.
+    sql: `
+      ALTER TABLE subscriptions ADD COLUMN home_made INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE subscriptions ADD COLUMN made_identity TEXT;
+      CREATE TABLE subscription_removals (
+        subscription_id TEXT PRIMARY KEY,
+        agent TEXT NOT NULL,
+        name TEXT NOT NULL,
+        home TEXT NOT NULL,
+        outcome TEXT NOT NULL CHECK (outcome IN ('given', 'pending', 'deleted', 'gone', 'kept',
+          'unchecked')),
+        reason TEXT CHECK (reason IN ('holds-files', 'not-the-folder', 'unreachable')),
+        removed_at INTEGER NOT NULL
+      );
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
