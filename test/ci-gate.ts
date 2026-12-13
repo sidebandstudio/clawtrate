@@ -1,6 +1,6 @@
 // What ci.yml's path gates are checked against: tracked files, and the files code reaches
 // through its relative imports, or also through the workspace packages it imports. Shared by
-// test/ci-macos-gate.test.ts, test/ci-scenarios-gate.test.ts and test/ci-plan.test.ts.
+// test/ci-macos-gate.test.ts and test/ci-plan.test.ts.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";

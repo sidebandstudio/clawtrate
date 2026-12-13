@@ -28,7 +28,11 @@ import { PHONE_CLIENT } from "./client-options.ts";
 import { createDrafts, type Drafts } from "./drafts.ts";
 import { engineClient, type PhoneClient } from "./engine.ts";
 import { engineCodes, forgetEngine, type EngineJoin } from "./engine-join.ts";
-import { DEVICE_SESSION_ENDED, ENGINE_ATTACHMENTS } from "@clawtrate/engine-client";
+import {
+  DEVICE_SESSION_ENDED,
+  ENGINE_ATTACHMENTS,
+  type EngineClient,
+} from "@clawtrate/engine-client";
 import { ENGINE_CODE } from "./host/secrets.ts";
 import { engineUrl, machineOf, savedEngineUrl } from "./engine-link.ts";
 import type { EngineSession } from "./host/engine-session.ts";
@@ -76,6 +80,7 @@ export type Runtime = {
   generation: number;
   /** The app runs on an engine (`engine.ts`): what only a gateway answers isn't shown. */
   engine?: true;
+  work?: Pick<EngineClient, "follow" | "unfollow">;
   /**
    * The session this phone joined the engine by, with a code (`engine-join.ts`), and what the
    * computer is called until the engine says its name: its host.
@@ -336,7 +341,10 @@ function createRuntime(
         command.type === "retryNotRun")
     )
       throw new Error("Wait for the current gateway change, then try again.");
+    const engineId = engine?.state.connection.gatewayId;
     const result = await holds.apply(command);
+    if (command.type === "createTask" && engineId && !ended)
+      drafts.started(engineId, command.botId);
     if (command.type === "connect" || command.type === "retry") installed();
     if (command.type === "sendMessage" || command.type === "createTask") push?.sent();
     return result;
@@ -422,7 +430,7 @@ function createRuntime(
     devGateway,
     ...(devGatewayLaunch && { devGatewayLaunch }),
     ...(simulator && { simulator: true as const }),
-    ...(engine && { engine: true as const, away }),
+    ...(engine && { engine: true as const, work: engine, away }),
     ...(push && { push }),
     ...(engine &&
       joined && {

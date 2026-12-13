@@ -57,6 +57,7 @@ export function conversationRows(
       now,
       current,
       unreadSeen,
+      state.connection.engine,
     ).map(({ task, ...row }, index): ConversationRow => ({
       ...row,
       key: task.key,

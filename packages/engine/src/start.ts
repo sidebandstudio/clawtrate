@@ -27,6 +27,7 @@ import { EngineRecord } from "./record.ts";
 import { ENGINE_RULES } from "./rules.ts";
 import { createSituation, type Computer } from "./situation.ts";
 import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
+import { subscriptionEffectHandlers } from "./subscriptions/home.ts";
 import { subscriptionDeciders } from "./subscriptions/record.ts";
 import { checkMainTasks } from "./tasks/main.ts";
 import { createNamer, type Namer } from "./tasks/naming.ts";
@@ -387,6 +388,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...runner.handlers,
         ...namer.handlers,
         ...botEffectHandlers(record, botsRoot, (botId) => turns.closeBot(botId), options.trash),
+        ...subscriptionEffectHandlers(folder, {
+          endSignIn: (id) => programs?.endSignInOf(id) ?? Promise.resolve(),
+        }),
         ...(importFrom === undefined
           ? {}
           : importEffectHandlers({

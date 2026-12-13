@@ -218,6 +218,7 @@ async function draw(
       ? createElement(NewTask, {
           state,
           bot: BOT,
+          choices: state.connection.engine ? state.bots : undefined,
           onBack: () => void backs.push(1),
           onCreated: (key: string) => void created.push(key),
         })
@@ -1017,6 +1018,13 @@ describe("drafts on the engine (F-073)", () => {
 });
 
 describe("a new task on the engine (F-282)", () => {
+  it("F-708: the bot picker has a 44-point touch target at normal text size", async () => {
+    const drawn = await drawOn(await engineChat([]), { newTask: true });
+    const picker = one(drawn, "new-task-bot");
+    const height = S["avatar-pill"] + 2 * picker.props.style.paddingVertical;
+    expect(height + 2 * picker.props.hitSlop).toBeGreaterThanOrEqual(44);
+  });
+
   it("opens with the composer ready, and its first message creates one task however often Send is pressed", async () => {
     const chat = await engineChat([]);
     const drawn = await drawOn(chat, { newTask: true });

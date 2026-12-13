@@ -38,7 +38,6 @@ const ALL: Plan = {
   "e2e-engine": true,
   macos: true,
   visual: true,
-  scenarios: true,
   engine: true,
   windows: true,
   keychain: false,
@@ -49,7 +48,6 @@ const UNIT_ONLY: Plan = {
   "e2e-engine": false,
   macos: false,
   visual: false,
-  scenarios: false,
   engine: false,
   windows: false,
 };
@@ -96,7 +94,6 @@ describe("the plan", () => {
     expect(pr(["packages/ui/src/Shell.tsx"])).toEqual({
       ...ALL,
       macos: false,
-      scenarios: false,
       engine: false,
     });
     expect(pr(["pnpm-lock.yaml"])).toEqual(ALL);

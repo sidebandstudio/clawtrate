@@ -157,6 +157,8 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
       db.prepare(`DELETE FROM ${table} WHERE task_id = ?`).run(taskId);
     }
     cancelTaskEffects(db, "?", taskId, event.occurredAt, "The task was deleted.");
+    // What its turns' tools started goes with it; a task it was started by keeps its own row.
+    db.prepare("DELETE FROM handoffs WHERE source_task_id = ?").run(taskId);
     db.prepare("DELETE FROM events WHERE task_id = ? AND sequence < ?").run(taskId, event.sequence);
     const deleted = db.prepare("DELETE FROM tasks WHERE id = ?").run(taskId);
     if (deleted.changes !== 1) throw new Error(`${event.kind} names no task`);

@@ -11,6 +11,7 @@ type Widths = Partial<Record<"name" | "time" | "tag" | "shortTag", number>>;
 export function PriorityRow({
   name,
   nameKey,
+  pin,
   time,
   tag,
   gap,
@@ -18,6 +19,7 @@ export function PriorityRow({
 }: {
   name: RowText;
   nameKey: string;
+  pin?: ReactElement | null;
   time: RowText | null;
   /** `whole`: the tag shows in full or not at all, never shortened. */
   tag?: {
@@ -42,7 +44,7 @@ export function PriorityRow({
     (!time || widths.time !== undefined) &&
     (!tag || (widths.tag !== undefined && (tag.whole || widths.shortTag !== undefined)))
       ? rowWidths(
-          width,
+          width - (pin ? 16 + gap : 0),
           widths.name,
           widths.time ?? 0,
           (widths.tag ?? 0) + padding,
@@ -73,6 +75,7 @@ export function PriorityRow({
       style={{ flexDirection: "row", alignItems: "center", gap }}
     >
       {cloneElement(name, { style: [name.props.style, { flexShrink: 1 }] })}
+      {pin}
       {tag && fit && fit.tag > 0 && (
         <View style={[tag.style, { width: fit.tag, paddingHorizontal: tag.padding }]}>
           {tag.node}

@@ -745,6 +745,8 @@ export function Composer({
           label: null,
           ...linksOf(keys),
         });
+        // The engine acknowledges creation directly, without a pending creation in core.
+        if (connection.engine) held.release();
         onCreated?.(key);
       }
     } catch (error) {
@@ -830,6 +832,7 @@ export function Composer({
         label: null,
         ...linksOf(linked.keys),
       });
+      if (connection.engine) held.release();
       // The new task runs on its own; this viewer stays on this one.
       void send({ type: "closeSession", key }).catch(() => {});
       say(M.started);
