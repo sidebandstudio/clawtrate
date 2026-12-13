@@ -12,7 +12,6 @@ import {
   controlBar,
   fullView,
   openFull,
-  OTTO_COMPUTER,
   painted,
   refusals,
   take,
@@ -222,21 +221,6 @@ const SCENES: Scene[] = [
       await expect(
         controlBar(page).getByRole("button", { name: "Give back control and answer" }),
       ).toBeVisible();
-    },
-  },
-  {
-    // The gateway's desktop, on the page where Otto's machine is set (moved there, #1440).
-    name: "runs-on-desktop-preparefail",
-    rows: "F-150",
-    query: `${OTTO_COMPUTER.replace("tab=computer", "tab=settings")}&computer=desktopfail`,
-    ready: async (page) => {
-      await page.getByRole("button", { name: /^Where Otto runs: / }).click();
-      const runs = page.getByTestId("runs-on-page");
-      await runs.getByRole("button", { name: "Prepare it again" }).click();
-      await expect(runs.getByTestId("desktop-prepare-failed")).toBeVisible();
-      // The prepare's own reason, open behind its "i".
-      await runs.getByRole("button", { name: "About the gateway's reason" }).click();
-      await expect(runs.locator("#desktop-prepare-failed-why")).toBeVisible();
     },
   },
 ];

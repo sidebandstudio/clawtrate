@@ -1312,6 +1312,10 @@ describe("a message to another bot", () => {
     selectMessageCards(transcriptOf("t1", record, 5, undefined, bots, tasks), {}).botMessages.map(
       (card) => [card.toolCallId, card.recipient, card.state],
     );
+  const recipientRuns = (record: TaskRecord) =>
+    selectMessageCards(transcriptOf("t1", record, 5, undefined, bots, tasks), {}).botMessages.map(
+      (card) => card.recipientRunId,
+    );
   const to = (botId: string, sessionKey: string) => ({
     agentId: botId,
     sessionKey,
@@ -1328,7 +1332,28 @@ describe("a message to another bot", () => {
     expect(cards(record)).toEqual([["i1", to("pip", "p2"), "sent"]]);
   });
 
-  it("F-119, F-124: the same, read back from the record after a restart", () => {
+  it("F-124: opens at the run the call's message started, when the engine names it", () => {
+    const named = (itemId: string, startedTurnId?: unknown) =>
+      event("item.changed", {
+        turnId: "u1",
+        itemId,
+        kind: "tool_call",
+        status: "completed",
+        title: "clawtrate: message_bot",
+        startedTaskId: "p2",
+        ...(startedTurnId === undefined ? {} : { startedTurnId }),
+      });
+    const record = applyEvents(empty, [
+      ...began,
+      named("i1", "pu1"),
+      // An engine from before it named the run, and a value that is not one: the task alone.
+      named("i2"),
+      named("i3", "u".repeat(MAX_STARTED_TASK_ID_CHARS + 1)),
+    ]);
+    expect(recipientRuns(record)).toEqual(["pu1", null, null]);
+  });
+
+  it("F-119, F-124: the same, read back from the record after a restart, at the run its message started", () => {
     const item: WorkItem = {
       id: "i1",
       turnId: "u1",
@@ -1339,6 +1364,7 @@ describe("a message to another bot", () => {
       detail: null,
       ordinal: 1,
       startedTaskId: "p2",
+      startedTurnId: "pu1",
     };
     const record = fromSnapshot({
       t: "task.snapshot",
@@ -1369,6 +1395,7 @@ describe("a message to another bot", () => {
       earlier: false,
     });
     expect(cards(record)).toEqual([["i1", to("pip", "p2"), "sent"]]);
+    expect(recipientRuns(record)).toEqual(["pu1"]);
   });
 
   it("F-119, F-124: a wait whose recipient ended without a reply still shows, linked", () => {

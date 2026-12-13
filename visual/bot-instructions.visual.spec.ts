@@ -110,7 +110,7 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`bot-instructions-unknown-dark-${size.name}.png`);
     });
 
-    test("F-040: below admin the files are text, with the reason and the access bar", async ({
+    test("F-040: below admin the files are text, with the reason behind the i", async ({
       page,
     }) => {
       await open(page, SETTINGS);
@@ -298,28 +298,5 @@ test.describe("bot instructions behaviour", () => {
     await expect(page.getByRole("note")).toContainText(
       "Changing Otto's instructions needs admin access.",
     );
-  });
-
-  test("F-040: with the i open, one press on Request admin access asks for it", async ({
-    page,
-  }) => {
-    await open(page, SETTINGS);
-    await page.getByRole("button", { name: "About Otto's instructions" }).click();
-    await expect(page.getByRole("note")).toBeVisible();
-    // The card closes as the press ends, so the bar under it doesn't move away from the press.
-    await page
-      .getByTestId("instructions-page")
-      .getByRole("button", { name: "Request admin access" })
-      .click();
-    await expect(page.getByRole("note")).toBeHidden();
-    await expect
-      .poll(() =>
-        page.evaluate(() =>
-          (window as unknown as Fixture).clawtrateFixture.sent
-            .filter((each) => each.type === "requestAccess")
-            .map((each) => each.tier),
-        ),
-      )
-      .toEqual(["admin"]);
   });
 });

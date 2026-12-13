@@ -10,6 +10,7 @@ import {
   type ImportResult,
 } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
+import { CHOSEN_LINK, CHOSEN_MISSING, CHOSEN_REFUSED } from "../../engine/src/import/record.ts";
 import {
   addedChats,
   botStates,
@@ -129,6 +130,28 @@ const ended = (status: ImportResult["status"]): ImportResult => ({
 });
 
 describe("choosing a folder", () => {
+  it.each([
+    { said: CHOSEN_LINK, note: "link" },
+    { said: CHOSEN_MISSING, note: "missing" },
+    // An older engine says only this, for every refusal.
+    { said: CHOSEN_REFUSED, note: "refused" },
+    { said: "socket hang up", note: "failed" },
+  ])("names the engine's refusal by its sentence: $note", async ({ said, note }) => {
+    const connection = { engine: true, status: "connected", gatewayId: "machine", target: 1 };
+    const bridge = {
+      getState: () => ({ connection }),
+      invoke: () =>
+        Promise.reject(
+          new Error(`Error invoking remote method 'clawtrate:command': Error: ${said}`),
+        ),
+    } as unknown as ClawtrateBridge;
+    let found!: ReturnType<typeof useFound>;
+    harness.run(() => {
+      found = useFound(bridge, false, "machine#1");
+    });
+    expect(await found.choose("/srv/linked/.openclaw")).toBe(note);
+  });
+
   it.each([
     { step: "the chosen home lookup", held: 1 },
     { step: "the chosen home preview", held: 2 },
