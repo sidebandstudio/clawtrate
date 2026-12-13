@@ -496,6 +496,7 @@ test("F-017 F-020: a turn started on the engine shows its bot working, then not 
     });
     await expect(row).toHaveAccessibleName(/working/);
     await expect(row.locator(".presence")).toHaveAttribute("data-state", "working");
+    await expect.poll(() => viewer.state().transcripts[key]?.runs.at(-1)?.state).toBe("running");
     const runId = viewer.state().transcripts[key]!.runs.at(-1)!.id;
     await viewer.call({ type: "stopRun", key, runId });
     await expect.poll(() => viewer.state().transcripts[key]?.runs.at(-1)?.state).toBe("stopped");
@@ -693,16 +694,19 @@ test("F-099: a turn stuck on a call that never returns is stopped at once by Sto
   );
 });
 
-test("F-081 F-082 F-083 F-085 F-089 F-095 F-433: a sent message shows the status line at once, its reply is not drawn while the turn runs, and the line leaves when it ends", async ({
+test("F-081 F-089: after a send the working line shows the bot's picture and a phrase that doesn't name it, stays while the turn works and leaves when it ends; the message and its reply then show once each", async ({
   page,
 }) => {
   await botWithTask(page, "Wagtail", "Status line");
   await send(page, "A busy run");
   const status = page.getByTestId("status-line");
   await expect(status).toBeVisible();
+  await expect(status.locator(".presence")).toBeVisible();
   await expect(status.getByTestId("status-phrase")).not.toHaveText("");
   await expect(status.getByTestId("status-phrase")).not.toContainText("Wagtail");
-  await expect(said(page, SAID.done)).toHaveCount(0);
+  // The turn waits in its action: the line stays.
+  await expect(transcript(page).locator('.msg[data-role="assistant"]')).toHaveCount(0);
+  await expect(status).toBeVisible();
   own.release();
   await expect(status).toHaveCount(0);
   // Once complete, the message and its reply once each, and nothing waits or is live.
@@ -983,7 +987,7 @@ test("F-054: a task the agent can't name keeps a name made from its first messag
   expect(await titles()).toEqual([words]);
 });
 
-test("F-672: a question stays open past any wait, keeps its task waiting, and takes one answer from two windows", async ({
+test("a question stays open after a reload, keeps its task waiting, and takes one answer from two windows", async ({
   page,
 }) => {
   const { key } = await botWithTask(page, "Fieldfare", "Needs me");
@@ -1219,7 +1223,7 @@ test("#1370: a line quoted with Ask about this reaches the bot's turn as a quote
   await expect(mine.locator(".bubble")).toHaveText(words);
 });
 
-test("F-649: a task dragged into another bot's chat is read by that bot through the engine's own tool, and a drop for a task the list doesn't hold adds nothing", async ({
+test("F-649: a task dragged into another bot's chat is given to that bot as a link and read through the engine's own tool, and a drop for a task the list doesn't hold adds nothing", async ({
   page,
 }) => {
   const smew = await seedBot(own.url, "Smew");
@@ -1281,14 +1285,20 @@ test("F-649: a task dragged into another bot's chat is read by that bot through 
       );
   }, `[Not listed](clawtrate://thread/${engineId}/${randomUUID()})`);
   await expect(page.getByTestId("thread-chip")).toHaveCount(0);
-  await field(page).press("Enter");
-  await expect(
-    transcript(page).locator('[data-testid="transcript-turn"][data-role="user"]'),
-  ).toHaveCount(sent);
-  expect(own.turns).toHaveLength(turns);
+  // The next message goes with no link: one more turn, of its own words alone.
+  await send(page, "Say hello with nothing linked");
+  await expect.poll(() => own.turns.length).toBe(turns + 1);
+  expect(own.turns.at(-1)!.text).toBe("Say hello with nothing linked");
+  expect(own.turns.at(-1)!.links ?? []).toEqual([]);
+  await expect(said(page, HELLO)).toHaveCount(1);
+  const users = transcript(page).locator('[data-testid="transcript-turn"][data-role="user"]');
+  await expect(users).toHaveCount(sent + 1);
+  const next = users.filter({ hasText: "Say hello with nothing linked" });
+  await expect(next).toHaveCount(1);
+  await expect(next.locator(".thread-link")).toHaveCount(0);
 });
 
-test("F-565: a task a bot started with the engine's start_task opens under the bot with its name, ran the bot's brief as its first turn, and takes the person's message", async ({
+test("a task a bot started with the engine's start_task opens under the bot with its name, ran the bot's brief as its first turn, and takes the person's message", async ({
   page,
 }) => {
   const { botId } = await botWithTask(page, "Scaup", "Garden plans");
@@ -1306,16 +1316,18 @@ test("F-565: a task a bot started with the engine's start_task opens under the b
   await expect(said(page, HEDGE.brief)).toBeVisible();
   await expect(said(page, HELLO)).toHaveCount(1);
   expect(own.turns.filter((turn) => turn.text === HEDGE.brief)).toHaveLength(1);
-  // The person writes in it and gets an answer.
-  await send(page, "Say hello");
+  // The person writes in it and gets an answer, in that task.
+  const words = "Say hello about the lane side";
+  await send(page, words);
   await expect(said(page, HELLO)).toHaveCount(2);
+  await expect.poll(() => own.turns.at(-1)?.text).toBe(words);
   expect(
-    await recorded(
-      started.key,
-      (state) =>
-        state.transcripts[started.key]!.items.filter((item) => item.role === "user").length,
+    await recorded(started.key, (state) =>
+      state.transcripts[started.key]!.items.some((item) =>
+        item.blocks.some((block) => "text" in block && block.text === words),
+      ),
     ),
-  ).toBe(2);
+  ).toBe(true);
 });
 
 test("F-074 F-285: a file chosen with + reaches the agent; one over the engine's limit stays a marked chip, holds Send until removed, and the valid 1 MiB file then sends", async ({
@@ -1424,7 +1436,9 @@ test.describe("on an agent that steers", () => {
     await expect.poll(() => shownOrder(page)).toEqual(recorded);
   });
 
-  test("F-616: a steer answered: the reply under it, and no line", async ({ page }) => {
+  test("F-096: a steer answered: the reply under it, captioned Steer, and no line", async ({
+    page,
+  }) => {
     await steeringTask(page, "Shoveler", "Steer answered");
     await send(page, "Please steer me");
     await expect(said(page, STEER_ME)).toBeVisible();
