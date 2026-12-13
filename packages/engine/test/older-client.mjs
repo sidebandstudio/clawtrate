@@ -1,5 +1,5 @@
 // An app's engine client as it was released, run from that release's own sources (copied beside
-// them by older-clients.test.ts): it says hello as that app did, follows one task, and answers
+// them by older-clients.connected.ts): it says hello as that app did, follows one task, and answers
 // lines on stdin with JSON lines on stdout. Nothing here is the current client's.
 //   look         what the conversation draws: history, the outbox, and each run
 //   stop <run>   the app's Stop of a run

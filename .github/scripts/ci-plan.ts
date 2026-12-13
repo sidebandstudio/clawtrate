@@ -79,6 +79,7 @@ export const KNOWN = [
   "tsconfig.json",
   "visual",
   "vitest.config.ts",
+  "vitest.older-clients.config.ts",
 ];
 
 // The lists below are git pathspecs, read with :(glob).
