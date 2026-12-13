@@ -16,7 +16,7 @@
 
 import { chromium, expect, test, type Browser, type Page } from "@playwright/test";
 import { spawn, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   closeSync,
   existsSync,
@@ -400,9 +400,19 @@ async function pairedComputer(home: string, secret: string, reply: string) {
     open: (url) => new WebSocket(url) as unknown as EngineSocket,
   });
   void owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
-  await expect
-    .poll(() => owner.state.connection.status, { timeout: MS.connected })
-    .toBe("connected");
+  try {
+    await expect
+      .poll(() => owner.state.connection.status, {
+        timeout: MS.connected,
+        message: "the paired computer's owner connects",
+      })
+      .toBe("connected");
+  } catch (error) {
+    // Nothing left running when it can't be set up.
+    owner.stop();
+    await engine.close();
+    throw error;
+  }
   return {
     engine,
     owner,
@@ -417,6 +427,20 @@ async function pairedComputer(home: string, secret: string, reply: string) {
     },
   };
 }
+
+/**
+ * An owner's secret for the paired computer, of this run only: a test's own prefix and fresh
+ * randomness, taken again until it holds as many different characters as the engine asks.
+ */
+function ownerSecret(): string {
+  for (;;) {
+    const secret = `keychain-check-${randomBytes(32).toString("base64url")}`;
+    if (secret.length >= 32 && new Set(secret).size >= 16) return secret;
+  }
+}
+
+/** A line for the run's evidence: the step and what held, never a path, id, value or log. */
+const marker = (words: string) => console.log(`keychain reopen: ${words}`);
 
 /**
  * One launch on the given profile under the Keychain name `hex`: no earlier debugging port file
@@ -446,10 +470,13 @@ async function launchProfile(
     { cwd: place.cwd, env: place.env, stdio: ["ignore", logFd, logFd] },
   );
   const child = gated.child;
-  const exited = new Promise((resolve) => {
-    child.once("exit", resolve);
-    child.once("error", resolve);
-  });
+  // How it ended: its exit's code and signal, or a process error, which is no proof it ended.
+  const exited = new Promise<{ code: number | null; signal: string | null } | { error: true }>(
+    (resolve) => {
+      child.once("exit", (code, signal) => resolve({ code, signal }));
+      child.once("error", () => resolve({ error: true }));
+    },
+  );
   try {
     const found = processIdentity(child.pid!);
     if (found.state !== "alive") throw new Error(`${label}: could not record the app's process`);
@@ -461,6 +488,7 @@ async function launchProfile(
   }
   gated.release();
   let cdp: Browser | undefined;
+  let failed = false;
   try {
     cdp = await chromium.connectOverCDP(
       `http://127.0.0.1:${await debuggingPort(userData, child)}`,
@@ -477,6 +505,9 @@ async function launchProfile(
       timeout: MS.title,
     });
     await act(view);
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
     const quit = await quitWithin(
       () => child.kill("SIGTERM"),
@@ -489,13 +520,27 @@ async function launchProfile(
       await exited;
     }
     closeSync(logFd);
-    expect(quit, `${label}: the app quits within ${MS.quit / 1000} seconds`).toBe(true);
-    await expect
-      .poll(() => processesUsing(userData), {
-        timeout: MS.helpers,
-        message: `${label}: the app's helpers end with it`,
-      })
-      .toEqual([]);
+    // Bounded either way; after a failure above, that failure stays the error.
+    let ended = quit;
+    for (let i = 0; i < MS.helpers / 200 && processesUsing(userData).length > 0; i += 1)
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    ended &&= processesUsing(userData).length === 0;
+    // A normal quit: the app's own exit after SIGTERM, with code 0 or by that signal; never a crash,
+    // a forced kill, or a process error.
+    const how = await exited;
+    const normal =
+      quit &&
+      !("error" in how) &&
+      (how.code === 0 || (how.code === null && how.signal === "SIGTERM"));
+    if (failed) {
+      if (!ended || !normal) marker(`${label}: also did not end cleanly after the failure`);
+    } else {
+      expect(quit, `${label}: the app quits within ${MS.quit / 1000} seconds`).toBe(true);
+      expect(normal, `${label}: the app ends by its normal quit, not a crash or an error`).toBe(
+        true,
+      );
+      expect(processesUsing(userData), `${label}: the app's helpers end with it`).toEqual([]);
+    }
   }
   return { box: linesOf(readFileSync(logPath, "utf8"), KEYCHAIN_CHECK_SIGNALS.box) };
 }
@@ -533,10 +578,11 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
   const written = writeSandbox({ instance: INSTANCE, parent });
   // The one absolute data folder of the whole sequence.
   const profile = { userData: realpathSync.native(written.appData), sandbox: written.file };
-  const secret = randomBytes(24).toString("hex");
+  const secret = ownerSecret();
   const studioHome = join(parent, "studio-home");
   let studio: Awaited<ReturnType<typeof pairedComputer>> | undefined;
   let key = "";
+  let problems: string[] = [];
   try {
     studio = await pairedComputer(studioHome, secret, reply);
     // The paired computer's bot, made by its owner.
@@ -572,7 +618,8 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
         avatar: null,
         account: null,
         provider: "codex",
-        model: "",
+        // A model id the window's checks take, as the scripted agents run.
+        model: "gpt-5",
         effort: null,
         job: "Stays on This Mac.",
         stamp: { gatewayId: here.gatewayId, target: here.target },
@@ -605,11 +652,11 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
         text: question,
         label: null,
       }));
-      // Open where a person opens it, so the window keeps it as the chat it shows.
-      await bot.click();
-      const rows = view.getByTestId("task-list").getByTestId("task");
-      const named = rows.filter({ hasText: question });
-      await ((await named.count()) > 0 ? named : rows).first().click();
+      // Open where a person opens it, so the window keeps it as the chat it shows: that exact task.
+      if ((await bot.getAttribute("aria-expanded")) !== "true") await bot.click();
+      const row = view.locator(`[data-testid="task"][data-key="${key}"]`);
+      await expect(row, "A1: the new chat's row").toBeVisible({ timeout: MS.connected });
+      await row.click();
       await expect
         .poll(async () => [await timesIn(view, question), await timesIn(view, reply)], {
           timeout: MS.connected,
@@ -620,9 +667,16 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
     expect(a1.box, "A1: the real secure-storage box is in use").toBe(1);
     const sealed = sealedRecords(profile.userData);
     expect(sealed.has("other-computer"), "A1: the pairing is kept").toBe(true);
+    // The kept view: its sidebar, and the open chat's own record, named by its key.
+    const chatFile = `t-${createHash("sha256").update(key).digest("hex").slice(0, 32)}`;
+    const views = [...sealed.keys()].filter((name) => name.startsWith("machine-views/"));
     expect(
-      [...sealed.keys()].some((name) => name.startsWith("machine-views/")),
-      "A1: the kept view is written",
+      views.some((name) => name.endsWith("/sidebar")),
+      "A1: the kept view's sidebar is written",
+    ).toBe(true);
+    expect(
+      views.some((name) => name.endsWith(`/${chatFile}`)),
+      "A1: the open chat's kept record is written",
     ).toBe(true);
     for (const [name, bytes] of sealed) {
       const text = bytes.toString("latin1");
@@ -644,6 +698,8 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
         `A1: ${name} is the owner's alone`,
       ).toBe(0);
     }
+
+    marker("A1 sealed: the pairing, the sidebar and the open chat, none in plain form");
 
     // The paired computer goes away, and stays away until the end.
     await studio.close();
@@ -702,6 +758,9 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
     // A2: name A, the paired computer away.
     const a2 = await launchProfile(run, "A2", profile, names.a, keptChat("A2"));
     expect(a2.box, "A2: the real secure-storage box is in use").toBe(1);
+    marker("A2 offline: the kept chat shown at once, Send held, nothing sent");
+    // What B must leave as it is: the sealed records as they are just before it.
+    const beforeB = sealedRecords(profile.userData);
 
     // B: a new name, so another key: nothing sealed under A can be opened.
     const b = await launchProfile(run, "B", profile, names.b, async (view) => {
@@ -711,7 +770,7 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
             const { connection } = (await shownState(view)).state;
             return {
               status: connection.status,
-              paired: connection.otherComputer?.current === true,
+              paired: connection.otherComputer !== undefined,
               kept: connection.saved !== undefined,
             };
           },
@@ -732,13 +791,17 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
       await expect(view.getByTestId("saved-wait"), "B: no wait for a paired computer").toHaveCount(
         0,
       );
+      await expect(
+        view.getByRole("button", { name: /^(Try now|Reconnect|Connect again)$/ }),
+        "B: no prompt to reconnect a paired computer",
+      ).toHaveCount(0);
     });
     expect(b.box, "B: the real secure-storage box is in use").toBe(1);
     const after = sealedRecords(profile.userData);
     expect([...after.keys()].sort(), "B: the sealed records are all still there").toEqual(
-      [...sealed.keys()].sort(),
+      [...beforeB.keys()].sort(),
     );
-    for (const [name, bytes] of sealed)
+    for (const [name, bytes] of beforeB)
       expect(after.get(name)!.equals(bytes), `B: ${name} is left as it was`).toBe(true);
     // Two names, two keys: each name has its own item, read by its metadata alone, never its value.
     for (const [label, hex] of [
@@ -749,37 +812,66 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
         keychainHolds(items(hex).service, items(hex).account),
         `name ${label}'s own item, made when its key was first used`,
       ).toBe(true);
+    marker("B another key: nothing of the paired computer, This Mac shown, records unchanged");
 
     // A3: name A again, the paired computer still away: the same kept chat.
     const a3 = await launchProfile(run, "A3", profile, names.a, keptChat("A3"));
     expect(a3.box, "A3: the real secure-storage box is in use").toBe(1);
+    marker("A3 name A again: the same kept chat reopened");
 
     // No turn was sent while it was away: the paired computer's own record, opened again,
     // holds the one exchange and no other message.
     studio = await pairedComputer(studioHome, secret, reply);
-    const reading = createEngineSession(studio.owner);
-    await reading.apply({ type: "openSession", key });
+    const owner = studio.owner;
+    owner.follow(key);
     await expect
-      .poll(() => studio!.owner.state.transcripts[key]?.items.length ?? -1, {
+      .poll(() => (owner.record(key)?.task ? "read" : "waiting"), {
         timeout: MS.connected,
-        message: "the paired computer's record of the chat: its two messages, nothing sent since",
+        message: "the paired computer's record of the chat is read",
       })
-      .toBe(2);
-    reading.dispose();
+      .toBe("read");
+    const record = owner.record(key)!;
+    expect(
+      record.messages.map((message) => [message.role, message.text]),
+      "the paired computer's record: the one exchange, nothing more",
+    ).toEqual([
+      ["person", question],
+      ["bot", reply],
+    ]);
+    expect(
+      record.turns.map((turn) => turn.status),
+      "the paired computer's record: one finished turn, and nothing waiting",
+    ).toEqual(["finished"]);
+    owner.unfollow(key);
+    marker("record: one exchange and one finished turn on the paired computer");
   } finally {
-    // Whatever failed above stays the error: the clean-up only tidies.
-    await studio?.close().catch(() => {});
-    // Only this run's own items, by their exact names, in the throwaway keychain.
-    for (const hex of [names.a, names.b]) {
+    problems = [];
+    await studio?.close().catch(() => problems.push("the paired computer did not close"));
+    // Only this run's own items, by their exact names, in the throwaway keychain; then checked
+    // gone by their metadata.
+    for (const [label, hex] of [
+      ["A", names.a],
+      ["B", names.b],
+    ] as const) {
       const { service, account } = items(hex);
       spawnSync(
         "security",
         ["delete-generic-password", "-s", service, "-a", account, KEYCHAIN_PATH],
-        {
-          timeout: MS.security,
-        },
+        { timeout: MS.security },
       );
+      try {
+        if (keychainHolds(service, account)) problems.push(`name ${label}'s item is still there`);
+      } catch {
+        problems.push(`name ${label}'s item could not be checked`);
+      }
     }
-    rmSync(parent, { recursive: true, force: true });
+    // A helper still using the profile keeps it: it is removed only once nothing uses it.
+    if (processesUsing(profile.userData).length > 0)
+      problems.push("a helper still uses the profile, which is kept");
+    else rmSync(parent, { recursive: true, force: true });
+    marker(problems.length === 0 ? "cleanup: done" : `cleanup: ${problems.length} problem(s)`);
   }
+  // Reached only when every step passed: a clean-up that failed fails that run. After a failure,
+  // the failure is the error, and the marker above says the clean-up's problems.
+  if (problems.length > 0) throw new Error(`clean-up: ${problems.join("; ")}`);
 });
