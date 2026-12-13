@@ -20,13 +20,13 @@ async function printed() {
   await connected(owner.client);
   const { code } = (await owner.client.call("device.code.create", {})) as { code: string };
   const { token } = await new Promise<PairedDevice>((resolve) => {
-    const pairing = createEngineClient({
+    const phone = createEngineClient({
       pair: { code, name: "Phone" },
       onPaired: resolve,
       open: (url) => new WebSocket(url) as unknown as EngineSocket,
     });
-    onTestFinished(() => pairing.stop());
-    void pairing.connect({ url: e.address });
+    onTestFinished(() => phone.stop());
+    void phone.connect({ url: e.address });
   });
   turn.push(
     {
