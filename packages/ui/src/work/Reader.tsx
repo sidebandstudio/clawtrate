@@ -834,16 +834,10 @@ function ChangesView({
           });
           if (read && (read.status === "available" || read.status === "cut-by-gateway")) {
             const { patch, diff, tooLarge } = stepPatch(read.raw);
-            // The live result's patch, or the numbered diff the gateway's history keeps.
+            // The live result's patch, or the numbered diff the gateway's history keeps. With
+            // neither, the change's row stands alone: nothing went wrong to say.
             const hunks = patch ? parsePatch(patch) : diff ? parseNumberedDiff(diff) : null;
-            next = hunks
-              ? { source, hunks, state: "ready" }
-              : {
-                  source,
-                  hunks: null,
-                  state: tooLarge ? "too-large" : "unavailable",
-                  reason: "The tool's result carries no patch.",
-                };
+            next = { source, hunks, state: tooLarge ? "too-large" : "ready" };
           } else {
             next = {
               source,

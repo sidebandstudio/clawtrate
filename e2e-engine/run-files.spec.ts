@@ -63,6 +63,13 @@ test("F-321: on the engine, the file a run changed is marked Changed this run, t
   own.release();
   await expect(reader).toContainText("peas by the gate");
   await expect(reader).toContainText("Updated just now");
+  // Each change the engine recorded is a row of its own: the engine keeps no patch, and nothing
+  // went wrong to say so.
+  await reader.getByRole("tab", { name: "Changes" }).click();
+  const changes = reader.getByTestId("changes");
+  await expect(changes.locator(".change-summary")).toHaveText("2 changes in this task");
+  await expect(changes.getByRole("button", { name: "Show in chat" })).toHaveCount(2);
+  await expect(changes.locator(".change-note")).toHaveCount(0);
   await reader.getByRole("button", { name: "Back to this task's files" }).click();
   await expect(mark(page, "this-run")).toHaveText(/Changed this run$/);
   own.release();
