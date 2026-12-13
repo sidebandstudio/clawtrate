@@ -166,7 +166,9 @@ const show = async (connection: ConnectionState) => {
 /** The Turn time limit set to `minutes` and committed, as typed and Enter. */
 const setLimit = async (minutes: number) => {
   const [input] = tree!.root.findAllByProps({ "data-testid": "turn-limit" });
-  await act(() => (input!.props.onChange as (event: unknown) => void)({ target: { value: String(minutes) } }));
+  await act(() =>
+    (input!.props.onChange as (event: unknown) => void)({ target: { value: String(minutes) } }),
+  );
   await act(() => (input!.props.onKeyDown as (event: unknown) => void)({ key: "Enter" }));
   note();
 };
