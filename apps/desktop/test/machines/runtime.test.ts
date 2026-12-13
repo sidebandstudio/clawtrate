@@ -18,6 +18,7 @@ import {
 import { withOtherComputer, sealedComputerStore } from "../../src/host/other-computer.ts";
 import { startHostRuntime } from "../../src/host/runtime.ts";
 import { answerMachineCommand } from "../../src/main/machine-commands.ts";
+import { pairedDevicesHost } from "../../src/host/paired-devices.ts";
 import { answerOtherComputerCommand } from "../../src/main/other-computer-commands.ts";
 import {
   createEngineClient,
@@ -956,6 +957,31 @@ describe("a machine reached over SSH", () => {
       await runtime.useMachine("this");
       expect(await removes(runtime, tablet.id)).toEqual({ kind: "failed" });
       expect((await box.devices()).map((device) => device.name)).toContain("Tablet");
+    });
+
+    it("Paired devices: the machine's own connection with this app's device there; the joining sheet keeps its guard", async () => {
+      const { box, runtime } = await inUse();
+      const own = runtime.devicesOn()?.self;
+      expect((await box.devices()).map((device) => device.id)).toContain(own);
+      // A tablet let in with a code the box's owner made: not the joining sheet's to remove.
+      const code = (await box.owner.call("device.code.create", { host: null })) as { code: string };
+      const tablet = await pairs(box, code.code, "Tablet");
+      expect(await removes(runtime, tablet.id)).toEqual({ kind: "failed" });
+      // Paired devices lists it on the machine, and removes that one alone.
+      const host = pairedDevicesHost(() => runtime.devicesOn());
+      const read = await host.list(() => true);
+      if (read.kind !== "listed") throw new Error("not listed");
+      expect(read.self).toBe(own);
+      expect(await host.remove(read.stamp, own!, () => true)).toEqual({
+        kind: "failed",
+        reason: "other",
+      });
+      expect(await host.remove(read.stamp, tablet.id, () => true)).toEqual({ kind: "done" });
+      expect((await box.devices()).map((device) => device.id)).toEqual([own]);
+      // Back on this Mac: this Mac's own engine, no device of the app's, and the box's list stale.
+      await runtime.useMachine("this");
+      expect(runtime.devicesOn()?.self).toBeNull();
+      expect(await host.rename(read.stamp, own!, "Renamed", () => true)).toEqual({ kind: "stale" });
     });
 
     /** Until the box is asked for the code. */
