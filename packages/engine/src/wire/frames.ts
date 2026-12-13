@@ -521,7 +521,7 @@ export interface HandoffOutcome {
   stop: HandoffStop;
 }
 
-/** A work item's `startedTaskId` is at most this long; a client drops a longer one. */
+/** A work item's started task and turn ids are at most this long; a client drops a longer one. */
 export const MAX_STARTED_TASK_ID_CHARS = 128;
 
 export interface WorkItem {
@@ -541,6 +541,11 @@ export interface WorkItem {
   ordinal: number;
   /** On a call of `message_bot` or `start_task` that started a task: that task's id. */
   startedTaskId?: string;
+  /**
+   * And that task's first turn, the one the call's message started, when the record bound it:
+   * none for a task started before it kept one (schema 37), or from an engine before this field.
+   */
+  startedTurnId?: string;
   /**
    * When the engine recorded the item's first event, running, by its own clock; none on an item
    * first reported already done, or from an engine before it kept one.
