@@ -116,6 +116,8 @@ type TurnView = Pick<
   | "turnOfMessage"
   | "handoffsOf"
   | "handoffTo"
+  | "pendingHandoffsTo"
+  | "handoffOf"
   | "request"
   | "openRequests"
   | "unfinishedTurns"
@@ -143,6 +145,15 @@ export function turnView(db: DatabaseSync): TurnView {
         .map(toHandoff),
     handoffTo(turnId) {
       const row = db.prepare("SELECT * FROM handoffs WHERE turn_id = ?").get(turnId);
+      return row === undefined ? undefined : toHandoff(row);
+    },
+    pendingHandoffsTo: (botId) =>
+      db
+        .prepare("SELECT * FROM handoffs WHERE bot_id = ? AND stop = 'pending' ORDER BY rowid")
+        .all(botId)
+        .map(toHandoff),
+    handoffOf(taskId) {
+      const row = db.prepare("SELECT * FROM handoffs WHERE task_id = ?").get(taskId);
       return row === undefined ? undefined : toHandoff(row);
     },
     request(turnId, id) {

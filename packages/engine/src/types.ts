@@ -122,6 +122,10 @@ export interface StateView
   handoffsOf(turnId: string): Handoff[];
   /** The started task whose first turn this is, if a tool started one with it. */
   handoffTo(turnId: string): Handoff | undefined;
+  /** The bot's started tasks whose first turn a Stop asked to stop and has not ended yet. */
+  pendingHandoffsTo(botId: string): Handoff[];
+  /** The task's own binding, if a tool started it. */
+  handoffOf(taskId: string): Handoff | undefined;
   /**
    * Whether the message is a person's own: not a bot's, not a check-in's, not an imported one.
    * The same condition the reach of its links goes by.

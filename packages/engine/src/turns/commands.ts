@@ -410,11 +410,11 @@ function stopHandoffs(state: StateView, source: Turn): Decided {
     let stop: HandoffStop;
     if (turn === undefined || turn.taskId !== handoff.taskId) stop = "uncertain";
     else if (turn.status === "queued") {
-      events.push(removed(turn));
+      events.push(fromStopOf(source, removed(turn)));
       stop = "cancelled";
     } else if (turn.status === "running") {
       const asked = stopTurn(turn);
-      events.push(...asked.events);
+      events.push(...asked.events.map((event) => fromStopOf(source, event)));
       effects.push(...asked.effects);
       stop = "pending";
     } else stop = "finished";
@@ -422,6 +422,15 @@ function stopHandoffs(state: StateView, source: Turn): Decided {
   }
   return { events, effects };
 }
+
+/**
+ * An event on a started task made by the Stop of the turn that started it, not by anyone in that
+ * task: it says so (`stoppedFrom`), so the task is not taken as read.
+ */
+const fromStopOf = (source: Turn, event: NewEvent): NewEvent => ({
+  ...event,
+  payload: { ...event.payload, stoppedFrom: source.id },
+});
 
 /** On the source turn's task: that turn, the task, the bot it went to and what became of it. */
 const handoffStop = (handoff: Handoff, stop: HandoffStop): NewEvent => ({
@@ -438,9 +447,24 @@ const handoffStop = (handoff: Handoff, stop: HandoffStop): NewEvent => ({
 function settledHandoff(state: StateView, turn: Turn, status: string): NewEvent[] {
   const handoff = state.handoffTo(turn.id);
   if (handoff?.stop !== "pending" || handoff.taskId !== turn.taskId) return [];
+  // Told only to a task that is still there to tell.
+  if (state.task(handoff.sourceTaskId) === undefined) return [];
   const stop: HandoffStop =
     status === "stopped" ? "stopped" : status === "finished" ? "refused" : "uncertain";
   return [handoffStop(handoff, stop)];
+}
+
+/**
+ * Started tasks going away (deleted, or with their bot) whose first turn a Stop asked to stop and
+ * that has not ended: what became of it can no longer be known, so each is uncertain, told to the
+ * task that started it while that task is there. An outcome already settled stays as it is.
+ */
+export function goneHandoffs(state: StateView, handoffs: readonly (Handoff | undefined)[]) {
+  return handoffs.flatMap((handoff) =>
+    handoff?.stop === "pending" && state.task(handoff.sourceTaskId) !== undefined
+      ? [handoffStop(handoff, "uncertain")]
+      : [],
+  );
 }
 
 /** Why a message the agent's program has been given, or is being given, is not deleted. */

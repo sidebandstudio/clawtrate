@@ -1877,6 +1877,27 @@ describe("a person's Stop of a turn and the runs its message_bot calls started (
     expect((await waiting).text).toMatch(/ended stopped without a reply\.$/);
   });
 
+  it("F-296: a call waiting for a run that a Stop cancels before it starts returns at once, saying so", async () => {
+    const e = await engine();
+    const ada = await adaWorking(e);
+    // The Stop is decided in the same turn of the event loop as the task, before its run is
+    // dispatched: its first turn is still queued.
+    const off = e.record.subscribe((event) => {
+      if (event.kind !== "task.created" || event.payload.botId !== "bo") return;
+      off();
+      queueMicrotask(() => e.commit("turn.stop", { turnId: ada.turnId }));
+    });
+    const reply = await ada.call("message_bot", { bot: "Bo", message: "Say done", wait: true });
+    expect(reply.text).toMatch(
+      /^Started task \S+ of Bo\. Its turn was cancelled before it started, so there is no reply\.$/,
+    );
+    const toBo = startedIn(reply.text);
+    expect(reached(e, ada.taskId, ada.turnId)).toEqual([
+      { taskId: toBo, botId: "bo", stop: "cancelled" },
+    ]);
+    expect(e.record.snapshot(toBo).turns).toEqual([]);
+  });
+
   it("F-296: cancels runs not started yet, for each of several bots, before they are given anything", async () => {
     const e = await engine();
     e.commit("bot.create", { name: "Cy", job: "", agent: "codex" });

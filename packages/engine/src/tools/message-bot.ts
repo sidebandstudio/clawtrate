@@ -59,13 +59,19 @@ export const messageBot = defineTool({
     const turnId = events.find((event) => event.kind === "message.sent")?.payload.startsTurn;
     let ended;
     try {
+      // Its first turn's end, or that turn cancelled before it started (by a Stop of this turn).
       ended = await context.nextEvent(
-        (event) => event.kind === "turn.ended" && event.payload.turnId === turnId,
+        (event) =>
+          (event.kind === "turn.ended" || event.kind === "turn.cancelled") &&
+          event.payload.turnId === turnId,
       );
     } finally {
       release();
     }
     if (ended === undefined) return naming(`${started} Its reply did not come in time.`);
+    if (ended.kind === "turn.cancelled") {
+      return naming(`${started} Its turn was cancelled before it started, so there is no reply.`);
+    }
     const reply = context.record
       .snapshot(taskId, 20)
       .messages.filter((each) => each.role === "bot" && each.turnId === turnId)

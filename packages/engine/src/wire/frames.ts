@@ -462,7 +462,9 @@ export interface Turn {
  * What a person's Stop of a turn did to the first turn of a task its `message_bot` call started,
  * as the engine's record keeps it: `pending` asked to stop and not ended yet; `cancelled` before
  * it started; `finished` it had already ended; `refused` it ran on to its end; `uncertain` not
- * known, so nothing was sent to it; `stopped` it ended stopped. Only `stopped` is a confirmed stop.
+ * known: its first turn was not in the record at the Stop (nothing was sent to it), or it was asked
+ * to stop and then ended failed, or went with its task or bot before it ended; `stopped` it ended
+ * stopped. Only `stopped` is a confirmed stop.
  */
 export type HandoffStop =
   "pending" | "cancelled" | "finished" | "refused" | "uncertain" | "stopped";
