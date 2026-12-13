@@ -257,34 +257,6 @@ test.describe("settings sections, how they move and where they open", () => {
       }
     });
 
-  // The Gateway as cards: four labels in order, at most one filled button (Show code), and T3
-  // Code a row of Connected services that opens its card, its state a dot and words.
-  test("the Gateway is cards under their labels, with one filled button, and T3 Code opens its card", async ({
-    page,
-  }) => {
-    await openFixture(page, ADMIN, "dark");
-    const settings = await open(page);
-    await settings.getByRole("button", { name: "Gateway", exact: true }).click();
-    const body = settings.locator(".b-section-body");
-    await expect(body.locator("h4.b-group")).toHaveText([
-      "This gateway",
-      "Phone",
-      "Connected services",
-      "Advanced",
-    ]);
-    const filled = body.locator('.button[data-variant="primary"]');
-    await expect(filled).toHaveCount(1);
-    await expect(filled).toHaveText("Show code");
-    await settings.getByRole("button", { name: /^T3 Code/ }).click();
-    await expect(heading(page)).toHaveText("T3 Code");
-    const card = settings.getByTestId("t3-connect");
-    await expect(card.getByTestId("t3-state")).toHaveText("Not connected");
-    await expect(card.locator(".settings-card-dot")).toHaveCount(1);
-    await expect(card.getByRole("button", { name: "Open browser" })).toBeVisible();
-    await settings.getByRole("button", { name: "Back to Gateway" }).click();
-    await expect(settings.getByRole("button", { name: /^T3 Code/ })).toBeFocused();
-  });
-
   // General as cards: three labels in order, no filled button, every control inside a card, and
   // each row where it belongs; a press still turns a switch, and Other chats still opens its page.
   test("General is cards under their labels, with no filled button, and Other chats under Bots", async ({
@@ -308,9 +280,6 @@ test.describe("settings sections, how they move and where they open", () => {
     await expect(otherChats).toHaveAccessibleDescription(
       "Chats from channels and from other tools.",
     );
-    await expect(bots.getByRole("switch", { name: "Bot voice" })).toBeVisible();
-    await expect(bots.getByRole("button", { name: /^Check-ins/ })).toBeVisible();
-    await expect(bots.getByRole("button", { name: "Skills", exact: true })).toBeVisible();
     await expect(notifications.getByRole("switch", { name: "Quiet hours" })).toBeVisible();
     const thinking = conversation.getByRole("switch", { name: "Show thinking" });
     // Every row has exactly its one grey line, said once: no "i" note shows the same words.
@@ -319,9 +288,6 @@ test.describe("settings sections, how they move and where they open", () => {
       ["Show commands", "Each action a bot takes, as its own card."],
       ["Turn time limit", "Stops a turn started on this device when it runs this long."],
       ["Other chats", "Chats from channels and from other tools."],
-      ["Bot voice", "Asks your bots to talk plainly and kindly."],
-      ["Check-ins", "Bots check in on a schedule."],
-      ["Skills", "Your gateway skill library, and importing SKILL.md files."],
       ["Quiet hours", "No notifications on this device between two times."],
     ];
     const rows = body.locator(".settings-card > div:not(.info-tip-card, .form-error)");
@@ -331,7 +297,6 @@ test.describe("settings sections, how they move and where they open", () => {
       await expect(rows.nth(i).locator("small")).toHaveText(line);
       await expect(body.getByText(line, { exact: true })).toHaveCount(1);
     }
-    await expect(bots.getByRole("button", { name: "Check-ins 1 bot" })).toBeVisible();
     await thinking.click();
     await expect(thinking).toHaveAttribute("aria-checked", "true");
     await otherChats.click();
@@ -454,17 +419,6 @@ test.describe("settings sections, how they move and where they open", () => {
     await account.click();
     await settings.getByRole("button", { name: "Back to accounts" }).click();
     await expect(account).toBeFocused();
-  });
-
-  test("a device asking opens the Gateway, where it is", async ({ page }) => {
-    await openFixture(page, "scene=devices-asking", "dark");
-    await page.getByTestId("devices-asking").getByRole("button", { name: "Review" }).click();
-    await expect(heading(page)).toHaveText("Gateway");
-    await expect(
-      page
-        .getByRole("dialog", { name: "Settings" })
-        .getByRole("heading", { name: "Devices asking" }),
-    ).toBeVisible();
   });
 });
 

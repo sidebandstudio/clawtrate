@@ -6,14 +6,10 @@
 // create is removed, and the arrangement they changed put back, afterwards.
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import type { ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CLIENT_ID, CLIENT_MODE } from "../packages/core/src/client.ts";
 import { plainTaskName } from "../packages/core/src/task-names.ts";
-import { admitsDeviceToken as admits } from "../tools/dev-gateway/src/device-token.ts";
-import { provenEndpoint } from "../tools/dev-gateway/src/endpoint.ts";
-import { runDirFor } from "../tools/dev-gateway/src/instance.ts";
 import { openInstance, openOperator } from "../tools/dev-gateway/src/cli.ts";
 import { parseJsonOutput } from "../tools/dev-gateway/src/env.ts";
 import type { OperatorSession } from "../tools/dev-gateway/src/operator.ts";
@@ -177,45 +173,6 @@ async function rereadBots(on: Page): Promise<void> {
         socket.onerror = () => reject(new Error("bridge socket error"));
       }),
   );
-}
-
-const ROOT = join(import.meta.dirname, "..");
-
-/** This instance's address and shared token, proven as the tool proves them. */
-function endpoint(): { url: string; token: string } {
-  const proven = provenEndpoint({
-    instance: INSTANCE,
-    home: homedir(),
-    runDir: runDirFor(INSTANCE, join(ROOT, "tools/dev-gateway/.run")),
-    checkout: realpathSync(ROOT),
-  });
-  if ("refusal" in proven) throw new Error(proven.refusal);
-  return proven;
-}
-
-/** The device token a host keeps for this gateway, from its own data folder. */
-function storedToken(host: Host): string {
-  const state = JSON.parse(readFileSync(join(host.data, "state.json"), "utf8")) as Record<
-    string,
-    string
-  >;
-  const entry = Object.entries(state).find(([key]) => key.startsWith("deviceToken:"));
-  if (!entry) throw new Error("the host keeps no device token");
-  return (JSON.parse(entry[1]) as { token: string }).token;
-}
-
-/**
- * Whether the gateway admits a connection as a host's own device (its key, from
- * its data folder) with this device token and no shared token: as the host would.
- */
-async function admitsDeviceToken(host: Host, token: string): Promise<boolean> {
-  return admits({
-    url: endpoint().url,
-    privateKeyPem: readFileSync(join(host.data, "device-key.pem"), "utf8"),
-    token,
-    clientName: CLIENT_ID,
-    mode: CLIENT_MODE,
-  });
 }
 
 /** Send a message in a task as the person does: the composer of the task open on the page. */
@@ -1279,56 +1236,4 @@ test("F-021: a device opened again while its run waits for an approval shows the
   await expect(botRow(page, "Otto").first()).not.toHaveAccessibleName(/waiting for you/, {
     timeout: 30_000,
   });
-});
-
-test("F-456: Re-pair in Settings: pending, then refused, the old authorization stays and still connects, and the error shows; approved, the new authorization replaces the old one", async () => {
-  const host = hosts[1]!;
-  const settings = second.getByRole("dialog", { name: "Settings" });
-  await second.keyboard.press("ControlOrMeta+,");
-  await settings.getByRole("button", { name: "Gateway", exact: true }).click();
-  await settings.getByRole("button", { name: "Details", exact: true }).click();
-  // The state is the Gateway's first row; Re-pair and the scopes are on its Details page.
-  const stateIs = async (words: string) => {
-    await settings.getByRole("button", { name: "Back to Gateway" }).click();
-    await expect(settings.getByTestId("gateway-state")).toHaveText(words, { timeout: 20_000 });
-    await settings.getByRole("button", { name: "Details", exact: true }).click();
-  };
-  await expect(settings.getByTestId("granted-scopes")).toHaveText("operator.read");
-  const oldToken = storedToken(host);
-  expect(await admitsDeviceToken(host, oldToken)).toBe(true);
-
-  // Refused on the gateway's machine: the error shows and the old authorization stays.
-  await settings.getByRole("button", { name: "Re-pair" }).click();
-  await stateIs("Pairing pending");
-  const pending =
-    parseJsonOutput<{ pending?: Array<{ requestId: string }> }>(
-      await openclaw(["devices", "list", "--json"]),
-    ).pending ?? [];
-  expect(pending.length).toBe(1);
-  await openclaw(["devices", "reject", pending[0]!.requestId]);
-  await expect(settings.getByTestId("repair-problem")).toHaveText(
-    "The gateway's owner rejected the new pairing. This device keeps its earlier access.",
-    { timeout: 20_000 },
-  );
-  await stateIs("Connected");
-  await expect(settings.getByTestId("granted-scopes")).toHaveText("operator.read");
-  expect(storedToken(host)).toBe(oldToken);
-  expect(await admitsDeviceToken(host, oldToken)).toBe(true);
-
-  // Approved: the new authorization is stored and works; the old one no longer does.
-  await settings.getByRole("button", { name: "Re-pair" }).click();
-  await stateIs("Pairing pending");
-  await expect
-    .poll(() => devGateway(INSTANCE, "approve"), { timeout: 30_000, intervals: [1000] })
-    .toMatch(/^Approved /m);
-  await expect(settings.getByTestId("granted-scopes")).toContainText("operator.write", {
-    timeout: 30_000,
-  });
-  await stateIs("Connected");
-  await expect(settings.getByRole("button", { name: "Re-pair" })).toHaveCount(0);
-  const newToken = storedToken(host);
-  expect(newToken).not.toBe(oldToken);
-  expect(await admitsDeviceToken(host, newToken)).toBe(true);
-  expect(await admitsDeviceToken(host, oldToken)).toBe(false);
-  await second.keyboard.press("Escape");
 });

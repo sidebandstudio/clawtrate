@@ -37,7 +37,6 @@ describe("which end-to-end runs start the accounts instance", () => {
     for (const file of [
       "e2e/accounts.spec.ts",
       "e2e/machines.spec.ts",
-      "e2e/check-ins.spec.ts",
       "e2e/model-refresh.spec.ts",
     ]) {
       const { spec, before } = hooks(file);

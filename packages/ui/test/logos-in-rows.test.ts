@@ -253,7 +253,6 @@ describe("Usage's limits", () => {
         connection,
         info,
         accounts,
-        checkIns: undefined,
         bots: [],
         waitingMessages: "",
         initialSection: "usage",

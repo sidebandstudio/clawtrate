@@ -36,8 +36,6 @@ let admin: OperatorSession;
 let host: { child: ChildProcess; data: string; page: Page } | null = null;
 const dirs: string[] = [];
 const waiting: ClawtrateClient[] = [];
-/** The code the approved device showed while it waited. */
-let approvedCode = "";
 
 async function approveHost(): Promise<void> {
   await expect
@@ -107,8 +105,7 @@ test.beforeAll(async ({ browser }) => {
   await expect(devices).toHaveCount(0, { timeout: 30_000 });
   await settings.getByTestId("paired-devices").click({ timeout: 30_000 });
   await expect(settings.getByTestId("device-list")).toBeVisible({ timeout: 30_000 });
-  await settings.getByRole("button", { name: "General", exact: true }).click();
-  await settings.getByRole("button", { name: /^Check-ins/ }).click();
+  await settings.getByRole("button", { name: "Accounts", exact: true }).click();
   const bar = settings.getByTestId("admin-bar");
   await bar.getByRole("button", { name: "Request admin access" }).click();
   await approveHost();
@@ -142,7 +139,6 @@ test("F-550: the device already in picks the waiting device's code; it is in, an
   const page = host!.page;
   const device = await ask("Waiting laptop");
   const code = device.state.connection.pairing!.code!;
-  approvedCode = code;
   const sheet = await sheetFor(page, "Waiting laptop");
   await expect(sheet.locator(`[data-code="${code}"]`)).toHaveCount(1);
   await sheet.locator(`[data-code="${code}"]`).click();
@@ -200,35 +196,6 @@ test("F-550: a wrong pick approves nothing, and Deny ends the request, which the
   await expect(sheetOf(page)).toHaveCount(0);
   await admin.request("device.pair.reject", { requestId: again });
   await expect(page.getByTestId("devices-asking")).toHaveCount(0, { timeout: 30_000 });
-});
-
-test("F-550: a request from a third key shows a code the approved device doesn't, and opens from Settings", async () => {
-  test.setTimeout(120_000);
-  const page = host!.page;
-  const third = await ask("Waiting phone");
-  const code = third.state.connection.pairing!.code!;
-  // The Deny before keeps the host from opening a sheet by itself: Settings, Gateway lists it.
-  await expect(page.getByTestId("devices-asking")).toContainText("A device is asking", {
-    timeout: 30_000,
-  });
-  await expect(sheetOf(page)).toHaveCount(0);
-  await page.getByTestId("devices-asking").getByRole("button", { name: "Review" }).click();
-  const settings = page.getByRole("dialog", { name: "Settings" });
-  await settings.getByRole("button", { name: /^Waiting phone \(reported\)/ }).click();
-  const sheet = sheetOf(page);
-  await expect(sheet.getByText("Waiting phone (reported)")).toBeVisible();
-  const shown = await sheet
-    .locator(".device-code")
-    .evaluateAll((buttons) => buttons.map((b) => b.getAttribute("data-code")));
-  expect(shown).toContain(code);
-  // The code the approved device showed, from its key and its own request, is on none of these.
-  expect(approvedCode).toMatch(/^[0-9A-Z]{4}-[0-9A-Z]{4}$/);
-  expect(code).not.toBe(approvedCode);
-  expect(shown).not.toContain(approvedCode);
-  await sheet.getByRole("button", { name: "I didn't start this" }).click();
-  await expect(sheet.getByTestId("device-outcome")).toHaveText("Denied. The device can ask again.");
-  await sheet.getByRole("button", { name: "Close" }).click();
-  await page.keyboard.press("Escape");
 });
 
 // F-621 ------------------------------------------------------------------------------------
