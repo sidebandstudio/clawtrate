@@ -125,6 +125,18 @@ export function stateView(db: DatabaseSync): StateView {
       const row = db.prepare("SELECT * FROM messages WHERE id = ?").get(id);
       return row === undefined ? undefined : toMessages(db, [row])[0];
     },
+    receipt(commandId) {
+      const row = db
+        .prepare("SELECT kind, status, made_json FROM receipts WHERE command_id = ?")
+        .get(commandId);
+      return row === undefined
+        ? undefined
+        : {
+            kind: String(row.kind),
+            status: row.status === "refused" ? "refused" : "accepted",
+            made: JSON.parse(String(row.made_json)) as string[],
+          };
+    },
     personWrote(id) {
       return (
         db.prepare(`SELECT 1 FROM messages WHERE id = ? AND ${PERSON_WROTE}`).get(id) !== undefined

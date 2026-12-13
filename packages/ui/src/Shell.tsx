@@ -79,6 +79,7 @@ import {
   stripFor,
   useSyncPhase,
 } from "./StatusStrip.tsx";
+import { useMachineChange } from "./machine-change.ts";
 import { updatingHere, updatingStripWords } from "./bots/update-words.ts";
 import { ShortcutList } from "./Shortcuts.tsx";
 import { isWorkTab, WorkPanel, type WorkTab } from "./WorkPanel.tsx";
@@ -464,6 +465,12 @@ export function Shell({
   const [reveal, setReveal] = useState<{ key: string; messageId: string; said: string } | null>(
     null,
   );
+  // On another machine, confirmed: what "Show in chat" or a search said, and a message still to be
+  // shown, go; a reveal begun on the machine before does nothing from then on, even back there.
+  const stillOnMachine = useMachineChange(lastVerified, () => {
+    setChatNote("");
+    setReveal(null);
+  });
   // New bot, from the "+" menu and ⌘N, where the connection may write (bots.md section 3).
   const [newBot, setNewBot] = useState<"first" | "regular" | null>(null);
   const [firstPromptedTarget, setFirstPromptedTarget] = useState<number | null>(null);
@@ -1264,9 +1271,11 @@ export function Shell({
   const revealReady = reveal !== null && reveal.key === taskKey && transcript?.status === "ready";
   useEffect(() => {
     if (!revealReady || !reveal) return;
+    const still = stillOnMachine;
     let frames = 0;
     let raf = 0;
     const find = () => {
+      if (!still()) return;
       const unit = mainRef.current?.querySelector<HTMLElement>(
         `.transcript [data-message="${CSS.escape(reveal.messageId)}"]`,
       );
@@ -1300,11 +1309,13 @@ export function Shell({
       window.addEventListener("keydown", clear, true);
       mainRef.current?.querySelector(".transcript")?.addEventListener("wheel", clear);
       setChatNote("");
-      requestAnimationFrame(() => setChatNote(reveal.said));
+      requestAnimationFrame(() => {
+        if (still()) setChatNote(reveal.said);
+      });
     };
     raf = requestAnimationFrame(find);
     return () => cancelAnimationFrame(raf);
-  }, [revealReady, reveal]);
+  }, [revealReady, reveal, stillOnMachine]);
 
   // The way between a step and its file (work-pane.md, section 10).
   const runs = transcript?.runs;
@@ -1320,12 +1331,14 @@ export function Shell({
   const showInChat = useCallback(
     (stepId: string, from: { path: string }) => {
       const callId = stepId.startsWith("tool:") ? stepId.slice(5) : stepId;
+      const still = stillOnMachine;
       const reveal = () => {
+        if (!still()) return;
         const found = taskKey !== null && revealStep(taskKey, callId);
         setChatNote("");
-        requestAnimationFrame(() =>
-          setChatNote(found ? "Showing the step in the chat" : notInChat(callId)),
-        );
+        requestAnimationFrame(() => {
+          if (still()) setChatNote(found ? "Showing the step in the chat" : notInChat(callId));
+        });
         if (found) setBackTo({ path: from.path, stepId });
       };
       if (drawerOpen) {
@@ -1335,21 +1348,23 @@ export function Shell({
         requestAnimationFrame(() => requestAnimationFrame(reveal));
       } else reveal();
     },
-    [drawerOpen, setPanel, taskKey, notInChat],
+    [drawerOpen, setPanel, taskKey, notInChat, stillOnMachine],
   );
   // From the Computer tab: a step shown in the chat, and the question card (work-pane.md, section 18).
   const showStep = useCallback(
     (stepId: string) => {
       const callId = stepId.startsWith("tool:") ? stepId.slice(5) : stepId;
       const fromDrawer = drawerOpen;
+      const still = stillOnMachine;
       const reveal = () => {
+        if (!still()) return;
         const found = taskKey !== null && revealStep(taskKey, callId);
         // Nothing in the chat to focus: back to what opened the drawer, or the Work toggle.
         if (!found && fromDrawer) focusOpener();
         setChatNote("");
-        requestAnimationFrame(() =>
-          setChatNote(found ? "Showing the step in the chat" : notInChat(callId)),
-        );
+        requestAnimationFrame(() => {
+          if (still()) setChatNote(found ? "Showing the step in the chat" : notInChat(callId));
+        });
       };
       if (drawerOpen) {
         keepFocus.current = true;
@@ -1357,7 +1372,7 @@ export function Shell({
         requestAnimationFrame(() => requestAnimationFrame(reveal));
       } else reveal();
     },
-    [drawerOpen, setPanel, taskKey, notInChat],
+    [drawerOpen, setPanel, taskKey, notInChat, stillOnMachine],
   );
   // "Message <Bot>" on the plan's card in the pane (#1657): the message field takes focus; as a
   // drawer the pane closes first, since it covers the chat.
@@ -1383,7 +1398,9 @@ export function Shell({
   const showArtifact = useCallback(
     (rowId: string) => {
       const fromDrawer = drawerOpen;
+      const still = stillOnMachine;
       const reveal = () => {
+        if (!still()) return;
         const row = document.getElementById(rowId);
         const found = row !== null && row.closest(".transcript") !== null;
         if (found) {
@@ -1395,13 +1412,14 @@ export function Shell({
           (row.querySelector<HTMLElement>(".bot-file-open") ?? row).focus({ preventScroll: true });
         } else if (fromDrawer) focusOpener();
         setChatNote("");
-        requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          if (!still()) return;
           setChatNote(
             found
               ? "Showing the file in the chat"
               : "This file isn't in the chat: it is not loaded here, or not kept.",
-          ),
-        );
+          );
+        });
       };
       if (drawerOpen) {
         keepFocus.current = true;
@@ -1412,7 +1430,7 @@ export function Shell({
         requestAnimationFrame(reveal);
       }
     },
-    [drawerOpen, setPanel],
+    [drawerOpen, setPanel, stillOnMachine],
   );
   /** Bring a question's card into view and focus it: that question's own, when it is named. */
   const showQuestion = useCallback(
@@ -1772,6 +1790,7 @@ export function Shell({
                   <WorkLinksContext.Provider value={workLinks}>
                     <Conversation
                       confirmations={confirmations}
+                      machine={lastVerified}
                       task={task}
                       bot={bot}
                       taskCount={selection.tasks.length}
@@ -1854,6 +1873,7 @@ export function Shell({
                   bot={bot}
                   task={task}
                   transcript={transcript}
+                  machine={lastVerified}
                   // The engine has no Computer tab: a pane kept on it opens on Details.
                   tab={state.connection.engine && workTab === "computer" ? "details" : workTab}
                   onTab={setWorkTab}

@@ -9,6 +9,7 @@ import {
   gatewayStamp,
   sameStamp,
   type GatewayStamp,
+  type HelloStamp,
   type InstructionFile,
   type InstructionRead,
   type MemoryFile,
@@ -36,6 +37,16 @@ export function heldTo(client: EngineClient, stamp: GatewayStamp): void {
   if (!sameStamp(stamp, gatewayStamp(client.state.connection))) {
     throw new Error(CHANGED_WHILE_CHOOSING);
   }
+}
+
+/**
+ * A read a window asked on one connection (`HelloStamp`) goes on only while that is still the
+ * client's: the same engine, target and hello. Another engine at the same address, or the same
+ * engine welcomed again, refuses it.
+ */
+export function heldToHello(client: EngineClient, stamp: HelloStamp): void {
+  heldTo(client, stamp);
+  if (client.state.connection.hello !== stamp.hello) throw new Error(CHANGED_WHILE_CHOOSING);
 }
 
 export function agentOf(provider: string): BotAgent {

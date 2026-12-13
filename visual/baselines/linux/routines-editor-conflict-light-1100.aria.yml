@@ -107,6 +107,9 @@
           - radio "Once"
       - text: At
       - textbox "At": 08:00
+      - text: Time zone
+      - combobox "Time zone":
+        - option "Auto-detect (New York)"
       - paragraph: "Runs weekdays at 8:00 AM, New York time. Next: Tue Nov 17, 8:00 AM, then Wed Nov 18, Thu Nov 19."
       - group: More
     - button "Cancel"

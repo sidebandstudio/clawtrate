@@ -6,8 +6,7 @@
 
 import { requestProvidersPage } from "./bots/providers-page.ts";
 import { ranOn, RUNS_ON_WORDS, usedUpOf } from "./bots/runs-on-words.ts";
-import { untilWords, UsedUp } from "./bots/UsedUp.tsx";
-import { useNow } from "./usage/parts.tsx";
+import { untilWords, UsedUp, useNowUntil } from "./bots/UsedUp.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
 import { GetHelpButton, useOpenHelp } from "./GetHelp.tsx";
@@ -316,8 +315,12 @@ function RunEndingCard({
   const [dismissed, setDismissed] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
-  // A used-up card stands only until its reset: then the not-run card shows, with Try again.
-  const now = useNow();
+  // A used-up card stands only until its reset: then the not-run card shows, with Try again. Its
+  // clock wakes at that reset, the turn's or its subscription's own mark's, whichever comes first.
+  const usageLimited = run.error?.kind === "usage-limit";
+  const now = useNowUntil(
+    usageLimited ? [run.error?.resetsAt, ranOn(run, accounts.accounts)?.out?.until] : [],
+  );
   const [computerUseResult, setComputerUseResult] = useState<ComputerUseChange | null>(null);
   const [changingComputerUse, setChangingComputerUse] = useState(false);
   // The latest Computer Use press: a failed Put back or Turn it back on says so while still off.
@@ -482,15 +485,17 @@ function RunEndingCard({
   const { notRun, repeated, cause, title, reason, details, resentAway, ...planned } = refused
     ? { ...error, reason: run.error?.message ?? error.reason, details: null }
     : error;
-  // On the engine, a usage-limited turn recorded before turns named their subscription: the reason
-  // the record types, and the reset time it reported while that is still ahead. Nothing is named,
-  // moved or run from it. A turn that names its subscription keeps the card as it was.
-  const limited =
-    connection?.engine === true &&
-    run.error?.kind === "usage-limit" &&
-    run.error.subscription === undefined;
+  // On the engine, a usage-limited turn the used-up card doesn't take (its reset reached or passed,
+  // or its subscription gone or moved): the reason the record types, never a reading of the
+  // provider's words, whose own detail stays under Details. Nothing is named, moved or run from it.
+  const limited = connection?.engine === true && run.error?.kind === "usage-limit";
+  // One recorded before turns named their subscription also says the reset time it reported, while
+  // that is still ahead.
   const limitResets =
-    limited && run.error?.resetsAt !== undefined && run.error.resetsAt > now
+    limited &&
+    run.error?.subscription === undefined &&
+    run.error?.resetsAt !== undefined &&
+    run.error.resetsAt > now
       ? run.error.resetsAt
       : null;
   // On the engine, Try again sends the run's own message again, with its links and files, from
