@@ -582,6 +582,7 @@ export function Settings({
     ),
     toNav,
     onClose,
+    announce,
   });
 
   const sectionView = (): SectionView => {
