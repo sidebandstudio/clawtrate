@@ -60,6 +60,43 @@ const renameInRow = async (page: Page, name: string) => {
   await row(page, name).locator(".bot-name").dblclick();
 };
 
+/** Answers the label save `botedit=release` holds for `label`: saved, or refused. */
+const answerLabel = (page: Page, label: string, refused = false) =>
+  page.evaluate(
+    ([label, refused]) =>
+      (window as unknown as { heldLabels: Map<string, (refused: boolean) => void> }).heldLabels.get(
+        label,
+      )!(refused),
+    [label, refused] as const,
+  );
+/** Holds the page's animation frames, the focus a closed field queues among them, until released. */
+const holdFrames = (page: Page) =>
+  page.evaluate(() => {
+    const held: FrameRequestCallback[] = [];
+    const own = window.requestAnimationFrame;
+    window.requestAnimationFrame = (callback) => held.push(callback);
+    (window as unknown as { releaseFrames: () => void }).releaseFrames = () => {
+      window.requestAnimationFrame = own;
+      for (const callback of held) callback(performance.now());
+    };
+  });
+const releaseFrames = (page: Page) =>
+  page.evaluate(() => (window as unknown as { releaseFrames: () => void }).releaseFrames());
+/** Otto's label saved as "Backups", with the focus its closed field queues held back. */
+async function labelSavedFocusHeld(page: Page) {
+  await openFixture(page, `${ADMIN}&botedit=release`, "dark");
+  await noLabel(page);
+  await hero(page).getByRole("button", { name: "Add a label to Otto" }).click();
+  const label = page.getByRole("textbox", { name: "Otto's label" });
+  await label.fill("Backups");
+  await label.press("Enter");
+  await holdFrames(page);
+  await answerLabel(page, "Backups");
+  await expect(
+    hero(page).getByRole("button", { name: "Change Otto's label, Backups" }),
+  ).toBeVisible();
+}
+
 for (const size of [WIDE, PHONE]) {
   test.describe(`bot edit ${size.name} dark`, () => {
     test.use(contextFor(size, "dark"));
@@ -340,6 +377,99 @@ test.describe("bot edit behaviour", () => {
     expect(await sent(page, "renameBot")).toEqual([]);
   });
 });
+
+// Saves that land late (#2678): each answer, and the focus a closed field queues, held by the test.
+for (const size of [WIDE, PHONE]) {
+  test.describe(`bot edit ${size.name} dark: saves that land late`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("F-038: a label saved while the name is being typed leaves the name's field open, with its text and the focus", async ({
+      page,
+    }) => {
+      await openFixture(page, `${ADMIN}&botedit=release`, "dark");
+      await noLabel(page);
+      await hero(page).getByRole("button", { name: "Add a label to Otto" }).click();
+      const label = page.getByRole("textbox", { name: "Otto's label" });
+      await label.fill("Backups");
+      await label.press("Enter");
+      await expect(label).toHaveAttribute("aria-busy", "true");
+      await hero(page).getByRole("button", { name: "Otto. Rename" }).click();
+      const field = page.getByRole("textbox", { name: "Rename Otto" });
+      await field.fill("Otto Prime");
+      await answerLabel(page, "Backups");
+      await expect(
+        hero(page).getByRole("button", { name: "Change Otto's label, Backups" }),
+      ).toBeVisible();
+      await settle(page);
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue("Otto Prime");
+      expect(await sent(page, "renameBot")).toEqual([]);
+    });
+
+    test("F-038: Rename opened before a saved label's focus comes back keeps the typed name and the focus, and sends no rename", async ({
+      page,
+    }) => {
+      await labelSavedFocusHeld(page);
+      await hero(page).getByRole("button", { name: "Otto. Rename" }).click();
+      const field = page.getByRole("textbox", { name: "Rename Otto" });
+      await field.fill("Otto Prime");
+      await releaseFrames(page);
+      await settle(page);
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue("Otto Prime");
+      expect(await sent(page, "renameBot")).toEqual([]);
+    });
+
+    test("F-039: a control focused before a saved label's focus comes back keeps the focus", async ({
+      page,
+    }) => {
+      await labelSavedFocusHeld(page);
+      const close = page
+        .getByTestId("work-panel")
+        .getByRole("button", { name: "Close work panel" });
+      await close.focus();
+      await releaseFrames(page);
+      await settle(page);
+      await expect(close).toBeFocused();
+    });
+
+    for (const refusedFirst of [true, false])
+      test(`F-039: a label left by Escape while saving and refused ${refusedFirst ? "before" : "after"} the next label saves: the next is saved, its field closes, nothing more is sent`, async ({
+        page,
+      }) => {
+        await openFixture(page, `${ADMIN}&botedit=release`, "dark");
+        await noLabel(page);
+        const add = hero(page).getByRole("button", { name: "Add a label to Otto" });
+        const field = page.getByRole("textbox", { name: "Otto's label" });
+        await add.click();
+        await field.fill("Backups");
+        await field.press("Enter");
+        await expect(field).toHaveAttribute("aria-busy", "true");
+        await field.press("Escape");
+        await expect(field).toHaveCount(0);
+        await add.click();
+        await field.fill("Research help");
+        await field.press("Enter");
+        await expect(field).toHaveAttribute("aria-busy", "true");
+        if (refusedFirst) await answerLabel(page, "Backups", true);
+        await answerLabel(page, "Research help");
+        if (!refusedFirst) await answerLabel(page, "Backups", true);
+        const saved = hero(page).getByRole("button", {
+          name: "Change Otto's label, Research help",
+        });
+        await expect(saved).toBeVisible();
+        await expect(field).toHaveCount(0);
+        await settle(page);
+        await expect(saved).toBeFocused();
+        expect(
+          (await sent(page, "setBotLabel")).map(({ label, seen }) => ({ label, seen })),
+        ).toEqual([
+          { label: "Backups", seen: null },
+          { label: "Research help", seen: null },
+        ]);
+      });
+  });
+}
 
 /** The Work drawer (a 1100 px window) opened by keyboard, focus on its Close. */
 async function openDrawer(page: Page) {

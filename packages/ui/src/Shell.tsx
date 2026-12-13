@@ -130,7 +130,6 @@ import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/ArtifactReader.tsx";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
-import { PlacementSavesProvider } from "./machines/RunsOn.tsx";
 import type { SettingsSection } from "./Settings.tsx";
 import { DeviceRequestPrompt, DevicesAsking } from "./DeviceApproval.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
@@ -1661,7 +1660,7 @@ export function Shell({
   }, [wideShown]);
 
   return (
-    <PlacementSavesProvider connection={state.connection}>
+    <>
       <div
         className="shell"
         ref={shellRef}
@@ -2152,6 +2151,6 @@ export function Shell({
           {chatNote}
         </p>
       </div>
-    </PlacementSavesProvider>
+    </>
   );
 }

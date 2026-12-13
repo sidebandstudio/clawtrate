@@ -1166,6 +1166,402 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect.poll(kinds).toEqual(settingsOwn);
     });
 
+    // Where the keyboard goes when View in Providers opens Settings (#2712): once, on the page's own
+    // heading, as Providers' own pages take it; every element that takes focus is recorded.
+    const focusMoves = (page: Page) =>
+      page.evaluate(() => {
+        const moves: string[] = [];
+        (window as unknown as { focusMoves: string[] }).focusMoves = moves;
+        document.addEventListener("focusin", (event) => {
+          const target = event.target as HTMLElement;
+          moves.push(`${target.tagName}#${target.id}|${target.textContent?.trim().slice(0, 40)}`);
+        });
+      });
+    const movesNow = (page: Page) =>
+      page.evaluate(() => (window as unknown as { focusMoves: string[] }).focusMoves);
+
+    for (const [grant, account, access] of [
+      ["admin", "claude:claude", "admin"],
+      ["read only", "claude:work", "read"],
+    ] as const)
+      test(`used up, ${grant}: View in Providers puts the keyboard once on that subscription's own heading, keeps it through a refresh, and Back returns to its row (#2712)`, async ({
+        page,
+      }) => {
+        await usedUp(page, [account], {
+          access,
+          ...(account === "claude:work" ? { movedTo: account } : {}),
+        });
+        const settings = page.getByRole("dialog", { name: "Settings" });
+        const heading = settings.locator("#b-section-title");
+        const view = page.getByTestId("used-up").getByRole("button", { name: "View in Providers" });
+        await focusMoves(page);
+        await view.click();
+        await expect(settings.getByTestId("subscription")).toHaveAttribute("data-account", account);
+        await expect(heading).toBeFocused();
+        const title = (await heading.textContent())!.trim();
+        expect(title).not.toBe("Providers");
+        await frames(page);
+        await frames(page);
+        expect(
+          (await movesNow(page)).filter((move) => move.startsWith("H3#b-section-title")),
+        ).toEqual([`H3#b-section-title|${title}`]);
+        // A refresh of the accounts while it is open: the keyboard stays where it is.
+        const before = (await movesNow(page)).length;
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            accounts: {
+              ...state.accounts,
+              accounts: state.accounts.accounts.map((each) => ({ ...each })),
+            },
+          }));
+        });
+        await frames(page);
+        await frames(page);
+        await expect(heading).toBeFocused();
+        expect((await movesNow(page)).length).toBe(before);
+        // Back: to the row of the subscription it showed.
+        await settings.getByRole("button", { name: /^Back/ }).first().click();
+        await expect(settings.locator(`[data-account="${account}"]`).first()).toBeFocused();
+      });
+
+    test("used up: View in Providers for a subscription gone meanwhile puts the keyboard on the Providers heading (#2712)", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:work"], { movedTo: "claude:work" });
+      const view = page.getByTestId("used-up").getByRole("button", { name: "View in Providers" });
+      await expect(view).toHaveAttribute("data-account", "claude:work");
+      // Pressed, and Work removed elsewhere in the same moment, before Settings is drawn: the card no
+      // longer offers the press once Work is gone, so only this order reaches a page that is gone.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        document
+          .querySelector<HTMLElement>('[data-testid="used-up"] button[data-account="claude:work"]')!
+          .click();
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.filter((each) => each.id !== "claude:work"),
+          },
+        }));
+      });
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(settings).toBeVisible();
+      await expect(settings.getByTestId("subscription")).toHaveCount(0);
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+      await expect(settings.locator("#b-section-title")).toBeFocused();
+    });
+
+    // An update while Settings is open swaps Work's page and the Providers list: the keyboard on the
+    // heading that went goes to the one that came, once; anywhere else, it stays where it is.
+    const setWork = (page: Page, shown: boolean) =>
+      page.evaluate((shown) => {
+        const shell = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          heldAccounts?: ClawtrateState["accounts"]["accounts"];
+        };
+        shell.clawtrateFixture.setState((state) => {
+          shell.heldAccounts ??= state.accounts.accounts;
+          const accounts = shell.heldAccounts.filter((each) => shown || each.id !== "claude:work");
+          return {
+            ...state,
+            accounts: {
+              ...state.accounts,
+              status: shown ? "ready" : state.accounts.status,
+              accounts,
+            },
+          };
+        });
+      }, shown);
+    const keyboardAt = (page: Page) =>
+      page.evaluate(() => {
+        const at = document.activeElement as HTMLElement | null;
+        return at ? `${at.tagName}#${at.id}|${at.textContent?.trim().slice(0, 40)}` : "none";
+      });
+    const toWork = async (page: Page) => {
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      const heading = settings.locator("#b-section-title");
+      await page.getByTestId("used-up").getByRole("button", { name: "View in Providers" }).click();
+      await expect(settings.getByTestId("subscription")).toHaveAttribute(
+        "data-account",
+        "claude:work",
+      );
+      await expect(heading).toBeFocused();
+      return { settings, heading };
+    };
+
+    for (const [grant, access] of [
+      ["admin", "admin"],
+      ["read only", "read"],
+    ] as const) {
+      test(`used up, ${grant}: Work removed while its page's heading has the keyboard, it goes to the Providers heading, once (#2712)`, async ({
+        page,
+      }) => {
+        await usedUp(page, ["claude:work"], { access, movedTo: "claude:work" });
+        await focusMoves(page);
+        const { settings, heading } = await toWork(page);
+        await frames(page);
+        const before = (await movesNow(page)).length;
+        await setWork(page, false);
+        await expect(settings.getByTestId("subscription")).toHaveCount(0);
+        await expect(heading).toHaveText("Providers");
+        await frames(page);
+        await frames(page);
+        expect(await keyboardAt(page)).toBe("H3#b-section-title|Providers");
+        expect((await movesNow(page)).slice(before)).toEqual(["H3#b-section-title|Providers"]);
+      });
+
+      test(`used up, ${grant}: Work removed while the visible Close has the keyboard, nothing moves (#2712)`, async ({
+        page,
+      }) => {
+        await usedUp(page, ["claude:work"], { access, movedTo: "claude:work" });
+        await focusMoves(page);
+        const { settings, heading } = await toWork(page);
+        const close = settings.locator(".settings-close:visible");
+        await close.focus();
+        await expect(close).toBeFocused();
+        const at = await keyboardAt(page);
+        const before = (await movesNow(page)).length;
+        await setWork(page, false);
+        await expect(heading).toHaveText("Providers");
+        await frames(page);
+        await frames(page);
+        await expect(close).toBeFocused();
+        expect(await keyboardAt(page)).toBe(at);
+        expect((await movesNow(page)).slice(before)).toEqual([]);
+      });
+
+      // A control made here, not what a real engine is shown to do: Settings opens on the list while
+      // Work is not read yet, and its page arrives after.
+      test(`used up, ${grant}: Work's page arriving after Settings opened on the list takes the keyboard from the Providers heading, never via Close (#2712)`, async ({
+        page,
+      }) => {
+        await usedUp(page, ["claude:work"], { access, movedTo: "claude:work" });
+        await focusMoves(page);
+        // Pressed (a click from the page, so the button itself takes no focus), and the list emptied
+        // in the same moment, before Settings is drawn.
+        await page.evaluate(() => {
+          const shell = window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+            heldAccounts?: ClawtrateState["accounts"]["accounts"];
+          };
+          document
+            .querySelector<HTMLElement>(
+              '[data-testid="used-up"] button[data-account="claude:work"]',
+            )!
+            .click();
+          shell.clawtrateFixture.setState((state) => {
+            shell.heldAccounts = state.accounts.accounts;
+            return { ...state, accounts: { ...state.accounts, status: "loading", accounts: [] } };
+          });
+        });
+        const settings = page.getByRole("dialog", { name: "Settings" });
+        const heading = settings.locator("#b-section-title");
+        await expect(heading).toHaveText("Providers");
+        await expect(heading).toBeFocused();
+        await frames(page);
+        const before = (await movesNow(page)).length;
+        await setWork(page, true);
+        await expect(settings.getByTestId("subscription")).toHaveAttribute(
+          "data-account",
+          "claude:work",
+        );
+        const title = (await heading.textContent())!.trim();
+        expect(title).not.toBe("Providers");
+        await frames(page);
+        await frames(page);
+        expect(await keyboardAt(page)).toBe(`H3#b-section-title|${title}`);
+        expect((await movesNow(page)).slice(before)).toEqual([`H3#b-section-title|${title}`]);
+      });
+    }
+
+    test("Settings opened the usual way still puts the keyboard on Close (#2712)", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"]);
+      await page.keyboard.press("ControlOrMeta+,");
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(settings).toBeVisible();
+      await expect(settings.locator(".settings-close:visible")).toBeFocused();
+    });
+
+    // A row of Providers' list removed while it has the keyboard (#2720), in Settings opened the
+    // usual way: the keyboard goes to the Close on screen, once. Settings has two Close buttons, one
+    // hidden at each width; it is the one shown that takes it. Anywhere else, the keyboard stays.
+    const closeShown = (page: Page) =>
+      page.evaluate(() => {
+        const shown = [...document.querySelectorAll<HTMLElement>(".settings-close")].filter(
+          (each) => each.getClientRects().length > 0,
+        );
+        return {
+          shown: shown.length,
+          all: document.querySelectorAll(".settings-close").length,
+          focused: shown.length === 1 && document.activeElement === shown[0],
+        };
+      });
+    // What opened Settings, given the keyboard back once it closes: a control of the page at each
+    // width, there for both grants.
+    const opener = (page: Page) =>
+      size.phone
+        ? page.getByRole("button", { name: "Back to bots" })
+        : page.locator(".rail-top").getByRole("button", { name: "Search", exact: true });
+    const listWithKeyboard = async (page: Page, access: "admin" | "read") => {
+      await openFixture(page, ADMIN.replace("access=admin", `access=${access}`));
+      await providers(page);
+      await opener(page).focus();
+      await expect(opener(page)).toBeFocused();
+      await page.keyboard.press("ControlOrMeta+,");
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await settings
+        .getByRole("button", { name: /^Providers/ })
+        .first()
+        .click();
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+      return settings;
+    };
+
+    for (const [grant, access] of [
+      ["admin", "admin"],
+      ["read only", "read"],
+    ] as const) {
+      test(`${grant}: a subscription's row removed while it has the keyboard puts it on the Close on screen, once; Escape then gives it back to what opened Settings (#2720)`, async ({
+        page,
+      }) => {
+        const settings = await listWithKeyboard(page, access);
+        const row = settings.locator('[data-account="claude:work"]').first();
+        await row.focus();
+        await expect(row).toBeFocused();
+        await focusMoves(page);
+        await setWork(page, false);
+        await expect(settings.locator('[data-account="claude:work"]')).toHaveCount(0);
+        await frames(page);
+        await frames(page);
+        expect(await closeShown(page)).toEqual({ shown: 1, all: 2, focused: true });
+        await expect(settings.locator(".settings-close:visible")).toBeFocused();
+        expect(await movesNow(page)).toEqual(["BUTTON#|"]);
+        await page.keyboard.press("Escape");
+        await expect(settings).toHaveCount(0);
+        await expect(opener(page)).toBeFocused();
+      });
+
+      for (const [kept, aim] of [
+        ["another row", '[data-account="claude:claude"]'],
+        ["the Close on screen", ".settings-close:visible"],
+      ] as const)
+        test(`${grant}: ${kept} has the keyboard as a subscription's row is removed: it keeps it (#2720)`, async ({
+          page,
+        }) => {
+          const settings = await listWithKeyboard(page, access);
+          const control = settings.locator(aim).first();
+          await control.focus();
+          await expect(control).toBeFocused();
+          await focusMoves(page);
+          await setWork(page, false);
+          await expect(settings.locator('[data-account="claude:work"]')).toHaveCount(0);
+          await frames(page);
+          await frames(page);
+          await expect(control).toBeFocused();
+          expect(await movesNow(page)).toEqual([]);
+        });
+    }
+
+    // Another dialog over Settings: the Remove question of Side project's page, with the keyboard.
+    test("admin: the Remove question of another subscription has the keyboard as Work is removed: it keeps it (#2720)", async ({
+      page,
+    }) => {
+      const settings = await listWithKeyboard(page, "admin");
+      await settings.locator('[data-account="codex:side"]').first().click();
+      await expect(settings.getByTestId("subscription")).toHaveAttribute(
+        "data-account",
+        "codex:side",
+      );
+      await settings.locator('[data-bs="remove-subscription"]').click();
+      const question = page.getByRole("dialog").filter({ hasText: "Side project" }).last();
+      const cancel = question.getByRole("button", { name: "Cancel" });
+      await cancel.focus();
+      await expect(cancel).toBeFocused();
+      await focusMoves(page);
+      await setWork(page, false);
+      await expect(settings.locator('[data-account="claude:work"]')).toHaveCount(0);
+      await frames(page);
+      await frames(page);
+      await expect(cancel).toBeFocused();
+      expect(await movesNow(page)).toEqual([]);
+    });
+
+    // Providers' own moves give the keyboard a frame later: a row pressed opens its page, Cancel
+    // returns to Remove, a confirmed Remove goes back to the list. None of them passes by Close on
+    // the way (#2720). Every element that takes focus is recorded, Close by name.
+    test("admin: a row opened by a click and by Enter, Remove cancelled, Remove confirmed: the keyboard goes where Providers puts it, never by Close (#2720)", async ({
+      page,
+    }) => {
+      const settings = await listWithKeyboard(page, "admin");
+      const heading = settings.locator("#b-section-title");
+      const record = () =>
+        page.evaluate(() => {
+          const shell = window as unknown as { keyMoves?: string[] };
+          if (shell.keyMoves) return void shell.keyMoves.splice(0);
+          const moves: string[] = [];
+          shell.keyMoves = moves;
+          document.addEventListener("focusin", (event) => {
+            const at = event.target as HTMLElement;
+            moves.push(
+              at.classList.contains("settings-close")
+                ? "Close"
+                : `${at.tagName} ${(at.getAttribute("aria-label") ?? at.textContent ?? "").trim().slice(0, 40)}`,
+            );
+          });
+        });
+      const recorded = async () => {
+        await frames(page);
+        await frames(page);
+        return page.evaluate(() => (window as unknown as { keyMoves: string[] }).keyMoves.slice());
+      };
+      const side = settings.locator('[data-account="codex:side"]').first();
+      // A click on its row.
+      await record();
+      await side.click();
+      await expect(settings.getByTestId("subscription")).toHaveAttribute(
+        "data-account",
+        "codex:side",
+      );
+      await expect(heading).toBeFocused();
+      const title = (await heading.textContent())!.trim();
+      expect(await recorded()).not.toContain("Close");
+      expect((await recorded()).at(-1)).toBe(`H3 ${title}`);
+      // Enter on its row.
+      await settings.getByRole("button", { name: "Back to Providers" }).click();
+      await expect(side).toBeFocused();
+      await record();
+      await page.keyboard.press("Enter");
+      await expect(heading).toBeFocused();
+      expect(await recorded()).toEqual([`H3 ${title}`]);
+      // Remove, then Cancel: back to Remove.
+      const remove = settings.locator('[data-bs="remove-subscription"]');
+      await remove.click();
+      await record();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+      await expect(remove).toBeFocused();
+      expect(await recorded()).not.toContain("Close");
+      // Remove confirmed and answered: the list, its heading with the keyboard.
+      await holdRemovals(page);
+      await remove.click();
+      await record();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+      await answerRemoval(page, 0, { outcome: "deleted", home: HOME });
+      await expect(heading).toHaveText("Providers");
+      await expect(heading).toBeFocused();
+      const moves = await recorded();
+      expect(moves).not.toContain("Close");
+      expect(moves.at(-1)).toBe("H3 Providers");
+    });
+
     // A reset 12,345 ms after the page's clock stops, between the shared clock's 30-second ticks: the
     // turn's own, its subscription's mark, both (the earlier one ends it), or neither ("for now").
     for (const [due, turnAt, markAt] of [

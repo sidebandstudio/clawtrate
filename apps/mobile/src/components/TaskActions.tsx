@@ -244,7 +244,7 @@ export function useTaskActions({
   const [gone, setGone] = useState<ReadonlyMap<string, number | null>>(() => new Map());
 
   const tasks = state.tasksByBot[bot.id] ?? [];
-  const listedNow = () => latest.current.state.tasksByBot[bot.id] ?? [];
+  const listedNow = () => client.store.get().tasksByBot[bot.id] ?? [];
   // A rename sheet belongs to its task on its gateway: either gone, it closes and sends nothing.
   if (
     renaming &&

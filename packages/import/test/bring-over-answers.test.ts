@@ -136,7 +136,7 @@ describe("a folder the person chooses", () => {
     expect(chosenHomeKind(join(root, "both"), [])).toBe("openclaw");
   });
 
-  it("is refused through a link on the way, as not a home, as a file, or gone", () => {
+  it("is refused through a link on the way, as not a home, as a file, or gone, naming a link and gone", () => {
     const root = realTemp("chosen-");
     write(join(root, "real/claw/openclaw.json"), "{}");
     symlinkSync(join(root, "real"), join(root, "via"));
@@ -144,12 +144,12 @@ describe("a folder the person chooses", () => {
     write(join(root, "plain/notes.md"), "");
     write(join(root, "settings-folder/openclaw.json/inside"), "");
     expect(chosenHomeKind(join(root, "real/claw"), [])).toBe("openclaw");
-    expect(chosenHomeKind(join(root, "via/claw"), [])).toBeUndefined();
-    expect(chosenHomeKind(join(root, "last"), [])).toBeUndefined();
+    expect(chosenHomeKind(join(root, "via/claw"), [])).toBe("link");
+    expect(chosenHomeKind(join(root, "last"), [])).toBe("link");
     expect(chosenHomeKind(join(root, "plain"), [])).toBeUndefined();
     expect(chosenHomeKind(join(root, "settings-folder"), [])).toBeUndefined();
     expect(chosenHomeKind(join(root, "plain/notes.md"), [])).toBeUndefined();
-    expect(chosenHomeKind(join(root, "gone"), [])).toBeUndefined();
+    expect(chosenHomeKind(join(root, "gone"), [])).toBe("missing");
   });
 });
 

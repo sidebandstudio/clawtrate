@@ -20,7 +20,7 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { botListStamp, editStamp, sameShown, type ShownStamp } from "../stamp.ts";
-import { AdminBar, GrantedBar, Note, useGranted } from "./parts.tsx";
+import { GrantedBar, Note, useGranted } from "./parts.tsx";
 import { clock, ENGINE_AGENT_NAMES } from "./words.ts";
 import { atStart, engineMachine } from "../format.ts";
 
@@ -470,13 +470,6 @@ export function BotInstructions({
         {instructionsAbout(name, agent)}
         {needsAdmin ? ` Changing ${name}'s instructions needs admin access.` : ""}
       </InfoCard>
-      {needsAdmin && !granted && (
-        <AdminBar
-          connection={connection}
-          info={info}
-          need={`Changing ${name}'s instructions needs admin access.`}
-        />
-      )}
       {granted && <GrantedBar />}
       {!online && (
         <p className="b-hint">Connect to {on ?? "the gateway"} to read the instructions.</p>

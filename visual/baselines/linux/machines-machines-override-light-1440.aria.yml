@@ -179,8 +179,6 @@
     - switch "Ask before changes"
     - button "Memory"
     - 'button "Usage: 1.64M of 2.5M tokens this week. Open."': Usage 1.64M of 2.5M tokens this week
-    - heading "Runs on" [level=3]
-    - 'button "Where Otto runs: Command setting: media-box · Same setting as Pip. Open."': "Where Otto runs Command setting: media-box · Same setting as Pip"
     - heading "Manage" [level=3]
     - button "Duplicate…"
     - button "Export…"
