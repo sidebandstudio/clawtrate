@@ -47,9 +47,10 @@ async function machinePage(page: Page, to: string) {
       ? settings.getByTestId("paired-devices")
       : settings.locator(`[data-machine="${to}"] button`)
   ).click();
-  await expect(settings.locator("#b-section-title")).toHaveText(
-    to === "devices" ? "Paired devices" : to,
-  );
+  const title = settings.locator("#b-section-title");
+  await expect(title).toHaveText(to === "devices" ? "Paired devices" : to);
+  // The machine page moves focus on the next frame. Wait for it before using the keyboard.
+  await expect(title).toBeFocused();
 }
 
 /** Back from a machine's page or the paired devices to Computer's first level. */
