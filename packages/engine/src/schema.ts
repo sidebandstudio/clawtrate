@@ -757,6 +757,15 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX handoffs_by_turn ON handoffs (turn_id);
     `,
   },
+  {
+    version: 40,
+    // When a work item started and ended, by the engine's clock as it recorded the item's events;
+    // null for one from before, and `ended_at` null while it runs. Never the agent's own times.
+    sql: `
+      ALTER TABLE items ADD COLUMN started_at INTEGER;
+      ALTER TABLE items ADD COLUMN ended_at INTEGER;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
