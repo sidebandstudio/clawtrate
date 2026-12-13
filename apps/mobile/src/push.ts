@@ -27,6 +27,9 @@ export type Push = {
   ask(): void;
   /** What iOS said last; null until it has answered. */
   permission: Store<Permission | null>;
+  /** "Show what bots say", kept on this device and off until turned on; null until read. */
+  showWords: Store<boolean | null>;
+  setShowWords(on: boolean): void;
 };
 
 export function createPush(
@@ -73,9 +76,22 @@ export function createPush(
   // The first send of a launch looks; two sends in a row ask once.
   let looked: Promise<unknown> | null = null;
   quietly(now());
+  const showWords = createStore<boolean | null>(null);
+  quietly(share.showWords().then((on) => showWords.set(on)));
   let named = "";
   return {
     permission,
+    showWords,
+    setShowWords(on) {
+      const before = showWords.get();
+      showWords.set(on);
+      quietly(
+        share.setShowWords(on).catch((error: unknown) => {
+          showWords.set(before);
+          throw error;
+        }),
+      );
+    },
     bots(engineId, bots) {
       const names = Object.fromEntries(bots.map(({ id, name }) => [id, name]));
       const current = JSON.stringify([engineId, names]);

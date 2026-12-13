@@ -109,6 +109,47 @@ function FirstLine({ children }: { children: ReactNode }) {
   return <View style={{ height: line, justifyContent: "center" }}>{children}</View>;
 }
 
+const SHOW_WORDS = "Show what bots say";
+const SHOW_WORDS_NOTE =
+  "A notification shows the start of the bot's reply, which only this iPhone can read.";
+
+/**
+ * "Show what bots say" (docs/design/push.md, 3.4): this iPhone's own, and off until turned on. It
+ * sits under Notifications, On alone, since the words it chooses show only in notifications.
+ */
+function ShowWordsRow({ push }: { push: Push }) {
+  const { c } = useTheme();
+  const on = useSyncExternalStore(push.showWords.subscribe, push.showWords.get);
+  if (on === null) return null;
+  return (
+    <>
+      <SettingsDivider />
+      <Pressable accessible={false} onPress={() => push.setShowWords(!on)} style={settingsRowStyle}>
+        <View
+          style={{ flex: 1, gap: 2 }}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+        >
+          <Txt>{SHOW_WORDS}</Txt>
+          <Txt size={S["text-sm"]} color="text-muted">
+            {SHOW_WORDS_NOTE}
+          </Txt>
+        </View>
+        <Switch
+          testID="notifications-show-words"
+          accessibilityLabel={SHOW_WORDS}
+          accessibilityHint={SHOW_WORDS_NOTE}
+          value={on}
+          onValueChange={push.setShowWords}
+          trackColor={{ false: c["border-strong"], true: c["bg-inverse"] }}
+          ios_backgroundColor={c["border-strong"]}
+          thumbColor={on ? c["text-inverse"] : undefined}
+        />
+      </Pressable>
+    </>
+  );
+}
+
 /** What iOS says about Clawtrate's notifications (docs/design/push.md, 4.2), once it has said. */
 function NotificationsGroup({ push }: { push: Push }) {
   const permission = useSyncExternalStore(push.permission.subscribe, push.permission.get);
@@ -131,7 +172,10 @@ function NotificationsGroup({ push }: { push: Push }) {
   return (
     <SettingsGroup>
       {permission === "granted" ? (
-        <SettingsRow label={NOTIFICATIONS} value="On" testID="notifications" />
+        <>
+          <SettingsRow label={NOTIFICATIONS} value="On" testID="notifications" />
+          <ShowWordsRow push={push} />
+        </>
       ) : (
         <SettingsRow
           label={NOTIFICATIONS}

@@ -5612,7 +5612,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-698: on iPhone, a push through the notification service extension is titled with the bot's name and says the fixed words while Show what bots say is off",
+    "on the engine: F-698: on iPhone, a push through the notification service extension is titled with the bot's name and says the fixed words while Show what bots say is off, and the bot's words once it is on",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -5683,25 +5683,53 @@ describe("the iOS app", () => {
         async () => read("SELECT value FROM meta WHERE key = 'engine_id'")?.value,
         30_000,
       );
-      const payload = apnsPayload({
-        kind: "finished",
-        engineId: String(engineId),
-        botId: juniper!,
-        taskId: "task-1",
-        brief: sealBrief(JSON.parse(String(kept)) as PushKey, "Watered the beds by the gate."),
-      });
-      const file = join(mkdtempSync(join(tmpdir(), "brief-push-")), "push.json");
-      writeFileSync(file, JSON.stringify(payload));
-      await steps("brief-away", [{ pressKey: "home" }, notSee({ id: "composer-field" })]);
-      simctlOnce(["push", env.device, env.bundle, file]);
+      const dir = mkdtempSync(join(tmpdir(), "brief-push-"));
+      /** A finished push as the sender sends it, its brief sealed afresh, sent from Home. */
+      const pushFromHome = async (name: string) => {
+        const payload = apnsPayload({
+          kind: "finished",
+          engineId: String(engineId),
+          botId: juniper!,
+          taskId: "task-1",
+          brief: sealBrief(JSON.parse(String(kept)) as PushKey, "Watered the beds by the gate."),
+        });
+        const file = join(dir, `${name}.json`);
+        writeFileSync(file, JSON.stringify(payload));
+        await steps(`${name}-away`, [{ pressKey: "home" }, notSee({ id: "composer-field" })]);
+        simctlOnce(["push", env.device, env.bundle, file]);
+      };
       // Its banner is gone before Maestro starts looking; Notification Center keeps it.
+      const notificationCenter = { swipe: { start: "15%,1%", end: "15%,70%", duration: 600 } };
+      const words = { text: ".*Watered the beds by the gate.*" };
+      await pushFromHome("brief-off");
       await steps("brief-off", [
-        { swipe: { start: "15%,1%", end: "15%,70%", duration: 600 } },
+        notificationCenter,
         waitFor({ text: ".*Juniper.*" }, 30_000),
         waitFor({ text: ".*Finished\\..*" }, 10_000),
-        notSee({ text: ".*Watered the beds by the gate.*" }),
+        notSee(words),
       ]);
       await shoot("brief-off-banner");
+
+      await steps("brief-closed", [{ pressKey: "home" }]);
+      launch({ engine: true, push: `http://127.0.0.1:${port}` });
+      await steps("brief-settings-off", [
+        waitFor({ id: "home" }, 120_000),
+        ...openSettings,
+        scrollTo({ id: "notifications-show-words" }, "DOWN", SETTINGS_SCROLL_MS),
+        see(lit("Notifications, On")),
+        see({ id: "notifications-show-words", checked: false }),
+        still,
+      ]);
+      await shoot("brief-settings-off");
+      await steps("brief-settings-on", [
+        tap({ id: "notifications-show-words" }),
+        waitFor({ id: "notifications-show-words", checked: true }, 10_000),
+        still,
+      ]);
+      await shoot("brief-settings-on");
+      await pushFromHome("brief-on");
+      await steps("brief-on", [notificationCenter, waitFor(words, 30_000)]);
+      await shoot("brief-on-banner");
     },
   );
 

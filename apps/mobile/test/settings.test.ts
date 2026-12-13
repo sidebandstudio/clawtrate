@@ -1756,9 +1756,11 @@ describe("F-206: Notifications in iPhone Settings", () => {
   function open(said: Permission | null) {
     const permission = createStore<Permission | null>(said);
     const ask = vi.fn();
-    const push = { permission, ask } as unknown as Push;
+    const showWords = createStore<boolean | null>(false);
+    const setShowWords = vi.fn((on: boolean) => showWords.set(on));
+    const push = { permission, ask, showWords, setShowWords } as unknown as Push;
     const { renderer } = settings(vi.fn(), connected, null, () => {}, undefined, true, { push });
-    return { renderer, permission, ask };
+    return { renderer, permission, ask, showWords, setShowWords };
   }
   const texts = (renderer: ReactTestRenderer) =>
     renderer.root
@@ -1813,6 +1815,26 @@ describe("F-206: Notifications in iPhone Settings", () => {
     act(() => permission.set("granted"));
     expect(texts(renderer)).not.toContain("Notifications are off");
     expect(texts(renderer)).toContain("On");
+    act(() => renderer.unmount());
+  });
+
+  it("F-698: Show what bots say is a switch under Notifications, On, off until turned on", () => {
+    const showWordsSwitch = (renderer: ReactTestRenderer) =>
+      renderer.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID === "notifications-show-words",
+      );
+    for (const said of ["undetermined", "denied"] as const) {
+      const { renderer } = open(said);
+      expect(showWordsSwitch(renderer)).toEqual([]);
+      act(() => renderer.unmount());
+    }
+    const { renderer, setShowWords } = open("granted");
+    const [toggle] = showWordsSwitch(renderer);
+    expect(toggle?.props.accessibilityLabel).toBe("Show what bots say");
+    expect(toggle?.props.value).toBe(false);
+    act(() => toggle?.props.onChange({ nativeEvent: { value: true } }));
+    expect(setShowWords).toHaveBeenCalledExactlyOnceWith(true);
+    expect(showWordsSwitch(renderer)[0]?.props.value).toBe(true);
     act(() => renderer.unmount());
   });
 });

@@ -718,6 +718,28 @@ describe("F-698: what the phone leaves its notification service extension", () =
     expect(await share().showWords()).toBe(false);
   });
 
+  it("Show what bots say reads and keeps what this device holds", async () => {
+    await share().setShowWords(true);
+    host.push = { sender: sender.url, system, share: share() };
+    const runtime = await pair();
+    await vi.waitFor(() => expect(runtime.push!.showWords.get()).toBe(true));
+    runtime.push!.setShowWords(false);
+    expect(runtime.push!.showWords.get()).toBe(false);
+    await vi.waitFor(() => expect(keychain.has(SHOW_WORDS_ITEM)).toBe(false));
+  });
+
+  it("Show what bots say turns back when this device can't keep it", async () => {
+    host.push = {
+      sender: sender.url,
+      system,
+      share: { ...share(), setShowWords: () => Promise.reject(new Error("locked")) },
+    };
+    const again = await pair();
+    await vi.waitFor(() => expect(again.push!.showWords.get()).toBe(false));
+    again.push!.setShowWords(true);
+    await vi.waitFor(() => expect(again.push!.showWords.get()).toBe(false));
+  });
+
   it("keeps each engine's bots' names, cleaned, for the extension to title a notification with", async () => {
     host.push = { sender: sender.url, system, share: share() };
     const runtime = await pair();
