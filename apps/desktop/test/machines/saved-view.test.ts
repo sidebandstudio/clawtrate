@@ -676,6 +676,7 @@ describe("the kept view over the live state", () => {
         tasks: ["a"],
         url: view.url,
         engineId: view.engineId,
+        covers: Object.values(view.tasksByBot).flatMap((tasks) => tasks.map((task) => task.key)),
         place: view.place,
       },
     });
