@@ -96,7 +96,6 @@ export function WorkPanel({
   onShowStep,
   onShowQuestion,
   onRequestAccess,
-  onOpenMachines,
   onDeleteBot,
   onDuplicateBot,
   onExportBot,
@@ -145,8 +144,6 @@ export function WorkPanel({
   onShowStep: (stepId: string) => void;
   onShowQuestion: (questionId?: string) => void;
   onRequestAccess: (() => void) | null;
-  /** Settings, on Machines: where a node's settings are. */
-  onOpenMachines?: (() => void) | undefined;
   /** Delete bot…, from the bot's settings. */
   onDeleteBot?: ((bot: Bot) => void) | undefined;
   /** Duplicate…, from the bot's settings. */
@@ -480,7 +477,6 @@ export function WorkPanel({
                 onShowInChat={onShowStep}
                 onShowQuestion={onShowQuestion}
                 onRequestAccess={onRequestAccess}
-                onOpenMachines={onOpenMachines}
               />
             ) : (
               <p className="work-note">Pick one of {name}'s tasks to see its computer.</p>
