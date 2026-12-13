@@ -101,7 +101,14 @@ export type Drafts = {
   /** The draft for a key (`draftKey`): "" when there is none, or until `ready`. */
   get(key: string): string;
   /** Keep a draft; an empty one is removed. With `chip`, its chip changes in the same store change. */
-  set(key: string, text: string, chip?: MenuRow | null, taskKeys?: readonly string[]): void;
+  set(
+    key: string,
+    text: string,
+    chip?: MenuRow | null,
+    taskKeys?: readonly string[],
+    questionId?: string | null,
+  ): void;
+  questionId(key: string): string | null;
   /** Task keys in the order they were added, kept with the draft's words. */
   taskKeys(key: string): readonly string[];
   removeTask(key: string, task: string): void;
@@ -189,7 +196,7 @@ const record = (value: unknown): value is Record<string, unknown> =>
 const words = (value: unknown): value is string => typeof value === "string" && value !== "";
 
 type Kept = {
-  drafts: Array<[string, string]>;
+  drafts: Array<[string, string, string | null]>;
   /** The draft's key, words, file count, command chip and the task keys sent. */
   held: Array<[string, string, number, MenuRow | null, string[]]>;
   returned: string[];
@@ -219,11 +226,12 @@ function parse(value: string | null): Kept {
   try {
     const kept: unknown = value === null ? null : JSON.parse(value);
     if (!record(kept)) throw new Error("not drafts");
+    const answers = record(kept.answers) ? kept.answers : {};
     return {
       // A draft that is a chip alone is kept with no words, in its place.
-      drafts: Object.entries(record(kept.drafts) ? kept.drafts : {}).filter(
-        (entry): entry is [string, string] => words(entry[1]) || entry[1] === "",
-      ),
+      drafts: Object.entries(record(kept.drafts) ? kept.drafts : {})
+        .filter((entry): entry is [string, string] => words(entry[1]) || entry[1] === "")
+        .map(([key, text]) => [key, text, words(answers[key]) ? answers[key] : null]),
       held: (Array.isArray(kept.held) ? kept.held : []).flatMap((each): Kept["held"] => {
         if (!Array.isArray(each) || !words(each[0])) return [];
         const chip = chipOf(each[3]);
@@ -284,6 +292,7 @@ type Holding = {
 
 export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts {
   const drafts = new Map<string, string>();
+  const answers = new Map<string, string>();
   const local = new Map<string, string>();
   const returned = new Set<string>();
   /** Drafts whose files went with a message iOS ended the app on: their files weren't kept. */
@@ -300,7 +309,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
   let held: Holding[] = [];
   const listeners = new Set<() => void>();
   // Written before the kept drafts were read: these win over what was kept, an empty one too.
-  const early = new Map<string, string>();
+  const early = new Map<string, { text: string; questionId: string | null }>();
   const earlyOrder = new Set<string>();
   const touchEarly = (key: string) => {
     earlyOrder.delete(key);
@@ -345,6 +354,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
             JSON.stringify({
               // Every draft, oldest change first, as it gives way here: a chip alone, no words.
               drafts: Object.fromEntries([...order].map((key) => [key, drafts.get(key) ?? ""])),
+              ...(answers.size > 0 ? { answers: Object.fromEntries(answers) } : {}),
               ...(chips.size > 0 ? { chips: Object.fromEntries(chips) } : {}),
               ...(tasks.size > 0 ? { taskKeys: Object.fromEntries(tasks) } : {}),
               // How many files went with them, never the files: those aren't kept.
@@ -387,18 +397,21 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
     for (const oldest of scoped.slice(0, Math.max(0, scoped.length - MAX_DRAFTS))) {
       order.delete(oldest);
       drafts.delete(oldest);
+      answers.delete(oldest);
       chips.delete(oldest);
       tasks.delete(oldest);
       returned.delete(oldest);
     }
   };
 
-  const put = (key: string, text: string) => {
+  const put = (key: string, text: string, questionId: string | null = null) => {
     if (key.startsWith(LOCAL)) {
       local.delete(key);
       if (text !== "") local.set(key, text);
       return;
     }
+    if (text && questionId) answers.set(key, questionId);
+    else answers.delete(key);
     drafts.delete(key);
     if (text !== "") drafts.set(key, text);
     touch(key);
@@ -445,12 +458,12 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       lost.delete(oldest);
   };
   /** A change made here, which wins over what an earlier launch kept. */
-  const assign = (key: string, text: string) => {
+  const assign = (key: string, text: string, questionId: string | null = null) => {
     if (!read) {
-      early.set(key, text);
+      early.set(key, { text, questionId });
       touchEarly(key);
     }
-    put(key, text);
+    put(key, text, questionId);
   };
 
   const load = () =>
@@ -460,17 +473,17 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       // alone keeps its place. One kept with no place, by an earlier version, follows them.
       for (const [key, chip] of kept.chips) if (!earlyChips.has(key)) chips.set(key, chip);
       for (const [key, keys] of kept.taskKeys) if (!earlyTasks.has(key)) tasks.set(key, keys);
-      for (const [key, text] of kept.drafts) put(key, text);
+      for (const [key, text, questionId] of kept.drafts) put(key, text, questionId);
       for (const [key] of kept.chips) if (chips.has(key) && !order.has(key)) touch(key);
       for (const key of kept.returned) if (order.has(key)) returned.add(key);
       for (const key of kept.lost) loseFiles(key);
       // What was changed here before this read is the newest, words and chips alike, also where
       // what was kept pushed it out. A draft emptied ends its line about lost files, as after.
       for (const key of earlyOrder) {
-        const text = early.get(key);
-        if (text !== undefined) {
-          put(key, text);
-          if (text === "") lost.delete(key);
+        const draft = early.get(key);
+        if (draft) {
+          put(key, draft.text, draft.questionId);
+          if (draft.text === "") lost.delete(key);
         }
         if (earlyChips.has(key)) putChip(key, earlyChips.get(key) ?? null);
         const keys = earlyTasks.get(key);
@@ -616,14 +629,22 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
 
   return {
     get,
-    set: (key, text, chip, taskKeys) => {
-      if (get(key) === text && read && chip === undefined && taskKeys === undefined) return;
+    questionId: (key) => answers.get(key) ?? null,
+    set: (key, text, chip, taskKeys, questionId = null) => {
+      if (
+        get(key) === text &&
+        (answers.get(key) ?? null) === questionId &&
+        read &&
+        chip === undefined &&
+        taskKeys === undefined
+      )
+        return;
       // Emptied: the line about files that weren't kept goes with the words it was about.
       if (text === "") {
         lost.delete(key);
         clears += 1;
       }
-      assign(key, text);
+      assign(key, text, questionId);
       if (chip !== undefined) assignChip(key, chip);
       if (taskKeys !== undefined) assignTasks(key, taskKeys);
       if (!key.startsWith(LOCAL)) void write();
@@ -748,7 +769,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       await reload();
       clears += 1;
       if (confirmed?.gatewayId === gatewayId) confirmed = null;
-      for (const keys of [drafts, chips, tasks, returned, lost, order]) {
+      for (const keys of [drafts, answers, chips, tasks, returned, lost, order]) {
         for (const key of keys.keys()) if (gatewayOf(key) === gatewayId) keys.delete(key);
       }
       held = held.filter((each) => {
@@ -763,6 +784,7 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState): Drafts 
       clears += 1;
       confirmed = null;
       drafts.clear();
+      answers.clear();
       local.clear();
       returned.clear();
       lost.clear();
