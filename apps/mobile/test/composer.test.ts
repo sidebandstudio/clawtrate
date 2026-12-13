@@ -697,7 +697,6 @@ describe("a new task (F-282)", () => {
     expect(native.announced).toEqual(["Sent"]);
     client.stop();
   });
-
 });
 
 /** The text of each host element with this test id. */
@@ -987,16 +986,16 @@ describe("drafts on the engine (F-073)", () => {
         commands.push(command);
         return next.session.apply(command);
       },
-      readOn: historyStamps({ getState: next.client.store.get, subscribe: next.client.store.subscribe })
-        .of,
+      readOn: historyStamps({
+        getState: next.client.store.get,
+        subscribe: next.client.store.subscribe,
+      }).of,
       drafts,
     } as never);
-    const back = await draw(
-      next.client as unknown as ClawtrateClient,
-      { live: chat.key },
-      drafts,
-      { runtime, commands },
-    );
+    const back = await draw(next.client as unknown as ClawtrateClient, { live: chat.key }, drafts, {
+      runtime,
+      commands,
+    });
     await act(() => drafts.ready);
     expect(field(back).props.value).toBe("Check the disk\nAnd then");
     expect(texts(back, "composer-returned")).toEqual([

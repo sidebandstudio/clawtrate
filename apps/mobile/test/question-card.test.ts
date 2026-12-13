@@ -1127,7 +1127,10 @@ describe("a task's files on iPhone, on the engine", () => {
     given: { files?: Record<string, string | Uint8Array>; turns?: ScriptStep[][] } = {},
   ) {
     const files = given.files ?? { [NOTE]: content, "guide.md": "# Guide\n" };
-    const chat = await engineChat([[changes("w1", Object.keys(files)), DONE], ...(given.turns ?? [])]);
+    const chat = await engineChat([
+      [changes("w1", Object.keys(files)), DONE],
+      ...(given.turns ?? []),
+    ]);
     const folder = join(chat.home, "bots", chat.botId);
     const write = (path: string, text: string | Uint8Array, changedAt?: number) => {
       mkdirSync(dirname(join(folder, path)), { recursive: true });

@@ -489,7 +489,11 @@ describe("more files than a message can carry (F-285)", () => {
       uri: `file:///cache/DocumentPicker/n${n}.txt`,
       error: null,
     }));
-    const view = attachedView(twentyOne, { taskKey: "agent:otto:disk-space", text: "", steer: false }, null);
+    const view = attachedView(
+      twentyOne,
+      { taskKey: "agent:otto:disk-space", text: "", steer: false },
+      null,
+    );
     expect(view.note).toBe("21 files attached. A message can carry up to 20 files.");
     expect(view.sendReason).toBe(view.note);
   });
