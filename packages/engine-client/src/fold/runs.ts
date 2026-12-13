@@ -66,23 +66,27 @@ const text = (value: string) => ({ text: value, totalChars: value.length });
 
 /**
  * A file change's files as the engine recorded them, at the paths its list of the task's files
- * names them by (`Step.files`): those it is changing while it runs; once done, those it changed,
- * or all of them, `changed` false, when none did. Nothing for any other item: a command's changes
- * are not recorded.
+ * names them by (`Step.files`): those it is changing while it runs; once done, only those it
+ * changed. A file outside the bot's folder is recorded by its name alone, which a file in the
+ * folder may share, so it is named by none. Nothing for any other item: a command's changes are
+ * not recorded.
  */
 function filesOf(item: WorkItem): Pick<Step, "files" | "details"> {
-  if (item.kind !== "file_change" || !Array.isArray(item.changes)) return {};
-  const happened = item.changes.filter((change) => change.applied !== false);
-  const changed =
-    item.status === "completed" ? happened.length > 0 : item.status === "failed" ? false : null;
-  const named = changed === true ? happened : item.changes;
+  if (item.kind !== "file_change" || !Array.isArray(item.changes) || item.changes.length === 0)
+    return {};
+  const done = item.status === "completed";
+  const changed = done
+    ? item.changes.some((change) => change.applied !== false)
+    : item.status === "failed"
+      ? false
+      : null;
+  // Its card reads whether it changed from its details, as from a file tool's result.
+  const details = changed === null ? {} : { details: { changed } };
+  const named = item.changes.filter(
+    (change) => change.outside !== true && (!done || change.applied !== false),
+  );
   const paths = [...new Set(named.map((change) => change.path))].slice(0, MAX_STEP_PATHS);
-  if (paths.length === 0) return {};
-  return {
-    files: { paths, changed, created: null },
-    // Its card reads whether it changed from its details, as from a file tool's result.
-    ...(changed === null ? {} : { details: { changed } }),
-  };
+  return paths.length === 0 ? details : { ...details, files: { paths, changed, created: null } };
 }
 
 /**

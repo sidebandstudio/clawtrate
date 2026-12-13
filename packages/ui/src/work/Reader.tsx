@@ -14,6 +14,7 @@ import {
   type ConnectionState,
   type FileRead,
   type FileSource,
+  type StepRead,
   type TaskFileList,
   type Transcript,
 } from "@clawtrate/core";
@@ -484,6 +485,7 @@ export function Reader({
             <ChangesView
               key={changes.map((change) => change.stepId).join(" ")}
               bridge={bridge}
+              engine={engine}
               taskKey={source.key}
               path={path}
               name={name}
@@ -789,6 +791,33 @@ type StepChange = {
   reason?: string;
 };
 
+/**
+ * A change of the file as its step's raw record shows it. The engine keeps no patch for a file
+ * change, so there one with none is its row alone; a gateway tool's result carries one, so there
+ * its absence is said.
+ */
+export function stepChange(source: FileSource, read: StepRead | null, engine: boolean): StepChange {
+  if (!read || (read.status !== "available" && read.status !== "cut-by-gateway"))
+    return {
+      source,
+      hunks: null,
+      state: "unavailable",
+      reason: read && "reason" in read ? read.reason : "This step is not in this task any more.",
+    };
+  const { patch, diff, tooLarge } = stepPatch(read.raw);
+  // The live result's patch, or the numbered diff the gateway's history keeps.
+  const hunks = patch ? parsePatch(patch) : diff ? parseNumberedDiff(diff) : null;
+  if (hunks) return { source, hunks, state: "ready" };
+  if (engine && read.status === "available" && !tooLarge)
+    return { source, hunks: null, state: "ready" };
+  return {
+    source,
+    hunks: null,
+    state: tooLarge ? "too-large" : "unavailable",
+    reason: "The tool's result carries no patch.",
+  };
+}
+
 const actionTitle = (source: FileSource, name: string) =>
   source.action === "write"
     ? `Wrote ${name}`
@@ -798,6 +827,7 @@ const actionTitle = (source: FileSource, name: string) =>
 
 function ChangesView({
   bridge,
+  engine,
   taskKey,
   path,
   name,
@@ -808,6 +838,7 @@ function ChangesView({
   now,
 }: {
   bridge: ClawtrateBridge;
+  engine: boolean;
   taskKey: string;
   path: string;
   name: string;
@@ -832,21 +863,7 @@ function ChangesView({
             key: taskKey,
             stepId: source.stepId,
           });
-          if (read && (read.status === "available" || read.status === "cut-by-gateway")) {
-            const { patch, diff, tooLarge } = stepPatch(read.raw);
-            // The live result's patch, or the numbered diff the gateway's history keeps. With
-            // neither, the change's row stands alone: nothing went wrong to say.
-            const hunks = patch ? parsePatch(patch) : diff ? parseNumberedDiff(diff) : null;
-            next = { source, hunks, state: tooLarge ? "too-large" : "ready" };
-          } else {
-            next = {
-              source,
-              hunks: null,
-              state: "unavailable",
-              reason:
-                read && "reason" in read ? read.reason : "This step is not in this task any more.",
-            };
-          }
+          next = stepChange(source, read, engine);
         } catch (error) {
           next = {
             source,
@@ -865,7 +882,7 @@ function ChangesView({
       live = false;
     };
     // The step ids say when the list of changes is a different one.
-  }, [bridge, taskKey, ids]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bridge, engine, taskKey, ids]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [diff, setDiff] = useState<
     CheckoutDiff | { status: "loading" } | { status: "failed"; message: string } | null
