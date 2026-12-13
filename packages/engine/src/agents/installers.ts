@@ -4,21 +4,53 @@
 // the limits in `install.ts` (the fetch's hosts, size and deadline, a fixed environment and a
 // lock every copy shares). No folder is ever read here.
 import { posix, win32 } from "node:path";
-import type { BotAgent } from "../wire/frames.ts";
+import type { KnownAgent } from "../wire/frames.ts";
 
 /** The systems an installer line is given for. */
 type InstallSystem = "posix" | "windows";
 
-const INSTALLERS: Readonly<Record<BotAgent, Readonly<Record<InstallSystem, string>>>> = {
+/**
+ * Each known kind's own lines, and who runs them: the engine, with the steps in `install.ts`, or
+ * the person, who copies the line and then asks the engine to look again. Every kind has its own,
+ * so no kind is ever given another program's line.
+ *
+ * OpenCode's is the person's, one line on every system, pinned to the major version its adapter
+ * is built for: the OpenCode that its general instructions install now is a later major under the
+ * same program name, whose routing and ACP behaviour are not assumed. It needs npm where the bot
+ * runs. The engine never runs it, so an installed copy is never changed, overwritten or downgraded.
+ */
+/** OpenCode's line, the same on macOS, Linux and Windows: copied by the person, never run here. */
+export const OPENCODE_LINE = "npm install -g opencode-ai@1";
+
+const INSTALLERS: Readonly<
+  Record<KnownAgent, { by: "engine" | "person"; lines: Readonly<Record<InstallSystem, string>> }>
+> = {
   claude: {
-    posix: "curl -fsSL https://claude.ai/install.sh | bash",
-    windows: "irm https://claude.ai/install.ps1 | iex",
+    by: "engine",
+    lines: {
+      posix: "curl -fsSL https://claude.ai/install.sh | bash",
+      windows: "irm https://claude.ai/install.ps1 | iex",
+    },
   },
   codex: {
-    // CODEX_NON_INTERACTIVE skips the script's question at its end.
-    posix: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
-    windows: "$env:CODEX_NON_INTERACTIVE='1'; irm https://chatgpt.com/codex/install.ps1 | iex",
+    by: "engine",
+    lines: {
+      // CODEX_NON_INTERACTIVE skips the script's question at its end.
+      posix: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
+      windows: "$env:CODEX_NON_INTERACTIVE='1'; irm https://chatgpt.com/codex/install.ps1 | iex",
+    },
   },
+  opencode: {
+    by: "person",
+    lines: { posix: OPENCODE_LINE, windows: OPENCODE_LINE },
+  },
+};
+
+/** Each known kind's own sign-in, as a person runs it on the engine's computer. */
+const SIGN_IN_COMMANDS: Readonly<Record<KnownAgent, string>> = {
+  claude: "claude auth login",
+  codex: "codex login",
+  opencode: "opencode auth login",
 };
 
 const systemOf = (platform: NodeJS.Platform): InstallSystem | undefined =>
@@ -29,14 +61,16 @@ const systemOf = (platform: NodeJS.Platform): InstallSystem | undefined =>
       : undefined;
 
 /** The line an install of `agent` runs on `platform`; none on a system it has no line for. */
-export function installLine(agent: BotAgent, platform: NodeJS.Platform): string | undefined {
+export function installLine(agent: KnownAgent, platform: NodeJS.Platform): string | undefined {
   const system = systemOf(platform);
-  return system === undefined ? undefined : INSTALLERS[agent][system];
+  return system === undefined ? undefined : INSTALLERS[agent].lines[system];
 }
 
+/** Who runs `agent`'s install line: the engine, or the person, who then asks it to look again. */
+export const installedBy = (agent: KnownAgent): "engine" | "person" => INSTALLERS[agent].by;
+
 /** The command a person runs to sign in to `agent`'s program on its own computer, as text. */
-export const signInCommand = (agent: BotAgent): string =>
-  agent === "claude" ? "claude auth login" : "codex login";
+export const signInCommand = (agent: KnownAgent): string => SIGN_IN_COMMANDS[agent];
 
 /** A variable's value, read the way the system reads its names; blank is none. */
 function variable(

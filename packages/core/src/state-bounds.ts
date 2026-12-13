@@ -556,6 +556,7 @@ const runError = object<RunError>()({
   reason: ENUM,
   resetsAt: NUMBER,
   subscription: ID,
+  choice: ID,
 });
 const runEnding = object<RunEnding>()({
   stopReason: NAME,
@@ -2107,6 +2108,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       version: text(100),
       signingIn: FLAG,
       lastSignIn: ENUM,
+      checkFailed: ENUM,
     }),
   ),
   engineImport: object<EngineImport>()({

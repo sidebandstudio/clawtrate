@@ -1015,6 +1015,7 @@ describe("migration 34", () => {
           ('u1', 't1', 'm1', 'failed', 1, 0, 1, 2, 3, 'usage-limit', 'Out.', 4000, NULL, NULL),
           ('u2', 't1', 'm2', 'stopped', 0, 1, 5, 6, 7, NULL, NULL, NULL, 'limit', NULL),
           ('u3', 't1', 'm3', 'failed', 0, 0, 8, 9, 10, 'model-refused', 'No.', NULL, NULL, 'x');
+      ALTER TABLE bots DROP COLUMN model_subscription;
       UPDATE meta SET value = '33' WHERE key = 'schema_version';
     `);
     const before = db.prepare("SELECT * FROM turns ORDER BY id").all();
@@ -1024,7 +1025,8 @@ describe("migration 34", () => {
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
     expect(after.prepare("SELECT * FROM turns ORDER BY id").all()).toEqual(
-      before.map((row) => ({ ...row, subscription_id: null })),
+      // Migration 35's column, at its default, comes with them.
+      before.map((row) => ({ ...row, subscription_id: null, failure_choice: null })),
     );
     after
       .prepare(
@@ -1284,6 +1286,7 @@ describe("migration 11", () => {
       client_changed: 0,
       label: null,
       closed_to_json: null,
+      model_subscription: null,
     };
     expect(rows).toEqual(
       before.map((row) => ({

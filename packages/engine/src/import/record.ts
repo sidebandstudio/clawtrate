@@ -8,7 +8,14 @@ import { NOT_ONE_LINE } from "@clawtrate/agents/text";
 import { AGENTS, checkPicture } from "../bots/bot.ts";
 import { botWorkWaitingSql, createBot, pictureInput } from "../bots/record.ts";
 import type { Decider, Decision, NewEvent, Payload, Projector } from "../types.ts";
-import type { ImportProgress, ShellImport, TaskLine } from "../wire/frames.ts";
+import {
+  isKnown,
+  isOffered,
+  NOT_OFFERED_LINE,
+  type ImportProgress,
+  type ShellImport,
+  type TaskLine,
+} from "../wire/frames.ts";
 
 export type { ImportProgress, ShellImport };
 
@@ -355,7 +362,9 @@ export const IMPORT_DECIDERS: Record<string, Decider> = {
     ) {
       return { refused: "Choose the bots to bring over." };
     }
-    if (!AGENTS.includes(agent as never)) return { refused: "Choose an agent for the bots." };
+    if (!AGENTS.includes(agent as never)) {
+      return { refused: isKnown(agent) ? NOT_OFFERED_LINE : "Choose an agent for the bots." };
+    }
     if (pictures !== undefined && !isListedPictures(pictures, bots)) {
       return { refused: "A bot's picture isn't one." };
     }
@@ -398,6 +407,10 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
   "import.bot"(state, command, newId) {
     const source = textOf(command.payload, "source");
     const found = state.botOfSource(source);
+    // A bot a newer build brought over on an agent this one doesn't offer takes nothing more.
+    if (found !== undefined && !isOffered(state.bot(found)?.agent)) {
+      return { refused: NOT_OFFERED_LINE };
+    }
     if (found !== undefined) return { ...NOTHING, made: [found] };
     const { name, label, agent, picture } = command.payload;
     const payload = { name, label: label ?? null, job: "", agent, picture: picture ?? null };
@@ -412,6 +425,7 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
   "import.files"(state, command) {
     const botId = textOf(command.payload, "botId");
     if (state.bot(botId) === undefined) return { refused: "That bot does not exist." };
+    if (!isOffered(state.bot(botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     return { events: [{ kind: "import.files", payload: command.payload }], effects: [] };
   },
 
@@ -422,9 +436,18 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
   "import.task"(state, command, newId) {
     const source = textOf(command.payload, "source");
     const found = state.taskOfSource(source);
-    if (found !== undefined) return { ...NOTHING, made: [found] };
     const botId = textOf(command.payload, "botId");
+    // A task brought over before is given back only when it is this bot's, and its bot can run here.
+    if (found !== undefined) {
+      const of = state.task(found)?.botId;
+      if (of === undefined || !isOffered(state.bot(of)?.agent))
+        return { refused: NOT_OFFERED_LINE };
+      if (of !== botId)
+        return { refused: "This chat was already brought over to a different bot." };
+      return { ...NOTHING, made: [found] };
+    }
     if (state.bot(botId)?.status !== "ready") return { refused: "That bot is not ready." };
+    if (!isOffered(state.bot(botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     const main = command.payload.main === true ? state.mainTask(botId) : undefined;
     if (main !== undefined && state.messages(main.id).length === 0) {
       const claimed: NewEvent = { kind: "import.main", taskId: main.id, payload: { source } };
@@ -448,7 +471,10 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
    */
   "import.messages"(state, command, newId) {
     const taskId = textOf(command.payload, "taskId");
-    if (state.task(taskId) === undefined) return { refused: "That task does not exist." };
+    const task = state.task(taskId);
+    if (task === undefined) return { refused: "That task does not exist." };
+    // Into a task whose bot a newer build made on an agent this one doesn't offer: nothing.
+    if (!isOffered(state.bot(task.botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     const carry = (command.payload.carry ?? {}) as Carry;
     const { placed, end } = newEntries(
       state,
@@ -534,7 +560,9 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
       importId: textOf(command.payload, "importId"),
       product: textOf(command.payload, "product"),
     };
-    if (state.task(taskId) === undefined) return { refused: "That task does not exist." };
+    const task = state.task(taskId);
+    if (task === undefined) return { refused: "That task does not exist." };
+    if (!isOffered(state.bot(task.botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     if (!wantsLine(state, taskId, given, false)) return NOTHING;
     const event = lineEvent(taskId, given, state.lastOrdinal(taskId) + 1, command.at, newId());
     return { events: [event], effects: [] };

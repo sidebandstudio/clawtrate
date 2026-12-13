@@ -178,6 +178,12 @@ export function runOf(
             ...(turn.failureKind === "usage-limit" && turn.resetsAt !== null
               ? { resetsAt: turn.resetsAt }
               : {}),
+            // The choice an authentication was asked for, on that failure alone.
+            ...(turn.failureKind === "auth-required" &&
+            typeof turn.failureChoice === "string" &&
+            turn.failureChoice !== ""
+              ? { choice: turn.failureChoice }
+              : {}),
             // The subscription it ran on, as the record kept it: never the bot's current one.
             ...(typeof turn.subscriptionId === "string" && turn.subscriptionId !== ""
               ? { subscription: turn.subscriptionId }
