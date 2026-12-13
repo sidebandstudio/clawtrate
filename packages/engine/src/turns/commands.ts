@@ -943,14 +943,17 @@ const RUNNER: Record<string, Decider> = {
     // Only a task this turn's task started is named: the engine's own record says so. Its first
     // turn only as this turn's call bound it.
     const handoff = typeof startedTaskId === "string" ? state.handoffOf(startedTaskId) : undefined;
-    const firstTurn =
-      handoff?.sourceTurnId === turn.id && handoff.turnId !== null
-        ? { startedTurnId: handoff.turnId }
-        : {};
+    const bound = handoff?.sourceTurnId === turn.id ? handoff : undefined;
     const started =
       typeof startedTaskId === "string" &&
-      state.task(startedTaskId)?.startedBy?.taskId === turn.taskId
-        ? { startedTaskId, ...firstTurn }
+      (bound || state.task(startedTaskId)?.startedBy?.taskId === turn.taskId)
+        ? {
+            startedTaskId,
+            ...(bound?.turnId ? { startedTurnId: bound.turnId } : {}),
+            ...(bound?.tool === "message_bot"
+              ? { messagedBotId: bound.botId, targetState: state.linkState(startedTaskId) }
+              : {}),
+          }
         : {};
     const changes = checkedChanges(command.payload.changes);
     const total = Number(command.payload.changesTotal ?? changes?.length ?? 0);

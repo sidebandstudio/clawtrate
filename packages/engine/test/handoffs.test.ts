@@ -275,7 +275,12 @@ describe("the run a message_bot call started (F-124)", () => {
       title: "message_bot",
       startedTaskId: bo.taskId,
     });
-    const named = { startedTaskId: bo.taskId, startedTurnId: bo.turnId };
+    const named = {
+      startedTaskId: bo.taskId,
+      startedTurnId: bo.turnId,
+      messagedBotId: "bo",
+      targetState: "open",
+    };
     expect(call.events[0]?.payload).toMatchObject(named);
     const read = () => [
       e.record().snapshot(ada.taskId).items,
