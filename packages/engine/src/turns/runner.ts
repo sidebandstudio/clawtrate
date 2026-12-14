@@ -206,6 +206,11 @@ export interface TurnRunnerOptions {
  */
 export interface BotSkills {
   link(botId: string, signal?: AbortSignal): Promise<readonly LeftSkill[]>;
+  /**
+   * Resolves true once no program of the bot's steps is left running (on Windows one told to end
+   * can outlive its step), or false when `signal` stops the wait first.
+   */
+  ended?(botId: string, signal?: AbortSignal): Promise<boolean>;
 }
 
 /** What the runner asks of the engine's tool endpoint. */
@@ -232,7 +237,8 @@ export interface TurnRunner {
   close(): Promise<void>;
   /**
    * Closes the bot's open sessions, whose programs run in its folder; resolves once they have
-   * closed. Windows refuses to move a folder a program is running in.
+   * closed, and no program of its skill steps runs. Windows refuses to move a folder a program is
+   * running in. Throws `EngineClosingError` when the engine closes before that.
    */
   closeBot(botId: string): Promise<void>;
 }
@@ -605,11 +611,18 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     return ended;
   };
 
-  /** Closes the bot's sessions, and waits for a step on its skills, which holds its places open. */
+  /**
+   * Closes the bot's sessions, and waits for a step on its skills, which holds its places open, and
+   * for any program of its steps still running. When the engine closes first, it does not wait: it
+   * throws, and the work that waited runs at the next start.
+   */
   const closeBot = async (botId: string): Promise<void> => {
     const closed = [...sessions].filter(([, held]) => held.botId === botId);
     await Promise.all(closed.map(([taskId, held]) => closeSession(taskId, held)));
     await linking.get(botId);
+    if (skills?.ended !== undefined && !(await skills.ended(botId, stopLinks.signal))) {
+      throw new EngineClosingError();
+    }
   };
 
   const finish = (
@@ -1299,7 +1312,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return;
     }
     if (event.kind === "bot.purged") {
-      void closeBot(String(event.payload.botId));
+      // As the engine closes, a program of its steps still running is let go.
+      closeBot(String(event.payload.botId)).catch(() => {});
       return;
     }
     if (event.kind !== "task.deleted" || event.taskId === null) return;

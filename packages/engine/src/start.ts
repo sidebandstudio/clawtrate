@@ -2,7 +2,7 @@
 import type { AgentAdapter } from "@clawtrate/agents";
 import { retryEffectHandlers } from "./turns/retry.ts";
 import { createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
-import { linkBotSkills } from "./bots/index.ts";
+import { linkBotSkills, skillLinksEnded } from "./bots/index.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
   botCallers,
@@ -387,7 +387,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       situation,
       tools,
       files: (taskFiles = createTaskFiles(folder, record, files)),
-      skills: { link: (botId, signal) => linkBotSkills(botsRoot, botId, {}, signal) },
+      skills: {
+        link: (botId, signal) => linkBotSkills(botsRoot, botId, {}, signal),
+        ended: (botId, signal) => skillLinksEnded(botsRoot, botId, signal),
+      },
     });
     const turns = runner;
     worker = record.startWorker({

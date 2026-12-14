@@ -63,6 +63,7 @@ import {
   type Folder,
   type ReadResult,
 } from "./files.ts";
+import { junctionsEnded } from "./junctions.ts";
 import {
   agentSkillFiles,
   isEngineSkillEntry,
@@ -1010,6 +1011,13 @@ export async function linkBotSkills(
     });
   }
 }
+
+/**
+ * Resolves true once no program that makes the bot's skill links is left running for its folder
+ * (on Windows a run told to end may outlive its step), or false when `signal` stops the wait first.
+ */
+export const skillLinksEnded = (root: string, id: string, signal?: AbortSignal): Promise<boolean> =>
+  junctionsEnded(join(root, id), signal);
 
 /** Whether `entry` is there with the ids `seen`, compared whole. */
 const sameIds = (entry: BigIntStats | undefined, seen: { dev: bigint; ino: bigint }): boolean =>

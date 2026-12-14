@@ -70,11 +70,14 @@ const ALLOWED_IMPORTS: Record<string, string[]> = {
   "./junctions.ts": ["makeJunctions", "type Lacking", "type LinkFrom", "type Made", "type SeenId"],
 };
 
-/** What the Windows helper's code may import: a program's start, a real path, and a path's join. */
+/**
+ * What the Windows helper's code may import: a program's start, a real path, and a path's join and
+ * resolve.
+ */
 const HELPER_IMPORTS: Record<string, string[]> = {
   "node:child_process": ["spawn"],
   "node:fs": ["realpathSync"],
-  "node:path": ["join"],
+  "node:path": ["join", "resolve"],
 };
 
 /**
@@ -403,6 +406,12 @@ describe("the module that links a bot's skills", () => {
     expect(readAnswer(lines("bot", "done"), places)).toEqual([stopped, stopped]);
     expect(readAnswer(lines("place 1", "place 0", "done"), places)).toEqual([stopped, stopped]);
     for (const answer of [
+      // A link with no outcome, in a place that did not stop.
+      lines("done"),
+      lines("made 0 alpha", "done"),
+      lines("made 0 alpha", "taken 0 beta", "done"),
+      lines("place 1", "made 0 alpha", "done"),
+      lines("place 0", "done"),
       lines("made 0 alpha"),
       lines("made 0 alpha", "done", "made 1 alpha"),
       "made 0 alpha\r\ndone",

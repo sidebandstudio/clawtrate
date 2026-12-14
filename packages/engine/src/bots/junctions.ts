@@ -29,7 +29,7 @@
 // name, and it ends its answer with `done`.
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 /** A folder as it was seen: its volume serial number and file index, whole. */
 export interface SeenId {
@@ -60,6 +60,35 @@ export interface Made {
  * seconds; past this it is stopped, the places are said, and the next step tries again.
  */
 export const JUNCTIONS_TIMEOUT_MS = 30_000;
+
+/**
+ * How long a run told to end, past its time or by its step's stop, is waited for before the step is
+ * answered without it, every place stopped. Until that run has ended no other starts for the same
+ * bot's folder, and the bot is not removed (`junctionsEnded`).
+ */
+export const JUNCTIONS_END_WAIT_MS = 5_000;
+
+/** Each bot's folder whose last run has not ended, by its path as Windows compares paths. */
+const running = new Map<string, Promise<void>>();
+const runKey = (bot: string): string => resolve(bot).toLowerCase();
+
+/**
+ * Resolves true once no run for the bot's folder `bot` is left (at once when none is), or false
+ * when `signal` stops the wait first.
+ */
+export function junctionsEnded(bot: string, signal?: AbortSignal): Promise<boolean> {
+  const run = running.get(runKey(bot));
+  if (run === undefined) return Promise.resolve(true);
+  if (signal?.aborted) return Promise.resolve(false);
+  return new Promise((settle) => {
+    const stop = () => settle(false);
+    signal?.addEventListener("abort", stop, { once: true });
+    void run.then(() => {
+      signal?.removeEventListener("abort", stop);
+      settle(true);
+    });
+  });
+}
 
 /**
  * The longest line of an answer, in bytes: `taken`, a place's number, a name of at most 255
@@ -265,7 +294,8 @@ const allStopped = (places: readonly Lacking[]): Made[] =>
 /**
  * What each place came to by the script's answer, or undefined when the answer is not one it
  * gives: each line one of `bot`, `place <i>`, `made <i> <name>` or `taken <i> <name>`, for a place
- * and a name that were asked and each name once, and `done` last.
+ * and a name that were asked and each name once, and `done` last. Every link asked is answered as
+ * made or taken, unless its place stopped (`place <i>`, or `bot` for all).
  */
 export function readAnswer(answer: string, places: readonly Lacking[]): Made[] | undefined {
   const lines = answer.split("\r\n");
@@ -292,7 +322,13 @@ export function readAnswer(answer: string, places: readonly Lacking[]): Made[] |
     else if (what === "taken") place.taken.push(name as string);
     else return undefined;
   }
-  return made;
+  // A link with no outcome, in a place that did not stop: not an answer the script gives.
+  const unanswered = places.some(
+    (place, index) =>
+      made[index]?.stopped !== true &&
+      place.links.some((link) => !said.has(`${index} ${link.name}`)),
+  );
+  return unanswered ? undefined : made;
 }
 
 /**
@@ -302,7 +338,9 @@ export function readAnswer(answer: string, places: readonly Lacking[]): Made[] |
  * PowerShell runs on its own: the engine waits for it without stopping. When it cannot start, ends
  * without its whole answer, answers anything else, takes longer than `JUNCTIONS_TIMEOUT_MS` or is
  * stopped by `signal`, every place is answered as stopped; what it made by then stays, and a new
- * folder it had not yet set as a junction goes with it.
+ * folder it had not yet set as a junction goes with it. A run told to end is waited for at most
+ * `JUNCTIONS_END_WAIT_MS`; while an earlier run for the same folder has not ended, none starts, and
+ * every place is answered as stopped.
  */
 export function makeJunctions(
   bot: string,
@@ -324,6 +362,9 @@ export function makeJunctions(
   const most = (places.length + links + 2) * ANSWER_LINE_MAX_BYTES;
   return new Promise((settle) => {
     if (signal?.aborted) return settle(allStopped(places));
+    // The last run for this folder has not ended: nothing more is made there until it has.
+    const key = runKey(bot);
+    if (running.has(key)) return settle(allStopped(places));
     let root: string;
     try {
       root = realpathSync.native(SYSTEM_ROOT);
@@ -342,31 +383,51 @@ export function makeJunctions(
     } catch {
       return settle(allStopped(places));
     }
+    let ended = () => {};
+    const run = new Promise<void>((resolve) => (ended = resolve));
+    running.set(key, run);
+    const end = () => {
+      if (running.get(key) === run) running.delete(key);
+      ended();
+    };
     const chunks: Buffer[] = [];
     let size = 0;
     let whole = true;
-    const stop = () => {
-      whole = false;
-      child.kill();
-    };
-    const timer = setTimeout(stop, JUNCTIONS_TIMEOUT_MS);
-    signal?.addEventListener("abort", stop, { once: true });
+    let answered = false;
+    let letGo: ReturnType<typeof setTimeout> | undefined;
     const done = (answer: Made[] | undefined) => {
+      if (answered) return;
+      answered = true;
       clearTimeout(timer);
+      clearTimeout(letGo);
       signal?.removeEventListener("abort", stop);
       settle(answer ?? allStopped(places));
     };
+    const stop = () => {
+      whole = false;
+      child.kill();
+      // One that does not end when told to is not waited for past this; it is still the folder's
+      // run until it has ended.
+      letGo ??= setTimeout(() => done(undefined), JUNCTIONS_END_WAIT_MS);
+    };
+    const timer = setTimeout(stop, JUNCTIONS_TIMEOUT_MS);
+    signal?.addEventListener("abort", stop, { once: true });
     child.on("error", () => {
       whole = false;
       // Not started at all: answered now, without waiting for its close.
-      if (child.pid === undefined) done(undefined);
+      if (child.pid === undefined) {
+        end();
+        done(undefined);
+      }
     });
+    child.on("exit", end);
     child.stdout?.on("data", (chunk: Buffer) => {
       size += chunk.length;
       if (size > most) stop();
       else chunks.push(chunk);
     });
     child.on("close", (code) => {
+      end();
       const answer = Buffer.concat(chunks).toString("latin1");
       done(whole && code === 0 ? readAnswer(answer, places) : undefined);
     });

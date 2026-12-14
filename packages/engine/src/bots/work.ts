@@ -17,7 +17,7 @@ import {
   type FolderFilePiece,
   type TaskChangedFile,
 } from "../wire/frames.ts";
-import type { EffectHandler, EffectReport } from "../worker.ts";
+import { EngineClosingError, type EffectHandler, type EffectReport } from "../worker.ts";
 import type { Bot } from "./index.ts";
 import {
   clearUnfinishedCreate,
@@ -68,7 +68,10 @@ function settingsBefore(payload: Payload): Payload | undefined {
   return Object.keys(set).length === 0 ? undefined : set;
 }
 
-/** The report of a bot's file work: what it left, or the code of why it failed. Never retried. */
+/**
+ * The report of a bot's file work: what it left, or the code of why it failed. Never retried, but
+ * for work the engine's close stopped, which runs at the next start.
+ */
 function report(
   work: BotWork,
   run: (payload: Payload) => Payload | Promise<Payload>,
@@ -87,6 +90,7 @@ function report(
       const done = await run(effect.payload);
       return { kind: "bot.settle", payload: { botId, work, ok: true, ...asked, ...done } };
     } catch (error) {
+      if (error instanceof EngineClosingError) throw error;
       const failure = error instanceof BotError ? error.code : "unavailable";
       return { kind: "bot.settle", payload: { botId, work, ok: false, failure, ...asked } };
     }
