@@ -428,8 +428,10 @@ describe("the home's remote adapter", () => {
     const session = await opening;
     const seen: string[] = [];
     session.subscribe((event) => event.type === "session" && seen.push(event.status));
+    expect(hub.linked("machine-1")).toBe(true);
     link.close();
     expect(seen.at(-1)).toBe("closed");
+    expect(hub.linked("machine-1")).toBe(false);
     expect(hub.adapter("machine-1", { botId: "pip", agent: "codex", subscription: "codex" })).toBeUndefined();
   });
 });
