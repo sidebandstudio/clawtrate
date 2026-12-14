@@ -5457,13 +5457,14 @@ describe("the iOS app", () => {
         "Before leaving the workshop, check the spare batteries, label the charger, and pack the field notebook with the equipment.";
       const content = Array.from({ length: 24 }, (_, i) => `${i + 1}. ${passage}`).join("\n\n");
       await engineInstruction(url, credential, agrimony!, "AGENTS.md", content);
+      const taskName = "Screen frame check";
       const key = await engineTask(
         url,
         credential,
         agrimony!,
         // Short, so its reply is on screen when the task opens.
         "The backup finished at noon.",
-        "Screen frame check",
+        taskName,
       );
       const task = { id: `task-${lit(key)}` };
       // The joins check counts the devices the engine lets in: this one goes once the check ends.
@@ -5604,8 +5605,10 @@ describe("the iOS app", () => {
           if (shape.bar === "left") expect(cancel!.x1).toBeGreaterThanOrEqual(shape.safe.left - 2);
           else expect(save!.x2).toBeLessThanOrEqual(shape.width - shape.safe.right + 2);
         }
-        // The field opens focused with the keyboard up: words typed with no tap go into it. A
-        // fresh device's first keyboard shows its tip about sliding to type, closed once it comes.
+        await take("task-rename");
+        // The field opens focused with the keyboard up and the cursor after the name: words typed
+        // with no tap go on its end. A fresh device's first keyboard shows its tip about sliding to
+        // type, closed once it comes.
         await steps("frame-task-rename-focus", [
           still,
           {
@@ -5616,9 +5619,8 @@ describe("the iOS app", () => {
           },
           waitFor({ id: "space" }, 20_000),
           { inputText: "Frames" },
-          see({ id: "rename-field", text: "Frames" }),
+          see({ id: "rename-field", text: lit(`${taskName}Frames`) }),
         ]);
-        await take("task-rename");
         await steps("frame-select-text", [
           tap({ id: "rename-cancel" }),
           ...tapUntilShown(task, { id: "transcript" }, "Open the frame check task"),
