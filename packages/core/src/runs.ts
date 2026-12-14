@@ -209,6 +209,11 @@ export type Step = {
     taskId: string;
     turnId?: string;
     unavailable?: "archived" | "gone" | "unlisted";
+    /**
+     * The other bot's reply came back to this task: a message here names that task as the one it
+     * came from (the record's `fromTask`). The reply is its own "Message from" line.
+     */
+    replied?: true;
   };
   /**
    * On the engine, a `start_task` call that started a task of the bot's own: that task, which

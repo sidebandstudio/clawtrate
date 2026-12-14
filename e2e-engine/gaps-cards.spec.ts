@@ -256,9 +256,10 @@ test.describe("a message to another bot", () => {
     await expect(said(page, "I messaged Turnstone.")).toHaveCount(1);
     const messaged = page.getByTestId("messaged-card");
     await expect(messaged).toHaveCount(1);
+    // The call did not wait: Turnstone's reply came back to this task, so the line says Replied.
     await expect(messaged.locator(":scope > summary")).toHaveAttribute(
       "aria-label",
-      "Messaged Turnstone. Sent.",
+      "Messaged Turnstone. Replied.",
     );
     // The other bot's agent was given the words, in a task the call started: as Sanderling's
     // brief, in a handoff of its own, which the sender's own text never is.
@@ -277,7 +278,7 @@ test.describe("a message to another bot", () => {
     await botRow(page, "Sanderling").click();
     await expect(messaged.locator(":scope > summary")).toHaveAttribute(
       "aria-label",
-      "Messaged Turnstone. Sent.",
+      "Messaged Turnstone. Replied.",
     );
     await messaged.locator(":scope > summary").click();
     await messaged.getByRole("button", { name: "Open this message in Turnstone's task" }).click();
@@ -322,7 +323,8 @@ test.describe("a message to another bot", () => {
     }
     const key = target()!.key;
     const check = async (state: string) => {
-      await expect(summary).toHaveAccessibleName("Messaged Shearwater. Sent.");
+      // Its reply came back here before the task went: Replied stays.
+      await expect(summary).toHaveAccessibleName("Messaged Shearwater. Replied.");
       await expect(card.getByText(state, { exact: true })).toBeVisible();
       await expect(open).toHaveCount(0);
     };
@@ -361,7 +363,7 @@ test.describe("a message to another bot", () => {
       await expect(started.locator(".started-title")).toHaveText("water the beans");
       await expect(messaged.locator(":scope > summary")).toHaveAttribute(
         "aria-label",
-        "Messaged Sandpiper. Sent.",
+        "Messaged Sandpiper. Replied.",
       );
     }
 

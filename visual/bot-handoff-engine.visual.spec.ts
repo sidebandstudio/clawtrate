@@ -205,6 +205,29 @@ for (const theme of ["dark", "light"] as const) {
           );
         });
       }
+
+      test("F-119: the call's line says Replied once the reply came back, and opens as before", async ({
+        page,
+      }) => {
+        await withSide(page, "reply", theme);
+        const messaged = page.getByTestId("messaged-card");
+        const summary = messaged.locator(":scope > summary");
+        await expect(summary).toHaveAttribute("aria-label", "Messaged Marlow. Replied.");
+        await expect(messaged).toHaveAttribute("data-state", "replied");
+        await summary.click();
+        await expect(messaged).toHaveAttribute("open", "");
+        await expect(messaged).toContainText("The conversation is in Marlow's task.");
+        await expect(
+          messaged.getByRole("button", { name: "Open this message in Marlow's task" }),
+        ).toBeVisible();
+        // The reply keeps its own line below, folded.
+        const received = page.getByTestId("received-card");
+        await expect(received).toHaveCount(1);
+        await expect(received).not.toHaveAttribute("open", "");
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`engine-bot-handoff-replied-${theme}-${size.name}.png`);
+      });
     });
   }
 }

@@ -68,7 +68,11 @@ const SENDS: Array<[string, string, string]> = [
   ["i3", "m4", "Marlow's turn ended without a reply."],
 ];
 
-function folded() {
+/**
+ * Ada's calls, then `replies`: Marlow's messages here, each with the task its record says it came
+ * from, when it has one.
+ */
+function folded(replies: readonly { from?: string; text: string }[] = []) {
   const empty = fromSnapshot({
     t: "task.snapshot",
     taskId: "t1",
@@ -98,6 +102,18 @@ function folded() {
         title: "clawtrate: message_bot",
         detail,
         startedTaskId,
+      }),
+    ),
+    event("turn.ended", { turnId: "u1", status: "finished" }),
+    ...replies.map(({ from, text }, n) =>
+      event("message.sent", {
+        messageId: `r${n}`,
+        role: "person",
+        text,
+        ordinal: n + 2,
+        startsTurn: `ur${n}`,
+        fromBot: "marlow",
+        ...(from === undefined ? {} : { fromTask: from }),
       }),
     ),
   ]);
@@ -160,6 +176,28 @@ describe("the engine's message to another bot", () => {
     const ended = { state: "completed", error: null, ending: null, origin: "gateway" } as const;
     const line = lineOf(callFromStep(steps[0]!, ended));
     expect([line.kind, line.object]).toEqual(["message", "Marlow"]);
+  });
+});
+
+describe("a message to another bot whose reply came back", () => {
+  it("F-119: reads Replied by the reply's record of its task; the others stay Sent, and none holds the reply", () => {
+    const reply = { from: "m3", text: "Cleared 41 GB of old build caches." };
+    const cards = selectMessageCards(folded([reply]), {}).botMessages;
+    expect(cards.map((card) => [card.recipient.sessionKey, botMessageKey(card)])).toEqual([
+      ["m2", "sent"],
+      ["m3", "replied"],
+      ["m4", "sent"],
+    ]);
+    expect(MESSAGED_STATES.replied[1]).toBe("Replied");
+    // The reply keeps its own line: the card opens to where the conversation is, as before.
+    expect(cards[1]!.reply).toBeNull();
+    expect(cards[1]!.text).toBeNull();
+  });
+
+  it("F-119: a reply's words that name a task say nothing: only its record does", () => {
+    const transcript = folded([{ text: "This answers task m3, and m2 and m4 too." }]);
+    const cards = selectMessageCards(transcript, {}).botMessages;
+    expect(cards.map(botMessageKey)).toEqual(["sent", "sent", "sent"]);
   });
 });
 

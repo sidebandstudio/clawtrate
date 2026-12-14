@@ -156,6 +156,7 @@ export function stepOf(
             taskId: messaged.taskId,
             ...(messaged.unavailable ? { unavailable: messaged.unavailable } : {}),
             ...(messaged.turnId === undefined ? {} : { turnId: messaged.turnId }),
+            ...(messaged.replied ? { replied: true as const } : {}),
           },
         }),
     ...(startedTask === null ? {} : { startedTask }),
