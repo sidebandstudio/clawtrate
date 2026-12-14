@@ -87,6 +87,9 @@ export const OTHER_WORDS = {
   },
   unreachable: (name: string, here: string) => `Could not reach ${name} from ${here}.`,
   failed: (name: string) => `Couldn't connect to ${name}.`,
+  /** When Try now can't start a fresh connection (saved details gone, or refused for good). */
+  removeAndAddAgain: "Remove it and add it again with a new setup code.",
+  openMachineSettings: "Open machine settings",
   /** The view kept of it, shown at once while it answers; and why Send waits meanwhile. */
   syncing: "Syncing…",
   /** In the chat of a kept view whose words weren't kept, until they come. */
@@ -155,12 +158,13 @@ export const FAILED_TRIES = 2;
 /**
  * A wait for the other machine before it connects: opening, then slow at `SLOW_MS`; only after
  * `WAITING_MS` and `FAILED_TRIES` failed tries, or at once when it stopped on an error, waiting on
- * what to check (a pending first try never is); trying while a press of Try now is under way. Never
- * from a clock alone.
+ * what to check (a pending first try never is); trying while a press of Try now is under way;
+ * stopped when Try now could not start a fresh connection. Never from a clock alone.
  */
-export type WaitStage = "opening" | "slow" | "waiting" | "trying";
+export type WaitStage = "opening" | "slow" | "waiting" | "trying" | "stopped";
 
 export function waitStage(connection: ConnectionState, now: number, trying = false): WaitStage {
+  if (connection.wait?.stopped) return "stopped";
   // A connection that stopped on an error of its own tries nothing more by itself: what to check
   // and Try now at once, and never a try shown as under way.
   if (connection.status === "error") return "waiting";
@@ -220,7 +224,9 @@ export function useWait(connection: ConnectionState) {
   const trying =
     pressed !== null &&
     wait !== undefined &&
+    !wait.stopped &&
     connection.status !== "connected" &&
+    connection.status !== "error" &&
     pressed.since === wait.since &&
     pressed.failed === wait.failed;
   const since = wait?.since;
@@ -232,8 +238,9 @@ export function useWait(connection: ConnectionState) {
     return () => clearTimeout(timer);
   }, [since, now]);
   const tryNow = () => {
-    if (trying || wait === undefined) return;
-    setPressed(wait);
+    if (trying || wait?.stopped) return;
+    if (wait !== undefined) setPressed(wait);
+    else if (connection.status !== "error") return;
     void bridge.send({ type: "retry" });
   };
   return { now, trying, tryNow };
@@ -698,6 +705,7 @@ export function isTailscaleHost(host: string): boolean {
 export function loadingWord(view: MachineView): string | null {
   if (view === "opening" || view === "slow") return OTHER_WORDS.connectingWord;
   if (view === "waiting" || view === "trying") return OTHER_WORDS.trying;
+  if (view === "stopped") return MACHINES_WORDS.notConnected;
   return view === "connected" ? MACHINES_WORDS.connectedWord : null;
 }
 
@@ -718,26 +726,35 @@ export function WaitCard({ connection }: { connection: ConnectionState }) {
   const { now, trying, tryNow } = useWait(connection);
   const checked = useCheckLine(connection);
   const stage = waitStage(connection, now, trying);
+  const stopped = stage === "stopped";
   return (
     <div className="facts settings-card" data-testid="other-waiting">
       <div className="settings-card-row">
         <span className="settings-card-text" role="status" aria-atomic="true">
           <span className="settings-card-title other-wrap">
-            {checked?.line ?? waitLine(stage, other.name)}
+            {checked?.line ??
+              (stopped ? OTHER_WORDS.failed(other.name) : waitLine(stage, other.name))}
           </span>
-          {stage === "waiting" && checked === null && (
-            <small>{OTHER_WORDS.check(other.name, isTailscaleHost(other.host))}</small>
-          )}
+          {checked === null &&
+            (stopped ? (
+              <small>{OTHER_WORDS.removeAndAddAgain}</small>
+            ) : (
+              stage === "waiting" && (
+                <small>{OTHER_WORDS.check(other.name, isTailscaleHost(other.host))}</small>
+              )
+            ))}
         </span>
-        <button
-          type="button"
-          className="button"
-          data-variant="primary"
-          aria-disabled={(checked === null && trying) || undefined}
-          onClick={checked?.press ?? tryNow}
-        >
-          {checked?.label ?? OTHER_WORDS.tryNow}
-        </button>
+        {(checked !== null || !stopped) && (
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            aria-disabled={(checked === null && trying) || undefined}
+            onClick={checked?.press ?? tryNow}
+          >
+            {checked?.label ?? OTHER_WORDS.tryNow}
+          </button>
+        )}
       </div>
     </div>
   );
@@ -760,19 +777,29 @@ function LoadingBots({
   view,
   checked,
   onTry,
+  onOpenMachine,
 }: {
   other: OtherComputer;
   view: Exclude<MachineView, "bots" | "ended" | "mismatch">;
   checked: CheckLine | null;
   onTry: () => void;
+  onOpenMachine?: (() => void) | undefined;
 }) {
+  const title =
+    view === "stopped"
+      ? OTHER_WORDS.failed(other.name)
+      : view === "waiting"
+        ? OTHER_WORDS.stillConnecting(other.name)
+        : OTHER_WORDS.loading;
   const line =
     checked?.line ??
     (view === "connected"
       ? OTHER_WORDS.connected(other.name)
-      : view === "waiting"
-        ? OTHER_WORDS.check(other.name, isTailscaleHost(other.host))
-        : waitLine(view, other.name));
+      : view === "stopped"
+        ? OTHER_WORDS.removeAndAddAgain
+        : view === "waiting"
+          ? OTHER_WORDS.check(other.name, isTailscaleHost(other.host))
+          : waitLine(view, other.name));
   return (
     <div className="loading-bots" data-testid="loading-bots" data-stage={view}>
       <div className="loading-crew" aria-hidden="true">
@@ -781,9 +808,7 @@ function LoadingBots({
         ))}
       </div>
       <div className="loading-words" role="status" aria-atomic="true">
-        <h2>
-          {view === "waiting" ? OTHER_WORDS.stillConnecting(other.name) : OTHER_WORDS.loading}
-        </h2>
+        <h2>{title}</h2>
         <p>
           {view === "connected" && (
             <span className="settings-card-dot" data-tone="ok" aria-hidden="true" />
@@ -799,6 +824,11 @@ function LoadingBots({
           onClick={checked?.press ?? onTry}
         >
           {checked?.label ?? OTHER_WORDS.tryNow}
+        </button>
+      )}
+      {view === "stopped" && checked === null && (
+        <button type="button" className="button" data-variant="primary" onClick={onOpenMachine}>
+          {OTHER_WORDS.openMachineSettings}
         </button>
       )}
     </div>
@@ -906,22 +936,28 @@ export function SavedWait({ connection }: { connection: ConnectionState }) {
   const { now, trying, tryNow } = useWait(connection);
   const checked = useCheckLine(connection);
   const stage = connection.status === "connected" ? null : waitStage(connection, now, trying);
-  if (checked === null && stage !== "waiting" && stage !== "trying") return null;
+  if (checked === null && stage !== "waiting" && stage !== "trying" && stage !== "stopped")
+    return null;
+  const name = connection.otherComputer?.name ?? machineName(connection);
   return (
     <div className="saved-wait" role="status" data-testid="saved-wait">
       <span className="other-wrap">
         {checked?.line ??
-          OTHER_WORDS.stillConnecting(connection.otherComputer?.name ?? machineName(connection))}
+          (stage === "stopped"
+            ? `${OTHER_WORDS.failed(name)} ${OTHER_WORDS.removeAndAddAgain}`
+            : OTHER_WORDS.stillConnecting(name))}
       </span>
-      <button
-        type="button"
-        className="button"
-        data-size="sm"
-        aria-disabled={(checked === null && trying) || undefined}
-        onClick={checked?.press ?? tryNow}
-      >
-        {checked?.label ?? OTHER_WORDS.tryNow}
-      </button>
+      {(checked !== null || stage !== "stopped") && (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          aria-disabled={(checked === null && trying) || undefined}
+          onClick={checked?.press ?? tryNow}
+        >
+          {checked?.label ?? OTHER_WORDS.tryNow}
+        </button>
+      )}
     </div>
   );
 }
@@ -932,8 +968,10 @@ export function SavedWait({ connection }: { connection: ConnectionState }) {
  */
 export function OtherComputerCover({
   state,
+  onOpenMachine,
 }: {
   state: { connection: ConnectionState; discovery: Pick<DiscoveryState, "status" | "botsRead"> };
+  onOpenMachine?: (() => void) | undefined;
 }) {
   const { connection } = state;
   const other = connection.otherComputer!;
@@ -952,6 +990,7 @@ export function OtherComputerCover({
           view={view === "bots" || view === "mismatch" ? "connected" : view}
           checked={checked}
           onTry={tryNow}
+          onOpenMachine={onOpenMachine}
         />
       )}
     </div>

@@ -248,6 +248,7 @@ import {
   engineSkipQuestions,
   engineSubscription,
   engineGoOn,
+  engineBotRoutines,
   engineRoutine,
   engineHeld,
   ENGINE_LATE,
@@ -3435,6 +3436,201 @@ describe("the iOS app", () => {
         ...backToBots(),
         waitFor({ id: "home" }),
       ]);
+    },
+  );
+
+  it(
+    "on the engine: F-189 F-195 F-352: on iPhone, a person makes, edits and deletes a routine",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
+      const form = duo ? "duo-folded" : "iphone";
+      let createdId: string | null = null;
+      onTestFinished(async () => {
+        if (createdId) {
+          await engineCommand(url, credential, "checkin.remove", { checkInId: createdId }).catch(
+            () => {},
+          );
+        }
+        await engineRemoveBots(url, credential, ["Alder"]);
+      });
+      const [alder] = await engineBots(url, credential, ["Alder"]);
+      const initialName = "Garden check";
+      const instruction = "Check the greenhouse sensors.";
+      const editedName = "Greenhouse audit";
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-routine-empty", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${alder}` }, 60_000),
+          ...openBotTasks(alder!),
+          ...(duo
+            ? [waitFor({ id: "bot-routines" }, 30_000)]
+            : [scrollTo({ id: "bot-routines" }, "DOWN")]),
+          tap({ id: "bot-routines" }),
+          waitFor({ id: "routines-empty" }, 60_000),
+          see({ id: "new-routine" }),
+          still,
+        ]);
+        await shoot(`engine-routine-empty-${form}`, "dark");
+
+        // Tapping the sheet title outside the form fields dismisses any open keyboard, including
+        // multiline and number-pad keyboards that have no Done key.
+        const dismissKeyboard: Step[] = [tap({ id: "routine-editor-title" }), still];
+
+        // Open New routine and pick "Every few hours or minutes"; its fields and preview scroll
+        // into the form body above the Cancel/Save footer on their own.
+        await steps("engine-routine-every", [
+          tap({ id: "new-routine" }),
+          waitFor({ id: "routine-editor" }, 30_000),
+          see({ id: "routine-editor-title", text: "New routine" }),
+          see({ id: "routine-bot-picker" }),
+          typeInto("routine-name", initialName),
+          ...dismissKeyboard,
+          scrollTo({ id: "routine-instruction" }, "DOWN"),
+          typeInto("routine-instruction", instruction),
+          ...dismissKeyboard,
+          scrollTo({ id: "routine-when-every" }, "DOWN"),
+          tap({ id: "routine-when-every" }),
+          still,
+        ]);
+        await waitForLayout(
+          "routine-count and preview inside the editor body above the footer",
+          (at) => {
+            const body = at.get("routine-editor-body")?.[0];
+            const count = at.get("routine-count")?.[0];
+            const preview = at.get("routine-preview")?.[0];
+            if (!body || !count || !preview) return null;
+            return count.y1 >= body.y1 && count.y2 <= body.y2 && preview.y2 <= body.y2
+              ? { body, count, preview }
+              : null;
+          },
+          {
+            describe: (at) =>
+              `${whereAre(at, "routine-editor-body", "routine-count")}; ${whereAre(at, "routine-editor-body", "routine-preview")}`,
+            ms: 15_000,
+          },
+        );
+
+        // Verify the 5-minute floor refuses a 2-minute interval.
+        await steps("engine-routine-floor", [
+          typeInto("routine-count", "2"),
+          ...dismissKeyboard,
+          tap({ id: "routine-editor-save" }),
+          scrollTo({ id: "routine-when-error" }, "DOWN"),
+          see({ id: "routine-when-error", text: lit("Routines run at least 5 minutes apart.") }),
+          still,
+        ]);
+        await shoot(`engine-routine-floor-${form}`, "dark");
+
+        // Fix the schedule to 15 minutes and save.
+        await steps("engine-routine-editor", [
+          scrollTo({ id: "routine-count" }, "UP"),
+          typeInto("routine-count", "15"),
+          ...dismissKeyboard,
+          scrollTo({ id: "routine-preview" }, "DOWN"),
+          see({
+            id: "routine-preview",
+            text: "Runs every 15 minutes\\. Next: .+, then .+:\\d{2}.*, .+:\\d{2}.*\\.",
+          }),
+          still,
+        ]);
+        await shoot(`engine-routine-editor-${form}`, "dark");
+
+        await steps("engine-routine-created", [
+          tap({ id: "routine-editor-save" }),
+          waitGone({ id: "routine-editor" }, 30_000),
+          waitFor({ id: "routines-title", text: lit(initialName) }, 60_000),
+          see({ id: "routine-edit", text: "Edit" }),
+          see({ id: "routine-delete", text: "Delete" }),
+          see("Every 15 minutes"),
+          scrollTo({ text: lit(instruction) }, "DOWN"),
+          still,
+        ]);
+        await shoot(`engine-routine-created-${form}`, "dark");
+
+        const created = await until(
+          "the engine's record of the created routine",
+          async () => {
+            const list = await engineBotRoutines(url, credential, alder!);
+            return list.find((each) => each.name === initialName) ?? null;
+          },
+          30_000,
+        );
+        createdId = created.id;
+        expect(created).toMatchObject({
+          name: initialName,
+          text: instruction,
+          schedule: { kind: "every", ms: 15 * 60_000 },
+        });
+
+        // Edit the routine's name from its detail screen.
+        await steps("engine-routine-edit", [
+          scrollTo({ id: "routine-edit" }, "UP"),
+          tap({ id: "routine-edit" }),
+          waitFor({ id: "routine-editor" }, 30_000),
+          see({ id: "routine-editor-title", text: "Edit routine" }),
+          see({ id: "routine-name", text: lit(initialName) }),
+          typeInto("routine-name", editedName),
+          ...dismissKeyboard,
+        ]);
+        await shoot(`engine-routine-edit-${form}`, "dark");
+
+        await steps("engine-routine-edited", [
+          tap({ id: "routine-editor-save" }),
+          waitGone({ id: "routine-editor" }, 30_000),
+          waitFor({ id: "routines-title", text: lit(editedName) }, 60_000),
+          still,
+        ]);
+
+        const edited = await until(
+          "the engine's record of the edited routine",
+          async () => {
+            const list = await engineBotRoutines(url, credential, alder!);
+            return list.find((each) => each.id === created.id && each.name === editedName) ?? null;
+          },
+          30_000,
+        );
+        expect(edited.name).toBe(editedName);
+
+        // Delete the routine with confirmation.
+        await steps("engine-routine-delete-sheet", [
+          scrollTo({ id: "routine-delete" }, "UP"),
+          tap({ id: "routine-delete" }),
+          waitFor({ id: "routine-delete-sheet" }, 30_000),
+          see({ id: "routine-delete-title", text: lit(`Delete ${editedName}?`) }),
+          see({
+            id: "routine-delete-body",
+            text: "It won't run again, and Clawtrate can't show its runs afterwards\\..*",
+          }),
+          still,
+        ]);
+        await shoot(`engine-routine-delete-${form}`, "dark");
+
+        await steps("engine-routine-deleted", [
+          tap({ id: "routine-delete-confirm" }),
+          waitGone({ id: "routine-delete-sheet" }, 30_000),
+          waitFor({ id: "routines-empty" }, 60_000),
+          still,
+        ]);
+        await shoot(`engine-routine-deleted-${form}`, "dark");
+        createdId = null;
+
+        await until(
+          "the engine's removal of the routine",
+          async () => {
+            const list = await engineBotRoutines(url, credential, alder!);
+            return list.length === 0 ? true : null;
+          },
+          30_000,
+        );
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
     },
   );
 

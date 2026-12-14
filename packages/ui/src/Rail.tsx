@@ -809,8 +809,9 @@ export function Rail({
           loading ??
           (connection.status === "connected"
             ? "Running"
-            : // Another computer that let this one go: not connected, rather than the gateway's words.
-              connection.otherComputer?.current && connection.error?.code === "DEVICE_SESSION_ENDED"
+            : // Another computer that let this one go or could not restart: not connected.
+              connection.otherComputer?.current &&
+                (connection.error?.code === "DEVICE_SESSION_ENDED" || connection.wait?.stopped)
               ? "Not connected"
               : connection.status === "error" && !updating
                 ? `Can't reach ${machineName(connection)}`

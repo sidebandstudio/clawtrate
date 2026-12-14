@@ -22,7 +22,8 @@ import { type MenuEntry } from "../Menu.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
 import { draftOf } from "./draft.ts";
 import { notSentDelete, notSentNote, runNoteWords, switchNote, type RunNote } from "./refusals.ts";
-import { viewerZone, when, zoneCity } from "./schedule.ts";
+import { viewerZone, zoneCity } from "./schedule.ts";
+import { deleteLastRunLine } from "./words.ts";
 import { atStart, machineName } from "../format.ts";
 
 export function canAdmin(connection: ConnectionState, info: HostInfo): boolean {
@@ -281,10 +282,7 @@ export function DeleteRoutine({
   useEffect(() => {
     if (status === "unknown") checkButton.current?.focus();
   }, [status]);
-  const last =
-    routine.lastRunAt === null
-      ? "It hasn't run yet."
-      : `Its last run was ${when(routine.lastRunAt, now, routine.schedule.tz ?? viewerZone()).replace(/ (\d{1,2}:\d{2}\s[AP]M)$/u, " at $1")}.`;
+  const last = deleteLastRunLine(routine, now);
   const remove = async () => {
     setStatus("deleting");
     setError(null);

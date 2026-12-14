@@ -1041,6 +1041,26 @@ export function engineRoutine(url: string, credential: string, checkInId: string
   });
 }
 
+/** One bot's routines as the engine keeps them whole, as its owner reads them. */
+export function engineBotRoutines(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client) => {
+    const page = (await client.read("checkins.list", { botId, limit: 200 })) as {
+      checkIns: Array<{ id: string }>;
+    };
+    return Promise.all(
+      page.checkIns.map(
+        (each) =>
+          client.read("checkin.get", { checkInId: each.id }) as Promise<{
+            id: string;
+            name: string;
+            text: string;
+            schedule: { kind: string; ms?: number };
+          }>,
+      ),
+    );
+  });
+}
+
 /**
  * The task's messages as the engine records them, once its history is read: whose each is (its
  * role, the routine that sent it, the bot that sent it) and its words.
