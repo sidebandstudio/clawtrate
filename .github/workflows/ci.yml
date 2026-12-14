@@ -485,15 +485,16 @@ jobs:
       # scripted agent, in a home it makes in a temporary folder of its own; Node, Git Bash and
       # Windows PowerShell open the copies, and PowerShell holds some open while their task is
       # deleted. With them, the cases of a stored file a sweep can't remove, which every system runs
-      # with a stand-in for the refusal, and two of every system's cases: a bot's purge removes its
-      # files, and a copy that fails says no path. A run that skips a case passes, so the count is
-      # checked: each of the 14 must run and pass.
+      # with a stand-in for the refusal, in the engine and in the desktop app's engine process, and
+      # two of every system's cases: a bot's purge removes its files, and a copy that fails says no
+      # path. A run that skips a case passes, so the count is checked: each of the 16 must run and
+      # pass.
       - name: Check a person's files sent with a message on Windows
         run: |
-          pnpm exec vitest run ./packages/engine/test/windows-attachments.test.ts ./packages/agents/test/windows-attachments.test.ts ./packages/engine/test/files.test.ts -t "a person's files on Windows|a person's files as each agent gets them on Windows|a stored file a sweep can't remove|a bot's when it is purged|cannot be copied with one plain sentence" --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\attachments.json"
+          pnpm exec vitest run ./packages/engine/test/windows-attachments.test.ts ./packages/agents/test/windows-attachments.test.ts ./packages/engine/test/files.test.ts ./apps/desktop/test/engine-utility.test.ts -t "a person's files on Windows|a person's files as each agent gets them on Windows|a stored file a sweep can't remove|a bot's when it is purged|cannot be copied with one plain sentence" --maxWorkers=1 --reporter=verbose --reporter=json --outputFile.json="$env:RUNNER_TEMP\attachments.json"
           $ran = Get-Content -Raw "$env:RUNNER_TEMP\attachments.json" | ConvertFrom-Json
-          if ($ran.numPassedTests -ne 14 -or $ran.numFailedTests -ne 0) {
-            throw "Expected the 14 cases for a person's files on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
+          if ($ran.numPassedTests -ne 16 -or $ran.numFailedTests -ne 0) {
+            throw "Expected the 16 cases for a person's files on Windows to pass; $($ran.numPassedTests) passed and $($ran.numFailedTests) failed."
           }
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - run: node -e "require('electron')"

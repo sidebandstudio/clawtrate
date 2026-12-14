@@ -181,6 +181,7 @@ export const WINDOWS_PATHS = [
   "apps/desktop/packaging/**",
   "apps/desktop/resources/**",
   "apps/desktop/test/update/**",
+  "apps/desktop/test/engine-utility.test.ts",
   "apps/desktop/test/fixtures/local-gateway.ts",
   "apps/desktop/test/local-connect.test.ts",
   "apps/desktop/test/settings-reader.test.ts",
