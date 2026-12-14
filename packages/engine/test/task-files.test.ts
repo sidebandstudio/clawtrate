@@ -3027,7 +3027,11 @@ describe.runIf(WINDOWS)("a task's files and a bot's folder on Windows", () => {
     const rows = [
       ...db.prepare("SELECT payload_json AS text FROM events").all(),
       ...db.prepare("SELECT COALESCE(error, '') || made_json AS text FROM receipts").all(),
-      ...db.prepare("SELECT title || COALESCE(detail_json, '') AS text FROM items").all(),
+      ...db
+        .prepare(
+          "SELECT title || COALESCE(detail_json, '') || COALESCE(changes_json, '') AS text FROM items",
+        )
+        .all(),
     ].map((row) => String(row.text));
     db.close();
     const homes = [e.home, realpathSync.native(e.home), shortOf(e.home), ...paths];
@@ -3257,6 +3261,18 @@ describe.runIf(WINDOWS)("a task's files and a bot's folder on Windows", () => {
       ["w2", "File change", DETAIL_PATH_LINE],
       ["w3", "draft.md", "Not read."],
     ]);
+    // Each step keeps the files its last report named, so the file in the bot's folder its first
+    // report named is no longer its own, as a snapshot and a read of the step give it.
+    const outside = (path: string) => ({ path, kind: "changed", outside: true });
+    const items = shown.items as Frame[];
+    expect(items.map((item) => [item.id, item.changes])).toEqual([
+      ["w1", [outside("sample.md"), outside("other.md")]],
+      ["w2", undefined],
+      ["w3", [{ path: "draft.md", kind: "changed", applied: false }]],
+    ]);
+    expect(
+      await read(e.peer, "task.item", { taskId, turnId: items[0]?.turnId, itemId: "w1" }),
+    ).toEqual({ item: items[0], cut: false });
     expect(
       (await files(e.peer, taskId)).map((file) => [file.path, file.outside, file.present]),
     ).toEqual([
@@ -3275,7 +3291,6 @@ describe.runIf(WINDOWS)("a task's files and a bot's folder on Windows", () => {
     const rows = db.prepare("SELECT path, outside FROM task_changes ORDER BY id").all();
     db.close();
     // Before the other name led elsewhere, a path by it was in the bot's folder.
-    const outside = (path: string) => ({ path, kind: "changed", outside: true });
     const said = events.map((event) => [event.itemId, event.title, event.detail, event.changes]);
     expect(said).toEqual([
       [
@@ -3367,6 +3382,19 @@ describe.runIf(WINDOWS)("a task's files and a bot's folder on Windows", () => {
       ["w3", "notes.md, notes.md", DETAIL_PATH_LINE],
       ["w4", "other.md, other.md", DETAIL_PATH_LINE],
     ]);
+    // Each step keeps the files its last report named: the other item's file in the bot's folder,
+    // which shares a path with one this item gave by the other name first, is that item's alone.
+    const outside = (path: string) => ({ path, kind: "changed", outside: true });
+    const items = shown.items as Frame[];
+    expect(items.map((item) => [item.id, item.changes])).toEqual([
+      ["w1", [outside("sample.md")]],
+      ["w2", [{ path: "out/sample.md", kind: "changed" }]],
+      ["w3", [outside("notes.md"), outside("notes.md")]],
+      ["w4", [outside("other.md"), outside("other.md")]],
+    ]);
+    expect(
+      await read(e.peer, "task.item", { taskId, turnId: items[0]?.turnId, itemId: "w1" }),
+    ).toEqual({ item: items[0], cut: false });
     expect(
       (await files(e.peer, taskId)).map((file) => [file.path, file.outside, file.present]),
     ).toEqual([
@@ -3388,7 +3416,6 @@ describe.runIf(WINDOWS)("a task's files and a bot's folder on Windows", () => {
       .map((row) => JSON.parse(String(row.payload_json)) as Frame);
     const rows = db.prepare("SELECT path, outside FROM task_changes ORDER BY id").all();
     db.close();
-    const outside = (path: string) => ({ path, kind: "changed", outside: true });
     const said = events.map((event) => [event.itemId, event.title, event.detail, event.changes]);
     expect(said).toEqual([
       ["w1", "sample.md", "Kept sample.md", [outside("sample.md")]],
