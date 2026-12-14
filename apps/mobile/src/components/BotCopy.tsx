@@ -95,8 +95,8 @@ export async function shareBot(send: Send, share: ShareFile, botId: string, view
 }
 
 /**
- * A pageSheet with Cancel, a title and the sheet's one filled button, as Edit order is: one row,
- * the title between the two, and the body below the folded Duo's clock.
+ * A pageSheet with Cancel, a title and the sheet's one filled button, as Edit order is: the title
+ * between the two, or under them beside the folded Duo's clock, and the body below the clock.
  */
 function Sheet({
   id,
@@ -132,56 +132,73 @@ function Sheet({
       onRequestClose={cancel}
     >
       <ScreenFrame top={false} testID={id} style={{ flex: 1, backgroundColor: c.bg }}>
-        <ScreenScrollHeader bodyID={`${id}-body`}>
-          <ClockRow
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: S["space-2"],
-              paddingHorizontal: S["space-3"],
-              paddingVertical: S["space-2"],
-            }}
-          >
-            <Button
-              testID={`${id}-cancel`}
-              label={done ? "Close" : "Cancel"}
-              variant="quiet"
-              disabled={busy}
-              style={{ minHeight: TOUCH.taskRow }}
-              onPress={cancel}
-            />
+        {(sideIndicators) => {
+          // Never cut short: between the buttons it wraps; beside the folded Duo's clock there is
+          // no room between them, so it takes its own row below, as a profile page's title does.
+          const heading = (
             <Txt
               size={TOUCH.bodyText}
               weight="strong"
               accessibilityRole="header"
-              accessibilityLabel={title}
-              numberOfLines={1}
-              style={{ flex: 1, textAlign: "center" }}
+              style={sideIndicators ? undefined : { flex: 1, textAlign: "center" }}
             >
               {title}
             </Txt>
-            <Button
-              testID={`${id}-send`}
-              label={action.label}
-              variant="primary"
-              busy={busy}
-              disabled={action.disabled}
-              style={{ minHeight: TOUCH.taskRow }}
-              onPress={action.onPress}
-            />
-          </ClockRow>
-        </ScreenScrollHeader>
-        <ScrollView
-          testID={`${id}-body`}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{
-            paddingHorizontal: S["space-4"],
-            paddingBottom: S["space-6"],
-            gap: S["space-3"],
-          }}
-        >
-          {children}
-        </ScrollView>
+          );
+          return (
+            <>
+              <ScreenScrollHeader bodyID={`${id}-body`}>
+                <ClockRow
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: S["space-2"],
+                    paddingHorizontal: S["space-3"],
+                    paddingVertical: S["space-2"],
+                  }}
+                >
+                  <Button
+                    testID={`${id}-cancel`}
+                    label={done ? "Close" : "Cancel"}
+                    variant="quiet"
+                    disabled={busy}
+                    style={{ minHeight: TOUCH.taskRow }}
+                    onPress={cancel}
+                  />
+                  {!sideIndicators && heading}
+                  <Button
+                    testID={`${id}-send`}
+                    label={action.label}
+                    variant="primary"
+                    busy={busy}
+                    disabled={action.disabled}
+                    style={{ minHeight: TOUCH.taskRow }}
+                    onPress={action.onPress}
+                  />
+                </ClockRow>
+                {sideIndicators && (
+                  <ClockRow
+                    style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-3"] }}
+                  >
+                    {heading}
+                  </ClockRow>
+                )}
+              </ScreenScrollHeader>
+              <ScrollView
+                testID={`${id}-body`}
+                keyboardShouldPersistTaps="handled"
+                contentContainerStyle={{
+                  paddingHorizontal: S["space-4"],
+                  paddingBottom: S["space-6"],
+                  gap: S["space-3"],
+                }}
+              >
+                {children}
+              </ScrollView>
+            </>
+          );
+        }}
       </ScreenFrame>
     </Modal>
   );

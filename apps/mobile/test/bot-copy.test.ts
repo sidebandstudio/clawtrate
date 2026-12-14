@@ -9,7 +9,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { bot } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { createArrangements } from "../src/arrangements.ts";
-import { ImportSheet } from "../src/components/BotCopy.tsx";
+import { DuplicateSheet, ImportSheet } from "../src/components/BotCopy.tsx";
+import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
 import type { Pickers } from "../src/host/pickers.ts";
 import type { ShareFile } from "../src/host/share.ts";
 import { homeWork } from "../src/lists.ts";
@@ -181,15 +182,15 @@ describe("a bot copied, shared and added from a file on iPhone", () => {
     expect(textOf(one(renderer, "duplicate"))).toContain("Duplicate Otto");
     const field = one(renderer, "duplicate-name");
     expect(field.props.value).toBe("Otto copy");
-    // Duplicate is the sheet's one filled button, and the title keeps to the row between the two.
+    // Duplicate is the sheet's one filled button, and the title sits whole between the two.
     const fill = (id: string) =>
       one(renderer, id).props.style({ pressed: false })[0].backgroundColor;
     expect(fill("duplicate-send")).toBe(themeFor("light").c["bg-inverse"]);
     expect(fill("duplicate-cancel")).toBe("transparent");
-    const title = renderer.root.find(
-      (node) => node.props.accessibilityRole === "header" && node.props.numberOfLines === 1,
-    );
-    expect(title.props.style).toMatchObject({ flex: 1, textAlign: "center" });
+    const title = header(renderer);
+    expect(title.props.numberOfLines).toBeUndefined();
+    expect(title.props.style).toContainEqual({ flex: 1, textAlign: "center" });
+    expect(rowOf(title).findAll((node) => node.props.testID === "duplicate-send")).not.toEqual([]);
 
     await type(field, "Pip");
     await press(one(renderer, "duplicate-send"));
@@ -241,6 +242,46 @@ const WREN: BotFile = {
   job: "Keeps the garden.",
   instructions: { "AGENTS.md": "Water the beans first.\n" },
 };
+
+/** The sheet's title: the duplicate sheet's own, apart from Home's headings under it. */
+const header = (renderer: ReactTestRenderer) =>
+  one(renderer, "duplicate").find(
+    (node) => String(node.type) === "Text" && node.props.accessibilityRole === "header",
+  );
+/** The row a node is drawn in: its nearest parent laid out as a row. */
+function rowOf(node: ReactTestInstance): ReactTestInstance {
+  let at = node.parent;
+  while (at && [at.props.style].flat().every((each) => each?.flexDirection !== "row"))
+    at = at.parent;
+  if (!at) throw new Error("not in a row");
+  return at;
+}
+
+it("F-048: on the folded Duo, Duplicate's title takes its own row under Cancel and Duplicate, whole, clear of the clock", async () => {
+  const chat = await engineChat([]);
+  // Folded, the clock and the connection mark take a column on the right.
+  const shape = {
+    width: 466,
+    height: 678,
+    hasHinge: false,
+    sizeClass: "compact",
+    verticalBarEdge: "right",
+    nativeBar: true,
+    safeArea: { left: 8, right: 84, top: 0, bottom: 8 },
+    regions: [],
+  } as const;
+  const renderer = await drawOver(chat, (state) =>
+    createElement(
+      VerticalBarHost.Provider,
+      { value: { shape, BarView: () => null } },
+      createElement(DuplicateSheet, { state, bot: chat.bot(), onClose: () => {} }),
+    ),
+  );
+  const title = header(renderer);
+  expect(textOf(title)).toBe("Duplicate Otto");
+  expect(title.props.numberOfLines).toBeUndefined();
+  expect(rowOf(one(renderer, "duplicate-send")).findAll((node) => node === title)).toEqual([]);
+});
 
 describe("a Clawtrate bot file added on iPhone", () => {
   it("F-265: on iPhone, a chosen bot file shows its name, who wrote it, what it's for and rows that unfold to what will be made, and nothing is made until Add Bot", async () => {
