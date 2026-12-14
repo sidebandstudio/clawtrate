@@ -66,6 +66,17 @@ const STEPS: { step: string; uses: string[] }[] = [
     uses: ["vitest.config.ts"],
   },
   {
+    step: "vitest run ./packages/engine/test/built.test.ts",
+    // The walk stops at the suites, in packages/engine, so the files they import from test/ are
+    // named here, with the run's global setup. The engine, agents and import sources they run,
+    // and the engine's build script, are in WINDOWS_PATHS whole.
+    uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
+  },
+  {
+    step: "vitest run ./packages/engine/test/files.test.ts",
+    uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
+  },
+  {
     step: "pnpm test:desktop-updates",
     uses: ["playwright.updates.config.ts", "e2e-updates", ...APP],
   },
