@@ -165,6 +165,11 @@ export interface StateView
   personWrote(id: string): boolean;
   /** Whether the message was given to the agent's program: it has the handover mark. */
   given(id: string): boolean;
+  /**
+   * The replies that came back to the task with no turn of their own and that no turn has given
+   * the agent's program yet, before the message at `ordinal`, oldest first.
+   */
+  lateReplies(taskId: string, ordinal: number): Message[];
   request(turnId: string, id: string): AgentRequest | undefined;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
@@ -198,6 +203,13 @@ export interface Handoff {
   botId: string;
   turnId: string | null;
   stop: HandoffStop | null;
+  /** Its first turn's reply goes back to the source task: the call that made it did not wait. */
+  replyBack: boolean;
+  /**
+   * Its first turn's reply goes back to the source task with no turn of its own: the call waited,
+   * and its wait ended before the reply came.
+   */
+  replyLate: boolean;
 }
 
 /** A link the person unlinked, by its message and the task it linked, with that task's name. */

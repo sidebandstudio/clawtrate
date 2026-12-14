@@ -1516,48 +1516,90 @@ button.b-open > .icon {
 
 /* Settings ------------------------------------------------------------------------ */
 
-/* new: Settings is two panes: the section list on the rail's surface, and the
-   section. On a phone it is one pane at a time. */
-.b-settings {
-  display: grid;
-  grid-template-columns: 208px minmax(0, 1fr);
+/* Settings is a page of two parts: the list of sections, in the rail where the bots were, and the
+   section, over the chat in the main pane (Settings.tsx). Where there is no rail (the connection
+   screen) the page draws both over the whole window. */
+.rail-settings {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-height: 0;
+  overflow-y: auto;
+}
+
+.bot-list[hidden] {
+  display: none;
+}
+
+/* The chat and Work stay as they were under Settings, out of sight and out of reach. */
+.main-pane[data-settings] > :not(.settings-pane) {
+  visibility: hidden;
+}
+
+.settings-pane {
+  position: absolute;
+  inset: 0;
+  z-index: 11;
+  display: flex;
+  background: var(--bg);
+}
+
+.settings-pane > .b-section {
+  flex: 1;
+}
+
+/* One column, centred in the pane: the cards don't stretch across a wide window. */
+:is(.settings-pane, .b-settings-page) .b-section-head,
+:is(.settings-pane, .b-settings-page) .b-section-body,
+:is(.settings-pane, .b-settings-page) .b-section-foot {
+  width: 100%;
+  max-width: calc(760px + 2 * var(--space-6));
+  margin-inline: auto;
+}
+
+:is(.settings-pane, .b-settings-page) .b-section-head {
+  padding-top: calc(var(--header-height) - 12px);
+}
+
+.b-settings-page {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
+  background: var(--bg);
+}
+
+.b-settings-page > .b-nav {
+  padding-top: var(--header-height);
+  background: var(--bg-rail);
 }
 
 .b-nav {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 2px;
-  padding: 16px 10px;
-  background: var(--bg-rail);
-}
-
-.b-nav-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-/* The list's own Close shows only where the list stands alone (the phone). */
-.b-nav-head .b-close {
-  display: none;
+  padding: 0 8px 12px;
 }
 
 .b-nav h2 {
-  margin: 4px 10px 12px;
-  font-size: var(--text-lg);
+  margin: 14px 12px 12px;
+  font-size: var(--text-title-sm);
   font-weight: var(--weight-medium);
+  line-height: 1.25;
 }
 
+.b-nav-back,
 .b-nav-item {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 10px;
   height: 36px;
   padding: 0 12px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-muted);
   font-size: var(--text-md);
@@ -1566,6 +1608,7 @@ button.b-open > .icon {
   cursor: pointer;
 }
 
+.b-nav-back:hover,
 .b-nav-item:hover {
   background: var(--bg-hover);
   color: var(--text);
@@ -1576,7 +1619,13 @@ button.b-open > .icon {
   color: var(--text);
 }
 
+.b-nav-back .icon,
 .b-nav-item .icon {
+  flex: none;
+}
+
+/* A section's chevron shows only where the list stands alone (one pane). */
+.b-nav-item .b-nav-chevron {
   display: none;
   margin-left: auto;
   color: var(--text-faint);
@@ -1588,6 +1637,12 @@ button.b-open > .icon {
   padding-top: 12px;
   font-size: var(--text-sm);
   color: var(--text-faint);
+}
+
+/* Settings comes in quietly where the bots and the chat were; still under reduced motion. */
+.rail-settings > .b-nav,
+.settings-pane > .b-section {
+  animation: b-view-cross var(--dur-quick) var(--ease-out);
 }
 
 /* What the pane shows: a section's first level, or a page one level down. A page slides in a few
@@ -1639,20 +1694,13 @@ button.b-open > .icon {
   min-height: 0;
 }
 
-.b-section > .b-close {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 1;
-}
-
 .b-section-head {
   display: flex;
   align-items: center;
   gap: 10px;
   flex: none;
   min-height: 56px;
-  padding: 12px 60px 0 var(--space-6);
+  padding: 12px var(--space-6) 0;
 }
 
 .b-section-head h3 {
@@ -1751,6 +1799,7 @@ button.b-open > .icon {
 
 .button[data-tone="danger"] {
   background: var(--danger-soft);
+  box-shadow: none;
   color: var(--danger);
 }
 
@@ -2311,34 +2360,38 @@ button.b-open > .icon {
     padding-right: var(--space-4);
   }
 
-  .b-settings {
-    grid-template-columns: 1fr;
+  .b-settings-page {
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .b-settings[data-pane="nav"] .b-section,
-  .b-settings[data-pane="section"] .b-nav {
+  .b-settings-page[data-pane="nav"] > .b-section,
+  .b-settings-page[data-pane="section"] > .b-nav {
     display: none;
   }
 
+  .b-settings-page > .b-nav {
+    padding-top: 12px;
+  }
+
   .b-nav {
-    padding: 16px var(--space-4);
-    background: var(--bg-pane);
+    gap: 6px;
+    padding: 0 var(--space-4) 16px;
   }
 
   .b-nav h2 {
-    margin: 2px 0 16px;
-    font-size: var(--text-title-sm);
+    margin: 10px 0 10px;
   }
 
-  .b-nav-head .b-close {
-    display: grid;
-    margin-top: -14px;
+  .b-nav-back {
+    align-self: flex-start;
+    margin-left: -8px;
+    padding: 0 8px;
   }
 
+  /* The list alone is rows that open a page: a card each, with a chevron. */
   .b-nav-item {
     height: 52px;
     padding: 0 16px;
-    border-radius: var(--radius-md);
     background: var(--bg-bubble);
     color: var(--text);
     font-size: var(--text-base);
@@ -2348,8 +2401,12 @@ button.b-open > .icon {
     background: var(--bg-bubble);
   }
 
-  .b-nav-item .icon {
+  .b-nav-item .b-nav-chevron {
     display: block;
+  }
+
+  :is(.settings-pane, .b-settings-page) .b-section-head {
+    padding-top: 12px;
   }
 
   .b-section-head,
@@ -2357,10 +2414,6 @@ button.b-open > .icon {
   .b-section-foot {
     padding-left: var(--space-4);
     padding-right: var(--space-4);
-  }
-
-  .b-section-head {
-    padding-right: 56px;
   }
 
   .b-section-head [data-b="to-nav"] {
@@ -2473,7 +2526,9 @@ button.b-open > .icon {
   }
 
   .b-found,
-  .b-view[data-move] {
+  .b-view[data-move],
+  .rail-settings > .b-nav,
+  .settings-pane > .b-section {
     animation: none;
   }
 }
@@ -2484,7 +2539,9 @@ button.b-open > .icon {
 }
 
 [data-motion="reduce"] .b-found,
-[data-motion="reduce"] .b-view {
+[data-motion="reduce"] .b-view,
+[data-motion="reduce"] .rail-settings > .b-nav,
+[data-motion="reduce"] .settings-pane > .b-section {
   animation: none;
 }
 

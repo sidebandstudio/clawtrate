@@ -24,6 +24,7 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  settingsPage,
   settle,
   SIZES,
   type Theme,
@@ -1329,7 +1330,7 @@ test.describe("Bring your bots over, from a machine's page in Settings", () => {
   /** Settings › Machines › homelab › Bring your bots over: the sheet, each time a look again. */
   async function openFromSettings(page: Page) {
     await page.keyboard.press("ControlOrMeta+,");
-    const settings = page.getByRole("dialog", { name: "Settings" });
+    const settings = settingsPage(page);
     await settings
       .getByRole("button", { name: /^Machines/ })
       .first()
@@ -1387,8 +1388,7 @@ test.describe("Bring your bots over, from a machine's page in Settings", () => {
     await page.keyboard.press("Escape");
     await expect(sheet).toHaveCount(0);
     await holdHomes(page);
-    if (await page.getByRole("dialog", { name: "Settings" }).isVisible())
-      await page.keyboard.press("Escape");
+    if (await settingsPage(page).first().isVisible()) await page.keyboard.press("Escape");
     await openFromSettings(page);
     await expect(sheet.getByTestId("bring-looking")).toHaveText("Looking on homelab…");
     await dropHomes(page);

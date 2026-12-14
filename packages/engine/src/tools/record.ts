@@ -7,7 +7,7 @@ import { BOT_MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/sche
 import type { CheckIn } from "../checkins/state.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
-import { checkedMessage, sendToTask, whyNotRunnable } from "../turns/commands.ts";
+import { checkedMessage, lateReply, sendToTask, whyNotRunnable } from "../turns/commands.ts";
 import type { Decider, NewEvent, Payload, Projector, Reader, StateView } from "../types.ts";
 import { MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 import { shownName } from "../bots/index.ts";
@@ -135,7 +135,31 @@ const CHAIN_FULL =
   `This task was started by a chain of ${MAX_TASK_CHAIN} tasks, each started from the ` +
   "one before by a tool, the most there may be: it cannot start another.";
 
+/** A command that changes nothing. */
+const NONE = { events: [], effects: [] };
+
 export const TOOL_DECIDERS: Record<string, Decider> = {
+  /**
+   * A `message_bot` call that waited, its wait ended before the reply: the reply comes back to the
+   * task the call was made in when it comes, with no turn of its own. One that came already, its
+   * task's first turn finished, comes back now.
+   */
+  "handoff.late"(state, command, newId) {
+    const taskId = typeof command.payload.taskId === "string" ? command.payload.taskId : "";
+    const handoff = state.handoffOf(taskId);
+    if (handoff?.tool !== "message_bot" || handoff.replyBack || handoff.replyLate) return NONE;
+    const first = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
+    if (first?.status === "queued" || first?.status === "running") {
+      const payload = { taskId };
+      return {
+        events: [{ kind: "handoff.late", taskId: handoff.sourceTaskId, payload }],
+        effects: [],
+      };
+    }
+    if (first?.status !== "finished") return NONE;
+    return { events: lateReply(state, handoff, first, newId), effects: [] };
+  },
+
   /**
    * A new task of a ready bot with its first message, which starts a turn, all in one commit. The
    * task keeps which bot and task started it and is one deeper than that task; a message from
@@ -180,6 +204,10 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (unrunnable !== undefined) return { refused: unrunnable };
     const depth = (parent.startedBy?.depth ?? 0) + 1;
     if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
+    // A call that does not wait has the reply come back, unless the turn making it answers a reply
+    // that came back: two bots never answer each other's replies on and on.
+    const answering = source && state.message(source.messageId)?.fromTask !== undefined;
+    const replyBack = tool === "message_bot" && command.payload.replyBack === true && !answering;
     const taskId = newId();
     const named = words(title);
     // Checked as every message is; a tool's carries no file and links no task.
@@ -200,7 +228,13 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
           // Bound together when made: the turn and tool that started it, and its own first turn.
           ...(source === undefined
             ? {}
-            : { turnId: source.id, tool, to: botId, firstTurnId: message.payload.startsTurn }),
+            : {
+                turnId: source.id,
+                tool,
+                to: botId,
+                firstTurnId: message.payload.startsTurn,
+                ...(replyBack ? { replyBack } : {}),
+              }),
         },
       },
       fromBot === undefined ? message : { ...message, payload: { ...message.payload, fromBot } },
@@ -309,6 +343,11 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
 };
 
 export const TOOL_PROJECTORS: Record<string, Projector> = {
+  "handoff.late"(db, event) {
+    db.prepare("UPDATE handoffs SET reply_back = 2 WHERE task_id = ? AND reply_back = 0").run(
+      String(event.payload.taskId),
+    );
+  },
   "task.origin"(db, event) {
     const changed = db
       .prepare(
@@ -324,11 +363,12 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
         event.taskId,
       );
     if (changed.changes !== 1) throw new Error(`${event.kind} names no task`);
-    const { turnId, tool, to, firstTurnId } = event.payload;
+    const { turnId, tool, to, firstTurnId, replyBack } = event.payload;
     if (typeof turnId !== "string") return;
     db.prepare(
-      `INSERT INTO handoffs (task_id, source_task_id, source_turn_id, tool, bot_id, turn_id)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO handoffs (task_id, source_task_id, source_turn_id, tool, bot_id, turn_id,
+         reply_back)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       event.taskId,
       String(event.payload.taskId),
@@ -336,6 +376,7 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
       String(tool),
       String(to),
       typeof firstTurnId === "string" ? firstTurnId : null,
+      replyBack === true ? 1 : 0,
     );
   },
   "file.sent"(db, event) {

@@ -6,7 +6,7 @@
 import type { OutgoingMessage, Run } from "../packages/core/src/runs.ts";
 import type { ClawtrateState } from "../packages/core/src/types.ts";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { contextFor, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { contextFor, openFixture, OTTO_DISK, settingsPage, settle, SIZES } from "./fixture.ts";
 
 const open = (page: Page, scene: string, extra = "") =>
   openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed${extra}`, "light");
@@ -2308,11 +2308,11 @@ test.describe("the phone", () => {
     await open(page, "composer");
     await field(page).fill("Not while Settings is open");
     await page.keyboard.press("ControlOrMeta+,");
-    await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+    await expect(settingsPage(page).first()).toBeVisible();
     await page.keyboard.press("ControlOrMeta+Enter");
     await page.waitForTimeout(200);
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+    await expect(settingsPage(page)).toHaveCount(0);
     await expect(page.getByTestId("outgoing")).toHaveCount(0);
     await expect(field(page)).toHaveValue("Not while Settings is open");
   });

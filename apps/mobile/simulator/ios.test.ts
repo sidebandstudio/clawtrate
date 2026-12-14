@@ -2465,7 +2465,7 @@ describe("the iOS app", () => {
         // No engine session is saved, so the app opens on the welcome and dials nothing.
         launch({ fresh: true, engine: "joined", args: [`-${SAMPLE_ROW_PROOF_ARG}`, "1"] });
         await steps("sample-welcome", [waitFor({ id: "welcome" }), see(entry), see(hint)]);
-        await take("welcome");
+        await take("welcome", true);
         if (pictures && !duo) {
           textSize("accessibility-extra-extra-extra-large");
           await steps("sample-welcome-ax5", [still, scrollTo({ text: hint }, "DOWN"), see(entry)]);
@@ -4145,7 +4145,7 @@ describe("the iOS app", () => {
       await shoot("engine-chat-face");
       await steps("engine-chat-more", [
         tap({ id: "chat-more" }),
-        waitFor("Tasks \\(\\d+\\)"),
+        waitFor("Other tasks \\(\\d+\\)"),
         see("Task details"),
         notSee("Cancel"),
         tap("Task details"),
@@ -4215,7 +4215,7 @@ describe("the iOS app", () => {
                 await steps(`${name}-${appearance}-open`, [
                   waitFor(more),
                   tap(more),
-                  waitFor("Tasks \\(\\d+\\)"),
+                  waitFor("Other tasks \\(\\d+\\)"),
                   see("Task details"),
                   notSee("Cancel"),
                 ]);

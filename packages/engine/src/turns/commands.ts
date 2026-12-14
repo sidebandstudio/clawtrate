@@ -1,7 +1,8 @@
 import { cleanText } from "@clawtrate/agents";
 import { cancelRetriesForMessage, deleteAttempts, folderHolds } from "./retry.ts";
 import { isId as isModelId } from "../agents/models.ts";
-import { TITLE_MAX_CHARS, titleEvents, UNTITLED } from "../tasks/commands.ts";
+import { cutAtWord, TITLE_MAX_CHARS, titleEvents, UNTITLED } from "../tasks/commands.ts";
+import { MAX_REPLY_CHARS } from "../tools/message-bot.ts";
 import { MAX_UNSENT_FILE_BYTES, messageFiles, type NamedFile, ownFiles } from "../tools/put.ts";
 import {
   AGENT_NAMES,
@@ -189,6 +190,8 @@ export function sendToTask(
   from: {
     checkInId?: string;
     fromBot?: string;
+    /** A bot's reply that came back: the task it was written in. */
+    fromTask?: string;
     files?: NamedFile[];
     links?: TaskLink[];
     byClient?: true;
@@ -465,6 +468,70 @@ function settledHandoff(state: StateView, turn: Turn, status: string): NewEvent[
   const stop: HandoffStop =
     status === "stopped" ? "stopped" : status === "finished" ? "refused" : "uncertain";
   return [handoffStop(handoff, stop)];
+}
+
+/** A first turn's reply, as one that comes back carries it: its own words, cut; "" for none. */
+function replyWords(state: StateView, turn: Turn): string {
+  const reply = state
+    .messages(turn.taskId)
+    .filter((message) => message.role === "bot" && message.turnId === turn.id)
+    .map((message) => message.text.trim())
+    .filter((text) => text !== "")
+    .join("\n\n");
+  return reply === "" ? "" : cutAtWord(reply, MAX_REPLY_CHARS);
+}
+
+/**
+ * The reply of `turn`, its handoff's first, come back late to the task that started it: a message
+ * there from the bot it went to, keeping the task it came from, with no turn of its own. The next
+ * turn there gives it to the agent's program. Nothing for a turn with no words, or a task that is
+ * gone or archived.
+ */
+export function lateReply(
+  state: StateView,
+  handoff: Handoff,
+  turn: Turn,
+  newId: () => string,
+): NewEvent[] {
+  const source = state.task(handoff.sourceTaskId);
+  if (source === undefined || source.archivedAt !== null) return [];
+  const words = replyWords(state, turn);
+  if (words === "") return [];
+  const payload = {
+    messageId: newId(),
+    role: "person",
+    text: words,
+    ordinal: nextOrdinal(state, source.id),
+    fromBot: handoff.botId,
+    fromTask: turn.taskId,
+  };
+  return [{ kind: "message.sent", taskId: source.id, payload }];
+}
+
+/**
+ * The reply of a finished first turn of a task another bot started with `message_bot` and did not
+ * wait on, sent to the task that started it as a message from the bot it went to, keeping the task
+ * it came from, which starts a turn there. Its words are the turn's own messages, cut as a waiting
+ * call cuts them. One whose call's wait ended first comes back with no turn (`lateReply`). Nothing
+ * for a turn with no words, a task that started it that is gone or archived, or one whose bot
+ * can't run.
+ */
+function repliedBack(state: StateView, turn: Turn, status: string, newId: () => string): Decided {
+  const none = { events: [], effects: [] };
+  if (status !== "finished") return none;
+  const handoff = state.handoffTo(turn.id);
+  if (handoff?.tool !== "message_bot" || handoff.taskId !== turn.taskId) return none;
+  if (handoff.replyLate) return { events: lateReply(state, handoff, turn, newId), effects: [] };
+  if (!handoff.replyBack) return none;
+  const source = state.task(handoff.sourceTaskId);
+  if (source === undefined || source.archivedAt !== null) return none;
+  if (whyNotRunnable(state, source) !== undefined) return none;
+  const reply = replyWords(state, turn);
+  if (reply === "") return none;
+  return sendToTask(state, source.id, reply, newId, {
+    fromBot: handoff.botId,
+    fromTask: turn.taskId,
+  });
 }
 
 /**
@@ -874,7 +941,19 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const told = Array.isArray(command.payload.told) ? command.payload.told : [];
-    const payload = { turnId: turn.id, told, handed: true };
+    // Only replies that came back late to this turn's task, before its message, and not yet given.
+    const message = state.message(turn.messageId);
+    const late = new Set(
+      message === undefined ? [] : state.lateReplies(turn.taskId, message.ordinal).map((m) => m.id),
+    );
+    const asked = Array.isArray(command.payload.replies) ? command.payload.replies : [];
+    const replies = asked.filter((id) => late.has(String(id))).map(String);
+    const payload = {
+      turnId: turn.id,
+      told,
+      handed: true,
+      ...(replies.length === 0 ? {} : { replies }),
+    };
     return { events: [{ kind: "turn.handed", taskId: turn.taskId, payload }], effects: [] };
   },
 
@@ -893,7 +972,7 @@ const RUNNER: Record<string, Decider> = {
     return stopTurn(turn, "limit");
   },
 
-  "turn.end"(state, command) {
+  "turn.end"(state, command, newId) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn === undefined || (turn.status !== "queued" && turn.status !== "running")) {
       return NOTHING;
@@ -915,6 +994,7 @@ const RUNNER: Record<string, Decider> = {
     // A stop the engine asked for says why on the turn's end.
     const why =
       status === "stopped" && turn.stopReason !== null ? { stopReason: turn.stopReason } : {};
+    const back = repliedBack(state, turn, status, newId);
     return {
       events: [
         {
@@ -930,8 +1010,9 @@ const RUNNER: Record<string, Decider> = {
           },
         },
         ...settledHandoff(state, turn, status),
+        ...back.events,
       ],
-      effects: [],
+      effects: back.effects,
     };
   },
 

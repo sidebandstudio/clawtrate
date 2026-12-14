@@ -50,7 +50,7 @@ import { whyNotRunnable } from "./commands.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
 import type { TaskFiles } from "./files.ts";
-import { taskHandoff } from "./handoff.ts";
+import { briefHandoff, lateRepliesHandoff, taskHandoff } from "./handoff.ts";
 import type { Live } from "./live.ts";
 
 /** A task's agent session is closed after this long without a turn. */
@@ -1208,20 +1208,47 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         : undefined;
       // Written before the program is given the input, so a message it may have is never deleted.
       const told = (note?.unlinked ?? []).map(({ messageId, taskId }) => ({ messageId, taskId }));
-      mustCommit(turn.taskId, `${turn.id}:handed`, "turn.hand", { turnId: turn.id, told });
+      // Replies that came back after a wait ended, with no turn of their own: an ordinary turn
+      // gives them, and they count as given from then on.
+      const late = command
+        ? []
+        : record.view((state) => state.lateReplies(task.id, message.ordinal));
+      const replies = late.map((each) => each.id);
+      mustCommit(turn.taskId, `${turn.id}:handed`, "turn.hand", {
+        turnId: turn.id,
+        told,
+        ...(replies.length === 0 ? {} : { replies }),
+      });
       const links = turnLinks(message.links);
       // A command's turn gives the program its words first, so the next ordinary turn hands it
       // over. A conversation that goes on is given it only as a note: its agent gives it no history.
       const history = command ? undefined : held.history;
       const owing = history !== undefined && held.resumedOwing;
-      const context = [owing ? history : undefined, note?.context].filter((part) => part);
+      // Another bot's brief, or its reply that came back, goes in a handoff of its own, ahead of
+      // the note: never that bot's conversation.
+      const brief = briefHandoff(record, {
+        taskId: task.id,
+        message,
+        timeZone,
+        readTask: held.revoke !== undefined,
+      });
+      const lateHandoff =
+        late.length === 0 ? undefined : lateRepliesHandoff(record, { replies: late, timeZone });
+      const context = [
+        owing ? history : undefined,
+        brief?.handoff,
+        lateHandoff,
+        note?.context,
+      ].filter((part) => part);
       await held.session.startTurn({
         turnId: turn.id,
         text: ownCheckIn
           ? checkInText(checkIn?.name, body)
-          : message.fromBot
-            ? fromBotText(from?.name, body)
-            : body,
+          : brief !== undefined
+            ? brief.text
+            : message.fromBot
+              ? fromBotText(from?.name, body)
+              : body,
         files: given(turn, message),
         ...(links.length > 0 && { links }),
         ...(context.length === 0 ? {} : { context: context.join("\n\n") }),

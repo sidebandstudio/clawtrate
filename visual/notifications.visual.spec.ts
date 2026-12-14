@@ -5,7 +5,16 @@
 // can't be pictured here.
 import { test, type Page } from "@playwright/test";
 import { onEngine } from "./bots-helpers.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settingsPage,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
@@ -172,7 +181,7 @@ async function conversationSettings(page: Page, notify: string | null) {
     `scene=composer&${OTTO_DISK}&panel=closed${notify ? `&notify=${notify}` : ""}`,
   );
   await page.keyboard.press("ControlOrMeta+,");
-  const settings = page.getByRole("dialog", { name: "Settings" });
+  const settings = settingsPage(page);
   await settings.getByRole("button", { name: "General", exact: true }).click();
   await expect(settings.getByTestId("turn-limit")).toBeVisible();
   return settings;

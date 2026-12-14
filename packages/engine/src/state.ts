@@ -85,6 +85,7 @@ const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message =>
   status: String(row.status),
   turnId: row.turn_id === null ? null : String(row.turn_id),
   fromBot: row.from_bot == null ? null : String(row.from_bot),
+  ...(row.from_task == null ? {} : { fromTask: String(row.from_task) }),
   file: row.file_json == null ? null : (JSON.parse(String(row.file_json)) as Message["file"]),
   files: row.files_json == null ? [] : (JSON.parse(String(row.files_json)) as TaskFile[]),
   links: keptLinks(row).map((link) => ({
@@ -157,6 +158,18 @@ export function stateView(db: DatabaseSync): StateView {
       const row = db.prepare("SELECT handed_at FROM messages WHERE id = ?").get(id);
       return row?.handed_at != null;
     },
+    lateReplies: (taskId, ordinal) =>
+      toMessages(
+        db,
+        db
+          .prepare(
+            `SELECT * FROM messages WHERE task_id = ? AND from_task IS NOT NULL
+               AND handed_at IS NULL AND ordinal < ?
+               AND NOT EXISTS (SELECT 1 FROM turns WHERE turns.message_id = messages.id)
+             ORDER BY ordinal`,
+          )
+          .all(taskId, ordinal),
+      ),
     heldFile(taskId, id) {
       const row = db
         .prepare(
@@ -271,8 +284,8 @@ export const PROJECTORS: Record<string, Projector> = {
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
-         reply_json, calls_before)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         reply_json, calls_before, from_task)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -293,14 +306,19 @@ export const PROJECTORS: Record<string, Projector> = {
       event.payload.byClient === true ? event.commandId : null,
       event.payload.replyTo == null ? null : JSON.stringify(event.payload.replyTo),
       typeof event.payload.callsBefore === "number" ? event.payload.callsBefore : null,
+      typeof event.payload.fromTask === "string" ? event.payload.fromTask : null,
     );
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);
-    // A check-in's message is sent by itself, not by a person reading the task.
-    const byPerson = event.payload.role === "person" && event.payload.checkInId === undefined;
-    if (byPerson) markRead(db, event);
     const { startsTurn } = event.payload;
+    // A reply that came back with no turn of its own is news in its task: no person read it.
+    const late = typeof event.payload.fromTask === "string" && typeof startsTurn !== "string";
+    if (late) db.prepare("UPDATE tasks SET unread = 1 WHERE id = ?").run(event.taskId);
+    // A check-in's message is sent by itself, not by a person reading the task.
+    const byPerson =
+      event.payload.role === "person" && event.payload.checkInId === undefined && !late;
+    if (byPerson) markRead(db, event);
     if (typeof startsTurn !== "string") return;
     queueTurn(db, event, startsTurn, text(event, "messageId"));
     refreshTask(db, event);

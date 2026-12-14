@@ -121,6 +121,8 @@ const toHandoff = (row: Row): Handoff => ({
   botId: String(row.bot_id),
   turnId: orNull(row.turn_id, String),
   stop: orNull(row.stop, String) as HandoffStop | null,
+  replyBack: row.reply_back === 1,
+  replyLate: row.reply_back === 2,
 });
 
 function destination(row: Row): Partial<WorkItem> {
@@ -400,6 +402,14 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     db.prepare(
       "UPDATE messages SET handed_at = ? WHERE id = (SELECT message_id FROM turns WHERE id = ?)",
     ).run(event.occurredAt, value(event, "turnId"));
+    // The replies that came back late, given with the turn.
+    const replies = Array.isArray(event.payload.replies) ? event.payload.replies : [];
+    for (const id of replies) {
+      db.prepare("UPDATE messages SET handed_at = ? WHERE id = ?").run(
+        event.occurredAt,
+        String(id),
+      );
+    }
   },
   /** With `reason` when the engine asked, not a person. */
   "turn.stopping"(db, event) {

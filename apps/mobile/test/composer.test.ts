@@ -1031,6 +1031,17 @@ describe("a new task on the engine (F-282)", () => {
     expect(height + 2 * picker.props.hitSlop).toBeGreaterThanOrEqual(44);
   });
 
+  it("keeps the bot picker's size in dark, its line drawn outside layout (#2817)", async () => {
+    const drawn = await drawOn(await engineChat([]), { newTask: true, dark: true });
+    const { style } = one(drawn, "new-task-bot").props;
+    expect(style).toMatchObject({
+      paddingHorizontal: S["space-2"],
+      paddingVertical: S["space-1"],
+      outlineColor: "transparent",
+    });
+    expect(style.borderWidth).toBeUndefined();
+  });
+
   it("F-708: opens as the start of a conversation with the bot: its picture, its name and what Send does", async () => {
     const drawn = await drawOn(await engineChat([]), { newTask: true });
     expect(drawn.renderer.root.findAllByType(Avatar).map((each) => each.props.size)).toContain(
