@@ -13,6 +13,7 @@ import { screenFor, setupHolds } from "./screen.ts";
 import { restartWaitingMessages } from "./update-restart.ts";
 import { useUnsentHere } from "./unsent-here.ts";
 import { Settings, type SettingsSection } from "./Settings.tsx";
+import type { Machine } from "./setup/MachinesSection.tsx";
 import { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { Shell } from "./Shell.tsx";
 import { setProvidersPageHandler } from "./bots/providers-page.ts";
@@ -73,6 +74,8 @@ export function App({
   const [atOpenClaw, setAtOpenClaw] = useState(false);
   // With Providers: the subscription whose page it opens on.
   const [openAccount, setOpenAccount] = useState<string | null>(null);
+  // With Machines: the machine whose page it opens on.
+  const [openMachine, setOpenMachine] = useState<Machine["kind"] | null>(null);
   useInputAndMotion();
   useOpenOverWindow();
   // The theme applies on every screen; the gateway menu in the shell changes it.
@@ -85,6 +88,7 @@ export function App({
     setOpenSection(section ?? null);
     setAtOpenClaw(openClaw);
     setOpenAccount(null);
+    setOpenMachine(null);
     const active = document.activeElement as HTMLElement | null;
     settingsOpener.current = active && active !== document.body ? active : null;
     setSettingsOpen(true);
@@ -236,6 +240,7 @@ export function App({
                 updateReading={updated}
                 initialSection={openSection}
                 initialAccount={openAccount}
+                initialMachine={openMachine}
                 atOpenClaw={atOpenClaw}
                 onClose={closeSettings}
                 onOpenBot={screen === "shell" ? openBot : null}
@@ -247,7 +252,21 @@ export function App({
                   // While the other computer's bots aren't there to show, the app's frame stays
                   // with none listed, and the card where a chat would be.
                   state={otherScreen ? { ...state, bots: [], tasksByBot: {} } : state}
-                  {...(otherScreen ? { cover: <OtherComputerCover state={state} /> } : {})}
+                  {...(otherScreen
+                    ? {
+                        cover: (
+                          <OtherComputerCover
+                            state={state}
+                            onOpenMachine={() => {
+                              openSettings("gateway");
+                              setOpenMachine(
+                                state.connection.machine?.kept?.current === true ? "ssh" : "code",
+                              );
+                            }}
+                          />
+                        ),
+                      }
+                    : {})}
                   info={info}
                   theme={theme}
                   onTheme={setTheme}

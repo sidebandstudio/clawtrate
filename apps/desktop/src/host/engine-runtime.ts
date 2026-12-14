@@ -39,7 +39,7 @@ export function windowSession(
   policy: BridgePolicy,
   ownRetry: boolean,
   /** Where the host brings the client back: a window's retry asks it. */
-  hostRetry?: () => void,
+  hostRetry?: () => void | Promise<void>,
 ): BridgeSession {
   const session = createEngineSession(client, policy);
   return {
@@ -47,9 +47,11 @@ export function windowSession(
     apply: (command) => {
       if (HOST_ONLY.has(command.type)) return Promise.reject(new NotAvailable());
       if (command.type !== "retry") return session.apply(command);
-      if (ownRetry) client.retry();
-      else hostRetry?.();
-      return Promise.resolve(undefined as never);
+      if (ownRetry) {
+        client.retry();
+        return Promise.resolve(undefined as never);
+      }
+      return Promise.resolve(hostRetry?.()) as Promise<never>;
     },
   };
 }

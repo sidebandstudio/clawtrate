@@ -389,6 +389,30 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("code-page"));
       });
 
+      if (theme === "dark") {
+        test("F-150: a computer added with a setup code whose Try now stopped says to remove and add it again", async ({
+          page,
+        }) => {
+          const settings = await open(page, theme, {
+            ...onCode,
+            status: "error",
+            error: { code: "MALFORMED", message: "", hint: null },
+            retryAt: null,
+            wait: { since: NOW.getTime(), failed: 0, stopped: true },
+          });
+          await machinePage(page, settings, "code");
+          const card = settings.getByTestId("other-waiting");
+          await expect(card.getByRole("status")).toHaveText(
+            "Couldn't connect to studio.Remove it and add it again with a new setup code.",
+          );
+          await expect(card.getByRole("button")).toHaveCount(0);
+          await expect(
+            settings.getByRole("button", { name: "Remove studio from this Mac…" }),
+          ).toBeVisible();
+          await picture(page, name("code-stopped"));
+        });
+      }
+
       test("a computer added with a setup code: its Remove sheet", async ({ page }) => {
         const settings = await open(page, theme, onCode);
         await machinePage(page, settings, "code");
