@@ -185,11 +185,19 @@ async function capture(
     const height = Math.min(value.height - offset, 1800);
     const text = JSON.stringify({ ...value, offset, capturedHeight: height });
     if (!height || value.errors.length) return { text };
-    const { data } = await call("Page.captureScreenshot", {
-      format: "png",
-      captureBeyondViewport: true,
-      clip: { x: 0, y: offset, width, height, scale: 1 },
+    // Chrome redraws the page to capture beyond the viewport. That redraw can place a canvas
+    // at the wrong scale and leave the end of a tall page unpainted. Move the viewport to the
+    // part asked for and capture only that, with no scrollbar drawn over it.
+    await call("Emulation.setDeviceMetricsOverride", {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: false,
     });
+    await call("Runtime.evaluate", {
+      expression: `document.documentElement.style.overflow = "hidden"; scrollTo(0, ${offset})`,
+    });
+    const { data } = await call("Page.captureScreenshot", { format: "png" });
     if (data.length > 4 * 1024 * 1024)
       return { text: text + "\nImage too large. Preview at a narrower width." };
     return { text, png: data };
