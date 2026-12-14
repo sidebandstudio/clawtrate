@@ -553,8 +553,22 @@ export function schedulePreview(
     : `Runs ${/^(Every|Weekdays|Weekends|Once)\b/u.test(words.text) ? words.text[0]!.toLowerCase() + words.text.slice(1) : `on ${words.text}`}${schedule.kind === "every" ? "" : `, ${zoneCity(tz)} time`}`;
   if (next.length === 0) return { text: `${lead}.`, hasNext: false };
   const zone = schedule.kind === "every" ? viewer : tz;
-  const first = `${day(next[0]!)}, ${clock(next[0]!, zone)}${zone !== viewer ? ` (${clock(next[0]!, viewer)} your time)` : ""}`;
-  const rest = next.slice(1).map(day).join(", ");
+  const firstDay = day(next[0]!);
+  const firstClock = clock(next[0]!, zone);
+  const first = `${firstDay}, ${firstClock}${zone !== viewer ? ` (${clock(next[0]!, viewer)} your time)` : ""}`;
+  let prevDay = firstDay;
+  let prevClock = firstClock;
+  const rest = next
+    .slice(1)
+    .map((ms) => {
+      const d = day(ms);
+      const t = clock(ms, zone);
+      const label = d === prevDay ? t : t !== prevClock ? `${d} ${t}` : d;
+      prevDay = d;
+      prevClock = t;
+      return label;
+    })
+    .join(", ");
   return {
     text: `${lead}. Next: ${first}${rest ? `, then ${rest}` : ""}.`,
     hasNext: true,

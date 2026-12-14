@@ -3415,17 +3415,9 @@ describe("the iOS app", () => {
         ]);
         await shoot(`engine-routine-empty-${form}`, "dark");
 
-        // Dragging the form ScrollView dismisses any open keyboard (`keyboardDismissMode="on-drag"`),
-        // including multiline and number-pad keyboards that have no Done key. Coordinates stay inside
-        // the visible ScrollView above the footer on both iPhone and folded Duo.
-        const dragDismissUp: Step[] = [
-          { swipe: { start: "50%,40%", end: "50%,25%", duration: 300 } },
-          still,
-        ];
-        const dragDismissDown: Step[] = [
-          { swipe: { start: "50%,28%", end: "50%,42%", duration: 300 } },
-          still,
-        ];
+        // Tapping the sheet title outside the form fields dismisses any open keyboard, including
+        // multiline and number-pad keyboards that have no Done key.
+        const dismissKeyboard: Step[] = [tap({ id: "routine-editor-title" }), still];
 
         // Open New routine, verify the 5-minute floor refuses a 2-minute interval.
         await steps("engine-routine-floor", [
@@ -3434,15 +3426,15 @@ describe("the iOS app", () => {
           see({ id: "routine-editor-title", text: "New routine" }),
           see({ id: "routine-bot-picker" }),
           typeInto("routine-name", initialName),
-          ...dragDismissUp,
+          ...dismissKeyboard,
           scrollTo({ id: "routine-instruction" }, "DOWN"),
           typeInto("routine-instruction", instruction),
-          ...dragDismissUp,
+          ...dismissKeyboard,
           scrollTo({ id: "routine-when-every" }, "DOWN"),
           tap({ id: "routine-when-every" }),
           scrollTo({ id: "routine-count" }, "DOWN"),
           typeInto("routine-count", "2"),
-          ...dragDismissDown,
+          ...dismissKeyboard,
           tap({ id: "routine-editor-save" }),
           scrollTo({ id: "routine-when-error" }, "DOWN"),
           see({ id: "routine-when-error", text: lit("Routines run at least 5 minutes apart.") }),
@@ -3454,9 +3446,12 @@ describe("the iOS app", () => {
         await steps("engine-routine-editor", [
           scrollTo({ id: "routine-count" }, "UP"),
           typeInto("routine-count", "15"),
-          ...dragDismissUp,
+          ...dismissKeyboard,
           scrollTo({ id: "routine-preview" }, "DOWN"),
-          see({ id: "routine-preview", text: "Runs every 15 minutes\\..*" }),
+          see({
+            id: "routine-preview",
+            text: "Runs every 15 minutes\\. Next: .+, then .+:\\d{2}.*, .+:\\d{2}.*\\.",
+          }),
           still,
         ]);
         await shoot(`engine-routine-editor-${form}`, "dark");
@@ -3496,7 +3491,7 @@ describe("the iOS app", () => {
           see({ id: "routine-editor-title", text: "Edit routine" }),
           see({ id: "routine-name", text: lit(initialName) }),
           typeInto("routine-name", editedName),
-          ...dragDismissDown,
+          ...dismissKeyboard,
         ]);
         await shoot(`engine-routine-edit-${form}`, "dark");
 

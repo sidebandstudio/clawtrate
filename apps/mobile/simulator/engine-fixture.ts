@@ -1041,18 +1041,23 @@ export function engineRoutine(url: string, credential: string, checkInId: string
   });
 }
 
-/** One bot's routines as the engine lists them, as its owner reads them. */
+/** One bot's routines as the engine keeps them whole, as its owner reads them. */
 export function engineBotRoutines(url: string, credential: string, botId: string) {
   return asOwner(url, credential, async (client) => {
     const page = (await client.read("checkins.list", { botId, limit: 200 })) as {
-      checkIns: Array<{
-        id: string;
-        name: string;
-        text: string;
-        schedule: { kind: string; ms?: number };
-      }>;
+      checkIns: Array<{ id: string }>;
     };
-    return page.checkIns;
+    return Promise.all(
+      page.checkIns.map(
+        (each) =>
+          client.read("checkin.get", { checkInId: each.id }) as Promise<{
+            id: string;
+            name: string;
+            text: string;
+            schedule: { kind: string; ms?: number };
+          }>,
+      ),
+    );
   });
 }
 

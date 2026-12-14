@@ -10,6 +10,7 @@ import {
 import { createElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
+import { Keyboard } from "react-native";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { Routines } from "../src/screens/Routines.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
@@ -206,7 +207,27 @@ it("F-189 F-195: creates a routine on iPhone with plain-language schedule and en
 
   // Fix to 15 minutes and save.
   await typeText("routine-count", "15");
-  expect(tree()).toContain("Runs every 15 minutes");
+  expect(textOf(byId("routine-preview"))).toMatch(
+    /^Runs every 15 minutes\. Next: .+, then .+:\d{2}.*, .+:\d{2}.*\.$/u,
+  );
+  // Selected unit stands out with the inverse fill; unselected stays on the quiet bubble fill.
+  const dark = themeFor("dark").c;
+  const minutesStyle = byId("routine-unit-minutes").props.style({ pressed: false });
+  const hoursStyle = byId("routine-unit-hours").props.style({ pressed: false });
+  expect(minutesStyle.backgroundColor).toBe(dark["bg-inverse"]);
+  expect(hoursStyle.backgroundColor).toBe(dark["bg-bubble"]);
+
+  // Tapping the sheet title outside any field puts the keyboard away.
+  const dismiss = vi.mocked(Keyboard.dismiss);
+  dismiss.mockClear();
+  let titlePress = byId("routine-editor-title").parent;
+  while (titlePress && titlePress.type !== nativeType("Pressable")) titlePress = titlePress.parent;
+  expect(titlePress).not.toBeNull();
+  await act(async () => {
+    titlePress!.props.onPress({ nativeEvent: {} });
+  });
+  expect(dismiss).toHaveBeenCalledTimes(1);
+
   await press("routine-editor-save");
 
   const calls = send.mock.calls.filter(([c]) => c.type === "createRoutine");
