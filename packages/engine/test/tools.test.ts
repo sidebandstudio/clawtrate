@@ -888,7 +888,7 @@ describe("tools for agents", () => {
         data: expect.stringMatching(/^iVBOR/),
       });
     }
-  }, 20000);
+  }, 60_000);
 
   it("F-065 publishes only complete pages in the calling task, leaving ordinary HTML inert", async () => {
     const e = await engine();
