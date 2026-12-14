@@ -138,9 +138,9 @@ export function ScreenFrame({
   );
 }
 
-/** The clock and connection mark take a column at this frame's side. */
-export function useClockColumn(): boolean {
-  return useContext(Frame).clockWidth !== undefined;
+/** The side of this frame where the clock and connection mark take a column, if they do. */
+export function useClockEdge(): "left" | "right" | undefined {
+  return useContext(Frame).clockEdge;
 }
 
 /** Keep a fixed header above the scroll viewport, extending it to the foot of the status items. */

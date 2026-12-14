@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react";
 import { S, TOUCH } from "../theme/index.ts";
-import { ClockRow, ScreenScrollHeader, useClockColumn } from "./ScreenFrame.tsx";
+import { ClockRow, ScreenScrollHeader, useClockEdge } from "./ScreenFrame.tsx";
 import { useFoldedVerticalBar } from "./VerticalBar.tsx";
 import { Button, Txt } from "./ui.tsx";
 
@@ -25,8 +25,8 @@ export function SheetHeader({
   cancel: HeaderButton;
   action: HeaderButton;
 }) {
-  const clockColumn = useClockColumn();
-  const stack = useFoldedVerticalBar() && clockColumn;
+  const clockEdge = useClockEdge();
+  const stack = useFoldedVerticalBar() && clockEdge !== undefined;
   const heading = (
     <Txt
       testID={`${id}-title`}
@@ -39,7 +39,15 @@ export function SheetHeader({
       {title}
     </Txt>
   );
-  return (
+  const titleRow = (
+    <ClockRow
+      clear={clockEdge === "right"}
+      style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-3"] }}
+    >
+      {heading}
+    </ClockRow>
+  );
+  const header = (
     <ScreenScrollHeader bodyID={bodyID}>
       <ClockRow
         testID={`${id}-header`}
@@ -57,11 +65,16 @@ export function SheetHeader({
         {!stack && heading}
         <Button {...action} variant="primary" style={{ minHeight: TOUCH.taskRow }} />
       </ClockRow>
-      {stack && (
-        <ClockRow style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-3"] }}>
-          {heading}
-        </ClockRow>
-      )}
+      {stack && clockEdge === "right" && titleRow}
     </ScreenScrollHeader>
+  );
+  // A clock at the title's start would push it in from the body's edge: it goes below the clock.
+  return stack && clockEdge === "left" ? (
+    <>
+      {header}
+      {titleRow}
+    </>
+  ) : (
+    header
   );
 }

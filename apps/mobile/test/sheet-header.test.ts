@@ -31,6 +31,8 @@ const folded = (edge: "left" | "right"): WindowShape => ({
   regions: [],
 });
 
+const Guide = () => null;
+
 async function draw(shape: WindowShape | null) {
   const cancel = vi.fn();
   const save = vi.fn();
@@ -39,7 +41,14 @@ async function draw(shape: WindowShape | null) {
     screen = create(
       createElement(
         VerticalBarHost.Provider,
-        { value: { shape, ...(shape && { insets: shape.safeArea }), BarView: () => null } },
+        {
+          value: {
+            shape,
+            ...(shape && { insets: shape.safeArea }),
+            BarView: () => null,
+            ScrollHeaderGuide: Guide,
+          },
+        },
         createElement(
           ScreenFrame,
           { top: false },
@@ -76,10 +85,25 @@ it("F-678: on the folded Duo, Cancel and the filled button take the top row's ed
     expect(row.findAll((node) => String(node.type) === "Pressable")).toHaveLength(2);
     expect(row.findAll((node) => node === title)).toEqual([]);
     expect(style(row)).toMatchObject({ flexDirection: "row", justifyContent: "space-between" });
-    // The row stops short on the clock's side; the title's row does too, and starts with the body.
+    // The button row stops short on the clock's side.
     const clear = edge === "left" ? { marginLeft: 76 } : { marginRight: 76 };
     expect(style(row)).toMatchObject(clear);
-    expect(style(viewOf(title))).toMatchObject({ ...clear, paddingHorizontal: 16 });
+    // The header holds the clock's height.
+    const guide = screen.root.find((node) => node.type === Guide);
+    await act(async () => guide.props.onClearanceChange({ nativeEvent: { height: 72 } }));
+    const header = guide.parent!;
+    expect(header.props.style).toEqual({ minHeight: 72 });
+    const titleRow = viewOf(title);
+    expect(style(titleRow)).toMatchObject({ paddingHorizontal: 16 });
+    if (edge === "right") {
+      // Beside the clock, stopping short of it so a long title never runs under it.
+      expect(style(titleRow)).toMatchObject(clear);
+      expect(header.findAll((node) => node === title)).toHaveLength(1);
+    } else {
+      // At its start, the clock would push it in: it starts below the clock, in line with the body.
+      expect(style(titleRow)).not.toHaveProperty("marginLeft");
+      expect(header.findAll((node) => node === title)).toEqual([]);
+    }
     // Whole: not squeezed between the buttons, and never cut to a line.
     expect(style(title)).not.toHaveProperty("flex");
     expect(title.props.numberOfLines).toBeUndefined();
