@@ -640,7 +640,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     scopes: readonly Scope[],
     deviceId: string | undefined,
     /** A new session's id and token, in the answer to a `pair` or a `join`. */
-    session?: { device: { id: string; token: string } } | { machine: { id: string; token: string } },
+    session?:
+      { device: { id: string; token: string } } | { machine: { id: string; token: string } },
   ): void => {
     raisePayloadLimit(connection.socket);
     connection.scopes = scopes;
