@@ -21,7 +21,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
@@ -405,6 +405,210 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
     );
   });
 
+  for (const ino of [0n, 0xffff_ffff_ffff_ffffn]) {
+    it(`refuses a place's folder with the file id ${ino}, which a volume gives one it keeps none for, before anything is made`, async () => {
+      const { root, id, folder } = setUp(["alpha"]);
+      const top = join(folder, ".claude");
+      mkdirSync(join(top, "skills"), { recursive: true });
+      const away = `${top}-away`;
+      // `.claude` is swapped for another real folder just after its first look: two folders, each
+      // with the same id where a volume keeps none, so the second look takes the new one for it.
+      hooks.ino = (path, asked) => {
+        if (path !== top) return undefined;
+        if (asked === 1) {
+          renameSync(top, away);
+          mkdirSync(join(top, "skills"), { recursive: true });
+        }
+        return ino;
+      };
+      const started: number[] = [];
+      const calls: Partial<SkillCalls> = {
+        junctions: (bot, seen, places) => {
+          started.push(places.length);
+          return makeJunctions(bot, seen, places);
+        },
+      };
+      expect(shape(await linkBotSkills(root, id, calls))).toEqual([
+        ["place", null, ".claude/skills"],
+      ]);
+      // Only the other place was handed on; neither `.claude` got anything.
+      expect(started).toEqual([1]);
+      hooks.ino = null;
+      expect(readdirSync(join(top, "skills"))).toEqual([]);
+      expect(readdirSync(join(away, "skills"))).toEqual([]);
+      expect(readlinkSync(join(folder, ".agents", "skills", "alpha"))).toBe(
+        join(folder, "skills", "alpha"),
+      );
+    });
+  }
+
+  it("makes nothing in either folder when another takes the bot's path while its places are read", async () => {
+    const { folder } = setUp(["alpha"]);
+    mkdirSync(join(folder, ".claude", "skills"), { recursive: true });
+    const away = `${folder}-away`;
+    const trees = new Map<string, Map<string, string>>();
+    const started: number[] = [];
+    // As the place that is there is listed, the bot's folder goes, and a real folder, another bot's,
+    // takes its path. `.agents` is missing in both, so its plan holds no folder's ids.
+    const calls: Partial<SkillCalls> = {
+      list: (path, max) => {
+        const names = readdirSync(path).slice(0, max);
+        if (path === join(folder, ".claude", "skills") && !existsSync(away)) {
+          renameSync(folder, away);
+          mkdirSync(join(folder, "skills", "beta"), { recursive: true });
+          writeFileSync(join(folder, "skills", "beta", "SKILL.md"), "# the other bot's beta\n");
+          for (const tree of [folder, away]) trees.set(tree, contentsOf(tree));
+        }
+        return names;
+      },
+      junctions: (bot, seen, places) => {
+        started.push(places.length);
+        return makeJunctions(bot, seen, places);
+      },
+    };
+    expect(shape(await linkSkills(folder, calls))).toEqual([
+      ["place", null, ".agents/skills"],
+      ["place", null, ".claude/skills"],
+    ]);
+    expect(trees.size).toBe(2);
+    for (const [tree, was] of trees) expect(contentsOf(tree), tree).toEqual(was);
+    expect(started).toEqual([]);
+  });
+
+  it("holds the bot's folder while it makes junctions, so another cannot take its path between places", async () => {
+    const { folder } = setUp([]);
+    const names = Array.from({ length: 400 }, (_, n) => `s-${n}`);
+    mkdirSync(join(folder, ".claude", "skills"), { recursive: true });
+    // The second place is the bot's folder itself. Windows refuses to rename a folder while one
+    // below it is open, so between two of its junctions only the run's hold on the bot's folder
+    // keeps another program from taking its path.
+    const run = makeJunctions(folder, idOf(folder), [
+      lackingAt(folder, PLACE_PARTS[0], ["alpha"]),
+      lackingAt(folder, [], names),
+    ]);
+    const second = () => readdirSync(folder).filter((name) => name.startsWith("s-"));
+    // Once the second place has its first junction, the first place's folders are let go.
+    await vi.waitFor(() => expect(second().length).toBeGreaterThan(0), {
+      timeout: 30_000,
+      interval: 2,
+    });
+    const during = second().length;
+    const away = `${folder}-away`;
+    // Another program tries to rename the bot's folder, over and over, until half the second
+    // place's junctions are made, while the run still holds it; once it can, it puts a folder of its
+    // own at the bot's path.
+    const renamer = spawn(
+      process.execPath,
+      [
+        "-e",
+        `const fs = require("node:fs"); const { join } = require("node:path");
+         const [folder, away, half] = process.argv.slice(1);
+         let said = "kept", tries = 0;
+         while (fs.lstatSync(join(folder, half), { throwIfNoEntry: false }) === undefined) {
+           tries += 1;
+           try { fs.renameSync(folder, away); fs.mkdirSync(join(folder, "skills"), { recursive: true }); said = "renamed"; break; }
+           catch (error) { said = error.code; }
+         }
+         process.stdout.write(JSON.stringify({ said, tries }));`,
+        folder,
+        away,
+        `s-${names.length / 2}`,
+      ],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    let out = "";
+    renamer.stdout.on("data", (chunk) => (out += String(chunk)));
+    const ended = new Promise((resolve) => renamer.on("close", resolve));
+    await run;
+    await ended;
+    const { said: renamed, tries } = JSON.parse(out) as { said: string; tries: number };
+    // Each junction, in whichever folder it is now, leads into that folder.
+    for (const tree of [folder, away]) {
+      if (!existsSync(tree)) continue;
+      const first = join(tree, ".claude", "skills");
+      const links = [
+        ...(existsSync(first) ? readdirSync(first).map((name) => join(first, name)) : []),
+        ...readdirSync(tree)
+          .filter((name) => name.startsWith("s-"))
+          .map((name) => join(tree, name)),
+      ];
+      for (const link of links) {
+        const name = link.slice(link.lastIndexOf("\\") + 1);
+        expect(readlinkTarget(link), link).toBe(join(tree, "skills", name));
+      }
+    }
+    console.log(
+      `renaming the bot's folder from ${during} of ${names.length} made: ${tries} tries, ${renamed}`,
+    );
+    expect(during).toBeLessThan(names.length);
+    expect(renamed).not.toBe("renamed");
+    expect(second()).toHaveLength(names.length);
+  });
+
+  it("takes a folder in its script only with ids its volume keeps, whole", () => {
+    // The script's own check of a folder, run against a stand-in for Windows' answers about it.
+    const isSeen = /^function IsSeen[\s\S]*?^\}$/m.exec(HELPER_SCRIPT)?.[0];
+    expect(isSeen).toBeDefined();
+    const NONE = "18446744073709551615";
+    const cases: [string, Record<string, string>, string, string][] = [
+      ["a folder as seen", {}, "305419896", "281474976710913"],
+      ["another index", {}, "305419896", "281474976710914"],
+      ["a new folder", {}, "-", "-"],
+      ["an index of all ones on two folders", { index: NONE, low: NONE }, "305419896", NONE],
+      ["an index of 0", { index: "0", low: "0" }, "305419896", "0"],
+      ["a serial number of 0", { serial: "0" }, "0", "281474976710913"],
+      ["a file id past 64 bits", { high: "1" }, "305419896", "281474976710913"],
+      ["a file id that is not the index", { low: "7" }, "305419896", "281474976710913"],
+      ["a volume that keeps no file ids", { flags: "0x00000080" }, "305419896", "281474976710913"],
+      ["a junction", { kind: "0x410" }, "305419896", "281474976710913"],
+    ];
+    const run = cases.map(([, set, dev, ino]) => {
+      const fields = { ...FOLDER, ...set };
+      return (
+        Object.entries(fields)
+          .map(([name, value]) => `[FakeNt]::${name} = ${value}`)
+          .join("; ") + `; "$(IsSeen ([IntPtr]1) '${dev}' '${ino}')"`
+      );
+    });
+    const script = [
+      "$ProgressPreference = 'SilentlyContinue'",
+      FAKE_NT,
+      "$Nt = [FakeNt]",
+      isSeen,
+      ...run,
+    ].join("\n");
+    const answered = spawnSync(
+      join(
+        process.env.SystemRoot ?? "C:\\Windows",
+        "System32",
+        "WindowsPowerShell",
+        "v1.0",
+        "powershell.exe",
+      ),
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-EncodedCommand",
+        Buffer.from(script, "utf16le").toString("base64"),
+      ],
+      { encoding: "utf8", windowsHide: true },
+    );
+    expect(answered.stderr).toBe("");
+    const said = answered.stdout.trim().split(/\r?\n/);
+    expect(Object.fromEntries(cases.map(([name], at) => [name, said[at]]))).toEqual({
+      "a folder as seen": "True",
+      "another index": "False",
+      "a new folder": "True",
+      "an index of all ones on two folders": "False",
+      "an index of 0": "False",
+      "a serial number of 0": "False",
+      "a file id past 64 bits": "False",
+      "a file id that is not the index": "False",
+      "a volume that keeps no file ids": "False",
+      "a junction": "False",
+    });
+  });
+
   it("lets the place's folders go once the links are made", async () => {
     const { root, id, folder } = setUp(["alpha"]);
     expect(await linkBotSkills(root, id)).toEqual([]);
@@ -650,6 +854,54 @@ function lackingAt(folder: string, parts: string[] | undefined, names: string[])
     links: names.map((name) => ({ from: "skills", name })),
   };
 }
+
+/** The helper's PowerShell script, as its source holds it. */
+const HELPER_SCRIPT =
+  /String\.raw`([\s\S]*?)`;/.exec(
+    readFileSync(new URL("../../src/bots/junctions.ts", import.meta.url), "utf8"),
+  )?.[1] ?? "";
+
+/**
+ * Windows' answers about an open folder, as the script asks for them, from fields a test sets: its
+ * attributes, its 64-bit file index, the two halves of its 128-bit file id, its volume's serial
+ * number and the volume's traits. Any other question is refused.
+ */
+const FAKE_NT = `Add-Type -TypeDefinition @'
+using System;
+public static class FakeNt {
+  public static uint kind; public static ulong index; public static ulong low; public static ulong high;
+  public static uint serial; public static uint flags;
+  static int Put(byte[] buffer, int at, byte[] bytes) {
+    Array.Copy(bytes, 0, buffer, at, Math.Min(bytes.Length, buffer.Length - at));
+    return 0;
+  }
+  public static int NtQueryInformationFile(IntPtr handle, byte[] io, byte[] buffer, uint length, uint asked) {
+    if (asked == 35) return Put(buffer, 0, BitConverter.GetBytes(kind));
+    if (asked == 6) return Put(buffer, 0, BitConverter.GetBytes(index));
+    if (asked == 59) {
+      Put(buffer, 0, BitConverter.GetBytes((ulong)serial));
+      Put(buffer, 8, BitConverter.GetBytes(low));
+      return Put(buffer, 16, BitConverter.GetBytes(high));
+    }
+    return -1073741821;
+  }
+  public static int NtQueryVolumeInformationFile(IntPtr handle, byte[] io, byte[] buffer, uint length, uint asked) {
+    if (asked == 1) return Put(buffer, 8, BitConverter.GetBytes(serial));
+    if (asked == 5) return Put(buffer, 0, BitConverter.GetBytes(flags));
+    return -1073741821;
+  }
+}
+'@`;
+
+/** A folder on NTFS, with made-up ids: its 64-bit index is its whole file id. */
+const FOLDER: Record<string, string> = {
+  kind: "0x10",
+  index: "281474976710913",
+  low: "281474976710913",
+  high: "0",
+  serial: "305419896",
+  flags: "0x03E72EFF",
+};
 
 /** The target of the link at `path`, or undefined when it is not one. */
 function readlinkTarget(path: string): string | undefined {

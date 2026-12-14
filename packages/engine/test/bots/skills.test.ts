@@ -168,8 +168,9 @@ function scanSkillsSource(source: string): string[] {
  * environment of two names; anything read from this process's environment; a script that is not
  * fixed text; an execution policy named; and in its script, a call declared but the ones listed, a
  * cmdlet, a .NET file call, an open other than the three read here, an open that could replace
- * what is there, a removal by name, or a change to any handle's file but the new folder's own: set
- * as a junction and its mark to go taken off.
+ * what is there or that lets another program rename or remove what it holds, a removal by name, ids
+ * compared but whole, or a change to any handle's file but the new folder's own: set as a junction
+ * and its mark to go taken off.
  */
 function scanHelperSource(source: string): string[] {
   const script = /String\.raw`([\s\S]*?)`;/.exec(source)?.[1] ?? "";
@@ -203,12 +204,19 @@ function scanHelperSource(source: string): string[] {
   if (ways.length !== HELPER_OPENS.length || HELPER_OPENS.some((way) => !ways.includes(way))) {
     problems.push(`opens: ${opens.join(" | ")}`);
   }
+  // Every folder it holds, the bot's own included, shared for reading and writing at most.
+  if (opens.some((line) => / 0x[0-9A-F]{8} 7 /.test(line)))
+    problems.push("an open sharing removal");
   if (script.split("0x00201021").length !== 2) problems.push("another folder marked to go");
   // A folder's ids are compared whole, as 64-bit integers: as doubles, two past 2^53 are one.
-  const compare =
-    "return ([UInt64][BitConverter]::ToUInt32($volume, 8) -eq [UInt64]::Parse($dev)) -and " +
-    "([BitConverter]::ToUInt64($index, 0) -eq [UInt64]::Parse($ino))";
-  if (!script.replace(/\s+/g, " ").includes(compare)) problems.push("ids compared otherwise");
+  const flatScript = script.replace(/\s+/g, " ");
+  for (const compare of [
+    "$serial = [UInt64][BitConverter]::ToUInt32($volume, 8)",
+    "$file = [BitConverter]::ToUInt64($index, 0)",
+    "return ($serial -eq [UInt64]::Parse($dev)) -and ($file -eq [UInt64]::Parse($ino))",
+  ]) {
+    if (!flatScript.includes(compare)) problems.push("ids compared otherwise");
+  }
   const sets = callsOf(script, "NtSetInformationFile");
   if (
     sets.length !== 1 ||
@@ -358,6 +366,7 @@ describe("the module that links a bot's skills", () => {
       ["[BitConverter]::GetBytes([UInt32]8), 4, 64", "[byte[]]@(1), 1, 13"],
       ["0x000900A4, $data", "0x000900AC, $data"],
       ["-eq [UInt64]::Parse($ino)", "-eq [double]::Parse($ino)"],
+      ["0x001000A0 3 1 0x00200021", "0x00100080 7 1 0x00200021"],
     ];
     for (const [from, to] of spellings) {
       expect(HELPER.includes(from) || script.includes(from), from).toBe(true);
@@ -392,6 +401,7 @@ describe("the module that links a bot's skills", () => {
       { made: ["alpha"], taken: [], stopped: false },
     ]);
     expect(readAnswer(lines("bot", "done"), places)).toEqual([stopped, stopped]);
+    expect(readAnswer(lines("place 1", "place 0", "done"), places)).toEqual([stopped, stopped]);
     for (const answer of [
       lines("made 0 alpha"),
       lines("made 0 alpha", "done", "made 1 alpha"),

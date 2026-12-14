@@ -985,7 +985,8 @@ export function listBotFiles(root: string, id: string): BotFileEntry[] {
  * Before a session of the bot opens and after each of its turns: the links its skills need where
  * its agent's program looks, `.claude/skills/` and `.agents/skills/` (see skills.ts). Makes folders
  * and links only. Answers what was left as it was. On Windows it waits for the program that makes
- * the links, which `signal` stops.
+ * the links, which `signal` stops. It works only in the folder found to be the bot's: the one at
+ * its path, by its ids, before and after its `bot.json` is read.
  */
 export async function linkBotSkills(
   root: string,
@@ -993,15 +994,26 @@ export async function linkBotSkills(
   calls?: Partial<SkillCalls>,
   signal?: AbortSignal,
 ): Promise<LeftSkill[]> {
-  const { folder } = guard(label(id), () => openBot(root, id));
+  const { folder, seen } = guard(label(id), () => {
+    const before = SYSTEM_CALLS.stat(join(root, id));
+    const { folder } = openBot(root, id);
+    if (before === undefined || !sameIds(SYSTEM_CALLS.stat(folder), before)) {
+      throw new BotError("invalid", "a folder changed while it was in use");
+    }
+    return { folder, seen: { dev: before.dev, ino: before.ino } };
+  });
   try {
-    return await linkSkills(folder, calls, signal);
+    return await linkSkills(folder, calls, signal, seen);
   } catch (error) {
     return guard(label(id), () => {
       throw error;
     });
   }
 }
+
+/** Whether `entry` is there with the ids `seen`, compared whole. */
+const sameIds = (entry: BigIntStats | undefined, seen: { dev: bigint; ino: bigint }): boolean =>
+  entry !== undefined && entry.dev === seen.dev && entry.ino === seen.ino;
 
 /** The parts of a path inside a bot's folder, with `/` between them; any other path is refused. */
 function partsInside(path: string): string[] {

@@ -11,12 +11,16 @@
 // something, once for both places, and the engine waits for it without stopping its other work.
 //
 // The script opens the bot's folder by its path, without following a link there, and goes on only
-// when it is the real folder the engine saw, its volume serial number and file index compared
-// whole. Each folder of a place is opened in the one above it, never through a link, held until the
-// script ends, and checked the same way; a missing one is made in the one above. A held folder is
-// shared for reading and writing but not for removal, so no other program can rename or remove it
-// or a folder above it, while one that watches or lists it goes on; one that holds it open to rename
-// or remove it, or sharing nothing, keeps it from being held. Each junction is a new folder made in
+// when it is the real folder the engine saw when its step began, its volume serial number and file
+// index compared whole. It holds that folder until it ends, so every junction's target, which is
+// spelled from the folder's path, stays inside it. Each folder of a place is opened in the one above
+// it, never through a link, held until the script ends, and checked the same way; a missing one is
+// made in the one above. A folder is taken only on a volume that keeps its file ids, with ids the
+// volume gave it: a 64-bit file index that is the volume's whole file id, never 0 or all ones. A held
+// folder is opened to pass through it, which Windows checks its sharing against, and shared for
+// reading and writing but not for removal, so no other program can rename or remove it or a folder
+// above it, while one that watches or lists it goes on; one that holds it open to rename or remove
+// it, or sharing nothing, keeps it from being held. Each junction is a new folder made in
 // the open place only when nothing is at its name, held sharing nothing and marked to go when its
 // handle closes, which gives the script the only handle to it. The junction is set through that
 // handle and the mark taken off; when either fails, or the script is stopped before, the handle's
@@ -117,21 +121,34 @@ function Open([IntPtr]$root, [string]$name, [UInt32]$access, [UInt32]$share, [UI
   }
 }
 
-# Whether the open entry is a real folder, not a link, and with a 'dev' other than '-', the one
-# with that volume serial number and file index.
+# Whether the open entry is a real folder, not a link, with ids its volume keeps, and with a 'dev'
+# other than '-', the one with that volume serial number and file index. The volume must keep file
+# ids (FILE_SUPPORTS_OPEN_BY_FILE_ID), and the 64-bit file index must be the whole 128-bit file id
+# (FileIdInformation), so no two folders share it. A serial number of 0, or an index of 0 or all
+# ones, is what a volume gives when it keeps none.
 function IsSeen([IntPtr]$handle, [string]$dev, [string]$ino) {
   $io = [byte[]]::new(16)
   $tag = [byte[]]::new(8)
   if ($Nt::NtQueryInformationFile($handle, $io, $tag, 8, 35) -lt 0) { return $false }
   $kind = [BitConverter]::ToUInt32($tag, 0)
   if (($kind -band 0x10) -eq 0 -or ($kind -band 0x400) -ne 0) { return $false }
-  if ($dev -eq '-') { return $true }
   $index = [byte[]]::new(8)
+  $whole = [byte[]]::new(24)
   $volume = [byte[]]::new(128)
+  $traits = [byte[]]::new(512)
   if ($Nt::NtQueryInformationFile($handle, $io, $index, 8, 6) -lt 0) { return $false }
+  if ($Nt::NtQueryInformationFile($handle, $io, $whole, 24, 59) -lt 0) { return $false }
   if ($Nt::NtQueryVolumeInformationFile($handle, $io, $volume, 128, 1) -lt 0) { return $false }
-  return ([UInt64][BitConverter]::ToUInt32($volume, 8) -eq [UInt64]::Parse($dev)) -and
-    ([BitConverter]::ToUInt64($index, 0) -eq [UInt64]::Parse($ino))
+  if ($Nt::NtQueryVolumeInformationFile($handle, $io, $traits, 512, 5) -lt 0) { return $false }
+  $serial = [UInt64][BitConverter]::ToUInt32($volume, 8)
+  $file = [BitConverter]::ToUInt64($index, 0)
+  if (([BitConverter]::ToUInt32($traits, 0) -band 0x01000000) -eq 0) { return $false }
+  if ($serial -eq 0 -or $file -eq 0 -or $file -eq [UInt64]::MaxValue) { return $false }
+  if ([BitConverter]::ToUInt64($whole, 8) -ne $file -or [BitConverter]::ToUInt64($whole, 16) -ne 0) {
+    return $false
+  }
+  if ($dev -eq '-') { return $true }
+  return ($serial -eq [UInt64]::Parse($dev)) -and ($file -eq [UInt64]::Parse($ino))
 }
 
 # A junction's data: its target as \??\<path>, then as written.
@@ -154,7 +171,9 @@ $bot = $env:CLAWTRATE_SKILL_BOT
 if ($bot -notmatch '^[A-Za-z]:\\' -or $bot.Contains('/')) { throw 'not a local folder' }
 $lines = [Console]::In.ReadToEnd().Split([char]10)
 $first = $lines[0].Trim().Split(' ')
-$opened = Open ([IntPtr]::Zero) ('\??\' + $bot) 0x00100080 7 1 0x00200021
+# The bot's folder, held until the end as a place's folders are, to pass through and not for removal,
+# so it cannot be renamed and another put at its path, where each junction's target points.
+$opened = Open ([IntPtr]::Zero) ('\??\' + $bot) 0x001000A0 3 1 0x00200021
 if ($opened[0] -lt 0) { [Console]::Out.WriteLine('bot'); [Console]::Out.WriteLine('done'); exit 0 }
 $top = $opened[1]
 if (-not (IsSeen $top $first[0] $first[1])) {
