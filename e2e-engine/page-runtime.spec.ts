@@ -273,7 +273,8 @@ test("F-065 a page's ordinary code works: selects, built events, storage, boxes,
   await expect(app.locator("select")).toHaveValue("15");
   await app.locator("select").selectOption("1");
   await expect(app.locator("output")).toHaveText("1 at 0");
-  // In a browser one handler's error leaves the rest of the page working.
+  // Once the page has started, one handler's error leaves the rest working, as in a browser.
+  await page.waitForTimeout(400);
   await app.getByRole("button", { name: "Break" }).click();
   await app.getByRole("button", { name: "Count" }).click();
   await expect(app.locator("output")).toHaveText("1 true a 200 zone");
@@ -284,13 +285,43 @@ test("F-065 a page's ordinary code works: selects, built events, storage, boxes,
       const [size, setSize] = React.useState("m");
       return <main><select aria-label="Size" value={size} onChange={(e) => setSize(e.target.value)}>
         <option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option>
-      </select><output>{size}</output></main>
+      </select><button onClick={() => setSize("s")}>Small</button><output>{size}</output></main>
     }`,
   });
   await expect(react.locator("select")).toHaveValue("m");
   await react.locator("select").selectOption("l");
   await expect(react.locator("output")).toHaveText("l");
   await expect(react.locator("select")).toHaveValue("l");
+  // React sets only the option it wants and leaves the old one to the select.
+  await react.getByRole("button", { name: "Small" }).click();
+  await expect(react.locator("output")).toHaveText("s");
+  await expect(react.locator("select")).toHaveValue("s");
+
+  const plain = await mount(page, {
+    html: `<select><option>a</option><option selected>b</option><option>
+        Large size
+      </option></select><output></output>
+    <script>
+      const select = document.querySelector("select");
+      select.options[2].selected = true;
+      document.querySelector("output").textContent = select.value + " at " + select.selectedIndex;
+    </script>`,
+  });
+  await expect(plain.locator("output")).toHaveText("Large size at 2");
+  await expect(plain.locator("select")).toHaveValue("Large size");
+});
+
+test("F-065 a page that fails while it starts says so, in React and in an async start", async ({
+  page,
+}) => {
+  await mount(page, {
+    jsx: `export default function App(){ throw new Error("first view broke"); }`,
+  });
+  await expect(page.locator("body")).toHaveAttribute("data-error", /first view broke/);
+  await mount(page, {
+    html: `<p>Deck</p><script>(async () => { await null; throw new Error("start broke"); })();</script>`,
+  });
+  await expect(page.locator("body")).toHaveAttribute("data-error", /start broke/);
 });
 
 test("F-065 a captured pointer keeps its element until it lifts, and an inline handler is reported", async ({
@@ -300,11 +331,13 @@ test("F-065 a captured pointer keeps its element until it lifts, and an inline h
     html: `<div id="knob" style="width:60px;height:60px;background:#888"></div>
     <div id="far" style="width:300px;height:60px">Elsewhere</div><output>moves 0</output>
     <button onclick="document.querySelector('output').textContent='inline'">Inline</button>
+    <button id="mark">Mark</button>
     <script>
       const knob = document.getElementById("knob"), out = document.querySelector("output");
       let moves = 0;
       knob.addEventListener("pointerdown", (event) => knob.setPointerCapture(event.pointerId));
       knob.addEventListener("pointermove", () => { out.textContent = "moves " + ++moves; });
+      document.getElementById("mark").addEventListener("click", () => { out.textContent = "marked at " + moves; });
     </script>`,
   });
   const knob = (await app.locator("#knob").boundingBox())!;
@@ -317,6 +350,8 @@ test("F-065 a captured pointer keeps its element until it lifts, and an inline h
   await page.mouse.up();
   await page.mouse.move(far.x + 100, far.y + 30, { steps: 3 });
   await app.getByRole("button", { name: "Inline" }).click();
-  await expect(app.locator("output")).toHaveText("moves 4");
+  // Events arrive in order, so this press comes after every move above.
+  await app.getByRole("button", { name: "Mark" }).click();
+  await expect(app.locator("output")).toHaveText("marked at 4");
   await expect(page.locator("body")).toHaveAttribute("data-log", /inline handler/);
 });

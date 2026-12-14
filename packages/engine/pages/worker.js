@@ -50,7 +50,7 @@ Object.defineProperties(Object.getPrototypeOf(document.createElement("option")),
   value: {
     configurable: true,
     get() {
-      return this.getAttribute("value") ?? this.textContent;
+      return this.getAttribute("value") ?? this.textContent.trim().replace(/\s+/g, " ");
     },
     set(value) {
       this.setAttribute("value", String(value));
@@ -62,6 +62,12 @@ Object.defineProperties(Object.getPrototypeOf(document.createElement("option")),
       return this.hasAttribute("selected");
     },
     set(value) {
+      // As in a browser, choosing one option of a single select lets go of the others. React
+      // sets only the option it wants.
+      const select = this.closest("select");
+      if (value && select && !select.hasAttribute("multiple"))
+        for (const other of optionsOf(select))
+          if (other !== this) other.removeAttribute("selected");
       this.toggleAttribute("selected", !!value);
     },
   },
@@ -189,8 +195,9 @@ document.elementFromPoint = (x, y) => {
 // The display sends every pointer event with the element under it. A captured element takes
 // them all until the pointer lifts.
 let captured = null;
+let pressed = false;
 const capture = (element) => {
-  captured = element;
+  if (pressed) captured = element;
 };
 Object.assign(Element.prototype, {
   setPointerCapture() {
@@ -298,6 +305,10 @@ Object.assign(env, {
   FocusEvent,
   localStorage: storage(),
   sessionStorage: storage(),
+  // No dialog can open from here. The text goes to the log, and a question is declined.
+  alert: (text) => console.log("alert: " + text),
+  confirm: () => false,
+  prompt: () => null,
 });
 // A bitmap crosses the worker boundary, never a drawing context or live canvas.
 const surfaces = new WeakMap();
@@ -367,19 +378,19 @@ for (const level of ["log", "warn", "error"]) {
       level,
     });
 }
-// While the page starts, an error is the page failing. After that it is one handler or timer
-// failing, and the page carries on as it would in a browser. The preview still reports it.
-let mounted = false;
-env.addEventListener("error", (event) => {
-  if (!mounted) return;
+// While the page starts, an error is the page failing, and the person is told. A page is
+// still starting for a moment after its scripts end: React draws its first view in a later
+// task, and an async start has yet to run. After that an error is one handler or timer
+// failing, and the page carries on as it would in a browser. A preview reports both.
+const STARTED_AFTER_MS = 300;
+let started = false;
+const failed = (event, reason) => {
   event.preventDefault();
-  console.error(event.message);
-});
-env.addEventListener("unhandledrejection", (event) => {
-  if (!mounted) return send({ failure: String(event.reason).slice(0, 320) });
-  event.preventDefault();
-  console.error(event.reason);
-});
+  if (started) console.error(reason);
+  else send({ failure: String(reason).slice(0, 320) });
+};
+env.addEventListener("error", (event) => failed(event, event.message));
+env.addEventListener("unhandledrejection", (event) => failed(event, event.reason));
 env.addEventListener("message", ({ data }) => {
   if (data.ping) {
     send({ pong: true });
@@ -408,7 +419,11 @@ env.addEventListener("message", ({ data }) => {
   }
   const held = /^pointer/.test(data.type) && captured?.isConnected ? captured : null;
   const node = held ?? nodes.get(data.id);
-  if (/^pointer(up|cancel)$/.test(data.type)) captured = null;
+  if (data.type === "pointerdown") pressed = true;
+  if (/^pointer(up|cancel)$/.test(data.type)) {
+    pressed = false;
+    captured = null;
+  }
   if (!node) return;
   if (data.value !== undefined && node.localName !== "select") userEdit(node, "value", data.value);
   if (data.checked !== undefined) {
@@ -439,7 +454,9 @@ env.addEventListener("message", ({ data }) => {
 env.pageMounted = () => {
   document.dispatchEvent(new Event("DOMContentLoaded"));
   env.dispatchEvent(new HostEvent("load"));
-  mounted = true;
+  setTimeout(() => {
+    started = true;
+  }, STARTED_AFTER_MS);
   invalidate();
 };
 invalidate();

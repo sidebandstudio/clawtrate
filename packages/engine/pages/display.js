@@ -32,6 +32,7 @@
   let serial = 0;
   let total = 0;
   let logs = 0;
+  let errors = 0;
   let painted;
   const identity = new WeakMap();
   let nodes = new Map();
@@ -270,7 +271,8 @@
         return;
       }
       if (msg.failure) return stop(msg.failure);
-      if (typeof msg.log === "string" && logs++ < 20)
+      // Errors have their own allowance, so a talkative page cannot crowd one out.
+      if (typeof msg.log === "string" && (msg.level === "error" ? errors++ : logs++) < 20)
         tell({ log: msg.log.slice(0, 500), level: msg.level === "error" ? "error" : "log" });
       if (msg.focus) nodes.get(msg.focus)?.focus({ preventScroll: true });
       if (msg.bitmap instanceof ImageBitmap) {
