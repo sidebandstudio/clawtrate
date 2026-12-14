@@ -3,7 +3,8 @@ import type { Scope } from "./protocol.ts";
 
 /**
  * The scope each command kind needs from a client. A kind not here is refused, even when the
- * record has a decider for it, so a new command is never open by accident.
+ * record has a decider for it, so a new command is never open by accident. No table here names
+ * `work`: a machine bots work on is refused every kind, and sees no shell, task, bot or device.
  */
 export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "task.create": "operate",
@@ -81,6 +82,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.get": "read",
   "checkin.runs": "read",
   "devices.list": "manage",
+  "machines.list": "manage",
   // The list of what a task's agent made, changed or removed: names and what happened to each.
   "task.files": "read",
   // A file's bytes and the bot's folder: opening the bot's folder needs operate.
@@ -126,6 +128,10 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "device.code.create": "manage",
   "device.revoke": "manage",
   "device.rename": "manage",
+  // A work code lets a machine run bots: made only on a connection with `manage`, never by the
+  // control socket, which any program of this user on this computer can open.
+  "machine.code.create": "manage",
+  "machine.remove": "manage",
   // A device's own push address, set or cleared by that device's socket alone.
   "device.push.set": "read",
   "device.push.clear": "read",

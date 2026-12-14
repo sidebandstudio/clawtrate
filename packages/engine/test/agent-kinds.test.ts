@@ -439,9 +439,11 @@ describe("migration 35", () => {
     const path = recordPath();
     testRecord(path).close();
     const db = new DatabaseSync(path);
-    // The turns' table as schema 34 had it, and its bots without the model's subscription.
+    // The turns' table as schema 34 had it, and its bots without the model's subscription, once
+    // the later migrations are undone.
     db.exec(`
       PRAGMA foreign_keys = OFF;
+      ${BEFORE_MADE_HOME}
       DROP TABLE turns;
       CREATE TABLE turns (
         id TEXT PRIMARY KEY,
@@ -479,7 +481,6 @@ describe("migration 35", () => {
         VALUES ('u2', 'w', 't1', 'action', 'running', 'Read', '{}', 1);
       INSERT INTO requests (turn_id, id, task_id, kind, prompt, options_json, status, created_at)
         VALUES ('u2', 'q', 't1', 'question', 'Which?', '[]', 'open', 1);
-      ${BEFORE_MADE_HOME}
       UPDATE meta SET value = '34' WHERE key = 'schema_version';
     `);
     const before = db.prepare("SELECT * FROM turns ORDER BY id").all();
@@ -494,7 +495,7 @@ describe("migration 35", () => {
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
     expect(after.prepare("SELECT * FROM turns ORDER BY id").all()).toEqual(
-      before.map((row) => ({ ...row, failure_choice: null })),
+      before.map((row) => ({ ...row, failure_choice: null, works_on: null })),
     );
     // Migration 38 gives each item its times, none for one from before; 40 each message its reply,
     // none; 42 no message from before a place among its turn's calls; and 43 each item its
