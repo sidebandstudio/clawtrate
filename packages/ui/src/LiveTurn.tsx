@@ -5,8 +5,8 @@
 // messages between bots are the cards' own (./cards).
 
 import { requestProvidersPage } from "./bots/providers-page.ts";
-import { ranOn, RUNS_ON_WORDS, usedUpOf } from "./bots/runs-on-words.ts";
-import { untilWords, UsedUp, useNowUntil } from "./bots/UsedUp.tsx";
+import { ranOn, RUNS_ON_WORDS, untilWords, usedUpOf } from "./bots/runs-on-words.ts";
+import { UsedUp, useNowUntil } from "./bots/UsedUp.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
 import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
 import { GetHelpButton, useOpenHelp } from "./GetHelp.tsx";

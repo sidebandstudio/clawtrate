@@ -4,7 +4,9 @@
 // (`original`), so a save writes only what the person changed.
 
 import {
+  changedFields,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
+  utf8Bytes,
   type Routine,
   type RoutineFields,
   type RoutineSchedule,
@@ -13,7 +15,9 @@ import { Cron } from "croner";
 import {
   occurrences,
   parseCron,
+  scheduleWords,
   viewerZone,
+  zoneCity,
   zonedTime,
   type Cron as ParsedCron,
 } from "./schedule.ts";
@@ -27,6 +31,30 @@ export const MIN_GAP_MINUTES = 5;
 export const MAX_NAME_CHARS = 80;
 
 export type WhenKind = "daily" | "weekdays" | "days" | "every" | "once";
+
+export const SCHEDULE_KINDS: Array<[WhenKind, string]> = [
+  ["daily", "Every day"],
+  ["weekdays", "Weekdays"],
+  ["days", "Some days of the week"],
+  ["every", "Every few hours or minutes"],
+  ["once", "Once"],
+];
+
+export const WEEK_DAYS: Array<[number, string]> = [
+  [1, "Mon"],
+  [2, "Tue"],
+  [3, "Wed"],
+  [4, "Thu"],
+  [5, "Fri"],
+  [6, "Sat"],
+  [0, "Sun"],
+];
+
+/** Where the engine runs a routine, as its target: a new task each run, or the same task. */
+export const ENGINE_TARGETS: Array<[Routine["target"], string]> = [
+  ["isolated", "A new task each run"],
+  ["other", "The same task every time"],
+];
 
 export type Draft = {
   botId: string;
@@ -367,6 +395,19 @@ export type Problems = Partial<Record<"name" | "text" | "when" | "cron", string>
 const FLOOR = "Routines run at least 5 minutes apart.";
 const NEVER = "This never runs in the next eight years.";
 
+const VALID_TIME = /^([01]\d|2[0-3]):[0-5]\d$/u;
+
+function validDate(date: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(date)) return false;
+  const [year, month, day] = date.split("-").map(Number);
+  const parsed = new Date(Date.UTC(year!, month! - 1, day!));
+  return (
+    parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() + 1 === month &&
+    parsed.getUTCDate() === day
+  );
+}
+
 /** What stops a save, before any request is made (section 9). */
 export function problems(
   draft: Draft,
@@ -379,7 +420,7 @@ export function problems(
   else if (draft.name.trim().length > MAX_NAME_CHARS)
     out.name = `Keep the name to ${MAX_NAME_CHARS} characters.`;
   if (!draft.text.trim()) out.text = "Say what it should do.";
-  else if (new TextEncoder().encode(draft.text).length > MAX_ENGINE_ROUTINE_TEXT_BYTES)
+  else if (utf8Bytes(draft.text).length > MAX_ENGINE_ROUTINE_TEXT_BYTES)
     out.text = "This instruction is longer than a routine can hold. Shorten it to save a change.";
   if (draft.locked) return out;
   if (draft.cron.trim()) {
@@ -404,14 +445,13 @@ export function problems(
   }
   if (draft.when === "days" && draft.days.length === 0) out.when = "Choose at least one day.";
   if (draft.when === "once") {
-    if (!/^\d{4}-\d{2}-\d{2}$/u.test(draft.date)) out.when = "Choose a date.";
-    else if (!/^\d{2}:\d{2}$/u.test(draft.time)) out.when = "Choose a time.";
+    if (!validDate(draft.date)) out.when = "Choose a date.";
+    else if (!VALID_TIME.test(draft.time)) out.when = "Choose a time.";
     else {
       const at = scheduleOf(draft).at;
       if (!at || Date.parse(at) <= now) out.when = "Pick a time in the future.";
     }
-  } else if (draft.when !== "every" && !/^\d{2}:\d{2}$/u.test(draft.time))
-    out.when = "Choose a time.";
+  } else if (draft.when !== "every" && !VALID_TIME.test(draft.time)) out.when = "Choose a time.";
   return out;
 }
 
@@ -461,4 +501,76 @@ export function nextRuns(draft: Draft, now: number): number[] {
     nextRunAt: schedule.kind === "every" ? now + schedule.everyMs! : null,
   } as Routine;
   return occurrences(probe, now, now + 400 * DAY).slice(0, 3);
+}
+
+/** One-line summary of a saved schedule, with its zone city when named. */
+export function whenWords(fields: RoutineFields): string {
+  const words = scheduleWords(fields.schedule).text;
+  return fields.schedule.tz ? `${words}, ${zoneCity(fields.schedule.tz)}` : words;
+}
+
+/** The other version, with only the fields the person changed from their base put back. */
+export function mineOver(theirs: Draft, mine: { draft: Draft; base: RoutineFields }): Draft {
+  const changed = changedFields(mine.base, fieldsOfDraft(mine.draft));
+  const { when, time, days, count, unit, date, tz, cron, locked } = mine.draft;
+  return {
+    ...theirs,
+    ...(changed.includes("name") ? { name: mine.draft.name } : {}),
+    ...(changed.includes("text") ? { text: mine.draft.text } : {}),
+    ...(changed.includes("schedule")
+      ? { when, time, days, count, unit, date, tz, cron, locked }
+      : {}),
+    ...(changed.includes("delivery") ? { delivery: mine.draft.delivery } : {}),
+  };
+}
+
+/** The schedule's plain-language preview and next three times (automation.md section 9). */
+export function schedulePreview(
+  draft: Draft,
+  now: number,
+  on: string,
+): { text: string; hasNext: boolean } {
+  const tz = zoneOf(draft);
+  const viewer = viewerZone();
+  const schedule = scheduleOf(draft);
+  const next = nextRuns(draft, now);
+  const day = (ms: number) =>
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: schedule.kind === "every" ? viewer : tz,
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+    })
+      .format(ms)
+      .replace(",", "");
+  const clock = (ms: number, zone: string) =>
+    new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(
+      ms,
+    );
+  const words = scheduleWords(schedule);
+  const lead = words.written
+    ? `Runs as ${on} reads "${schedule.expr}", ${zoneCity(tz)} time`
+    : `Runs ${/^(Every|Weekdays|Weekends|Once)\b/u.test(words.text) ? words.text[0]!.toLowerCase() + words.text.slice(1) : `on ${words.text}`}${schedule.kind === "every" ? "" : `, ${zoneCity(tz)} time`}`;
+  if (next.length === 0) return { text: `${lead}.`, hasNext: false };
+  const zone = schedule.kind === "every" ? viewer : tz;
+  const firstDay = day(next[0]!);
+  const firstClock = clock(next[0]!, zone);
+  const first = `${firstDay}, ${firstClock}${zone !== viewer ? ` (${clock(next[0]!, viewer)} your time)` : ""}`;
+  let prevDay = firstDay;
+  let prevClock = firstClock;
+  const rest = next
+    .slice(1)
+    .map((ms) => {
+      const d = day(ms);
+      const t = clock(ms, zone);
+      const label = d === prevDay ? t : t !== prevClock ? `${d} ${t}` : d;
+      prevDay = d;
+      prevClock = t;
+      return label;
+    })
+    .join(", ");
+  return {
+    text: `${lead}. Next: ${first}${rest ? `, then ${rest}` : ""}.`,
+    hasNext: true,
+  };
 }

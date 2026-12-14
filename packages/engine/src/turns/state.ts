@@ -82,6 +82,7 @@ export const toTurn = (row: Row): Turn => ({
   ...handoffsOfRow(row),
   ...retryOfRow(row),
   ...(row.retry_of == null ? {} : { retryOf: String(row.retry_of) }),
+  ...(row.works_on == null ? {} : { worksOn: String(row.works_on) }),
 });
 
 /** A row's retry, without the parts it does not have. */
@@ -254,7 +255,7 @@ export function turnView(db: DatabaseSync): TurnView {
     unfinishedTurns: () =>
       db
         .prepare(
-          `${TURNS} WHERE status = 'running' OR (status = 'queued' AND NOT EXISTS (
+          `${TURNS} WHERE status = 'running' OR (status = 'queued' AND works_on IS NULL AND NOT EXISTS (
              SELECT 1 FROM effects WHERE effects.kind = 'turn.start' AND effects.status = 'pending'
                AND json_extract(effects.payload_json, '$.turnId') = turns.id))
            ORDER BY rowid`,
@@ -313,17 +314,34 @@ const value = (event: StoredEvent, key: string): string => {
 
 const orNullValue = (event: StoredEvent, key: string): unknown => event.payload[key] ?? null;
 
-/** A turn for the message, waiting in its task's lane. */
+/**
+ * A turn for the message, waiting in its task's lane. Sent for a machine bots work on, it is bound
+ * to that machine and to the subscription its bot runs on now.
+ */
 export function queueTurn(
   db: DatabaseSync,
   event: StoredEvent,
   turnId: string,
   messageId: string,
 ): void {
+  const bot = db
+    .prepare(
+      `SELECT bots.works_on, bots.subscription FROM tasks JOIN bots ON bots.id = tasks.bot_id
+       WHERE tasks.id = ?`,
+    )
+    .get(event.taskId);
+  const worksOn = bot?.works_on ?? null;
   db.prepare(
-    `INSERT INTO turns (id, task_id, message_id, status, created_at)
-     VALUES (?, ?, ?, 'queued', ?)`,
-  ).run(turnId, event.taskId, messageId, event.occurredAt);
+    `INSERT INTO turns (id, task_id, message_id, status, created_at, works_on, subscription_id)
+     VALUES (?, ?, ?, 'queued', ?, ?, ?)`,
+  ).run(
+    turnId,
+    event.taskId,
+    messageId,
+    event.occurredAt,
+    worksOn,
+    worksOn === null ? null : (bot?.subscription ?? null),
+  );
   // A message that could not steer the turn it was sent to gets a turn of its own.
   db.prepare(
     `UPDATE messages SET status = 'sent', turn_id = NULL, calls_before = NULL

@@ -63,14 +63,31 @@ export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
-/** A transport call's options, with the signal only when there is one. */
-export function callOptions(timeoutMs: number, signal: StopSignal | undefined): CallOptions {
-  return signal === undefined ? { timeoutMs } : { timeoutMs, signal };
+/** A transport call's options, with the signal and `onCheck` only when there are. */
+export function callOptions(
+  timeoutMs: number,
+  signal: StopSignal | undefined,
+  onCheck?: (link: string) => void,
+): CallOptions {
+  return {
+    timeoutMs,
+    ...(signal === undefined ? {} : { signal }),
+    ...(onCheck === undefined ? {} : { onCheck }),
+  };
 }
 
 /** An answer that ended by itself, whole: never one that timed out, was cut or never started. */
 export function isWhole(answer: Answer): answer is Answer & { code: number } {
   return answer.code !== null && !answer.timedOut && !answer.cut;
+}
+
+/**
+ * Clears a Tailscale SSH check once the call that asked came back whole with a code of the box's:
+ * the check was answered, whatever the command said. An answer that timed out, was cut or is
+ * ssh's own failure leaves it standing.
+ */
+export function answered(answer: Answer, onCheck: ((link: string | null) => void) | undefined) {
+  if (isWhole(answer) && answer.code !== 255) onCheck?.(null);
 }
 
 /** `sh`'s exit code when the program it is told to run is not there. */

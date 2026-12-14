@@ -2,7 +2,15 @@
 // matter, that prints what the package needs one `key=length:value` a line. Only the home folder,
 // the user's name and the engine's version are kept, each checked against its pattern.
 import { boxNamed } from "./box.ts";
-import { callOptions, isHome, isVersion, isWhole, shellQuote, USER_PATTERN } from "./checks.ts";
+import {
+  answered,
+  callOptions,
+  isHome,
+  isVersion,
+  isWhole,
+  shellQuote,
+  USER_PATTERN,
+} from "./checks.ts";
 import type { EngineFound, LookResult, StopSignal, Transport } from "./transport.ts";
 
 /** Where the engine's program is, under the box's home. */
@@ -75,12 +83,14 @@ const MACHINES: Readonly<Record<string, "arm64" | "x64">> = {
 export async function look(
   transport: Transport,
   name: string,
-  options: { signal?: StopSignal } = {},
+  options: { signal?: StopSignal; onCheck?: (link: string | null) => void } = {},
 ): Promise<LookResult> {
+  const { onCheck } = options;
   const box = boxNamed(transport, name);
   if (box === null) return { state: "bad-name" };
-  const call = callOptions(LOOK_TIMEOUT_MS, options.signal);
+  const call = callOptions(LOOK_TIMEOUT_MS, options.signal, onCheck);
   const answer = await box.run(LOOK_COMMAND, call);
+  answered(answer, onCheck);
   if (!isWhole(answer) || answer.code === 255) return { state: "look-failed" };
   const lines = readLines(answer.stdout);
   if (lines === null) return { state: "look-failed" };
@@ -88,6 +98,7 @@ export async function look(
   if (system === undefined) {
     if (lines.size > 0 || answer.code === 0) return { state: "look-failed" };
     const probe = await box.run(WINDOWS_PROBE, call);
+    answered(probe, onCheck);
     const windows = isWhole(probe) && probe.code === 0 && WINDOWS_ANSWER.test(probe.stdout);
     return { state: windows ? "windows" : "look-failed" };
   }

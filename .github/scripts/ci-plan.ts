@@ -181,6 +181,8 @@ export const WINDOWS_PATHS = [
   "apps/desktop/packaging/**",
   "apps/desktop/resources/**",
   "apps/desktop/test/update/**",
+  "apps/desktop/test/engine-utility.test.ts",
+  "apps/desktop/test/engine-process.test.ts",
   "apps/desktop/test/fixtures/local-gateway.ts",
   "apps/desktop/test/local-connect.test.ts",
   "apps/desktop/test/settings-reader.test.ts",
@@ -241,7 +243,7 @@ export const ENGINE_PATHS = [
 /** The iPhone app: ios.yml tests it. Nothing the desktop jobs run imports it. */
 export const MOBILE_PATHS = ["apps/mobile/**"];
 
-/** The engine and the packages only it uses. The screenshot fixture loads two of their files. */
+/** The engine and the packages only it uses. The screenshot fixture also loads their visual dependencies below. */
 export const ENGINE_PACKAGE_PATHS = [
   "packages/engine/**",
   "packages/agents/**",
@@ -257,6 +259,12 @@ export const ENGINE_PACKAGE_PATHS = [
 export const VISUAL_ENGINE_PATHS = [
   "packages/engine/package.json",
   "packages/engine/src/wire/frames.ts",
+  // The fixture builds the same page runtime as the desktop and web apps.
+  "packages/engine/pages/build.ts",
+  "packages/engine/pages/display.js",
+  "packages/engine/pages/worker.js",
+  "packages/engine/pages/preview.js",
+  "packages/engine/pages/react.js",
   "packages/agents/package.json",
   "packages/agents/src/text.ts",
   // Where your bots live's pictures list machines with the real grouping (found.ts).

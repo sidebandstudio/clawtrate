@@ -33,6 +33,7 @@ import {
   type RunState,
 } from "./presentation/summary.ts";
 import { isUnread, unreadSeenOf, type SeenMap } from "../../../packages/ui/src/unread.ts";
+import { sortTasksPinnedFirst } from "../../../packages/ui/src/task-menu.ts";
 import { listedThreads } from "../../../packages/ui/src/thread-links.ts";
 
 export type BotRow = {
@@ -120,7 +121,7 @@ export function botRow(
   const time = botTime(tasks, summary, now);
   const spoken = unknown
     ? [bot.name, bot.theme].filter(Boolean).join(", ")
-    : botLabel(bot, tasksUnderBot(tasks).length, summary, {
+    : botLabel(bot, tasks.length, summary, {
         primary: bot.isDefault,
         label: bot.theme,
       });
@@ -225,9 +226,9 @@ export function keptAfterOpening(
   return kept === botId || leftOut ? botId : null;
 }
 
-/** On the unfolded Duo the bot's own row comes before its tasks. */
+/** On the unfolded Duo the bot's own row comes before its tasks; pinned tasks come first. */
 export function tasksForBotList(bot: Bot, tasks: readonly Task[], includeMain: boolean): Task[] {
-  const listed = tasksUnderBot(tasks);
+  const listed = sortTasksPinnedFirst(tasksUnderBot(tasks));
   return includeMain
     ? [{ ...botMainConversation(bot.id, tasks), title: bot.name, pinned: false }, ...listed]
     : listed;

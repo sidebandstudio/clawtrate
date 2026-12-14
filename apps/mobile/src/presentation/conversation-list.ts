@@ -14,6 +14,7 @@ export type ConversationRow = {
   key: string;
   bot: Bot;
   nested: boolean;
+  pinned: boolean;
   title: string;
   preview: string | null;
   time: string;
@@ -63,6 +64,7 @@ export function conversationRows(
       key: task.key,
       bot,
       nested: index !== 0,
+      pinned: task.pinned === true,
       preview:
         row.state === "waiting"
           ? actionWords.PHRASES.waitingForYou

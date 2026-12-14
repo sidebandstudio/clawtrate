@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -13,6 +15,7 @@ import {
 import { connect as connectSocket, createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { Writable } from "node:stream";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { ScriptedAgent, type AgentAdapter } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -57,7 +60,8 @@ import {
   type TunnelStarter,
 } from "../src/tunnel/tunnel.ts";
 import type { ServerOwner } from "../src/server.ts";
-import { connect, manualClock, SECRET } from "./socket.ts";
+import { FILE_NOT_REMOVED_LINE } from "../src/tools/files.ts";
+import { connect, manualClock, SECRET, type Frame, type Peer } from "./socket.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { SERVICE_ENV } from "../src/service.ts";
 import { Refusal, refusalJson, refusalOf } from "../src/refusal.ts";
@@ -385,6 +389,163 @@ describe("serve", () => {
     expect(await peer.next()).toMatchObject({ id: "s-1", ok: false, reason: "not allowed" });
     expect(serving.launches).toEqual([]);
   });
+});
+
+describe("serve's output", () => {
+  /** The engine's package: a process started in it imports `@clawtrate/agents` as the engine does. */
+  const ENGINE_PACKAGE = fileURLToPath(new URL("..", import.meta.url));
+
+  /**
+   * `serve` in a process of its own, as `clawtrate-engine serve` runs it, writing to the process's
+   * own standard output, with the scripted agent as `codex` and the tests' owner's secret. It stops
+   * once its standard input ends. What it says on each output is kept, and `alive` waits for a
+   * step, failing with how the process ended if it ends first.
+   */
+  function serveProcess(personHome: string, home: string, port: number) {
+    const source = [
+      'import { ScriptedAgent } from "@clawtrate/agents";',
+      "const { runServe } = await import(process.env.CLAWTRATE_SERVE_SOURCE);",
+      "const { CLAWTRATE_HOME: home, CLAWTRATE_PORT: port, CLAWTRATE_PERSON: personHome } = process.env;",
+      "const stop = new AbortController();",
+      'process.stdin.on("end", () => stop.abort()).resume();',
+      "const { closed } = await runServe({",
+      '  argv: ["--home", home, "--port", port],',
+      '  agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),',
+      '  env: { ENGINE_TEST: "yes" },',
+      "  personHome,",
+      "  platform: process.platform,",
+      '  setUp: { start: () => { throw new Error("Nothing is set up here."); }, home: personHome },',
+      "  stdout: process.stdout,",
+      "  stop: stop.signal,",
+      "  makeSecret: () => process.env.CLAWTRATE_SECRET,",
+      "});",
+      "await closed;",
+      "process.exit(0);",
+    ].join("\n");
+    const child = spawn(process.execPath, ["--input-type=module", "-e", source], {
+      cwd: ENGINE_PACKAGE,
+      env: {
+        ...process.env,
+        CLAWTRATE_SERVE_SOURCE: pathToFileURL(join(ENGINE_PACKAGE, "src", "serve.ts")).href,
+        CLAWTRATE_HOME: home,
+        CLAWTRATE_PORT: String(port),
+        CLAWTRATE_PERSON: personHome,
+        CLAWTRATE_SECRET: SECRET,
+      },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const said = { out: "", err: "" };
+    child.stdout.on("data", (data: Buffer) => (said.out += String(data)));
+    child.stderr.on("data", (data: Buffer) => (said.err += String(data)));
+    const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
+      child.once("close", (code, signal) => resolve({ code, signal })),
+    );
+    onTestFinished(async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await ended;
+    });
+    const alive = <T>(step: Promise<T>): Promise<T> =>
+      Promise.race([
+        step,
+        ended.then(({ code, signal }) => {
+          throw new Error(`serve ended (${code ?? signal}): ${said.err}`);
+        }),
+      ]);
+    return { child, said, ended, alive };
+  }
+
+  let ids = 0;
+  /** Sends `frame` with an id of its own; the result or answer for it. */
+  async function answered(peer: Peer, frame: Frame): Promise<Frame> {
+    const id = `o-${++ids}`;
+    peer.send({ ...frame, id });
+    for (;;) {
+      const got = await peer.next();
+      if ((got.t === "result" || got.t === "answer") && got.id === id) return got;
+    }
+  }
+
+  const made = (result: Frame): string => (result.made as string[])[0] as string;
+
+  /** A file put in one piece into the task: the end's answer. */
+  async function putFile(peer: Peer, taskId: string, name: string, bytes: Buffer) {
+    const begun = await answered(peer, {
+      t: "call",
+      kind: "file.put.begin",
+      payload: { taskId, name, size: bytes.length },
+    });
+    const { uploadId } = begun.value as { uploadId: string };
+    const piece = { uploadId, offset: 0, bytes: bytes.toString("base64") };
+    expect(
+      await answered(peer, { t: "call", kind: "file.put.piece", payload: piece }),
+    ).toMatchObject({ ok: true });
+    return answered(peer, { t: "call", kind: "file.put.end", payload: { uploadId } });
+  }
+
+  const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
+
+  /** Resolves once `ready` holds, looking every few milliseconds. */
+  async function settled(ready: () => boolean): Promise<void> {
+    while (!ready()) await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+
+  it("goes on once the reader of its output has closed, having said a file it can't remove once a sweep", async () => {
+    const { personHome, home } = homes();
+    // A folder named as a stored file no task holds: no system removes it as a file, so each sweep
+    // of the engine's own process is refused, with no stand-in.
+    const folder = join(home, "files", "f".repeat(64));
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "inside.txt"), "made-up\n");
+    const port = await freePort();
+    const serving = serveProcess(personHome, home, port);
+    const { said, alive } = serving;
+    // Its start's sweep says the line once, with nothing of the folder, before the lines it always
+    // says.
+    const started = [
+      FILE_NOT_REMOVED_LINE,
+      `The engine is running in ${home}.`,
+      `It listens on 127.0.0.1:${port}.`,
+      `To let a device in, run: clawtrate-engine pair --home ${home}`,
+      "",
+    ].join("\n");
+    await alive(settled(() => said.out.length >= started.length));
+    expect(said.out).toBe(started);
+    // Then the reader closes, and each line written there after fails in the system's own pipe.
+    const closed = new Promise((resolve) => serving.child.stdout.once("close", resolve));
+    serving.child.stdout.destroy();
+    await closed;
+
+    const peer = await alive(connect(port));
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    expect(await alive(peer.next())).toMatchObject({ t: "welcome" });
+    const command = (kind: string, payload: Frame) =>
+      alive(answered(peer, { t: "command", kind, payload }));
+    const botId = made(await command("bot.create", { name: "Ada", job: "Helps.", agent: "codex" }));
+    peer.send({ t: "follow", stream: "shell" });
+    for (;;) {
+      const frame = await alive(peer.next());
+      const bots = frame.t === "shell" ? (frame.bots as Frame[]) : [];
+      if (bots.some((bot) => bot.id === botId && bot.status === "ready")) break;
+    }
+    peer.send({ t: "unfollow", stream: "shell" });
+    const taskId = made(await command("task.create", { botId, title: "Plan" }));
+    const [one, two, three] = ["one", "two", "three"].map((word) =>
+      Buffer.from(`made-up notes ${word}\n`),
+    ) as [Buffer, Buffer, Buffer];
+    // Each upload's end sweeps, and so does the delete.
+    expect(await alive(putFile(peer, taskId, "one.txt", one))).toMatchObject({ ok: true });
+    expect(await alive(putFile(peer, taskId, "two.txt", two))).toMatchObject({ ok: true });
+    expect(await command("task.delete", { taskId })).toMatchObject({ ok: true });
+    const other = made(await command("task.create", { botId, title: "Next" }));
+    expect(await alive(putFile(peer, other, "three.txt", three))).toMatchObject({ ok: true });
+    // The deleted task's files went, the folder stays whole and the last upload's file is kept.
+    expect(readdirSync(join(home, "files")).sort()).toEqual([sha256(three), "f".repeat(64)].sort());
+    expect(readdirSync(folder)).toEqual(["inside.txt"]);
+    // It stops when asked, as it always did, with nothing said on standard error.
+    serving.child.stdin.end();
+    expect(await serving.ended).toEqual({ code: 0, signal: null });
+    expect(said.err).toBe("");
+  }, 60_000);
 });
 
 describe("serve as root", () => {

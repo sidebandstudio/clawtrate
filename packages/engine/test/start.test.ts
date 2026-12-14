@@ -11,7 +11,7 @@ import {
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { PassThrough } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
@@ -20,9 +20,10 @@ import {
   type AgentCapabilities,
   type ScriptStep,
 } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { MAX_SECRET_BYTES, parseEngineArgs, readSecret, runEngine } from "../src/bin.ts";
+import { logTo } from "../src/start.ts";
 import {
   ENGINE_RULES,
   HomeInUseError,
@@ -647,5 +648,97 @@ describe("the engine's command", () => {
     const { closed, home } = await run(stdin);
     await closed;
     await (await start(home, scripted([]).agents)).engine.close();
+  });
+});
+
+describe("the engine's log on an output", () => {
+  /**
+   * An output that takes each write only once the test lets it, as one whose reader has stalled:
+   * `flush` lets them all go, and `fail` fails the one it holds as a closed pipe does.
+   */
+  function stalledOutput() {
+    const held: ((error?: Error) => void)[] = [];
+    const written: string[] = [];
+    const out = new Writable({
+      write(chunk, _encoding, callback) {
+        held.push((error) => {
+          if (error === undefined) written.push(String(chunk));
+          callback(error);
+        });
+      },
+    });
+    return {
+      out,
+      written,
+      flush: () => {
+        while (held.length > 0) held.shift()!();
+      },
+      fail: () =>
+        held.shift()!(Object.assign(new Error("write EPIPE"), { code: "EPIPE", syscall: "write" })),
+    };
+  }
+
+  /** Resolves after the stream's callbacks and events queued now have run. */
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  /** Each warning the process emits until the test ends, kept in place of said. */
+  function warnings(): unknown[] {
+    const emitted: unknown[] = [];
+    const spy = vi
+      .spyOn(process, "emitWarning")
+      .mockImplementation((warning: string | Error) => void emitted.push(String(warning)));
+    onTestFinished(() => spy.mockRestore());
+    return emitted;
+  }
+
+  it("keeps one listener on its output however many lines wait, for every log on it, and none once they're written", async () => {
+    const warned = warnings();
+    const { out, written, flush } = stalledOutput();
+    const [one, two] = [logTo(out), logTo(out)];
+    const lines = Array.from({ length: 24 }, (_, index) => `line ${index}`);
+    // A burst in one turn, two logs taking turns, while the reader takes none of it.
+    for (const [index, line] of lines.entries()) (index % 2 === 0 ? one : two)(line);
+    expect(out.listenerCount("error")).toBe(1);
+    // Lines on later turns, still waiting.
+    await settle();
+    one("later");
+    expect(out.listenerCount("error")).toBe(1);
+    flush();
+    await settle();
+    expect(written).toEqual([...lines, "later"].map((line) => `${line}\n`));
+    expect(out.listenerCount("error")).toBe(0);
+    expect(warned).toEqual([]);
+  });
+
+  it("drops what a stalled output then fails, and leaves the output's own listener to hear it", async () => {
+    const warned = warnings();
+    const { out, written, fail } = stalledOutput();
+    const heard: unknown[] = [];
+    out.on("error", (error) => heard.push((error as NodeJS.ErrnoException).code));
+    const log = logTo(out);
+    for (const line of ["one", "two", "three"]) log(line);
+    expect(out.listenerCount("error")).toBe(2);
+    fail();
+    await settle();
+    // The output's error reaches the listener that was there first, once; the log's goes with it.
+    expect(heard).toEqual(["EPIPE"]);
+    expect(out.listenerCount("error")).toBe(1);
+    // Nothing more is written to the failed output, and nothing is thrown.
+    log("four");
+    await settle();
+    expect(written).toEqual([]);
+    expect(out.listenerCount("error")).toBe(1);
+    expect(warned).toEqual([]);
+  });
+
+  it("drops a line whose write throws, and leaves no listener on the output", () => {
+    const out = new Writable({ write: (_chunk, _encoding, callback) => callback() });
+    out.write = () => {
+      throw new Error("The output can't take it.");
+    };
+    const log = logTo(out);
+    expect(() => log("one")).not.toThrow();
+    expect(() => log("two")).not.toThrow();
+    expect(out.listenerCount("error")).toBe(0);
   });
 });

@@ -88,6 +88,23 @@ describe("the plan", () => {
     // The screenshot fixture loads the engine's wire, so a change to it redraws.
     expect(pr(["packages/engine/src/wire/frames.ts"])).toEqual({ ...engineOnly, visual: true });
     expect(pr(["packages/agents/src/text.ts"])).toEqual({ ...engineOnly, visual: true });
+    for (const pageFile of tracked("packages/engine/pages/*")) {
+      expect(pr([pageFile])).toEqual({ ...engineOnly, visual: true });
+    }
+  });
+
+  it("runs the Windows job for the desktop app's engine process and the suites of it that job runs", () => {
+    const desktop = { ...ALL, macos: false, engine: false };
+    expect(pr(["apps/desktop/test/engine-process.test.ts"])).toEqual(desktop);
+    expect(pr(["apps/desktop/test/engine-utility.test.ts"])).toEqual(desktop);
+    // The macos job packages the app, so its code brings that in too.
+    expect(pr(["apps/desktop/src/engine/process.ts"])).toEqual({ ...desktop, macos: true });
+    expect(pr(["apps/desktop/src/engine/utility.ts"])).toEqual({ ...desktop, macos: true });
+    // A suite the Windows job doesn't run leaves it out.
+    expect(pr(["apps/desktop/test/engine-runtime.test.ts"])).toEqual({
+      ...desktop,
+      windows: false,
+    });
   });
 
   it("runs every job but those its own lists leave out for a shared file", () => {

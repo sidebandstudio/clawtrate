@@ -44,6 +44,7 @@ import {
   parseThreadLinkMarkdown,
   sameStamp,
   THREAD_LINK_WORDS,
+  unansweredSend,
   withThreadLinks,
   type Bot,
   type ConnectionState,
@@ -75,7 +76,7 @@ import {
   type AccessibilityActionInfo,
 } from "react-native";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
-import { currentRun, sendName } from "../../../../packages/ui/src/live.ts";
+import { currentRun, sendName, unconfirmedNewTask } from "../../../../packages/ui/src/live.ts";
 import {
   chosenText,
   leadingCommand,
@@ -192,8 +193,16 @@ export const TASK_LINKS_OFFLINE = "Tasks go with a message once you reconnect.";
 /** The chips' tasks a send links, only when there are any: a send without chips is unchanged. */
 const linksOf = (linkKeys: string[]) => (linkKeys.length > 0 ? { linkKeys } : {});
 
+/** What the composer says above its field of a send or a Stop that didn't go as asked. */
+export type ComposerNotice = {
+  title: string;
+  reason: string;
+  answer?: { id: string; words: string };
+};
+
 export function Composer({
   bot,
+  firstMessage,
   taskKey,
   transcript,
   connected,
@@ -211,11 +220,23 @@ export function Composer({
   outside,
   replyPreview,
   fieldLines,
+  notice: kept = null,
+  onNotice,
   onSent,
   onCreated,
   onStarted,
-}: {
-  bot: Bot;
+}: (
+  | { bot: Bot; firstMessage?: never }
+  | {
+      bot?: never;
+      firstMessage: {
+        name: string;
+        disabled: string | null;
+        busy: boolean;
+        send: (text: string) => void;
+      };
+    }
+) & {
   /** The task it sends to; null for a new task, which the first message creates. */
   taskKey: string | null;
   transcript: Transcript | undefined;
@@ -254,6 +275,12 @@ export function Composer({
   replyPreview?: ReactNode;
   /** How many draft lines can fit before the field itself should scroll. */
   fieldLines?: number | undefined;
+  /**
+   * The notice as the screen keeps it (`onNotice`): it outlives the composer while the connection
+   * is down, when a lost answer ends.
+   */
+  notice?: ComposerNotice | null;
+  onNotice?: (notice: ComposerNotice | null) => void;
 }) {
   const { client, send, redact, readOn, drafts, attached, questions, sample, work } = useRuntime();
   const links = useContext(ThreadLinksContext);
@@ -286,11 +313,8 @@ export function Composer({
     () => answer && questions.get(entryKey).sending,
   );
   const [focused, setFocused] = useState(false);
-  const [notice, setNotice] = useState<{
-    title: string;
-    reason: string;
-    answer?: { id: string; words: string };
-  } | null>(null);
+  const [notice, setNotice] = useState(kept);
+  useEffect(() => onNotice?.(notice), [onNotice, notice]);
   // One send at a time: while one is handed over, another press does nothing.
   const sending = useRef(false);
   // A Send pressed while it waits (`wait`): where, and the words and files it was pressed for.
@@ -329,12 +353,13 @@ export function Composer({
       : chosenMode && chosenMode.run === run?.id
         ? chosenMode
         : null;
-  const view = composerView(transcript, bot.name, connected, answersHere, chosen?.mode ?? null);
+  const name = bot ? bot.name : firstMessage.name;
+  const view = composerView(transcript, name, connected, answersHere, chosen?.mode ?? null);
   const pending =
     connection.engine &&
     (transcript?.questions.some((card) => card.status === "pending") ||
       transcript?.approvals.some((card) => card.status === "pending"));
-  const placeholder = answer ? "Your answer" : pending ? `Ask ${bot.name}` : view.placeholder;
+  const placeholder = answer ? "Your answer" : pending ? `Ask ${name}` : view.placeholder;
   // What a press of Send now is for: it goes so, or is pressed again (`sendsAs`).
   const pressedAs: SendAs = { mode: view.mode, chosen, run: run?.id ?? null };
   // The task's history, as shown, was read from the gateway its messages go to.
@@ -405,6 +430,7 @@ export function Composer({
       ? Math.min(selection.end, text.length)
       : null;
   const typed =
+    bot &&
     !sample &&
     !questionId &&
     focused &&
@@ -418,7 +444,7 @@ export function Composer({
   const menu = useMenuRead(taskKey, draftKey, at?.trigger ?? null, skill.hello, skill.writes);
   const slashRows = at?.trigger === "/" ? menu.rows : null;
   const menuRows =
-    menu.rows && at?.trigger === "@" && links && links.gatewayId === connection.gatewayId
+    bot && menu.rows && at?.trigger === "@" && links && links.gatewayId === connection.gatewayId
       ? atMenuRows(
           menu.rows,
           bot.id,
@@ -494,7 +520,7 @@ export function Composer({
   // Try again only for the run Stop stops now, on the gateway the chat was opened on.
   const stoppable = wait === null ? (view.stoppable?.id ?? null) : null;
   const notices: Notice[] = [
-    ...stopNotices(transcript, bot.name, dismissedStops, stoppable),
+    ...stopNotices(transcript, name, dismissedStops, stoppable),
     ...(notice &&
     (!notice.answer || (notice.answer.id === answer?.id && notice.answer.words === text))
       ? [{ id: "composer", ...notice }]
@@ -547,7 +573,8 @@ export function Composer({
   /** Send, as it says now, or as `as` says: an idle sheet's Send is a Send. */
   const commandRefusal = tasksRefusal(chip ? [chip] : [], taskKeys.length, text, slashRows);
   const sendReason =
-    questionId && !answer
+    firstMessage?.disabled ??
+    (questionId && !answer
       ? "This question is unavailable. Close the preview to send a message."
       : answer
         ? answering || answer.submitting
@@ -557,7 +584,7 @@ export function Composer({
             : null
         : skill.pendingChip
           ? `Waiting for ${engineMachine(connection) ?? "the gateway"} to confirm the skill change.`
-          : (commandRefusal ?? attach.view.sendReason);
+          : (commandRefusal ?? attach.view.sendReason));
   const sendAnswer = async (card: QuestionCard) => {
     const state = client.store.get();
     if (!state.connection.canAnswer || sendWait(opened, state) !== null) return;
@@ -597,6 +624,7 @@ export function Composer({
   const submit = (as: SendAs = pressedAs) => {
     if (!hasContent || sending.current || sendReason !== null) return;
     setClosed(true);
+    if (firstMessage) return firstMessage.send(text);
     if (answer) return void sendAnswer(answer);
     if (connection.engine && drafts.questionId(draftKey)) return;
     if (wait !== null) {
@@ -637,7 +665,7 @@ export function Composer({
       let refusal = commandRefusal;
       if (refusal === null) {
         // A new task has no metadata of its own yet. Read commands from a listed task.
-        const known = links?.tasks.find((task) => task.botId === bot.id) ?? links?.tasks[0];
+        const known = links?.tasks.find((task) => task.botId === bot?.id) ?? links?.tasks[0];
         const rows = taskKey
           ? await send({ type: "readComposerMenu", key: taskKey, trigger: "/" })
           : known
@@ -689,6 +717,7 @@ export function Composer({
     chosen: ReplyTarget | null,
     as: SendAs,
   ) => {
+    if (!bot) return;
     sending.current = true;
     const where = draftKey;
     if ((commandRefusal || needsCommandRead) && !(await confirmTaskCommand(W.notSent))) {
@@ -760,9 +789,12 @@ export function Composer({
         onCreated?.(key);
       }
     } catch (error) {
+      // Sent, and no answer came: it stays in the chat, on its way, and isn't given back to be
+      // sent twice.
+      if (unansweredSend(error)) held.release();
       // A creation core keeps says itself what became of it, with its ways on (`NewTask`); one
       // that Use another gateway overtook brings nothing back.
-      if (!held.tracked() && !(error instanceof Forgotten)) {
+      else if (!held.tracked() && !(error instanceof Forgotten)) {
         // The words come back first in the field, with their chip, in the same store change.
         held.back();
         setNotice({
@@ -811,7 +843,7 @@ export function Composer({
    * takes none, so the menu doesn't offer it with files.
    */
   const startNewTask = async () => {
-    if (!hasContent || sending.current || skill.pendingChip || attach.count > 0) return;
+    if (!bot || !hasContent || sending.current || skill.pendingChip || attach.count > 0) return;
     if (wait !== null)
       return setNotice({ title: M.notStarted, reason: waitWords(wait, connection) });
     sending.current = true;
@@ -859,8 +891,16 @@ export function Composer({
             each.label === null,
         );
       if (refused) void send({ type: "dismissCreation", creationId: refused.id }).catch(() => {});
+      // Sent, and no answer came: the new task may hold it, so it isn't given back to go twice.
+      if (unansweredSend(error)) {
+        held.release();
+        const unconfirmed = unconfirmedNewTask(error, bot.name);
+        // It ends while the connection is down, and this composer with it.
+        onNotice?.(unconfirmed);
+        setNotice(unconfirmed);
+      }
       // Not asked of the gateway: back first in the field. Refused, they already are.
-      if (!held.tracked()) {
+      else if (!held.tracked()) {
         held.back();
         setNotice({ title: M.notStarted, reason: refusalWords(error, redact) });
       } else {
@@ -1098,7 +1138,7 @@ export function Composer({
       )}
       {at && (
         <ComposerMenu
-          bot={bot.name}
+          bot={name}
           trigger={at.trigger}
           query={at.query}
           rows={menuRows?.filter(skill.available) ?? null}
@@ -1168,6 +1208,7 @@ export function Composer({
         <TextInput
           ref={field}
           testID="composer-field"
+          editable={!firstMessage?.busy}
           // VoiceOver names the empty field by its placeholder; a label too would say it twice.
           placeholder={redact(placeholder)}
           placeholderTextColor={c["text-faint"]}
@@ -1249,7 +1290,7 @@ export function Composer({
         {view.stoppable && (
           <Round
             testID="stop"
-            label={redact(`Stop ${bot.name}`)}
+            label={redact(`Stop ${name}`)}
             fill="bg-bubble"
             onPress={() => stop(view.stoppable!)}
           >

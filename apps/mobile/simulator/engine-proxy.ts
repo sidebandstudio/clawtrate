@@ -2,12 +2,15 @@
 // listening) and restores at the same port. It passes WebSockets only: each connection's one
 // request is the socket's upgrade, whose head names the engine's address, in its Host and Origin,
 // instead of the proxy's, since the engine lets in only its own; after it come frames. A connection
-// that asks for anything else is closed unanswered.
+// that asks for anything else is closed unanswered. A check can hold what the engine sends the app.
 import { createServer, Socket, type Server } from "node:net";
 
 export class EngineProxy {
   #server: Server | null = null;
   readonly #sockets = new Set<Socket>();
+  /** Each connection's way from the engine to the app. */
+  readonly #links = new Set<[Socket, Socket]>();
+  #holding = false;
   readonly #target: number;
   port = 0;
   /**
@@ -18,6 +21,8 @@ export class EngineProxy {
   readonly heads: string[] = [];
   /** Each text message the app sent the engine through here, whole, in the order it came. */
   readonly sent: string[] = [];
+  /** Hold the next earlier page and everything behind it until the check lets them through together. */
+  holdHistory: Promise<void> | null = null;
 
   constructor(target: number) {
     this.#target = target;
@@ -43,11 +48,23 @@ export class EngineProxy {
     return this.#listen(this.port);
   }
 
+  /** What the engine sends the app waits here, in order, until `release`; the app's frames go. */
+  hold() {
+    this.#holding = true;
+    for (const [upstream, client] of this.#links) upstream.unpipe(client);
+  }
+
+  release() {
+    if (!this.#holding) return;
+    this.#holding = false;
+    for (const [upstream, client] of this.#links) upstream.pipe(client);
+  }
+
   /**
    * Reads the app's WebSocket frames as they pass, into `sent`: each frame masked, as a client's
    * are, and none compressed, as the engine offers no compression.
    */
-  #messages(): (chunk: Buffer) => void {
+  #messages(upstream: Socket): (chunk: Buffer) => void {
     let pending = Buffer.alloc(0);
     let parts: Buffer[] = [];
     let text = false;
@@ -81,7 +98,15 @@ export class EngineProxy {
         if (opcode !== 0 && opcode !== 1 && opcode !== 2) continue;
         parts.push(payload);
         if (!fin) continue;
-        if (text) this.sent.push(Buffer.concat(parts).toString("utf8"));
+        if (text) {
+          const message = Buffer.concat(parts).toString("utf8");
+          this.sent.push(message);
+          if (this.holdHistory && JSON.parse(message).kind === "task.history") {
+            upstream.pause();
+            void this.holdHistory.then(() => upstream.resume());
+            this.holdHistory = null;
+          }
+        }
         parts = [];
         text = false;
       }
@@ -118,14 +143,17 @@ export class EngineProxy {
         const head = sent.replaceAll(`127.0.0.1:${this.port}`, `127.0.0.1:${this.#target}`);
         upstream.write(Buffer.concat([Buffer.from(head, "latin1"), held.subarray(at)]));
         if (end >= 0) {
-          const read = this.#messages();
+          const read = this.#messages(upstream);
           read(held.subarray(at + 4));
           client.on("data", read);
         }
         client.pipe(upstream);
       };
       client.on("data", rename);
-      upstream.pipe(client);
+      const link: [Socket, Socket] = [upstream, client];
+      this.#links.add(link);
+      client.on("close", () => this.#links.delete(link));
+      if (!this.#holding) upstream.pipe(client);
     });
     this.#server = server;
     return new Promise<void>((resolve, reject) => {

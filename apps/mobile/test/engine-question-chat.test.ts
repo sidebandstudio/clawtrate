@@ -7,7 +7,7 @@
 // behind the turn until the card is answered. Every name and text is invented.
 
 import { toBase64 } from "@clawtrate/core";
-import type { ReactElement } from "react";
+import { cloneElement, type ReactElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as StripModule from "../src/components/Strip.tsx";
@@ -26,7 +26,7 @@ const native = vi.hoisted(() => ({ sheets: [] as Sheet[] }));
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
-  const motion = (await import("./animated-native.ts")).animatedNative();
+  const motion = (await import("./swipe-back-native.ts")).swipeBackNative();
   return {
     ...motion,
     View: "View",
@@ -180,10 +180,33 @@ async function asked(steps = ASKING, reply = false, file = false) {
     const draft = runtime.drafts.place(chat.me.client.state.connection, chat.key).key;
     runtime.attached.add(draft, [NOTES_FILE]);
   }
-  const drawn = await drawAppearing(chat, chatScreen(chat), { runtime, createNodeMock });
+  const screen = chatScreen(chat);
+  let split: boolean | undefined;
+  const drawn = await drawAppearing(
+    chat,
+    (state) =>
+      split === undefined
+        ? screen(state)
+        : cloneElement(screen(state), {
+            duo: true,
+            backSwipe: { page: "home", left: split ? 320 : 0 },
+            sidebar: split ? { hidden: false, toggle: () => {} } : undefined,
+          }),
+    { runtime, createNodeMock },
+  );
   // The bot's message drawn in its place, above the card.
   await settle(() => all(drawn.renderer, "turn-bot").length === 1);
-  return { chat, transcript, pickers, runtime, ...drawn };
+  return {
+    chat,
+    transcript,
+    pickers,
+    runtime,
+    ...drawn,
+    posture: (open: boolean) => {
+      split = open;
+      return drawn.appearance("light");
+    },
+  };
 }
 
 const all = (renderer: ReactTestRenderer, id: string) =>
@@ -219,6 +242,23 @@ const order = (renderer: ReactTestRenderer) =>
     )
     .map((node) => node.props.testID as string);
 describe("a bot's question card in a chat on the engine", () => {
+  it("F-555: folding keeps the same field, draft and answer target", async () => {
+    const { renderer, posture, chat, transcript, runtime } = await asked();
+    await posture(false);
+    await press(one(renderer, "question-own"));
+    const input = one(renderer, "composer-field");
+    await act(async () => input.props.onChangeText("Ridge trail"));
+    const key = runtime.drafts.place(chat.me.client.state.connection, chat.key).key;
+    for (const split of [true, false, true]) {
+      await posture(split);
+      expect(all(renderer, "back")).toHaveLength(split ? 0 : 1);
+      expect(all(renderer, "conversation-list-toggle")).toHaveLength(split ? 1 : 0);
+      expect(one(renderer, "composer-field")).toBe(input);
+      expect(input.props.value).toBe("Ridge trail");
+      expect(runtime.drafts.questionId(key)).toBe(transcript().questions[0]!.id);
+    }
+  });
+
   it("F-704 F-303: Own answer and Answer focus the one composer, which sends to the question", async () => {
     const { chat, renderer, appearance, runtime, transcript } = await asked();
     const field = () => one(renderer, "composer-field").props;

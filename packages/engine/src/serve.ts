@@ -17,7 +17,7 @@ import type { ImportFrom } from "./import/work.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import type { Computer } from "./situation.ts";
 import type { LanSetUp } from "./lan/lan.ts";
-import { startEngine, type Engine } from "./start.ts";
+import { logTo, startEngine, type Engine } from "./start.ts";
 import { addArgs, removeArgs } from "./tunnel/tailscale.ts";
 import { TUNNEL_NOT_AVAILABLE, type TunnelStarter } from "./tunnel/tunnel.ts";
 
@@ -210,7 +210,8 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     ...(pushUrl === undefined ? {} : { pushUrl }),
     ...(options.pushUnusable && { pushUnusable: true }),
     ...(options.trash && { trash: options.trash }),
-    log: (line) => void options.stdout.write(`${line}\n`),
+    // A line its output can't take, as once that output's reader has closed, ends nothing.
+    log: logTo(options.stdout),
   });
   const closed = new Promise<void>((resolve, reject) => {
     const close = (): void => void engine.close().then(resolve, reject);

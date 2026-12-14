@@ -155,6 +155,17 @@ describe("a machine's state row", () => {
   it("with a setup code: connected with a setup code, can't reach it, not connected with Paste a setup code", () => {
     expect(page(onCode())).toContain("Connected · with a setup code");
     expect(page(onCode({ status: "reconnecting" }))).toContain(">Try now<");
+    const stopped = page(
+      onCode({
+        status: "error",
+        error: { code: "MALFORMED", message: "", hint: null },
+        wait: { since: Date.now(), failed: 0, stopped: true },
+      }),
+    );
+    expect(stopped).toContain("Couldn't connect to studio.");
+    expect(stopped).toContain("Remove it and add it again with a new setup code.");
+    expect(stopped).not.toContain(">Try now<");
+    expect(stopped).toContain(">Remove studio from this Mac…<");
     const ended = page(onCode(ENDED));
     expect(ended).toContain("This Mac is no longer connected to studio");
     expect(ended).toContain(

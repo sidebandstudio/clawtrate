@@ -384,7 +384,17 @@ describe("holding a bot on Home", () => {
     const drawn = await draw(made);
     const main = made.chat.me.client.state.tasksByBot[made.otto]!.find((task) => task.isMain)!;
     const sheet = (await hold(drawn, "bot-otto"))!;
-    expect(sheet.options.options).toEqual(["New task", "Profile", "Copy link", "Cancel"]);
+    expect(sheet.options.options).toEqual([
+      "New task",
+      "Profile",
+      "Move to…",
+      "Move down",
+      "Copy link",
+      "Duplicate…",
+      "Share…",
+      "Hide from sidebar",
+      "Cancel",
+    ]);
     expect(one(drawn, "bot-otto").props.accessibilityActions).toContainEqual({
       name: "copy",
       label: "Copy link",

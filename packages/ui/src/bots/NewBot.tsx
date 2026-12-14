@@ -56,6 +56,7 @@ import {
   engineCreateLine,
   engineState,
   engineWaitLine,
+  FIRST_BOT_NAME,
   FIRST_BOT_RECONNECT_WAIT_MS,
   firstEffort,
   firstBotModel,
@@ -141,7 +142,7 @@ export function NewBot({
   const bridge = useBridge();
   const [draft, setDraftState] = useState<Draft>(() =>
     first
-      ? { ...freshDraft(), name: firstDraftFor(connection)?.name ?? "Juniper" }
+      ? { ...freshDraft(), name: firstDraftFor(connection)?.name ?? FIRST_BOT_NAME }
       : { ...freshDraft(), ...recall<Kept>(KEPT)?.draft },
   );
   // A kept draft without a job (from an earlier build) starts where the job is asked.
@@ -361,7 +362,7 @@ export function NewBot({
     else void bridge.send({ type: "retry" }).catch(() => {});
   };
 
-  const name = draft.name.trim() || (first ? "Juniper" : "New bot");
+  const name = draft.name.trim() || (first ? FIRST_BOT_NAME : "New bot");
   const providerOf = (value: string | null) =>
     accounts.accounts.find((a) => a.id === value)?.provider ?? null;
   const provider = first ? (firstChoice?.account.provider ?? null) : providerOf(draft.account);
@@ -707,7 +708,7 @@ export function NewBot({
                 className="input"
                 autoComplete="off"
                 maxLength={40}
-                placeholder="Juniper"
+                placeholder={FIRST_BOT_NAME}
                 value={draft.name}
                 disabled={preparing}
                 onChange={(event) => setDraft((was) => ({ ...was, name: event.target.value }))}
