@@ -120,6 +120,38 @@ describe("a bot's files on the engine", () => {
     expect((await read())[1]).toMatchObject({ tooLong: true, text });
   });
 
+  it("F-627: a cleared Personality is no job, and a save is held to that, not to the job before it", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me, "Ada", "Helps with the garden.");
+    const at = stamp(me.client);
+    const soul = async (content: string) => {
+      const [, read] = await me.apply({ type: "readBotInstructions", botId, stamp: at });
+      const write = { type: "writeBotInstruction", botId, name: "SOUL.md", stamp: at } as const;
+      await me.apply({ ...write, content, expectedHash: read!.hash });
+    };
+    const job = async () => (await me.apply({ type: "readBotJob", botId })).job;
+
+    // Nonblank text is the job as it is.
+    await soul("  Brisk and exact.\n\nKind.\n");
+    expect(await job()).toBe("  Brisk and exact.\n\nKind.");
+    await soul(" \n\t\n");
+    expect(await job()).toBeNull();
+    await soul("");
+    expect(await job()).toBeNull();
+
+    // A field that opened on the job before the clear is refused, and the clear stays.
+    const save = { type: "setBotJob", botId, job: "Weeds the beds.", stamp: at } as const;
+    await expect(
+      me.apply({ ...save, expected: jobDigest("  Brisk and exact.\n\nKind.") }),
+    ).rejects.toThrow(JOB_CHANGED);
+    const [, read] = await me.apply({ type: "readBotInstructions", botId, stamp: at });
+    expect(read).toMatchObject({ missing: false, text: "" });
+    // One that opened on no job saves.
+    await me.apply({ ...save, expected: jobDigest(null) });
+    expect(await job()).toBe("Weeds the beds.");
+  });
+
   it("saves a bot's picture held to the one Edit picture opened on, and deletes a bot with its files", async () => {
     const { address } = await engine([]);
     const me = await peer(address);

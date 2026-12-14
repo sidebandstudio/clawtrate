@@ -1,15 +1,4 @@
-/* Setting up: the components docs/design/setup.md adds, from
-   docs/design/prototype/css/setup.css, in the connection screen's column.
-   Every value is a token. */
-
-/* A step screen keeps the mark alone above its title, as the pairing screen does. */
-.s-mark {
-  display: block;
-  width: 44px;
-  height: 44px;
-  margin: 0 auto 14px;
-  border-radius: 13px;
-}
+/* Setting up: the top bar shared in the connection screen's column. Every value is a token. */
 
 .s-top {
   display: flex;
@@ -21,67 +10,4 @@
 .s-top .button {
   gap: 2px;
   padding: 0 12px 0 6px;
-}
-
-.s-title {
-  margin: 0 0 6px;
-  font-size: var(--text-lg);
-  font-weight: var(--weight-medium);
-  line-height: 1.3;
-  text-align: center;
-}
-
-.s-title:focus {
-  outline: none;
-}
-
-.s-lede {
-  margin: 0 0 var(--space-4);
-  font-size: var(--text-md);
-  line-height: 1.5;
-  color: var(--text-muted);
-  text-align: center;
-  text-wrap: balance;
-}
-
-.s-lede code {
-  font-family: var(--font-mono);
-  font-size: 0.92em;
-}
-
-.s-actions {
-  display: grid;
-  gap: var(--space-2);
-  margin-top: var(--space-4);
-}
-
-/* A pasted setup code (CodeScreens.tsx, §13): its label, the mono field of three lines, and the
-   line saying what the host found in it. */
-.s-code {
-  display: grid;
-  gap: var(--space-2);
-  text-align: left;
-}
-
-.s-code label {
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-}
-
-/* Over `.input` wherever the two stylesheets land in the bundle. */
-.input.s-code-field {
-  height: auto;
-  min-height: 0;
-  padding-block: var(--space-2);
-  border-radius: var(--radius-md);
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  line-height: 1.5;
-  resize: none;
-  word-break: break-all;
-}
-
-.s-code .s-code-line {
-  min-height: 1.5em;
-  margin: 0;
 }

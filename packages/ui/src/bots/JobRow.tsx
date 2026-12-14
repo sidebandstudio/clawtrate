@@ -5,9 +5,10 @@
 // Saving alone sends nothing.
 
 import {
+  JOB_CHANGED,
+  jobDigest,
   MAX_BOT_JOB_CHARS,
   isJobDocument,
-  jobDigest,
   NEEDS_A_JOB,
   type Bot,
   type ConnectionState,
@@ -62,17 +63,21 @@ export function JobRow({
   const bridge = useBridge();
   const online = connection.status === "connected";
   const [read, setRead] = useState<Read | null>(null);
-  const [editing, setEditing] = useState(false);
+  // The read the field opened on: its save is held to that job, never to one read since.
+  const [editing, setEditing] = useState<Read | null>(null);
+  // The read a save was refused over: the row opens no field on it, and reads the job again.
+  const [stale, setStale] = useState<Read | null>(null);
   const at = connection.connectedAt;
   useEffect(() => {
     if (!visible || !online) return;
     return readBotJob(bridge, bot.id, ({ job, stamp }) =>
       setRead({ botId: bot.id, at, job, stamp }),
     );
-  }, [bridge, bot.id, at, visible, online]);
+  }, [bridge, bot.id, at, visible, online, stale]);
   // A read counts for the bot and the connection it was made on.
   const shown = read?.botId === bot.id && read.at === at ? read : null;
-  const canEdit = canChangeJob(connection, info.readOnly) && shown !== null;
+  const open = editing?.botId === bot.id && editing.at === at ? editing : null;
+  const canEdit = canChangeJob(connection, info.readOnly) && shown !== null && shown !== stale;
   const value = shown?.job ?? null;
   const document = connection.engine && isJobDocument(value);
   const excerpt = useMemo(
@@ -102,29 +107,38 @@ export function JobRow({
                 </button>
               )}
             </div>
-          ) : editing && shown ? (
+          ) : open && shown ? (
             <InPlaceField
-              value={value ?? ""}
+              value={open.job ?? ""}
               label={`What ${bot.name} is for`}
               maxLength={MAX_BOT_JOB_CHARS}
               emptyWords={NEEDS_A_JOB}
               className="b-job-field"
               testId="bot-job-field"
               onSave={async (text) => {
-                const { job } = await bridge.invoke({
-                  type: "setBotJob",
-                  botId: bot.id,
-                  job: text,
-                  stamp: shown.stamp,
-                  ...(connection.engine ? { expected: jobDigest(shown.job) } : {}),
-                });
+                const { job } = await bridge
+                  .invoke({
+                    type: "setBotJob",
+                    botId: bot.id,
+                    job: text,
+                    stamp: open.stamp,
+                    expected: jobDigest(open.job),
+                  })
+                  .catch((error: unknown) => {
+                    // The desktop's IPC puts its own words before the host's.
+                    if (!(error instanceof Error && error.message.endsWith(JOB_CHANGED)))
+                      throw error;
+                    // The other edit stays: read it, so the field opens on it next time.
+                    setStale(shown);
+                    throw new Error(JOB_CHANGED);
+                  });
                 // A first job is offered; an offer still standing follows the job's new text.
-                if (scope && offeredAfterSave(shown.job, offer)) offerSetup(scope, bot, job);
+                if (scope && offeredAfterSave(open.job, offer)) offerSetup(scope, bot, job);
                 setRead({ ...shown, job });
                 noteJobSaved(scope, bot.id, job);
                 announce("Saved");
               }}
-              onDone={() => setEditing(false)}
+              onDone={() => setEditing(null)}
             />
           ) : canEdit ? (
             <button
@@ -133,7 +147,7 @@ export function JobRow({
               data-bs-job=""
               data-empty={value === null || undefined}
               aria-label={`${JOB_ROW}: ${value ?? NOT_SET_YET}. Change`}
-              onClick={() => setEditing(true)}
+              onClick={() => setEditing(shown)}
             >
               {value ?? NOT_SET_YET}
             </button>
@@ -151,7 +165,7 @@ export function JobRow({
           )}
         </dd>
         {/* Its own line under the job, so Ask and Not now sit side by side. */}
-        {offer && scope && shown && value !== null && !editing && (
+        {offer && scope && shown && value !== null && !open && (
           <dd className="b-job-offer-row">
             <SetupOffer
               bot={bot}

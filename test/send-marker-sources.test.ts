@@ -60,8 +60,8 @@ function spelled(node: ts.Node): string | undefined {
  * string count.
  */
 function site(node: ts.Node): string | undefined {
-  // The method's name wherever it is: sent straight or through a constant, as `voice.ts` sends one,
-  // or spelled in parts. The field's name as a string is the field, as a quoted key or an index.
+  // The method's name wherever it is: sent straight, through a constant, or spelled in parts.
+  // The field's name as a string is the field, as a quoted key or an index.
   // A type names either without sending it.
   if (
     ts.isStringLiteralLike(node) ||

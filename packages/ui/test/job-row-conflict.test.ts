@@ -1,0 +1,110 @@
+// The job's row in a bot's Settings after a save is refused because the job changed elsewhere
+// (#2514, F-627): the refusal is told in its own words even as the desktop's IPC prefixes it, the
+// row reads the job again, and opens no field until that read is back. Mounted through the real
+// component on a stand-in bridge. Every name is made up.
+import { JOB_CHANGED, type ClawtrateBridge } from "@clawtrate/core";
+import { createRequire } from "node:module";
+import { createElement } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+type Instance = {
+  props: Record<string, unknown> & { children?: unknown };
+  findAll(test: (node: Instance) => boolean): Instance[];
+};
+type Renderer = { root: Instance; unmount(): void };
+// The renderer the phone app's tests use, taken from where it is installed.
+const { create, act } = createRequire(import.meta.url)(
+  "../../../apps/mobile/node_modules/react-test-renderer",
+) as {
+  create(element: unknown, options?: { createNodeMock(): unknown }): Renderer;
+  act(work: () => Promise<void> | void): Promise<void>;
+};
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let bridge: ClawtrateBridge;
+vi.mock("../src/bridge.tsx", () => ({ useBridge: () => bridge }));
+const { JobRow } = await import("../src/bots/JobRow.tsx");
+
+const STAMP = { gatewayId: "engine-a", target: 1 };
+const BOT = {
+  id: "pip",
+  name: "Pip",
+  emoji: null,
+  avatarUrl: null,
+  theme: null,
+  model: null,
+  isDefault: false,
+};
+
+let tree: Renderer | null = null;
+afterEach(async () => {
+  if (tree) await act(() => tree!.unmount());
+  tree = null;
+});
+
+const text = (node: Instance): string =>
+  [node.props.children]
+    .flat()
+    .map((child) => (typeof child === "string" ? child : ""))
+    .join("");
+const changeButton = () =>
+  tree!.root.findAll(
+    (node) => node.props["data-bs-job"] === "" && node.props.onClick !== undefined,
+  );
+const input = () => tree!.root.findAll((node) => node.props["aria-label"] === "What Pip is for")[0];
+const key = (name: string) => ({
+  key: name,
+  preventDefault() {},
+  stopPropagation() {},
+  nativeEvent: { repeat: false, isComposing: false, keyCode: name === "Enter" ? 13 : 27 },
+});
+
+describe("F-627: a job saved over one changed elsewhere, on the desktop", () => {
+  it("F-627: says the job changed in its own words, reads it again, and opens no field on the old one", async () => {
+    const jobs = ["Waters the beds.", "Brisk and exact."];
+    let reads = 0;
+    let release: () => void = () => {};
+    bridge = {
+      invoke: async (command: { type: string }) => {
+        if (command.type === "readBotJob") {
+          const job = jobs[reads++]!;
+          if (reads > 1) await new Promise<void>((resolve) => (release = resolve));
+          return { job, stamp: STAMP };
+        }
+        if (command.type === "setBotJob")
+          throw new Error(
+            `Error invoking remote method 'clawtrate:command': Error: ${JOB_CHANGED}`,
+          );
+        throw new Error(command.type);
+      },
+    } as unknown as ClawtrateBridge;
+    await act(() => {
+      tree = create(
+        createElement(JobRow, {
+          bot: BOT,
+          connection: { status: "connected", canAdmin: true, connectedAt: 1 } as never,
+          info: { readOnly: false } as never,
+          visible: true,
+          announce: () => {},
+        }),
+        { createNodeMock: () => ({ focus() {}, select() {} }) },
+      );
+    });
+    await act(() => (changeButton()[0]!.props.onClick as () => void)());
+    await act(() =>
+      (input()!.props.onChange as (event: unknown) => void)({
+        target: { value: "Plans my week." },
+      }),
+    );
+    await act(() => (input()!.props.onKeyDown as (event: unknown) => void)(key("Enter")));
+
+    const alert = tree!.root.findAll((node) => node.props.role === "alert")[0]!;
+    expect(text(alert)).toBe(JOB_CHANGED);
+    expect(reads).toBe(2);
+    // Put away before the job is read again: nothing to open a field on the old job with.
+    await act(() => (input()!.props.onKeyDown as (event: unknown) => void)(key("Escape")));
+    expect(changeButton()).toHaveLength(0);
+    await act(() => release());
+    expect(changeButton().map(text)).toEqual(["Brisk and exact."]);
+  });
+});
