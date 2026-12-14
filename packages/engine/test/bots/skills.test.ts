@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -13,6 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, relative } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
@@ -33,46 +35,75 @@ import {
   writeBotFile,
   type SkillCalls,
 } from "../../src/index.ts";
+import {
+  type Lacking,
+  type Made,
+  makeJunctions,
+  readAnswer,
+  type SeenId,
+} from "../../src/bots/junctions.ts";
 import { linkSkills } from "../../src/bots/skills.ts";
 import { SKILL_LINES_A_TURN } from "../../src/wire/frames.ts";
-import { createTask, sendMessage, taskIdOf, testRecord } from "../helpers.ts";
+import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "../helpers.ts";
 import { manualClock } from "../socket.ts";
 
 const PLACES = [".claude/skills", ".agents/skills"];
-const SYSTEM: SkillCalls = {
-  // As the engine links: a junction on Windows.
-  link: (target, path) =>
-    symlinkSync(target, path, process.platform === "win32" ? "junction" : undefined),
-  list: (path) => readdirSync(path),
-};
+// The engine's own calls but for the listing, which some tests stand in for.
+const SYSTEM: Partial<SkillCalls> = { list: (path) => readdirSync(path) };
 
 const SOURCE = readFileSync(new URL("../../src/bots/skills.ts", import.meta.url), "utf8");
+const HELPER = readFileSync(new URL("../../src/bots/junctions.ts", import.meta.url), "utf8");
 
 /** What each module may give the skills code: the names it uses today, none renamed. */
 const ALLOWED_IMPORTS: Record<string, string[]> = {
   "node:fs": [
-    "closeSync",
-    "constants",
-    "fstatSync",
+    "type BigIntStats",
     "lstatSync",
     "mkdirSync",
     "opendirSync",
-    "openSync",
     "readlinkSync",
     "symlinkSync",
   ],
-  "node:path": ["join", "resolve"],
-  "./files.ts": [
-    "BotError",
-    "codeOf",
-    "confirmFolders",
-    "entryAt",
-    "isDeviceName",
-    "PLAIN_NAME",
-    "type Folder",
-    "walk",
-  ],
+  "node:path": ["dirname", "isAbsolute", "join", "resolve"],
+  "./files.ts": ["BotError", "codeOf", "isDeviceName", "PLAIN_NAME"],
+  "./junctions.ts": ["makeJunctions", "type Lacking", "type LinkFrom", "type Made", "type SeenId"],
 };
+
+/** What the Windows helper's code may import: a program's start, a real path, and a path's join. */
+const HELPER_IMPORTS: Record<string, string[]> = {
+  "node:child_process": ["spawn"],
+  "node:fs": ["realpathSync"],
+  "node:path": ["join"],
+};
+
+/**
+ * How the helper's script may open a folder, after its access and sharing: the bot's folder, open
+ * only; a place's folder, open only, or for one that was missing, open or make; and a junction's
+ * new folder, made only where nothing is, marked to go when its handle closes.
+ */
+const HELPER_OPENS = [
+  "1 0x00200021",
+  "$(if ($word[$at + 1] -eq '-') { 3 } else { 1 }) 0x00200021",
+  "2 0x00201021",
+];
+
+/** The helper's start, its whitespace as one space: by the system's own path, with no more. */
+const HELPER_START =
+  'join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), ARGS, { ' +
+  "env: { SystemRoot: root, CLAWTRATE_SKILL_BOT: bot },";
+const HELPER_ARGS =
+  'const ARGS = [ "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", ' +
+  'Buffer.from(SCRIPT, "utf16le").toString("base64"), ];';
+
+/** The only calls the helper's script declares, all of Windows' own ntdll. */
+const HELPER_CALLS = [
+  "NtCreateFile",
+  "NtFsControlFile",
+  "NtSetInformationFile",
+  "NtQueryInformationFile",
+  "NtQueryVolumeInformationFile",
+  "NtClose",
+];
 
 /** Each call of `name` in `code`, by its arguments as written, nested brackets kept. */
 function callsOf(code: string, name: string): string[] {
@@ -90,34 +121,103 @@ function callsOf(code: string, name: string): string[] {
   return found;
 }
 
-/**
- * What in the skills code's source is not on the list: an import from another module, of another
- * name, renamed or whole; a `require` or a dynamic import; a call of `walk` whose last argument is
- * not the literal `false`; an open that is not for reading only, sharing nothing.
- */
-function scanSkillsSource(source: string): string[] {
-  const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+/** A source without its comments. */
+const withoutComments = (source: string): string =>
+  source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+
+/** What `code` imports that `allowed` does not list: another module or name, or a loaded one. */
+function importProblems(code: string, allowed: Record<string, string[]>): string[] {
   const problems: string[] = [];
   const imports = [...code.matchAll(/^\s*import\s+([\s\S]*?)\s+from\s+"([^"]+)";?/gm)];
   const allImports = code.match(/^\s*import\b/gm)?.length ?? 0;
   if (imports.length !== allImports) problems.push("an import that is not read as one");
   for (const [, what, from] of imports) {
-    const allowed = ALLOWED_IMPORTS[from as string];
     const names = /^\{([\s\S]*)\}$/.exec((what as string).trim())?.[1];
-    if (allowed === undefined || names === undefined) {
+    const listed = allowed[from as string];
+    if (listed === undefined || names === undefined) {
       problems.push(`import ${what} from ${from}`);
       continue;
     }
     for (const name of names.split(",").map((each) => each.trim().replace(/\s+/g, " "))) {
-      if (name !== "" && !allowed.includes(name)) problems.push(`${name} from ${from}`);
+      if (name !== "" && !listed.includes(name)) problems.push(`${name} from ${from}`);
     }
   }
   if (/\brequire\s*\(|\bimport\s*\(|process\.binding/.test(code)) problems.push("a loaded module");
+  return problems;
+}
+
+/**
+ * What in the skills code's source is not on the list: an import from another module, of another
+ * name, renamed or whole; a `require` or a dynamic import; a call of `walk` whose last argument is
+ * not the literal `false`; any open.
+ */
+function scanSkillsSource(source: string): string[] {
+  const code = withoutComments(source);
+  const problems = importProblems(code, ALLOWED_IMPORTS);
   for (const args of callsOf(code, "walk")) {
     if (!/,\s*false\s*$/.test(args)) problems.push(`walk(${args})`);
   }
-  for (const args of callsOf(code, "openSync")) {
-    if (!/,\s*constants\.O_RDONLY \| 0x10000000\s*$/.test(args)) problems.push(`openSync(${args})`);
+  for (const args of callsOf(code, "openSync")) problems.push(`openSync(${args})`);
+  return problems;
+}
+
+/**
+ * What in the Windows helper's source is not on its list: an import but its own; a program started
+ * but Windows PowerShell, from the folder the kernel names, with its fixed arguments and an
+ * environment of two names; anything read from this process's environment; a script that is not
+ * fixed text; an execution policy named; and in its script, a call declared but the ones listed, a
+ * cmdlet, a .NET file call, an open other than the three read here, an open that could replace
+ * what is there, a removal by name, or a change to any handle's file but the new folder's own: set
+ * as a junction and its mark to go taken off.
+ */
+function scanHelperSource(source: string): string[] {
+  const script = /String\.raw`([\s\S]*?)`;/.exec(source)?.[1] ?? "";
+  const code = withoutComments(source.replace(script, ""));
+  const flat = code.replace(/\s+/g, " ");
+  const problems = importProblems(code, HELPER_IMPORTS);
+  const starts = callsOf(code, "spawn").map((args) => args.replace(/\s+/g, " "));
+  if (starts.length !== 1 || !starts[0]?.startsWith(HELPER_START)) {
+    problems.push(`spawn(${starts.join("), spawn(")})`);
+  }
+  if (!flat.includes(HELPER_ARGS)) problems.push("other arguments");
+  if (!flat.includes('const SYSTEM_ROOT = "\\\\\\\\?\\\\GLOBALROOT\\\\SystemRoot";')) {
+    problems.push("another system folder");
+  }
+  const roots = callsOf(code, "realpathSync.native");
+  if (roots.length !== 1 || roots[0] !== "SYSTEM_ROOT") problems.push("another real path");
+  if (/process\.env/.test(code)) problems.push("this process's environment");
+  if (script.includes("${") || (source.match(/String\.raw`/g)?.length ?? 0) !== 1) {
+    problems.push("a script that is not fixed text");
+  }
+  if (/ExecutionPolicy|Bypass/i.test(source)) problems.push("an execution policy");
+  for (const [, name] of script.matchAll(/@\('(\w+)', @\(/g)) {
+    if (!HELPER_CALLS.includes(name as string)) problems.push(`a call of ${name}`);
+  }
+  for (const [cmdlet] of script.matchAll(/\b[A-Z][a-z]+-[A-Z][A-Za-z]+\b/g)) {
+    problems.push(`a cmdlet, ${cmdlet}`);
+  }
+  if (/\[(System\.)?IO\./.test(script)) problems.push("a .NET file call");
+  const opens = [...script.matchAll(/^.*\bOpen (?!\[).*$/gm)].map(([line]) => line.trim());
+  const ways = opens.map((line) => / 0x[0-9A-F]{8} [037] (.+)$/.exec(line)?.[1]);
+  if (ways.length !== HELPER_OPENS.length || HELPER_OPENS.some((way) => !ways.includes(way))) {
+    problems.push(`opens: ${opens.join(" | ")}`);
+  }
+  if (script.split("0x00201021").length !== 2) problems.push("another folder marked to go");
+  // A folder's ids are compared whole, as 64-bit integers: as doubles, two past 2^53 are one.
+  const compare =
+    "return ([UInt64][BitConverter]::ToUInt32($volume, 8) -eq [UInt64]::Parse($dev)) -and " +
+    "([BitConverter]::ToUInt64($index, 0) -eq [UInt64]::Parse($ino))";
+  if (!script.replace(/\s+/g, " ").includes(compare)) problems.push("ids compared otherwise");
+  const sets = callsOf(script, "NtSetInformationFile");
+  if (
+    sets.length !== 1 ||
+    sets[0] !== "$made[1], $io, [BitConverter]::GetBytes([UInt32]8), 4, 64"
+  ) {
+    problems.push(`NtSetInformationFile(${sets.join("), NtSetInformationFile(")})`);
+  }
+  const controls = callsOf(script, "NtFsControlFile");
+  if (controls.length !== 1 || !/^\$made\[1\], [\s\S]*\b0x000900A4,/.test(controls[0] ?? "")) {
+    problems.push(`NtFsControlFile(${controls.join("), NtFsControlFile(")})`);
   }
   return problems;
 }
@@ -225,6 +325,96 @@ describe("the module that links a bot's skills", () => {
     expect(scanSkillsSource(SOURCE)).toEqual([]);
   });
 
+  it("starts only Windows PowerShell for Windows, with a script that only makes and holds", () => {
+    expect(scanHelperSource(HELPER)).toEqual([]);
+    const script = /String\.raw`([\s\S]*?)`;/.exec(HELPER)?.[1] as string;
+    const spellings: [string, string][] = [
+      [
+        'import { spawn } from "node:child_process";',
+        'import { spawnSync } from "node:child_process";',
+      ],
+      ['child = spawn(join(root, "System32"', 'child = spawn(join("C:\\\\Tools", "System32"'],
+      [
+        "env: { SystemRoot: root, CLAWTRATE_SKILL_BOT: bot }",
+        "env: { ...process.env, CLAWTRATE_SKILL_BOT: bot }",
+      ],
+      [
+        "root = realpathSync.native(SYSTEM_ROOT);",
+        'root = process.env.SystemRoot ?? "C:\\\\Windows";',
+      ],
+      ['"-NonInteractive",', '"-NonInteractive",\n  "-ExecutionPolicy",\n  "Bypass",'],
+      ["$bot = $env:CLAWTRATE_SKILL_BOT", "$bot = '${process.cwd()}'"],
+      ["@('NtClose', @($P))", "@('NtClose', @($P)),\n    @('NtDeleteFile', @($P))"],
+      ["$null = $Nt::NtClose($top)", "Remove-Item -LiteralPath $bot\n$null = $Nt::NtClose($top)"],
+      ["$null = $Nt::NtClose($top)", "[IO.Directory]::Delete($bot)\n$null = $Nt::NtClose($top)"],
+      ["$made = Open $parent $name 0x00110182 0 2", "$made = Open $parent $name 0x00110182 0 5"],
+      [
+        "$null = $Nt::NtClose($top)",
+        "$top2 = Open $top 'x' 0x00110182 0 1 0x00200021\n$null = $Nt::NtClose($top)",
+      ],
+      ["{ 3 } else { 1 }) 0x00200021", "{ 3 } else { 1 }) 0x00201021"],
+      ["$Nt::NtSetInformationFile($made[1], $io", "$Nt::NtSetInformationFile($parent, $io"],
+      ["[BitConverter]::GetBytes([UInt32]8), 4, 64", "[byte[]]@(1), 1, 13"],
+      ["0x000900A4, $data", "0x000900AC, $data"],
+      ["-eq [UInt64]::Parse($ino)", "-eq [double]::Parse($ino)"],
+    ];
+    for (const [from, to] of spellings) {
+      expect(HELPER.includes(from) || script.includes(from), from).toBe(true);
+      expect(scanHelperSource(HELPER.replace(from, to)), to).not.toEqual([]);
+    }
+  });
+
+  it("reads the Windows helper's answer only as the script gives one, ended by done", () => {
+    const places: Lacking[] = [
+      {
+        parts: [".claude", "skills"],
+        seen: [null, null],
+        links: [
+          { from: "skills", name: "alpha" },
+          { from: "skills", name: "beta" },
+        ],
+      },
+      {
+        parts: [".agents", "skills"],
+        seen: [null, null],
+        links: [{ from: "skills", name: "alpha" }],
+      },
+    ];
+    const lines = (...each: string[]) => [...each, ""].join("\r\n");
+    const stopped = { made: [], taken: [], stopped: true };
+    expect(readAnswer(lines("made 0 alpha", "taken 0 beta", "place 1", "done"), places)).toEqual([
+      { made: ["alpha"], taken: ["beta"], stopped: false },
+      stopped,
+    ]);
+    expect(readAnswer(lines("made 0 alpha", "place 0", "made 1 alpha", "done"), places)).toEqual([
+      { made: ["alpha"], taken: [], stopped: true },
+      { made: ["alpha"], taken: [], stopped: false },
+    ]);
+    expect(readAnswer(lines("bot", "done"), places)).toEqual([stopped, stopped]);
+    for (const answer of [
+      lines("made 0 alpha"),
+      lines("made 0 alpha", "done", "made 1 alpha"),
+      "made 0 alpha\r\ndone",
+      "made 0 alpha\ndone\n",
+      lines("", "done"),
+      lines("made 2 alpha", "done"),
+      lines("made 0 gamma", "done"),
+      lines("made 1 beta", "done"),
+      lines("made 0 alpha", "made 0 alpha", "done"),
+      lines("made 0 alpha", "taken 0 alpha", "done"),
+      lines("made 0 alpha extra", "done"),
+      lines("made 00 alpha", "done"),
+      lines("made -1 alpha", "done"),
+      lines("made 0x0 alpha", "done"),
+      lines("Made 0 alpha", "done"),
+      lines("moved 0 alpha", "done"),
+      lines("place 0 alpha", "done"),
+      lines("bot 0", "done"),
+    ]) {
+      expect(readAnswer(answer, places), JSON.stringify(answer)).toBeUndefined();
+    }
+  });
+
   it("fails on each harmful spelling put into a copy of its source", () => {
     const spellings = [
       'import * as fs from "node:fs";\nfs.unlinkSync("x");',
@@ -244,18 +434,18 @@ describe("the module that links a bot's skills", () => {
 describe("a bot's skills where its agent finds them", () => {
   it("links each skill in both places and keeps them across an agent change", async () => {
     const { root, id, folder } = setUp();
-    expect(linkBotSkills(root, id)).toEqual([]);
+    expect(await linkBotSkills(root, id)).toEqual([]);
     for (const place of PLACES) {
       expect(linkAt(folder, `${place}/alpha`)).toBe("../../skills/alpha");
       expect(linkAt(folder, `${place}/beta`)).toBe("../../skills/beta");
       expect(readFileSync(join(folder, place, "alpha", "SKILL.md"), "utf8")).toBe("# alpha\n");
     }
     const seen = lstatSync(join(folder, ".claude/skills/alpha")).ino;
-    linkBotSkills(root, id);
+    await linkBotSkills(root, id);
     expect(lstatSync(join(folder, ".claude/skills/alpha")).ino).toBe(seen);
     addSkill(root, id, "gamma");
     writeBot(root, id, { ...readBot(root, id), agent: "claude" });
-    linkBotSkills(root, id);
+    await linkBotSkills(root, id);
     for (const place of PLACES) {
       expect(readdirSync(join(folder, place)).sort()).toEqual(["alpha", "beta", "gamma"]);
     }
@@ -263,18 +453,18 @@ describe("a bot's skills where its agent finds them", () => {
     expect(listed.entries.every((entry) => entry.engine)).toBe(true);
   });
 
-  it("leaves a link whose skill is gone, and says nothing of it", () => {
+  it("leaves a link whose skill is gone, and says nothing of it", async () => {
     const { root, id, folder } = setUp();
-    linkBotSkills(root, id);
+    await linkBotSkills(root, id);
     rmSync(join(folder, "skills", "beta"), { recursive: true });
-    expect(linkBotSkills(root, id)).toEqual([]);
+    expect(await linkBotSkills(root, id)).toEqual([]);
     for (const place of PLACES) expect(linkAt(folder, `${place}/beta`)).toBe("../../skills/beta");
     // The skill back under that name: the link is right again.
     addSkill(root, id, "beta");
     expect(readFileSync(join(folder, ".agents/skills/beta/SKILL.md"), "utf8")).toBe("# beta\n");
   });
 
-  it("makes a folder's link while its skill is gone for a moment, which opens once it is back", () => {
+  it("makes a folder's link while its skill is gone for a moment, which opens once it is back", async () => {
     const { root, id, folder } = setUp(["alpha"]);
     // The skill goes after `skills/` was read, as the place is listed before its links are made.
     const away: Partial<SkillCalls> = {
@@ -285,33 +475,33 @@ describe("a bot's skills where its agent finds them", () => {
         return readdirSync(path).slice(0, max);
       },
     };
-    expect(linkSkills(folder, away)).toEqual([]);
+    expect(await linkSkills(folder, away)).toEqual([]);
     addSkill(root, id, "alpha");
     for (const place of PLACES) {
       expect(readdirSync(join(folder, place, "alpha")), place).toEqual(["SKILL.md"]);
     }
   });
 
-  it("leaves a link to elsewhere at a skill's name, says so, and leaves one at another name alone", () => {
+  it("leaves a link to elsewhere at a skill's name, says so, and leaves one at another name alone", async () => {
     const { root, id, folder, outside } = setUp();
     const place = join(folder, ".claude", "skills");
     mkdirSync(place, { recursive: true });
     symlinkSync(join(outside, "elsewhere"), join(place, "alpha"));
     symlinkSync(join(outside, "elsewhere"), join(place, "other"));
-    expect(shape(linkBotSkills(root, id))).toEqual([
+    expect(shape(await linkBotSkills(root, id))).toEqual([
       ["in-the-way", "alpha", ".claude/skills/alpha"],
     ]);
     expect(linkAt(folder, ".claude/skills/alpha")).toBe(join(outside, "elsewhere"));
     expect(linkAt(folder, ".claude/skills/other")).toBe(join(outside, "elsewhere"));
   });
 
-  it("leaves a folder or a file at a skill's name as it is, and says so", () => {
+  it("leaves a folder or a file at a skill's name as it is, and says so", async () => {
     const { root, id, folder } = setUp(["alpha", "beta", "gamma"]);
     const place = join(folder, ".claude", "skills");
     mkdirSync(join(place, "alpha"), { recursive: true });
     writeFileSync(join(place, "alpha", "notes.md"), "the agent's notes");
     writeFileSync(join(place, "beta"), "a file");
-    expect(shape(linkBotSkills(root, id))).toEqual([
+    expect(shape(await linkBotSkills(root, id))).toEqual([
       ["in-the-way", "alpha", ".claude/skills/alpha"],
       ["in-the-way", "beta", ".claude/skills/beta"],
     ]);
@@ -320,25 +510,28 @@ describe("a bot's skills where its agent finds them", () => {
     expect(linkAt(folder, ".claude/skills/gamma")).toBe("../../skills/gamma");
   });
 
-  it("makes no place for a bot with no skills", () => {
+  it("makes no place for a bot with no skills", async () => {
     const { root, id, folder } = setUp([]);
-    expect(linkBotSkills(root, id)).toEqual([]);
+    expect(await linkBotSkills(root, id)).toEqual([]);
     expect(readdirSync(folder)).not.toContain(".claude");
     expect(readdirSync(folder)).not.toContain(".agents");
   });
 
-  it("puts nothing through a place that is a link or a file, and says so", () => {
+  it("puts nothing through a place that is a link or a file, and says so", async () => {
     const { root, id, folder, outside } = setUp();
     mkdirSync(join(folder, ".claude"));
     symlinkSync(join(outside, "elsewhere"), join(folder, ".claude", "skills"));
     writeFileSync(join(folder, ".agents"), "a file");
-    expect(shape(linkBotSkills(root, id))).toEqual([
+    expect(shape(await linkBotSkills(root, id))).toEqual([
       ["place", null, ".agents/skills"],
       ["place", null, ".claude/skills"],
     ]);
     rmSync(join(folder, ".claude"), { recursive: true });
     symlinkSync(outside, join(folder, ".claude"));
-    expect(linkBotSkills(root, id)[0]).toMatchObject({ reason: "place", path: ".claude/skills" });
+    expect((await linkBotSkills(root, id))[0]).toMatchObject({
+      reason: "place",
+      path: ".claude/skills",
+    });
   });
 
   // The tests below that `chmod` rest on mode bits, which Windows does not have: there `chmod` sets
@@ -346,26 +539,26 @@ describe("a bot's skills where its agent finds them", () => {
   // windows-skills.test.ts keeps a place from being made or listed by Windows' own means.
   it.skipIf(process.platform === "win32")(
     "fills one place when the other cannot be made, and says which",
-    () => {
+    async () => {
       const { root, id, folder } = setUp();
       mkdirSync(join(folder, ".claude"));
       chmodSync(join(folder, ".claude"), 0o555);
       onTestFinished(() => chmodSync(join(folder, ".claude"), 0o755));
-      expect(shape(linkBotSkills(root, id))).toEqual([["place", null, ".claude/skills"]]);
+      expect(shape(await linkBotSkills(root, id))).toEqual([["place", null, ".claude/skills"]]);
       expect(linkAt(folder, ".agents/skills/alpha")).toBe("../../skills/alpha");
     },
   );
 
   it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
     "skips a skill folder it cannot read in a place, says so, and still lists the rest",
-    () => {
+    async () => {
       const { root, id, folder } = setUp(["alpha"]);
       const closed = join(folder, ".claude", "skills", "closed");
       agentSkill(closed);
       agentSkill(join(folder, ".claude", "skills", "made"));
       chmodSync(closed, 0o000);
       onTestFinished(() => chmodSync(closed, 0o755));
-      expect(shape(linkBotSkills(root, id))).toEqual([
+      expect(shape(await linkBotSkills(root, id))).toEqual([
         ["in-the-way", "closed", ".claude/skills/closed"],
       ]);
       expect(linkAt(folder, ".agents/skills/made")).toBe("../../.claude/skills/made");
@@ -379,26 +572,26 @@ describe("a bot's skills where its agent finds them", () => {
   for (const mode of [0o000, 0o300]) {
     it.skipIf(process.getuid?.() === 0 || process.platform === "win32")(
       `reports a place of mode ${mode.toString(8).padStart(3, "0")} and fills the other`,
-      () => {
+      async () => {
         const { root, id, folder } = setUp(["alpha"]);
         const place = join(folder, ".claude", "skills");
         mkdirSync(place, { recursive: true });
         chmodSync(place, mode);
         onTestFinished(() => chmodSync(place, 0o755));
-        expect(shape(linkBotSkills(root, id))).toEqual([["place", null, ".claude/skills"]]);
+        expect(shape(await linkBotSkills(root, id))).toEqual([["place", null, ".claude/skills"]]);
         expect(linkAt(folder, ".agents/skills/alpha")).toBe("../../skills/alpha");
         expect(listBotFiles(root, id).map((file) => file.name)).toContain("skills/alpha/SKILL.md");
       },
     );
   }
 
-  it("reads a place up to its bound: past it, the place gets no links and is said", () => {
+  it("reads a place up to its bound: past it, the place gets no links and is said", async () => {
     const { root, id, folder } = setUp(["alpha"]);
     const place = join(folder, ".claude", "skills");
     mkdirSync(place, { recursive: true });
     for (let n = 0; n <= PLACE_ENTRIES_MAX; n++) writeFileSync(join(place, `note-${n}`), "");
     const listed: number[] = [];
-    const counting: SkillCalls = {
+    const counting: Partial<SkillCalls> = {
       ...SYSTEM,
       list: (path, max) => {
         const names = readdirSync(path).slice(0, max);
@@ -406,41 +599,49 @@ describe("a bot's skills where its agent finds them", () => {
         return names;
       },
     };
-    expect(shape(linkBotSkills(root, id, counting))).toEqual([["place", null, ".claude/skills"]]);
+    expect(shape(await linkBotSkills(root, id, counting))).toEqual([
+      ["place", null, ".claude/skills"],
+    ]);
     expect(Math.max(...listed)).toBe(PLACE_ENTRIES_MAX + 1);
     expect(linkAt(folder, ".claude/skills/alpha")).toBeUndefined();
     expect(linkAt(folder, ".agents/skills/alpha")).toBe("../../skills/alpha");
   });
 
-  it("makes nothing more where a link is refused, and says so once a place", () => {
+  it("makes nothing more where a link is refused, and says so once a place", async () => {
     const { root, id, folder } = setUp();
-    const refused: SkillCalls = {
+    const refused: Partial<SkillCalls> = {
       ...SYSTEM,
       link: () => {
         throw Object.assign(new Error("links are refused here"), { code: "EPERM" });
       },
+      // On Windows, where the places' folders and links are made in one go.
+      junctions: async (_bot, _id, places) =>
+        places.map(() => ({ made: [], taken: [], stopped: true })),
     };
-    expect(shape(linkBotSkills(root, id, refused))).toEqual([
+    expect(shape(await linkBotSkills(root, id, refused))).toEqual([
       ["place", null, ".agents/skills"],
       ["place", null, ".claude/skills"],
     ]);
     // The place's folder may have been made; nothing is in it.
-    for (const place of PLACES) expect(readdirSync(join(folder, place))).toEqual([]);
+    for (const place of PLACES) {
+      if (process.platform === "win32") expect(existsSync(join(folder, place))).toBe(false);
+      else expect(readdirSync(join(folder, place))).toEqual([]);
+    }
   });
 
-  it("says a name the file system takes as another one is in the way, and fills the rest", () => {
+  it("says a name the file system takes as another one is in the way, and fills the rest", async () => {
     const { root, id, folder } = setUp(["class", "alpha"]);
     // As a system that folds `ß` would: `claß` is there, so `class` cannot be made.
     mkdirSync(join(folder, ".claude", "skills"), { recursive: true });
     writeFileSync(join(folder, ".claude", "skills", "class"), "what the system calls claß");
-    const folds: SkillCalls = {
+    const folds: Partial<SkillCalls> = {
       ...SYSTEM,
       list: (path) =>
         readdirSync(path).map((name) =>
           name === "class" && path === join(folder, ".claude", "skills") ? "claß" : name,
         ),
     };
-    expect(shape(linkBotSkills(root, id, folds))).toEqual([
+    expect(shape(await linkBotSkills(root, id, folds))).toEqual([
       ["in-the-way", "class", ".claude/skills/class"],
     ]);
     expect(linkAt(folder, ".claude/skills/alpha")).toBe("../../skills/alpha");
@@ -452,13 +653,15 @@ describe("a bot's skills where its agent finds them", () => {
 // so no test here makes two such names on the real disk: the listing's stand-in plays each system,
 // and each asserts the same.
 describe("names that differ only in case or form", () => {
-  it("leaves an agent's folder at another case of a skill's name, and takes it for no skill of its own", () => {
+  it("leaves an agent's folder at another case of a skill's name, and takes it for no skill of its own", async () => {
     const { root, id, folder } = setUp(["pdf"]);
     // Only `PDF` is made, before any link, so the disk holds one name either way.
     const theirs = join(folder, ".claude", "skills", "PDF");
     agentSkill(theirs);
     writeFileSync(join(theirs, "form.md"), "fields");
-    expect(shape(linkBotSkills(root, id))).toEqual([["in-the-way", "PDF", ".claude/skills/PDF"]]);
+    expect(shape(await linkBotSkills(root, id))).toEqual([
+      ["in-the-way", "PDF", ".claude/skills/PDF"],
+    ]);
     expect(readdirSync(theirs).sort()).toEqual(["SKILL.md", "form.md"]);
     expect(linkAt(folder, ".agents/skills/pdf")).toBe("../../skills/pdf");
     expect(readdirSync(join(folder, ".agents", "skills"))).toEqual(["pdf"]);
@@ -473,16 +676,16 @@ describe("names that differ only in case or form", () => {
     ["keeps case", ["PDF"]],
     ["ignores case and lists another form", []],
   ] as const) {
-    it(`removes nothing at a name in another case or form, as a system that ${system} lists it`, () => {
+    it(`removes nothing at a name in another case or form, as a system that ${system} lists it`, async () => {
       const { root, id, folder } = setUp(["pdf"]);
-      linkBotSkills(root, id);
+      await linkBotSkills(root, id);
       const place = join(folder, ".claude", "skills");
       mkdirSync(join(place, "ｐｄｆ"));
-      const listing: SkillCalls = {
+      const listing: Partial<SkillCalls> = {
         ...SYSTEM,
         list: (path) => (path === place ? [...extra, ...readdirSync(path)] : readdirSync(path)),
       };
-      expect(shape(linkBotSkills(root, id, listing))).toEqual([
+      expect(shape(await linkBotSkills(root, id, listing))).toEqual([
         ...extra.map((name) => ["in-the-way", name, `.claude/skills/${name}`]),
         ["in-the-way", "ｐｄｆ", ".claude/skills/ｐｄｆ"],
       ]);
@@ -493,10 +696,10 @@ describe("names that differ only in case or form", () => {
 });
 
 describe("a skill the agent wrote where its program looks", () => {
-  it("stays where it is: listed, read, linked into the other place, and never written", () => {
+  it("stays where it is: listed, read, linked into the other place, and never written", async () => {
     const { root, id, folder } = setUp(["alpha"]);
     agentSkill(join(folder, ".claude", "skills", "made"), "# made\n");
-    expect(linkBotSkills(root, id)).toEqual([]);
+    expect(await linkBotSkills(root, id)).toEqual([]);
     expect(linkAt(folder, ".agents/skills/made")).toBe("../../.claude/skills/made");
     expect(readFileSync(join(folder, ".agents/skills/made/SKILL.md"), "utf8")).toBe("# made\n");
     const names = listBotFiles(root, id).map((file) => file.name);
@@ -523,10 +726,10 @@ describe("a skill the agent wrote where its program looks", () => {
     expect(refusal(() => readBotFile(root, id, ".agents/skills/linked/SKILL.md"))).toBe("invalid");
   });
 
-  it("is in the way, once said, when the bot has a skill of that name", () => {
+  it("is in the way, once said, when the bot has a skill of that name", async () => {
     const { root, id, folder } = setUp(["alpha"]);
     agentSkill(join(folder, ".agents", "skills", "alpha"));
-    expect(shape(linkBotSkills(root, id))).toEqual([
+    expect(shape(await linkBotSkills(root, id))).toEqual([
       ["in-the-way", "alpha", ".agents/skills/alpha"],
     ]);
     expect(linkAt(folder, ".claude/skills/alpha")).toBe("../../skills/alpha");
@@ -596,6 +799,53 @@ print(n)
   };
 }
 
+const ROUNDS = 300;
+
+/**
+ * On Windows a step that lacks a link starts Windows PowerShell, which takes most of a second, so
+ * there the rounds go in batches of this many. Each round of a batch reads the places and plans as
+ * the engine does, racing the swaps; then the batch's plans go to one run of the real helper, which
+ * walks, checks and holds each place of each round on its own from the bot's folder, racing the
+ * swaps too. Elsewhere each round makes its own links.
+ */
+const BATCH = process.platform === "win32" ? 20 : 1;
+
+/**
+ * The real `makeJunctions`, with each plan handed to it waiting until `run` hands every plan
+ * waiting to one run, in order, and gives each its own places' answers.
+ */
+function batchedJunctions() {
+  let waiting: {
+    bot: string;
+    id: SeenId;
+    places: readonly Lacking[];
+    answer: (made: readonly Made[]) => void;
+  }[] = [];
+  const counts = { runs: 0, places: 0 };
+  const calls: Partial<SkillCalls> = {
+    junctions: (bot, id, places) =>
+      new Promise((answer) => waiting.push({ bot, id, places, answer })),
+  };
+  const run = async () => {
+    const batch = waiting;
+    waiting = [];
+    const [first] = batch;
+    if (first === undefined) return;
+    // The bot's folder is never swapped: every plan is of the folder the first saw.
+    for (const each of batch) expect([each.bot, each.id]).toEqual([first.bot, first.id]);
+    const places = batch.flatMap((each) => each.places);
+    counts.runs += 1;
+    counts.places += places.length;
+    const made = await makeJunctions(first.bot, first.id, places);
+    let at = 0;
+    for (const each of batch) {
+      each.answer(made.slice(at, at + each.places.length));
+      at += each.places.length;
+    }
+  };
+  return { calls, run, counts };
+}
+
 describe("a folder on the way swapped for a link while the engine makes links", () => {
   for (const swapped of [".claude/skills", ".claude", "skills"]) {
     it(`leaves the folder outside as it was when ${swapped} is swapped`, async () => {
@@ -603,15 +853,17 @@ describe("a folder on the way swapped for a link while the engine makes links", 
       if (swapped === "skills") {
         for (let n = 0; n < 50; n++) addSkill(root, id, `kept-${n}`);
       }
-      linkBotSkills(root, id);
+      await linkBotSkills(root, id);
       const before = contentsOf(outside);
       const path = join(folder, swapped);
       const beside = `${path}-link`;
       symlinkSync(join(outside, "elsewhere"), beside);
       const swapper = startSwapper(path, beside);
+      const batched = batchedJunctions();
       let places = 0;
       try {
-        for (let round = 0; round < 300; round++) {
+        let steps: Promise<void>[] = [];
+        for (let round = 0; round < ROUNDS; round++) {
           if (swapped === "skills") {
             // `skills/` is what is swapped: the test writes nothing there while it is, and takes
             // the links out of the places (which stay put) so each round makes them again.
@@ -626,24 +878,46 @@ describe("a folder on the way swapped for a link while the engine makes links", 
             // A new skill each round, so each round makes links.
             addSkill(root, id, `round-${round}`);
           }
-          try {
-            places += linkBotSkills(root, id).filter((each) => each.reason === "place").length;
-          } catch {
-            // The bot's folder could not be read at that moment.
+          // The step reads and plans before this call answers; on Windows its plan then waits.
+          const step = linkBotSkills(root, id, BATCH > 1 ? batched.calls : {}).then(
+            (left) => {
+              places += left.filter((each) => each.reason === "place").length;
+            },
+            () => {
+              // The bot's folder could not be read at that moment.
+            },
+          );
+          steps.push(step);
+          if (steps.length === BATCH) {
+            await batched.run();
+            await Promise.all(steps);
+            steps = [];
           }
           if (round % 25 === 0) await new Promise((resolve) => setTimeout(resolve, 1));
         }
       } finally {
         const swaps = await swapper.stop();
         const added = onlyLeftovers(before, outside);
+        const helper =
+          BATCH > 1
+            ? `, ${batched.counts.places} places in ${batched.counts.runs} helper runs`
+            : "";
         console.log(
-          `${swapped}: 300 rounds, ${swaps} ${swapper.atomic ? "atomic swaps" : "three-rename swaps"}, ` +
+          `${swapped}: ${ROUNDS} rounds${helper}, ${swaps} ${swapper.atomic ? "atomic swaps" : "three-rename swaps"}, ` +
             `${places} places refused, leftovers outside: ${added.length}`,
         );
         // The link, or the folder where a swap by renames could not be undone; a link is removed,
         // never followed.
         rmSync(beside, { recursive: true, force: true });
       }
+      // `.agents/skills` is never swapped, and lacks each round's new skill: every round hands the
+      // helper at least that place. A round that sees `skills/` swapped has nothing to link.
+      if (BATCH > 1 && swapped !== "skills") {
+        expect(batched.counts.runs).toBe(ROUNDS / BATCH);
+        expect(batched.counts.places).toBeGreaterThanOrEqual(ROUNDS);
+      } else if (BATCH > 1) expect(batched.counts.runs).toBeGreaterThan(0);
+      // On Windows the helper makes everything through folders it holds: nothing at all outside.
+      if (process.platform === "win32") expect(onlyLeftovers(before, outside)).toEqual([]);
       // Only what a race may leave was added outside; the check at the test's end allows none.
       // Each leftover is removed once: one inside another leftover goes with it.
       const leftovers = onlyLeftovers(before, outside);
@@ -661,8 +935,16 @@ const HOLD: ScriptStep[] = [
   { type: "say", pieces: ["Done"] },
 ];
 
-/** A record, a turn runner whose scripted agent holds each turn, and the bot `bot-1`'s folder. */
-function runnerWith(skills: string[]) {
+type LinkStep = (botId: string, signal?: AbortSignal) => ReturnType<typeof linkBotSkills>;
+
+/** Long enough for a step on Windows, which starts Windows PowerShell, the first time slowly. */
+const STEP_WAIT = { timeout: 30_000 };
+
+/**
+ * A record, a turn runner whose scripted agent holds each turn, and the bot `bot-1`'s folder. Its
+ * skill steps are the engine's, or `link`.
+ */
+function runnerWith(skills: string[], link?: LinkStep) {
   const parent = tempDir("bot-skills-runner-");
   const root = join(parent, "bots");
   mkdirSync(root);
@@ -684,25 +966,22 @@ function runnerWith(skills: string[]) {
     resolveBot: async () => ({ folder, agent: "codex", instructions: "" }),
     live: new Live(),
     clock,
-    skills: { link: (botId) => linkBotSkills(root, botId) },
+    skills: { link: link ?? ((botId, signal) => linkBotSkills(root, botId, {}, signal)) },
   });
   onTestFinished(() => runner.close());
   const worker = record.startWorker({ handlers: runner.handlers, now: clock.now });
   onTestFinished(() => worker.stop());
   const taskId = taskIdOf(createTask(record));
   let sent = 0;
+  const finished = () => record.snapshot(taskId).turns.filter((each) => each.status === "finished");
   /** Sends a message, waits for its turn to hold, runs `during`, then lets the turn end. */
   const turn = async (during: () => void = () => {}) => {
     sent += 1;
     sendMessage(record, taskId, `m-${sent}`, 2000 + sent);
-    await vi.waitFor(() => expect(held).toHaveLength(1));
+    await vi.waitFor(() => expect(held).toHaveLength(1), STEP_WAIT);
     during();
     held.shift()?.();
-    await vi.waitFor(() =>
-      expect(
-        record.snapshot(taskId).turns.filter((each) => each.status === "finished"),
-      ).toHaveLength(sent),
-    );
+    await vi.waitFor(() => expect(finished()).toHaveLength(sent), STEP_WAIT);
   };
   const lines = () =>
     record
@@ -710,7 +989,11 @@ function runnerWith(skills: string[]) {
       .messages.filter(
         (each) => each.line?.kind === "skill-left" || each.line?.kind === "skills-left",
       );
-  return { folder, turn, lines, clock };
+  const send = () => {
+    sent += 1;
+    sendMessage(record, taskId, `m-${sent}`, 2000 + sent);
+  };
+  return { folder, turn, lines, clock, held, finished, send, runner };
 }
 
 describe("the turn runner and a bot's skills", () => {
@@ -724,15 +1007,151 @@ describe("the turn runner and a bot's skills", () => {
       rmSync(join(folder, ".agents", "skills", "alpha"));
       agentSkill(join(folder, ".agents", "skills", "alpha"));
     });
-    expect(linkAt(folder, ".agents/skills/made")).toBe("../../.claude/skills/made");
-    expect(lines().map((each) => [each.text, each.line])).toEqual([
-      [
-        ".agents/skills/alpha was left as it is: it is not a link to one of the bot's skills.",
-        { kind: "skill-left", reason: "in-the-way", name: "alpha", path: ".agents/skills/alpha" },
-      ],
-    ]);
+    // The step after the turn runs once it has ended.
+    await vi.waitFor(
+      () => expect(linkAt(folder, ".agents/skills/made")).toBe("../../.claude/skills/made"),
+      STEP_WAIT,
+    );
+    await vi.waitFor(
+      () =>
+        expect(lines().map((each) => [each.text, each.line])).toEqual([
+          [
+            ".agents/skills/alpha was left as it is: it is not a link to one of the bot's skills.",
+            {
+              kind: "skill-left",
+              reason: "in-the-way",
+              name: "alpha",
+              path: ".agents/skills/alpha",
+            },
+          ],
+        ]),
+      STEP_WAIT,
+    );
     await turn();
     expect(lines()).toHaveLength(1);
+  });
+
+  it("opens a session only once its step has ended, and runs a bot's steps one after another", async () => {
+    const steps: { botId: string; end: () => void }[] = [];
+    const link: LinkStep = (botId, signal) =>
+      new Promise((resolve) => {
+        steps.push({ botId, end: () => resolve([]) });
+        signal?.addEventListener("abort", () => resolve([]));
+      });
+    const { held, finished, send, clock } = runnerWith(["alpha"], link);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+    send();
+    await vi.waitFor(() => expect(steps).toHaveLength(1));
+    await settle();
+    // No session opens while the step before it waits.
+    expect(held).toHaveLength(0);
+    steps[0]?.end();
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    held.shift()?.();
+    await vi.waitFor(() => expect(finished()).toHaveLength(1));
+    // The step after the turn.
+    await vi.waitFor(() => expect(steps).toHaveLength(2));
+    // A new session for the next message: its step waits for the one after the last turn.
+    clock.advance(SESSION_IDLE_MS + 1);
+    send();
+    await settle();
+    expect(steps).toHaveLength(2);
+    expect(held).toHaveLength(0);
+    steps[1]?.end();
+    await vi.waitFor(() => expect(steps).toHaveLength(3));
+    await settle();
+    expect(held).toHaveLength(0);
+    steps[2]?.end();
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    held.shift()?.();
+    await vi.waitFor(() => expect(finished()).toHaveLength(2));
+    await vi.waitFor(() => expect(steps).toHaveLength(4));
+    expect(steps.map((each) => each.botId)).toEqual(["bot-1", "bot-1", "bot-1", "bot-1"]);
+  });
+
+  it("runs another bot's turn while a step of one bot waits on its program", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const db = new DatabaseSync(path);
+    db.exec(
+      `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+       VALUES ('bot-2', 'Other', 'null', 'codex', 'full', 0, 'ready')`,
+    );
+    db.close();
+    const root = join(tempDir("bot-skills-runner-"), "bots");
+    mkdirSync(root);
+    for (const id of ["bot-1", "bot-2"])
+      createBot(root, { id, name: "Bot", job: "", agent: "codex" });
+    addSkill(root, "bot-2", "alpha");
+    const clock = manualClock();
+    clock.advance(10_000);
+    const waiting: string[] = [];
+    const say: ScriptStep[] = [{ type: "say", pieces: ["Done"] }];
+    const runner = createTurnRunner({
+      record,
+      agents: new Map([["codex", new ScriptedAgent({ turns: [say, say] })]]),
+      resolveBot: async (botId) => ({
+        folder: join(root, botId),
+        agent: "codex",
+        instructions: "",
+      }),
+      live: new Live(),
+      clock,
+      skills: {
+        // bot-1's step never ends until it is stopped; bot-2's are the engine's own.
+        link: (botId, signal) =>
+          botId === "bot-1"
+            ? new Promise((resolve) => {
+                waiting.push(botId);
+                signal?.addEventListener("abort", () => resolve([]));
+              })
+            : linkBotSkills(root, botId, {}, signal),
+      },
+    });
+    onTestFinished(() => runner.close());
+    const worker = record.startWorker({ handlers: runner.handlers, now: clock.now });
+    onTestFinished(() => worker.stop());
+    const first = taskIdOf(createTask(record, "create-1"));
+    const second = taskIdOf(
+      record.commit({
+        id: "create-2",
+        kind: "task.create",
+        payload: { botId: "bot-2", title: "Plan" },
+        at: 1000,
+      }),
+    );
+    const ended = (taskId: string) =>
+      record.snapshot(taskId).turns.filter((each) => each.status === "finished");
+    sendMessage(record, first, "m-1", 2001);
+    await vi.waitFor(() => expect(waiting).toEqual(["bot-1"]));
+    sendMessage(record, second, "m-2", 2002);
+    await vi.waitFor(() => expect(ended(second)).toHaveLength(1), STEP_WAIT);
+    expect(
+      readFileSync(join(root, "bot-2", ".claude", "skills", "alpha", "SKILL.md"), "utf8"),
+    ).toBe("# alpha\n");
+    expect(ended(first)).toHaveLength(0);
+    // As the engine shuts down: the runner's close stops the step, so the work in hand ends.
+    await Promise.all([worker.stop(), runner.close()]);
+  });
+
+  it("stops a step that waits on its program when the runner closes, and says nothing of it", async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    // A step whose program never answers: it ends only when stopped.
+    const link: LinkStep = (_botId, signal) =>
+      new Promise((resolve) => {
+        signals.push(signal);
+        signal?.addEventListener("abort", () =>
+          resolve([{ reason: "place", name: null, path: ".claude/skills", key: "none" }]),
+        );
+      });
+    const { held, send, runner, lines } = runnerWith(["alpha"], link);
+    send();
+    await vi.waitFor(() => expect(signals).toHaveLength(1));
+    expect(held).toHaveLength(0);
+    await runner.close();
+    expect(signals[0]?.aborted).toBe(true);
+    expect(held).toHaveLength(0);
+    expect(lines()).toEqual([]);
   });
 
   it("says at most five things a turn, cleaned, then how many more, and names those later", async () => {

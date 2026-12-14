@@ -984,10 +984,24 @@ export function listBotFiles(root: string, id: string): BotFileEntry[] {
 /**
  * Before a session of the bot opens and after each of its turns: the links its skills need where
  * its agent's program looks, `.claude/skills/` and `.agents/skills/` (see skills.ts). Makes folders
- * and links only. Answers what was left as it was.
+ * and links only. Answers what was left as it was. On Windows it waits for the program that makes
+ * the links, which `signal` stops.
  */
-export const linkBotSkills = (root: string, id: string, calls?: SkillCalls): LeftSkill[] =>
-  guard(label(id), () => linkSkills(openBot(root, id).folder, calls));
+export async function linkBotSkills(
+  root: string,
+  id: string,
+  calls?: Partial<SkillCalls>,
+  signal?: AbortSignal,
+): Promise<LeftSkill[]> {
+  const { folder } = guard(label(id), () => openBot(root, id));
+  try {
+    return await linkSkills(folder, calls, signal);
+  } catch (error) {
+    return guard(label(id), () => {
+      throw error;
+    });
+  }
+}
 
 /** The parts of a path inside a bot's folder, with `/` between them; any other path is refused. */
 function partsInside(path: string): string[] {

@@ -9,42 +9,29 @@
 // Both fail when something is already there. Node has no calls relative to an open folder, so the
 // bot's agent can swap a folder on the way for a link between a check and the call; then the worst
 // either can do is leave, in some other folder, an empty folder or a link to `../../skills/<name>`
-// or `../../<place>/<name>` from there. It cannot delete, move or change anything that exists,
-// but for what Windows allows below. A test reads this file for any other call.
+// or `../../<place>/<name>` from there. It cannot delete, move or change anything that exists. A
+// test reads this file for any other call. Each folder is told by its device and file ids, compared
+// whole, as bigints: a file id past 2^53 would be rounded as a number, and two folders taken for one.
 //
 // Windows. A link there needs Developer Mode or an administrator, so the link made is a junction,
-// which any account may make. A junction holds the whole path its target resolves to. libuv makes
-// one in three steps, each by path: a new folder, the junction set on that folder, and the folder
-// removed when setting it fails. So while a place's links are made, each folder of the place below
-// the bot's own is held open sharing nothing, checked to be the folder `walk` saw. None of them,
-// and no folder above them, can then be renamed or removed, so every step lands in the place and
-// no junction is left elsewhere. The agent can still remove the new folder between two steps and
-// put an entry of its own at that name. If that entry is an empty folder or a junction, it becomes
-// the engine's junction; a link to a folder is removed, not what it points at; anything else stays.
-// While a place is held, no other program can list or rename it or a folder above it. A place that
-// another program has open gets no links that time and is said as a `place`.
+// which any account may make. Node makes one only by path, in steps the agent can come between, so
+// on Windows this module makes nothing itself: it reads the places as it does elsewhere, then hands
+// what each lacks to `makeJunctions` (junctions.ts), which makes the places' folders and the
+// junctions through open folders, each only where nothing is, and changes nothing that is there.
+// That runs as a program of its own, which the step waits for without holding the engine up.
+// A junction holds the whole path its target resolves to, and that path is how the engine tells its
+// own (`asRead`).
 import {
-  closeSync,
-  constants,
-  fstatSync,
+  type BigIntStats,
   lstatSync,
   mkdirSync,
   opendirSync,
-  openSync,
   readlinkSync,
   symlinkSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import {
-  BotError,
-  codeOf,
-  confirmFolders,
-  entryAt,
-  isDeviceName,
-  PLAIN_NAME,
-  walk,
-  type Folder,
-} from "./files.ts";
+import { BotError, codeOf, isDeviceName, PLAIN_NAME } from "./files.ts";
+import { makeJunctions, type Lacking, type LinkFrom, type Made, type SeenId } from "./junctions.ts";
 
 /** The two places, inside a bot's folder, where the agents' programs look for its skills. */
 export const SKILL_PLACES = [
@@ -76,12 +63,19 @@ export interface LeftSkill {
 }
 
 /**
- * The file-system calls a test can stand in for: making a link, and listing at most `max` names
- * of a folder, in the order the system gives them.
+ * The file-system calls a test can stand in for: making a link, listing at most `max` names of a
+ * folder, in the order the system gives them, and on Windows making what places lack, which
+ * `signal` stops.
  */
 export interface SkillCalls {
   link: (target: string, path: string) => void;
   list: (path: string, max: number) => string[];
+  junctions: (
+    bot: string,
+    id: SeenId,
+    places: readonly Lacking[],
+    signal?: AbortSignal,
+  ) => Promise<readonly Made[]>;
 }
 
 /** At most `max` names of the folder at `path`, read one at a time and no more. */
@@ -100,11 +94,9 @@ function listUpTo(path: string, max: number): string[] {
 }
 
 const SYSTEM_CALLS: SkillCalls = {
-  link: (target, path) =>
-    process.platform === "win32"
-      ? symlinkSync(target, path, "junction")
-      : symlinkSync(target, path),
+  link: (target, path) => symlinkSync(target, path),
   list: listUpTo,
+  junctions: makeJunctions,
 };
 
 export const isSkillName = (name: string): boolean => PLAIN_NAME.test(name) && !isDeviceName(name);
@@ -112,13 +104,66 @@ export const isSkillName = (name: string): boolean => PLAIN_NAME.test(name) && !
 /** A name as a file system that ignores case or normalises Unicode may take it. */
 const folded = (name: string): string => name.normalize("NFKC").toLowerCase();
 
-const keyOf = (entry: { dev: number; ino: number }): string => `${entry.dev}:${entry.ino}`;
+/** A folder as first seen; later checks compare the folder then at `path` with it. */
+interface Folder extends SeenId {
+  path: string;
+}
+
+/** The entry at `path` itself, never what a link points at; undefined when there is none. */
+function entryAt(path: string): BigIntStats | undefined {
+  try {
+    return lstatSync(path, { bigint: true });
+  } catch (error) {
+    if (codeOf(error) === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+const keyOf = (entry: SeenId): string => `${entry.dev}:${entry.ino}`;
 const last = (folders: readonly Folder[]): string => (folders.at(-1) as Folder).path;
 const otherPlace = (place: readonly string[]): readonly string[] =>
   SKILL_PLACES.find((each) => each[0] !== place[0]) as readonly string[];
 
+/** The real folder at `path`, or undefined when nothing is there. A link or a file is refused. */
+function seeFolder(path: string): Folder | undefined {
+  const entry = entryAt(path);
+  if (entry === undefined) return undefined;
+  if (!entry.isDirectory()) throw new BotError("invalid", "a folder in the way is not a folder");
+  return { path, dev: entry.dev, ino: entry.ino };
+}
+
+/** Throws unless every folder is still the real folder first seen at its path. */
+function confirmFolders(folders: readonly Folder[]): void {
+  for (const folder of folders) {
+    const entry = entryAt(folder.path);
+    if (!entry?.isDirectory() || entry.dev !== folder.dev || entry.ino !== folder.ino) {
+      throw new BotError("invalid", "a folder changed while it was in use");
+    }
+  }
+}
+
+/**
+ * The folders from the bot's `folder` down through `parts`, each a real folder, all of them seen
+ * again after each step; undefined when one is missing. It makes nothing.
+ */
+function walkSeen(folder: string, parts: readonly string[]): Folder[] | undefined {
+  const top = seeFolder(folder);
+  if (top === undefined) throw new BotError("not-found", "no such bot");
+  const folders = [top];
+  for (const part of parts) {
+    const next = seeFolder(join(last(folders), part));
+    if (next === undefined) return undefined;
+    folders.push(next);
+    confirmFolders(folders);
+  }
+  return folders;
+}
+
+/** Where a link's target is: the bot's `skills/`, or the other place. */
+type Source = "bot" | readonly string[];
+
 /** What the link for the skill `name` points at, from a place: the bot's own, or the other place's. */
-const targetOf = (name: string, from: readonly string[] | "bot"): string =>
+const targetOf = (name: string, from: Source): string =>
   from === "bot" ? `../../skills/${name}` : `../../${from.join("/")}/${name}`;
 
 /**
@@ -146,18 +191,18 @@ export function isEngineSkillEntry(at: string, place: readonly string[], name: s
   }
 }
 
-/** The folders `walk` gives for `parts`, or undefined when one is missing or not a real folder. */
+/** The folders `walkSeen` gives for `parts`, or undefined when one is missing or not a real folder. */
 function folderAt(folder: string, parts: readonly string[]): Folder[] | undefined {
   try {
-    return walk(folder, parts, false);
+    return walkSeen(folder, parts);
   } catch {
     return undefined;
   }
 }
 
 /**
- * The names in a folder that `walk` gave, as the listing gives them, the folder checked after: up to
- * `PLACE_ENTRIES_MAX`, and whether there were more.
+ * The names in a folder that `walkSeen` gave, as the listing gives them, the folder checked after:
+ * up to `PLACE_ENTRIES_MAX`, and whether there were more.
  */
 function namesIn(folders: Folder[], calls: SkillCalls): { names: string[]; more: boolean } {
   const names = calls.list(last(folders), PLACE_ENTRIES_MAX + 1);
@@ -170,12 +215,12 @@ function namesIn(folders: Folder[], calls: SkillCalls): { names: string[]; more:
  * A real folder holding a plain `SKILL.md` with one name; undefined when it is not, null when it
  * cannot be read.
  */
-function skillFolder(at: string, name: string): { dev: number; ino: number } | undefined | null {
+function skillFolder(at: string, name: string): SeenId | undefined | null {
   try {
     const entry = entryAt(join(at, name));
     if (entry?.isDirectory() !== true) return undefined;
     const file = entryAt(join(at, name, "SKILL.md"));
-    return file?.isFile() === true && file.nlink === 1 ? entry : undefined;
+    return file?.isFile() === true && file.nlink === 1n ? entry : undefined;
   } catch {
     return null;
   }
@@ -221,12 +266,12 @@ function skillsIn(
 
 /**
  * The folders of a place, made where missing by `mkdirSync`, which fails when anything is there,
- * then seen through `walk`, which refuses a link on the way.
+ * then seen through `walkSeen`, which refuses a link on the way.
  */
 function makePlace(folder: string, place: readonly string[]): Folder[] {
   for (const [index, part] of place.entries()) {
     // The folders above it are seen as real folders first, so it is never made through a link.
-    const above = walk(folder, place.slice(0, index), false);
+    const above = walkSeen(folder, place.slice(0, index));
     if (above === undefined) throw new BotError("invalid", "a folder changed while it was made");
     const at = join(last(above), part);
     if (entryAt(at) !== undefined) continue;
@@ -236,43 +281,22 @@ function makePlace(folder: string, place: readonly string[]): Folder[] {
       if (codeOf(error) !== "EEXIST") throw error;
     }
   }
-  return walk(folder, place, false) as Folder[];
-}
-
-/**
- * On Windows, holds each folder of a place below the bot's own open, sharing nothing, until the
- * answer is called (see the top of this file). Each must be the very folder `walk` saw: the open
- * folder's id and the id of the folder at its path compared whole, then each path checked against
- * the walk. Elsewhere it holds nothing.
- */
-function holdPlace(folders: readonly Folder[]): () => void {
-  const held: number[] = [];
-  const release = () => {
-    for (const fd of held.splice(0).reverse()) closeSync(fd);
-  };
-  if (process.platform !== "win32") return release;
-  try {
-    for (const { path } of folders.slice(1)) {
-      // 0x10000000 is libuv's UV_FS_O_EXLOCK, an open that shares nothing; Node does not name it.
-      held.push(openSync(path, constants.O_RDONLY | 0x10000000));
-      const opened = fstatSync(held.at(-1) as number, { bigint: true });
-      const there = lstatSync(path, { bigint: true });
-      if (!there.isDirectory() || there.dev !== opened.dev || there.ino !== opened.ino) {
-        throw new BotError("invalid", "a folder changed while it was in use");
-      }
-    }
-    confirmFolders(folders);
-  } catch (error) {
-    release();
-    throw error;
-  }
-  return release;
+  return walkSeen(folder, place) as Folder[];
 }
 
 /** An entry looked at without following it, or undefined when it cannot be. */
-function seen(path: string): ReturnType<typeof entryAt> {
+function seen(path: string): BigIntStats | undefined {
   try {
     return entryAt(path);
+  } catch {
+    return undefined;
+  }
+}
+
+/** What the link at `path` holds, or undefined when it cannot be read. */
+function readTarget(path: string): string | undefined {
+  try {
+    return readlinkSync(path);
   } catch {
     return undefined;
   }
@@ -290,106 +314,210 @@ function placeLeft(folder: string, place: readonly string[]): LeftSkill {
   };
 }
 
+/** Says in `left` that the entry `name` of the place `where` is in the way. */
+const inTheWay = (left: LeftSkill[], where: string, name: string, entry: SeenId | undefined) =>
+  left.push({
+    reason: "in-the-way",
+    name,
+    path: `${where}/${name}`,
+    key: entry === undefined ? "listed" : keyOf(entry),
+  });
+
 /**
- * Makes in one place the links it lacks: `wanted` maps each name to its link's target. A link or
- * anything else at a name, or at another case or form of it, is left as it is; what is not the link
- * wanted is said in `left`.
+ * What of `wanted` (each name and where its link's target is) nothing in the place at `at` holds,
+ * by its `names` as listed. A link or anything else at a name, or at another case or form of it,
+ * is left as it is; what is not the link wanted is said in `left`.
  */
-function linkPlace(
-  folder: string,
+function lacking(
   place: readonly string[],
-  wanted: ReadonlyMap<string, string>,
-  calls: SkillCalls,
+  at: string,
+  wanted: ReadonlyMap<string, Source>,
+  names: readonly string[],
   left: LeftSkill[],
-): void {
+): [string, Source][] {
   const where = place.join("/");
-  if (wanted.size === 0) return;
-  const folders = makePlace(folder, place);
-  const at = last(folders);
   const byFold = new Map([...wanted.keys()].map((name) => [folded(name), name]));
   const taken = new Set<string>();
-  const inTheWay = (name: string, entry: { dev: number; ino: number } | undefined) =>
-    left.push({
-      reason: "in-the-way",
-      name,
-      path: `${where}/${name}`,
-      key: entry === undefined ? "listed" : keyOf(entry),
-    });
-  const listed = namesIn(folders, calls);
-  // Past the bound, the place gets no links: what is beyond the names read is not known.
-  if (listed.more) throw new BotError("too-large", "too many entries in the place");
-  for (const name of listed.names) {
+  for (const name of names) {
     taken.add(folded(name));
-    const target = wanted.get(name);
+    const from = wanted.get(name);
     const entry = entryAt(join(at, name));
-    if (target === undefined) {
+    if (from === undefined) {
       // Another case or form of a name a link goes at is a clash on every system, whatever an
       // `lstat` of it finds where case is ignored (the entry with the link's name) or kept.
-      if (byFold.has(folded(name))) inTheWay(name, entry);
+      if (byFold.has(folded(name))) inTheWay(left, where, name, entry);
       continue; // Any other name is the agent's own.
     }
     if (entry === undefined) continue; // Gone since it was listed.
-    const linked = entry.isSymbolicLink() && readlinkSync(join(at, name)) === asRead(at, target);
-    if (!linked) inTheWay(name, entry);
+    const target = asRead(at, targetOf(name, from));
+    const linked = entry.isSymbolicLink() && readlinkSync(join(at, name)) === target;
+    if (!linked) inTheWay(left, where, name, entry);
   }
   // On a system that ignores case, another case of the name is the same entry: left to its owner.
-  const missing = [...wanted].filter(([name]) => !taken.has(folded(name)));
-  if (missing.length === 0) return;
-  const release = holdPlace(folders);
-  try {
-    for (const [name, target] of missing) {
-      const path = join(at, name);
-      try {
-        confirmFolders(folders);
-        calls.link(target, path);
-        confirmFolders(folders);
-      } catch (error) {
-        // Anything else (a refused link, a place that changed) stops the place.
-        if (codeOf(error) !== "EEXIST") throw error;
-        // A name the file system takes as another one there (`claß` and `class`, say).
-        const entry = entryAt(path);
-        if (entry !== undefined) inTheWay(name, entry);
-      }
+  return [...wanted].filter(([name]) => !taken.has(folded(name)));
+}
+
+/** Makes in one place, by its path, the links it lacks (not on Windows: see `planPlace`). */
+function linkPlace(
+  folder: string,
+  place: readonly string[],
+  wanted: ReadonlyMap<string, Source>,
+  calls: SkillCalls,
+  left: LeftSkill[],
+): void {
+  if (wanted.size === 0) return;
+  const folders = makePlace(folder, place);
+  const at = last(folders);
+  const listed = namesIn(folders, calls);
+  // Past the bound, the place gets no links: what is beyond the names read is not known.
+  if (listed.more) throw new BotError("too-large", "too many entries in the place");
+  for (const [name, from] of lacking(place, at, wanted, listed.names, left)) {
+    const path = join(at, name);
+    try {
+      confirmFolders(folders);
+      calls.link(targetOf(name, from), path);
+      confirmFolders(folders);
+    } catch (error) {
+      // Anything else (a refused link, a place that changed) stops the place.
+      if (codeOf(error) !== "EEXIST") throw error;
+      // A name the file system takes as another one there (`claß` and `class`, say).
+      const entry = entryAt(path);
+      if (entry !== undefined) inTheWay(left, place.join("/"), name, entry);
     }
-  } finally {
-    release();
   }
+}
+
+/** What a place lacks on Windows, where it is in the bot's folder, and each link's source. */
+interface Planned {
+  place: readonly string[];
+  at: string;
+  lacking: Lacking;
+  from: ReadonlyMap<string, Source>;
+}
+
+/**
+ * On Windows, reads a place as `linkPlace` does, making nothing: its folders as they are, each a
+ * real folder seen by its ids, up to the first that is missing, and when it is whole, its entries.
+ * Answers what it lacks, or undefined when it lacks nothing.
+ */
+function planPlace(
+  folder: string,
+  place: readonly string[],
+  wanted: ReadonlyMap<string, Source>,
+  calls: SkillCalls,
+  left: LeftSkill[],
+): Planned | undefined {
+  if (wanted.size === 0) return undefined;
+  const folders = walkSeen(folder, []) as Folder[];
+  for (const part of place) {
+    const next = seeFolder(join(last(folders), part));
+    if (next === undefined) break;
+    folders.push(next);
+    confirmFolders(folders);
+  }
+  let missing = [...wanted];
+  if (folders.length > place.length) {
+    const listed = namesIn(folders, calls);
+    if (listed.more) throw new BotError("too-large", "too many entries in the place");
+    missing = lacking(place, last(folders), wanted, listed.names, left);
+  }
+  if (missing.length === 0) return undefined;
+  const seenIds = place.map((_, index) => {
+    const seenFolder = folders[index + 1];
+    return seenFolder === undefined ? null : { dev: seenFolder.dev, ino: seenFolder.ino };
+  });
+  const links = missing.map(([name, from]) => ({
+    name,
+    from: (from === "bot" ? "skills" : from.join("\\")) as LinkFrom,
+  }));
+  return {
+    place,
+    at: join(folder, ...place),
+    lacking: { parts: place, seen: seenIds, links },
+    from: new Map(missing),
+  };
+}
+
+/**
+ * On Windows, makes what the places of `planned` lack, through `makeJunctions`, at once, in the
+ * bot's folder as `walkSeen` sees it now. A name something but the link wanted was at by then is
+ * said in the way; a place that stopped, or a run that failed or was stopped, is said as a `place`.
+ */
+async function makePlanned(
+  folder: string,
+  planned: readonly Planned[],
+  calls: SkillCalls,
+  left: LeftSkill[],
+  signal?: AbortSignal,
+): Promise<void> {
+  let made: readonly Made[] = [];
+  try {
+    const [bot] = walkSeen(folder, []) as Folder[];
+    const lacking = planned.map((each) => each.lacking);
+    made = await calls.junctions(resolve(folder), bot as Folder, lacking, signal);
+  } catch {
+    // The bot's folder changed, or the run failed: each place is said.
+  }
+  planned.forEach((each, index) => {
+    const result = made[index];
+    for (const name of result?.taken ?? []) {
+      // Something put at the name since the place was read, or at a name the system takes as it.
+      const path = join(each.at, name);
+      const entry = seen(path);
+      const target = asRead(each.at, targetOf(name, each.from.get(name) ?? "bot"));
+      if (entry === undefined || (entry.isSymbolicLink() && readTarget(path) === target)) continue;
+      inTheWay(left, each.place.join("/"), name, entry);
+    }
+    if (result === undefined || result.stopped) left.push(placeLeft(folder, each.place));
+  });
 }
 
 /**
  * Makes, in each place on its own, the links the bot's skills need: each skill of `skills/`, and
  * each skill the agent wrote as a folder of its own in the other place. Answers what it left as it
  * was; a place that cannot be made, listed or written (where the system makes no links, too) is
- * answered whole. `given` stands in for some of the system's calls.
+ * answered whole. `given` stands in for some of the system's calls. On Windows it waits for what
+ * makes the junctions, which `signal` stops; elsewhere it answers once its calls are done.
  */
-export function linkSkills(folder: string, given: Partial<SkillCalls> = {}): LeftSkill[] {
+export async function linkSkills(
+  folder: string,
+  given: Partial<SkillCalls> = {},
+  signal?: AbortSignal,
+): Promise<LeftSkill[]> {
   const calls: SkillCalls = { ...SYSTEM_CALLS, ...given };
   const own = skillsIn(folder, ["skills"], calls).skills;
   const ownFolded = new Set(own.map(folded));
   const left: LeftSkill[] = [];
   // Each place read once: the agent's own skills there, each unreadable entry said.
   const found = new Map(SKILL_PLACES.map((place) => [place, skillsIn(folder, place, calls, left)]));
+  // On Windows, what each place lacks is made after both are read, in one go.
+  const planned: Planned[] = [];
   for (const place of SKILL_PLACES) {
     const here = found.get(place) as Found;
     if (!here.whole) {
       left.push(placeLeft(folder, place));
       continue;
     }
-    const wanted = new Map(own.map((name) => [name, targetOf(name, "bot")]));
+    const wanted = new Map<string, Source>(own.map((name) => [name, "bot"]));
     const other = otherPlace(place);
     for (const name of (found.get(other as (typeof SKILL_PLACES)[number]) as Found).skills) {
-      if (!ownFolded.has(folded(name))) wanted.set(name, targetOf(name, other));
+      if (!ownFolded.has(folded(name))) wanted.set(name, other);
     }
     // The agent's own skill folders in this place are not linked over.
     for (const name of here.skills) {
       if (!ownFolded.has(folded(name))) wanted.delete(name);
     }
     try {
-      linkPlace(folder, place, wanted, calls, left);
+      if (process.platform !== "win32") linkPlace(folder, place, wanted, calls, left);
+      else {
+        const plan = planPlace(folder, place, wanted, calls, left);
+        if (plan !== undefined) planned.push(plan);
+      }
     } catch {
       left.push(placeLeft(folder, place));
     }
   }
+  if (planned.length > 0) await makePlanned(folder, planned, calls, left, signal);
   return left;
 }
 
@@ -412,3 +540,4 @@ export const isSkillPlace = (parts: readonly string[]): boolean =>
   SKILL_PLACES.some(
     (place) => place.length === parts.length && place.every((part, i) => part === parts[i]),
   );
+

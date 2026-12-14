@@ -387,7 +387,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       situation,
       tools,
       files: (taskFiles = createTaskFiles(folder, record, files)),
-      skills: { link: (botId) => linkBotSkills(botsRoot, botId) },
+      skills: { link: (botId, signal) => linkBotSkills(botsRoot, botId, {}, signal) },
     });
     const turns = runner;
     worker = record.startWorker({
