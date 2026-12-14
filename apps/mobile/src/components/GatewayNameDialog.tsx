@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Modal, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
 import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
-import { Button, PageTitle, Txt } from "./ui.tsx";
+import { Button, PageTitle, SHEET_TURNS, Txt } from "./ui.tsx";
 
 export function GatewayNameDialog({
   address,
@@ -47,7 +47,12 @@ export function GatewayNameDialog({
     }
   };
   return (
-    <Modal visible presentationStyle="pageSheet" onRequestClose={close}>
+    <Modal
+      supportedOrientations={SHEET_TURNS}
+      visible
+      presentationStyle="pageSheet"
+      onRequestClose={close}
+    >
       <ScreenFrame style={{ flex: 1, backgroundColor: c.bg }}>
         <ScrollView
           automaticallyAdjustKeyboardInsets

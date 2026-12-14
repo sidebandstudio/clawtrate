@@ -1,4 +1,9 @@
-import { createStore, type ClawtrateState } from "@clawtrate/core";
+import {
+  botMainConversationKey,
+  createStore,
+  type ClawtrateState,
+  type Task,
+} from "@clawtrate/core";
 import { LIST_WORDS, listNote } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { useCallback, useContext, useState } from "react";
@@ -11,6 +16,9 @@ import {
   type FlatListProps,
 } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
+import type { FirstBotFlow } from "../presentation/first-bot.ts";
+import { FirstBot } from "./FirstBot.tsx";
+import { StarterCard } from "../components/StarterCard.tsx";
 import { Avatar } from "../components/Avatar.tsx";
 import { ChatMenuHost } from "../components/ChatMenuButton.tsx";
 import { useBotActions, type HeldBot } from "../components/BotActions.tsx";
@@ -49,7 +57,8 @@ function Row({
   compact = false,
   pinned = false,
   divided = false,
-}: BotItem & { compact?: boolean; pinned?: boolean; divided?: boolean }) {
+  selected = false,
+}: BotItem & { compact?: boolean; pinned?: boolean; selected?: boolean; divided?: boolean }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
   const { fontScale } = useWindowDimensions();
@@ -107,6 +116,7 @@ function Row({
       testID={`${pinned ? "pin" : "bot"}-${redact(row.bot.id)}`}
       accessibilityRole="button"
       accessibilityLabel={redact(row.spoken)}
+      accessibilityState={{ selected }}
       {...held}
       {...(native && { onLongPress: undefined })}
       onPress={() => onOpen()}
@@ -118,7 +128,7 @@ function Row({
         paddingHorizontal: compact ? S["space-3"] : 10,
         paddingVertical: stack ? S["space-2"] : 0,
         borderRadius: S["radius-lg"],
-        backgroundColor: pressed ? c["bg-hover"] : "transparent",
+        backgroundColor: pressed ? c["bg-hover"] : selected ? c["bg-selected"] : "transparent",
       })}
     >
       {divided && (
@@ -289,6 +299,7 @@ function WorkItem({
   held,
   onOpen,
   divided,
+  selected,
 }: {
   row: WorkRow;
   group: string;
@@ -296,6 +307,7 @@ function WorkItem({
   held: HeldRow;
   onOpen: () => void;
   divided: boolean;
+  selected: boolean;
 }) {
   const { redact, redactExcerpt } = useRuntime();
   const { c } = useTheme();
@@ -326,6 +338,7 @@ function WorkItem({
     <Pressable
       testID={`${group}-${redact(row.key)}`}
       accessibilityRole="button"
+      accessibilityState={{ selected }}
       accessibilityLabel={[
         title,
         name,
@@ -343,7 +356,7 @@ function WorkItem({
         justifyContent: "center",
         paddingHorizontal: S["space-3"],
         borderRadius: S["radius-sm"],
-        backgroundColor: pressed ? c["bg-hover"] : "transparent",
+        backgroundColor: pressed ? c["bg-hover"] : selected ? c["bg-selected"] : "transparent",
       })}
     >
       <View
@@ -416,9 +429,13 @@ type Entry =
 
 export function Home({
   state,
+  firstBot,
   work,
   showStatus = true,
   besideChat = false,
+  selectedKey = null,
+  onTaskGone = () => {},
+  onOpenBeside,
   seen,
   now,
   kept,
@@ -431,9 +448,13 @@ export function Home({
   onSearch,
 }: {
   state: ClawtrateState;
+  firstBot?: FirstBotFlow | undefined;
   work?: Work | undefined;
   showStatus?: boolean;
   besideChat?: boolean;
+  selectedKey?: string | null;
+  onTaskGone?: (key: string) => void;
+  onOpenBeside?: ((task: Task) => void) | undefined;
   seen: SeenMap;
   now: number;
   /** The bot the person keeps open, listed even when F-562 would leave it out. */
@@ -452,7 +473,7 @@ export function Home({
   const [hosts] = useState(() => createStore<ReadonlyMap<string, TaskActions>>(new Map()));
   const { c } = useTheme();
   const [refreshing, setRefreshing] = useState(false);
-  const actions = useBotActions({ state, kept, onNewTask, onProfile });
+  const actions = useBotActions({ state, kept, onNewTask, onProfile, onOpenBot, active });
   const vertical = useVerticalBar();
   const settingsValue = settingsButtonValue(state);
   const model = homeModel(state, seen, now, kept, actions.arrangement);
@@ -494,17 +515,20 @@ export function Home({
     if (swiped !== null) return setSwiped(null);
     onOpenBot(botId);
   };
-  /** A row of the list or a section: held for its sheet, swiped for Pin or Unpin and Hide. */
+  const selectedBot = (row: BotRow | undefined) =>
+    !!row && selectedKey === botMainConversationKey(row.bot.id, state.tasksByBot[row.bot.id]);
   const listed = (row: BotRow, index: number, group: BotRow[], animate: boolean) => {
     const id = row.bot.id;
     const pinned = group === model.pinned;
+    const before = group[index - 1] ?? (group === model.rows ? model.pinned.at(-1) : undefined);
     const swipe = actions.swipe(row.bot, () => setSwiped(null), pinned);
     const drawn = (key?: string) => (
       <Row
         key={key}
         compact={!!work}
         pinned={pinned}
-        divided={!!work && (index > 0 || (group === model.rows && model.pinned.length > 0))}
+        selected={selectedBot(row)}
+        divided={!!work && !!before && !selectedBot(before) && !selectedBot(row)}
         row={row}
         animate={animate}
         onOpen={() => open(id)}
@@ -562,7 +586,7 @@ export function Home({
           id: `${group}:${row.card ?? row.key}`,
           row,
           group,
-          divided: i !== 0,
+          divided: i !== 0 && row.key !== selectedKey && rows[i - 1]?.key !== selectedKey,
         });
         if (row.task) hostsFor.add(row.bot.id);
       });
@@ -797,9 +821,37 @@ export function Home({
       )}
       {/* A refused change, where it is seen however far Home is scrolled. */}
       {actions.notice && <View style={{ paddingHorizontal: S["space-2"] }}>{actions.notice}</View>}
+      {firstBot?.first ? (
+        <FirstBot state={state} first={firstBot.first} active={active} />
+      ) : (
+        roster()
+      )}
+      {work &&
+        state.bots
+          .filter((bot) => hostsFor.has(bot.id))
+          .map((bot) => (
+            <BotTaskHost
+              key={bot.id}
+              hosts={hosts}
+              state={state}
+              bot={bot}
+              now={now}
+              openKey={selectedKey}
+              onTaskGone={onTaskGone}
+              onOpenBeside={onOpenBeside}
+            />
+          ))}
+      {actions.sectionSheet}
+      {actions.duplicateSheet}
+    </ScreenFrame>
+  );
+
+  function roster() {
+    return (
       <HostedList<Entry>
         hosts={hosts}
         testID={all ? "all-tasks" : "home"}
+        keyboardShouldPersistTaps={besideChat ? "handled" : "never"}
         accessibilityLabel={all ? "All tasks" : work ? "Home" : "Bots"}
         data={entries}
         keyExtractor={(entry) => entry.id}
@@ -860,6 +912,7 @@ export function Home({
                   row={row}
                   now={now}
                   divided={item.divided}
+                  selected={row.key === selectedKey}
                   group={item.group}
                   held={row.task && host ? host.row(row.task, row.unread) : {}}
                   onOpen={() => work?.open(row)}
@@ -922,6 +975,7 @@ export function Home({
                 <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
                   <View style={{ flex: 1 }}>
                     <Row
+                      selected={selectedBot(row)}
                       compact={!!work}
                       row={row}
                       animate={animate}
@@ -945,6 +999,7 @@ export function Home({
         }}
         ListFooterComponent={
           <>
+            {firstBot?.starters && <StarterCard starters={firstBot.starters} />}
             {note && (
               <View
                 testID={`list-note-${note.state}`}
@@ -965,21 +1020,6 @@ export function Home({
           </>
         }
       />
-      {work &&
-        state.bots
-          .filter((bot) => hostsFor.has(bot.id))
-          .map((bot) => (
-            <BotTaskHost
-              key={bot.id}
-              hosts={hosts}
-              state={state}
-              bot={bot}
-              now={now}
-              openKey={null}
-              onTaskGone={() => {}}
-            />
-          ))}
-      {actions.sectionSheet}
-    </ScreenFrame>
-  );
+    );
+  }
 }

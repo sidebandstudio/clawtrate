@@ -136,6 +136,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: New bot's set-up ask:", // runs on an engine, with no gateway
   "on the engine: F-035:", // runs on an engine, with no gateway
   "on the engine: F-034 F-035 F-472 F-520 F-627:", // runs on an engine, with no gateway
+  "on the engine: F-476 F-477:", // runs on an engine, with no gateway
   "on the engine: the bot profile:", // runs on an engine, with no gateway
   "on the engine: F-043: on iPhone", // runs on an engine, with no gateway
   "on the engine: F-022 F-056 F-277 F-278:", // runs on an engine, with no gateway
@@ -163,6 +164,8 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-015 F-017 F-019:", // runs on an engine, with no gateway
   "on the engine: F-016 F-027 F-266 F-417 F-624:", // runs on an engine, with no gateway
   "on the engine: F-673:", // runs on an engine, with no gateway
+  "on the engine: F-048 F-049 F-265:", // runs on an engine, with no gateway
+  "on the engine: F-067:",
   "on the engine: F-243 F-260 F-283:", // runs on an engine, with no gateway
   "on the engine: F-063 F-065:", // runs on an engine, with no gateway
   "on the engine: on iPhone, long names:", // runs on an engine, with no gateway
@@ -181,6 +184,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-081 F-084 F-089:", // runs on an engine, with no gateway
   "on the engine: F-678:", // runs on an engine, with no gateway
   "on the engine: F-685:", // runs on an engine, with no gateway
+  "on the engine: F-005 F-714:",
   "on the engine: F-001 F-263:", // runs on an engine, with no gateway
   "on the engine: F-684:", // runs on an engine, with no gateway
   "on the engine: F-686:", // runs on an engine, with no gateway

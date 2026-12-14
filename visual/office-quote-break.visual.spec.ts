@@ -8,8 +8,15 @@
 // document is made up here in plain code (packages/ui/test/docx-fixtures.ts) and handed over as
 // the bytes of the `artifact-word` scene's site-notes.docx.
 import { test, type Locator, type Page } from "@playwright/test";
-import { docxFiles, para, run, table, zip } from "../packages/ui/test/docx-fixtures.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import {
+  annotatedDocx,
+  docxFiles,
+  para,
+  run,
+  table,
+  zip,
+} from "../packages/ui/test/docx-fixtures.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -139,6 +146,51 @@ async function send(page: Page, words: string) {
 }
 
 for (const size of [WIDE, PHONE]) {
+  test.describe(`Word comments at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+    test("F-650: a note below a long paragraph comes into view and closing returns to its number", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=artifact-word&${OTTO_DISK}&panel=closed&access=write`, "dark");
+      await handOver(page, annotatedDocx(" Follow the blue signs to the ridge.".repeat(100)));
+      await show(page);
+      const first = doc(page).getByRole("button", { name: "Comment 1 by Site lead" });
+      await first.press("Enter");
+      const note = doc(page).getByRole("note", { name: "Comment 1" });
+      await expect(note).toBeInViewport({ ratio: 0.9 });
+      await expect(first).toBeFocused();
+      await note.getByRole("button", { name: "Close comment 1" }).click();
+      await expect(note).toHaveCount(0);
+      await expect(first).toBeFocused();
+      await expect(first).toBeInViewport({ ratio: 0.9 });
+      await page.keyboard.press("Enter");
+      await expect(note).toBeInViewport({ ratio: 0.9 });
+      await page.keyboard.press("Space");
+      await expect(first).toBeInViewport({ ratio: 0.9 });
+    });
+
+    test("F-650: a highlighted passage opens the right comment and stays quotable", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=artifact-word&${OTTO_DISK}&panel=closed&access=write`, "dark");
+      await handOver(page, annotatedDocx());
+      await show(page);
+      const first = doc(page).getByRole("button", { name: "Comment 1 by Site lead" });
+      await first.press("Enter");
+      const note = doc(page).getByRole("note", { name: "Comment 1" });
+      await expect(note).toContainText("Check the west bridge first.");
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`word-comment-dark-${size.name}.png`);
+      await first.press("Space");
+      await expect(note).not.toBeVisible();
+      await doc(page).getByRole("button", { name: "Comment 2 by Trail crew" }).click();
+      await expect(doc(page).getByRole("note")).toContainText("Add the elevation gain");
+      await quote(page, doc(page).locator("mark").first());
+      await expect(chips(page).last()).toContainText("Both footbridges");
+    });
+  });
+
   test.describe(`#1627: a Word heading's soft break ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 

@@ -35,6 +35,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -45,6 +46,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { fileRequest, type RequestFile } from "./ReplyFiles.tsx";
 import { useBridge } from "./bridge.tsx";
 import { keepFiles, keptFilesOf } from "./kept-files.ts";
 import { holdFiles } from "./unsent-here.ts";
@@ -317,6 +319,7 @@ export function Composer({
   onClearNotices,
   onAnnounce,
   focusRef,
+  requestFile,
   limits,
   holding = null,
 }: {
@@ -336,6 +339,7 @@ export function Composer({
   onClearNotices: () => void;
   onAnnounce: (text: string) => void;
   focusRef: React.RefObject<HTMLTextAreaElement | null>;
+  requestFile?: React.RefObject<RequestFile | null>;
   /** What the gateway said one message may carry; Clawtrate's own ceilings until it has. */
   limits: SendLimits | null;
   /**
@@ -433,6 +437,21 @@ export function Composer({
   const [active, setActive] = useState(0);
   /** Where the caret goes once the field shows the text just set, if somewhere. */
   const caretAt = useRef<number | null>(null);
+  useImperativeHandle(
+    requestFile,
+    () => (name) => {
+      if (!connected || holding || !focusRef.current) return;
+      const request = fileRequest(name);
+      const next = text.endsWith(request) ? text : text + (text ? "\n\n" : "") + request;
+      if (next !== text) {
+        caretAt.current = next.length;
+        setText(next);
+        onAnnounce("File request added to your draft.");
+      }
+      focusRef.current.focus();
+    },
+    [connected, holding, text, focusRef, setText, onAnnounce],
+  );
   useLayoutEffect(() => {
     if (caretAt.current === null) return;
     focusRef.current?.setSelectionRange(caretAt.current, caretAt.current);

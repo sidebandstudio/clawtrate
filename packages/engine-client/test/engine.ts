@@ -33,12 +33,21 @@ import {
 
 export const SECRET = "owner-secret-8d2e-41a7-b9c3-0f6e-5a1d";
 
-/** A clock that moves only when the test says. */
-export function manualClock(): EngineClock & { advance(ms: number): void } {
+/**
+ * A clock that moves only when the test says: `advance` moves time (`elapsed`, monotonic) and fires
+ * the timers it passes; `step` moves only the wall time `now` reads, as a person or the system
+ * setting the clock does.
+ */
+export function manualClock(): EngineClock & { advance(ms: number): void; step(ms: number): void } {
   let time = 1_000_000;
+  let wall = 0;
   const timers = new Set<{ at: number; fn: () => void }>();
   return {
-    now: () => time,
+    now: () => time + wall,
+    elapsed: () => time,
+    step(ms) {
+      wall += ms;
+    },
     after(ms, fn) {
       const timer = { at: time + ms, fn };
       timers.add(timer);
@@ -167,7 +176,8 @@ function apart(
 
 /**
  * A client connected to `address` with a session of its own; `rewrite` changes what it sends,
- * `drop` says which frames it is sent never reach it, and `reconnect` is the client's own option.
+ * `drop` says which frames it is sent never reach it, and `reconnect` and `liveness` are the
+ * client's own options.
  */
 export async function peer(
   address: string,
@@ -177,6 +187,7 @@ export async function peer(
     drop?: (frame: Record<string, unknown>) => boolean;
     reconnect?: boolean;
     fileLimits?: SendLimits;
+    liveness?: boolean;
   } = {},
 ): Promise<Peer> {
   const clock = manualClock();
@@ -188,6 +199,7 @@ export async function peer(
     clock,
     ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),
     ...(options.fileLimits === undefined ? {} : { fileLimits: options.fileLimits }),
+    ...(options.liveness === undefined ? {} : { liveness: options.liveness }),
     open(url) {
       const socket = new WebSocket(url);
       const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));

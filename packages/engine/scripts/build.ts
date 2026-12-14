@@ -11,6 +11,7 @@
 // engine sends no notification unless the same setting is in its environment when it runs.
 import { dirname, join } from "node:path";
 import { build } from "vite";
+import { pageDefines } from "../pages/build.ts";
 import { ADDRESS_MAX_CHARS, httpsAddressProblem } from "../src/address.ts";
 import { TEAM_ID_PATTERN, VERSION_PATTERN } from "../src/version.ts";
 
@@ -50,6 +51,7 @@ export async function buildEngine(
     root: join(import.meta.dirname, ".."),
     logLevel: "warn",
     define: {
+      ...(await pageDefines()),
       __CLAWTRATE_ENGINE_VERSION__: JSON.stringify(version ?? "unversioned"),
       __CLAWTRATE_ENGINE_TEAM_ID__: JSON.stringify(team ?? ""),
       __CLAWTRATE_ENGINE_FEED__: JSON.stringify(feed ?? ""),

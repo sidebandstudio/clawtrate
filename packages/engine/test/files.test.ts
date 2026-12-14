@@ -380,16 +380,19 @@ describe("putting a file", () => {
     const { taskId } = await botAndTask(peer);
     const begun = await call(peer, "file.put.begin", { taskId, name: "a.txt", size: 8 });
     const { uploadId } = begun.value as { uploadId: string };
-    const piece = (offset: number) =>
-      call(peer, "file.put.piece", {
+    const piece = async (offset: number) => {
+      clock.advance((UPLOAD_IDLE_SECONDS - 1) * 1000);
+      // Let the engine send any due ping first. Receiving this piece then also answers it
+      // before the test jumps the clock to the next ping.
+      await new Promise((resolve) => setImmediate(resolve));
+      return call(peer, "file.put.piece", {
         uploadId,
         offset,
         bytes: TEXT.subarray(offset, offset + 4).toString("base64"),
       });
-    clock.advance((UPLOAD_IDLE_SECONDS - 1) * 1000);
+    };
     expect(await piece(0)).toMatchObject({ ok: true });
     // Each piece starts its idle time again.
-    clock.advance((UPLOAD_IDLE_SECONDS - 1) * 1000);
     expect(await piece(4)).toMatchObject({ ok: true });
     clock.advance(UPLOAD_IDLE_SECONDS * 1000);
     expect(await call(peer, "file.put.end", { uploadId })).toMatchObject({

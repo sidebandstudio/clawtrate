@@ -65,6 +65,7 @@ import { WithDrafts } from "../cards/DraftCard.tsx";
 import { fullDate } from "../format.ts";
 import { Markdown } from "../Markdown.tsx";
 import { MessageUnit } from "../Messages.tsx";
+import { ChevronIcon } from "../icons.tsx";
 import { CutMarkdown, CutNotice, cutOf, type CutRef } from "../whole-text.tsx";
 import { BotFiles } from "../BotFiles.tsx";
 import { Pictures } from "../Pictures.tsx";
@@ -1111,7 +1112,7 @@ function GroupView({
                   messageId={ref.messageId ?? null}
                   bubble={(text, first) => (
                     <Bubble title={first ? ref.title : undefined}>
-                      <Markdown text={text} />
+                      <Markdown text={text} reply />
                     </Bubble>
                   )}
                 />
@@ -1128,7 +1129,7 @@ function GroupView({
         case "preamble":
           return (
             <Bubble live={!ref.preamble.ended}>
-              <Markdown text={ref.preamble.text} />
+              <Markdown text={ref.preamble.text} reply />
             </Bubble>
           );
         case "reply":
@@ -1198,6 +1199,71 @@ export function TurnPictures({ taskKey, item }: { taskKey: string; item: Transcr
       <Pictures taskKey={taskKey} pictures={rest} />
       <BotFiles taskKey={taskKey} files={files} sentAt={item.timestamp} />
     </>
+  );
+}
+
+/**
+ * Earlier, short messages of one completed turn. Decide after placing the run's cards so a
+ * question, an action the person kept in view, or a file can never disappear into the fold.
+ * Leave the actual rows in the document for Find, selection and each message's own actions.
+ */
+export function ReplyUpdates({
+  earlier,
+  final,
+  responded,
+  children,
+}: {
+  earlier: TranscriptItem[];
+  final: TranscriptItem;
+  responded: ReadonlySet<string>;
+  children: ReactNode;
+}) {
+  const feeds = useFeeds();
+  const { placement } = useScopeCards();
+  const finalGroups = feeds.items.get(final.id)?.groups ?? [];
+  const simple = (item: TranscriptItem) => {
+    if (
+      item.files?.length ||
+      item.pictures?.length ||
+      item.truncated ||
+      item.replyTo ||
+      item.blocks.some((block) => block.kind === "text" && block.replyToId) ||
+      item.sender ||
+      item.engineLine ||
+      item.skillNote ||
+      item.reportRunId ||
+      item.updateRunId ||
+      placement.incoming.has(item.id) ||
+      placement.afterItem.get(item.id)?.length
+    )
+      return false;
+    const groups = feeds.items.get(item.id)?.groups;
+    const one = groups?.length === 1 ? groups[0] : null;
+    if (one?.type !== "bubble" || one.ref.t !== "text") return false;
+    const { messageId, text, cut } = one.ref;
+    if (
+      cut ||
+      text.length > 400 ||
+      /[\n\r<[?`]|https?:\/\/|^\s*(?:#{1,6}|[-*+>]|\d+[.)])\s/i.test(text)
+    )
+      return false;
+    const id = messageId ?? item.messageId;
+    if (id && responded.has(id)) return false;
+    return !drawsDraftCard({ role: "assistant", text, cut });
+  };
+  if (
+    !finalGroups.some((group) => group.type === "bubble" && group.ref.t === "text") ||
+    !earlier.every(simple)
+  )
+    return <>{children}</>;
+  return (
+    <details className="reply-updates" data-testid="reply-updates">
+      <summary>
+        {earlier.length} updates
+        <ChevronIcon />
+      </summary>
+      {children}
+    </details>
   );
 }
 

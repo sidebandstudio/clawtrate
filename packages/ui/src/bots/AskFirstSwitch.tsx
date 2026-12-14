@@ -3,11 +3,7 @@
 
 import { useState } from "react";
 import { FastSwitch } from "./FastModeSwitch.tsx";
-
-export const ASK_FIRST_LABEL = "Ask before changes";
-
-export const askFirstLine = (name: string): string =>
-  `${name} asks you before it changes anything or runs a command that changes something.`;
+import { ASK_FIRST_LABEL, askFirstLine } from "./words.ts";
 
 export function BotAskFirst({
   name,

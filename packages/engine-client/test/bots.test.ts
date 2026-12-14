@@ -2,13 +2,15 @@
 import {
   canRemoveFolder,
   JOB_CHANGED,
+  EDIT_PERSONALITY,
   jobDigest,
+  MAX_INSTRUCTION_EDIT_BYTES,
   PICTURE_REFUSED,
   pictureDigest,
   PictureSaveRefused,
   reviewOf,
 } from "@clawtrate/core";
-import { mkdirSync, readdirSync } from "node:fs";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -16,6 +18,26 @@ import { CHANGED_SINCE_READ, type BotPurged } from "../src/index.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 describe("a bot's files on the engine", () => {
+  it("F-714: a failed folder creation keeps the reserved ID for a confirmed retry", async () => {
+    const { address, home } = await engine([]);
+    const me = await peer(address);
+    writeFileSync(join(home, "bots", "scout"), "Already here.");
+    await expect(bot(me, "Scout")).rejects.toMatchObject({ made: { 0: "scout" } });
+    expect(me.client.bot("scout")?.status).toBe("failed");
+    const read = await me.apply({ type: "readBotDelete", botId: "scout" });
+    await expect(
+      me.apply({
+        type: "deleteBot",
+        botId: "scout",
+        stamp: read.stamp,
+        reviewed: reviewOf(read),
+        typed: "Scout",
+        deleteFiles: false,
+      }),
+    ).resolves.toMatchObject({ kind: "answered" });
+    expect(await bot(me, "Scout")).toBe("scout-2");
+  });
+
   it("reads the bot's instructions, and refuses a memory write held to a stale hash", async () => {
     const { address } = await engine([]);
     const me = await peer(address);
@@ -76,6 +98,78 @@ describe("a bot's files on the engine", () => {
       stamp: at,
     });
     expect(changed.outcome).toBe("changed");
+  });
+
+  it("F-627: a short edit cannot overwrite a full personality, even with its current digest", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me, "Wren", "Plans walks.");
+    const at = stamp(me.client);
+    const read = () => me.apply({ type: "readBotInstructions", botId, stamp: at });
+    const save = { type: "setBotJob", botId, stamp: at, job: "Plans hikes." } as const;
+    for (const job of ["# Trail guide\n\nRemember the weather.", "Long notes. ".repeat(60)]) {
+      const original = (await read())[1]!;
+      const content = job + "\n";
+      await me.apply({
+        type: "writeBotInstruction",
+        botId,
+        stamp: at,
+        name: "SOUL.md",
+        content,
+        expectedHash: original.hash,
+      });
+      await expect(me.apply({ ...save, expected: jobDigest("Plans walks.") })).rejects.toThrow(
+        JOB_CHANGED,
+      );
+      await expect(me.apply({ ...save, expected: jobDigest(job) })).rejects.toThrow(
+        EDIT_PERSONALITY,
+      );
+      await expect(me.apply(save)).rejects.toThrow(EDIT_PERSONALITY);
+      expect((await read())[1]!.text).toBe(content);
+    }
+  });
+
+  it("F-040: instructions larger than the editor can send stay readable in full", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me, "Wren", "Plans walks.");
+    const read = () => me.apply({ type: "readBotInstructions", botId, stamp: stamp(me.client) });
+    const { hash } = (await read())[1]!;
+    const text = "é".repeat(MAX_INSTRUCTION_EDIT_BYTES / 2) + "\nThe last line.";
+    await me.client.call("bot.file.write", { botId, name: "SOUL.md", text, hash });
+    expect((await read())[1]).toMatchObject({ tooLong: true, text });
+  });
+
+  it("F-627: a cleared Personality is no job, and a save is held to that, not to the job before it", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me, "Ada", "Helps with the garden.");
+    const at = stamp(me.client);
+    const soul = async (content: string) => {
+      const [, read] = await me.apply({ type: "readBotInstructions", botId, stamp: at });
+      const write = { type: "writeBotInstruction", botId, name: "SOUL.md", stamp: at } as const;
+      await me.apply({ ...write, content, expectedHash: read!.hash });
+    };
+    const job = async () => (await me.apply({ type: "readBotJob", botId })).job;
+
+    // Nonblank text is the job as it is.
+    await soul("  Brisk and exact.\n\nKind.\n");
+    expect(await job()).toBe("  Brisk and exact.\n\nKind.");
+    await soul(" \n\t\n");
+    expect(await job()).toBeNull();
+    await soul("");
+    expect(await job()).toBeNull();
+
+    // A field that opened on the job before the clear is refused, and the clear stays.
+    const save = { type: "setBotJob", botId, job: "Weeds the beds.", stamp: at } as const;
+    await expect(
+      me.apply({ ...save, expected: jobDigest("  Brisk and exact.\n\nKind.") }),
+    ).rejects.toThrow(JOB_CHANGED);
+    const [, read] = await me.apply({ type: "readBotInstructions", botId, stamp: at });
+    expect(read).toMatchObject({ missing: false, text: "" });
+    // One that opened on no job saves.
+    await me.apply({ ...save, expected: jobDigest(null) });
+    expect(await job()).toBe("Weeds the beds.");
   });
 
   it("saves a bot's picture held to the one Edit picture opened on, and deletes a bot with its files", async () => {

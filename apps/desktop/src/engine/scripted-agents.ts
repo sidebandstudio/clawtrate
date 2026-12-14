@@ -51,6 +51,17 @@ export function scriptFor(text: string): ScriptStep[] {
       { type: "say", pieces: ["Working on it."] },
       { type: "pause", ms: WAIT_MS },
     ];
+  const page = /^publish page (\S+)$/i.exec(text)?.[1];
+  if (page)
+    return [
+      {
+        type: "tool",
+        id: "render-page",
+        tool: "render_page",
+        input: { path: page, title: "Study session" },
+      },
+      { type: "say", pieces: [HANDED_OVER] },
+    ];
   // "hand over out/chart.png out/notes.txt": each file of the bot's folder handed to the person
   // with the engine's `send_file`, one call after another, then a line.
   const handed = /\bhand over\s+(\S.*)$/i.exec(text)?.[1]?.trim().split(/\s+/);

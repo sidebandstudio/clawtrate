@@ -296,6 +296,7 @@ export async function engineChat(
         drafts: createDrafts(memoryStorage(), me.client.store),
         questions: createQuestionDrafts(me.client.store),
         attached: createAttached(files, { read: async () => "", remove: () => {} }),
+        attachments: files,
         threadReads: createStore<readonly string[]>([]),
         ...extra,
       }) as unknown as Runtime,

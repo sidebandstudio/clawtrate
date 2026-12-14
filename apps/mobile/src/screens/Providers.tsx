@@ -1,0 +1,302 @@
+// Settings › Providers on the engine, from the iPhone: each agent's subscriptions with the words the
+// desktop's rows say, and under each the bots that run on it, a tap opening that bot. A named
+// subscription is renamed as on the desktop. Signing in needs the machine itself, so the page says
+// where in one grey line and offers nothing that would only look like a sign-in.
+
+import type { ClawtrateState, GatewayAccount, GatewayStamp } from "@clawtrate/core";
+import { useEffect, useRef, useState } from "react";
+import { Modal, RefreshControl, ScrollView, TextInput, View, type ViewStyle } from "react-native";
+import {
+  botsOn,
+  isAgentsOwn,
+  nameProblem,
+  providerRowState,
+  RUNS_ON_WORDS as W,
+  signedOut,
+  subscriptionGroups,
+  subscriptionName,
+} from "../../../../packages/ui/src/bots/runs-on-words.ts";
+import { ENGINE_AGENT_NAMES } from "../../../../packages/ui/src/bots/words.ts";
+import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
+import { SettingsDivider, SettingsGroup, SettingsRow } from "../components/SettingsRows.tsx";
+import { useSheetAnimation } from "../components/motion.ts";
+import { Button, SHEET_TURNS, Txt } from "../components/ui.tsx";
+import { useOpenedOn } from "../gateway-read.ts";
+import { useRuntime } from "../runtime.ts";
+import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+
+export const PROVIDERS_TITLE = W.section;
+/** Where a signed-out subscription signs in again: the computer, which the phone can't stand in for. */
+export const SIGN_IN_ON_COMPUTER = "To sign in, open Providers in Clawtrate on your computer.";
+
+/** A rename the engine answered with no reason: it may or may not have taken. */
+export const UNCONFIRMED = "Clawtrate couldn't confirm the new name.";
+
+const needsSignIn = (account: GatewayAccount) =>
+  signedOut(account) || account.ownSignIn === "not-signed-in";
+
+export function Providers({
+  state,
+  now,
+  onOpenBot,
+  contentStyle,
+}: {
+  state: Pick<ClawtrateState, "connection" | "accounts" | "bots">;
+  now: number;
+  onOpenBot: (botId: string) => void;
+  contentStyle: ViewStyle;
+}) {
+  const { send, redact } = useRuntime();
+  const { c } = useTheme();
+  const { accounts, bots, connection } = state;
+  const connected = connection.status === "connected";
+  const [pulling, setPulling] = useState(false);
+  const opened = useOpenedOn(connection);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  // Each opening looks at every subscription on its own folder, as the desktop's does, so a row
+  // says its own sign-in; and again once a dropped connection is back.
+  useEffect(() => {
+    if (connected) void send({ type: "refreshAccounts", named: true }).catch(() => {});
+  }, [connected, connection.connectedAt, send]);
+  const pull = () => {
+    setPulling(true);
+    void send({ type: "refreshAccounts", named: true })
+      .catch(() => {})
+      .finally(() => setPulling(false));
+  };
+  const computer = connection.computer ?? "this computer";
+  const groups = subscriptionGroups(accounts.accounts);
+  const shownRename = accounts.accounts.find((each) => each.id === renaming);
+  const nameOf = (id: string) => redact(bots.find((bot) => bot.id === id)?.name ?? id);
+  return (
+    <>
+      <ScrollView
+        testID="providers"
+        contentContainerStyle={contentStyle}
+        alwaysBounceVertical
+        refreshControl={
+          <RefreshControl
+            refreshing={pulling}
+            onRefresh={connected ? pull : undefined}
+            tintColor={c["text-muted"]}
+          />
+        }
+      >
+        {groups.length === 0 && (
+          <Txt color="text-muted" testID="providers-none">
+            {accounts.status === "ready" ? W.noSubscriptions : "Loading…"}
+          </Txt>
+        )}
+        {groups.flatMap((group) =>
+          group.accounts.map((account, at) => {
+            const on = botsOn(account, accounts.bindings);
+            const { line, warn } = providerRowState(
+              account,
+              accounts.accounts,
+              on.length,
+              computer,
+              now,
+            );
+            const name = redact(subscriptionName(account, accounts.accounts));
+            return (
+              <SettingsGroup
+                key={account.id}
+                {...(at === 0 && { title: ENGINE_AGENT_NAMES[group.agent] ?? group.agent })}
+              >
+                <SettingsRow
+                  label={name}
+                  line={line}
+                  lineTone={warn ? "warn" : undefined}
+                  strong
+                  testID={`provider-${account.id}`}
+                />
+                {!isAgentsOwn(account) && connection.canAdmin && (
+                  <>
+                    <SettingsDivider />
+                    <SettingsRow
+                      label={W.name}
+                      value={redact(account.label ?? "")}
+                      testID={`provider-rename-${account.id}`}
+                      disabled={!connected}
+                      onPress={() => setRenaming(account.id)}
+                    />
+                  </>
+                )}
+                {on.map((id) => (
+                  <View key={id}>
+                    <SettingsDivider />
+                    <SettingsRow
+                      label={nameOf(id)}
+                      testID={`provider-bot-${id}`}
+                      onPress={() => onOpenBot(id)}
+                    />
+                  </View>
+                ))}
+              </SettingsGroup>
+            );
+          }),
+        )}
+        {accounts.accounts.some(needsSignIn) && (
+          <Txt size={S["text-sm"]} color="text-muted" testID="providers-sign-in">
+            {SIGN_IN_ON_COMPUTER}
+          </Txt>
+        )}
+      </ScrollView>
+      {/* Beside the list, not in it: a list that doesn't keep taps would take Done's first tap to
+          put the keyboard away. */}
+      {shownRename && (
+        <RenameSheet
+          account={shownRename}
+          title={redact(subscriptionName(shownRename, accounts.accounts))}
+          opened={opened}
+          close={() => setRenaming(null)}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * A named subscription's name in a field, focused, with Cancel and Done. Done sends the name the
+ * field opened on as `was`, so a rename never overwrites one made meanwhile; refused, the engine's
+ * sentence stays under the field with what was typed.
+ */
+function RenameSheet({
+  account,
+  title,
+  opened,
+  close,
+}: {
+  account: GatewayAccount;
+  title: string;
+  opened: GatewayStamp;
+  close: () => void;
+}) {
+  const { send, redact, client } = useRuntime();
+  const { c, scheme } = useTheme();
+  const sheet = useSheetAnimation();
+  const [draft, setDraft] = useState(account.label ?? "");
+  const [was, setWas] = useState(account.label ?? "");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // Sent once: a second tap before the answer sends nothing more.
+  const pending = useRef(false);
+  const problem = nameProblem(draft, account.nameMax);
+  const save = async () => {
+    if (pending.current || problem !== null) return;
+    pending.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      await send({
+        type: "setAccountLabel",
+        profileId: account.id,
+        label: draft.trim(),
+        stamp: opened,
+        was,
+      });
+      close();
+    } catch (failure) {
+      // With no reason given, whether the name took isn't known.
+      const message = failure instanceof Error ? failure.message : String(failure);
+      setError(redact(message || UNCONFIRMED));
+      // The field stays with what was typed; Done again renames over the name it has now.
+      const now = client.store.get().accounts.accounts.find((each) => each.id === account.id);
+      setWas(now?.label ?? was);
+      setBusy(false);
+    } finally {
+      pending.current = false;
+    }
+  };
+  return (
+    <Modal
+      supportedOrientations={SHEET_TURNS}
+      visible
+      animationType={sheet}
+      presentationStyle="pageSheet"
+      onRequestClose={() => {
+        if (!pending.current) close();
+      }}
+    >
+      <ScreenFrame top={false} style={{ flex: 1, backgroundColor: c.bg }}>
+        <ClockRow
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: S["space-2"],
+            padding: S["space-4"],
+          }}
+        >
+          <Button
+            testID="provider-rename-cancel"
+            label="Cancel"
+            variant="quiet"
+            disabled={busy}
+            style={{ minHeight: TOUCH.taskRow }}
+            onPress={close}
+          />
+          <Txt size={TOUCH.bodyText} weight="strong" accessibilityRole="header">
+            {title}
+          </Txt>
+          <Button
+            testID="provider-rename-done"
+            label={busy ? "Saving…" : W.done}
+            variant="primary"
+            disabled={problem !== null || busy}
+            busy={busy}
+            style={{ minHeight: TOUCH.taskRow }}
+            onPress={() => void save()}
+          />
+        </ClockRow>
+        <View style={{ paddingHorizontal: S["space-4"], gap: S["space-2"] }}>
+          <Txt size={S["text-sm"]} color="text-faint">
+            {W.name}
+          </Txt>
+          <TextInput
+            testID="provider-rename-field"
+            value={draft}
+            onChangeText={(text) => {
+              setDraft(text);
+              setError(null);
+            }}
+            autoFocus
+            selectTextOnFocus
+            editable={!busy}
+            maxLength={account.nameMax}
+            accessibilityLabel={W.name}
+            autoCorrect={false}
+            spellCheck={false}
+            returnKeyType="done"
+            submitBehavior="blurAndSubmit"
+            onSubmitEditing={() => void save()}
+            keyboardAppearance={scheme}
+            style={{
+              minHeight: TOUCH.large,
+              paddingHorizontal: S["space-3"],
+              paddingVertical: S["space-2"],
+              borderRadius: S["radius-lg"],
+              borderWidth: 1,
+              borderColor: c["border-strong"],
+              backgroundColor: c["bg-raised"],
+              color: c.text,
+              fontFamily: FONTS.regular,
+              fontSize: TOUCH.bodyText,
+            }}
+          />
+          {(error ?? problem) !== null && (
+            <Txt
+              testID="provider-rename-error"
+              size={S["text-sm"]}
+              color="text-muted"
+              accessibilityRole="alert"
+            >
+              {error ?? problem}
+            </Txt>
+          )}
+        </View>
+      </ScreenFrame>
+    </Modal>
+  );
+}

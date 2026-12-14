@@ -127,6 +127,12 @@ export function createRequests(prefix: string) {
     },
     /** After a drop: what went twice, or a call that went at all, will never be known. */
     dropped: () => fail((entry) => entry.went.sends < (entry.frame.t === "call" ? 1 : 2)),
+    /**
+     * After the engine went silent (#2576): a command or call that went is never known and never
+     * goes again, under any id, since the engine may have taken it before it stopped answering; a
+     * read that went once may go once more.
+     */
+    silenced: () => fail((entry) => entry.frame.t === "read" && entry.went.sends < 2),
     /** The connection ended for good. */
     fail: () => fail(),
     /** Another engine answers: nothing meant for the old one is sent, whether it went or not. */
