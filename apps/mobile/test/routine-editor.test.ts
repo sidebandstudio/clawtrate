@@ -23,7 +23,11 @@ vi.mock("react-native", async () => ({
     isReduceMotionEnabled: async () => true,
   },
   AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
-  Keyboard: { addListener: () => ({ remove: () => {} }), metrics: () => undefined },
+  Keyboard: {
+    addListener: () => ({ remove: () => {} }),
+    dismiss: vi.fn(),
+    metrics: () => undefined,
+  },
   Easing: { linear: (value: number) => value, bezier: () => (value: number) => value },
   Modal: "Modal",
   Text: "Text",
@@ -184,6 +188,7 @@ it("F-189 F-195: creates a routine on iPhone with plain-language schedule and en
 
   await press("new-routine");
   expect(byId("routine-editor-title").props.children).toBe("New routine");
+  expect(byId("routine-editor-body").props.keyboardDismissMode).toBe("on-drag");
 
   // Pick another bot.
   await press("routine-bot-picker");
@@ -386,4 +391,16 @@ it("F-352: a refused delete shows the scrubbed reason and stays open", async () 
   expect(tree()).toContain(`Denied with ${REDACTED}`);
   expect(tree()).not.toContain(secret);
   expect(onBack).not.toHaveBeenCalled();
+});
+
+it("F-189: renders the Bot field as a tappable picker even with a single bot", async () => {
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render({ ...fixture({ admin: true, routines: [] }), bots: [alder] }, null);
+  await press("new-routine");
+  const picker = byId("routine-bot-picker");
+  expect(picker.props.accessibilityRole).toBe("button");
+  expect(picker.props.accessibilityLabel).toBe("Bot, Alder");
+  expect(picker.findAllByType(nativeType("Svg"))).toHaveLength(1);
+  await press("routine-bot-picker");
+  expect(allById(`routine-bot-${alder.id}`)).toHaveLength(1);
 });

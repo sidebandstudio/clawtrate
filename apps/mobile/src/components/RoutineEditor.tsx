@@ -55,7 +55,7 @@ import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { CheckIcon, ChevronIcon, CloseIcon } from "./icons.tsx";
 import { KeyboardPadding } from "./KeyboardPadding.tsx";
 import { useSheetAnimation } from "./motion.ts";
-import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
+import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
 import { Button, Choice, PageTitle, RoundButton, SHEET_TURNS, Txt } from "./ui.tsx";
 
 export type RoutineEditorTarget =
@@ -104,11 +104,13 @@ function reveal(
   group: ComponentRef<typeof View> | null,
   view: ComponentRef<typeof ScrollView> | null,
   scrollY: number,
+  focused = false,
 ) {
-  if (!field?.isFocused() || !view) return;
+  if (!view || (!focused && !field?.isFocused())) return;
   view.measureInWindow((_vx, viewY, _vw, viewHeight) =>
-    (group ?? field).measureInWindow((_gx, top) =>
-      field.measureInWindow((_x, y, _w, height) => {
+    (group ?? field)?.measureInWindow((_gx, top) => {
+      const target = field ?? group;
+      target?.measureInWindow((_x, y, _w, height) => {
         if (viewHeight <= 0) return;
         const gap = 12;
         const above = top - (viewY + gap);
@@ -116,8 +118,8 @@ function reveal(
         const fits = y + height - top + 2 * gap <= viewHeight;
         const shift = !fits ? below : above < 0 ? above : Math.max(0, below);
         if (shift !== 0) view.scrollTo({ y: Math.max(0, scrollY + shift), animated: true });
-      }),
-    ),
+      });
+    }),
   );
 }
 
@@ -281,7 +283,16 @@ export function RoutineEditor({
     group: ComponentRef<typeof View> | null,
   ) => {
     focusedField.current = { input, group };
-    reveal(input, group, scroller.current, scrollY.current);
+    reveal(input, group, scroller.current, scrollY.current, true);
+    requestAnimationFrame(() => reveal(input, group, scroller.current, scrollY.current, true));
+  };
+
+  const clearFocus = (input: ComponentRef<typeof TextInput> | null) => {
+    if (focusedField.current.input === input) focusedField.current = { input: null, group: null };
+  };
+
+  const dismissKeyboard = () => {
+    Keyboard.dismiss?.();
   };
 
   useEffect(() => {
@@ -595,26 +606,38 @@ export function RoutineEditor({
         style={{ flex: 1, backgroundColor: c.bg }}
       >
         <KeyboardPadding style={{ flex: 1 }}>
-          <ClockRow
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: S["space-3"],
-              padding: S["space-4"],
-            }}
-          >
-            <PageTitle style={{ flex: 1 }} testID="routine-editor-title">
-              {mode.mode === "new" ? "New routine" : "Edit routine"}
-            </PageTitle>
-            {!saving && (
-              <RoundButton label="Close" testID="routine-editor-close" onPress={close}>
-                <CloseIcon color={c.text} />
-              </RoundButton>
-            )}
-          </ClockRow>
+          <ScreenScrollHeader bodyID="routine-editor-body">
+            <ClockRow
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: S["space-3"],
+                padding: S["space-4"],
+              }}
+            >
+              <PageTitle style={{ flex: 1 }} testID="routine-editor-title">
+                {mode.mode === "new" ? "New routine" : "Edit routine"}
+              </PageTitle>
+              {!saving && (
+                <RoundButton label="Close" testID="routine-editor-close" onPress={close}>
+                  <CloseIcon color={c.text} />
+                </RoundButton>
+              )}
+            </ClockRow>
+          </ScreenScrollHeader>
           <ScrollView
             ref={scroller}
+            testID="routine-editor-body"
+            keyboardDismissMode="on-drag"
             keyboardShouldPersistTaps="handled"
+            onLayout={() =>
+              reveal(
+                focusedField.current.input,
+                focusedField.current.group,
+                scroller.current,
+                scrollY.current,
+              )
+            }
             onScroll={(event) => {
               scrollY.current = event.nativeEvent.contentOffset.y;
             }}
@@ -783,71 +806,61 @@ export function RoutineEditor({
             <View style={{ gap: S["space-2"] }}>
               <Txt weight="medium">Bot</Txt>
               {mode.mode === "new" ? (
-                offered.length > 1 ? (
-                  <>
-                    <Pressable
-                      testID="routine-bot-picker"
-                      accessibilityRole="button"
-                      accessibilityLabel={`Bot, ${botName}`}
-                      accessibilityState={{ expanded: botsOpen, disabled: busy }}
-                      disabled={busy}
-                      onPress={() => setBotsOpen((open) => !open)}
-                      style={({ pressed }) => ({
-                        minHeight: TOUCH.taskRow,
-                        flexDirection: "row",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: S["space-2"],
-                        paddingHorizontal: S["space-3"],
-                        paddingVertical: S["space-2"],
-                        borderRadius: S["radius-md"],
-                        backgroundColor: pressed ? c["bg-selected"] : c["bg-bubble"],
-                      })}
-                    >
-                      <Txt style={{ flex: 1 }}>{botName}</Txt>
-                      <View style={{ transform: [{ rotate: botsOpen ? "90deg" : "0deg" }] }}>
-                        <ChevronIcon color={c["text-muted"]} />
-                      </View>
-                    </Pressable>
-                    {botsOpen && (
-                      <View
-                        accessibilityRole="radiogroup"
-                        accessibilityLabel="Bot"
-                        style={{ gap: S["space-2"] }}
-                      >
-                        {offered.map((each) => (
-                          <Choice
-                            key={each.id}
-                            testID={`routine-bot-${redact(each.id)}`}
-                            label={redact(each.name)}
-                            selected={draft.botId === each.id}
-                            disabled={busy}
-                            selectedAccessory={<CheckIcon color={c.text} />}
-                            onPress={() => {
-                              setDraft((current) =>
-                                forBot(current, each.id, store.routines, complete),
-                              );
-                              setBotsOpen(false);
-                            }}
-                          />
-                        ))}
-                      </View>
-                    )}
-                  </>
-                ) : (
-                  <View
-                    style={{
+                <>
+                  <Pressable
+                    testID="routine-bot-picker"
+                    accessibilityRole="button"
+                    accessibilityLabel={`Bot, ${botName}`}
+                    accessibilityState={{ expanded: botsOpen, disabled: busy }}
+                    disabled={busy}
+                    onPress={() => {
+                      dismissKeyboard();
+                      setBotsOpen((open) => !open);
+                    }}
+                    style={({ pressed }) => ({
                       minHeight: TOUCH.taskRow,
-                      justifyContent: "center",
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: S["space-2"],
                       paddingHorizontal: S["space-3"],
                       paddingVertical: S["space-2"],
                       borderRadius: S["radius-md"],
-                      backgroundColor: c["bg-bubble"],
-                    }}
+                      backgroundColor: pressed ? c["bg-selected"] : c["button-fill"],
+                    })}
                   >
-                    <Txt testID="routine-bot-value">{botName}</Txt>
-                  </View>
-                )
+                    <Txt weight="medium" style={{ flex: 1 }}>
+                      {botName}
+                    </Txt>
+                    <View style={{ transform: [{ rotate: botsOpen ? "90deg" : "0deg" }] }}>
+                      <ChevronIcon color={c["text-muted"]} />
+                    </View>
+                  </Pressable>
+                  {botsOpen && (
+                    <View
+                      accessibilityRole="radiogroup"
+                      accessibilityLabel="Bot"
+                      style={{ gap: S["space-2"] }}
+                    >
+                      {offered.map((each) => (
+                        <Choice
+                          key={each.id}
+                          testID={`routine-bot-${redact(each.id)}`}
+                          label={redact(each.name)}
+                          selected={draft.botId === each.id}
+                          disabled={busy}
+                          selectedAccessory={<CheckIcon color={c.text} />}
+                          onPress={() => {
+                            setDraft((current) =>
+                              forBot(current, each.id, store.routines, complete),
+                            );
+                            setBotsOpen(false);
+                          }}
+                        />
+                      ))}
+                    </View>
+                  )}
+                </>
               ) : (
                 <Txt color="text-muted">
                   {botName}. To run it on another bot, make a new routine.
@@ -866,12 +879,16 @@ export function RoutineEditor({
                 keyboardAppearance={scheme}
                 maxLength={MAX_NAME_CHARS}
                 autoCorrect
-                returnKeyType="next"
+                returnKeyType={mode.mode === "edit" ? "done" : "next"}
+                submitBehavior={mode.mode === "edit" ? "blurAndSubmit" : "submit"}
                 editable={!busy}
                 value={draft.name}
                 onChangeText={(name) => set({ name })}
                 onFocus={() => trackFocus(nameRef.current, nameGroup.current)}
-                onSubmitEditing={() => textRef.current?.focus()}
+                onBlur={() => clearFocus(nameRef.current)}
+                onSubmitEditing={() => {
+                  if (mode.mode === "new") textRef.current?.focus();
+                }}
                 style={inputStyle}
               />
               {errors.name && (
@@ -896,6 +913,7 @@ export function RoutineEditor({
                 value={draft.text}
                 onChangeText={(text) => set({ text })}
                 onFocus={() => trackFocus(textRef.current, textGroup.current)}
+                onBlur={() => clearFocus(textRef.current)}
                 onContentSizeChange={() =>
                   reveal(textRef.current, textGroup.current, scroller.current, scrollY.current)
                 }
@@ -956,7 +974,10 @@ export function RoutineEditor({
                             selected={draft.when === kind}
                             disabled={busy}
                             selectedAccessory={<CheckIcon color={c.text} />}
-                            onPress={() => set({ when: kind })}
+                            onPress={() => {
+                              dismissKeyboard();
+                              set({ when: kind });
+                            }}
                           />
                         ))}
                       </View>
@@ -1029,7 +1050,10 @@ export function RoutineEditor({
                             editable={!busy}
                             value={draft.time}
                             onChangeText={(time) => set({ time })}
-                            onBlur={normalizeTime}
+                            onBlur={() => {
+                              clearFocus(timeRef.current);
+                              normalizeTime();
+                            }}
                             onFocus={() => trackFocus(timeRef.current, whenGroup.current)}
                             style={inputStyle}
                           />
@@ -1060,6 +1084,7 @@ export function RoutineEditor({
                               value={draft.count}
                               onChangeText={(count) => set({ count })}
                               onFocus={() => trackFocus(countRef.current, whenGroup.current)}
+                              onBlur={() => clearFocus(countRef.current)}
                               style={[inputStyle, !stack && { width: 96 }]}
                             />
                             <View
@@ -1123,6 +1148,7 @@ export function RoutineEditor({
                               value={draft.date}
                               onChangeText={(date) => set({ date })}
                               onFocus={() => trackFocus(dateRef.current, whenGroup.current)}
+                              onBlur={() => clearFocus(dateRef.current)}
                               style={inputStyle}
                             />
                           </View>
@@ -1167,7 +1193,10 @@ export function RoutineEditor({
                       accessibilityLabel={`Time zone, ${draft.tz === "auto" ? `Auto-detect (${zoneCity(viewerZone())})` : `${zoneCity(draft.tz)} (${draft.tz})`}`}
                       accessibilityState={{ expanded: tzOpen, disabled: busy }}
                       disabled={busy}
-                      onPress={() => setTzOpen((open) => !open)}
+                      onPress={() => {
+                        dismissKeyboard();
+                        setTzOpen((open) => !open);
+                      }}
                       style={({ pressed }) => ({
                         minHeight: TOUCH.taskRow,
                         flexDirection: "row",
@@ -1177,10 +1206,10 @@ export function RoutineEditor({
                         paddingHorizontal: S["space-3"],
                         paddingVertical: S["space-2"],
                         borderRadius: S["radius-md"],
-                        backgroundColor: pressed ? c["bg-selected"] : c["bg-bubble"],
+                        backgroundColor: pressed ? c["bg-selected"] : c["button-fill"],
                       })}
                     >
-                      <Txt style={{ flex: 1 }}>
+                      <Txt weight="medium" style={{ flex: 1 }}>
                         {draft.tz === "auto"
                           ? `Auto-detect (${zoneCity(viewerZone())})`
                           : `${zoneCity(draft.tz)} (${draft.tz})`}
@@ -1292,6 +1321,7 @@ export function RoutineEditor({
                       value={draft.cron}
                       onChangeText={(cron) => set({ cron })}
                       onFocus={() => trackFocus(cronRef.current, cronGroup.current)}
+                      onBlur={() => clearFocus(cronRef.current)}
                       style={[inputStyle, { fontFamily: FONTS.mono }]}
                     />
                     {errors.cron && (

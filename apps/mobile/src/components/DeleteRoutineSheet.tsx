@@ -7,7 +7,7 @@ import { deleteLastRunLine } from "../../../../packages/ui/src/routines/words.ts
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, useTheme } from "../theme/index.ts";
 import { useSheetAnimation } from "./motion.ts";
-import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
+import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
 import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -101,122 +101,155 @@ export function DeleteRoutineSheet({
     >
       <ScreenFrame
         testID="routine-delete-sheet"
+        top={false}
         accessibilityViewIsModal
         style={{ flex: 1, backgroundColor: c.bg }}
       >
-        <ScrollView
-          contentContainerStyle={{ padding: S["space-4"], gap: S["space-3"] }}
-          onAccessibilityEscape={close}
-        >
-          <ClockRow style={{ gap: S["space-3"] }}>
-            <Txt accessibilityRole="header" size={22} weight="strong" testID="routine-delete-title">
-              Delete {redact(routine.name)}?
-            </Txt>
-            <Txt testID="routine-delete-body" color="text-muted">
-              It won&apos;t run again, and Clawtrate can&apos;t show its runs afterwards. {last}
-            </Txt>
-          </ClockRow>
-
-          {needsCheck || status === "present" ? (
-            <View
-              testID="routine-delete-check"
-              style={{
-                backgroundColor: c["warn-soft"],
-                borderRadius: S["radius-md"],
-                padding: S["space-3"],
+        {(sideIndicators) => (
+          <>
+            {sideIndicators && (
+              <ScreenScrollHeader bodyID="routine-delete-scroll">
+                <ClockRow style={{ padding: S["space-4"], paddingBottom: S["space-3"] }}>
+                  <Txt
+                    accessibilityRole="header"
+                    size={22}
+                    weight="strong"
+                    testID="routine-delete-title"
+                  >
+                    Delete {redact(routine.name)}?
+                  </Txt>
+                </ClockRow>
+              </ScreenScrollHeader>
+            )}
+            <ScrollView
+              testID="routine-delete-scroll"
+              contentContainerStyle={{
+                padding: S["space-4"],
+                paddingTop: sideIndicators ? 0 : S["space-4"],
+                gap: S["space-3"],
               }}
+              onAccessibilityEscape={close}
             >
-              <Txt accessibilityRole="alert">
-                {needsCheck
-                  ? `${who} didn't answer. This routine may have been deleted.`
-                  : `${who} still lists this routine. The delete may still arrive.`}
-                {error ? ` Couldn't check: ${error}` : ""}
+              {!sideIndicators && (
+                <ClockRow>
+                  <Txt
+                    accessibilityRole="header"
+                    size={22}
+                    weight="strong"
+                    testID="routine-delete-title"
+                  >
+                    Delete {redact(routine.name)}?
+                  </Txt>
+                </ClockRow>
+              )}
+              <Txt testID="routine-delete-body" color="text-muted">
+                It won&apos;t run again, and Clawtrate can&apos;t show its runs afterwards. {last}
               </Txt>
-            </View>
-          ) : (
-            error && (
+
+              {needsCheck || status === "present" ? (
+                <View
+                  testID="routine-delete-check"
+                  style={{
+                    backgroundColor: c["warn-soft"],
+                    borderRadius: S["radius-md"],
+                    padding: S["space-3"],
+                  }}
+                >
+                  <Txt accessibilityRole="alert">
+                    {needsCheck
+                      ? `${who} didn't answer. This routine may have been deleted.`
+                      : `${who} still lists this routine. The delete may still arrive.`}
+                    {error ? ` Couldn't check: ${error}` : ""}
+                  </Txt>
+                </View>
+              ) : (
+                error && (
+                  <View
+                    testID="routine-delete-error"
+                    style={{
+                      backgroundColor: c["danger-soft"],
+                      borderRadius: S["radius-md"],
+                      padding: S["space-3"],
+                    }}
+                  >
+                    <Txt accessibilityRole="alert" color="danger">
+                      <Txt weight="strong" color="danger">
+                        Couldn&apos;t delete it.
+                      </Txt>{" "}
+                      {error}
+                    </Txt>
+                  </View>
+                )
+              )}
+
               <View
-                testID="routine-delete-error"
                 style={{
-                  backgroundColor: c["danger-soft"],
-                  borderRadius: S["radius-md"],
-                  padding: S["space-3"],
+                  flexDirection: stack ? "column" : "row",
+                  justifyContent: "flex-end",
+                  gap: S["space-2"],
+                  paddingTop: S["space-2"],
                 }}
               >
-                <Txt accessibilityRole="alert" color="danger">
-                  <Txt weight="strong" color="danger">
-                    Couldn&apos;t delete it.
-                  </Txt>{" "}
-                  {error}
-                </Txt>
+                {needsCheck ? (
+                  <>
+                    <Button
+                      testID="routine-delete-close"
+                      label="Close"
+                      large={stack}
+                      disabled={status === "checking"}
+                      onPress={close}
+                    />
+                    <Button
+                      testID="routine-delete-check-button"
+                      label={
+                        status === "checking" ? "Checking…" : error ? "Check again" : "Check now"
+                      }
+                      variant="primary"
+                      large={stack}
+                      disabled={status === "checking"}
+                      busy={status === "checking"}
+                      onPress={() => void check()}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      testID="routine-delete-cancel"
+                      label="Cancel"
+                      large={stack}
+                      disabled={status === "deleting"}
+                      onPress={close}
+                    />
+                    <Button
+                      testID="routine-delete-confirm"
+                      label={
+                        status === "deleting"
+                          ? "Deleting…"
+                          : status === "present"
+                            ? "Delete again"
+                            : "Delete"
+                      }
+                      labelColor="danger"
+                      large={stack}
+                      disabled={status === "deleting"}
+                      busy={status === "deleting"}
+                      onPress={() => void remove()}
+                      style={
+                        status === "deleting"
+                          ? undefined
+                          : {
+                              backgroundColor: c["danger-soft"],
+                              borderWidth: 1,
+                              borderColor: c["danger-line"],
+                            }
+                      }
+                    />
+                  </>
+                )}
               </View>
-            )
-          )}
-
-          <View
-            style={{
-              flexDirection: stack ? "column" : "row",
-              justifyContent: "flex-end",
-              gap: S["space-2"],
-              paddingTop: S["space-2"],
-            }}
-          >
-            {needsCheck ? (
-              <>
-                <Button
-                  testID="routine-delete-close"
-                  label="Close"
-                  large={stack}
-                  disabled={status === "checking"}
-                  onPress={close}
-                />
-                <Button
-                  testID="routine-delete-check-button"
-                  label={status === "checking" ? "Checking…" : error ? "Check again" : "Check now"}
-                  variant="primary"
-                  large={stack}
-                  disabled={status === "checking"}
-                  busy={status === "checking"}
-                  onPress={() => void check()}
-                />
-              </>
-            ) : (
-              <>
-                <Button
-                  testID="routine-delete-cancel"
-                  label="Cancel"
-                  large={stack}
-                  disabled={status === "deleting"}
-                  onPress={close}
-                />
-                <Button
-                  testID="routine-delete-confirm"
-                  label={
-                    status === "deleting"
-                      ? "Deleting…"
-                      : status === "present"
-                        ? "Delete again"
-                        : "Delete"
-                  }
-                  labelColor="danger"
-                  large={stack}
-                  disabled={status === "deleting"}
-                  busy={status === "deleting"}
-                  onPress={() => void remove()}
-                  style={
-                    status === "deleting"
-                      ? undefined
-                      : {
-                          backgroundColor: c["danger-soft"],
-                          borderWidth: 1,
-                          borderColor: c["danger-line"],
-                        }
-                  }
-                />
-              </>
-            )}
-          </View>
-        </ScrollView>
+            </ScrollView>
+          </>
+        )}
       </ScreenFrame>
     </Modal>
   );
