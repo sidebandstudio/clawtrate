@@ -66,7 +66,8 @@ const labelOf = (raw: string): string[] =>
     .split(/<br\s*\/?>/i)
     .map((part) => part.trim());
 
-const ID = String.raw`[\p{L}\p{N}_.]+`;
+const NAME = String.raw`[\p{L}\p{N}_.]`;
+const ID = `${NAME}+`;
 // Longest first, so `-->>` is never read as `-->` and `>`.
 const ARROWS: Array<[string, Arrow]> = [
   ["<<-->>", { dotted: true, head: "arrow", both: true }],
@@ -88,8 +89,13 @@ const NOTE = new RegExp(
   "iu",
 );
 const ACTIVATION = new RegExp(`^(activate|deactivate)\\s+(${ID})$`, "iu");
-const BLOCK = /^(loop|alt|opt|par)\b\s*(.*)$/i;
-const SECTION = /^(else|and)\b\s*(.*)$/i;
+// A keyword in ASCII letters of either case, and only where no name goes on past it: `ELSE` is
+// `else`, but `loop.job`, `else.job` and `else` spelled with a long s (U+017F) are participants.
+// Not the `i` flag: with `u` it folds a long s to `s`.
+const keyword = (...words: string[]) =>
+  words.map((word) => word.replace(/[a-z]/g, (each) => `[${each}${each.toUpperCase()}]`)).join("|");
+const BLOCK = new RegExp(`^(${keyword("loop", "alt", "opt", "par")})(?!${NAME})\\s*(.*)$`, "u");
+const SECTION = new RegExp(`^(${keyword("else", "and")})(?!${NAME})\\s*(.*)$`, "u");
 
 /** Read a sequence diagram's source, its first statement `sequenceDiagram`. */
 export function parseSequence(source: string): Sequence {

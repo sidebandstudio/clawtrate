@@ -1,7 +1,7 @@
 // Connect, and connect again: the engine on the box answers, a forward is held to it, and a pairing
 // code for the box itself is made for the app to redeem through that forward.
 import { boxNamed } from "./box.ts";
-import { callOptions, isVersion, isWhole, noProgram, portOf } from "./checks.ts";
+import { answered, callOptions, isVersion, isWhole, noProgram, portOf } from "./checks.ts";
 import { phoneAddressOf } from "./keep.ts";
 import {
   lastJsonObject,
@@ -37,6 +37,9 @@ export const CODE_PATTERN = /^[A-Z2-7]{20}$/;
 export const EXPIRES_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 /**
+ * `onCheck` hears each page Tailscale SSH asks the person to verify at, and null once the call
+ * that asked has come back whole, as its check was answered, before its answer is read.
+ *
  * An abort, at any point, rejects with the signal's reason, as the transport's calls do; except
  * that when the forward dropped as well and that is seen first, the answer is `connect-failed` at
  * `forward`. Either way the forward is closed and no code is returned. A forward that ends before
@@ -45,17 +48,18 @@ export const EXPIRES_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 export async function connect(
   transport: Transport,
   name: string,
-  options: { signal?: StopSignal } = {},
+  options: { signal?: StopSignal; onCheck?: (link: string | null) => void } = {},
 ): Promise<ConnectResult> {
-  const { signal } = options;
+  const { signal, onCheck } = options;
   const box = boxNamed(transport, name);
   if (box === null) return { state: "bad-name" };
   stopIfAborted(signal);
 
   const status = await box.run(
     scriptCommand(STATUS_SCRIPT, []),
-    callOptions(STATUS_TIMEOUT_MS, signal),
+    callOptions(STATUS_TIMEOUT_MS, signal, onCheck),
   );
+  answered(status, onCheck);
   if (noProgram(status)) return { state: "not-installed" };
   if (!isWhole(status) || status.code === 255) return { state: "connect-failed", at: "status" };
   const said = lastJsonObject(status.stdout);
@@ -69,8 +73,9 @@ export async function connect(
   const version = typeof said.version === "string" && isVersion(said.version) ? said.version : null;
 
   // The forward first: a code is made only for a connection that is there to use it.
-  const forward = await box.forward(enginePort, callOptions(FORWARD_TIMEOUT_MS, signal));
+  const forward = await box.forward(enginePort, callOptions(FORWARD_TIMEOUT_MS, signal, onCheck));
   if (forward.state !== "forwarded") return { state: "connect-failed", at: "forward" };
+  onCheck?.(null);
 
   // Set once `ended` settles, either way: a forward that ended is never handed on.
   let dropped = false;
@@ -89,12 +94,19 @@ export async function connect(
     await null;
     if (dropped) return { state: "connect-failed", at: "forward" };
     // Raced against the forward's end. A pairing command left running when the forward ends is
-    // still handled by the race, and its code is dropped.
-    const pair = await Promise.race([
-      box.run(scriptCommand(PAIR_SCRIPT, []), callOptions(PAIR_TIMEOUT_MS, signal)),
-      ended,
-    ]);
-    if (pair === null || dropped) return { state: "connect-failed", at: "forward" };
+    // stopped, its code dropped and its rejection handled here.
+    const pairing = stopper(signal);
+    const running = box.run(
+      scriptCommand(PAIR_SCRIPT, []),
+      callOptions(PAIR_TIMEOUT_MS, pairing.signal, onCheck),
+    );
+    running.catch(() => {});
+    const pair = await Promise.race([running, ended]).finally(pairing.release);
+    if (pair !== null) answered(pair, onCheck);
+    if (pair === null || dropped) {
+      pairing.stop(new Error("The forward ended."));
+      return { state: "connect-failed", at: "forward" };
+    }
     const paired = isWhole(pair) && pair.code === 0 ? lastJsonObject(pair.stdout) : null;
     const code = typeof paired?.code === "string" ? paired.code : "";
     const expiresAt = typeof paired?.expiresAt === "string" ? paired.expiresAt : "";
@@ -205,6 +217,35 @@ export function isSocketPath(path: unknown): path is string {
       .split("/")
       .every((part) => part !== "" && part !== "." && part !== "..")
   );
+}
+
+/**
+ * A signal that stops when `outer` does or on `stop`, for a call that may be left running;
+ * `release` stops following `outer`.
+ */
+function stopper(outer: StopSignal | undefined) {
+  const listeners = new Set<() => void>();
+  const signal = {
+    aborted: false,
+    reason: undefined as unknown,
+    addEventListener: (_: "abort", listener: () => void) => void listeners.add(listener),
+    removeEventListener: (_: "abort", listener: () => void) => void listeners.delete(listener),
+  };
+  const stop = (reason: unknown) => {
+    if (signal.aborted) return;
+    signal.aborted = true;
+    signal.reason = reason;
+    for (const listener of [...listeners]) listener();
+    listeners.clear();
+  };
+  const followed = () => stop(outer?.reason);
+  outer?.addEventListener("abort", followed, { once: true });
+  if (outer?.aborted) followed();
+  return {
+    signal: signal as StopSignal,
+    stop,
+    release: () => outer?.removeEventListener("abort", followed),
+  };
 }
 
 /** Rejects as an aborted transport call does, with the signal's reason, when it has aborted. */

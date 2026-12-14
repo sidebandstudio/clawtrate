@@ -25,6 +25,13 @@ export interface Behaviour {
   exitAfterMs?: number;
   /** The code it exits with when ended by TERM; 143 when not given. */
   termCode?: number;
+  /**
+   * Writes its standard error at once and the rest this many milliseconds later, as `ssh` does
+   * while a server's banner holds the sign-in; with `listen`, listens then.
+   */
+  afterMs?: number;
+  /** Writes each text to its standard error that many milliseconds after it starts. */
+  drip?: [number, string][];
 }
 
 const SCRIPT = String.raw`
@@ -43,9 +50,11 @@ let input = "";
 process.stdin.on("data", (chunk) => (input += chunk));
 process.stdin.on("end", () => {
   appendFileSync(join(dir, "calls.jsonl"), JSON.stringify({ program, args, input }) + "\n");
+  for (const [ms, text] of said.drip || []) setTimeout(() => process.stderr.write(text), ms);
   if (program === "ssh-keygen") return keygen();
   if (args.includes("-L")) seen();
   if (said.listen) return listen();
+  if (said.afterMs !== undefined) return later();
   if (said.plainFile) writeFileSync(socketPath(), "");
   if (said.stdout) process.stdout.write(said.stdout);
   if (said.stderr) process.stderr.write(said.stderr);
@@ -75,9 +84,18 @@ function seen() {
 }
 function listen() {
   if (said.stderr) process.stderr.write(said.stderr);
-  createServer((socket) => socket.end()).listen(socketPath(), () => {
-    if (said.exitAfterMs !== undefined) setTimeout(() => process.exit(0), said.exitAfterMs);
-  });
+  setTimeout(() => {
+    createServer((socket) => socket.end()).listen(socketPath(), () => {
+      if (said.exitAfterMs !== undefined) setTimeout(() => process.exit(0), said.exitAfterMs);
+    });
+  }, said.afterMs ?? 0);
+}
+function later() {
+  if (said.stderr) process.stderr.write(said.stderr);
+  setTimeout(() => {
+    if (said.stdout) process.stdout.write(said.stdout);
+    process.exitCode = said.code ?? 0;
+  }, said.afterMs);
 }
 `;
 
