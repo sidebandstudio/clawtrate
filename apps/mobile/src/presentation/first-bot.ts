@@ -3,6 +3,7 @@ import {
   sameStamp,
   STARTER_BOTS,
   type ClawtrateState,
+  type AvatarChoice,
   type StarterBotId,
 } from "@clawtrate/core";
 import { accountIdOf, OutcomeUnknownError } from "@clawtrate/engine-client";
@@ -28,11 +29,15 @@ import {
   newBotFoot,
   noAccountsOn,
   PICTURE_FAILED,
-  STARTER,
+  firstLook,
 } from "./new-bot.ts";
 
 export const FIRST_DRAFT = "first-bot";
-const initial = { name: FIRST_BOT_NAME, picture: STARTER, account: null as string | null };
+const initial = (picture: AvatarChoice) => ({
+  name: FIRST_BOT_NAME,
+  picture,
+  account: null as string | null,
+});
 type Offer = { botId: string; agent: string; use: StarterUse };
 type Attempt = {
   name: string;
@@ -68,8 +73,8 @@ function canMake(state: ClawtrateState) {
 
 // The screen can unmount while the phone folds or the engine publishes the new bot.
 export function useFirstBot(state: ClawtrateState, created: (id: string, ask: PhoneAsk) => void) {
-  const { client, send, drafts, redact, sample, work } = useRuntime();
-  const [draft, setDraft] = useState(initial);
+  const { client, send, drafts, redact, sample, work, simulator } = useRuntime();
+  const [draft, setDraft] = useState(() => initial(firstLook(simulator)));
   const [working, setWorking] = useState(false);
   const [problem, setProblem] = useState<"picture" | "create" | null>(null);
   const [offer, setOffer] = useState<Offer | null>(null);
@@ -92,7 +97,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
     });
     const field = drafts.place(connection, FIRST_DRAFT).key;
     if (drafts.get(field) === text) drafts.set(field, "");
-    setDraft(initial);
+    setDraft(initial(firstLook(simulator)));
     setProblem(null);
     if (READS_STORE.get(key) !== "dismissed") {
       setTicked([]);
