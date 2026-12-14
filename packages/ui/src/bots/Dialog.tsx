@@ -36,11 +36,7 @@ export function Dialog({
     const fallback = fallbackFocus?.current;
     if (!dialog) return;
     if (!dialog.open) dialog.showModal();
-    // The first control that asks for focus, or the title.
-    const target =
-      dialog.querySelector<HTMLElement>("[data-b-focus]:not([disabled])") ??
-      dialog.querySelector<HTMLElement>("h2[tabindex], h3[tabindex]");
-    target?.focus();
+    focusInside(dialog);
     return () => {
       if (dialog.open) dialog.close();
       requestAnimationFrame(() => {
@@ -59,6 +55,10 @@ export function Dialog({
       aria-describedby={describedBy}
       role={role}
       data-testid={testId}
+      onBlur={(event) => {
+        // Its ring said only that nothing inside could take focus as it opened.
+        if (event.target === event.currentTarget) delete event.currentTarget.dataset.ring;
+      }}
       onCancel={(event) => {
         // Escape: the dialog closes as the screen decides, not by itself; a dialog inside
         // this one (a confirmation) handles its own.
@@ -95,6 +95,26 @@ export function Dialog({
       {children}
     </dialog>
   );
+}
+
+/**
+ * Focus inside a dialog as it opens: the first control that asks for it, else the title, else its
+ * first control that can take it (the Close button of a sheet whose other buttons wait); each one
+ * shown, and not in a dialog inside this one. Only then: a click on its blank space focuses the
+ * dialog itself, and moving focus from there would scroll a long list back to its title. When
+ * nothing can take focus, the dialog keeps it and shows its ring.
+ */
+export function focusInside(dialog: HTMLDialogElement) {
+  const first = (selector: string) =>
+    [...dialog.querySelectorAll<HTMLElement>(selector)].find(
+      (element) => element.closest("dialog") === dialog && element.getClientRects().length > 0,
+    );
+  const target =
+    first("[data-b-focus]:not([disabled])") ??
+    first("h2[tabindex], h3[tabindex]") ??
+    first("button:not([disabled]), a[href], input:not([disabled])");
+  if (target) target.focus();
+  else dialog.dataset.ring = "";
 }
 
 /** A confirmation: a small card, focus on Cancel, the action and Cancel. */

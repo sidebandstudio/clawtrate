@@ -589,6 +589,305 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE devices ADD COLUMN push_address TEXT;
     `,
   },
+  {
+    version: 30,
+    // The task a bot's call of `message_bot` or `start_task` started, on that call's item; null
+    // for every other item.
+    sql: `
+      ALTER TABLE items ADD COLUMN started_task_id TEXT;
+    `,
+  },
+  {
+    version: 31,
+    // The command whose `message.sent` event wrote a message a client sent; null for every other
+    // message. One from before takes it from its event; when that event was pruned, from the
+    // receipt whose made ids hold the message's id (receipts are never pruned). It stays null when
+    // neither names it.
+    sql: `
+      ALTER TABLE messages ADD COLUMN command_id TEXT;
+      UPDATE messages SET command_id = (
+        SELECT events.command_id FROM events
+        WHERE events.kind = 'message.sent' AND events.task_id = messages.task_id
+          AND json_extract(events.payload_json, '$.messageId') = messages.id
+        ORDER BY events.sequence LIMIT 1)
+      WHERE by_client = 1;
+      UPDATE messages SET command_id = made.command_id
+      FROM (SELECT receipts.command_id, each.value AS message_id
+            FROM receipts, json_each(receipts.made_json) AS each) AS made
+      WHERE messages.by_client = 1 AND messages.command_id IS NULL
+        AND made.message_id = messages.id;
+    `,
+  },
+  {
+    version: 32,
+    // A work item's call as the agent's program gave it, its secrets hidden, as JSON: JSON null
+    // when it was too long to keep, SQL null when it gave none. Read with `task.item` only.
+    sql: `
+      ALTER TABLE items ADD COLUMN input_json TEXT;
+    `,
+  },
+  {
+    version: 33,
+    // What the device chose about its notifications, given with its push address: quiet hours,
+    // the bots switched off and the tasks' own settings, as JSON; null when it gave none.
+    sql: `
+      ALTER TABLE devices ADD COLUMN push_choices_json TEXT;
+    `,
+  },
+  {
+    version: 34,
+    // A turn keeps the subscription it ran on, written when it begins; null for one from before
+    // and one that never began. A turn can fail because its subscription's folder moved or
+    // changed: the turns' table is made again with that kind allowed, as in 12.
+    sql: `
+      PRAGMA defer_foreign_keys = ON;
+      CREATE TABLE turns_old AS SELECT * FROM turns;
+      DROP TABLE turns;
+      CREATE TABLE turns (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('queued', 'running', 'finished', 'stopped', 'failed')),
+        can_steer INTEGER NOT NULL DEFAULT 0,
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        ended_at INTEGER,
+        failure_kind TEXT CHECK (failure_kind IN ('usage-limit', 'not-found', 'not-signed-in',
+          'process-ended', 'engine-restarted', 'model-refused', 'home-changed', 'other')),
+        failure_message TEXT,
+        resets_at INTEGER,
+        stop_reason TEXT CHECK (stop_reason IN ('limit')),
+        failure_detail TEXT,
+        subscription_id TEXT
+      );
+      INSERT INTO turns (id, task_id, message_id, status, can_steer, stop_requested, created_at,
+          started_at, ended_at, failure_kind, failure_message, resets_at, stop_reason,
+          failure_detail)
+        SELECT id, task_id, message_id, status, can_steer, stop_requested, created_at,
+          started_at, ended_at, failure_kind, failure_message, resets_at, stop_reason,
+          failure_detail
+        FROM turns_old;
+      DROP TABLE turns_old;
+      CREATE INDEX turns_by_task ON turns (task_id, status);
+    `,
+  },
+  {
+    version: 35,
+    // A turn can fail because the model choice it tried needs signing in, which it names, or
+    // because its bot's agent needs a chosen model and had none; the turns' table is made again
+    // with both kinds allowed, as in 34. A bot keeps the subscription its model was chosen under:
+    // null for one chosen before.
+    sql: `
+      PRAGMA defer_foreign_keys = ON;
+      CREATE TABLE turns_old AS SELECT * FROM turns;
+      DROP TABLE turns;
+      CREATE TABLE turns (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('queued', 'running', 'finished', 'stopped', 'failed')),
+        can_steer INTEGER NOT NULL DEFAULT 0,
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        ended_at INTEGER,
+        failure_kind TEXT CHECK (failure_kind IN ('usage-limit', 'not-found', 'not-signed-in',
+          'process-ended', 'engine-restarted', 'model-refused', 'home-changed', 'auth-required',
+          'choice-needed', 'other')),
+        failure_message TEXT,
+        resets_at INTEGER,
+        stop_reason TEXT CHECK (stop_reason IN ('limit')),
+        failure_detail TEXT,
+        subscription_id TEXT,
+        failure_choice TEXT
+      );
+      INSERT INTO turns (id, task_id, message_id, status, can_steer, stop_requested, created_at,
+          started_at, ended_at, failure_kind, failure_message, resets_at, stop_reason,
+          failure_detail, subscription_id)
+        SELECT id, task_id, message_id, status, can_steer, stop_requested, created_at,
+          started_at, ended_at, failure_kind, failure_message, resets_at, stop_reason,
+          failure_detail, subscription_id
+        FROM turns_old;
+      DROP TABLE turns_old;
+      CREATE INDEX turns_by_task ON turns (task_id, status);
+      ALTER TABLE bots ADD COLUMN model_subscription TEXT;
+    `,
+  },
+  {
+    version: 36,
+    // A subscription whose folder the engine made for it, with that folder's identity as made,
+    // which a confirm never changes; and, for each one removed, what became of its folder, why, and
+    // where it is, kept after the subscription is gone.
+    sql: `
+      ALTER TABLE subscriptions ADD COLUMN home_made INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE subscriptions ADD COLUMN made_identity TEXT;
+      CREATE TABLE subscription_removals (
+        subscription_id TEXT PRIMARY KEY,
+        agent TEXT NOT NULL,
+        name TEXT NOT NULL,
+        home TEXT NOT NULL,
+        outcome TEXT NOT NULL CHECK (outcome IN ('given', 'pending', 'deleted', 'gone', 'kept',
+          'unchecked')),
+        reason TEXT CHECK (reason IN ('holds-files', 'not-the-folder', 'unreachable')),
+        removed_at INTEGER NOT NULL
+      );
+    `,
+  },
+  {
+    version: 37,
+    // A task a bot's tool started, bound when it was made to the exact turn whose call made it,
+    // the tool, the bot it went to and that bot's first turn for it; and what a person's Stop of
+    // that turn did to that first turn, null until a Stop reached it. Tasks started before have
+    // no row: which turn started them was never kept.
+    sql: `
+      CREATE TABLE handoffs (
+        task_id TEXT PRIMARY KEY,
+        source_task_id TEXT NOT NULL,
+        source_turn_id TEXT NOT NULL,
+        tool TEXT NOT NULL CHECK (tool IN ('message_bot', 'start_task')),
+        bot_id TEXT NOT NULL,
+        turn_id TEXT,
+        stop TEXT CHECK (stop IN ('pending', 'cancelled', 'finished', 'refused', 'uncertain',
+          'stopped'))
+      );
+      CREATE INDEX handoffs_by_source_turn ON handoffs (source_turn_id);
+      CREATE INDEX handoffs_by_turn ON handoffs (turn_id);
+    `,
+  },
+  {
+    version: 38,
+    // When a work item started and ended, by the engine's clock as it recorded the item's events;
+    // null for one from before, `started_at` null for one first reported already done, and
+    // `ended_at` null while it runs. Never the agent's own times.
+    sql: `
+      ALTER TABLE items ADD COLUMN started_at INTEGER;
+      ALTER TABLE items ADD COLUMN ended_at INTEGER;
+    `,
+  },
+  {
+    version: 39,
+    // A failed turn's retry, which only a person asks for: when it is queued, the subscription it
+    // runs on and the folder it may run in, whether it waits, was queued (with its own turn) or was
+    // cancelled, and why. Beside the turns, the folder each one's named subscription was confirmed on
+    // when it began; a turn from before, or on a default, has none.
+    sql: `
+      CREATE TABLE retries (
+        turn_id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        subscription_id TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('scheduled', 'queued', 'cancelled')),
+        why TEXT CHECK (why IN ('message', 'stop', 'moved', 'cancelled', 'not-latest',
+          'not-runnable', 'gone', 'folder')),
+        retry_turn_id TEXT
+      );
+      CREATE INDEX retries_by_task ON retries (task_id, state);
+      ALTER TABLE retries ADD COLUMN home_identity TEXT;
+      CREATE TABLE turn_homes (turn_id TEXT PRIMARY KEY, home_identity TEXT NOT NULL);
+      CREATE INDEX retries_by_retry_turn ON retries (retry_turn_id);
+    `,
+  },
+  {
+    version: 40,
+    // The message of its task a person's message replies to, as it was when sent. Messages sent
+    // before have none. And the accepted task starts by the message each sent, which names a
+    // started task's brief from before handoffs were kept.
+    sql: `
+      ALTER TABLE messages ADD COLUMN reply_json TEXT;
+      CREATE INDEX receipts_by_started_message ON receipts (json_extract(made_json, '$[1]'))
+        WHERE kind = 'task.start' AND status = 'accepted';
+    `,
+  },
+  {
+    version: 41,
+    // The device's key for its notifications' briefs, given with its push address: its P-256
+    // public key and auth secret, base64url, as JSON; null when it gave none.
+    sql: `
+      ALTER TABLE devices ADD COLUMN push_key_json TEXT;
+    `,
+  },
+  {
+    version: 42,
+    // How many of its turn's calls (its items but its thinking) there were when a message came into
+    // it, a bot's or a person's steer. Null for any other message, and for one from before, whose
+    // place among its turn's calls was never kept.
+    sql: "ALTER TABLE messages ADD COLUMN calls_before INTEGER;",
+  },
+  {
+    version: 43,
+    // A file-change work item's files as its last event carried them, which its step names; null
+    // for any other item, and for one from before.
+    sql: `
+      ALTER TABLE items ADD COLUMN changes_json TEXT;
+    `,
+  },
+  {
+    version: 44,
+    // Beside a task's saved conversation, the folder its named subscription was confirmed on when
+    // that conversation's session was opened, kept as the conversation is: it goes on only in that
+    // folder. A conversation kept before has none, which on a named subscription proves nothing.
+    sql: "ALTER TABLE tasks ADD COLUMN agent_home TEXT;",
+  },
+  {
+    version: 45,
+    // The machine bots work on that a bot works on, by that machine's session id; null for this
+    // engine's own computer. A bot's subscription stays the one it runs on here. Whether the person
+    // chose it: only a bot that came here from a machine with none chosen here has not, and every
+    // bot before chose its own. A turn keeps the machine it was sent for, null for this computer. A
+    // routine's run is skipped while its bot waits for a subscription: both check-in tables are made
+    // again with that status allowed, as in 10. A machine's session that has ended keeps its token's
+    // hash, so the engine can tell that machine, and no other, that it ended.
+    sql: `
+      CREATE TABLE machines_ended (token_hash TEXT PRIMARY KEY, id TEXT NOT NULL);
+      ALTER TABLE bots ADD COLUMN works_on TEXT;
+      ALTER TABLE bots ADD COLUMN subscription_chosen INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE turns ADD COLUMN works_on TEXT;
+      CREATE TABLE check_ins_v45 (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        text TEXT NOT NULL,
+        schedule_json TEXT NOT NULL,
+        target TEXT NOT NULL CHECK (target IN ('new-task', 'one-task')),
+        task_id TEXT,
+        enabled INTEGER NOT NULL,
+        paused_reason TEXT CHECK (paused_reason IN ('person', 'imported', 'bot-removed')),
+        next_run_at INTEGER,
+        last_run_at INTEGER,
+        last_status TEXT CHECK (last_status IN ('sent', 'skipped-missed', 'skipped-busy',
+          'skipped-too-soon', 'skipped-no-subscription', 'failed')),
+        last_error TEXT,
+        made_by TEXT NOT NULL CHECK (made_by IN ('person', 'bot', 'import')),
+        source_id TEXT UNIQUE,
+        created_at INTEGER NOT NULL,
+        started_by_task TEXT,
+        chain_depth INTEGER NOT NULL DEFAULT 0
+      );
+      INSERT INTO check_ins_v45 SELECT * FROM check_ins;
+      CREATE TABLE check_in_runs_v45 (
+        id TEXT PRIMARY KEY,
+        check_in_id TEXT NOT NULL REFERENCES check_ins_v45 (id),
+        slot INTEGER NOT NULL,
+        fired_at INTEGER NOT NULL,
+        task_id TEXT,
+        turn_id TEXT,
+        status TEXT NOT NULL CHECK (status IN ('sent', 'skipped-missed', 'skipped-busy',
+          'skipped-too-soon', 'skipped-no-subscription', 'failed')),
+        reason TEXT
+      );
+      INSERT INTO check_in_runs_v45 SELECT * FROM check_in_runs;
+      DROP TABLE check_in_runs;
+      DROP TABLE check_ins;
+      ALTER TABLE check_ins_v45 RENAME TO check_ins;
+      ALTER TABLE check_in_runs_v45 RENAME TO check_in_runs;
+      CREATE INDEX check_ins_by_bot ON check_ins (bot_id);
+      CREATE INDEX check_in_runs_by_check_in ON check_in_runs (check_in_id);
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

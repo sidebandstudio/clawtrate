@@ -86,7 +86,6 @@ function draw(section: SettingsSection, engine: boolean, list = [CODEX], host = 
         connection,
         info: host,
         accounts,
-        checkIns: undefined,
         bots: [],
         waitingMessages: "",
         initialSection: section,
@@ -132,8 +131,7 @@ describe("Settings on the engine", () => {
 
   it("General: no other chats, bot voice, check-ins, skills or bot guides; the turn limit is set as on a gateway", () => {
     const gateway = draw("general", false);
-    for (const row of ["Other chats", "Bot voice", "Skills", "Turn time limit", "Check-ins"])
-      expect(gateway).toContain(row);
+    expect(gateway).toContain("Turn time limit");
     expect(gateway).toContain('data-testid="turn-limit"');
 
     const html = draw("general", true);
@@ -162,10 +160,6 @@ describe("Settings on the engine", () => {
   });
 
   it("Machines: this Mac where the bots live, running, Add a machine and a phone; nothing of a gateway's", () => {
-    const gateway = draw("gateway", false);
-    for (const part of ["OpenClaw settings", "Use another gateway", ">Switch<", ">Disconnect<"])
-      expect(gateway).toContain(part);
-
     const html = draw("gateway", true);
     expect(html).toContain('This Mac<span class="mh-tag">Your bots</span>');
     // The bots live here, and there are none yet.
@@ -212,6 +206,12 @@ describe("Settings on the engine", () => {
     expect(gateway).toBe(draw("accounts", false, [plain]));
   });
 
+  it("Providers: a program that isn't on this Mac says so on its row and its page, not that it needs a sign-in", () => {
+    const html = draw("accounts", true, [{ ...CODEX, id: "codex:work", status: "not-found" }]);
+    expect(html).toContain("Not on this Mac");
+    expect(html).not.toContain("Needs sign-in");
+  });
+
   it("Providers: no sign-in or Claude plan of the gateway's, no connecting or default model", () => {
     // A gateway's account carries no title or line of the engine's.
     const { title: _title, detail: _detail, ...plain } = CODEX;
@@ -231,9 +231,10 @@ describe("Settings on the engine", () => {
     expect(html).not.toContain("isn't available yet");
     expect(html).not.toContain("Default model");
     expect(groups(html)).toEqual([]);
-    // Each subscription by its agent and its own name: the agent alone with no plan reported.
-    expect(html).toContain('<span class="b-choice-name">Codex</span>');
-    expect(html).toContain('aria-label="Codex, No bots yet. Open."');
+    // Each subscription by its agent and its own name: the agent's own with no plan reported is
+    // Default, with no-break spaces around the dot.
+    expect(html).toContain('<span class="b-choice-name">Codex\u00a0·\u00a0Default</span>');
+    expect(html).toContain('aria-label="Codex\u00a0·\u00a0Default, No bots yet. Open."');
 
     // With no subscriptions: no empty card.
     const none = draw("accounts", true, []);

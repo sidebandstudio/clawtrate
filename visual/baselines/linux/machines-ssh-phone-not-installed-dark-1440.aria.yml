@@ -20,7 +20,11 @@
     - text: Connect a phone
     - alert: Clawtrate isn't installed on homelab any more.
     - button "Install again"
-    - button "Show what runs"
+    - region "Paired devices":
+      - heading "Paired devices" [level=4]
+      - text: iPhone Connected
+      - button "Rename iPhone": Rename
+      - button "Remove iPhone": Remove
     - button "Details"
     - button "Remove Clawtrate from homelab…"
   - status

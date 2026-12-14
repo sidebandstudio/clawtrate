@@ -1,11 +1,13 @@
 // A task's turns as the runs its conversation draws, and each turn's work items as its steps.
-import type {
-  CardCloseReason,
-  ClosedCard,
-  PendingCard,
-  Run,
-  RunState,
-  Step,
+import {
+  BOT_MESSAGE_TOOL,
+  MAX_STEP_PATHS,
+  type CardCloseReason,
+  type ClosedCard,
+  type PendingCard,
+  type Run,
+  type RunState,
+  type Step,
 } from "@clawtrate/core";
 import type { AgentRequest, Turn, WorkItem } from "@clawtrate/engine/wire";
 import { cardId, drawnAs } from "./cards.ts";
@@ -30,6 +32,16 @@ const STEP_STATUS: Record<string, Step["status"]> = {
   interrupted: "unknown",
 };
 
+/** The title an agent gives a command whose call named no command line: its tool's name. */
+const COMMAND_TOOL = "Bash";
+
+/**
+ * A command's arguments as the engine recorded them: its command line, the item's title. Null when
+ * the title is no command line, so no argument is shown that the call did not have.
+ */
+export const commandArgs = (item: WorkItem): { command: string } | null =>
+  item.title.trim() === "" || item.title === COMMAND_TOOL ? null : { command: item.title };
+
 /**
  * The tool the screens read an item's line from (`lineOf`), and its arguments, by the item's kind:
  * a command is its command line, a file change its path, a search its query. Any other is drawn
@@ -38,7 +50,7 @@ const STEP_STATUS: Record<string, Step["status"]> = {
 function callOf(item: WorkItem): { toolName: string | null; args: Record<string, unknown> } {
   switch (item.kind) {
     case "command":
-      return { toolName: "exec", args: { command: item.title } };
+      return { toolName: "exec", args: commandArgs(item) ?? {} };
     case "file_change":
       return { toolName: "edit", args: { path: item.title } };
     case "search":
@@ -52,12 +64,58 @@ function callOf(item: WorkItem): { toolName: string | null; args: Record<string,
 
 const text = (value: string) => ({ text: value, totalChars: value.length });
 
-export function stepOf(item: WorkItem): Step {
+/**
+ * A file change's files as the engine recorded them, at the paths its list of the task's files
+ * names them by (`Step.files`): those it is changing while it runs; once done, only those it
+ * changed. A file outside the bot's folder is recorded by its name alone, which a file in the
+ * folder may share, so it is named by none. Nothing for any other item: a command's changes are
+ * not recorded.
+ */
+function filesOf(item: WorkItem): Pick<Step, "files" | "details"> {
+  if (item.kind !== "file_change" || !Array.isArray(item.changes) || item.changes.length === 0)
+    return {};
+  const done = item.status === "completed";
+  const changed = done
+    ? item.changes.some((change) => change.applied !== false)
+    : item.status === "failed"
+      ? false
+      : null;
+  // Its card reads whether it changed from its details, as from a file tool's result.
+  const details = changed === null ? {} : { details: { changed } };
+  const named = item.changes.filter(
+    (change) => change.outside !== true && (!done || change.applied !== false),
+  );
+  const paths = [...new Set(named.map((change) => change.path))].slice(0, MAX_STEP_PATHS);
+  return paths.length === 0 ? details : { ...details, files: { paths, changed, created: null } };
+}
+
+/**
+ * The bot a call messaged, by its id and its name, the task the call started and that task's first
+ * turn when the engine named it (`messagedOf`).
+ */
+export type Messaged = NonNullable<Step["messaged"]> & { name: string };
+
+/**
+ * `messaged`: the bot and task a `message_bot` call reached. The call is then the Messaged card's
+ * (`Step.messaged`), and its line names the bot (`label`). `startedTask`: the task of the bot's own
+ * a `start_task` call started, which makes the call the "Started a task" card's
+ * (`Step.startedTask`). Either one's Raw is the engine's record alone: its tool, its result and the
+ * task it started; the engine keeps no input.
+ */
+export function stepOf(
+  item: WorkItem,
+  messaged: Messaged | null = null,
+  startedTask: string | null = null,
+): Step {
   const reasoning = item.kind === "thinking";
   const detail = typeof item.detail === "string" && item.detail !== "" ? item.detail : null;
   const status = STEP_STATUS[item.status] ?? "unknown";
   const open = status === "running";
-  const { toolName, args } = callOf(item);
+  const { toolName, args } =
+    messaged === null
+      ? callOf(item)
+      : { toolName: BOT_MESSAGE_TOOL, args: { label: messaged.name } };
+  const started = messaged?.taskId ?? startedTask;
   return {
     id: `${reasoning ? "reasoning" : "tool"}:${item.id}`,
     kind: reasoning ? "reasoning" : "tool",
@@ -65,9 +123,10 @@ export function stepOf(item: WorkItem): Step {
     toolName: reasoning ? null : toolName,
     toolCallId: reasoning ? null : item.id,
     status,
-    startedAt: null,
-    endedAt: null,
-    argsText: reasoning ? null : text(JSON.stringify(args, null, 2)),
+    startedAt: item.startedAt ?? null,
+    endedAt: item.endedAt ?? null,
+    // The title is enough for Readable, but the engine does not keep the call's input for Raw.
+    argsText: null,
     // While it runs, what it has written so far; once done, its output (a command's tail).
     output: detail !== null && (open || reasoning) ? text(detail) : null,
     result: open || reasoning ? null : text(detail ?? ""),
@@ -78,10 +137,30 @@ export function stepOf(item: WorkItem): Step {
     replaceable: false,
     correction: 0,
     continuation: null,
-    raw: null,
+    raw:
+      started === null
+        ? null
+        : {
+            source: "live",
+            runId: item.turnId,
+            call: { tool: item.title },
+            result: { detail: item.detail, startedTaskId: started },
+          },
     rawSize: null,
     ...(reasoning ? {} : { args }),
+    ...(messaged === null
+      ? {}
+      : {
+          messaged: {
+            botId: messaged.botId,
+            taskId: messaged.taskId,
+            ...(messaged.unavailable ? { unavailable: messaged.unavailable } : {}),
+            ...(messaged.turnId === undefined ? {} : { turnId: messaged.turnId }),
+          },
+        }),
+    ...(startedTask === null ? {} : { startedTask }),
     ...(item.kind === "command" ? { commandBearing: true } : {}),
+    ...filesOf(item),
   };
 }
 
@@ -96,12 +175,18 @@ function closedCard(request: AgentRequest, turn: Turn): ClosedCard {
   return { ...card(request), reason: CLOSED[request.status] ?? ended };
 }
 
-/** One turn as a run: `text` is the reply it is writing, "" when none. */
+/**
+ * One turn as a run: `text` is its reply, "" when none; `whole` once the engine holds it whole.
+ * `first`: no message the conversation draws stands between the turn's own message and its reply,
+ * so the reply's row is the one after that message (`replyRow`), known from the record's order.
+ */
 export function runOf(
   turn: Turn,
   items: readonly WorkItem[],
   requests: readonly AgentRequest[],
-  text: { messageId: string; text: string } | null,
+  text: { messageId: string; text: string; whole: boolean; first: boolean } | null,
+  messaged: (item: WorkItem) => Messaged | null = () => null,
+  startedTask: (item: WorkItem) => string | null = () => null,
 ): Run {
   const open = requests.filter((request) => request.status === "open");
   return {
@@ -117,9 +202,11 @@ export function runOf(
     text: text?.text ?? "",
     textSource: text === null ? null : "agent",
     textItemId: text?.messageId ?? null,
-    // Only a turn that finished wrote its whole reply; one stopped or failed was cut short.
-    textComplete: turn.status === "finished",
-    steps: items.map(stepOf),
+    ...(text?.first ? { textAfter: { call: null } } : {}),
+    // Only a turn that finished wrote its whole reply; one stopped or failed was cut short. A
+    // running turn's reply is whole once the engine holds it so.
+    textComplete: turn.status === "finished" || (turn.status === "running" && text?.whole === true),
+    steps: items.map((item) => stepOf(item, messaged(item), startedTask(item))),
     pendingCards: open.map(card),
     suspendedCards: [],
     closedCards: requests
@@ -139,16 +226,33 @@ export function runOf(
             ...(turn.failureKind === "usage-limit" && turn.resetsAt !== null
               ? { resetsAt: turn.resetsAt }
               : {}),
+            // The choice an authentication was asked for, on that failure alone.
+            ...(turn.failureKind === "auth-required" &&
+            typeof turn.failureChoice === "string" &&
+            turn.failureChoice !== ""
+              ? { choice: turn.failureChoice }
+              : {}),
+            // The subscription it ran on, as the record kept it: never the bot's current one.
+            ...(typeof turn.subscriptionId === "string" && turn.subscriptionId !== ""
+              ? { subscription: turn.subscriptionId }
+              : {}),
           }
         : null,
     // A Stop is a person's, through the engine, which keeps that one was asked but not when. No
     // screen shows the time, only whether it stands.
     stopRequestedAt: turn.stopRequested ? (turn.endedAt ?? turn.startedAt ?? turn.createdAt) : null,
+    // What that Stop did to the runs the turn's messages to other bots started, as the record says.
+    ...(turn.handoffs?.length
+      ? { handoffs: turn.handoffs.map(({ taskId, botId, stop }) => ({ taskId, botId, stop })) }
+      : {}),
     finishedBeforeStop: false,
     stopError: null,
     lastSeq: null,
     ending: null,
     outcomeKnown: true,
+    // The engine records a turn's messages and items only while it runs, so the record of an
+    // ended turn holds every row of it.
+    ...(ENDED[turn.status] === undefined ? {} : { endReadWhole: true as const }),
     attemptErrors: [],
     omittedSteps: 0,
     reasoningAnchor: null,

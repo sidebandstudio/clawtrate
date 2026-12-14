@@ -13,7 +13,7 @@
     - button "Close settings"
     - button "Back to Machines"
     - heading "homelab Your bots" [level=3]
-    - text: Can't reach homelab Clawtrate keeps trying. Your bots keep running there. Check that homelab is on and online. Reconnecting…
+    - status: Still connecting to homelab… Check that the machine is online.
     - button "Try now"
     - button "Details"
     - button "Remove Clawtrate from homelab…"

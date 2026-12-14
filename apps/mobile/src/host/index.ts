@@ -5,12 +5,27 @@ import type { ClawtrateHost, WebSocketFactory } from "@clawtrate/core";
 import { requireNativeModule, requireNativeView } from "expo";
 import { getRandomBytes, randomUUID } from "expo-crypto";
 import { Directory, Paths } from "expo-file-system";
+import { getIosPushNotificationServiceEnvironmentAsync } from "expo-application";
 import { requestCameraPermissionsAsync } from "expo-image-picker";
+import {
+  addNotificationResponseReceivedListener,
+  clearLastNotificationResponse,
+  getDevicePushTokenAsync,
+  getLastNotificationResponse,
+  getPermissionsAsync,
+  requestPermissionsAsync,
+  type NotificationResponse,
+} from "expo-notifications";
 import * as SecureStore from "expo-secure-store";
 import { Settings, type ViewProps } from "react-native";
 import { devEngineHint, type DevEngineHint, type SimulatorCheck } from "./dev-engine.ts";
 import { createEngineSessions, type EngineSessions } from "./engine-session.ts";
-import { approvalInstructionsFor, devGatewayHint, type DevGatewayHint } from "./dev-gateway.ts";
+import {
+  approvalInstructionsFor,
+  DEV_GATEWAY_URL_ARG,
+  devGatewayHint,
+  type DevGatewayHint,
+} from "./dev-gateway.ts";
 import { createHostFetch, type NativeFetch } from "./fetch.ts";
 import { createSetupSocketFactory, type NativeSetupSocket } from "./setup-socket.ts";
 import { createSocketFactory, type WebSocketConstructor } from "./socket.ts";
@@ -20,6 +35,7 @@ import { createGatewayStore, type GatewayStore } from "./gateways.ts";
 import { createKeychainStore } from "./store.ts";
 import { createDocumentPreviews, type DocumentPreviews, type NativePreview } from "./preview.ts";
 import { createPickers, type CameraCheck, type Pickers } from "./pickers.ts";
+import { pushSender, tapOf, type PushHost, type PushSystem, type Taps } from "./push.ts";
 import { createSecrets, learningStore, type Secrets } from "./secrets.ts";
 import { createSharing, type ShareFile, type SheetEnd, type ShareSystem } from "./share.ts";
 
@@ -46,6 +62,11 @@ export type IosHost = {
   createSetupSocket: WebSocketFactory;
   gateways: GatewayStore;
   devGateway: DevGatewayHint | null;
+  /**
+   * Launched with a development gateway's address, as only the Simulator checks launch the app,
+   * whether or not it is one `devGateway` accepts (a check's protected gateway is not loopback).
+   */
+  devGatewayLaunch?: true;
   /** An engine the app runs on instead of a gateway, named only by the Simulator checks. */
   devEngine: DevEngineHint | null;
   /** The engine session this phone joined by a code, in the Keychain. */
@@ -64,6 +85,10 @@ export type IosHost = {
   /** Photos, Camera and Files for "+" (F-284). */
   pickers: Pickers;
   prepareScan: (canInspect: boolean, current: () => boolean) => Promise<ScannerStatus>;
+  /** Notifications while the app is closed, in a build that names their sender (`host/push.ts`). */
+  push: PushHost | null;
+  /** Notifications tapped, for the task each names (`host/push.ts`). */
+  taps: Taps;
 };
 
 /** The app's own folder in its cache for files offered to the share sheet: nothing else is in it. */
@@ -110,6 +135,46 @@ function iosShareSystem(native: NativeShare): ShareSystem {
   };
 }
 
+/** Alerts, sounds and the badge: not provisional, time-sensitive or critical (design 4.1). */
+const iosPushSystem: PushSystem = {
+  permission: async () => (await getPermissionsAsync()).status,
+  ask: async () =>
+    (
+      await requestPermissionsAsync({
+        ios: { allowAlert: true, allowSound: true, allowBadge: true },
+      })
+    ).status,
+  registration: async () => {
+    const environment = await getIosPushNotificationServiceEnvironmentAsync();
+    if (environment === null) return null;
+    const { data } = await getDevicePushTokenAsync();
+    return { apnsToken: String(data), environment };
+  },
+};
+
+// A remote notification's own keys are in its trigger's payload; `data` holds only a `body` key.
+const tapIn = (response: NotificationResponse | null) => {
+  const trigger = response?.notification.request.trigger;
+  return tapOf(trigger && "payload" in trigger ? trigger.payload : null);
+};
+
+const iosTaps: Taps = {
+  launched: () => {
+    const tap = tapIn(getLastNotificationResponse());
+    clearLastNotificationResponse();
+    return tap;
+  },
+  listen: (listener) => {
+    const subscription = addNotificationResponseReceivedListener((response) => {
+      const tap = tapIn(response);
+      if (!tap) return;
+      listener(tap);
+      clearLastNotificationResponse();
+    });
+    return () => subscription.remove();
+  },
+};
+
 export function createIosHost(): IosHost {
   const accessible = SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY;
   const devGateway = devGatewayHint((key) => Settings.get(key));
@@ -130,9 +195,15 @@ export function createIosHost(): IosHost {
   const fetch = requireNativeModule<
     NativeFetch & NativeSetupSocket & SimulatorCheck & { deviceModel(): string }
   >("ClawtrateFetch");
+  const sender = pushSender(process.env.EXPO_PUBLIC_CLAWTRATE_PUSH_URL, fetch);
   return {
+    push: sender === null ? null : { sender, system: iosPushSystem },
+    taps: iosTaps,
     createSetupSocket: createSetupSocketFactory(fetch),
     devGateway,
+    ...(typeof Settings.get(DEV_GATEWAY_URL_ARG) === "string" && {
+      devGatewayLaunch: true as const,
+    }),
     devEngine: devEngineHint(fetch),
     engineSessions: createEngineSessions(SecureStore, accessible, secrets.learn),
     deviceModel: () => fetch.deviceModel(),

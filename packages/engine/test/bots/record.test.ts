@@ -46,6 +46,7 @@ import {
   type TrashPlace,
 } from "../../src/index.ts";
 import { checkInstructions } from "../../src/bots/index.ts";
+import { BOT_LABEL_CHANGED, BOT_NAME_CHANGED } from "../../src/wire/frames.ts";
 import type * as Scopes from "../../src/wire/scopes.ts";
 import {
   BEFORE_CLOSED_TO,
@@ -245,6 +246,107 @@ describe("a bot's name", () => {
       ok: true,
     });
     expect((await e.settle("notes"))?.name).toBe("Notebook");
+  });
+});
+
+describe("F-026, F-038, F-039: a name or label held to the one its field opened on", () => {
+  const renamed = { ok: false, reason: BOT_NAME_CHANGED };
+  const relabelled = { ok: false, reason: BOT_LABEL_CHANGED };
+
+  it("refuses a rename from a field opened on a name changed since, and writes nothing", async () => {
+    const e = await engine();
+    await e.ready();
+    // Another window renames it while this one's field is open on "Notes".
+    expect(
+      await e.command("bot.rename", { botId: "notes", name: "Journal", was: "Notes" }),
+    ).toMatchObject({ ok: true });
+    await e.settle("notes");
+    expect(
+      await e.command("bot.rename", { botId: "notes", name: "Diary", was: "Notes" }),
+    ).toMatchObject(renamed);
+    // The same name in another case is another name: the field showed the other.
+    expect(
+      await e.command("bot.rename", { botId: "notes", name: "Diary", was: "journal" }),
+    ).toMatchObject(renamed);
+    expect(await e.settle("notes")).toMatchObject({ name: "Journal" });
+    // A second Enter sends the name just shown, and replaces it; a later change is caught again.
+    expect(
+      await e.command("bot.rename", { botId: "notes", name: "Diary", was: "Journal" }),
+    ).toMatchObject({ ok: true });
+    expect(await e.settle("notes")).toMatchObject({ name: "Diary" });
+    expect(
+      await e.command("bot.rename", { botId: "notes", name: "Log", was: "Journal" }),
+    ).toMatchObject(renamed);
+    expect(await e.settle("notes")).toMatchObject({ name: "Diary" });
+  });
+
+  it("refuses a label from a field opened on one added, changed or taken away since", async () => {
+    const e = await engine();
+    await e.ready();
+    const label = (labelWas: string | null, to: string | null) =>
+      e.command("bot.update", { botId: "notes", label: to, labelWas });
+    // Added elsewhere while the field was open on none.
+    await e.command("bot.update", { botId: "notes", label: "Weekly" });
+    expect(await label(null, "Mine")).toMatchObject(relabelled);
+    expect(await e.settle("notes")).toMatchObject({ label: "Weekly" });
+    // Changed elsewhere.
+    await e.command("bot.update", { botId: "notes", label: "Daily" });
+    expect(await label("Weekly", "Mine")).toMatchObject(relabelled);
+    expect(await e.settle("notes")).toMatchObject({ label: "Daily" });
+    // Taken away elsewhere: a field that would take it away too is refused as well.
+    await e.command("bot.update", { botId: "notes", label: null });
+    expect(await label("Daily", "Mine")).toMatchObject(relabelled);
+    expect(await label("Daily", null)).toMatchObject(relabelled);
+    expect(await e.settle("notes")).toMatchObject({ label: null });
+    // Held to the label as it is, each is taken.
+    expect(await label(null, "Mine")).toMatchObject({ ok: true });
+    expect(await e.settle("notes")).toMatchObject({ label: "Mine" });
+    expect(await label("Mine", null)).toMatchObject({ ok: true });
+    expect(await e.settle("notes")).toMatchObject({ label: null });
+  });
+
+  it("holds each field to its own: a name and a label changed apart are both kept", async () => {
+    const e = await engine();
+    await e.ready();
+    // A label changed elsewhere doesn't stop a rename; a rename doesn't stop a label.
+    await e.command("bot.update", { botId: "notes", label: "Weekly" });
+    expect(
+      await e.command("bot.rename", { botId: "notes", name: "Journal", was: "Notes" }),
+    ).toMatchObject({ ok: true });
+    await e.settle("notes");
+    expect(
+      await e.command("bot.update", { botId: "notes", label: "Daily", labelWas: "Weekly" }),
+    ).toMatchObject({ ok: true });
+    expect(await e.settle("notes")).toMatchObject({ name: "Journal", label: "Daily" });
+    // A refused label leaves the other settings it came with unwritten too.
+    expect(
+      await e.command("bot.update", {
+        botId: "notes",
+        label: "x",
+        labelWas: "Weekly",
+        effort: "high",
+      }),
+    ).toMatchObject(relabelled);
+    expect(await e.settle("notes")).toMatchObject({
+      name: "Journal",
+      label: "Daily",
+      effort: null,
+    });
+  });
+
+  it("replaces whatever is there for a command without the value it opened on, as before", async () => {
+    const e = await engine();
+    await e.ready();
+    await e.command("bot.rename", { botId: "notes", name: "Journal" });
+    await e.command("bot.update", { botId: "notes", label: "Weekly" });
+    await e.settle("notes");
+    expect(await e.command("bot.rename", { botId: "notes", name: "Diary" })).toMatchObject({
+      ok: true,
+    });
+    expect(await e.command("bot.update", { botId: "notes", label: "Daily" })).toMatchObject({
+      ok: true,
+    });
+    expect(await e.settle("notes")).toMatchObject({ name: "Diary", label: "Daily" });
   });
 });
 

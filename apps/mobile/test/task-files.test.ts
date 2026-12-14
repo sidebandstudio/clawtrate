@@ -1,6 +1,6 @@
 import { toBase64, type BridgeCommand, type BridgeResultFor, type FileRead } from "@clawtrate/core";
 import { expect, it } from "vitest";
-import { deferred } from "../../../packages/core/test/fake-gateway.ts";
+import { deferred } from "./fixtures/waits.ts";
 import {
   isHtmlSource,
   previewBody,
@@ -30,7 +30,7 @@ const image: Extract<FileRead, { status: "content" }> = {
   transfer: { id: "file", chunks: 2, data: toBase64(bytes.subarray(0, 2)) },
 };
 const show = (read: typeof image, reduce = false) =>
-  previewBody({ ...read, data: bytes }, file.name, "Otto", reduce);
+  previewBody({ ...read, data: bytes }, file.name, "Otto", reduce, false);
 
 it("F-449: draws a supported picture, gives other formats details, and holds GIFs with Reduce Motion", () => {
   expect(show(image)).toEqual({ kind: "image", uri: `data:image/png;base64,${toBase64(bytes)}` });
@@ -42,6 +42,22 @@ it("F-449: draws a supported picture, gives other formats details, and holds GIF
   expect(show({ ...image, kind: "audio", mimeType: "audio/mp4" })).toEqual({
     kind: "note",
     text: "This iPhone can't preview this type of file.",
+  });
+});
+
+it("F-449: explains why a file cannot be shown on the engine or gateway", () => {
+  const preview: Preview = {
+    status: "cannot-show",
+    facts: { ...image.facts, name: "lease.pdf", mimeType: "application/pdf" },
+    limit: { code: "not-text-or-media", mimeType: null },
+  };
+  expect(previewBody(preview, "lease.pdf", "Otto", false, true)).toEqual({
+    kind: "note",
+    text: "lease.pdf isn't text or a picture, so it can't be shown here.",
+  });
+  expect(previewBody(preview, "lease.pdf", "Otto", false, false)).toEqual({
+    kind: "note",
+    text: "lease.pdf isn't text or media. None of the gateway's file readers sends files like this, so it can't be shown or downloaded here.",
   });
 });
 
@@ -102,7 +118,7 @@ it("reads an HTML document as its plain source", () => {
   const data = Uint8Array.from(html, (char) => char.charCodeAt(0));
   const content: Preview = { ...image, data, kind: "text", mimeType: "text/html" };
   expect(isHtmlSource("readme.HTML")).toBe(true);
-  expect(previewBody(content, "readme.HTML", "Otto", false)).toEqual({
+  expect(previewBody(content, "readme.HTML", "Otto", false, false)).toEqual({
     kind: "text",
     text: html,
     markdown: false,

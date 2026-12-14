@@ -1,6 +1,7 @@
 // The shell's behaviour on fixed state (visual-language.md, section 14, step 9).
 // These need no gateway; e2e/preview.spec.ts checks the same shell against one.
 import type { ClawtrateState } from "../packages/core/src/index.ts";
+import { STARTER_BOTS } from "../packages/core/src/starter-bots.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { DOCK_FROM } from "../packages/ui/src/layout.ts";
 import { contextFor, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
@@ -147,7 +148,7 @@ test.describe("the rail", () => {
     await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
     await bot(page, "Juniper").click();
     await expect(page.locator(".title-pill")).toHaveAccessibleName("Juniper. Show details.");
-    await expect(page.getByRole("heading", { level: 1, name: "Nothing here yet" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "Nothing here yet" })).toBeVisible();
     await expect(page.getByText("Ask Juniper anything, or to put work in a task.")).toBeVisible();
     // No session is made for it, and its tasks are as they were.
     await expect(
@@ -156,6 +157,86 @@ test.describe("the rail", () => {
     await expect(
       page.locator('[data-testid="task"][data-key="agent:clawtrate-main-bot:main"]'),
     ).toHaveCount(0);
+  });
+
+  test("F-676: a starter's empty main conversation says what to ask it for while its job is the starter's", async ({
+    page,
+  }) => {
+    const scout = STARTER_BOTS.find((starter) => starter.id === "scout")!;
+    await openFixture(
+      page,
+      `scene=main&${OTTO_DISK}&job=${encodeURIComponent(scout.job)}`,
+      "light",
+    );
+    await bot(page, "Juniper").click();
+    await expect(page.getByRole("heading", { level: 2, name: "Nothing here yet" })).toBeVisible();
+    await expect(
+      page.getByText("Ask Juniper to research a question and cite its sources.", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("Ask Juniper anything, or to put work in a task.")).toHaveCount(0);
+  });
+
+  test("F-676: a starter's job changed in Settings takes its line away at once", async ({
+    page,
+  }) => {
+    const scout = STARTER_BOTS.find((starter) => starter.id === "scout")!;
+    await openFixture(
+      page,
+      `scene=main&${OTTO_DISK}&access=admin&job=${encodeURIComponent(scout.job)}&panel=open&tab=settings`,
+      "light",
+    );
+    await bot(page, "Juniper").click();
+    const ask = page.getByText("Ask Juniper to research a question and cite its sources.", {
+      exact: true,
+    });
+    await expect(ask).toBeVisible();
+    await page
+      .getByTestId("bot-job")
+      .getByRole("button", { name: /^What it's for/ })
+      .click();
+    const field = page.getByRole("textbox", { name: "What Juniper is for" });
+    await field.fill("Plans my week.");
+    await field.press("Enter");
+    await expect(page.getByTestId("bot-job")).toContainText("Plans my week.");
+    await expect(ask).toHaveCount(0);
+    await expect(page.getByText("Ask Juniper anything, or to put work in a task.")).toBeVisible();
+  });
+
+  test("F-676: a starter's job is read again on the next connection after its reads failed", async ({
+    page,
+  }) => {
+    const scout = STARTER_BOTS.find((starter) => starter.id === "scout")!;
+    // Every read fails until the conversation and its job line have each given up.
+    await openFixture(
+      page,
+      `scene=main&${OTTO_DISK}&job=${encodeURIComponent(scout.job)}&jobfail=10`,
+      "light",
+    );
+    await bot(page, "Juniper").click();
+    const reads = () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
+          ).clawtrateFixture.sent.filter((command) => command.type === "readBotJob").length,
+      );
+    await expect.poll(reads, { timeout: 15_000 }).toBe(10);
+    await expect(page.getByText("Ask Juniper anything, or to put work in a task.")).toBeVisible();
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          clawtrateFixture: {
+            setState(change: (state: { connection: object }) => object): void;
+          };
+        }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, connectedAt: Date.now() + 1 },
+      })),
+    );
+    await expect(
+      page.getByText("Ask Juniper to research a question and cite its sources.", { exact: true }),
+    ).toBeVisible();
   });
 
   test("arrow keys move through the rail, Right unfolds and Left folds", async ({ page }) => {
@@ -590,7 +671,7 @@ test.describe("the status strip", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openFixture(page, `scene=reconnecting-unloaded&${OTTO_DISK}`, "light");
     await expect(page.getByTestId("status-strip")).toContainText(/Reconnecting/);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Waiting for the gateway");
+    await expect(page.getByRole("heading", { level: 2 })).toHaveText("Waiting for the gateway");
     await expect(page.locator(".skeleton")).toHaveCount(0);
   });
 

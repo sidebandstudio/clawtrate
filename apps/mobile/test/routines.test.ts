@@ -16,7 +16,7 @@ import { createElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { NotAvailable } from "@clawtrate/engine-client";
-import { deferred } from "../../../packages/core/test/fake-gateway.ts";
+import { deferred } from "./fixtures/waits.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import {
   back,
@@ -41,12 +41,18 @@ vi.mock("react-native", async () => ({
     announceForAccessibilityWithOptions: vi.fn(),
     isReduceMotionEnabled: async () => true,
   },
+  AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+  Keyboard: { addListener: () => ({ remove: () => {} }), metrics: () => undefined },
+  Easing: { linear: (value: number) => value, bezier: () => (value: number) => value },
+  Modal: "Modal",
   Text: "Text",
+  TextInput: "TextInput",
   ScrollView: "ScrollView",
   Pressable: "Pressable",
   Switch: "Switch",
   useWindowDimensions: () => ({ fontScale: 3.2 }),
 }));
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton", Top: "Top" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
@@ -951,6 +957,66 @@ it("on the engine, a run that sent its message says it started, in no tone of it
   await render(fixture(), active.id);
   expect(tree()).toContain("Started");
   expect(tree()).not.toContain("Succeeded");
+});
+
+const runReads = () =>
+  send.mock.calls.filter(([command]) => command.type === "readRoutineRuns").length;
+/** The fixture with the run's task at `status`. */
+const withTask = (status: "queued" | "running" | "done") => {
+  const state = fixture();
+  state.tasksByBot = { [bot.id]: [{ ...task, status }] } as ClawtrateState["tasksByBot"];
+  return state;
+};
+const runIn = (turn: "running" | "done") => ({
+  runs: [{ ...run(NOW), sessionKey: KEY, turn }],
+  nextOffset: null,
+});
+/** The runs as `runIn("running")`, until a loop's sixth read, which never answers: counted, not timed out. */
+const stillRunning = () =>
+  runReads() > 5 ? new Promise<never>(() => {}) : Promise.resolve(runIn("running"));
+
+it("on the engine, a run's row reads again once its task has finished, showing its last history meanwhile", async () => {
+  onEngine = true;
+  const again = deferred<unknown>();
+  send.mockResolvedValueOnce(runIn("running")).mockReturnValueOnce(again.promise);
+  await render(withTask("running"));
+  await render(withTask("running"));
+  expect(runReads()).toBe(1);
+  expect(tree()).toContain("Running");
+  // The run's turn ends: no new run, the routine reads as before, its task is done.
+  await render(withTask("done"));
+  expect(runReads()).toBe(2);
+  expect(tree()).toContain("Running");
+  expect(tree()).not.toContain("Loading runs");
+  await act(async () => again.resolve(runIn("done")));
+  expect(tree()).toContain("Done");
+  expect(tree()).not.toContain("Running");
+  await render(withTask("done"));
+  expect(runReads()).toBe(2);
+});
+
+it("on the engine, a queued task under a running run reads nothing again", async () => {
+  onEngine = true;
+  send.mockImplementation(stillRunning);
+  await render(withTask("queued"));
+  await render(withTask("queued"));
+  expect(runReads()).toBe(1);
+});
+
+it("on the engine, a run still running after its read again is read no more", async () => {
+  onEngine = true;
+  send.mockImplementation(stillRunning);
+  await render(withTask("done"));
+  for (let each = 0; each < 3; each += 1) await render(withTask("done"));
+  expect(runReads()).toBe(2);
+  expect(tree()).toContain("Running");
+});
+
+it("on a gateway, a run's task that has finished reads nothing again", async () => {
+  send.mockResolvedValue(runIn("running"));
+  await render(withTask("done"));
+  await render(withTask("done"));
+  expect(runReads()).toBe(1);
 });
 
 it("on a gateway, a failed read of the runs keeps its words and Try again", async () => {

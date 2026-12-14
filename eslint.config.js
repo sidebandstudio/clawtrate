@@ -7,6 +7,7 @@ export default tseslint.config(
   {
     ignores: [
       "**/node_modules/**",
+      ".cache/**",
       "**/dist/**",
       "**/out/**",
       "**/.run/**",
@@ -25,6 +26,10 @@ export default tseslint.config(
       "apps/mobile/build/**",
       "apps/mobile/.expo/**",
     ],
+  },
+  {
+    files: ["packages/engine/pages/*.js"],
+    languageOptions: { globals: { ...globals.browser, ...globals.worker } },
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

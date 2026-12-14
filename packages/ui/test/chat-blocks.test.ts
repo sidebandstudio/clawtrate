@@ -12,7 +12,7 @@ import { RunReply } from "../src/LiveTurn.tsx";
 import { Markdown } from "../src/Markdown.tsx";
 import { StatusLine } from "../src/StatusLine.tsx";
 import { replyBlockOf } from "../src/work/CodeBlock.tsx";
-import { arrivesWhole, seenWriting } from "../src/whole-reply.ts";
+import { arrivesWhole, seenWriting, WRITTEN_KEPT } from "../src/whole-reply.ts";
 
 const md = (text: string) => renderToStaticMarkup(createElement(Markdown, { text }));
 const fence = (tag: string, body: string) => md(`Here it is:\n\n\`\`\`${tag}\n${body}\n\`\`\`\n`);
@@ -32,8 +32,13 @@ describe("a reply's fenced block", () => {
     for (const tag of ["markdown", "md"]) {
       const html = fence(tag, "## Lantern\n\nThe [backup notes](https://example.com/notes).");
       expect(html).toContain('<span class="reply-code-name" aria-hidden="true">Markdown</span>');
-      expect(html).toMatch(/role="tab" aria-selected="true"[^>]*data-view="source">Source</);
-      expect(html).toMatch(/role="tab" aria-selected="false"[^>]*data-view="preview">Preview</);
+      expect(html).toMatch(/role="tab"[^>]*aria-selected="true"[^>]*data-view="source">Source</);
+      expect(html).toMatch(/role="tab"[^>]*aria-selected="false"[^>]*data-view="preview">Preview</);
+      const panel = /id="([^"]+)" role="tabpanel"/.exec(html)?.[1];
+      expect(panel).toBeTruthy();
+      const controls = Array.from(html.matchAll(/aria-controls="([^"]+)"/g), (match) => match[1]);
+      expect(controls).toEqual([panel, panel]);
+      expect(html).toContain(`aria-labelledby="${panel}-source"`);
       // The source is what shows, as written.
       expect(html).toContain("## Lantern");
       expect(html).toContain('aria-label="Copy the code"');
@@ -56,7 +61,9 @@ describe("a reply's fenced block", () => {
     for (const tag of ["", "markdown"]) {
       const html = fence(tag, "See https://example.com/lantern");
       expect(html).toContain('data-wraps="true"');
-      expect(html).toContain('<pre tabindex="-1">');
+      // The panel after a tab switch can be reached by keyboard, even when the text wraps.
+      if (tag === "markdown") expect(html).toMatch(/<pre tabindex="0"[^>]*role="tabpanel"/);
+      else expect(html).toContain('<pre tabindex="-1">');
     }
     for (const tag of ["sh", "python"]) {
       const html = fence(tag, "curl -fsSL https://example.com/lantern");
@@ -112,12 +119,20 @@ describe("a reply that arrives whole", () => {
     expect(reply({ state: "stopped" })).toContain("61%");
   });
 
-  it("cut short by Stop or a failure, shows its words at once, marked Incomplete", () => {
-    for (const state of ["stopped", "failed"] as const) {
-      const html = reply({ state, textComplete: false });
+  it("cut short by Stop or a failure, shows its words at once, marked Incomplete unless a stop's note says so", () => {
+    for (const [over, incomplete] of [
+      [{ state: "failed" }, true],
+      // A stop the gateway hasn't confirmed draws no "Stopped after" line.
+      [{ state: "stopped", outcomeKnown: false }, true],
+      // A confirmed stop's note says the reply was cut off (#2430).
+      [{ state: "stopped", outcomeKnown: true }, false],
+      // A turn limit ends in a card that doesn't.
+      [{ state: "stopped", outcomeKnown: true, turnLimit: 10 }, true],
+    ] as const) {
+      const html = reply({ ...over, textComplete: false });
       expect(html).toContain("Done. The disk is now at 61%.");
       expect(html).not.toContain("reply-writing");
-      expect(html).toContain('data-testid="incomplete"');
+      expect(html.includes('data-testid="incomplete"')).toBe(incomplete);
     }
     expect(reply({ state: "completed", textComplete: true })).not.toContain(
       'data-testid="incomplete"',
@@ -129,6 +144,12 @@ describe("a reply that arrives whole", () => {
     seenWriting("msg-seen");
     expect(arrivesWhole("msg-seen")).toBe(true);
     expect(arrivesWhole("msg-seen")).toBe(false);
+  });
+
+  it("forgets the oldest reply seen being written past the most kept, one never shown included", () => {
+    for (let n = 0; n <= WRITTEN_KEPT; n++) seenWriting(`msg-kept-${n}`);
+    expect(arrivesWhole("msg-kept-0")).toBe(false);
+    expect(arrivesWhole(`msg-kept-${WRITTEN_KEPT}`)).toBe(true);
   });
 
   it("leaves the work live: the status line counts the run's actions so far", () => {

@@ -58,12 +58,12 @@
       - button "More"
     - group:
       - text: "Worked 1 action Saved a skill: disk-check"
-      - group: Ran a command Call made
+      - group: Ran a command
       - paragraph: "💾 Learned: created `disk-check` (check free space before a big download). Say \"undo\" to revert this skill change."
       - 'button "Undo: Saved a skill: disk-check"': Undo
       - status
       - paragraph:
-        - text: model not reported · effort not reported run-1
+        - text: run-1
         - button "Copy run id"
     - status
   - button "Attach files"

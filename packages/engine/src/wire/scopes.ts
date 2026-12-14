@@ -3,12 +3,16 @@ import type { Scope } from "./protocol.ts";
 
 /**
  * The scope each command kind needs from a client. A kind not here is refused, even when the
- * record has a decider for it, so a new command is never open by accident.
+ * record has a decider for it, so a new command is never open by accident. No table here names
+ * `work`: a machine bots work on is refused every kind, and sees no shell, task, bot or device.
  */
 export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "task.create": "operate",
   "message.send": "operate",
   "turn.stop": "operate",
+  // Scheduling a retry and moving to try again are the engine's own until clients can show a
+  // retry apart from a waiting message: no client may send either yet.
+  "turn.retry.cancel": "operate",
   "queued.cancel": "operate",
   "queued.send-now": "operate",
   "queued.take-back": "operate",
@@ -37,6 +41,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.purge": "manage",
   "import.start": "manage",
   "import.stop": "manage",
+  "import.undo.task": "manage",
   "subscription.add": "manage",
   "subscription.rename": "manage",
   "subscription.remove": "manage",
@@ -50,6 +55,8 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.remove": "manage",
   "checkin.run": "operate",
   "settings.set": "manage",
+  // Settles an import.start whose answer never came, by its own id: see `import.started`.
+  "import.settle": "manage",
 };
 
 /** The scope each read kind needs. A kind not here is refused, as for commands. */
@@ -68,11 +75,14 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "import.homes": "manage",
   "import.preview": "manage",
   "import.result": "manage",
+  // What became of an import.start, by its command's exact id: started, refused, settled or none yet.
+  "import.started": "manage",
   "task.file": "read",
   "checkins.list": "read",
   "checkin.get": "read",
   "checkin.runs": "read",
   "devices.list": "manage",
+  "machines.list": "manage",
   // The list of what a task's agent made, changed or removed: names and what happened to each.
   "task.files": "read",
   // A file's bytes and the bot's folder: opening the bot's folder needs operate.
@@ -84,6 +94,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.commands": "read",
   // A skill of the bot's own folder: its instruction file.
   "bot.skill": "read",
+  // What became of a removed subscription's folder, and where it is on the engine's computer.
+  "subscription.removal": "manage",
 };
 
 /**
@@ -91,6 +103,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
  * record. A kind not here is refused, as for commands.
  */
 export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
+  // What this connection's app understands, said before a task is sent to it: it gives nothing.
+  "connection.understands": "read",
   "bot.file.write": "manage",
   "task.name.again": "operate",
   // A person's file, a piece at a time, for a message to carry; and one put and not sent, removed.
@@ -114,6 +128,10 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "device.code.create": "manage",
   "device.revoke": "manage",
   "device.rename": "manage",
+  // A work code lets a machine run bots: made only on a connection with `manage`, never by the
+  // control socket, which any program of this user on this computer can open.
+  "machine.code.create": "manage",
+  "machine.remove": "manage",
   // A device's own push address, set or cleared by that device's socket alone.
   "device.push.set": "read",
   "device.push.clear": "read",

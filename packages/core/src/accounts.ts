@@ -148,7 +148,8 @@ export type GatewayAccount = {
   type: string | null;
   /**
    * `ok`, `expiring`, `expired`, `missing` or `static`; on the engine also `not-found`, its
-   * agent's program not on the computer, where `missing` is signed out.
+   * agent's program not on the computer, where `missing` is signed out, `unchecked`, no look at it
+   * finished, and `unknown`, its program there with nothing to say whether it is signed in.
    */
   status: string | null;
   expiresAt: number | null;
@@ -185,6 +186,26 @@ export type GatewayAccount = {
   homeChanged?: true;
   /** On the engine, while a turn on it last stopped on its usage limit: when that resets, if said. */
   out?: { until: number | null };
+  /**
+   * On the engine, a named one's own sign-in, as its program's last finished look of its own folder
+   * found it: `unchecked` until one has finished. Absent on an agent's own, whose `status` is its
+   * agent's, and from an engine that doesn't say.
+   */
+  ownSignIn?: "ready" | "not-signed-in" | "not-found" | "unchecked" | "unknown";
+  /** With `ownSignIn` `not-signed-in`: its program couldn't be reached, so it isn't confirmed. */
+  ownSignedOutBecause?: "unreachable";
+  /** On the engine, the engine's own id of the subscription, as a run names the one it ran on. */
+  subscription?: string;
+};
+
+/**
+ * On the engine, what became of a removed subscription's folder: removed (`deleted`), nothing at
+ * its path (`gone`), left whole (`kept`, or `given`, the person's own), not checked (`unchecked`),
+ * or not known yet (`unknown`). `home` is where it is on the engine's computer.
+ */
+export type FolderRemoval = {
+  outcome: "deleted" | "gone" | "kept" | "given" | "unchecked" | "unknown";
+  home?: string;
 };
 
 /** What the person does in a sign-in, predicted from the method; the steps decide. */
@@ -653,6 +674,8 @@ export type MissingStep =
 
 export type BotCreationState = {
   name: string;
+  /** The job its create sent, cleaned: what tells a starter's creation from another of its name. */
+  job?: string;
   /**
    * `partial`: the bot exists, and a later step did not land (`missing`); it is
    * finished by its id (`finishBot`), never by creating again.
@@ -695,50 +718,6 @@ export type AccountWrite = {
   error: string | null;
   at: number;
 };
-
-/**
- * A press of Unlock or Clear on a bot's Account page (#660): `models.authOrderSet {provider,
- * agentId}` with no account ids, which clears the bot's stored order for the provider over the
- * connection. What it ended as is said only from the gateway's own read after it.
- */
-export type OrderClear = {
-  /** The press's own id, chosen by the screen that pressed it: what that screen shows as its own. */
-  id: string;
-  /** The gateway the press was confirmed for, by its identity: another gateway shows nothing of it. */
-  gatewayId: string | null;
-  botId: string;
-  provider: string;
-  /** `unlock`: the order of a bot bound to an account; `clear`: one kept for a bot the gateway chooses for. */
-  kind: "unlock" | "clear";
-  /** The one account the order named when the confirmation opened: the order the press acts on. */
-  account: string;
-  /**
-   * `sending`: under way. `cleared`: the read after it finds no stored order. `refused`: the
-   * gateway answered no. `unanswered`: no answer came, and the read after it doesn't show the
-   * order cleared. `kept`: the gateway answered yes, and its read still shows the order. `unread`:
-   * the gateway answered yes, and the read after it failed. `moved`: the order read before
-   * sending wasn't the one the confirmation showed, so nothing was sent. `unsent`: that read
-   * failed, or the connection changed first, so nothing was sent.
-   */
-  status: "sending" | "cleared" | "refused" | "unanswered" | "kept" | "unread" | "moved" | "unsent";
-  /** The gateway's words for a refusal, or why an answer or a read didn't come. */
-  error: string | null;
-  at: number;
-  /** Where the send stands among the engine's reads and sends: a read begun after it can settle an unsure ending. */
-  sentSeq: number | null;
-  /** The read that found no stored order: where it stands, and when it began (the time the line names). */
-  checkedSeq: number | null;
-  checkedAt: number | null;
-};
-
-/** How long a press waits for the gateway's answer before it reads the order to find out. */
-export const ORDER_CLEAR_WAIT_MS = 20_000;
-/**
- * How long Unlock or Clear order waits for a read of the bot sent after its own and still out (a
- * load, Check now, a page's read), before it decides on what that read answered (#1234). Reads
- * answer in a fraction of a second; a read still out then confirms nothing and nothing is sent.
- */
-export const UNLOCK_NEWER_READ_WAIT_MS = 2_000;
 
 /**
  * The models every bot uses unless it has its own (gateway-settings.md section 4.1), as one
@@ -863,8 +842,6 @@ export type AccountsState = {
   signIn: SignInState | null;
   creation: BotCreationState | null;
   write: AccountWrite | null;
-  /** The last Unlock or Clear, for the line that says how it went. */
-  clear: OrderClear | null;
   /**
    * The bots whose own model (or the default they run on) their model list doesn't allow, so a
    * task they start is refused (#799): read with the config, as the version the gateway reports
@@ -945,7 +922,6 @@ export const initialAccountsState: AccountsState = {
   signIn: null,
   creation: null,
   write: null,
-  clear: null,
   modelsRefused: [],
   allowed: null,
 };
@@ -1903,14 +1879,6 @@ export function evaluateOrder(
   };
 }
 
-/**
- * Said when a read of the bot begun after the press's read before the send failed, and none has
- * succeeded since: nothing confirms the order the person confirmed, so nothing is sent.
- */
-export function unconfirmedOrder(kind: "unlock" | "clear"): string {
-  return `Clawtrate couldn't read the order again just now. Check now, then ${kind === "unlock" ? "Unlock" : "Clear order"} again.`;
-}
-
 /** Said when the gateway's answer for a bot doesn't list the provider of its account or order. */
 export function providerNotListed(provider: string): string {
   return `The gateway's answer didn't list ${provider}, so it says nothing of that provider's order.`;
@@ -1942,46 +1910,6 @@ export function accountWord(binding: BotBinding): AccountWord {
 export function retainedOrder(binding: BotBinding): string | null {
   if (binding.mode !== "gateway" || !binding.order?.stored) return null;
   return binding.order.ids.length === 1 ? binding.order.ids[0]! : null;
-}
-
-/**
- * What an Unlock or Clear is shown as now, from the gateway's reads of the bot, ordered by when
- * each began (`readSeq`, never the clock): as it ended, with the time of the read that settled it.
- * An unsure ending (`unanswered`, `unread`, `kept`) becomes `cleared` when a read begun after the
- * send, answered by the gateway the press was sent to, lists its provider and finds no stored order
- * for it, while no newer attempt has failed. A `cleared` one is shown no more (null) once a read
- * begun after its own finds a stored order there again: the line never says the order is gone
- * above a page that shows it.
- */
-export function clearShown(
-  clear: OrderClear,
-  binding: BotBinding,
-): { status: OrderClear["status"]; checkedAt: number | null } | null {
-  const seq = binding.evidence.readSeq;
-  const same = binding.provider === clear.provider;
-  const stored = same && binding.order?.stored === true;
-  if (clear.status === "cleared")
-    return stored && seq !== null && clear.checkedSeq !== null && seq > clear.checkedSeq
-      ? null
-      : { status: "cleared", checkedAt: clear.checkedAt };
-  const unsure =
-    clear.status === "unanswered" || clear.status === "unread" || clear.status === "kept";
-  const gateway =
-    clear.gatewayId !== null &&
-    binding.evidence.readGateway === clear.gatewayId &&
-    binding.evidence.providerRead;
-  if (
-    unsure &&
-    gateway &&
-    same &&
-    !stored &&
-    seq !== null &&
-    binding.evidence.attemptSeq === seq &&
-    clear.sentSeq !== null &&
-    seq > clear.sentSeq
-  )
-    return { status: "cleared", checkedAt: binding.evidence.checkedAt };
-  return { status: clear.status, checkedAt: null };
 }
 
 /** The gateway's command line for the lock, in its own form (rows 12 and 14). */

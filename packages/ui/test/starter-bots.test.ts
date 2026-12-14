@@ -331,8 +331,10 @@ describe("F-676: starter bots at first setup", () => {
   });
 
   it("F-676: a failed starter the core holds as made but unfinished is given its Finish", () => {
+    const sol = STARTER_BOTS.find((each) => each.id === "sol")!;
     const held: BotCreationState = {
       name: "Sol",
+      job: sol.job,
       status: "partial",
       slow: false,
       botId: "sol",
@@ -352,7 +354,11 @@ describe("F-676: starter bots at first setup", () => {
       sol: { at: "unfinished", botId: "sol" },
     });
     expect(withHeldPartial(rows, { ...held, status: "failed" })).toBe(rows);
-    expect(withHeldPartial(rows, { ...held, name: "Juniper" })).toBe(rows);
+    expect(withHeldPartial(rows, { ...held, job: "Something else entirely." })).toBe(rows);
+    // Another bot of the starter's name, such as the person's first bot, is not the starter (#2385).
+    const { job: _, ...named } = held;
+    expect(withHeldPartial(rows, named)).toBe(rows);
+    expect(withHeldPartial(rows, { ...named, job: "Keeps the person's notes." })).toBe(rows);
     expect(withHeldPartial({ sol: { at: "added" } }, held)).toEqual({ sol: { at: "added" } });
   });
 });

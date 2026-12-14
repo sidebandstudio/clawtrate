@@ -2,8 +2,7 @@ import { UPGRADE_STOPPED, type ConnectionState, type HostInfo } from "@clawtrate
 import type { ReactNode } from "react";
 import { useCommand } from "./bridge.tsx";
 import { CopyFace, useCopied } from "./copied.tsx";
-import { asksReadAtPlain } from "./access.ts";
-import { ASKS_READ_LINE, AsksReadNote, CommandLine } from "./ConnectScreen.tsx";
+import { ApprovalNote, CommandLine } from "./ConnectScreen.tsx";
 import { CopyIcon, EyeIcon } from "./icons.tsx";
 
 /**
@@ -144,14 +143,6 @@ export function AccessBar({
             </span>
             {action}
           </div>
-          {connection.gatewayUrl && asksReadAtPlain(connection, info) && (
-            <AsksReadNote
-              id="asks-read-bar"
-              line={ASKS_READ_LINE}
-              url={connection.gatewayUrl}
-              fullControl
-            />
-          )}
           {pending && upgrade.approveCommand && (
             <CommandLine command={upgrade.approveCommand} label="Copy approve command" />
           )}
@@ -162,11 +153,13 @@ export function AccessBar({
             </p>
           )}
           {pending && upgrade.requestId && (
-            <div className="access-id">
-              <span className="mono">Request {upgrade.requestId.slice(0, 8)}</span>
-              <CopyValue value={upgrade.requestId} label="Copy request id" />
-              {upgrade.approveNote && <span>{upgrade.approveNote}</span>}
-            </div>
+            <>
+              <div className="access-id">
+                <span className="mono">Request {upgrade.requestId.slice(0, 8)}</span>
+                <CopyValue value={upgrade.requestId} label="Copy request id" />
+              </div>
+              <ApprovalNote note={upgrade.approveNote} command={upgrade.approveCommand} />
+            </>
           )}
         </section>
       </div>

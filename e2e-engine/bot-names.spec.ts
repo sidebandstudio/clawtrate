@@ -7,7 +7,7 @@ import { seedBot } from "./seed.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 const TAKEN = "Another bot is already called Larch.";
-const CODEX = "Your ChatGPT plan, Through Codex on this computer.";
+const CODEX = "Your ChatGPT plan, Through Codex on this computer";
 
 /** The refusal under `field`, tied to it; then an edit of the name clears it. */
 async function refusedUnder(page: Page, field: Locator, typed: string) {

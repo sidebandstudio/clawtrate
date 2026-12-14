@@ -170,13 +170,13 @@ describe("pairing instructions (A3)", () => {
       "openclaw devices approve req-123",
     );
     expect(client.state.connection.pairing?.approveNote).toBe(
-      "On the computer running OpenClaw, open OpenClaw's page (http://127.0.0.1 and the gateway's port), go to Settings › Devices and approve this device. If that page asks to approve the browser first, or that computer has no browser, run this there instead.",
+      "On the computer running OpenClaw, open http://127.0.0.1:443 (or the gateway's own port, if it was set to another), go to Settings › Devices and approve this device. If that page asks to approve the browser first, or that computer has no browser, run this there instead.",
     );
     client.stop();
   });
 
-  it("names the page's address from a ws:// address's port, and says when the page can't be used", () => {
-    expect(defaultApprovalInstructions("ws://openclaw-box.lan:18789", "req-1")).toEqual({
+  it("names the gateway port, including the default for each WebSocket scheme", () => {
+    expect(defaultApprovalInstructions("ws://192.0.2.10:18789", "req-1")).toEqual({
       command: "openclaw devices approve req-1",
       note: "On the computer running OpenClaw, open http://127.0.0.1:18789, go to Settings › Devices and approve this device. If that page asks to approve the browser first, or that computer has no browser, run this there instead.",
     });
@@ -185,10 +185,16 @@ describe("pairing instructions (A3)", () => {
       command: "openclaw devices list",
       note: "On the computer running OpenClaw, open http://127.0.0.1:19001, go to Settings › Devices and approve this device. If that page asks to approve the browser first, or that computer has no browser, find it with this there instead.",
     });
-    // No port written, or no ws:// address: the port isn't known here.
-    for (const url of ["wss://gateway.example.com", "ws://openclaw-box.lan", "not an address"])
-      expect(defaultApprovalInstructions(url, "req-1").note, url).toContain(
-        "open OpenClaw's page (http://127.0.0.1 and the gateway's port),",
+    for (const [url, port] of [
+      ["ws://192.0.2.10", "80"],
+      ["ws://192.0.2.10:80", "80"],
+      ["wss://gateway.example.invalid", "443"],
+      ["wss://gateway.example.invalid:443", "443"],
+      ["wss://gateway.example.invalid:8443", "8443"],
+      ["not an address", "18789"],
+    ] as const)
+      expect(defaultApprovalInstructions(url, "req-1").note, url).toMatch(
+        new RegExp(`open http://127\\.0\\.0\\.1:${port}(?:,| \\()`),
       );
   });
 });

@@ -4,6 +4,7 @@ import { ordinaryUpdate, updatingHere, updatingStripWords } from "./bots/update-
 import { gatewayTitle, machineName } from "./format.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { taskInSync, type SyncPhase } from "./live-flags.ts";
+import { OTHER_WORDS } from "./OtherComputer.tsx";
 import { detailText } from "./strip-detail.ts";
 
 export { DETAIL_SHOWN_CHARS, detailText } from "./strip-detail.ts";
@@ -37,10 +38,12 @@ export function refreshNoteWords(transcript: Transcript | undefined): string {
 
 export function useSyncPhase(state: ClawtrateState, taskKey: string | null): SyncPhase {
   const connected = state.connection.status === "connected";
-  const [phase, setPhase] = useState<SyncPhase>(connected ? "none" : "dropped");
+  // The wait under a machine's kept view is no drop: its end says nothing, no "Synced".
+  const kept = state.connection.saved !== undefined;
+  const [phase, setPhase] = useState<SyncPhase>(connected || kept ? "none" : "dropped");
   // Adjusted while rendering, so the strip never shows a stale state for a frame.
   // "Synced" waits for bots, tasks and the open task's reload to succeed.
-  if (!connected && phase !== "dropped") setPhase("dropped");
+  if (!connected && !kept && phase !== "dropped") setPhase("dropped");
   else if (
     connected &&
     phase === "dropped" &&
@@ -119,6 +122,17 @@ export function stripFor(
       };
     }
     case "error":
+      if (connection.wait?.stopped && connection.otherComputer?.current) {
+        const name = connection.otherComputer.name;
+        return {
+          tone: "danger",
+          text: OTHER_WORDS.failed(name),
+          short: OTHER_WORDS.failed(name),
+          more: OTHER_WORDS.removeAndAddAgain,
+          action: null,
+          countdown: false,
+        };
+      }
       return {
         tone: "danger",
         text: `Can't reach ${gatewayTitle(connection)}`,

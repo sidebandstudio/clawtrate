@@ -220,7 +220,7 @@ describe("Save of a file a bot handed over, on the engine", () => {
   }
   const onEngine = async (bridge: ClawtrateBridge, file = big) => {
     const seen: Phase[] = [];
-    await saveChatFile(bridge, KEY, file, (phase) => seen.push(phase), SHOWN, true);
+    await saveChatFile(bridge, KEY, file, (phase) => seen.push(phase), SHOWN);
     return seen;
   };
 
@@ -306,7 +306,7 @@ describe("Save of a file a bot handed over, on the engine", () => {
       saveHanded: () => answers.shift()!,
     } as ClawtrateBridge;
     const first: Phase[] = [];
-    const firstDone = saveChatFile(bridge, KEY, big, (phase) => first.push(phase), SHOWN, true);
+    const firstDone = saveChatFile(bridge, KEY, big, (phase) => first.push(phase), SHOWN);
     // A second row of the same file, pressed while the first save runs.
     const second = await onEngine(bridge);
     expect(second.map((phase) => fileNote(big, phase, true))).toEqual([

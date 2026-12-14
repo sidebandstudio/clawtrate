@@ -44,6 +44,7 @@ import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AppState, Image, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
 
+import { ApprovalNote } from "../components/ApprovalNote.tsx";
 import MARK from "../../assets/logo-mark.png";
 import { addressAttemptInProgress, addressSubmission } from "../address.ts";
 import { Creature } from "../components/Creature.tsx";
@@ -65,7 +66,7 @@ import {
 } from "../setup-code.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { useRuntime } from "../runtime.ts";
-import { gatewayLoopback, isEngineLink, type EngineLink } from "../engine-link.ts";
+import { gatewayLoopback, type EngineLink } from "../engine-link.ts";
 import {
   ClockRow,
   ScreenContent,
@@ -106,9 +107,11 @@ function Column({
           contentContainerStyle={{ flexGrow: 1, paddingBottom: ensemble ? 0 : bottom }}
         >
           {header && (
-            <ClockRow style={{ paddingHorizontal: S["space-4"], paddingTop: S["space-3"] }}>
-              {header}
-            </ClockRow>
+            <ScreenContent>
+              <ClockRow style={{ paddingHorizontal: S["space-4"], paddingTop: S["space-3"] }}>
+                {header}
+              </ClockRow>
+            </ScreenContent>
           )}
           <ScreenContent
             style={{
@@ -198,6 +201,7 @@ function Mark({ named }: { named: boolean }) {
 function Brand() {
   return (
     <ClockRow
+      centred
       style={{
         alignItems: "center",
         gap: S["space-2"],
@@ -559,7 +563,7 @@ export function Welcome({
   connection: ConnectionState;
 }) {
   const { c } = useTheme();
-  const { send, redact, engine } = useRuntime();
+  const { send, redact, engine, devGatewayLaunch } = useRuntime();
   // A gateway kept from an earlier install, or after Disconnect, is a choice, never a default.
   const saved = !onBack && connection.status === "disconnected" ? connection.gatewayUrl : null;
   const advanced = (
@@ -616,7 +620,9 @@ export function Welcome({
           </Txt>
         </View>
       )}
-      {!onBack && !engine && advanced}
+      {/* A setup code is the way in: the gateway's address form is left only to a development
+          gateway's own launch, whose checks pair through it until gateway mode goes. */}
+      {!onBack && !engine && devGatewayLaunch && advanced}
       <Foot>{`${PRODUCT_NAME} ${APP_VERSION}`}</Foot>
     </Column>
   );
@@ -782,8 +788,6 @@ type CodePage =
       note?: string;
       problem?: SetupCodeProblem;
       engineHost?: string;
-      /** The refused code was an engine's link: only another code can follow, never Advanced. */
-      engineLink?: true;
     }
   | { name: "review"; url: string; expiresAtMs: number; engine?: EngineLink }
   | { name: "connecting" };
@@ -791,7 +795,6 @@ type CodePage =
 export function SetupCodeEntry({
   source,
   onBack,
-  onAdvanced,
   onConnect,
   onPaired,
   onFailure,
@@ -799,13 +802,12 @@ export function SetupCodeEntry({
 }: {
   source: SetupCodeSource;
   onBack: () => void;
-  onAdvanced: () => void;
   onConnect: () => void;
   onPaired?: () => void;
   onFailure: (problem: SetupCodeProblem) => void;
   onSwipeCancel?: () => void;
 }) {
-  const { setupCodes, engine } = useRuntime();
+  const { setupCodes } = useRuntime();
   const { c } = useTheme();
   const [page, setPage] = useState<CodePage>(
     source === "scan" ? { name: "scan" } : { name: "paste" },
@@ -840,13 +842,7 @@ export function SetupCodeEntry({
     if ("problem" in found) {
       if (from === "scan") {
         setScanNotice(found.problem === "invalid" ? C.unreadable : C.problems[found.problem]);
-      } else
-        showPage({
-          name: "paste",
-          problem: found.problem,
-          // Told by the link's form, not the runtime's mode: before joining, it isn't on one.
-          ...(isEngineLink(candidate) && { engineLink: true }),
-        });
+      } else showPage({ name: "paste", problem: found.problem });
     } else if (selection.choose(found.review)) {
       const { url, expiresAtMs } = found.review;
       const { engine } = found.review;
@@ -923,8 +919,6 @@ export function SetupCodeEntry({
       : false;
   const back = page.name === "review" ? restart : () => leave(onBack);
   const paste = page.name === "paste";
-  const engineCode =
-    page.name === "paste" && (page.engineHost !== undefined || page.engineLink === true);
   const content = (
     <Column
       testID={`setup-code-${page.name}`}
@@ -1002,15 +996,6 @@ export function SetupCodeEntry({
               label={page.engineHost === undefined ? W.tryAgain : C.scan}
               large
               onPress={restart}
-            />
-          )}
-          {!engine && !engineCode && (
-            <Button
-              label={C.advanced}
-              variant="quiet"
-              large
-              onPress={() => leave(onAdvanced)}
-              testID="setup-code-advanced"
             />
           )}
         </>
@@ -1215,7 +1200,7 @@ function StepGlyph({ state }: { state: "done" | "current" | "pending" }) {
         borderWidth: state === "pending" ? 1.6 : 0,
         borderColor: c["text-faint"],
         backgroundColor:
-          state === "done" ? c["accent-line"] : state === "current" ? c.warn : "transparent",
+          state === "done" ? c["accent-line"] : state === "current" ? c.text : "transparent",
       }}
     />
   );
@@ -1224,16 +1209,20 @@ function StepGlyph({ state }: { state: "done" | "current" | "pending" }) {
 function Steps({
   connection,
   loadingBots,
+  failed,
   pairingText,
 }: {
   connection: ConnectionState;
   loadingBots: boolean;
+  /** The attempt has stopped: no step is under way. */
+  failed?: boolean;
   pairingText?: string;
 }) {
   const { redact } = useRuntime();
+  const now = useNow();
   return (
     <View accessibilityLabel={W.setupLabel} testID="setup-steps" style={{ gap: S["space-3"] }}>
-      {setupSteps(connection, loadingBots).map((step, index) => (
+      {setupSteps(connection, loadingBots, now, failed).map((step, index) => (
         <View
           key={index}
           testID={`setup-step-${index}`}
@@ -1278,10 +1267,13 @@ export function Setup({
   const problem = codeProblem ?? setupCodeConnectionProblem(error?.code ?? "");
   const savedPairing = problem === "pairing-appeared";
   const showFailure = codeProblem !== undefined || (!loadingBots && error !== null);
+  // A code works once, so its problem ends the attempt. An address nobody answered is dialled
+  // again by itself until the connection stops.
+  const stopped = codeProblem !== undefined || connection.status === "error";
   return (
     <Column testID="setup">
       <Brand />
-      {!blocked && <Steps connection={connection} loadingBots={loadingBots} />}
+      {!blocked && <Steps connection={connection} loadingBots={loadingBots} failed={stopped} />}
       {showFailure && (
         <Failure
           {...(codeProblem || onNewCode
@@ -1362,7 +1354,7 @@ export function Pairing({
   return (
     <Column testID="pairing">
       {onCodeBack && <EndCodeAttempt onEnded={onCodeBack} label="Back" testID="pairing-back" />}
-      <ClockRow style={{ gap: S["space-4"] }}>
+      <ClockRow centred style={{ gap: S["space-4"] }}>
         <Mark named />
         <Txt size={22} weight="strong" accessibilityRole="header" style={{ textAlign: "center" }}>
           {onCodeBack ? W.waitingStep : W.approveTitle}
@@ -1388,9 +1380,9 @@ export function Pairing({
         </>
       )}
       {pairing.approveNote && (
-        <Txt size={S["text-sm"]} color="text-muted" testID="approve-note">
+        <ApprovalNote command={command} testID="approve-note">
           {redact(pairing.approveNote)}
-        </Txt>
+        </ApprovalNote>
       )}
       {command && (
         <View style={{ gap: S["space-2"] }}>
@@ -1495,7 +1487,7 @@ export function Protocol({
   const retrying = connection.status === "connecting" || connection.status === "reconnecting";
   return (
     <Column testID="protocol-notice">
-      <ClockRow style={{ gap: S["space-4"] }}>
+      <ClockRow centred style={{ gap: S["space-4"] }}>
         <Mark named />
         <Txt size={22} weight="strong" accessibilityRole="header" style={{ textAlign: "center" }}>
           {machine === undefined ? W.protocolTitle : EC.versions(machine)}

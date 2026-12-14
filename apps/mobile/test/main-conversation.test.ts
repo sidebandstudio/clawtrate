@@ -1,6 +1,7 @@
-import { initialState, mapSessionRow, type Bot, type ClawtrateState } from "@clawtrate/core";
+import { initialState, type Bot, type ClawtrateState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { botRow, tasksForBotList } from "../src/lists.ts";
+import { task as listedTask } from "./fixtures/run-model.ts";
 import {
   back,
   backFrom,
@@ -28,8 +29,8 @@ const bot: Bot = {
   isDefault: false,
 };
 const key = "agent:otto:main";
-const task = mapSessionRow({ key: "agent:otto:one", agentId: bot.id, label: "One" })!;
-const listed = mapSessionRow({ key: "agent:otto:incoming", agentId: bot.id, isMain: true })!;
+const task = listedTask({ key: "agent:otto:one", botId: bot.id, title: "One" });
+const listed = listedTask({ key: "agent:otto:incoming", botId: bot.id, isMain: true });
 const state = (tasks = [task]): ClawtrateState => {
   const base = initialState;
   return {
@@ -85,10 +86,14 @@ describe("F-427: a bot's main conversation on iPhone", () => {
       task,
     ]);
     expect(tasksForBotList(renamed, [task], true)[0]).toMatchObject({ key, title: renamed.name });
+    // F-720: its main conversation counts as one of its tasks, so a bot that has only it never reads "0 tasks".
+    expect(botRow(state([running]), renamed, {}, 0, {}).spoken).toBe(
+      "New name, working, 1 task, unread, now",
+    );
     expect(botRow(state([task, running]), renamed, {}, 0, {})).toMatchObject({
       // Nothing said in the main conversation yet: the other task gives the line, never the name.
       preview: task.title,
-      spoken: "New name, working, 1 task, unread, now",
+      spoken: "New name, working, 2 tasks, unread, now",
       state: "working",
       unread: true,
     });
@@ -109,7 +114,13 @@ describe("F-427: a bot's main conversation on iPhone", () => {
   it("opens an unlisted main conversation from a message result and guards against a replacement", () => {
     const hit = { botId: bot.id, key, sessionId: "before", wasListed: false };
     expect(placeLine(state(), () => bot.name, hit)).toBeNull();
-    const replaced = mapSessionRow({ key, sessionId: "after", agentId: bot.id, isMain: true })!;
+    const replaced = listedTask({
+      key,
+      sessionId: "after",
+      botId: bot.id,
+      title: "Main",
+      isMain: true,
+    });
     expect(placeLine(state([replaced]), () => bot.name, hit)).toContain("replaced");
     expect(placeLine(state(), () => bot.name, { ...hit, key: "agent:otto:missing" })).toContain(
       "isn't in this device's task list",
@@ -121,9 +132,8 @@ describe("F-427: a bot's main conversation on iPhone", () => {
     expect(emptyBody(bot.name)).toBe(
       "Messages between you and Otto in this task will appear here.",
     );
-    expect(opensAtLatest(true, null, null)).toBe(true);
-    expect(opensAtLatest(false, null, null)).toBe(false);
-    expect(opensAtLatest(true, { messageId: "message" }, null)).toBe(false);
-    expect(opensAtLatest(true, null, { runId: "run" })).toBe(false);
+    expect(opensAtLatest(null, null)).toBe(true);
+    expect(opensAtLatest({ messageId: "message" }, null)).toBe(false);
+    expect(opensAtLatest(null, { runId: "run" })).toBe(false);
   });
 });

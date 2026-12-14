@@ -62,22 +62,25 @@ async function agents(page: Page, rows: EngineAgent[], computer = "this Mac", ow
 }
 
 /**
- * The engine's answer to each of the page's calls by its type: a value, `hold` (none comes) or
- * `refuse`. The calls made are kept in `window.agentCalls`.
+ * The engine's answer to each of the page's calls by its type: a value, `hold` (none comes until
+ * `release`) or `refuse`. The calls made are kept in `window.agentCalls`.
  */
 async function answers(page: Page, given: Record<string, unknown>) {
   await page.evaluate((given) => {
     const host = window as unknown as {
       clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
       agentCalls: unknown[];
+      agentHeld: Record<string, (answer: unknown) => void>;
     };
     const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
     host.agentCalls = [];
+    host.agentHeld = {};
     host.clawtrateFixture.invoke = (command) => {
       if (!(command.type in given)) return invoke(command);
       host.agentCalls.push(command);
       const answer = given[command.type];
-      if (answer === "hold") return new Promise(() => {});
+      if (answer === "hold")
+        return new Promise((resolve) => (host.agentHeld[command.type] = resolve));
       if (answer === "refuse") return Promise.reject(new Error("refused"));
       return Promise.resolve(answer);
     };
@@ -86,6 +89,16 @@ async function answers(page: Page, given: Record<string, unknown>) {
 
 const calls = (page: Page) =>
   page.evaluate(() => (window as unknown as { agentCalls: unknown[] }).agentCalls);
+
+/** The held call of `type`, answered now with `answer`. */
+const release = (page: Page, type: string, answer: unknown) =>
+  page.evaluate(
+    ([type, answer]) =>
+      (window as unknown as { agentHeld: Record<string, (answer: unknown) => void> }).agentHeld[
+        type as string
+      ]!(answer),
+    [type, answer] as const,
+  );
 
 /** The page, open by itself on the engine owner's first run, over New bot's own. */
 async function firstRun(
@@ -159,6 +172,40 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
 test.describe("The engine's first run at 1440", () => {
   test.use(contextFor(SIZES[0]!));
+
+  test("seven agents: the list grows, and Start's row stays at the bottom of the window", async ({
+    page,
+  }) => {
+    const shown = await firstRun(page, [row("claude", "ready"), row("codex", "not-found")]);
+    // Two agents: the page fits, and Start's row sits under the card with no line above it.
+    const foot = shown.locator(".fr-foot");
+    const line = () =>
+      foot.evaluate((element) => getComputedStyle(element, "::before").borderTopColor);
+    expect(await shown.evaluate((page) => page.scrollHeight <= page.clientHeight)).toBe(true);
+    await expect.poll(line).toBe("rgba(0, 0, 0, 0)");
+    await agentRow(page, "codex").getByRole("button", { name: "Set up" }).click();
+    await agents(page, [row("claude", "ready"), row("codex", "not-found", { installing: true })]);
+    await expect(agentRow(page, "codex")).toContainText("Installing Codex…");
+    // Seven rows, as more agents would add them: one column that grows, no grid and no Show more.
+    await shown.locator("ul.fr-card").evaluate((list) => {
+      for (let index = 0; index < 5; index += 1) list.append(list.children[0]!.cloneNode(true));
+    });
+    await expect(shown.locator("ul.fr-card > .fr-agent")).toHaveCount(7);
+    // Halfway down: more of the page is below, so the row is held at the window's bottom.
+    const scrolled = await shown.evaluate((page) => {
+      const below = page.scrollHeight - page.clientHeight;
+      page.scrollTop = Math.round(below / 2);
+      return [page.scrollTop, below];
+    });
+    expect(scrolled[0]).toBeGreaterThan(0);
+    expect(scrolled[0]).toBeLessThan(scrolled[1]!);
+    // Scrolled, Start's row is at the bottom of the window, on the page with a hairline above it.
+    const box = (await foot.boundingBox())!;
+    expect(Math.round(box.y + box.height)).toBe(900);
+    await expect(foot.getByRole("button", { name: "Start" })).toBeInViewport();
+    await expect.poll(line).not.toBe("rgba(0, 0, 0, 0)");
+    await picture(page, "seven-agents", "1440");
+  });
 
   test("looking: each row waits on its line, and Start waits", async ({ page }) => {
     const shown = await firstRun(page, [row("claude", "looking"), row("codex", "looking")]);
@@ -324,6 +371,42 @@ test.describe("The engine's first run at 1440", () => {
   });
 });
 
+for (const size of SIZES.filter(({ name }) => name === "800" || name === "phone")) {
+  test.describe(`The engine's first run, a long list, at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("Tab down the list never leaves a row's button behind Start's row", async ({ page }) => {
+      const shown = await firstRun(page, [row("claude", "not-found"), row("codex", "not-found")]);
+      await shown.locator("ul.fr-card").evaluate((list) => {
+        for (let index = 0; index < 5; index += 1) list.append(list.children[1]!.cloneNode(true));
+      });
+      await expect(shown.locator("ul.fr-card > .fr-agent")).toHaveCount(7);
+      const foot = shown.locator(".fr-foot");
+      let scrolled = false;
+      for (let presses = 0; presses < 20; presses += 1) {
+        await page.keyboard.press("Tab");
+        const at = await page.evaluate(() => {
+          const focused = document.activeElement!;
+          const dialog = focused.closest('[data-kind="page"]')!;
+          return {
+            inList: focused.closest("ul.fr-card") !== null,
+            inFoot: focused.closest(".fr-foot") !== null,
+            bottom: focused.getBoundingClientRect().bottom,
+            scrollTop: dialog.scrollTop,
+          };
+        });
+        if (at.inFoot) break;
+        if (!at.inList) continue;
+        scrolled ||= at.scrollTop > 0;
+        const footTop = (await foot.boundingBox())!.y;
+        expect(at.bottom).toBeLessThanOrEqual(footTop);
+      }
+      // The list ran past the window, so Tab scrolled it.
+      expect(scrolled).toBe(true);
+    });
+  });
+}
+
 // The sign-in by code, on another computer's app: what the engine answers is the test's, made up.
 const ADDRESS = "https://claude.ai/oauth/authorize?code=true&state=made-up-address-7f3c";
 const DEVICE_PAGE = "https://auth.example.test/codex/device-made-up-page-5e1";
@@ -424,25 +507,25 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       await firstRun(page, [row("codex", "not-signed-in")], "studio", false);
       // Before its code comes, the step says what it does without one.
-      await answers(page, { signInAgent: "hold" });
+      await answers(page, { signInAgent: "hold", stopAgentSignIn: undefined });
       const codex = agentRow(page, "codex");
       await codex.getByRole("button", { name: "Sign in" }).click();
       await expect(codex).toContainText("Sign in with a code on OpenAI's page.");
       await expect(codex).not.toContainText("this code");
-      await answers(page, {
-        signInAgent: {
-          result: "started",
-          way: "device",
-          url: "javascript:alert(1)",
-          code: "WXRT-4KQ9",
-          expiresAt: LATER,
-        },
-        stopAgentSignIn: undefined,
+      // That one start's answer, with a page that isn't https: no second start is pressed for it.
+      await release(page, "signInAgent", {
+        result: "started",
+        way: "device",
+        url: "javascript:alert(1)",
+        code: "WXRT-4KQ9",
+        expiresAt: LATER,
       });
-      await codex.getByRole("button", { name: "Sign in" }).click();
       await expect(codex).toContainText("Sign-in didn't finish.");
       await expect(codex.getByRole("link")).toHaveCount(0);
       await expect(codex.locator("code")).toHaveCount(0);
+      expect(
+        (await calls(page)).filter((each) => (each as { type: string }).type === "signInAgent"),
+      ).toHaveLength(1);
     });
 
     test("two quick submits of the code send it once", async ({ page }) => {

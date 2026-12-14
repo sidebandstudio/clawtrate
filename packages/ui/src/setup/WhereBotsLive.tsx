@@ -5,10 +5,9 @@
 // Once a run is done the app is on that machine, and the first run goes on there (`FirstRun`).
 import type { FoundMachine, GatewayBefore, MachineRun } from "@clawtrate/core";
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { CommandText } from "../CommandText.tsx";
 import { useBridge } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
-import { ChevronIcon, CloseIcon } from "../icons.tsx";
+import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { isTailscaleHost, useOpenOtherComputer } from "../OtherComputer.tsx";
 import { Code } from "./FirstRun.tsx";
@@ -24,22 +23,31 @@ import {
 } from "./machine-words.ts";
 import { Welcome } from "./Welcome.tsx";
 import "./first-run.css";
+import "./setup.css";
 
 /**
- * The machine found whose name is a gateway's host: the host itself, or its first label (a
- * Tailscale name for its full address). An IP address matches only itself. The host comes
- * unbracketed, as the desktop host reads it: an IPv6 address is bare.
+ * The machine found one of whose names is a gateway's host: the host itself first, then its first
+ * label (a Tailscale name for its full address); at each, a machine Tailscale lists before one only
+ * the settings name. An IP address matches only itself. The host comes unbracketed, as the desktop
+ * host reads it: an IPv6 address is bare.
  */
 export function gatewayMachine(host: string, found: readonly FoundMachine[]): FoundMachine | null {
   const full = host.toLowerCase();
-  const short = /^[\d.]+$|:/.test(full) ? full : full.split(".")[0];
-  return found.find((each) => [full, short].includes(each.name.toLowerCase())) ?? null;
+  const short = /^[\d.]+$|:/.test(full) ? full : full.split(".")[0]!;
+  const named = (name: string) =>
+    found.filter((each) => each.names.some((one) => one.toLowerCase() === name));
+  for (const name of [full, short]) {
+    const matches = named(name);
+    const match = matches.find((each) => each.from.includes("tailscale")) ?? matches[0];
+    if (match) return match;
+  }
+  return null;
 }
 
-/** A name ssh reaches over Tailscale: found there, or a Tailscale address. */
+/** A name ssh reaches over Tailscale: one of a machine's found there, or a Tailscale address. */
 export const tailscaleName = (name: string, found: readonly FoundMachine[]) =>
   isTailscaleHost(name) ||
-  found.some((each) => each.name === name && each.from.includes("tailscale"));
+  found.some((each) => each.names.includes(name) && each.from.includes("tailscale"));
 
 function Mark({ children }: { children: ReactNode }) {
   return (
@@ -80,50 +88,6 @@ function Line({ parts }: { parts: readonly LinePart[] }) {
     <>
       {parts.map((part, index) =>
         typeof part === "string" ? part : <code key={index}>{part.command}</code>,
-      )}
-    </>
-  );
-}
-
-/** "Show what runs": the commands the host says a step runs there, unfolded in place. */
-export function ShowRuns({ step, open: opened = false }: { step: string; open?: boolean }) {
-  const bridge = useBridge();
-  const [open, setOpen] = useState(opened);
-  const [lines, setLines] = useState<readonly string[] | null>(null);
-  const listId = useId();
-  useEffect(() => {
-    if (!open) return;
-    let current = true;
-    bridge.invoke({ type: "machineShown", step }).then(
-      (shown) => current && setLines(shown),
-      () => current && setLines([]),
-    );
-    return () => {
-      current = false;
-    };
-  }, [bridge, open, step]);
-  return (
-    <>
-      <button
-        type="button"
-        className="fr-link wbl-unfold"
-        aria-expanded={open}
-        aria-controls={listId}
-        onClick={() => setOpen(!open)}
-      >
-        {W.showRuns}
-        <ChevronIcon />
-      </button>
-      {open && lines !== null && lines.length > 0 && (
-        <ol className="wbl-runs" id={listId}>
-          {lines.map((line, index) => (
-            <li key={index}>
-              <code>
-                <CommandText command={line} />
-              </code>
-            </li>
-          ))}
-        </ol>
       )}
     </>
   );
@@ -185,7 +149,7 @@ export function MachinesList({
       <ul className="fr-card">
         {away !== null && (
           <li className="fr-agent" data-machine={away} data-gateway="">
-            <div className="fr-row">
+            <div className="fr-row" data-long-name={away.length > LONG_NAME ? "" : undefined}>
               <Mark>
                 <ServerIcon />
               </Mark>
@@ -202,13 +166,13 @@ export function MachinesList({
         {hereFirst && hereRow}
         {usable.map((each) => (
           <li key={each.name} className="fr-agent" data-machine={each.name}>
-            <div className="fr-row">
+            <div className="fr-row" data-long-name={each.name.length > LONG_NAME ? "" : undefined}>
               <Mark>
                 <ServerIcon />
               </Mark>
               <div className="fr-grow">
                 <p className="fr-name">{each.name}</p>
-                <p className="fr-line">{W.found(each.from)}</p>
+                <p className="fr-line">{each.online === false ? W.offline : W.found(each.from)}</p>
               </div>
               <Button onClick={() => onUse(each.name)}>{W.choose(each.name)}</Button>
             </div>
@@ -241,13 +205,9 @@ export function MachinesList({
           </button>
         </li>
       </ul>
-      <div className="fr-foot">
+      <div className="fr-foot wbl-skip">
         <button type="button" className="fr-quiet" onClick={onSkip}>
           {W.skip}
-        </button>
-        <span className="fr-sp" />
-        <button type="button" className="button" data-variant="primary" disabled>
-          {W.start}
         </button>
       </div>
     </div>
@@ -345,13 +305,11 @@ function Step({
   at,
   title,
   line,
-  children,
 }: {
   n: number;
   at: "now" | "done" | "later";
   title?: ReactNode;
   line?: ReactNode;
-  children?: ReactNode;
 }) {
   return (
     <li className="fr-step" data-at={at}>
@@ -365,13 +323,15 @@ function Step({
           </p>
         )}
         {line && <p className="fr-line">{line}</p>}
-        {children}
       </div>
     </li>
   );
 }
 
 /** A result's field, when it is the package's checked text. */
+// At phone width, a name past this many characters and its "Use <name>" leave neither room on one line.
+const LONG_NAME = 12;
+
 const textOf = (result: unknown, field: string): string | null => {
   const value = (result as Record<string, unknown> | undefined)?.[field];
   return typeof value === "string" ? value : null;
@@ -387,8 +347,6 @@ export function RunSteps({ run, here }: { run: MachineRun; here: string }) {
   const kept = results.keepRunning;
   const phone = kept?.state === "running" && (kept as { phone?: unknown }).phone != null;
   const titles = W.steps(name, here);
-  const shown = (step: number) =>
-    at(step) === "now" && <ShowRuns key={run.step} step={MACHINE_STEPS[step]!} />;
   return (
     <ul className="fr-card">
       <li className="fr-agent">
@@ -413,17 +371,13 @@ export function RunSteps({ run, here }: { run: MachineRun; here: string }) {
                   ? W.connectedLine(user)
                   : undefined
             }
-          >
-            {shown(0)}
-          </Step>
+          />
           <Step
             n={2}
             at={at(1)}
             title={titles[1]![at(1)]}
             line={at(1) === "later" ? undefined : W.installingLine}
-          >
-            {shown(1)}
-          </Step>
+          />
           <Step
             n={3}
             at={at(2)}
@@ -435,12 +389,8 @@ export function RunSteps({ run, here }: { run: MachineRun; here: string }) {
                   ? `${W.keepRunningLine(name)} ${W.phone}`
                   : W.keepRunningLine(name)
             }
-          >
-            {shown(2)}
-          </Step>
-          <Step n={4} at={at(3)} title={titles[3]![at(3)]}>
-            {shown(3)}
-          </Step>
+          />
+          <Step n={4} at={at(3)} title={titles[3]![at(3)]} />
         </ol>
       </li>
     </ul>
@@ -459,7 +409,7 @@ export function RunStopped({
 }) {
   const infoId = useId();
   const { button } = words;
-  const oneLine = !words.line && !words.code && !button && !words.shown;
+  const oneLine = !words.line && !words.code && !button;
   return (
     <ul className="fr-card">
       <li className="fr-agent">
@@ -469,7 +419,7 @@ export function RunStopped({
             <ServerIcon />
           </Mark>
           <div className="fr-grow">
-            <h2 className="fr-name wbl-title" id={titleId} tabIndex={-1}>
+            <h2 className="fr-name wbl-title" id={titleId} tabIndex={-1} data-b-focus>
               {words.title}
               {words.info && <InfoTip id={infoId} about={words.title} />}
             </h2>
@@ -491,11 +441,6 @@ export function RunStopped({
                 </Button>
               </div>
             )}
-            {words.shown && (
-              <div className="fr-acts">
-                <ShowRuns step={words.shown} open />
-              </div>
-            )}
           </div>
         </div>
       </li>
@@ -509,12 +454,14 @@ type View = { at: "list" } | { at: "add"; name: string } | { at: "run"; name: st
  * Panels 1, 2, 4 and 5, until a run is done. `run` is the connection's; `here` is this computer
  * as the app says it. Use this Mac goes on to the first run here; Skip for now closes it.
  * `adding`: Settings › Machines' Add a machine, which opens on the Add sheet and closes once the
- * run is done or the sheet is closed.
+ * run is done or the sheet is closed. It opens on the run instead while one runs, or on `left`'s
+ * once it stopped: a setup left while it ran.
  */
 export function WhereBotsLive({
   here,
   run,
   adding = false,
+  left = null,
   before,
   onThisMac = () => {},
   onClose,
@@ -522,6 +469,7 @@ export function WhereBotsLive({
   here: string;
   run: MachineRun | null;
   adding?: boolean;
+  left?: string | null;
   /** Where the OpenClaw gateway this install connected to ran: its first launch on the engine. */
   before?: GatewayBefore | undefined;
   onThisMac?: () => void;
@@ -532,13 +480,16 @@ export function WhereBotsLive({
   const [found, setFound] = useState<readonly FoundMachine[]>([]);
   // A run under way when the page opens is shown as it goes.
   const [view, setShown] = useState<View>(
-    adding
-      ? { at: "add", name: "" }
-      : run?.status === "running"
-        ? { at: "run", name: run.name }
+    run?.status === "running" || (run?.status === "stopped" && run.name === left)
+      ? { at: "run", name: run.name }
+      : adding
+        ? { at: "add", name: "" }
         : { at: "list" },
   );
   const setView = (next: View) => (adding && next.at === "list" ? onClose() : setShown(next));
+  // Where the list's block began on screen when a run started: the run's page starts there too, so
+  // its welcome doesn't move.
+  const [top, setTop] = useState<number | null>(null);
   // Listed once, from the person's own settings: nothing is dialled.
   useEffect(() => {
     let current = true;
@@ -553,6 +504,11 @@ export function WhereBotsLive({
   const add = (name: string) => {
     const given = name.trim();
     if (given === "") return;
+    const list = document.querySelector('[data-testid="where-bots-live"] > .fr-page');
+    if (list) setTop(Math.max(0, list.getBoundingClientRect().top));
+    // The host starts none while another runs: that one is shown, not one that isn't happening.
+    if (run?.status === "running" && run.name !== given)
+      return setView({ at: "run", name: run.name });
     setView({ at: "run", name: given });
     void bridge.send({ type: "machineAdd", name: given });
   };
@@ -582,6 +538,9 @@ export function WhereBotsLive({
     status: "running",
     results: {},
   };
+  // Back, by its button or Escape: from a stop to where another machine can be chosen, with the
+  // name kept in Settings; from a run to the machines, or out of Settings' Add. Setup carries on.
+  const back = () => setView(words && adding ? { at: "add", name: shown.name } : { at: "list" });
   return (
     <>
       {running ? (
@@ -589,20 +548,41 @@ export function WhereBotsLive({
           key="run"
           kind="page"
           labelledBy="machine-run-title"
-          onClose={onClose}
+          onClose={back}
           testId="machine-run"
         >
-          <div className="fr-page">
+          <div className="fr-page" style={adding || top === null ? undefined : { marginTop: top }}>
+            <div className={adding ? "s-top" : "s-top wbl-back"}>
+              <button
+                type="button"
+                className="button"
+                data-variant="quiet"
+                data-size="sm"
+                onClick={back}
+              >
+                <BackIcon />
+                {W.back}
+              </button>
+            </div>
+            {/* The list's welcome, where it was, while setup runs. */}
+            {!adding && <Welcome title={W.welcome} lead={W.lead} gateway={before !== undefined} />}
             {words ? (
-              <RunStopped
-                words={words}
-                titleId="machine-run-title"
-                onAgain={() => add(shown.name)}
-              />
+              <>
+                {!adding && (
+                  <div className="fr-part">
+                    <h3>{W.part}</h3>
+                  </div>
+                )}
+                <RunStopped
+                  words={words}
+                  titleId="machine-run-title"
+                  onAgain={() => add(shown.name)}
+                />
+              </>
             ) : (
               <>
-                <div className="fr-part wbl-first">
-                  <h2 id="machine-run-title" tabIndex={-1} className="wbl-part">
+                <div className={adding ? "fr-part wbl-first" : "fr-part"}>
+                  <h2 id="machine-run-title" tabIndex={-1} className="wbl-part" data-b-focus>
                     {W.part}
                   </h2>
                 </div>
@@ -647,7 +627,8 @@ export function WhereBotsLive({
               // Greyed until the name changes: the same name says the same again.
               if (refused.said === null) add(refused.name);
             }}
-            onSetupCode={() => openSetupCode()}
+            // In Settings, a code that connects closes Add a machine too, as a finished setup does.
+            onSetupCode={() => openSetupCode("", adding ? onClose : undefined)}
             onClose={() => setView({ at: "list" })}
           />
         </Dialog>

@@ -298,7 +298,11 @@ test.describe("reader compare behaviour", () => {
     expect(Math.max(0, ...tasks)).toBeLessThan(200);
   });
 
-  test("F-638: the longest lines inside the bounds wrap and unwrap with no long task", async ({
+  // Turning Wrap lines on or off costs the rows near the view, not all 2,400 (`.compare-chunk` in
+  // `files.css`). The bound is the same toggle with every row laid out, timed a moment later in
+  // the same page: the runner's speed and the tests it runs alongside move both alike, where a
+  // fixed number of milliseconds failed whenever the runner was busy (#2582).
+  test("F-638: the longest lines inside the bounds wrap and unwrap at the cost of the rows in view, not every row", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 340, height: 740 });
@@ -324,17 +328,25 @@ test.describe("reader compare behaviour", () => {
         for (const entry of list.getEntries()) w.tasks.push(Math.round(entry.duration));
       }).observe({ type: "longtask" });
     });
-    // Turning Wrap lines off, then on: each a task of its own.
-    const wrap = reader(page).getByTestId("compare-wrap");
-    await wrap.click();
-    await expect(wrap).toHaveAttribute("aria-pressed", "false");
+    // Turning Wrap lines off, then on: the long tasks of the two.
+    const toggle = async () => {
+      await page.evaluate(() => ((window as unknown as { tasks: number[] }).tasks = []));
+      const wrap = reader(page).getByTestId("compare-wrap");
+      await wrap.click();
+      await expect(wrap).toHaveAttribute("aria-pressed", "false");
+      await page.waitForTimeout(500);
+      await wrap.click();
+      await expect(wrap).toHaveAttribute("aria-pressed", "true");
+      await page.waitForTimeout(500);
+      return page.evaluate(() => (window as unknown as { tasks: number[] }).tasks);
+    };
+    const inView = await toggle();
+    await page.addStyleTag({ content: ".compare-chunk { content-visibility: visible; }" });
     await page.waitForTimeout(500);
-    await wrap.click();
-    await expect(wrap).toHaveAttribute("aria-pressed", "true");
-    await page.waitForTimeout(500);
-    const tasks = await page.evaluate(() => (window as unknown as { tasks: number[] }).tasks);
-    console.log("TOGGLE TASKS", JSON.stringify(tasks));
-    expect(Math.max(0, ...tasks)).toBeLessThan(150);
+    const everyRow = await toggle();
+    console.log("TOGGLE TASKS", JSON.stringify({ inView, everyRow }));
+    // Under half the cost of every row, or no long task at all (none is reported under 50 ms).
+    expect(Math.max(0, ...inView)).toBeLessThan(Math.max(50, Math.max(0, ...everyRow) / 2));
   });
 });
 

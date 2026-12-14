@@ -4,6 +4,7 @@
 
 import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
 import type { MachinesRuntime } from "../host/machines.ts";
+import { isTailscaleCheckLink } from "./machines/tailscale-check.ts";
 
 export type MachineCommand = Extract<
   BridgeCommand,
@@ -11,12 +12,12 @@ export type MachineCommand = Extract<
     type:
       | "machinesFound"
       | "machineAdd"
-      | "machineShown"
       | "machineConnectAgain"
       | "machineRemove"
       | "machineForget"
       | "machineUse"
-      | "machinePhoneRemove";
+      | "machinePhoneRemove"
+      | "machineVerify";
   }
 >;
 
@@ -25,12 +26,12 @@ export function isMachineCommand(command: BridgeCommand): command is MachineComm
   switch (command.type) {
     case "machinesFound":
     case "machineAdd":
-    case "machineShown":
     case "machineConnectAgain":
     case "machineRemove":
     case "machineForget":
     case "machineUse":
     case "machinePhoneRemove":
+    case "machineVerify":
       return true;
     default:
       return false;
@@ -39,17 +40,19 @@ export function isMachineCommand(command: BridgeCommand): command is MachineComm
 
 /**
  * One of them, for the page `caller` says is still the app's own; refused on a host without the
- * engine, and once the app is quitting.
+ * engine, and once the app is quitting. `openExternal` opens a Tailscale check's page in the
+ * browser, only once it is checked again here.
  */
 export async function answerMachineCommand<C extends MachineCommand>(
   command: C,
   machines: MachinesRuntime | null,
   caller: () => boolean,
+  openExternal: (link: string) => Promise<void>,
 ): Promise<BridgeResultFor<C>> {
   type Answer = BridgeResultFor<C>;
   // Refused, as a value of the command's own kind.
   const refused = () =>
-    (command.type === "machinesFound" || command.type === "machineShown"
+    (command.type === "machinesFound"
       ? []
       : command.type === "machineRemove"
         ? { state: "remove-failed", at: "no-answer" }
@@ -66,8 +69,6 @@ export async function answerMachineCommand<C extends MachineCommand>(
         })) as Answer;
       case "machineAdd":
         return machines.add(command.name) as Answer;
-      case "machineShown":
-        return machines.shown(command.step) as Answer;
       case "machineConnectAgain":
         return machines.connectAgain() as Answer;
       case "machineRemove":
@@ -76,6 +77,11 @@ export async function answerMachineCommand<C extends MachineCommand>(
         return (await machines.forgetHere()) as Answer;
       case "machinePhoneRemove":
         return (await machines.phoneRemove(command.deviceId)) as Answer;
+      case "machineVerify": {
+        const link = machines.checkLink();
+        if (link !== null && isTailscaleCheckLink(link)) await openExternal(link);
+        return undefined as Answer;
+      }
       default:
         return (await machines.useMachine(command.computer)) as Answer;
     }

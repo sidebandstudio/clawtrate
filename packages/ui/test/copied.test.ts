@@ -1,17 +1,20 @@
 // Every Copy in the app shows a check for 1.5 seconds after a press that copied, then goes back
-// (`copied.tsx`), first run's too. The hook's own clock, drawn by a small stand-in for React's: a
+// (`copied.tsx`), first run's and a command's too. The hook's own clock, drawn by a small stand-in for React's: a
 // state and an effect, re-run on each change, so the check can be read against fake time.
 
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CommandBlock } from "../src/bots/parts.tsx";
 import { COPIED_MS, CopyFace, useCopied } from "../src/copied.tsx";
 import { Code } from "../src/setup/FirstRun.tsx";
 
 const copied: string[] = [];
+/** What the next copies give back, in turn; then each copies. */
+const results = vi.hoisted((): string[] => []);
 vi.mock("../src/clipboard.ts", () => ({
   copyText: (text: string) => {
     copied.push(text);
-    return Promise.resolve("copied");
+    return Promise.resolve(results.shift() ?? "copied");
   },
 }));
 
@@ -70,6 +73,7 @@ vi.mock("react", async (original) => ({
   useState: (initial: unknown) => harness.useState(initial),
   useEffect: (effect: () => void | (() => void), list: unknown[]) =>
     harness.useEffect(effect, list),
+  useRef: (initial: unknown) => ({ current: initial }),
 }));
 
 describe("every Copy", () => {
@@ -142,5 +146,89 @@ describe("first run's Copy", () => {
     expect(checked()).toBe(true);
     await vi.advanceTimersByTimeAsync(1);
     expect(checked()).toBe(false);
+  });
+});
+
+describe("a command's Copy", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("says Copied on its status line only while the check shows, so a second copy is said again", async () => {
+    vi.useFakeTimers();
+    let tree: ReactNode = null;
+    harness.run(() => {
+      tree = CommandBlock({ command: "clawtrate-engine pair", label: "Copy command" });
+    });
+    const press = () =>
+      (
+        find(tree, (element) => element.type === "button")!.props as { onClick: () => void }
+      ).onClick();
+    const status = () =>
+      (
+        find(tree, (element) => (element.props as { role?: string }).role === "status")!.props as {
+          children: string;
+        }
+      ).children;
+    press();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status()).toBe("Copied command");
+    await vi.advanceTimersByTimeAsync(COPIED_MS);
+    expect(status()).toBe("");
+    press();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status()).toBe("Copied command\u00a0");
+  });
+
+  const commandBlock = () => {
+    let tree: ReactNode = null;
+    harness.run(() => {
+      tree = CommandBlock({ command: "clawtrate-engine pair", label: "Copy command" });
+    });
+    return {
+      press: () =>
+        (
+          find(tree, (element) => element.type === "button")!.props as { onClick: () => void }
+        ).onClick(),
+      status: () =>
+        (
+          find(tree, (element) => (element.props as { role?: string }).role === "status")!
+            .props as { children: string }
+        ).children,
+      checked: () =>
+        (find(tree, (element) => element.type === CopyFace)!.props as { copied: boolean }).copied,
+    };
+  };
+
+  it("says each of three copies inside 1.5 seconds, its words changed each time", async () => {
+    vi.useFakeTimers();
+    const block = commandBlock();
+    const said: string[] = [];
+    for (const at of [0, 500, 1000]) {
+      if (at > 0) await vi.advanceTimersByTimeAsync(500);
+      block.press();
+      await vi.advanceTimersByTimeAsync(0);
+      said.push(block.status());
+    }
+    expect(said.map((words) => words.trim())).toEqual([
+      "Copied command",
+      "Copied command",
+      "Copied command",
+    ]);
+    // A live region says words again only when they change.
+    expect(said[1]).not.toBe(said[0]);
+    expect(said[2]).not.toBe(said[1]);
+  });
+
+  it("says at once that a refused copy left the command selected, even right after one that copied", async () => {
+    vi.useFakeTimers();
+    const block = commandBlock();
+    block.press();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(block.status()).toBe("Copied command");
+    await vi.advanceTimersByTimeAsync(500);
+    results.push("manual");
+    block.press();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(block.status()).toBe("The command is selected. Copy it with your keyboard.");
+    expect(block.checked()).toBe(false);
   });
 });

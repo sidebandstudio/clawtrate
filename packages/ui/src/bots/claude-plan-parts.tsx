@@ -1,5 +1,4 @@
-// What "Your Claude plan" (ClaudePlan.tsx) and its offer where a person is stuck
-// (ClaudePlanOffer.tsx) share (#1657): the host's check of Claude Code, the moves the host says
+// What "Your Claude plan" (ClaudePlan.tsx) is made of (#1657): the host's check of Claude Code, the moves the host says
 // stand on the gateway the page was opened on (Undo's only source), the card a confirmed move ends
 // in, Set up where Claude Code isn't found, Sign in where it is signed out, and the links to
 // Anthropic's own pages.

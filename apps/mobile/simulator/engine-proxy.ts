@@ -1,6 +1,8 @@
-// A loopback proxy to the check's engine, which a check cuts (every socket closed, nothing
-// listening) and restores at the same port. The engine lets in only its own address, so each
-// request's head names the engine's address, in its Host and Origin, instead of the proxy's.
+// A loopback proxy to the check's engine socket, which a check cuts (every socket closed, nothing
+// listening) and restores at the same port. It passes WebSockets only: each connection's one
+// request is the socket's upgrade, whose head names the engine's address, in its Host and Origin,
+// instead of the proxy's, since the engine lets in only its own; after it come frames. A connection
+// that asks for anything else is closed unanswered.
 import { createServer, Socket, type Server } from "node:net";
 
 export class EngineProxy {
@@ -14,6 +16,10 @@ export class EngineProxy {
    * which has no second request (F-557's check asserts it of each head here).
    */
   readonly heads: string[] = [];
+  /** Each text message the app sent the engine through here, whole, in the order it came. */
+  readonly sent: string[] = [];
+  /** Hold the next earlier page and everything behind it until the check lets them through together. */
+  holdHistory: Promise<void> | null = null;
 
   constructor(target: number) {
     this.#target = target;
@@ -39,6 +45,59 @@ export class EngineProxy {
     return this.#listen(this.port);
   }
 
+  /**
+   * Reads the app's WebSocket frames as they pass, into `sent`: each frame masked, as a client's
+   * are, and none compressed, as the engine offers no compression.
+   */
+  #messages(upstream: Socket): (chunk: Buffer) => void {
+    let pending = Buffer.alloc(0);
+    let parts: Buffer[] = [];
+    let text = false;
+    return (chunk) => {
+      pending = Buffer.concat([pending, chunk]);
+      for (;;) {
+        if (pending.length < 2) return;
+        const fin = (pending[0]! & 0x80) !== 0;
+        const opcode = pending[0]! & 0x0f;
+        let length = pending[1]! & 0x7f;
+        let at = 2;
+        if (length === 126) {
+          if (pending.length < 4) return;
+          length = pending.readUInt16BE(2);
+          at = 4;
+        } else if (length === 127) {
+          if (pending.length < 10) return;
+          length = Number(pending.readBigUInt64BE(2));
+          at = 10;
+        }
+        const masked = (pending[1]! & 0x80) !== 0;
+        if (masked && pending.length < at + 4) return;
+        const mask = pending.subarray(at, masked ? at + 4 : at);
+        at += mask.length;
+        if (pending.length < at + length) return;
+        const payload = Buffer.from(pending.subarray(at, at + length));
+        pending = pending.subarray(at + length);
+        if (masked)
+          for (let i = 0; i < payload.length; i += 1) payload[i] = payload[i]! ^ mask[i % 4]!;
+        if (opcode === 1) text = true;
+        if (opcode !== 0 && opcode !== 1 && opcode !== 2) continue;
+        parts.push(payload);
+        if (!fin) continue;
+        if (text) {
+          const message = Buffer.concat(parts).toString("utf8");
+          this.sent.push(message);
+          if (this.holdHistory && JSON.parse(message).kind === "task.history") {
+            upstream.pause();
+            void this.holdHistory.then(() => upstream.resume());
+            this.holdHistory = null;
+          }
+        }
+        parts = [];
+        text = false;
+      }
+    };
+  }
+
   #listen(port: number) {
     const server = createServer((client) => {
       const upstream = new Socket();
@@ -51,7 +110,7 @@ export class EngineProxy {
         });
       }
       upstream.connect(this.#target, "127.0.0.1");
-      // The request's head goes upstream naming the engine's address, then the rest as it comes.
+      // The upgrade's head goes upstream naming the engine's address, then the frames as they come.
       let held = Buffer.alloc(0);
       const rename = (chunk: Buffer) => {
         held = Buffer.concat([held, chunk]);
@@ -61,8 +120,18 @@ export class EngineProxy {
         const at = end < 0 ? held.length : end;
         const sent = held.subarray(0, at).toString("latin1");
         this.heads.push(sent);
+        if (!/\r\nupgrade:[ \t]*websocket[ \t]*\r\n/i.test(`${sent}\r\n`)) {
+          client.destroy();
+          upstream.destroy();
+          return;
+        }
         const head = sent.replaceAll(`127.0.0.1:${this.port}`, `127.0.0.1:${this.#target}`);
         upstream.write(Buffer.concat([Buffer.from(head, "latin1"), held.subarray(at)]));
+        if (end >= 0) {
+          const read = this.#messages(upstream);
+          read(held.subarray(at + 4));
+          client.on("data", read);
+        }
         client.pipe(upstream);
       };
       client.on("data", rename);

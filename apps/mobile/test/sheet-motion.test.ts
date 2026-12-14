@@ -6,7 +6,7 @@ import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
 import { keepSheetMotion, useSheetAnimation } from "../src/components/motion.ts";
-import { deferred } from "../../../packages/core/test/fake-gateway.ts";
+import { deferred } from "./fixtures/waits.ts";
 
 const native = vi.hoisted(() => ({ answer: Promise.resolve(false) }));
 vi.mock("react-native", () => ({
@@ -17,16 +17,19 @@ vi.mock("react-native", () => ({
   AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
 }));
 
-function Sheet() {
-  return createElement("Modal", { animationType: useSheetAnimation() });
-}
-
 async function draw() {
+  let first: string | undefined;
+  function Sheet() {
+    const animationType = useSheetAnimation();
+    first ??= animationType;
+    return createElement("Modal", { animationType });
+  }
   let renderer!: ReactTestRenderer;
   await act(async () => {
     renderer = create(createElement(Sheet));
   });
   return {
+    first,
     animation: () => renderer.root.findByType("Modal" as never).props.animationType,
     close: () => act(() => renderer.unmount()),
   };
@@ -59,9 +62,9 @@ describe("a sheet on iPhone", () => {
     ] as const) {
       native.answer = Promise.resolve(reduce);
       const stop = keepSheetMotion();
-      await act(async () => {});
+      await native.answer;
       const sheet = await draw();
-      expect(sheet.animation()).toBe(animation);
+      expect(sheet.first).toBe(animation);
       await sheet.close();
       stop();
     }

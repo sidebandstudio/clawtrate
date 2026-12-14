@@ -28,6 +28,9 @@ import {
 
 export { GATEWAY_CHOICE } from "./words.ts";
 
+/** A line said among others, joined by commas: without its own full stop. */
+const sayAlong = (line: string | undefined) => line?.replace(/\.$/, "");
+
 export function AccountTitle({
   account,
   accounts,
@@ -196,7 +199,7 @@ export function AccountChoices({
               const state = unready(account);
               const name = (
                 account.title !== undefined
-                  ? [account.title, account.detail, state]
+                  ? [account.title, sayAlong(account.detail), state]
                   : [accountName(account, accounts), line.kind, line.state?.word, line.users]
               )
                 .filter(Boolean)
@@ -310,17 +313,20 @@ export function AccountRow({
   bots,
   now,
   onOpen,
-  engine = false,
+  computer,
 }: {
   account: GatewayAccount;
   accounts: AccountsState;
   bots: readonly Bot[];
   now: number;
   onOpen: () => void;
-  /** On the engine: an agent that couldn't be checked says so, with Check again. */
-  engine?: boolean;
+  /**
+   * On the engine, the computer its bots run on: an agent that couldn't be checked says so, with
+   * Check again, and one whose program isn't there says where.
+   */
+  computer?: string | undefined;
 }) {
-  const state = stateWord(account, now, engine);
+  const state = stateWord(account, now, computer);
   const self = useRef<HTMLButtonElement>(null);
   const { label } = accountParts(account, accounts);
   // Two rows that would read alike are told apart by the plain end of the id ("home" of
@@ -342,7 +348,7 @@ export function AccountRow({
   const own = account.title !== undefined;
   const spoken = (
     own
-      ? [account.title, account.detail, state.word]
+      ? [account.title, sayAlong(account.detail), state.word]
       : [name, line.kind, line.state?.word, line.users]
   )
     .filter(Boolean)
@@ -383,7 +389,7 @@ export function AccountRow({
         </span>
         <ChevronIcon />
       </button>
-      {engine && account.status === "unchecked" && (
+      {computer !== undefined && account.status === "unchecked" && (
         <LookAgain account={account} row={() => self.current} />
       )}
     </li>

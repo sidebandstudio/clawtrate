@@ -30,6 +30,8 @@ export type RefusalReason =
   | "unit-value"
   /** A Mac with nobody logged in at its screen, so the service has no session to load into. */
   | "no-session"
+  /** `service install`: the service's engine ends at once, as another program holds its port. */
+  | "port-in-use"
   /** `update`: the engine was not run from a release package, so it can't update itself. */
   | "not-packaged"
   /** `update`: the feed or its signature could not be fetched. */

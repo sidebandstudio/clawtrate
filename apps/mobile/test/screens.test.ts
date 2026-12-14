@@ -6,7 +6,6 @@ import {
   foldLineOf,
   initialState,
   lineOf,
-  mapSessionRow,
   MAX_TEXT_BLOCK_CHARS,
   type Bot,
   type ClawtrateState,
@@ -17,8 +16,12 @@ import {
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { addressAttemptInProgress, addressSubmission } from "../src/address.ts";
-import { homeModel, keptAfterOpening, taskRows } from "../src/lists.ts";
-import { createConversationRows } from "../src/presentation/conversation-list.ts";
+import { homeModel, keptAfterOpening, taskRows, tasksForBotList } from "../src/lists.ts";
+import {
+  conversationRows,
+  createConversationRows,
+  type ConversationRow,
+} from "../src/presentation/conversation-list.ts";
 import {
   back,
   backFromTaskList,
@@ -90,7 +93,7 @@ describe("iPhone gateway settings", () => {
       status: "reconnecting" as const,
     };
     const gateway = "Print studio (wss://studio.example.test/work)";
-    expect(setupSteps(connection, false)[0]?.label).toBe(`Connecting to ${gateway}`);
+    expect(setupSteps(connection, false, 0)[0]?.label).toBe(`Connecting to ${gateway}`);
     expect(pairingLede(connection.gatewayUrl, true, connection.gatewayName)).toContain(
       `${gateway} requires approval`,
     );
@@ -100,6 +103,55 @@ describe("iPhone gateway settings", () => {
       stripFor({ ...initialState, connection: { ...connection, status: "error" } }, "dropped", null)
         ?.text,
     ).toBe("Can't reach Print studio");
+  });
+
+  it("F-003: once the attempt has stopped, no step is under way and the one that was goes back to its name", () => {
+    const connection = {
+      ...initialState.connection,
+      gatewayUrl: "wss://gateway.example.test",
+      status: "error" as const,
+    };
+    expect(setupSteps(connection, false, 0, true)).toEqual([
+      { state: "pending", label: "Connect to gateway.example.test" },
+      { state: "pending", label: "Pair this device" },
+      { state: "pending", label: "Load bots" },
+    ]);
+    expect(setupSteps({ ...connection, status: "connected" }, true, 0, true)).toEqual([
+      { state: "done", label: "Connected to gateway.example.test" },
+      { state: "done", label: "This device is paired" },
+      { state: "pending", label: "Load bots" },
+    ]);
+    // A connection that hasn't stopped still says what is under way.
+    expect(setupSteps({ ...connection, status: "connecting" }, false, 0)[0]).toEqual({
+      state: "current",
+      label: "Connecting to gateway.example.test",
+    });
+    expect(setupSteps({ ...connection, status: "connected" }, true, 0)[2]).toEqual({
+      state: "current",
+      label: "Loading bots",
+    });
+  });
+
+  it("F-003: an attempt nobody answered stays under way while it dials again, and says when", () => {
+    const connection = {
+      ...initialState.connection,
+      gatewayUrl: "wss://gateway.example.test",
+      status: "connecting" as const,
+      error: {
+        code: "UNREACHABLE",
+        message: "Nothing answered at gateway.example.test.",
+        hint: null,
+      },
+      retryAt: 14_000,
+    };
+    expect(setupSteps(connection, false, 10_000)[0]).toEqual({
+      state: "current",
+      label: "Connecting to gateway.example.test, trying again in 4s",
+    });
+    expect(setupSteps({ ...connection, retryAt: null }, false, 10_000)[0]).toEqual({
+      state: "current",
+      label: "Connecting to gateway.example.test, trying again now",
+    });
   });
 
   it("shows a saved pairing only when the connection has confirmed one", () => {
@@ -161,7 +213,7 @@ function state(extra: Partial<ClawtrateState> = {}): ClawtrateState {
   };
 }
 
-it("F-667: each bot's main row opens it directly and its other tasks keep their own previews", () => {
+it("F-667: each bot's main row opens it directly and its other tasks are nested under it", () => {
   const pipTask = task("agent:pip:trip", NOW - 60_000, { preview: "The train leaves at nine." });
   const ottoMain = task("agent:otto:main", NOW - 3_600_000, {
     isMain: true,
@@ -173,7 +225,8 @@ it("F-667: each bot's main row opens it directly and its other tasks keep their 
     tasksByBot: { otto: [ottoMain, ottoTask], pip: [pipTask] },
   });
   const rowsFor = createConversationRows();
-  const rows = rowsFor(s, s.bots, {}, NOW, pipTask.key);
+  // No bot has more tasks than are shown, so every row is a conversation's.
+  const rows = rowsFor(s, s.bots, {}, NOW, pipTask.key) as ConversationRow[];
   expect(rows.map(({ key, nested, selected }) => ({ key, nested, selected }))).toEqual([
     { key: ottoMain.key, nested: false, selected: false },
     { key: ottoTask.key, nested: true, selected: false },
@@ -195,6 +248,43 @@ it("F-667: each bot's main row opens it directly and its other tasks keep their 
   expect(next[2]).toBe(rows[2]);
   expect(next[1]).not.toBe(rows[1]);
   expect(next[3]).not.toBe(rows[3]);
+});
+
+it("F-667: a bot shows three of its tasks, then Show all with their count, and keeps the open one in view", () => {
+  const ottoTasks = [0, 1, 2, 3, 4].map((n) => task(`agent:otto:t${n}`, NOW - n * 60_000));
+  const s = state({
+    bots: [bot("otto"), bot("pip")],
+    tasksByBot: { otto: ottoTasks, pip: [task("agent:pip:trip", NOW)] },
+  });
+  const keys = (selected: string | null, showAll?: Set<string>) =>
+    conversationRows(s, s.bots, {}, NOW, selected, showAll).map((row) =>
+      "count" in row ? `${row.key} ${row.count} ${row.all ? "all" : "some"}` : row.key,
+    );
+  expect(keys(null)).toEqual([
+    "agent:otto:main",
+    "agent:otto:t0",
+    "agent:otto:t1",
+    "agent:otto:t2",
+    "more:otto 5 some",
+    "agent:pip:main",
+    "agent:pip:trip",
+  ]);
+  // The open task stays in view in the third place, as on the desktop.
+  expect(keys("agent:otto:t4").slice(0, 5)).toEqual([
+    "agent:otto:main",
+    "agent:otto:t0",
+    "agent:otto:t1",
+    "agent:otto:t4",
+    "more:otto 5 some",
+  ]);
+  expect(keys(null, new Set(["otto"])).slice(0, 7)).toEqual([
+    "agent:otto:main",
+    ...ottoTasks.map((each) => each.key),
+    "more:otto 5 all",
+  ]);
+  const rowsFor = createConversationRows();
+  const first = rowsFor(s, s.bots, {}, NOW, null);
+  expect(rowsFor({ ...s }, s.bots, {}, NOW, null)).toBe(first);
 });
 
 it("F-667: Back after folding leaves the Tasks screen and reaches Home", () => {
@@ -344,13 +434,15 @@ describe("the iPhone app's screens", () => {
 
   it("F-017: Home takes the line and time from the same latest interaction, while bot order still follows activity", () => {
     const yesterday = NOW - 86_400_000;
-    const older = { key: "agent:otto:older", lastMessagePreview: "Earlier answer", updatedAt: NOW };
-    const latest = {
-      key: "agent:otto:latest",
-      lastMessagePreview: "The **latest** answer",
+    // The older task was active last, but its latest interaction came before the other's.
+    const wanted = task("agent:otto:latest", NOW - 60_000, {
+      preview: "The latest answer",
       lastInteractionAt: yesterday,
-      updatedAt: NOW - 60_000,
-    };
+    });
+    const renamed = task("agent:otto:older", NOW, {
+      preview: "Earlier answer",
+      lastInteractionAt: yesterday - 60_000,
+    });
     const rows = (otto: Task[]) =>
       homeModel(
         state({
@@ -360,8 +452,6 @@ describe("the iPhone app's screens", () => {
         {},
         NOW,
       ).rows;
-    const wanted = mapSessionRow(latest)!;
-    const renamed = mapSessionRow({ ...older, lastInteractionAt: yesterday - 60_000 })!;
     for (const tasks of [
       [renamed, wanted],
       [wanted, renamed],
@@ -384,13 +474,12 @@ describe("the iPhone app's screens", () => {
     const unknown = task("agent:otto:unknown", null);
     expect(row([unknown, saved])).toMatchObject({ preview: "saved", time: "Yesterday" });
     expect(row([unknown])).toMatchObject({ preview: "unknown", time: "" });
-    for (const lastInteractionAt of [null, "bad", NaN, Infinity, -1, Number.MAX_VALUE]) {
-      const legacy = mapSessionRow({
-        key: saved.key,
-        label: "Earlier reply",
-        lastInteractionAt,
-        lastActivityAt: yesterday,
-      })!;
+    // No interaction time, or one out of range: the recorded activity gives the time.
+    for (const lastInteractionAt of [undefined, -1, Number.MAX_VALUE]) {
+      const legacy = task(saved.key, yesterday, {
+        title: "Earlier reply",
+        ...(lastInteractionAt === undefined ? {} : { lastInteractionAt }),
+      });
       expect(row([unknown, legacy])).toMatchObject({ preview: "Earlier reply", time: "Yesterday" });
     }
     expect(row([task(unknown.key, NaN)])).toMatchObject({ time: "" });
@@ -480,6 +569,45 @@ describe("the iPhone app's screens", () => {
     ]);
     expect(rows[0]!.spoken).toBe("disk, working, now");
     expect(rows[1]!.spoken).toBe("old, unread, Nov 9");
+  });
+
+  it("F-715: orders pinned tasks first under their bot, keeps main first beside a chat, and marks pinned rows", () => {
+    const otto = bot("otto");
+    const main = task("agent:otto:main", NOW - 1_000, { isMain: true, title: "Main" });
+    const newer = task("agent:otto:newer", NOW - 2_000, { title: "Newer" });
+    const olderPinned = task("agent:otto:older-pin", NOW - 60_000, {
+      title: "Older pin",
+      pinned: true,
+    });
+    const newerPinned = task("agent:otto:newer-pin", NOW - 10_000, {
+      title: "Newer pin",
+      pinned: true,
+    });
+    expect(
+      tasksForBotList(otto, [main, newer, olderPinned, newerPinned], false).map((row) => row.key),
+    ).toEqual([newerPinned.key, olderPinned.key, newer.key]);
+    expect(
+      tasksForBotList(otto, [main, newer, olderPinned, newerPinned], true).map((row) => row.key),
+    ).toEqual([main.key, newerPinned.key, olderPinned.key, newer.key]);
+
+    const rows = conversationRows(
+      state({
+        bots: [otto],
+        tasksByBot: { otto: [main, newer, olderPinned] },
+      }),
+      [otto],
+      {},
+      NOW,
+      null,
+    );
+    const items = rows.filter((row): row is ConversationRow => !("count" in row));
+    expect(items.map((row) => [row.key, row.pinned])).toEqual([
+      [main.key, false],
+      [olderPinned.key, true],
+      [newer.key, false],
+    ]);
+    expect(items[1]!.spoken).toMatch(/^Older pin, pinned,/);
+    expect(items[2]!.spoken).not.toContain(", pinned");
   });
 
   it("does not use a live Home state or relative time for an offline cached run", () => {
@@ -756,7 +884,19 @@ describe("the iPhone chat's rows", () => {
     expect(rows.some((row) => row.kind === "note")).toBe(false);
   });
 
-  it("says a message is shortened when the engine cut it or the gateway truncated it, and that earlier messages are not loaded", () => {
+  it("#2284: says nothing of earlier messages the chat can still read: they come as the reader nears the top", () => {
+    const more = { ...transcript(items), hasMore: true };
+    expect(
+      chatRows(task(KEY, NOW), more, "Otto", NOW, LIVE).some((row) => row.kind === "note"),
+    ).toBe(false);
+    for (const kept of [{ earlierLimit: true as const }, { startsInRun: true as const }])
+      expect(chatRows(task(KEY, NOW), { ...more, ...kept }, "Otto", NOW, LIVE)[0]).toMatchObject({
+        kind: "note",
+        id: "earlier",
+      });
+  });
+
+  it("says a message is shortened when the engine cut it or the gateway truncated it, and that earlier messages this chat keeps no more of are not loaded", () => {
     const long: TranscriptItem = {
       id: "a2",
       role: "assistant",
@@ -771,7 +911,7 @@ describe("the iPhone chat's rows", () => {
     };
     const bounded = enforceState({
       ...initialState,
-      transcripts: { [KEY]: { ...transcript([long]), hasMore: true } },
+      transcripts: { [KEY]: { ...transcript([long]), hasMore: true, earlierLimit: true } },
     }).transcripts[KEY]!;
     const rows = chatRows(task(KEY, at), bounded, "Otto", NOW, LIVE);
     expect(rows[0]).toEqual({

@@ -91,7 +91,7 @@ async function onEngine(page: Page, listed = false) {
           }),
           account("claude:claude", {
             title: "Your Claude Max plan",
-            detail: "Through Claude Code on this Mac.",
+            detail: "Through Claude Code.",
             status: "not-found",
           }),
           account("codex:work", {
@@ -112,6 +112,47 @@ async function onEngine(page: Page, listed = false) {
       },
     }));
   }, listed);
+}
+
+/**
+ * New bot's Account step with no accounts, the Claude Code check answering that it couldn't look:
+ * on the engine (with `agents`, the rows that let this person set agents up), or on a gateway.
+ */
+async function emptyAccountStep(page: Page, engine: boolean, agents = engine) {
+  await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&accounts=none&claude=unknown`);
+  if (engine)
+    await page.evaluate(
+      (agents) =>
+        (
+          window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          }
+        ).clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, engine: true, computer: "this Mac" },
+          ...(agents
+            ? {
+                engineAgents: (["claude", "codex"] as const).map((agent) => ({
+                  agent,
+                  state: agent === "claude" ? ("not-found" as const) : ("not-signed-in" as const),
+                  canInstall: true,
+                  canSignIn: true,
+                  installCommand: null,
+                  installing: false,
+                  installUnfinished: false,
+                  signingIn: false,
+                  lastSignIn: null,
+                })),
+              }
+            : {}),
+        })),
+      agents,
+    );
+  await page.keyboard.press("ControlOrMeta+n");
+  await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+  await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(newBot(page).getByTestId("no-accounts")).toBeVisible();
 }
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
@@ -157,6 +198,37 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`new-bot-models-engine-dark-${size.name}.png`);
     });
 
+    test("New bot's Account step with no accounts", async ({ page }) => {
+      await emptyAccountStep(page, true);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`new-bot-engine-empty-dark-${size.name}.png`);
+    });
+
+    test("F-034: Set up opens what the bots run on; Done comes back to the draft's Account step, with what is ready now", async ({
+      page,
+    }) => {
+      await emptyAccountStep(page, true);
+      await newBot(page).getByRole("button", { name: "Set up", exact: true }).click();
+      const firstRun = page.getByTestId("first-run");
+      await expect(firstRun).toBeVisible();
+      await expect(newBot(page)).toHaveCount(0);
+      // Codex is signed in while the page is open.
+      await onEngine(page);
+      await firstRun.getByRole("button", { name: "Done" }).click();
+      await expect(firstRun).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "Account", level: 2 })).toBeVisible();
+      await expect(newBot(page).getByText("Choose the account Viral runs on.")).toBeVisible();
+      await expect(
+        newBot(page)
+          .getByRole("radiogroup", { name: "Accounts" })
+          .getByRole("radio", { name: /^Your ChatGPT plan/ }),
+      ).toBeVisible();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`new-bot-engine-set-up-back-dark-${size.name}.png`);
+    });
+
     test("first-bot setup lists every account, one that can't answer saying why", async ({
       page,
     }) => {
@@ -188,3 +260,38 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
   });
 }
+
+// With no accounts, the Claude plan offer is the gateway's: the engine can't check Claude Code's
+// sign-in (`claude=unknown` is what the page makes of the refusal). On the engine New bot stays on
+// Account and says what to set up, with Set up only where this person may. A gateway is the control.
+const EMPTY_LINE = "To run Viral, set up Claude Code or Codex on this Mac.";
+
+/** How many times the page asked the host to check Claude Code's sign-in. */
+const claudeChecks = (page: Page) =>
+  page.evaluate(
+    () =>
+      (
+        window as unknown as { clawtrateFixture: { sent: Array<{ type: string }> } }
+      ).clawtrateFixture.sent.filter((each) => each.type === "checkClaudeCode").length,
+  );
+
+test.describe("New bot with no accounts", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  for (const agents of [true, false])
+    test(`F-034: on the engine, Account says what to set up${agents ? ", with Set up" : ", where setup isn't offered"}`, async ({
+      page,
+    }) => {
+      await emptyAccountStep(page, true, agents);
+      const dialog = newBot(page);
+      await expect(dialog.getByText(EMPTY_LINE, { exact: true })).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Set up", exact: true })).toHaveCount(
+        agents ? 1 : 0,
+      );
+      await expect(dialog.getByText(/Neither Claude Code nor Codex/)).toHaveCount(0);
+      await expect(dialog.getByRole("button", { name: /Connect/ })).toHaveCount(0);
+      await expect(dialog.getByText(/gateway/i)).toHaveCount(0);
+      await expect(dialog.getByTestId("claude-plan-offer")).toHaveCount(0);
+      expect(await claudeChecks(page)).toBe(0);
+    });
+});

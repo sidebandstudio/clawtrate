@@ -7,14 +7,9 @@
 
 import { FuseV1Options, FuseVersion, type FuseV1Config } from "@electron/fuses";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { AfterPackContext, Configuration } from "electron-builder";
-import {
-  CARRIED_BUILD_DIR,
-  CARRIED_LIST_NAME,
-  CARRIED_RESOURCES_DIR,
-} from "../src/main/carried-plugins.ts";
 import { APP_ID, PRODUCT_NAME } from "../src/main/identity.ts";
 import { packageOutput } from "./output.ts";
 import { macSigningRequested, notarizeWith, type Env } from "./signing.ts";
@@ -44,10 +39,13 @@ export function fuses(platform: string): FuseV1Config {
   };
 }
 
-/** The helper that reads OpenClaw's settings file (setup-effortless.md §3), in Contents/Helpers. */
+/**
+ * The helper that read OpenClaw's settings file (setup-effortless.md §3). The app no longer ships
+ * it: it runs on its own engine. Only the setup code's own tests build it, until that code goes.
+ */
 export const LOCAL_GATEWAY_HELPER = "ClawtrateLocalGateway";
 
-/** `xcrun`'s arguments that build it, for packaging and its tests alike. */
+/** `xcrun`'s arguments that build it, for those tests. */
 export function localGatewayBuild(output: string): string[] {
   return [
     "clang",
@@ -61,26 +59,6 @@ export function localGatewayBuild(output: string): string[] {
     "x86_64",
     "-mmacosx-version-min=12.0",
     join(import.meta.dirname, "mac", "local-gateway.c"),
-    "-o",
-    output,
-  ];
-}
-
-/** The bot's hands and eyes on this Mac (mac/computer.swift), in Contents/Helpers. */
-export const COMPUTER_HELPER = "ClawtrateComputer";
-
-/**
- * `xcrun`'s arguments that build it for one architecture. Fixed: no `-D` is ever passed here, so
- * a build that ships never has the proof-only flag (mac/computer.swift, `parentRequirement`).
- */
-export function computerBuild(output: string, arch: "arm64" | "x86_64"): string[] {
-  return [
-    "swiftc",
-    "-O",
-    "-warnings-as-errors",
-    "-target",
-    `${arch}-apple-macos13.0`,
-    join(import.meta.dirname, "mac", "computer.swift"),
     "-o",
     output,
   ];
@@ -114,18 +92,6 @@ export function afterPack(env: Env) {
         "-o",
         join(helpers, "ClawtrateUpdateInspection"),
       ]);
-      execFileSync("/usr/bin/xcrun", localGatewayBuild(join(helpers, LOCAL_GATEWAY_HELPER)));
-      const computer = join(helpers, COMPUTER_HELPER);
-      for (const arch of ["arm64", "x86_64"] as const)
-        execFileSync("/usr/bin/xcrun", computerBuild(`${computer}-${arch}`, arch));
-      execFileSync("/usr/bin/lipo", [
-        "-create",
-        `${computer}-arm64`,
-        `${computer}-x86_64`,
-        "-output",
-        computer,
-      ]);
-      for (const arch of ["arm64", "x86_64"]) rmSync(`${computer}-${arch}`);
     }
     if (platform === "darwin" && !macSigningRequested(env)) {
       const app = join(context.appOutDir, `${PRODUCT_NAME}.app`);
@@ -136,8 +102,16 @@ export function afterPack(env: Env) {
   };
 }
 
+/** Whether this unsigned build packages only the host Mac architecture (used by pull-request CI). */
+export function macHostOnlyRequested(env: Env): boolean {
+  return !macSigningRequested(env) && env.CLAWTRATE_PACKAGE_HOST_ONLY === "1";
+}
+
 export function builderConfig(env: Env, electronVersion: string): Configuration {
   const signMac = macSigningRequested(env);
+  const macArches: ("arm64" | "x64")[] = macHostOnlyRequested(env)
+    ? [process.arch === "arm64" ? "arm64" : "x64"]
+    : ["arm64", "x64"];
   return {
     appId: APP_ID,
     productName: PRODUCT_NAME,
@@ -148,19 +122,15 @@ export function builderConfig(env: Env, electronVersion: string): Configuration 
     // need no node_modules. Nothing else is shipped: not the web preview's or
     // the fixture mode's builds, and no source. resources/icon.png, generated
     // from the logo, is the window icon on Windows and Linux (the main process
-    // reads it from the archive); macOS takes its icon from the bundle. The list
-    // of the plugins the app carries is in the archive too; their tarballs are
-    // outside it, in the resources' plugins folder (carried-plugins.ts).
+    // reads it from the archive); macOS takes its icon from the bundle.
     files: [
       "package.json",
       "out/main/**",
       "out/preload/**",
       "out/renderer/**",
       "resources/icon.png",
-      `${CARRIED_BUILD_DIR}/${CARRIED_LIST_NAME}`,
       "!**/node_modules/**",
     ],
-    extraResources: [{ from: CARRIED_BUILD_DIR, to: CARRIED_RESOURCES_DIR, filter: ["*.tgz"] }],
     asar: true,
     npmRebuild: false,
     // Releasing is the owner's: nothing is uploaded and no update feed is written.
@@ -171,8 +141,8 @@ export function builderConfig(env: Env, electronVersion: string): Configuration 
       category: "public.app-category.productivity",
       icon: "resources/icon.icns",
       target: [
-        { target: "dmg", arch: ["arm64", "x64"] },
-        { target: "zip", arch: ["arm64", "x64"] },
+        { target: "dmg", arch: macArches },
+        { target: "zip", arch: macArches },
       ],
       // null skips electron-builder's signing and its keychain lookup; the
       // afterPack hook signs ad hoc instead. Unset, it signs with CSC_LINK or

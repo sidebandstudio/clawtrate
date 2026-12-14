@@ -1,7 +1,7 @@
 // Keep running: the engine as the person's own service on the box, started through their login
 // shell, then its own entry on Tailscale for the phone.
 import { boxNamed, type Box } from "./box.ts";
-import { callOptions, isWhole, noProgram } from "./checks.ts";
+import { answered, callOptions, isWhole, noProgram, portOf } from "./checks.ts";
 import { lookUsable } from "./install.ts";
 import {
   lastJsonObject,
@@ -43,20 +43,24 @@ export async function serviceInstall(
   box: Box,
   looked: Looked,
   signal: StopSignal | undefined,
+  onCheck?: (link: string | null) => void,
 ): Promise<
   | Exclude<KeepRunningResult, { state: "running" }>
   | { state: "running"; lingering: Lingering | null }
 > {
   const answer = await box.run(
     scriptCommand(SERVICE_INSTALL_SCRIPT, []),
-    callOptions(SERVICE_TIMEOUT_MS, signal),
+    callOptions(SERVICE_TIMEOUT_MS, signal, onCheck),
   );
+  answered(answer, onCheck);
   if (noProgram(answer)) return { state: "not-installed" };
   if (!isWhole(answer) || answer.code === 255)
     return { state: "keep-running-failed", at: "no-answer" };
   const said = lastJsonObject(answer.stdout);
   if (said === null) return { state: "keep-running-failed", at: "no-answer" };
   if (said.refused === "no-session" || said.refused === "root") return { state: said.refused };
+  const port = typeof said.port === "number" ? portOf(String(said.port)) : null;
+  if (said.refused === "port-in-use" && port !== null) return { state: "port-in-use", port };
   if (said.refused !== undefined || said.installed !== true) {
     return { state: "keep-running-failed", at: "service" };
   }
@@ -75,14 +79,14 @@ export async function keepRunning(
   transport: Transport,
   name: string,
   looked: Looked,
-  options: { signal?: StopSignal } = {},
+  options: { signal?: StopSignal; onCheck?: (link: string | null) => void } = {},
 ): Promise<KeepRunningResult> {
   const box = boxNamed(transport, name);
   if (box === null) return { state: "bad-name" };
   if (!lookUsable(looked)) return { state: "keep-running-failed", at: "look" };
-  const service = await serviceInstall(box, looked, options.signal);
+  const service = await serviceInstall(box, looked, options.signal, options.onCheck);
   if (service.state !== "running") return service;
-  const phone = await tunnelOn(box, options.signal);
+  const phone = await tunnelOn(box, options.signal, options.onCheck);
   return {
     state: "running",
     lingering: service.lingering,
@@ -95,11 +99,16 @@ export async function keepRunning(
 }
 
 /** `tunnel on --json`: Tailscale's host and port for the engine, each checked, or null. */
-async function tunnelOn(box: Box, signal: StopSignal | undefined): Promise<PhoneAddress | null> {
+async function tunnelOn(
+  box: Box,
+  signal: StopSignal | undefined,
+  onCheck?: (link: string | null) => void,
+): Promise<PhoneAddress | null> {
   const answer = await box.run(
     scriptCommand(TUNNEL_ON_SCRIPT, []),
-    callOptions(TUNNEL_TIMEOUT_MS, signal),
+    callOptions(TUNNEL_TIMEOUT_MS, signal, onCheck),
   );
+  answered(answer, onCheck);
   if (!isWhole(answer) || answer.code !== 0) return null;
   const said = lastJsonObject(answer.stdout);
   if (said?.on !== true) return null;

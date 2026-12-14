@@ -41,7 +41,7 @@ import {
   openOperator,
   readDevConnection,
 } from "../../../tools/dev-gateway/src/cli.ts";
-import { IOS_STREAM_HOLD_FILE, parseJsonOutput } from "../../../tools/dev-gateway/src/env.ts";
+import { parseJsonOutput } from "../../../tools/dev-gateway/src/env.ts";
 import type { OperatorSession } from "../../../tools/dev-gateway/src/operator.ts";
 import { decodePng } from "../../../tools/brand/src/png.ts";
 import { clockTime } from "../../../packages/ui/src/format.ts";
@@ -1062,7 +1062,7 @@ export function launch(
   options: {
     fresh?: boolean;
     args?: string[];
-  } & ({ devGateway: string } | { engine: true | "joined" }),
+  } & ({ devGateway: string } | { engine: true | "joined"; push?: string }),
 ) {
   quit();
   if (options.fresh) simctl("keychain", env.device, "reset");
@@ -1075,6 +1075,8 @@ export function launch(
         ...process.env,
         SIMCTL_CHILD_CLAWTRATE_ENGINE_URL: engine.url,
         SIMCTL_CHILD_CLAWTRATE_ENGINE_CREDENTIAL: engine.credential,
+        // A stand-in for the notifications' sender, on loopback (`src/host/push.ts`).
+        ...("push" in options && options.push && { SIMCTL_CHILD_CLAWTRATE_PUSH_URL: options.push }),
       }
     : undefined;
   launchArgs = [
@@ -2038,13 +2040,6 @@ export function saveDevLogs(
   } catch {
     console.warn("Could not prepare the development gateway's logs for upload.");
   }
-}
-
-/** Keep this task's scripted reply open until the check has observed the live run. */
-export function holdStreamCompletion(key: string): () => void {
-  const path = join(openInstance(env.instance).runDir, IOS_STREAM_HOLD_FILE);
-  writeFileSync(path, key, { flag: "wx", mode: 0o600 });
-  return () => rmSync(path, { force: true });
 }
 
 export type Device = {
@@ -3518,125 +3513,6 @@ export async function serveFront(
       for (const socket of sockets) socket.destroy();
       endUpstreams(upstreams);
       await closeWithin(new Promise<void>((resolve) => server.close(() => resolve())));
-    },
-  };
-}
-
-/**
- * What a gateway answers a client offering protocols it does not speak, read
- * from the checks' real gateway: offered protocol 99, it names its own (4).
- */
-export async function realMismatchReply(): Promise<{
-  challenge: unknown;
-  reply: { error?: { details?: Record<string, unknown> } };
-}> {
-  const socket = new WebSocket(env.gateway);
-  return new Promise((resolve, reject) => {
-    let challenge: unknown = null;
-    socket.onerror = () => reject(new Error("socket error"));
-    socket.onmessage = (event) => {
-      const frame = JSON.parse(String(event.data)) as { type: string; event?: string; id?: string };
-      if (frame.type === "event" && frame.event === "connect.challenge") {
-        challenge = frame;
-        socket.send(
-          JSON.stringify({
-            type: "req",
-            id: "probe",
-            method: "connect",
-            params: {
-              minProtocol: 99,
-              maxProtocol: 99,
-              client: { id: "gateway-client", version: "0.0.0", platform: "test", mode: "ui" },
-              role: "operator",
-              scopes: ["operator.read"],
-              caps: [],
-            },
-          }),
-        );
-      } else if (frame.type === "res" && frame.id === "probe") {
-        socket.close();
-        resolve({ challenge, reply: frame as never });
-      }
-    };
-  });
-}
-
-/**
- * A gateway on protocol 5: it challenges like the real one and answers every
- * connect with the real gateway's mismatch reply, naming protocol 5, then
- * closes the socket as the real one does (1002).
- */
-export async function protocolFiveGateway(): Promise<{
-  url: string;
-  /** Every request method the app sent, in order: only connects may come. */
-  methods: string[];
-  close: () => Promise<void>;
-}> {
-  const methods: string[] = [];
-  const { challenge, reply } = await realMismatchReply();
-  const details = {
-    ...reply.error?.details,
-    expectedProtocol: 5,
-    clientMinProtocol: 4,
-    clientMaxProtocol: 4,
-  };
-  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
-  await new Promise((resolve) => server.once("listening", resolve));
-  server.on("connection", (socket) => {
-    socket.send(JSON.stringify(challenge));
-    socket.on("message", (data) => {
-      const frame = JSON.parse(String(data)) as { id?: string; method?: string; type?: string };
-      if (frame.type === "req" && frame.method) methods.push(frame.method);
-      if (frame.method !== "connect") return;
-      socket.send(JSON.stringify({ ...reply, id: frame.id, error: { ...reply.error, details } }));
-      socket.close(1002);
-    });
-  });
-  const port = (server.address() as { port: number }).port;
-  return {
-    url: `ws://127.0.0.1:${port}`,
-    methods,
-    close: () => {
-      for (const client of server.clients) client.terminate();
-      return closeWithin(new Promise<void>((resolve) => server.close(() => resolve())));
-    },
-  };
-}
-
-/**
- * A gateway that refuses every connect with an error whose message repeats
- * everything the app sent, its credential included, as a hostile or broken
- * gateway could.
- */
-export async function echoingGateway(): Promise<{ url: string; close: () => Promise<void> }> {
-  const { challenge } = await realMismatchReply();
-  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
-  await new Promise((resolve) => server.once("listening", resolve));
-  server.on("connection", (socket) => {
-    socket.send(JSON.stringify(challenge));
-    socket.on("message", (data) => {
-      const frame = JSON.parse(String(data)) as { id?: string; method?: string; params?: unknown };
-      if (frame.method !== "connect") return;
-      socket.send(
-        JSON.stringify({
-          type: "res",
-          id: frame.id,
-          ok: false,
-          error: {
-            code: "INVALID_REQUEST",
-            message: `Refused connect ${JSON.stringify(frame.params)}`,
-          },
-        }),
-      );
-      socket.close(1008);
-    });
-  });
-  const port = (server.address() as { port: number }).port;
-  return {
-    url: `ws://127.0.0.1:${port}`,
-    close: () => {
-      for (const client of server.clients) client.terminate();
-      return closeWithin(new Promise<void>((resolve) => server.close(() => resolve())));
     },
   };
 }

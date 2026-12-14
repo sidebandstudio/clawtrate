@@ -124,6 +124,7 @@ function stateWith(handed: boolean, on: typeof OPENED = OPENED): ClawtrateState 
         checkInId: null,
         line: null,
         reactions: [],
+        commandId: null,
         createdAt: 10,
         ordinal: 1,
       },

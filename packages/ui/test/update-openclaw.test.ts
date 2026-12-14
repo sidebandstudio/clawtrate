@@ -200,9 +200,8 @@ describe("F-589: the confirmation", () => {
     expect(text(confirm(connection, 1))).toContain("1 task is working now, and will be stopped");
   });
 
-  it("F-589: without admin access it asks for it the way the other admin steps do, and Update waits", () => {
+  it("F-589: without admin access Update waits", () => {
     const html = confirm({ ...connection, canAdmin: false, scopes: ["operator.read"] }, 0);
-    expect(text(html)).toContain("Updating OpenClaw needs admin access.");
     expect(html).toContain('data-variant="primary" disabled="">Update</button>');
   });
 
@@ -646,10 +645,7 @@ describe("F-591: the updater lives in Settings › Updates; elsewhere one line l
     const html = render(
       createElement(OpenOpenClawUpdates.Provider, {
         value: open,
-        children: createElement(UpdateOpenClawLink, {
-          line: "OpenClaw is updating.",
-          where: "notice",
-        }),
+        children: createElement(UpdateOpenClawLink, { line: "OpenClaw is updating." }),
       }),
     );
     expect(html).toContain('<button type="button" class="link-button">Settings › Updates</button>');

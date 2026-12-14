@@ -200,6 +200,22 @@ export type Step = {
   /** Paths of fields cut to their bound (`bounds.ts`); the transcript or `readStepRaw` holds them whole. */
   cut?: string[];
   /**
+   * On the engine, a `message_bot` call that started a task of another bot: that bot and that task,
+   * which draw the call as its Messaged card (`selectMessageCards`), and that task's first turn, the
+   * recipient's run, when the engine named it. `raw` stays the engine's record.
+   */
+  messaged?: {
+    botId: string;
+    taskId: string;
+    turnId?: string;
+    unavailable?: "archived" | "gone" | "unlisted";
+  };
+  /**
+   * On the engine, a `start_task` call that started a task of the bot's own: that task, which
+   * draws the call as its "Started a task" card (`selectStartedTasks`).
+   */
+  startedTask?: string;
+  /**
    * The raw call and result as known so far, inline when its JSON form is at
    * most `RAW_INLINE_LIMIT` characters (set at the tool's start and again when
    * it finishes). Otherwise null; read it with the client's `stepRaw` (bridge
@@ -334,6 +350,13 @@ export function markTurnLimit(
 }
 
 /**
+ * On the engine, what a person's Stop of a run did to a run its `message_bot` call started, as the
+ * engine's record keeps it. Only `stopped` is a confirmed stop.
+ */
+export type HandoffStop =
+  "pending" | "cancelled" | "finished" | "refused" | "uncertain" | "stopped";
+
+/**
  * What this client's Stop of a run did to what the run started, each as the gateway said. The
  * recipients come from the run's own record (its `sessions_send` results), however the stop's
  * end reached this client. Processes are not here: the gateway's process list does not say which
@@ -447,6 +470,16 @@ export type RunError = {
   reason?: FailureReason;
   /** On the engine, a run its subscription's usage limit stopped: when that limit resets. */
   resetsAt?: number;
+  /**
+   * On the engine, the subscription the run ran on, by the engine's id for it (an account's
+   * `subscription`), as the record kept it when the run began. Not there when it isn't known.
+   */
+  subscription?: string;
+  /**
+   * On the engine, for an `auth-required` run: the model choice the agent said needs signing in.
+   * It is about that choice alone; no subscription is signed out by it.
+   */
+  choice?: string;
 };
 
 /** Why a provider refused a run, in the gateway's own classification (`failoverReason`). */
@@ -652,6 +685,13 @@ export type Run = {
    */
   answeredInHistory?: true;
   /**
+   * On the engine, the run gave the person something no message of its own holds after the last
+   * message sent into it: a task it started, also one it started by messaging another bot, or a
+   * question it asked. Also when where it stands against that message is not known. Absent
+   * otherwise.
+   */
+  gaveBack?: true;
+  /**
    * The anchor the run's next reasoning block is numbered from: `t.<toolCallId>`
    * of the latest tool call, `c` when a history window began inside the run
    * so its start is not visible, or null for the run's start.
@@ -697,6 +737,12 @@ export type Run = {
    * (F-296, F-297, F-298). Absent until a Stop of this client's is confirmed.
    */
   stoppedWith?: StoppedWith;
+  /**
+   * On the engine, what a person's Stop of this run did to each run its `message_bot` calls
+   * started, in the order they were started, read from the engine's record: each by the task it
+   * started (two may be one bot's) and that task's bot. Absent when none.
+   */
+  handoffs?: { taskId: string; botId: string; stop: HandoffStop }[];
   /**
    * This client stopped the run because that many of its tool calls in a row timed out
    * (`TIMEOUTS_IN_A_ROW`; F-101). 0 once that stop failed (the gateway refused it): the run goes
@@ -863,6 +909,11 @@ export type OutgoingMessage = {
    * so, never Failed (#1299). A new id, or a press of a Failed one, clears it.
    */
   earlierDelivery?: "unknown" | "unconfirmed";
+  /**
+   * On the engine: its command went, again under its id, and no answer came. It is never sent
+   * again, nor waits for a connection: the engine's own message takes its place if it has one.
+   */
+  unanswered?: true;
   /**
    * The gateway refused the marker that says it comes from Clawtrate (`send-marker.ts`), so it
    * went without it; sent again, it goes the same way, as the gateway took it.
@@ -4859,12 +4910,21 @@ export function cutRow(
         item.runless !== true &&
         item.blocks.some((block) => block.kind === "text" && block.text.trim()),
     );
-  if (!last) return null;
+  if (!last || stopNoteSaysCut(run)) return null;
   if (run.state === "failed" && echoesError(last, run))
     return last.blocks.every((block) => block.kind === "text")
       ? { kind: "echo", itemId: last.id }
       : null;
   return run.textComplete ? null : { kind: "incomplete", itemId: last.id };
+}
+
+/**
+ * A confirmed stop draws its note, "Stopped after …", under the reply, so the reply needs no
+ * "Incomplete" caption saying so again (#2430). A turn limit's card and an unconfirmed stop don't
+ * say it.
+ */
+export function stopNoteSaysCut(run: Pick<Run, "state" | "outcomeKnown" | "turnLimit">): boolean {
+  return run.state === "stopped" && run.outcomeKnown && (run.turnLimit ?? 0) === 0;
 }
 
 const saidRows = new WeakMap<object, ReadonlySet<string>>();

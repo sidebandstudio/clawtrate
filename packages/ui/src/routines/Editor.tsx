@@ -1,8 +1,7 @@
 // The routine editor (automation.md section 9): a dialog that creates a
 // routine or changes one. It is opened only with admin access; if access goes
-// while it is open, the access bar takes Save's place and what was typed
-// stays. Every way a save can end is said: saved (only from the gateway's
-// answer), refused with the gateway's reason, changed or deleted elsewhere,
+// while it is open, Save goes and what was typed stays. Every way a save can end is said: saved (only from the engine's
+// answer), refused with the engine's reason, changed or deleted elsewhere,
 // and not known, which offers a check that only reads and a separate retry.
 
 import {
@@ -27,48 +26,32 @@ import {
 import { useBridge } from "../bridge.tsx";
 import { CheckIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
-import { AdminBar, Note } from "../bots/parts.tsx";
+import { Note } from "../bots/parts.tsx";
 import {
   draftOf,
+  ENGINE_TARGETS,
   fieldsOfDraft,
+  forBot,
   MAX_NAME_CHARS,
-  newDraft,
-  nextRuns,
+  mineOver,
+  openingDraft,
   problems,
-  scheduleOf,
-  usualZone,
-  zoneOf,
+  SCHEDULE_KINDS,
+  schedulePreview,
+  WEEK_DAYS,
+  whenWords,
   type Draft,
   type Problems,
-  type WhenKind,
 } from "./draft.ts";
 import { useKeyedRead } from "./read.ts";
 import { scheduleWords, viewerZone, zoneCity } from "./schedule.ts";
-import { atStart, engineMachine } from "../format.ts";
+import { atStart, machineName } from "../format.ts";
 
 export type EditorTarget =
   { mode: "new"; botId: string | null } | { mode: "edit"; routine: Routine };
 
 /** How long Save waits before saying the answer hasn't come; a later answer still counts. */
 const ANSWER_MS = 30_000;
-export const ADMIN_NEED = "Creating and changing routines needs admin access.";
-
-const KINDS: Array<[WhenKind, string]> = [
-  ["daily", "Every day"],
-  ["weekdays", "Weekdays"],
-  ["days", "Some days of the week"],
-  ["every", "Every few hours or minutes"],
-  ["once", "Once"],
-];
-const WEEK: Array<[number, string]> = [
-  [1, "Mon"],
-  [2, "Tue"],
-  [3, "Wed"],
-  [4, "Thu"],
-  [5, "Fri"],
-  [6, "Sat"],
-  [0, "Sun"],
-];
 
 type Check =
   | { status: "idle" }
@@ -96,47 +79,12 @@ type Asked = { key: string } | { id: string; original: RoutineFields; expected: 
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-function whenWords(fields: RoutineFields): string {
-  const words = scheduleWords(fields.schedule).text;
-  return fields.schedule.tz ? `${words}, ${zoneCity(fields.schedule.tz)}` : words;
-}
-
-/** The schedule's preview: what the gateway will do and the next three times (section 9). */
-function Preview({ draft, now, on }: { draft: Draft; now: number; on?: string | undefined }) {
-  const tz = zoneOf(draft);
-  const viewer = viewerZone();
-  const schedule = scheduleOf(draft);
-  const next = nextRuns(draft, now);
-  const day = (ms: number) =>
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: schedule.kind === "every" ? viewer : tz,
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-    })
-      .format(ms)
-      .replace(",", "");
-  const clock = (ms: number, zone: string) =>
-    new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(
-      ms,
-    );
-  const words = scheduleWords(schedule);
-  const lead = words.written
-    ? `Runs as ${on ?? "the gateway"} reads "${schedule.expr}"`
-    : `Runs ${/^(Every|Weekdays|Weekends|Once)\b/u.test(words.text) ? words.text[0]!.toLowerCase() + words.text.slice(1) : `on ${words.text}`}${schedule.kind === "every" ? "" : `, ${zoneCity(tz)} time`}`;
-  if (next.length === 0)
-    return (
-      <p className="r-preview" data-testid="preview">
-        {lead}.
-      </p>
-    );
-  const zone = schedule.kind === "every" ? viewer : tz;
-  const first = `${day(next[0]!)}, ${clock(next[0]!, zone)}${zone !== viewer ? ` (${clock(next[0]!, viewer)} your time)` : ""}`;
-  const rest = next.slice(1).map(day).join(", ");
+/** The schedule's preview: what the engine will do and the next three times (section 9). */
+function Preview({ draft, now, on }: { draft: Draft; now: number; on: string }) {
+  const { text, hasNext } = schedulePreview(draft, now, on);
   return (
-    <p className="r-preview" aria-live="polite" data-testid="preview">
-      {lead}. Next: {first}
-      {rest && `, then ${rest}`}.
+    <p className="r-preview" aria-live={hasNext ? "polite" : undefined} data-testid="preview">
+      {text}
     </p>
   );
 }
@@ -165,31 +113,6 @@ function Field({
   );
 }
 
-/** Where the engine runs a routine, as its target: a new task each run, or the same task. */
-const ENGINE_TARGETS: Array<[Draft["target"], string]> = [
-  ["isolated", "A new task each run"],
-  ["other", "The same task every time"],
-];
-
-/** The other version, with only the fields the person changed from their base put back. */
-function mineOver(
-  theirs: Draft,
-  mine: { draft: Draft; base: RoutineFields },
-  textLocked: boolean,
-): Draft {
-  const changed = changedFields(mine.base, fieldsOfDraft(mine.draft));
-  const { when, time, days, count, unit, date, tz, cron, locked } = mine.draft;
-  return {
-    ...theirs,
-    ...(changed.includes("name") ? { name: mine.draft.name } : {}),
-    ...(changed.includes("text") && !textLocked ? { text: mine.draft.text } : {}),
-    ...(changed.includes("schedule")
-      ? { when, time, days, count, unit, date, tz, cron, locked }
-      : {}),
-    ...(changed.includes("delivery") ? { delivery: mine.draft.delivery } : {}),
-  };
-}
-
 export function Editor({
   state,
   info,
@@ -208,11 +131,9 @@ export function Editor({
   // The bots a new routine can be for: the ones the rail lists (F-562).
   const shown = listedBots(state);
   const admin = connection.status === "connected" && connection.canAdmin && !info.readOnly;
-  // On the engine a schedule is always in this device's zone.
-  const engine = connection.engine === true;
-  // On the engine, the machine the routine runs on, named where the gateway was.
-  const on = engineMachine(connection);
-  const who = on === undefined ? "The gateway" : atStart(on);
+  // The machine the routine runs on.
+  const on = machineName(connection);
+  const who = atStart(on);
   const [now] = useState(() => Date.now());
   const [mode, setMode] = useState(target);
   const id = mode.mode === "edit" ? mode.routine.id : null;
@@ -232,18 +153,19 @@ export function Editor({
     initial ? fieldsOf(initial) : null,
   );
   const [accepted, setAccepted] = useState(initial);
-  const [draft, setDraft] = useState<Draft>(() => {
-    const opened = initial
-      ? draftOf(initial, now)
-      : newDraft(
-          (target.mode === "new" && target.botId) ||
-            (shown.find((each) => each.isDefault) ?? shown[0])?.id ||
-            "main",
-          store.routines,
-          now,
-        );
-    return engine ? { ...opened, tz: "auto" } : opened;
-  });
+  // A bot's usual zone is read only from a list that holds all of its routines (F-196).
+  const complete = store.omitted === 0;
+  const [draft, setDraft] = useState<Draft>(() =>
+    openingDraft(
+      initial,
+      (target.mode === "new" && target.botId) ||
+        (shown.find((each) => each.isDefault) ?? shown[0])?.id ||
+        "main",
+      store.routines,
+      now,
+      complete,
+    ),
+  );
   // And always the bot the draft is for, whichever way the editor was opened.
   const offered = bots.filter((each) => shown.includes(each) || each.id === draft.botId);
   // The gateway treats a second add with the same key as an edit of the first, so a
@@ -266,9 +188,6 @@ export function Editor({
   const [openedAt] = useState(connection.connectedAt);
   const attempt = useRef(0);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const payload = accepted?.payload ?? "agentTurn";
-  // On the engine the editor takes the engine's own limit, so a text is never cut short of it.
-  const textLocked = payload !== "agentTurn" || (!engine && accepted?.textCut === true);
 
   // A save still out when the editor closes is no longer this editor's to report.
   useEffect(
@@ -291,7 +210,7 @@ export function Editor({
       onClose();
   }, [gateway, connection.gatewayId, onClose]);
 
-  const errors: Problems = checkedAt === null ? {} : problems(draft, checkedAt, textLocked, on);
+  const errors: Problems = checkedAt === null ? {} : problems(draft, checkedAt, on);
   const bot = bots.find((each) => each.id === draft.botId);
   const botName = bot?.name ?? draft.botId;
   const deleted = id !== null && (gone || removed || (read.status === "ready" && !read.value));
@@ -310,7 +229,8 @@ export function Editor({
   useEffect(() => {
     if (closeMissingBot) onClose();
   }, [closeMissingBot, onClose]);
-  if (fallbackBotId) setDraft((each) => ({ ...each, botId: fallbackBotId }));
+  // An untouched zone follows the bot it falls back to; a chosen one stays (F-196).
+  if (fallbackBotId) setDraft((each) => forBot(each, fallbackBotId, store.routines, complete));
   useLayoutEffect(() => {
     if (deleted) attempt.current += 1;
   }, [deleted]);
@@ -346,7 +266,7 @@ export function Editor({
     if (asNew && mode.mode === "edit" && !accepted?.canRecreate) return;
     const submittedAt = Date.now();
     setCheckedAt(submittedAt);
-    const found = problems(draft, submittedAt, textLocked, on);
+    const found = problems(draft, submittedAt, on);
     if (Object.keys(found).length > 0) {
       focusError(found);
       return;
@@ -493,23 +413,18 @@ export function Editor({
         <p role="alert">
           {save.reason === "offline" ? (
             <>
-              <strong>Not saved.</strong> Clawtrate isn&apos;t connected to {on ?? "the gateway"},
-              so nothing was sent.
+              <strong>Not saved.</strong> Clawtrate isn&apos;t connected to {on}, so nothing was
+              sent.
             </>
           ) : save.reason === "changed" ? (
             <>
               <strong>Not saved.</strong> The connection changed since this was opened, so nothing
               was sent.
             </>
-          ) : on !== undefined ? (
+          ) : (
             <>
               <strong>Not saved.</strong> This changed while you were editing, so nothing was sent.
               Try again.
-            </>
-          ) : (
-            <>
-              <strong>Not saved.</strong> The gateway hasn&apos;t confirmed its identity yet, so
-              nothing was sent.
             </>
           )}
         </p>
@@ -540,7 +455,7 @@ export function Editor({
               <strong>Not confirmed.</strong> {save.error} This may or may not have saved.{" "}
               {c.status === "failed"
                 ? `Couldn't check: ${c.error}`
-                : `Check what ${on ?? "the gateway"} has before saving again.`}
+                : `Check what ${on} has before saving again.`}
             </>
           )}
         </p>
@@ -554,7 +469,7 @@ export function Editor({
               onClick={() => void check()}
             >
               {c.status === "checking"
-                ? `Checking what ${on ?? "the gateway"} has…`
+                ? `Checking what ${on} has…`
                 : c.status === "idle"
                   ? "Check now"
                   : "Check again"}
@@ -646,7 +561,7 @@ export function Editor({
     errors[field] ? { "aria-invalid": true as const, "aria-describedby": `e-${field}-error` } : {};
 
   const onKindKey = (event: KeyboardEvent<HTMLUListElement>) => {
-    const at = KINDS.findIndex(([each]) => each === draft.when);
+    const at = SCHEDULE_KINDS.findIndex(([each]) => each === draft.when);
     const step =
       event.key === "ArrowDown" || event.key === "ArrowRight"
         ? 1
@@ -655,13 +570,16 @@ export function Editor({
           : 0;
     if (!step) return;
     event.preventDefault();
-    const next = KINDS[(at + step + KINDS.length) % KINDS.length]![0];
+    const next = SCHEDULE_KINDS[(at + step + SCHEDULE_KINDS.length) % SCHEDULE_KINDS.length]![0];
     set({ when: next, cron: "" });
     requestAnimationFrame(() =>
       event.currentTarget?.querySelector<HTMLElement>(`[data-kind="${next}"]`)?.focus(),
     );
   };
 
+  // The zone of a daily kind, or of a cron expression typed under More, shown before Save and
+  // changeable (F-196). Every has no zone and Once is read in this device's: without a typed
+  // expression, neither shows one.
   const zones = [
     ...new Set(
       store.routines
@@ -670,13 +588,14 @@ export function Editor({
     ),
   ];
   const allZones = Intl.supportedValuesOf("timeZone");
-  const tzField = !engine && draft.when !== "every" && !draft.cron.trim() && (
+  const tzField = (draft.cron.trim() !== "" ||
+    (draft.when !== "every" && draft.when !== "once")) && (
     <Field id="e-tz" label="Time zone" error={undefined}>
       <select
         className="b-select"
         id="e-tz"
         value={draft.tz}
-        onChange={(event) => set({ tz: event.target.value })}
+        onChange={(event) => set({ tz: event.target.value, tzChosen: true })}
       >
         <option value="auto">Auto-detect ({zoneCity(viewerZone())})</option>
         {zones.length > 0 && (
@@ -719,9 +638,8 @@ export function Editor({
           {words.written ? <code>{words.text}</code> : words.text}
           {draft.locked.tz && `, ${zoneCity(draft.locked.tz)}`}
           <br />
-          {engine
-            ? "This schedule can't be changed in this editor. You can rename the routine and change its instruction here. To run it at other times, make a new routine and delete this one."
-            : "This schedule was set on the gateway. You can rename the routine and change its instruction here; change its schedule on the gateway."}
+          This schedule can&apos;t be changed in this editor. You can rename the routine and change
+          its instruction here. To run it at other times, make a new routine and delete this one.
         </div>
       </div>
     );
@@ -755,7 +673,7 @@ export function Editor({
                 tabIndex={-1}
                 {...described("when")}
               >
-                {KINDS.map(([kind, label]) => (
+                {SCHEDULE_KINDS.map(([kind, label]) => (
                   <li key={kind}>
                     <button
                       type="button"
@@ -776,7 +694,7 @@ export function Editor({
               </ul>
               {draft.when === "days" && (
                 <div className="r-days" role="group" aria-label="Days">
-                  {WEEK.map(([day, label]) => (
+                  {WEEK_DAYS.map(([day, label]) => (
                     <button
                       key={day}
                       type="button"
@@ -871,7 +789,7 @@ export function Editor({
             />
           </Field>
         )}
-        {engine && mode.mode === "new" ? (
+        {mode.mode === "new" ? (
           <Field id="e-target" label="Runs in" error={undefined}>
             <select
               className="b-select"
@@ -890,28 +808,9 @@ export function Editor({
           <div className="r-field">
             <span className="r-label">Runs in</span>
             <p className="r-locked">
-              {engine
-                ? (ENGINE_TARGETS.find(([value]) => value === draft.target)?.[1] ?? null)
-                : draft.target === "isolated"
-                  ? "A new conversation each time"
-                  : draft.target === "main"
-                    ? `${botName}'s main conversation`
-                    : "The conversation it was made in"}
+              {ENGINE_TARGETS.find(([value]) => value === draft.target)?.[1] ?? null}
             </p>
           </div>
-        )}
-        {!engine && (draft.delivery === "none" || draft.delivery === "announce") && (
-          <Field id="e-results" label="Results" error={undefined}>
-            <select
-              className="b-select"
-              id="e-results"
-              value={draft.delivery}
-              onChange={(event) => set({ delivery: event.target.value as Draft["delivery"] })}
-            >
-              <option value="none">Keep them with the run</option>
-              <option value="announce">Also announce to the gateway&apos;s channels</option>
-            </select>
-          </Field>
         )}
       </div>
     </details>
@@ -923,8 +822,6 @@ export function Editor({
     if (noteKeys) bodyRef.current?.scrollTo({ top: 0 });
   }, [noteKeys]);
 
-  const textLabel =
-    payload === "systemEvent" ? "Reminder" : payload === "other" ? "Command" : "Instruction";
   // While a save is in flight its dialog stays: Cancel, Close and Escape wait for the answer.
   const close = () => {
     if (!saving) onClose();
@@ -950,12 +847,7 @@ export function Editor({
                   id="e-bot"
                   value={draft.botId}
                   onChange={(event) =>
-                    set({
-                      botId: event.target.value,
-                      tz: engine
-                        ? "auto"
-                        : (usualZone(store.routines, event.target.value) ?? draft.tz),
-                    })
+                    setDraft((each) => forBot(each, event.target.value, store.routines, complete))
                   }
                 >
                   {offered.map((each) => (
@@ -984,32 +876,18 @@ export function Editor({
                 {...described("name")}
               />
             </Field>
-            {textLocked ? (
-              <div className="r-field">
-                <span className="r-label">{textLabel}</span>
-                <div className="r-locked">
-                  {payload === "agentTurn" ? null : <p className="r-instruction">{draft.text}</p>}
-                  {payload === "systemEvent"
-                    ? "This reminder's text was set on the gateway. You can rename the routine and change when it runs here; change its text on the gateway."
-                    : payload === "other"
-                      ? "This routine runs a command on the gateway, not a bot. You can rename the routine and change when it runs here; change what it runs on the gateway."
-                      : "This instruction is too long to change here. Change it on the gateway."}
-                </div>
-              </div>
-            ) : (
-              <Field id="e-text" label={textLabel} error={errors.text}>
-                <textarea
-                  className="input"
-                  id="e-text"
-                  data-field="text"
-                  rows={6}
-                  placeholder={`What should ${botName} do each time? For example: Summarise yesterday's notes and list anything I need to answer.`}
-                  value={draft.text}
-                  onChange={(event) => set({ text: event.target.value })}
-                  {...described("text")}
-                />
-              </Field>
-            )}
+            <Field id="e-text" label="Instruction" error={errors.text}>
+              <textarea
+                className="input"
+                id="e-text"
+                data-field="text"
+                rows={6}
+                placeholder={`What should ${botName} do each time? For example: Summarise yesterday's notes and list anything I need to answer.`}
+                value={draft.text}
+                onChange={(event) => set({ text: event.target.value })}
+                {...described("text")}
+              />
+            </Field>
             {when}
             {more}
           </fieldset>
@@ -1030,7 +908,7 @@ export function Editor({
                   data-size="sm"
                   // Outside the fieldset: while a save is out, the draft it sent stays as it is.
                   disabled={busy}
-                  onClick={() => setDraft(mineOver(draft, mine, textLocked))}
+                  onClick={() => setDraft(mineOver(draft, mine))}
                 >
                   Use my version
                 </button>
@@ -1044,7 +922,7 @@ export function Editor({
           )}
         </div>
         <footer className="b-foot">
-          {admin ? (
+          {admin && (
             <div className="b-actions">
               <button
                 type="button"
@@ -1067,12 +945,6 @@ export function Editor({
                 </button>
               )}
             </div>
-          ) : (
-            <AdminBar
-              connection={connection}
-              info={info}
-              need="Admin access was lost: saving needs it again. What you typed is kept."
-            />
           )}
         </footer>
       </div>

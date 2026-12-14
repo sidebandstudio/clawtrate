@@ -13,6 +13,10 @@ import {
   type BridgeCommand,
   type ClawtrateState,
   type ConnectionState,
+  type AccountsState,
+  type Bot,
+  type BotBinding,
+  type GatewayAccount,
   type UsageReport,
 } from "@clawtrate/core";
 import { NotAvailable } from "@clawtrate/engine-client";
@@ -27,6 +31,7 @@ import {
 } from "../src/presentation/gateway-state.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { GatewaysPage } from "../src/screens/Gateways.tsx";
+import { UNCONFIRMED } from "../src/screens/Providers.tsx";
 import { Settings } from "../src/screens/Settings.tsx";
 import { Access } from "../src/components/Access.tsx";
 import { CLEARTEXT_WORDS } from "../src/presentation/connect-words.ts";
@@ -39,6 +44,8 @@ import { DARK, TOUCH } from "../src/theme/tokens.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
 import type { Panes, WindowShape } from "../src/presentation/panes.ts";
+import type { Permission } from "../src/host/push.ts";
+import type { Push } from "../src/push.ts";
 
 const native = vi.hoisted(() => ({
   focus: vi.fn(),
@@ -48,6 +55,7 @@ const native = vi.hoisted(() => ({
     vi.fn<
       (options: { title: string; options: string[] }, choose: (index: number) => void) => void
     >(),
+  openURL: vi.fn(async (_url: string) => {}),
   app: {
     currentState: "active",
     addEventListener: vi.fn(() => ({ remove: () => {} })),
@@ -76,6 +84,7 @@ vi.mock("react-native", async () => {
       sendAccessibilityEvent: native.focus,
     },
     AppState: native.app,
+    Linking: { openURL: native.openURL },
     Switch: ({
       accessibilityRole,
       onValueChange,
@@ -158,6 +167,8 @@ function settings(
   store: ReadsStore = { get: () => null, set: () => {} },
   engine = false,
   more: Partial<Runtime> = {},
+  extra: Partial<ClawtrateState> = {},
+  onOpenBot: (botId: string) => void = () => {},
 ) {
   const redact = (text: string) => text;
   const status = createStore({ busy: false });
@@ -179,13 +190,14 @@ function settings(
         { value: { shape, BarView: NativeBar } },
         createElement(Settings, {
           appearance,
-          state: { ...initialState, connection, ...shown },
+          state: { ...initialState, ...extra, connection, ...shown },
           now: 0,
           visible,
           fullScreen: shape?.hasHinge === true,
           onClose,
           onForget: () => {},
           onAddGateway: () => {},
+          onOpenBot,
         }),
       ),
     );
@@ -816,6 +828,7 @@ async function usageSettings(
             onClose,
             onForget: () => {},
             onAddGateway: () => {},
+            onOpenBot: () => {},
           }),
         ),
       ),
@@ -1743,5 +1756,288 @@ describe("iPhone Settings on the engine", () => {
         engine.dispose();
       }
     }
+  });
+});
+
+describe("Providers in iPhone Settings on the engine", () => {
+  const connected = {
+    ...initialState.connection,
+    status: "connected" as const,
+    computer: "Garden Mac",
+    canAdmin: true,
+    scopes: ["read", "operate", "admin"],
+  };
+  const account = (id: string, more: Partial<GatewayAccount>): GatewayAccount => ({
+    id,
+    provider: id.split(":")[0]!,
+    label: null,
+    type: "oauth",
+    status: "ok",
+    expiresAt: null,
+    kind: "subscription",
+    made: null,
+    keptBy: null,
+    logoutSupported: false,
+    ...more,
+  });
+  const bound = (botId: string, on: string) =>
+    ({ botId, account: on, provider: on.split(":")[0]! }) as BotBinding;
+  const bot = (id: string, name: string) => ({ id, name }) as Bot;
+  // Otto on Claude Code's own (Max), Pip on an added Claude Code "Work", and Codex's own signed out.
+  const accounts: AccountsState = {
+    ...initialState.accounts,
+    status: "ready",
+    accounts: [
+      account("claude:claude", { plan: "max", startsHere: true }),
+      account("claude:work", { label: "Work", nameMax: 40, ownSignIn: "ready" }),
+      account("codex:codex", { status: "missing" }),
+    ],
+    bindings: [bound("otto", "claude:claude"), bound("pip", "claude:work")],
+  };
+  const extra = { accounts, bots: [bot("otto", "Otto"), bot("pip", "Pip")] };
+  const open = (send = vi.fn(async (_command: BridgeCommand): Promise<unknown> => undefined)) => {
+    const opened = vi.fn();
+    const closed = vi.fn();
+    const { renderer } = settings(
+      send,
+      connected,
+      null,
+      closed,
+      undefined,
+      true,
+      // The record a refused rename reads the name from.
+      { client: { store: { get: () => ({ ...initialState, ...extra }) } } } as Partial<Runtime>,
+      extra,
+      opened,
+    );
+    return { renderer, send, opened, closed };
+  };
+  const line = (renderer: ReactTestRenderer, id: string) =>
+    renderer.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === `provider-${id}`,
+    ).props.accessibilityLabel as string;
+
+  it("F-476 F-477: lists each agent's subscriptions with their state and the bots on each, and a bot opens", () => {
+    const gateway = settings(vi.fn(), connected, null, () => {}, undefined, false, {}, extra);
+    expect(gateway.renderer.root.findAll((node) => node.props.testID === "providers-open")).toEqual(
+      [],
+    );
+    const { renderer, send, opened, closed } = open();
+    press(renderer, "providers-open");
+    expect(send).toHaveBeenCalledWith({ type: "refreshAccounts", named: true });
+    expect(byRole(renderer, "header", "Claude Code")).toHaveLength(1);
+    expect(byRole(renderer, "header", "Codex")).toHaveLength(1);
+    expect(line(renderer, "claude:claude")).toBe(
+      "Claude Code\u00a0·\u00a0Max, 1 bot · New bots start here",
+    );
+    expect(line(renderer, "claude:work")).toBe("Claude Code\u00a0·\u00a0Work, 1 bot");
+    expect(line(renderer, "codex:codex")).toBe("Codex\u00a0·\u00a0Default, Signed out.");
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in" }))).toBe(
+      "To sign in, open Providers in Clawtrate on your computer.",
+    );
+    // An agent's own takes no name; an added one does.
+    expect(
+      renderer.root.findAll((node) => node.props.testID === "provider-rename-claude:claude"),
+    ).toEqual([]);
+    expect(byRole(renderer, "button", "Otto")).toHaveLength(1);
+    press(renderer, "provider-bot-pip");
+    expect(closed).toHaveBeenCalled();
+    expect(opened).toHaveBeenCalledExactlyOnceWith("pip");
+  });
+
+  it("F-476: renames an added subscription over the name it showed, and keeps a refusal's words", async () => {
+    let refuse = true;
+    const send = vi.fn(async (command: BridgeCommand): Promise<unknown> => {
+      if (command.type === "setAccountLabel" && refuse) throw new Error("That name is taken.");
+      return undefined;
+    });
+    const { renderer } = open(send);
+    press(renderer, "providers-open");
+    press(renderer, "provider-rename-claude:work");
+    const field = () => renderer.root.findByProps({ testID: "provider-rename-field" });
+    expect(field().props.value).toBe("Work");
+    act(() => field().props.onChangeText("  "));
+    expect(textOf(renderer.root.findByProps({ testID: "provider-rename-error" }))).toBe(
+      "Give it a name.",
+    );
+    expect(renderer.root.findByProps({ testID: "provider-rename-done" }).props.disabled).toBe(true);
+    act(() => field().props.onChangeText("Studio"));
+    // A ScrollView above the sheet that doesn't keep taps takes the first one to put the keyboard
+    // away, so Done would need two.
+    for (let at = field().parent; at; at = at.parent)
+      if ((at.type as string) === "ScrollView")
+        expect(at.props.keyboardShouldPersistTaps, at.props.testID).toBe("handled");
+    const done = () =>
+      act(async () =>
+        renderer.root.findByProps({ testID: "provider-rename-done" }).props.onPress({}),
+      );
+    await done();
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: "setAccountLabel",
+        profileId: "claude:work",
+        label: "Studio",
+        was: "Work",
+      }),
+    );
+    expect(textOf(renderer.root.findByProps({ testID: "provider-rename-error" }))).toBe(
+      "That name is taken.",
+    );
+    refuse = false;
+    await done();
+    expect(renderer.root.findAll((node) => node.props.testID === "provider-rename-field")).toEqual(
+      [],
+    );
+  });
+
+  it("F-678: on the folded Duo, renaming a subscription puts Cancel and Done on the top row's edges and the title, whole, on its own row under them", () => {
+    const shape: WindowShape = {
+      width: 466,
+      height: 678,
+      hasHinge: true,
+      sizeClass: "compact",
+      verticalBarEdge: "right",
+      nativeBar: true,
+      safeArea: { left: 8, right: 84, top: 0, bottom: 8 },
+      regions: [],
+    };
+    const runtime = {
+      client: { store: { get: () => ({ ...initialState, ...extra }) } },
+    } as Partial<Runtime>;
+    const { renderer } = settings(
+      vi.fn(async () => undefined),
+      connected,
+      shape,
+      () => {},
+      undefined,
+      true,
+      runtime,
+      extra,
+    );
+    press(renderer, "providers-open");
+    press(renderer, "provider-rename-claude:work");
+    const host = (id: string) =>
+      renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id);
+    const above = (node: ReactTestInstance, test: (at: ReactTestInstance) => boolean) => {
+      let at = node.parent;
+      while (at && !test(at)) at = at.parent;
+      return at!;
+    };
+    const sheet = above(host("provider-rename-field"), (at) => String(at.type) === "SafeAreaView");
+    const [title] = sheet.findAll(
+      (node) => String(node.type) === "Text" && node.props.accessibilityRole === "header",
+    );
+    const row = above(host("provider-rename-done"), (at) =>
+      [at.props.style].flat().some((each) => each?.flexDirection === "row"),
+    );
+    expect(row.findAll((node) => node === host("provider-rename-cancel"))).toHaveLength(1);
+    expect(row.findAll((node) => node === title)).toEqual([]);
+    expect(textOf(title!)).toBe(textOf(host("provider-rename-title")));
+    expect(title!.props.numberOfLines).toBeUndefined();
+  });
+
+  it("F-476: while a rename waits, Done says Saving… and takes no tap, nothing else changes, and an answer with no reason says the name isn't confirmed", async () => {
+    let fail!: (error: Error) => void;
+    const send = vi.fn(async (command: BridgeCommand): Promise<unknown> =>
+      command.type === "setAccountLabel"
+        ? new Promise((_, reject) => {
+            fail = reject;
+          })
+        : undefined,
+    );
+    const { renderer } = open(send);
+    press(renderer, "providers-open");
+    press(renderer, "provider-rename-claude:work");
+    const host = (id: string) =>
+      renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id);
+    act(() => host("provider-rename-field").props.onChangeText("Studio"));
+    expect(textOf(host("provider-rename-done"))).toBe("Done");
+    await act(async () => host("provider-rename-done").props.onPress({}));
+    expect(textOf(host("provider-rename-done"))).toBe("Saving…");
+    expect(host("provider-rename-done").props.accessibilityState).toEqual({
+      disabled: true,
+      busy: true,
+    });
+    expect(host("provider-rename-cancel").props.disabled).toBe(true);
+    expect(host("provider-rename-field").props.editable).toBe(false);
+    await act(async () => host("provider-rename-done").props.onPress({}));
+    expect(send.mock.calls.filter(([command]) => command.type === "setAccountLabel")).toHaveLength(
+      1,
+    );
+    await act(async () => fail(new Error("")));
+    expect(textOf(host("provider-rename-error"))).toBe(UNCONFIRMED);
+    expect(textOf(host("provider-rename-done"))).toBe("Done");
+    expect(host("provider-rename-done").props.accessibilityState).toEqual({
+      disabled: false,
+      busy: false,
+    });
+    expect(host("provider-rename-field").props.value).toBe("Studio");
+  });
+});
+
+describe("F-206: Notifications in iPhone Settings", () => {
+  const connected = { ...initialState.connection, status: "connected" as const };
+  /** Settings on an engine, with what iOS last said about notifications. */
+  function open(said: Permission | null) {
+    const permission = createStore<Permission | null>(said);
+    const ask = vi.fn();
+    const push = { permission, ask } as unknown as Push;
+    const { renderer } = settings(vi.fn(), connected, null, () => {}, undefined, true, { push });
+    return { renderer, permission, ask };
+  }
+  const texts = (renderer: ReactTestRenderer) =>
+    renderer.root
+      .findAll((node) => (node.type as string) === "Text" && !hidden(node))
+      .map((node) => textOf(node));
+
+  it("not asked yet: a row that shows the system's dialog when pressed", () => {
+    const { renderer, ask } = open("undetermined");
+    expect(byRole(renderer, "button", "Notifications, Not asked yet")).toHaveLength(1);
+    press(renderer, "notifications");
+    expect(ask).toHaveBeenCalledOnce();
+    expect(texts(renderer)).not.toContain("Notifications are off");
+    act(() => renderer.unmount());
+  });
+
+  it("allowed: says they are on, with nothing to press, after Appearance", () => {
+    const { renderer } = open("granted");
+    const row = renderer.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === "notifications",
+    );
+    expect(row.props.accessibilityLabel).toBe("Notifications, On");
+    expect(row.props.onPress).toBeUndefined();
+    expect(byRole(renderer, "button", "Open Settings")).toEqual([]);
+    const shown = texts(renderer);
+    expect(shown.indexOf("Notifications")).toBeGreaterThan(shown.indexOf("Appearance"));
+    act(() => renderer.unmount());
+  });
+
+  it("off in iOS: says so first, then Open Settings opens Clawtrate's notification page", () => {
+    const { renderer } = open("denied");
+    const shown = texts(renderer);
+    expect(shown.indexOf("Notifications are off")).toBeGreaterThan(-1);
+    expect(shown.indexOf("Open Settings")).toBeGreaterThan(shown.indexOf("Notifications are off"));
+    native.openURL.mockClear();
+    press(renderer, "notifications-open-settings");
+    expect(native.openURL).toHaveBeenCalledExactlyOnceWith("app-settings:notifications");
+    expect(byRole(renderer, "button", "Notifications, Not asked yet")).toEqual([]);
+    act(() => renderer.unmount());
+  });
+
+  it("follows what iOS says when the app comes back, and shows nothing before iOS has said or without notifications", () => {
+    // A build that names no sender, and a gateway, have none.
+    for (const engine of [true, false]) {
+      const none = settings(vi.fn(), connected, null, () => {}, undefined, engine).renderer;
+      expect(none.root.findAll((node) => node.props.testID === "notifications")).toEqual([]);
+      act(() => none.unmount());
+    }
+    const { renderer, permission } = open(null);
+    expect(texts(renderer).filter((text) => text.startsWith("Notifications"))).toEqual([]);
+    act(() => permission.set("denied"));
+    expect(texts(renderer)).toContain("Notifications are off");
+    act(() => permission.set("granted"));
+    expect(texts(renderer)).not.toContain("Notifications are off");
+    expect(texts(renderer)).toContain("On");
+    act(() => renderer.unmount());
   });
 });

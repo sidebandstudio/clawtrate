@@ -77,7 +77,7 @@ export function StatusLine({
     </button>
   ) : (
     // Nothing to bring into view: a plain line, not a control (7.11).
-    <div {...common} role="group" aria-label={statusLineName(bot, said, false)}>
+    <div {...common} role="group" aria-label={view.name ?? statusLineName(bot, said, false)}>
       {parts}
     </div>
   );

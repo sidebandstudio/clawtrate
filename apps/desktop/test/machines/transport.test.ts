@@ -11,6 +11,7 @@ import {
   ANSWER_LIMIT_BYTES,
   PEERS_LIMIT_BYTES,
   SOCKET_PATH_LIMIT,
+  SSH_CHECK_OPTIONS,
   SSH_FORWARD_OPTIONS,
   SSH_QUIET_OPTIONS,
   SSH_RUN_OPTIONS,
@@ -29,11 +30,32 @@ import { type Behaviour, fakes, installFake } from "./fake-programs.ts";
 
 const call = { timeoutMs: 10_000 };
 
-function setUp(said: { ssh?: Behaviour; tailscale?: Behaviour } = {}, names?: string[]) {
+/** Tailscale SSH's banner while it holds the sign-in for a check, with a made-up page. */
+const CHECK_PAGE = "https://login.tailscale.com/a/0example1";
+const banner = (page: string) =>
+  `# Tailscale SSH requires an additional check.\n# To authenticate, visit: ${page}\n`;
+
+function setUp(
+  said: { ssh?: Behaviour; tailscale?: Behaviour } = {},
+  names?: string[],
+  checkWaitMs?: number,
+) {
   const fake = fakes(names);
-  const transport = machineTransport({ env: fake.env(said), home: fake.home, tailscaleApp: null });
+  const transport = machineTransport({
+    env: fake.env(said),
+    home: fake.home,
+    tailscaleApp: null,
+    ...(checkWaitMs === undefined ? {} : { checkWaitMs }),
+  });
   return { fake, transport };
 }
+
+/** Three checks, each with a page of its own: the last after a first check's wait of 2 s, within a second one. */
+const CHECKS: [number, string][] = [
+  [0, banner("https://login.tailscale.com/a/0example1")],
+  [1_200, banner("https://login.tailscale.com/a/0example2")],
+  [2_700, banner("https://login.tailscale.com/a/0example3")],
+];
 
 describe("run", () => {
   it("starts ssh with the package's options, then --, the name and the command, with no shell", async () => {
@@ -76,6 +98,66 @@ describe("run", () => {
     const answer = await transport.run("box", "true", { timeoutMs: 300 });
     expect(answer).toMatchObject({ code: null, timedOut: true, cut: false });
     expect(fake.ended()).toEqual(["ssh"]);
+  });
+
+  it("F-716: hears Tailscale's check on stderr, then waits for the person past the call's limit", async () => {
+    const { fake, transport } = setUp({
+      ssh: { stderr: banner(CHECK_PAGE), stdout: "out", afterMs: 2_500 },
+    });
+    const heard: string[] = [];
+    const answer = await transport.run("box", "true", {
+      timeoutMs: 1_000,
+      onCheck: (page) => heard.push(page),
+    });
+    expect(heard).toEqual([CHECK_PAGE]);
+    expect(answer).toMatchObject({ code: 0, stdout: "out", timedOut: false });
+    expect(fake.ended()).toEqual([]);
+    // Only a call that listens for a check lets `ssh` print the banner.
+    expect(fake.calls()[0]?.args.slice(0, 2)).toEqual([...SSH_CHECK_OPTIONS]);
+  });
+
+  it("F-716: gives a check's wait once, from the first check, however many pages follow", async () => {
+    const { transport } = setUp({ ssh: { drip: CHECKS, hang: true } }, undefined, 2_000);
+    const heard: string[] = [];
+    const answer = await transport.run("box", "true", {
+      timeoutMs: 500,
+      onCheck: (page) => heard.push(page),
+    });
+    expect(answer).toMatchObject({ code: null, timedOut: true });
+    // The second page is still held for the person; the third came after the wait ended.
+    expect(heard).toEqual([
+      "https://login.tailscale.com/a/0example1",
+      "https://login.tailscale.com/a/0example2",
+    ]);
+  });
+
+  it("F-716: hears a page cut between two reads only once its line has ended", async () => {
+    const whole = banner(CHECK_PAGE);
+    const at = whole.indexOf("0example1") + 3;
+    const { transport } = setUp({
+      ssh: {
+        drip: [
+          [0, whole.slice(0, at)],
+          [400, whole.slice(at)],
+        ],
+        afterMs: 1_000,
+      },
+    });
+    const heard: string[] = [];
+    await transport.run("box", "true", { timeoutMs: 5_000, onCheck: (page) => heard.push(page) });
+    expect(heard).toEqual([CHECK_PAGE]);
+  });
+
+  it("F-716: hears no lookalike page, and the call's own limit stands", async () => {
+    const lookalike = "https://login.tailscale.com.example.invalid/a/0example1";
+    const { transport } = setUp({ ssh: { stderr: banner(lookalike), hang: true } });
+    const heard: string[] = [];
+    const answer = await transport.run("box", "true", {
+      timeoutMs: 300,
+      onCheck: (page) => heard.push(page),
+    });
+    expect(heard).toEqual([]);
+    expect(answer).toMatchObject({ code: null, timedOut: true });
   });
 
   it("rejects on an abort, once the process has ended", async () => {
@@ -222,6 +304,65 @@ describe("forward", () => {
     expect(existsSync(folder)).toBe(false);
   });
 
+  it("F-716: waits past its limit for a forward Tailscale holds for a check", async () => {
+    const { transport } = setUp({
+      ssh: { listen: true, stderr: banner(CHECK_PAGE), afterMs: 2_500 },
+    });
+    const heard: string[] = [];
+    const held = await transport.forward("box", 18789, {
+      timeoutMs: 1_000,
+      onCheck: (page) => heard.push(page),
+    });
+    expect(heard).toEqual([CHECK_PAGE]);
+    if (held.state !== "forwarded") throw new Error(`not forwarded: ${JSON.stringify(held)}`);
+    await held.close();
+  });
+
+  it("F-716: gives a held forward a check's wait once, from the first check", async () => {
+    const { transport } = setUp({ ssh: { drip: CHECKS, hang: true } }, undefined, 2_000);
+    const heard: string[] = [];
+    const held = await transport.forward("box", 18789, {
+      timeoutMs: 500,
+      onCheck: (page) => heard.push(page),
+    });
+    expect(held).toMatchObject({ state: "forward-failed", answer: { timedOut: true } });
+    expect(heard).toEqual([
+      "https://login.tailscale.com/a/0example1",
+      "https://login.tailscale.com/a/0example2",
+    ]);
+  });
+
+  it("F-716: hears no check once the forward is held", async () => {
+    const { fake, transport } = setUp({
+      ssh: { listen: true, drip: [[600, banner(CHECK_PAGE)]] },
+    });
+    const heard: string[] = [];
+    const held = await transport.forward("box", 18789, {
+      timeoutMs: 10_000,
+      onCheck: (page) => heard.push(page),
+    });
+    if (held.state !== "forwarded") throw new Error(`not forwarded: ${JSON.stringify(held)}`);
+    expect(fake.calls()[0]?.args.slice(0, 2)).toEqual([...SSH_CHECK_OPTIONS]);
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    expect(heard).toEqual([]);
+    await held.close();
+  });
+
+  it("F-716: keeps a held forward up however much ssh prints after it", async () => {
+    const { fake, transport } = setUp({
+      ssh: { listen: true, drip: [[400, "x".repeat(ANSWER_LIMIT_BYTES + 4096)]] },
+    });
+    const held = await transport.forward("box", 18789, call);
+    if (held.state !== "forwarded") throw new Error(`not forwarded: ${JSON.stringify(held)}`);
+    let ended = false;
+    void held.ended.then(() => (ended = true));
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    expect(ended).toBe(false);
+    expect(fake.ended()).toEqual([]);
+    await expect(connects(held.socketPath)).resolves.toBe(true);
+    await held.close();
+  });
+
   it("answers a drop with ssh's own code, and keeps the folder until close", async () => {
     const { transport } = setUp({ ssh: { listen: true, exitAfterMs: 500 } });
     const held = await transport.forward("box", 18789, call);
@@ -330,7 +471,7 @@ describe("settingsText", () => {
     expect(await read()).toEqual([]);
   });
 
-  it("follows Include as ssh does: relative, glob, nested, missing and a cycle", async () => {
+  it("follows Include as ssh does: relative, glob, nested, missing, twice and a cycle", async () => {
     fake = fakes([]);
     const ssh = join(fake.home, ".ssh");
     const elsewhere = join(fake.home, "elsewhere");
@@ -349,15 +490,16 @@ describe("settingsText", () => {
     write(join(ssh, "conf.d", ".hidden"), "Host hidden\n");
     write(join(ssh, "nested"), "Include config\nInclude conf.d/a\n");
     write(join(elsewhere, "with space"), "Host spaced\n");
-    write(join(fake.home, "last"), "Host last\n");
+    write(join(fake.home, "last"), "Host last\n  Include conf.d/b\n");
 
-    expect((await read()).map((file) => file.path)).toEqual([
-      join(ssh, "config"),
-      join(ssh, "conf.d", "a"),
-      join(ssh, "nested"),
-      join(ssh, "conf.d", "b"),
-      join(elsewhere, "with space"),
-      join(fake.home, "last"),
+    expect((await read()).map(({ path, from }) => ({ path, from }))).toEqual([
+      { path: join(ssh, "config"), from: undefined },
+      { path: join(ssh, "conf.d", "a"), from: { file: 0, line: 1 } },
+      { path: join(ssh, "nested"), from: { file: 1, line: 0 } },
+      { path: join(ssh, "conf.d", "b"), from: { file: 0, line: 1 } },
+      { path: join(elsewhere, "with space"), from: { file: 0, line: 2 } },
+      { path: join(fake.home, "last"), from: { file: 0, line: 4 } },
+      { path: join(ssh, "conf.d", "b"), from: { file: 5, line: 1 } },
     ]);
   });
 
@@ -424,6 +566,32 @@ describe("peersText", () => {
       tailscaleApp: app,
     });
     expect(await transport.peersText(call)).toBe("{}");
+  });
+
+  it("asks the app's own program when the tailscale on the PATH fails, as one without its daemon does", async () => {
+    const fake = fakes(["ssh", "tailscale"]);
+    const app = join(fake.dir, "..", "ts-app");
+    installFake(app);
+    const env = {
+      ...fake.env({
+        tailscale: { stderr: "failed to connect to local Tailscale daemon", code: 1 },
+      }),
+      FAKE_TS_APP: JSON.stringify({ stdout: '{"Peer":{}}' }),
+    };
+    const transport = machineTransport({ env, home: fake.home, tailscaleApp: app });
+    expect(await transport.peersText(call)).toBe('{"Peer":{}}');
+    expect(fake.calls().map((each) => [each.program, ...each.args])).toEqual([
+      ["tailscale", "status", "--json"],
+      ["ts-app", "status", "--json"],
+    ]);
+    // One that answered too much is not asked again.
+    const flooded = machineTransport({
+      env: { ...env, FAKE_TAILSCALE: JSON.stringify({ flood: PEERS_LIMIT_BYTES + 1 }) },
+      home: fake.home,
+      tailscaleApp: app,
+    });
+    expect(await flooded.peersText(call)).toBeNull();
+    expect(fake.calls()).toHaveLength(3);
   });
 });
 

@@ -11,7 +11,7 @@ import { BOT_ACTION_WORDS as W } from "../presentation/bot-actions.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { useSheetAnimation } from "./motion.ts";
-import { Button, Txt } from "./ui.tsx";
+import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
 
 export type SectionChoice = { kind: "existing" | "new" | "remove"; name: string };
 
@@ -64,7 +64,13 @@ export function BotSectionSheet({
     </ClockRow>
   );
   return (
-    <Modal visible presentationStyle="pageSheet" animationType={sheet} onRequestClose={onCancel}>
+    <Modal
+      supportedOrientations={SHEET_TURNS}
+      visible
+      presentationStyle="pageSheet"
+      animationType={sheet}
+      onRequestClose={onCancel}
+    >
       <ScreenFrame top={false} style={{ flex: 1, backgroundColor: c.bg }}>
         {(sideIndicators) => (
           <>

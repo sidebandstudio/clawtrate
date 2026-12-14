@@ -80,6 +80,7 @@ export function codeFailure(kind: string, triedHere: boolean): SetupCodeFailure 
   if (
     kind === "expired" ||
     kind === "unreachable" ||
+    kind === "unfinished" ||
     kind === "pairing-ended" ||
     kind === "too-old"
   )
@@ -136,9 +137,8 @@ export function messageBoxOptions(confirmation: Confirmation) {
 export type SetupControllerOptions = {
   client: ClawtrateClient;
   /**
-   * Pasted setup codes (setup.md §13, F-508): the socket a code's connect opens, which checks
-   * the address's TLS certificate for its name and never follows a redirect
-   * (`code-socket.ts`). Absent: this host takes no codes.
+   * Pasted setup codes (setup.md §13, F-508): the socket a code's connect opens. Absent: this
+   * host takes no codes.
    */
   codeSocket?: WebSocketFactory;
   /**
@@ -1826,15 +1826,15 @@ export class SetupController implements SetupHost {
               ? "grant"
               : code === "AUTH_BOOTSTRAP_TOKEN_INVALID"
                 ? "code-refused"
-                : code === "UNREACHABLE"
-                  ? local
-                    ? "unanswered"
-                    : "unreachable"
-                  : code === SETUP_ENDPOINT_CHANGED
-                    ? "changed"
-                    : code === "LOCAL_UNVERIFIED"
-                      ? "unverified"
-                      : "other",
+                : code === "UNFINISHED" || (local && code === "UNREACHABLE")
+                  ? "unanswered"
+                  : code === "UNREACHABLE"
+                    ? "unreachable"
+                    : code === SETUP_ENDPOINT_CHANGED
+                      ? "changed"
+                      : code === "LOCAL_UNVERIFIED"
+                        ? "unverified"
+                        : "other",
           port,
         });
       }

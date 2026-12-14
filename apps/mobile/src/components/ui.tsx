@@ -6,6 +6,7 @@ import type { ComponentProps, ComponentRef, ReactNode, Ref } from "react";
 import {
   Pressable,
   Text,
+  type ModalProps,
   useWindowDimensions,
   View,
   type StyleProp,
@@ -15,6 +16,13 @@ import {
 } from "react-native";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
+
+/**
+ * The ways a sheet may turn: whatever its window allows. A `Modal` that names none is upright only on
+ * an iPhone, so a sheet opened on the open Duo held sideways turned the whole screen upright. Every
+ * other window stays upright all the same (`ClawtrateOrientation`).
+ */
+export const SHEET_TURNS: ModalProps["supportedOrientations"] = ["portrait", "landscape"];
 
 type Weight = "regular" | "medium" | "strong";
 
@@ -130,7 +138,8 @@ export type ButtonVariant = "primary" | "default" | "quiet";
 export function Button({
   label,
   onPress,
-  variant = "default",
+  checked,
+  variant = checked ? "primary" : "default",
   disabled = false,
   busy = false,
   large = false,
@@ -144,6 +153,8 @@ export function Button({
 }: {
   label: string;
   onPress: () => void;
+  /** A pill in a radio group. */
+  checked?: boolean;
   variant?: ButtonVariant;
   disabled?: boolean;
   /** Working on it: the label says so, and assistive technology hears it is busy. */
@@ -174,10 +185,10 @@ export function Button({
       : (labelColor ?? (variant === "quiet" ? "text-muted" : "text"));
   return (
     <Pressable
-      accessibilityRole="button"
+      accessibilityRole={checked === undefined ? "button" : "radio"}
       accessibilityLabel={spoken}
       accessibilityHint={hint}
-      accessibilityState={{ disabled, busy }}
+      accessibilityState={{ disabled, busy, checked }}
       disabled={disabled}
       testID={testID}
       onPress={() => onPress()}
@@ -210,6 +221,7 @@ export function Button({
 /** A round icon button: the raised fill with its hairline shadow, 40 points on touch. */
 export function RoundButton({
   label,
+  value,
   onPress,
   children,
   testID,
@@ -220,6 +232,8 @@ export function RoundButton({
   fill = "bg-raised",
 }: {
   label: string;
+  /** What VoiceOver reads after the label, such as a state the button carries. */
+  value?: string | undefined;
   onPress: () => void;
   children: ReactNode;
   testID?: string;
@@ -236,6 +250,7 @@ export function RoundButton({
       ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
+      {...(value !== undefined && { accessibilityValue: { text: value } })}
       accessibilityState={{ disabled, ...(expanded !== undefined && { expanded }) }}
       disabled={disabled}
       testID={testID}
@@ -266,10 +281,12 @@ export function EmptyPane({
   title,
   body,
   testID,
+  children,
 }: {
   title?: string;
   body: string;
   testID: string;
+  children?: ReactNode;
 }) {
   return (
     <View
@@ -290,6 +307,7 @@ export function EmptyPane({
       <Txt size={S["text-sm"]} color="text-muted" style={{ textAlign: "center" }}>
         {body}
       </Txt>
+      {children}
     </View>
   );
 }

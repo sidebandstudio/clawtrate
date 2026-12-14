@@ -86,6 +86,8 @@ export const SETUP_CODE_WORDS = {
     "pairing-appeared": "This iPhone already has a pairing for this gateway. The pairing was kept.",
     "pairing-ended": "The pairing request is no longer pending.",
     unreachable: "Could not reach this gateway from your iPhone.",
+    unfinished:
+      "This gateway was reached but didn't finish checking the code. Make a new one on the gateway's computer.",
     "too-old": "Update the gateway to use a setup code.",
     "join-dropped":
       "The connection dropped while joining, and a code works only once. Make a new one in Clawtrate on your computer.",
@@ -111,6 +113,8 @@ export const ENGINE_CODE_WORDS = {
   "code-refused":
     "This code couldn't be used. It may have been used already. Make a new one in Clawtrate on your computer.",
   unreachable: (host: string) => `Could not reach ${host} from your iPhone.`,
+  unfinished: (host: string) =>
+    `${host} was reached but didn't finish checking the code. Make a new one on the gateway's computer.`,
   /** The session the engine ended, where the connection's state shows. */
   ended: (computer: string) => `This iPhone is no longer connected to ${computer}.`,
   endedWhy:
@@ -145,7 +149,8 @@ export const ENGINE_CONNECT_WORDS = {
 /** What a setup code's problem says: an engine's in its own words where they differ. */
 export function codeProblemWords(problem: SetupCodeProblem, engineHost?: string): string {
   if (engineHost !== undefined) {
-    if (problem === "unreachable") return ENGINE_CODE_WORDS.unreachable(engineHost);
+    if (problem === "unreachable" || problem === "unfinished")
+      return ENGINE_CODE_WORDS[problem](engineHost);
     if (problem === "expired" || problem === "code-refused") return ENGINE_CODE_WORDS[problem];
   }
   return SETUP_CODE_WORDS.problems[problem];
@@ -270,22 +275,38 @@ export type SetupStep = {
 
 /**
  * Setting up a gateway, one step at a time: connecting, pairing this device,
- * loading its bots (F-003). The app opens as soon as the bots have loaded.
+ * loading its bots (F-003). The app opens as soon as the bots have loaded. Once
+ * the attempt has stopped (`failed`) nothing is under way, so the step that was
+ * goes back to its name. An attempt nobody answered is still under way while the
+ * connection dials again by itself, and its step says when.
  */
-export function setupSteps(connection: ConnectionState, loadingBots: boolean): SetupStep[] {
+export function setupSteps(
+  connection: ConnectionState,
+  loadingBots: boolean,
+  now: number,
+  failed = false,
+): SetupStep[] {
   const gateway = pairingGateway(connection);
   const pairing = connection.status === "pairing";
   const reached = pairing || loadingBots;
   return [
     reached
       ? { state: "done", label: `Connected to ${gateway}` }
-      : { state: "current", label: `Connecting to ${gateway}` },
+      : failed
+        ? { state: "pending", label: `Connect to ${gateway}` }
+        : {
+            state: "current",
+            label:
+              connection.error === null
+                ? `Connecting to ${gateway}`
+                : `Connecting to ${gateway}, trying again${countdownWords(connection.retryAt, now)}`,
+          },
     loadingBots || (connection.paired && !pairing)
       ? { state: "done", label: "This device is paired" }
-      : pairing
+      : pairing && !failed
         ? { state: "current", label: null, waiting: true }
         : { state: "pending", label: "Pair this device" },
-    loadingBots
+    loadingBots && !failed
       ? { state: "current", label: "Loading bots" }
       : { state: "pending", label: "Load bots" },
   ];

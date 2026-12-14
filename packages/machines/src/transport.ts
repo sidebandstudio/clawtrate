@@ -22,7 +22,17 @@ export interface CallOptions {
   readonly signal?: StopSignal;
   /** The call's time limit in milliseconds. Past it, the process is ended and `timedOut` is true. */
   readonly timeoutMs: number;
+  /**
+   * Called with the link when `ssh` says Tailscale SSH holds the connection for a check in the
+   * browser, as the app's transport reads its banner. The first one moves the call's time limit to
+   * `CHECK_WAIT_MS` from then, once: a later link never moves it again. Such a call runs `ssh` with
+   * `SSH_CHECK_OPTIONS`. The link is the caller's to hold for that call only: never logged or kept.
+   */
+  readonly onCheck?: (link: string) => void;
 }
+
+/** How long a call Tailscale SSH holds for a check waits for the person, from when it asked. */
+export const CHECK_WAIT_MS = 10 * 60_000;
 
 export interface RunOptions extends CallOptions {
   /**
@@ -71,8 +81,8 @@ export interface Answer {
 // its own `ssh` with the person's settings for that host: it gets none of these options.
 
 /**
- * Shown to the person in "Show what runs" (`shownCommands`): the options that refuse what `ssh`
- * would otherwise ask about.
+ * The options that refuse what `ssh` would otherwise ask about, so a host key is only ever checked,
+ * never taken.
  * - `StrictHostKeyChecking=yes`: a host that is not already among the person's known hosts is
  *   refused, never added. This, not the package's own lookup, is what keeps a key from being taken.
  * - `UpdateHostKeys=no`: no key the host offers is ever written to the known hosts.
@@ -131,6 +141,14 @@ export const SSH_QUIET_OPTIONS = [
   "-o",
   "LogLevel=ERROR",
 ] as const;
+
+/**
+ * Not shown; first of all, on a call that passes `onCheck` only. `LogLevel=INFO`: the server's
+ * sign-in banner reaches `stderr` too, as Tailscale SSH asks for its check in it and `ssh` drops it
+ * below INFO. `ssh` takes the first value it is given for an option, so this comes before
+ * `SSH_QUIET_OPTIONS`.
+ */
+export const SSH_CHECK_OPTIONS = ["-o", "LogLevel=INFO"] as const;
 
 /**
  * Not shown; on `run` only. `ClearAllForwardings=yes`: no forward the settings name is opened. It
@@ -212,6 +230,11 @@ export interface SettingsFile {
   /** Where the transport read it. The package never opens a path. */
   readonly path: string;
   readonly text: string;
+  /**
+   * The `Include` line that names it: the file at `file` in the list, before this one, and the
+   * line counted from 0 as `text.split("\n")` gives them. Absent for `~/.ssh/config`.
+   */
+  readonly from?: { readonly file: number; readonly line: number };
 }
 
 /** The most bytes of Tailscale's status the transport hands over: 1 MiB. Past it, `peersText` is null. */
@@ -270,8 +293,9 @@ export interface Transport {
   forward(name: string, remotePort: number, options: CallOptions): Promise<Forward | ForwardFailed>;
   /**
    * The person's SSH settings files: `~/.ssh/config` first, then each file its `Include` lines
-   * name, followed as `ssh` follows them, in the order it reads them. An empty list when there is
-   * none. The package only parses the texts.
+   * name, followed as `ssh` follows them, in the order it reads them, each with the line that
+   * includes it (`from`). A file included from two lines is listed twice. An empty list when there
+   * is none. The package only parses the texts.
    */
   settingsText(options: CallOptions): Promise<readonly SettingsFile[]>;
   /**
@@ -279,6 +303,11 @@ export interface Transport {
    * not, the call failed, or the text is over `PEERS_LIMIT_BYTES`.
    */
   peersText(options: CallOptions): Promise<string | null>;
+  /**
+   * This computer's account name, the user `ssh` signs in as when the settings name none. Without
+   * it, a name with no `User` is listed apart from one whose `User` is this account.
+   */
+  readonly localUser?: string;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -292,13 +321,18 @@ export type FoundFrom = "ssh" | "tailscale";
 export interface FoundMachine {
   /** The name as the person's SSH settings write it, else Tailscale's short name. */
   readonly name: string;
+  /**
+   * Every name of the machine, the row's name first: the settings' names for it and their
+   * `HostName`s, then Tailscale's short name, full name and addresses.
+   */
+  readonly names: readonly string[];
   /** Each place it was found, `ssh` first. */
   readonly from: readonly FoundFrom[];
-  /** Tailscale says its system is Windows; false for a machine the SSH settings name. */
+  /** Tailscale says its system is Windows; false for a machine no Tailscale device is. */
   readonly windows: boolean;
   /**
-   * Tailscale says it is online now; null for a machine the SSH settings name, even when a tailnet
-   * device shares its short name: that device may be another box.
+   * Tailscale says it is online now; null for a machine no Tailscale device is, even when a
+   * device shares its short name while its `HostName` leads elsewhere: that device is another box.
    */
   readonly online: boolean | null;
 }
@@ -384,8 +418,8 @@ export type LookFailure =
 
 export type LookResult = Looked | LookFailure;
 
-/** The steps the app shows, each with its "Show what runs". */
-export type StepId = "connected" | "installing" | "keep-running" | "connect" | "phone" | "remove";
+/** The steps the app shows. */
+export type StepId = "connected" | "installing" | "keep-running" | "connect";
 
 // ---------------------------------------------------------------------------------------------
 // The release package the app hands `install` and `update`: made by the app's own release, and
@@ -495,6 +529,8 @@ export type Lingering = "on" | "off" | "unknown";
  * - `no-session`: a Mac with nobody at its screen; the service is written and starts at the next
  *   login.
  * - `root`: the engine refused to run as root.
+ * - `port-in-use`: the service is installed, but its engine can't start, as another program on the
+ *   box holds its `port` (checked as a whole number from 1 to 65535).
  * - `not-installed`: the box has no engine's program to run (`sh` found none: exit 127).
  * - `keep-running-failed`: anything else, with `at`.
  * - `bad-name`: the name is not one; nothing ran.
@@ -508,6 +544,7 @@ export type KeepRunningResult =
     }
   | { readonly state: "no-session" }
   | { readonly state: "root" }
+  | { readonly state: "port-in-use"; readonly port: number }
   | { readonly state: "not-installed" }
   | { readonly state: "keep-running-failed"; readonly at: KeepRunningStep }
   | { readonly state: "bad-name" };
@@ -522,7 +559,7 @@ export type ConnectStep = "status" | "forward" | "pair";
  *   dials the socket path and redeems the code at once through it, sending the `Host` header of
  *   the engine's own loopback name and `enginePort` (the engine answers only to that), and keeps the device's credential as for any
  *   engine. **The code is in this field and nowhere else**: the package keeps nothing, and puts it
- *   in no other field, error or shown command.
+ *   in no other field or error.
  * - `not-installed`: the box has no engine's program at all (`sh` found none: exit 127).
  * - `not-running`: the engine is installed and does not answer on the box.
  * - `connect-failed`: with `at`.
@@ -562,7 +599,7 @@ export type PhoneCodeStep = "status" | "pair";
  * - `made`: `code` is a pairing code good once until `expiresAt`, for the engine at `phone`, the
  *   box's own Tailscale address (checked as `keepRunning`'s `phone` is). **The caller shows the
  *   code to the person, for their phone, and keeps it nowhere**: the package keeps nothing, and
- *   puts it in no other field, error or shown command.
+ *   puts it in no other field or error.
  * - `no-phone`: the engine has no address a phone can reach (Tailscale can't serve it); no code.
  * - `not-installed`: the box has no engine's program at all (`sh` found none: exit 127).
  * - `not-running`: the engine is installed and does not answer on the box.

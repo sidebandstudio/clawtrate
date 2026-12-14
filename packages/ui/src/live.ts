@@ -31,6 +31,7 @@ import {
   canGoQuiet,
   cutRow,
   endingPlace,
+  stopNoteSaysCut,
   isActive,
   nothingNewWords,
   runningRunId,
@@ -42,6 +43,7 @@ import {
   type Run,
   type Transcript,
 } from "@clawtrate/core";
+import type { HandoffStop } from "@clawtrate/core";
 import { machineName } from "./format.ts";
 
 /** The state avatar's states (section 4). */
@@ -114,6 +116,8 @@ export type StatusLineView = {
   badge: "waiting" | "blocked" | null;
   /** The phrase. Never empty. */
   phrase: string;
+  /** Its accessible name, where it says nothing of the bot (a send on its way); else the bot's. */
+  name?: string;
   /** The phrase's colour family: shimmering, warning or plain. */
   tone: "live" | "warn" | "muted";
   /** The run's reported start, for the elapsed time; null when it is hidden. */
@@ -270,6 +274,28 @@ export function statusLineFor(
 }
 
 /**
+ * The status line while a message of yours goes, connected, to a task where nothing runs:
+ * "Sending", once however many go, until a run takes the line. Null for a message going into or
+ * after a run, and for one the engine never answered, which is not going any more.
+ */
+export function sendingLineFor(transcript: Transcript, connected: boolean): StatusLineView | null {
+  const going = transcript.outbox.some(
+    (message) => message.mode === "new" && message.status === "sending" && !message.unanswered,
+  );
+  if (!connected || !going) return null;
+  const phrase = actionWords.VERBS.send[0];
+  return {
+    state: "thinking",
+    badge: null,
+    phrase,
+    name: phrase,
+    tone: "live",
+    startedAt: null,
+    callId: null,
+  };
+}
+
+/**
  * The status line's accessible name: the bot, its state and the phrase, and what a press does
  * when it brings the running action's card into view (section 5).
  */
@@ -354,15 +380,23 @@ export type ComposerView = {
  */
 export function composerFor(
   transcript: Transcript | undefined,
-  options: { bot: string; connected: boolean; chosen: "steer" | "queue" | null },
+  options: {
+    bot: string;
+    connected: boolean;
+    chosen: "steer" | "queue" | null;
+    /** Send waits for the chat to sync (`holding`): offline, but nothing sends on reconnect. */
+    holding?: boolean;
+  },
 ): ComposerView {
   const run = currentRun(transcript);
   const offline = !options.connected;
+  // Held, the words stay the chat's own: Send's reason says why it waits.
+  const away = offline && options.holding !== true;
   // A pending question holds every message, also when no run is shown as active.
   const held = !!transcript && questionPending(transcript, run);
   if (!run || !transcript) {
     return {
-      placeholder: offline
+      placeholder: away
         ? "Offline. Messages send when you reconnect."
         : held
           ? `Answer above, or message ${options.bot}`
@@ -377,7 +411,7 @@ export function composerFor(
   }
   if (run.state === "stopping") {
     return {
-      placeholder: offline
+      placeholder: away
         ? "Offline. Messages send when you reconnect."
         : `Queue a message for ${options.bot}`,
       mode: "queue",
@@ -391,7 +425,7 @@ export function composerFor(
   const waiting = run.state === "waiting" || held || run.pendingCards.length > 0;
   const mode: SendMode = held ? "hold" : options.chosen === "queue" ? "queue" : "steer";
   return {
-    placeholder: offline
+    placeholder: away
       ? "Offline. Messages send when you reconnect."
       : waiting
         ? `Answer above, or message ${options.bot}`
@@ -653,6 +687,27 @@ function ownRow(run: Run, calls: ReadonlySet<string>, item: TranscriptItem): boo
 }
 
 /**
+ * A run whose calls no history row draws (#2611): none holds one of its calls or names the run, and
+ * no reply follows its message before your next. On the engine, whose rows never hold a call, that
+ * is a run stopped or failed mid-call before it said anything: only the engine's record can draw
+ * its actions. A message of its own after a steer draws them instead, in their places.
+ */
+export function callsWithoutRow(run: Run, items: readonly TranscriptItem[]): boolean {
+  const calls = callIds(run);
+  const at = items.findIndex((item) => item.id === run.anchorItemId);
+  if (calls.size === 0 || at === -1) return false;
+  const next = items.findIndex((item, i) => i > at && item.role === "user");
+  return (
+    !items
+      .slice(at + 1, next === -1 ? undefined : next)
+      .some((item) => item.role === "assistant") &&
+    !items.some(
+      (item) => ownRow(run, calls, item) || (item.role === "assistant" && item.runId === run.id),
+    )
+  );
+}
+
+/**
  * Where the foot's block of a finished run with no message on the page moves, whole and unchanged
  * (#1373): before the message of the next run on the page, when row order and ids alone settle
  * it. The run has a row of its own on the page; after the last of them comes, before any other
@@ -694,6 +749,25 @@ export function earlierPlace(
     if (item.role === "user" || item.runless === true) return null;
   }
   return null;
+}
+
+/**
+ * The first row after a run's message that starts another run, such as a routine's or another
+ * bot's message queued behind it, whatever that run's state (#2485): the run's live block ends
+ * above it, after the run's own rows. Null where none follows, the run's message is not on the
+ * page, or that row is not a message the conversation draws endings before.
+ */
+export function nextRunRow(
+  run: Run,
+  transcript: Pick<Transcript, "items" | "runs">,
+): string | null {
+  const at = transcript.items.findIndex((item) => item.id === run.anchorItemId);
+  if (at < 0) return null;
+  const starts = new Set(
+    transcript.runs.filter((each) => each !== run).map((each) => each.anchorItemId),
+  );
+  const next = transcript.items.slice(at + 1).find((item) => starts.has(item.id));
+  return next?.role === "user" ? next.id : null;
 }
 
 /**
@@ -768,9 +842,18 @@ export function heldByEngine(run: Run, transcript: Transcript): boolean {
   );
 }
 
-/** A reply the engine holds was cut off: not complete when its run stopped or failed. */
-export function replyCutOff(run: Pick<Run, "state" | "textComplete">): boolean {
-  return !run.textComplete && (run.state === "stopped" || run.state === "failed");
+/**
+ * A reply the engine holds was cut off, and no stop note says so: not complete when its run
+ * stopped or failed.
+ */
+export function replyCutOff(
+  run: Pick<Run, "state" | "textComplete" | "outcomeKnown" | "turnLimit">,
+): boolean {
+  return (
+    !run.textComplete &&
+    (run.state === "stopped" || run.state === "failed") &&
+    !stopNoteSaysCut(run)
+  );
 }
 
 /**
@@ -805,6 +888,7 @@ function listed(words: string[]): string {
  * is not known (F-298). No process is named: the gateway does not say which run started one.
  */
 export function stoppedWithLines(run: Run, nameOf: (sessionKey: string) => string): string[] {
+  if (run.handoffs) return handoffWords(handoffLines(run.handoffs, nameOf));
   const also = run.stoppedWith;
   if (!also) return [];
   const lines: string[] = [];
@@ -829,6 +913,67 @@ export function stoppedWithLines(run: Run, nameOf: (sessionKey: string) => strin
     );
   return lines;
 }
+
+/**
+ * On the engine, the lines for the runs a run's messages to other bots started, each as the
+ * engine's record says what a person's Stop did to it. Under a stopped run's note (`source`
+ * `stopped`), the confirmed stops come first, together on one line ("Stopped with it: …"), then
+ * each other outcome on a line of its own. Beside a run that completed or failed instead (`ended`),
+ * each run has its own line, the confirmed stops first, each saying that run stopped, and nothing
+ * says the run itself was stopped. Within each group the runs are in the order they were started. Each
+ * run is the task it started, so two of one bot's are two runs. `nameOf` takes a bot id; a bot with
+ * no name there is "another bot", never its id.
+ */
+export function handoffLines(
+  handoffs: NonNullable<Run["handoffs"]>,
+  nameOf: (id: string) => string | null | undefined,
+  source: "stopped" | "ended" = "stopped",
+): HandoffLine[] {
+  const name = (id: string, first: boolean) =>
+    nameOf(id)?.trim() || (first ? "Another bot" : "another bot");
+  const confirmed = handoffs.filter((each) => each.stop === "stopped");
+  const lines: HandoffLine[] = [];
+  if (source === "stopped" && confirmed.length > 0) {
+    lines.push({
+      stopped: confirmed.map(({ taskId, botId }) => ({
+        taskId,
+        botId,
+        text: `${name(botId, false)}'s run for this message`,
+      })),
+    });
+  }
+  const others = handoffs.filter((each) => each.stop !== "stopped");
+  for (const { taskId, botId, stop } of source === "stopped" ? others : [...confirmed, ...others]) {
+    const say = (text: string) => lines.push({ text, stop, taskId, botId });
+    if (stop === "stopped") say(`${name(botId, true)}'s run for this message stopped.`);
+    if (stop === "pending") say(`Asked ${name(botId, false)} to stop.`);
+    if (stop === "cancelled")
+      say(`Cancelled ${name(botId, false)}'s run for this message before it started.`);
+    if (stop === "finished") say(`${name(botId, true)}'s run for this message had already ended.`);
+    if (stop === "refused") say(`Couldn't stop ${name(botId, false)}'s run for this message.`);
+    if (stop === "uncertain")
+      say(`Couldn't confirm whether ${name(botId, false)}'s run for this message stopped.`);
+  }
+  return lines;
+}
+
+/** The lines as words: the confirmed stops' line joined as a sentence. */
+export function handoffWords(lines: readonly HandoffLine[]): string[] {
+  return lines.map((line) =>
+    "stopped" in line
+      ? `Stopped with it: ${listed(line.stopped.map((each) => each.text))}.`
+      : line.text,
+  );
+}
+
+/**
+ * One handoff line: the confirmed stops together, each run's words with the task it started and its
+ * bot's id ("Stopped with it: …"), or one run's outcome, as the engine's record says it, with its
+ * words, its task and its bot's id. The task tells two runs of one bot apart; it is never shown.
+ */
+export type HandoffLine =
+  | { stopped: { taskId: string; botId: string; text: string }[] }
+  | { text: string; stop: HandoffStop; taskId: string; botId: string };
 
 /**
  * A steer of a stopped run left for the gateway and never showed as taken in: the gateway may

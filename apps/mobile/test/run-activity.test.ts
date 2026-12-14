@@ -1,21 +1,21 @@
+// A run's actions as one line above its reply on iPhone, and opened where each call stood, from
+// plain fixtures of core's run model: the runs, their calls and the rows around them.
+
 import {
-  applyAgentEvent,
   callFromStep,
-  applyApprovalRequested,
-  normalizeApprovals,
-  parseExecApproval,
   emptyActivity,
-  mapHistory,
   newRun,
-  RawTable,
+  type Step,
   type Task,
   type Transcript,
+  type TranscriptBlock,
 } from "@clawtrate/core";
 import { expect, it } from "vitest";
 import { withOutgoing } from "../src/presentation/outbox.ts";
 import { withQuestions, type ChatShownRow } from "../src/presentation/questions.ts";
-import { withRunActivity } from "../src/presentation/run-activity.ts";
+import { runUnfolds, withRunActivity, type ActivityRow } from "../src/presentation/run-activity.ts";
 import { chatRows } from "../src/transcript.ts";
+import { said, stepText, toolStep } from "./fixtures/run-model.ts";
 
 const TASK: Task = {
   key: "agent:otto:survey",
@@ -29,10 +29,10 @@ const TASK: Task = {
 };
 const LINK = { connected: true, closed: false };
 const run = newRun("survey", { state: "running", origin: "gateway", bound: true }, 1_000);
-const items = mapHistory([
-  { role: "user", content: "What did you find?" },
-  { role: "assistant", content: "The file is ready." },
-]);
+const items = [
+  said("user", "row-0:0", "What did you find?"),
+  said("assistant", "row-1:1", "The file is ready.", { runless: true }),
+];
 
 function transcript(extra: Partial<Transcript>): Transcript {
   return {
@@ -64,41 +64,68 @@ function project(t: Transcript, open = false) {
   );
 }
 
-const event = (stream: string, data: object, ts: number) => ({
-  runId: run.id,
-  sessionKey: TASK.key,
-  stream,
-  data,
-  seq: ts,
-  ts,
+/** A call `id` of `name` the run started at `at`, on a file named after it unless it is `exec`. */
+const call = (id: string, at: number, name = "read", fields: Partial<Step> = {}): Step => {
+  const args =
+    name === "exec" ? { command: "pwd" } : name === "ask_user" ? { questions: [] } : null;
+  const path = `${id}.md`;
+  return toolStep(id, name, {
+    startedAt: at,
+    args: args ?? { path },
+    ...(args ? {} : { files: { paths: [path], changed: null, created: null } }),
+    ...(name === "ask_user" ? { title: "Ask User" } : {}),
+    ...fields,
+  });
+};
+/** The call `id`, done at `at`. */
+const done = (id: string, from: number, at: number): Step =>
+  call(id, from, "read", { status: "done", endedAt: at, result: stepText(""), details: null });
+/** The run in `t`, its calls `steps`. */
+const withCalls = (t: Transcript, ...steps: Step[]): Transcript => ({
+  ...t,
+  runs: t.runs.map((each) => ({ ...each, steps })),
 });
+/** A row of the run's calls, as history holds it. */
+const callsRow = (at: number, ...ids: string[]) =>
+  said(
+    "assistant",
+    "row-1:1",
+    ids.map((id): TranscriptBlock => ({
+      kind: "tool-call",
+      callId: id,
+      name: "read",
+      argumentsText: JSON.stringify({ path: `${id}.md` }, null, 2),
+      result: null,
+    })),
+    { timestamp: at, runless: true },
+  );
 
 it("F-662: one completed summary counts calls and keeps the reply, results and run ending visible", () => {
-  const raw = new RawTable();
-  const activity = [
-    event("lifecycle", { phase: "start", startedAt: 1_000 }, 1_000),
-    event(
-      "tool",
-      { phase: "start", name: "read", toolCallId: "a", args: { path: "notes.md" } },
-      2_000,
-    ),
-    event("tool", { phase: "result", name: "read", toolCallId: "a", result: "Notes" }, 3_000),
-    event(
-      "tool",
-      { phase: "start", name: "write", toolCallId: "b", args: { path: "summary.md" } },
-      4_000,
-    ),
-    event("tool", { phase: "result", name: "write", toolCallId: "b", isError: true }, 5_000),
-    event(
-      "lifecycle",
-      { phase: "error", endedAt: 41_000, error: "The model stopped.", executionSettled: true },
-      41_000,
-    ),
-  ].reduce(
-    (state, frame) =>
-      applyAgentEvent(state, frame, { sessionKey: TASK.key, now: frame.ts, raw }).activity,
-    { ...emptyActivity, runs: [run] },
-  );
+  // The run read a file, failed to write another, and then failed.
+  const activity = {
+    ...emptyActivity,
+    runs: [
+      {
+        ...run,
+        state: "failed" as const,
+        reportedStartAt: 1_000,
+        endedAt: 41_000,
+        error: { message: "The model stopped.", kind: "failed" as const },
+        steps: [
+          { ...done("notes", 2_000, 3_000), id: "tool:a", toolCallId: "a" },
+          call("b", 4_000, "write", {
+            status: "failed",
+            endedAt: 5_000,
+            result: stepText(""),
+            error: "The tool reported an error.",
+            args: { path: "summary.md" },
+            files: { paths: ["summary.md"], changed: false, created: false },
+            details: null,
+          }),
+        ],
+      },
+    ],
+  };
   const t = transcript({
     ...activity,
     items: [
@@ -124,82 +151,15 @@ it("F-662: one completed summary counts calls and keeps the reply, results and r
   expect(rows.indexOf(summary!)).toBeLessThan(rows.findIndex((row) => row.kind === "bot"));
 });
 
-const startTool = (id: string, ts: number, name = "read") =>
-  event(
-    "tool",
-    {
-      phase: "start",
-      name,
-      toolCallId: id,
-      args: name === "exec" ? { command: "pwd" } : { path: `${id}.md` },
-    },
-    ts,
-  );
-
-function feed(t: Transcript, ...events: ReturnType<typeof event>[]) {
-  const raw = new RawTable();
-  return events.reduce(
-    (state, frame) => ({
-      ...state,
-      ...normalizeApprovals(
-        applyAgentEvent(state, frame, { sessionKey: TASK.key, now: frame.ts, raw }).activity,
-      ),
-    }),
-    t,
-  );
-}
-
-it.each(["lifecycle", "record"])(
-  "F-663: pending approval stays visible when %s arrives first",
-  (first) => {
-    const initial = feed(
-      transcript({ items: [items[0]!], runs: [{ ...run, anchorItemId: items[0]!.id }] }),
-      startTool("command", 2_000, "exec"),
-    );
-    const wait = event("lifecycle", { phase: "waiting-approval" }, 3_000);
-    const approval = parseExecApproval({
-      id: "approval",
-      request: {
-        command: "pwd",
-        sessionKey: TASK.key,
-        runId: run.id,
-        toolCallId: "command",
-      },
-      createdAtMs: 3_000,
-      expiresAtMs: 60_000,
-    })!;
-    const addRecord = (state: Transcript): Transcript => ({
-      ...state,
-      ...applyApprovalRequested(state, approval),
-    });
-    const intermediate = first === "lifecycle" ? feed(initial, wait) : addRecord(initial);
-    expect(project(intermediate).filter((row) => row.kind === "approval")).toHaveLength(
-      first === "lifecycle" ? 1 : 0,
-    );
-    expect(project(intermediate).some((row) => row.kind === "action")).toBe(first === "record");
-
-    const linked = first === "lifecycle" ? addRecord(intermediate) : feed(intermediate, wait);
-    const rows = project(linked);
-    expect(rows.filter((row) => row.kind === "approval")).toHaveLength(0);
-    expect(rows.find((row) => row.kind === "action")).toMatchObject({
-      id: "command",
-      calls: [{ id: "command", status: "waiting", args: { command: "pwd" } }],
-    });
-    expect(rows.find((row) => row.kind === "activity")?.details).toEqual([]);
-  },
-);
-
 it("F-662: expanded actions stay around a question and a steer", () => {
-  const [prompt, steer] = mapHistory([
-    { role: "user", content: "Look at the notes", timestamp: 1_000 },
-    { role: "user", content: "Use the other file", timestamp: 4_000 },
-  ]);
-  const t = feed(
-    transcript({ items: [prompt!, steer!], runs: [{ ...run, anchorItemId: prompt!.id }] }),
-    startTool("before-question", 2_000),
-    startTool("question", 3_000, "ask_user"),
-    startTool("before-steer", 3_500),
-    startTool("after-steer", 5_000),
+  const prompt = said("user", "row-0:0", "Look at the notes", { timestamp: 1_000 });
+  const steer = said("user", "row-1:1", "Use the other file", { timestamp: 4_000 });
+  const t = withCalls(
+    transcript({ items: [prompt, steer], runs: [{ ...run, anchorItemId: prompt.id }] }),
+    call("before-question", 2_000),
+    call("question", 3_000, "ask_user"),
+    call("before-steer", 3_500),
+    call("after-steer", 5_000),
   );
   const user = (id: string, text: string): Extract<ChatShownRow, { kind: "user" }> => ({
     kind: "user",
@@ -209,38 +169,32 @@ it("F-662: expanded actions stay around a question and a steer", () => {
     files: [],
   });
   const rows: ChatShownRow[] = [
-    user(prompt!.id, "Look at the notes"),
+    user(prompt.id, "Look at the notes"),
     { kind: "asked", id: "question", title: "Asking you a question", question: "Which file?" },
-    { ...user(steer!.id, "Use the other file"), steered: true },
+    { ...user(steer.id, "Use the other file"), steered: true },
     chatRows(TASK, t, "Otto", 6_000, LINK).find((row) => row.kind === "running")!,
   ];
   const shown = (open: boolean) =>
     withRunActivity(rows, t, true, callFromStep, undefined, () => open);
-  expect(shown(false).map((row) => row.id)).toEqual([prompt!.id, run.id, "question", steer!.id]);
+  expect(shown(false).map((row) => row.id)).toEqual([prompt.id, run.id, "question", steer.id]);
   expect(shown(true).map((row) => row.id)).toEqual([
-    prompt!.id,
+    prompt.id,
     run.id,
     "before-question",
     "question",
     "before-steer",
-    steer!.id,
+    steer.id,
     "after-steer",
   ]);
 });
 
 it("F-662: inserts an earlier live call before the same run's later history call", () => {
-  const [prompt, historyCall] = mapHistory([
-    { role: "user", content: "Read the notes", timestamp: 1_000 },
-    {
-      role: "assistant",
-      timestamp: 5_000,
-      content: [{ type: "toolCall", id: "later", name: "read", arguments: { path: "later.md" } }],
-    },
-  ]);
-  const t = feed(
-    transcript({ items: [prompt!, historyCall!], runs: [{ ...run, anchorItemId: prompt!.id }] }),
-    startTool("earlier", 2_000),
-    startTool("later", 4_000),
+  const prompt = said("user", "row-0:0", "Read the notes", { timestamp: 1_000 });
+  const historyCall = callsRow(5_000, "later");
+  const t = withCalls(
+    transcript({ items: [prompt, historyCall], runs: [{ ...run, anchorItemId: prompt.id }] }),
+    call("earlier", 2_000),
+    call("later", 4_000),
   );
   expect(
     project(t, true)
@@ -257,27 +211,13 @@ it("F-662: inserts an earlier live call before the same run's later history call
 });
 
 it("F-662: a live call between two adjacent calls from history opens between them", () => {
-  const [prompt, historyCalls] = mapHistory([
-    { role: "user", content: "Read the notes", timestamp: 1_000 },
-    {
-      role: "assistant",
-      timestamp: 5_000,
-      content: ["first", "last"].map((id) => ({
-        type: "toolCall",
-        id,
-        name: "read",
-        arguments: { path: `${id}.md` },
-      })),
-    },
-  ]);
-  const t = feed(
-    transcript({ items: [prompt!, historyCalls!], runs: [{ ...run, anchorItemId: prompt!.id }] }),
-    startTool("first", 2_000),
-    event("tool", { phase: "result", name: "read", toolCallId: "first", result: "Read" }, 2_500),
-    startTool("middle", 3_000),
-    event("tool", { phase: "result", name: "read", toolCallId: "middle", result: "Read" }, 3_500),
-    startTool("last", 4_000),
-    event("tool", { phase: "result", name: "read", toolCallId: "last", result: "Read" }, 4_500),
+  const prompt = said("user", "row-0:0", "Read the notes", { timestamp: 1_000 });
+  const historyCalls = callsRow(5_000, "first", "last");
+  const t = withCalls(
+    transcript({ items: [prompt, historyCalls], runs: [{ ...run, anchorItemId: prompt.id }] }),
+    done("first", 2_000, 2_500),
+    done("middle", 3_000, 3_500),
+    done("last", 4_000, 4_500),
   );
   expect(
     chatRows(TASK, t, "Otto", 6_000, LINK)
@@ -292,9 +232,9 @@ it("F-662: a live call between two adjacent calls from history opens between the
 });
 
 it("F-662: before the prompt loads, the disclosure is already above that run's reply", () => {
-  const t = feed(
+  const t = withCalls(
     transcript({ items: [], runs: [{ ...run, anchorItemId: items[0]!.id, text: "Here it is." }] }),
-    startTool("read", 2_000),
+    call("read", 2_000),
   );
   const relevant = (state: Transcript) =>
     project(state)
@@ -317,4 +257,30 @@ it("F-081: a reply streaming without steps leaves its status below the bubble", 
       running: { kind: "running" },
     });
   }
+});
+
+it("F-090: a run line with no kept actions and nothing reported doesn't unfold; a model or an effort does", () => {
+  const line = (model: string | null, effort?: string): ActivityRow => ({
+    kind: "activity",
+    id: run.id,
+    details: [],
+    running: null,
+    text: "Worked · 1 action",
+    finished: {
+      kind: "run-line",
+      id: `run-line:${run.id}`,
+      runId: run.id,
+      head: "Worked · 1 action",
+      failed: null,
+      problems: "",
+      text: "Worked · 1 action",
+      model,
+      ...(effort ? { effort } : {}),
+    },
+  });
+  expect(runUnfolds(line(null), null)).toBe(false);
+  expect(runUnfolds(line("scripted/dev-1"), null)).toBe(true);
+  // The task's effort, when the run recorded none of its own.
+  expect(runUnfolds(line(null), "high")).toBe(true);
+  expect(runUnfolds(line(null, "low"), null)).toBe(true);
 });

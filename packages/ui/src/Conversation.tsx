@@ -3,13 +3,21 @@ import type {
   Bot,
   ConnectionState,
   DiscoveryState,
+  GatewayStamp,
   HostInfo,
   Run,
   Task,
   Transcript,
   TranscriptItem,
 } from "@clawtrate/core";
-import { WayInRow } from "./OtherComputer.tsx";
+import { OTHER_WORDS, SavedWait, syncHold, WayInRow } from "./OtherComputer.tsx";
+import { confirmedNow, reconnectHold, type Confirmations } from "./reconnect-hold.ts";
+import {
+  adoptLegacyDraft,
+  draftScopeOf,
+  perEngineSince,
+  provenLegacyScope,
+} from "./legacy-drafts.ts";
 import {
   browserUse,
   cutRow,
@@ -22,12 +30,14 @@ import {
   LIVE_UPDATES_NOT_STARTED,
   noReplyWords,
   saidErrorRows,
+  starterAsk,
   unansweredMessage,
   updateNoticeLine,
   updateNoticeScope,
   userMessageAfter,
 } from "@clawtrate/core";
 import { refreshNoteWords } from "./StatusStrip.tsx";
+import { useMachineChange } from "./machine-change.ts";
 import {
   changesHere,
   recordedRunEffort,
@@ -54,9 +64,18 @@ import { AccessBar } from "./AccessBar.tsx";
 import { onReadingSent, useReadingAsk } from "./work/reading-ask.ts";
 import { NameLine } from "./bots/NameLine.tsx";
 import { JobLine } from "./bots/JobLine.tsx";
+import { offerScope } from "./bots/setup-offers.ts";
 import { NewBotLines } from "./bots/NewBotLine.tsx";
-import { askWords, JOB_ROW, notAskedWords, type SetupAsk } from "./bots/setup-ask.ts";
-import { useClawtrateState, useCommand } from "./bridge.tsx";
+import {
+  askWords,
+  JOB_ROW,
+  notAskedWords,
+  readBotJob,
+  useSavedJob,
+  type SetupAsk,
+} from "./bots/setup-ask.ts";
+import { useAnnouncer } from "./announcer.ts";
+import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
 import { Avatar, Presence } from "./Avatar.tsx";
 import {
   CardScope,
@@ -69,13 +88,16 @@ import {
 import { Composer, reachable, type NeedsYou, type Notice } from "./Composer.tsx";
 import { takeCardArrival } from "./notify.ts";
 import {
+  callsWithoutRow,
   currentRun,
   heldByEngine,
   earlierPlace,
   historyEnding,
+  nextRunRow,
   lifecycleWords,
   outgoingBubbles,
   resentCopies,
+  sendingLineFor,
   statusLineFor,
   steersOutside,
   type StatusLineView,
@@ -83,6 +105,7 @@ import {
 import { IncompleteCaption, OutgoingBubble, RunEnding, RunReply } from "./LiveTurn.tsx";
 import {
   ActionScope,
+  ReplyUpdates,
   ItemFeed,
   RunFeed,
   RunLine,
@@ -110,9 +133,26 @@ import {
 import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
 import { SentFiles } from "./SentFiles.tsx";
 import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
+import { ReplyFiles, type RequestFile } from "./ReplyFiles.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
+
+/** No task confirmed: a conversation drawn without the shell's confirmations. */
+const NO_CONFIRMATIONS: Confirmations = new Map();
+
+/** When drafts were first kept per engine on this device; never, when storage can't say. */
+let perEngine: number | null = null;
+const draftsPerEngineSince = () => {
+  if (perEngine === null) {
+    try {
+      perEngine = perEngineSince(localStorage, Date.now());
+    } catch {
+      perEngine = Number.NEGATIVE_INFINITY;
+    }
+  }
+  return perEngine;
+};
 
 /**
  * One transcript item. Your message is a bubble; the bot's item is its
@@ -137,7 +177,16 @@ function Turn({
   const role = item.role === "user" ? "user" : "assistant";
   const time = item.timestamp === null ? undefined : fullDate(item.timestamp);
   return (
-    <div className="turn" data-role={role} data-item={item.id} data-testid="transcript-turn">
+    <div
+      className="turn"
+      data-role={role}
+      data-item={item.id}
+      // A turn with words: one a machine's kept view keeps, so a reader's place can be held by it.
+      data-words={
+        item.blocks.some((block) => block.kind === "text" && block.text !== "") || undefined
+      }
+      data-testid="transcript-turn"
+    >
       <ReplyQuote item={item} />
       {role === "assistant" ? (
         <>
@@ -202,18 +251,76 @@ function Turn({
 export { cutRow, echoesError, heldByEngine, historyEnding };
 
 /**
- * The conversation's heading: a task's title, or in the bot's main conversation the bot's name,
- * for screen readers only, since the header already names the bot (docs/design/bot-opens-main.md).
+ * The conversation's one heading while a task is open: a task's title, or in the bot's main
+ * conversation the bot's name, for screen readers only, since the header already names the bot
+ * (docs/design/bot-opens-main.md). Drawn once for the task, first in its transcript, whatever
+ * state the conversation is in (`TaskTranscript`): the same heading from loading to empty to its
+ * first message, so focus on it stays and nothing reads it again. A task's title shows where its
+ * messages do (`shown`); elsewhere only a screen reader has it, as the state's words show instead.
  */
-function TaskHeading({ task, bot }: { task: Task; bot: Bot }) {
-  return task.isMain === true ? (
-    <h1 className="task-line visually-hidden" tabIndex={-1}>
-      {bot.name}
+function TaskHeading({ task, bot, shown }: { task: Task; bot: Bot; shown: boolean }) {
+  const main = task.isMain === true;
+  return (
+    <h1 className={shown && !main ? "task-line" : "task-line visually-hidden"} tabIndex={-1}>
+      {main ? bot.name : task.title}
     </h1>
-  ) : (
-    <h1 className="task-line" tabIndex={-1}>
-      {task.title}
-    </h1>
+  );
+}
+
+/**
+ * An open task's transcript, kept through every state of its conversation: its scroller, its
+ * column and its heading first in it, with the state drawn after the heading. The messages
+ * (`normal`) make it the Transcript region the reader scrolls and tabs to; while loading, its
+ * column says so; a state with nothing to read (`empty`) lays out as if the column weren't there.
+ */
+function TaskTranscript({
+  task,
+  bot,
+  state,
+  status,
+  wrap,
+  children,
+}: {
+  task: Task;
+  bot: Bot;
+  state: "normal" | "loading" | "empty";
+  status: string | undefined;
+  wrap: (element: HTMLDivElement | null) => void;
+  children: ReactNode;
+}) {
+  const normal = state === "normal";
+  // Leaving the messages, the scroller lets go of where they were followed or read to, before the
+  // state is drawn: its floor and its scroll would keep a long chat's height and put the state,
+  // and what it offers, above the view. The messages, when they come back, put themselves.
+  const scroller = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!element || normal) return;
+    element.style.removeProperty("--follow-floor");
+    element.scrollTop = 0;
+  }, [normal]);
+  return (
+    <div className="transcript-wrap" ref={wrap}>
+      <div
+        ref={scroller}
+        className="transcript"
+        tabIndex={normal ? 0 : undefined}
+        role={normal ? "region" : undefined}
+        aria-label={normal ? "Transcript" : undefined}
+        data-testid="transcript"
+        data-status={normal ? status : undefined}
+      >
+        <div
+          className="transcript-inner"
+          data-empty={state === "empty" || undefined}
+          aria-busy={state === "loading" || undefined}
+          aria-label={state === "loading" ? "Loading conversation" : undefined}
+        >
+          <TaskHeading task={task} bot={bot} shown={state !== "empty"} />
+          {children}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -338,6 +445,16 @@ function caretTop(caret: Caret): number | null {
   return rect.height > 0 ? rect.top : null;
 }
 
+/** How long after the reader stops scrolling their place goes to the host. */
+const PLACE_WAIT_MS = 400;
+
+/** Where a transcript's reading line is drawn: just under the band at its top. */
+function readingLine(element: HTMLElement): number {
+  const inner = element.firstElementChild;
+  const band = inner ? Number.parseFloat(getComputedStyle(inner).paddingTop) || 0 : 0;
+  return element.getBoundingClientRect().top + band;
+}
+
 /**
  * The reader's place survives a change of width: opening, closing, docking or
  * undocking Work, or resizing the window, late reflows such as fonts
@@ -423,6 +540,7 @@ function TranscriptView({
   note,
   liveOptions,
   onAnnounce,
+  wrap,
 }: {
   task: Task;
   bot: Bot;
@@ -430,6 +548,8 @@ function TranscriptView({
   note: ReactNode;
   liveOptions: LiveOptions;
   onAnnounce: (text: string) => void;
+  /** The task's transcript's wrap, kept through its states (`TaskTranscript`). */
+  wrap: HTMLDivElement | null;
 }) {
   const reading = useReading();
   const { bots, tasksByBot, connection, openclawUpdating, discovery } = useClawtrateState();
@@ -480,6 +600,20 @@ function TranscriptView({
       ]),
     );
   }, [recorded, transcript.runs, task.key, task.botId, task.sessionId, connection]);
+  // An update someone answered or reacted to stays in view. Index these once per
+  // transcript instead of rebuilding the reply thread for each candidate message.
+  const responded = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of transcript.items) {
+      if (item.replyTo) ids.add(item.replyTo.id);
+      for (const block of item.blocks)
+        if (block.kind === "text" && block.replyToId) ids.add(block.replyToId);
+    }
+    for (const pending of transcript.outbox) if (pending.replyToId) ids.add(pending.replyToId);
+    for (const [id, reactions] of Object.entries(transcript.reactions ?? {}))
+      if (reactions.length) ids.add(id);
+    return ids;
+  }, [transcript.items, transcript.outbox, transcript.reactions]);
   // The thread open over the transcript, and what opened it, for focus to go back to.
   const [thread, setThread] = useState<{ messageId: string; from: HTMLElement | null } | null>(
     null,
@@ -514,7 +648,13 @@ function TranscriptView({
     nothingNewFor,
   });
   const items = transcript.items;
-  const scroller = useRef<HTMLDivElement>(null);
+  // The task's scroller, kept through its states (`TaskTranscript`), found from this view's own
+  // mark in it before anything else here reads it.
+  const scroller = useRef<HTMLDivElement | null>(null);
+  const mark = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    scroller.current = mark.current?.closest<HTMLDivElement>(".transcript") ?? null;
+  }, []);
   // The view, while at the end, follows any change to what is drawn: its count or its last item.
   // "Jump to latest" goes by the last item, by the gateway's id of the message it shows, or else
   // its identity, never a count: a row pushed off the top of a full page, even a merged turn's
@@ -522,7 +662,11 @@ function TranscriptView({
   const contentSize = `${items.length}:${itemIdentity(items.at(-1)?.id)}:${live.signature}`;
   // A skill note, folded or not, and a failed run's hidden error row are not new activity (F-560, #1277).
   const activity = `${activitySignature(items, live.echoes, live.signature)}`;
-  const [atEnd, setAtEnd] = useState(true);
+  // The kept view of this chat opens where its reader was (`ConnectionState.saved`), not at the end.
+  const [opensAt] = useState(() =>
+    connection.saved?.tasks.includes(task.key) ? (connection.saved.place ?? null) : null,
+  );
+  const [atEnd, setAtEnd] = useState(opensAt === null);
   const [seenActivity, setSeenActivity] = useState(activity);
   const [now] = useState(() => Date.now());
   const newActivity = !atEnd && activity !== seenActivity;
@@ -530,7 +674,7 @@ function TranscriptView({
   // Whether the view follows the end, and where it last put the end. A scroll
   // the reader did not make (the content grew under a followed end) keeps
   // following; only the reader moving up stops it.
-  const following = useRef(true);
+  const following = useRef(opensAt === null);
   const followTop = useRef<number | null>(null);
   // The transcript's floor (its ::after) keeps the scrollable area at least one
   // view below where the end was put, so the browser never clamps the scroll
@@ -643,9 +787,75 @@ function TranscriptView({
     if (!loadingEarlier) askEarlier(true);
   }, [askEarlier, loadingEarlier]);
 
+  // On another machine's engine, where the reader is goes to the host once they stop scrolling: the
+  // message at the reading line and how far its top is from it, or the end.
+  const otherMachine = connection.otherComputer?.current === true;
+  const placeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const placeSent = useRef("");
+  const report = useCallback(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const line = readingLine(element);
+    // The turn with words at the reading line, else the nearest one above it (a tool's turn, or a
+    // line, isn't kept), else the first below.
+    const turns = following.current
+      ? []
+      : [...element.querySelectorAll<HTMLElement>("[data-item][data-words]")].filter((node) =>
+          node.checkVisibility(),
+        );
+    const at = turns.findIndex((node) => node.getBoundingClientRect().bottom > line + 1);
+    const turn =
+      at < 0
+        ? turns.at(-1)
+        : at > 0 && turns[at]!.getBoundingClientRect().top > line
+          ? turns[at - 1]
+          : turns[at];
+    const place = turn
+      ? { item: turn.dataset.item!, offset: Math.round(turn.getBoundingClientRect().top - line) }
+      : { item: null, offset: 0 };
+    const said = JSON.stringify(place);
+    if (said === placeSent.current) return;
+    placeSent.current = said;
+    void send({ type: "keepPlace", key: task.key, ...place }).catch(() => {});
+  }, [send, task.key]);
+  const keepPlace = useCallback(() => {
+    clearTimeout(placeTimer.current);
+    placeTimer.current = undefined;
+    if (!otherMachine) return;
+    placeTimer.current = setTimeout(() => {
+      placeTimer.current = undefined;
+      report();
+    }, PLACE_WAIT_MS);
+  }, [otherMachine, report]);
+  // Leaving the task before the wait is over: the place goes now, measured before the chat is
+  // taken down.
+  const reportNow = useRef(report);
+  useLayoutEffect(() => {
+    reportNow.current = report;
+  }, [report]);
+  useLayoutEffect(
+    () => () => {
+      if (placeTimer.current === undefined) return;
+      clearTimeout(placeTimer.current);
+      placeTimer.current = undefined;
+      reportNow.current();
+    },
+    [],
+  );
+
+  // The scroller is the task's own, kept through its states: its scrolls come here while it is read.
+  const onScrollRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const scrolled = () => onScrollRef.current();
+    element.addEventListener("scroll", scrolled, { passive: true });
+    return () => element.removeEventListener("scroll", scrolled);
+  }, []);
   const onScroll = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
+    keepPlace();
     fromEnd.current = element.scrollHeight - element.scrollTop;
     askEarlier(false);
     const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
@@ -657,7 +867,10 @@ function TranscriptView({
     following.current = near;
     setAtEnd(near);
     if (near) setSeenActivity(activity);
-  }, [activity, toEnd, pinAt, askEarlier]);
+  }, [activity, toEnd, pinAt, askEarlier, keepPlace]);
+  useEffect(() => {
+    onScrollRef.current = onScroll;
+  }, [onScroll]);
 
   // Show all draws a message's rest below where the reader is: their place stays (#1257).
   const holdPlace = useCallback(() => {
@@ -688,6 +901,19 @@ function TranscriptView({
     if (atEnd) follow();
   }, [contentSize, atEnd, follow]);
 
+  // Opened where the reader of the kept view was: that message at the reading line, as far from it as
+  // it was; the window's start when the kept window no longer holds it. The place is held from here.
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (!element || opensAt === null) return;
+    const turn = element.querySelector(`[data-item="${CSS.escape(opensAt.item)}"]`);
+    const fold = turn?.closest<HTMLDetailsElement>(".reply-updates");
+    if (fold) fold.open = true;
+    if (turn === null) element.scrollTop = 0;
+    else
+      element.scrollTop += turn.getBoundingClientRect().top - readingLine(element) - opensAt.offset;
+    pinAt(null);
+  }, [opensAt, pinAt]);
   useHoldPlace(scroller, following, follow);
 
   // A centred stamp before the first message, and wherever more than ten
@@ -711,9 +937,23 @@ function TranscriptView({
       );
     }
   };
-  for (const item of items) {
+  // A completed run may have several progress messages before the answer. Only adjacent
+  // rows in the same time block can join. A steer, a timestamp or a model change breaks it.
+  const finished = new Set(
+    commandsShown || thinkingShown
+      ? []
+      : transcript.runs
+          .filter((run) => run.state === "completed" && run.textComplete && !run.error)
+          .map((run) => run.id),
+  );
+  let earlier: TranscriptItem[] = [];
+  for (const [index, item] of items.entries()) {
+    const start = rows.length;
     // A skill note folded into its run's line is drawn there (F-560).
-    if (live.folded.has(item.id)) continue;
+    if (live.folded.has(item.id)) {
+      earlier = [];
+      continue;
+    }
     if (item.role === "user") {
       // What ended the turn before this message sits under that turn: above the time
       // that introduces this message, which is not when that turn's work happened.
@@ -735,6 +975,33 @@ function TranscriptView({
       );
     }
     if (at !== null) previous = at;
+    if (start !== rows.length || earlier.at(-1)?.runId !== item.runId) earlier = [];
+    if (
+      item.role === "assistant" &&
+      item.runId &&
+      finished.has(item.runId) &&
+      !live.echoes.has(item.id) &&
+      !live.incomplete.has(item.id)
+    ) {
+      const next = items[index + 1];
+      if (next?.role === "assistant" && next.runId === item.runId) earlier.push(item);
+      else {
+        if (earlier.length >= 2) {
+          const messages = rows.splice(-earlier.length);
+          rows.push(
+            <ReplyUpdates
+              key={`updates-${item.id}`}
+              earlier={earlier}
+              final={item}
+              responded={responded}
+            >
+              {messages}
+            </ReplyUpdates>,
+          );
+        }
+        earlier = [];
+      }
+    } else earlier = [];
     const updateLine = updateNoticeLine(item, task.key, noticeScope);
     rows.push(
       <CardSlot key={item.id} item={item}>
@@ -766,103 +1033,144 @@ function TranscriptView({
   changeLines(Infinity);
 
   return (
-    <div className="transcript-wrap">
-      <div
-        className="transcript"
-        ref={scroller}
-        onScroll={onScroll}
-        tabIndex={0}
-        role="region"
-        aria-label="Transcript"
-        data-testid="transcript"
-        data-status={transcript.status}
-      >
-        <div className="transcript-inner">
-          <CardScope taskKey={task.key} transcript={transcript}>
-            <ActionScope
-              taskKey={task.key}
-              transcript={transcript}
-              engineRuns={live.engineRuns}
-              lost={!liveOptions.current}
-              readOnly={!liveOptions.interactive}
-              effort={task.effort ?? null}
-              runEfforts={runEfforts}
-              ctx={reading}
-            >
+    <>
+      <CardScope taskKey={task.key} transcript={transcript}>
+        <ActionScope
+          taskKey={task.key}
+          transcript={transcript}
+          engineRuns={live.engineRuns}
+          lost={!liveOptions.current}
+          readOnly={!liveOptions.interactive}
+          effort={task.effort ?? null}
+          runEfforts={runEfforts}
+          ctx={reading}
+        >
+          <WholeReadsProvider reads={wholeReads}>
+            <MessageProvider env={messageEnv}>
+              {starter && <StartedLine starter={starter} onOpen={openTask} />}
+              <TaskContext task={task} />
+              {note}
+              <EarlierNotShown transcript={transcript} loading={loadingEarlier} />
+              {rows}
+              <BudgetLine bot={bot} />
+              <TrailingCards except={live.drawsCards} />
+              {live.foot}
+              {/* Where this view is in the task's transcript: never drawn, never read. */}
+              <span hidden ref={mark} />
+            </MessageProvider>
+          </WholeReadsProvider>
+        </ActionScope>
+      </CardScope>
+      {/* After the scroller, in the transcript's own wrap, as they always were. */}
+      {wrap !== null &&
+        createPortal(
+          <>
+            {thread && (
               <WholeReadsProvider reads={wholeReads}>
                 <MessageProvider env={messageEnv}>
-                  <TaskHeading task={task} bot={bot} />
-                  {starter && <StartedLine starter={starter} onOpen={openTask} />}
-                  <TaskContext task={task} />
-                  {note}
-                  <EarlierNotShown transcript={transcript} loading={loadingEarlier} />
-                  {rows}
-                  <BudgetLine bot={bot} />
-                  <TrailingCards except={live.drawsCards} />
-                  {live.foot}
+                  <ThreadView
+                    messageId={thread.messageId}
+                    onClose={() => {
+                      const from = thread.from;
+                      setThread(null);
+                      requestAnimationFrame(() => from?.focus());
+                    }}
+                  />
                 </MessageProvider>
               </WholeReadsProvider>
-            </ActionScope>
-          </CardScope>
-        </div>
-      </div>
-      {thread && (
-        <WholeReadsProvider reads={wholeReads}>
-          <MessageProvider env={messageEnv}>
-            <ThreadView
-              messageId={thread.messageId}
-              onClose={() => {
-                const from = thread.from;
-                setThread(null);
-                requestAnimationFrame(() => from?.focus());
-              }}
-            />
-          </MessageProvider>
-        </WholeReadsProvider>
-      )}
-      {live.needsYou && !atEnd ? (
-        <button
-          type="button"
-          className="jump-latest"
-          data-state="needs-you"
-          onClick={() => live.onReview()}
-          data-testid="jump-latest"
-        >
-          <span className="glyph" data-state="waiting" aria-hidden="true" />
-          <span>Needs you</span>
-          <ArrowDownIcon />
-        </button>
-      ) : live.status && !atEnd ? (
-        <button
-          type="button"
-          className="jump-latest"
-          data-state="live"
-          onClick={jumpToLatest}
-          data-testid="jump-latest"
-          aria-label={`Jump to latest: ${live.status.phrase}`}
-        >
-          <Presence bot={live.bot} state={live.status.state} badge={live.status.badge} hidden />
-          <span>{live.status.phrase}</span>
-          <ArrowDownIcon />
-        </button>
-      ) : (
-        newActivity && (
-          <button
-            type="button"
-            className="jump-latest"
-            onClick={jumpToLatest}
-            data-testid="jump-latest"
-          >
-            Jump to latest
-            <ArrowDownIcon />
-          </button>
-        )
-      )}
-    </div>
+            )}
+            {live.needsYou && !atEnd ? (
+              <button
+                type="button"
+                className="jump-latest"
+                data-state="needs-you"
+                onClick={() => live.onReview()}
+                data-testid="jump-latest"
+              >
+                <span className="glyph" data-state="waiting" aria-hidden="true" />
+                <span>Needs you</span>
+                <ArrowDownIcon />
+              </button>
+            ) : live.status && !atEnd ? (
+              <button
+                type="button"
+                className="jump-latest"
+                data-state="live"
+                onClick={jumpToLatest}
+                data-testid="jump-latest"
+                aria-label={`Jump to latest: ${live.status.phrase}`}
+              >
+                <Presence
+                  bot={live.bot}
+                  state={live.status.state}
+                  badge={live.status.badge}
+                  hidden
+                />
+                <span>{live.status.phrase}</span>
+                <ArrowDownIcon />
+              </button>
+            ) : (
+              newActivity && (
+                <button
+                  type="button"
+                  className="jump-latest"
+                  onClick={jumpToLatest}
+                  data-testid="jump-latest"
+                >
+                  Jump to latest
+                  <ArrowDownIcon />
+                </button>
+              )
+            )}
+          </>,
+          wrap,
+        )}
+    </>
   );
 }
 
-/** A state with nothing to read: its title is the screen's heading. */
+/**
+ * A main conversation with nothing in it. A starter's (F-676) says what to ask it for, while its
+ * job is still the starter's own; any other bot's, or one whose job isn't read yet, says what all do.
+ * The job is the one `JobLine` takes: read on each connection, or saved since in Settings.
+ */
+function MainEmpty({ bot, connection }: { bot: Bot; connection: ConnectionState }) {
+  const bridge = useBridge();
+  const online = connection.status === "connected";
+  const at = connection.connectedAt;
+  const [read, setRead] = useState<{
+    botId: string;
+    at: number | null;
+    job: string | null;
+    stamp: GatewayStamp;
+    since: number;
+  }>();
+  useEffect(() => {
+    if (!online) return;
+    return readBotJob(bridge, bot.id, ({ job, stamp, since }) =>
+      setRead({ botId: bot.id, at, job, stamp, since }),
+    );
+  }, [bridge, bot.id, at, online]);
+  const shown = read?.botId === bot.id && read.at === at ? read : undefined;
+  const savedJob = useSavedJob(bot.id, offerScope(shown?.stamp), shown?.since ?? 0);
+  const job = savedJob ?? shown?.job;
+  return (
+    <EmptyState
+      under
+      bot={bot}
+      title="Nothing here yet"
+      body={
+        (job && starterAsk(job, bot.name)) ?? `Ask ${bot.name} anything, or to put work in a task.`
+      }
+    />
+  );
+}
+
+/**
+ * A state with nothing to read. With no task open, its title is the screen's heading. With one
+ * open (`under`), it is drawn in the task's transcript after the task's own heading
+ * (`TaskTranscript`), and its title is a heading under that one.
+ */
 function EmptyState({
   bot,
   title,
@@ -871,9 +1179,11 @@ function EmptyState({
   children,
   job,
   note,
+  under = false,
 }: {
   bot?: Bot | undefined;
   title: string;
+  under?: boolean;
   body: string | null;
   busy?: boolean;
   children?: ReactNode;
@@ -882,25 +1192,29 @@ function EmptyState({
   /** What became of its action, under it. */
   note?: string | undefined;
 }) {
+  const empty = (
+    <div className="empty" aria-busy={busy || undefined}>
+      <div>
+        {bot && <Avatar bot={bot} />}
+        {under ? <h2 className="empty-title">{title}</h2> : <h1 tabIndex={-1}>{title}</h1>}
+        {body && <p>{body}</p>}
+        {job && (
+          <section className="empty-job" aria-label={JOB_ROW} data-testid="setup-ask-job">
+            <h2>{JOB_ROW}</h2>
+            {/* Read-only, never cut: a long one scrolls in its box, reached by keyboard too. */}
+            <p tabIndex={0}>{job}</p>
+          </section>
+        )}
+        {children && <div className="empty-actions">{children}</div>}
+        {note && <p role="alert">{note}</p>}
+      </div>
+    </div>
+  );
+  if (under) return empty;
   return (
     <div className="transcript-wrap">
       <div className="transcript" data-testid="transcript">
-        <div className="empty" aria-busy={busy || undefined}>
-          <div>
-            {bot && <Avatar bot={bot} />}
-            <h1 tabIndex={-1}>{title}</h1>
-            {body && <p>{body}</p>}
-            {job && (
-              <section className="empty-job" aria-label={JOB_ROW} data-testid="setup-ask-job">
-                <h2>{JOB_ROW}</h2>
-                {/* Read-only, never cut: a long one scrolls in its box, reached by keyboard too. */}
-                <p tabIndex={0}>{job}</p>
-              </section>
-            )}
-            {children && <div className="empty-actions">{children}</div>}
-            {note && <p role="alert">{note}</p>}
-          </div>
-        </div>
+        {empty}
       </div>
     </div>
   );
@@ -1026,6 +1340,7 @@ export function buildLive(
   );
   // A finished run with a steer history doesn't hold yet draws its ending in the foot, under it.
   const afterSteers: Run[] = [];
+  const engineRuns: Run[] = [];
   for (const run of transcript.runs) {
     if (footRuns.includes(run) || run.anchorItemId === null || resent.runs.has(run.id)) continue;
     // A finished run that history holds: its ending sits under its turn, after every message
@@ -1037,6 +1352,14 @@ export function buildLive(
       continue;
     }
     const list = endingsBefore.get(at) ?? [];
+    if (callsWithoutRow(run, transcript.items)) {
+      // No row of history draws its calls, so they come from the engine's record, in its place.
+      engineRuns.push(run);
+      drawsCards.add(run.id);
+      list.push(
+        <RunFeed key={`feed-${run.id}`} runId={run.id} reply={(each) => <RunReply run={each} />} />,
+      );
+    }
     list.push(
       <RunEnding
         key={`end-${run.id}`}
@@ -1097,7 +1420,12 @@ export function buildLive(
     );
   }
 
-  const engineRuns: Run[] = [];
+  // The live run's block and its status line end its own turn, after its own rows and above the
+  // next run's message, such as one queued behind it (#2485): not in the foot, under them.
+  const liveRun = active ?? options.leaving?.run;
+  const nextAt = liveRun ? nextRunRow(liveRun, transcript) : null;
+  const liveBlock: ReactNode[] = [];
+
   for (const run of footRuns) {
     // Where the run's block is drawn, whole, when it is not the foot's (`earlierPlace`, #1373).
     const start = foot.length;
@@ -1156,16 +1484,19 @@ export function buildLive(
       // under its own rows, in one piece.
       endingsBefore.set(to, [...(endingsBefore.get(to) ?? []), ...foot.splice(start)]);
     }
+    if (run === active && nextAt !== null) liveBlock.push(...foot.splice(start));
   }
   for (const message of outgoingBubbles(transcript)) bubble(message.id);
 
+  const statusRows = nextAt === null ? foot : liveBlock;
   let status: StatusLineView | null = null;
+  const sending = active ? null : sendingLineFor(transcript, options.connected);
   if (active) {
     status = statusLineFor(active, transcript, options);
     const running = status.callId;
     // The gateway reports a wait this tier is not sent: say so, and how to see it.
     if (active.state === "waiting" && !options.interactive) {
-      foot.push(
+      statusRows.push(
         <div className="turn-note" data-testid="read-only-wait" key={`wait-${active.id}`}>
           <span className="glyph" data-state="blocked" aria-hidden="true" />
           <p>
@@ -1176,7 +1507,7 @@ export function buildLive(
       );
     }
     signature.push(status.phrase, status.thought ?? "");
-    foot.push(
+    statusRows.push(
       <StatusLine
         key={`status-${active.id}`}
         bot={bot}
@@ -1185,8 +1516,12 @@ export function buildLive(
         actions={active.steps.filter((step) => step.kind === "tool").length}
       />,
     );
+  } else if (sending) {
+    // Your message on its way where nothing runs: its run's line takes this place once it shows.
+    signature.push(sending.phrase);
+    statusRows.push(<StatusLine key="status-sending" bot={bot} view={sending} onShow={null} />);
   } else if (options.leaving) {
-    foot.push(
+    statusRows.push(
       <LeavingStatusLine
         key={options.leaving.key}
         bot={bot}
@@ -1195,6 +1530,9 @@ export function buildLive(
       />,
     );
   }
+
+  if (nextAt !== null)
+    endingsBefore.set(nextAt, [...(endingsBefore.get(nextAt) ?? []), ...liveBlock]);
 
   const needsYou = oldestPending(transcript, options.may) !== null;
   return {
@@ -1256,7 +1594,13 @@ export function Conversation({
   onFirstBot,
   firstConversation = false,
   setupAsk = null,
+  confirmations = NO_CONFIRMATIONS,
+  machine = null,
 }: {
+  /** Each task the window saw writable and in sync on the engine (the shell's). */
+  confirmations?: Confirmations;
+  /** The engine or gateway last verified, by its id (the shell's): another is another machine. */
+  machine?: string | null;
   task: Task | null;
   bot: Bot | undefined;
   taskCount: number;
@@ -1320,6 +1664,8 @@ export function Conversation({
   // The computer button: once the task used the browser tool; its dot while a call runs (F-139).
   const computerUse = browserUse(transcript);
   const sectionRef = useRef<HTMLElement>(null);
+  // The open task's transcript's wrap, kept through its states (`TaskTranscript`).
+  const [transcriptWrap, setTranscriptWrap] = useState<HTMLDivElement | null>(null);
   // A file of this task in the reading view: its composer floats over the view (rule 6). The
   // composer is drawn once, into an element of its own that moves between its place here and the
   // view's slot, so it is never rebuilt: its files, chips, menu and focus stay as they were.
@@ -1330,6 +1676,7 @@ export function Conversation({
     return host;
   });
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const requestFile = useRef<RequestFile>(null);
   const composerPlace = useRef<HTMLDivElement>(null);
   // After a question from the view, the composer has focus once it is back in its place here.
   const focusAfterAsk = useRef(false);
@@ -1393,6 +1740,49 @@ export function Conversation({
   // gateway yet (docs/design/bot-opens-main.md).
   const firstRun = !!onFirstBot && (!task || (task.isMain === true && taskCount === 0));
   // The bot's main conversation is the bot: its name alone. A task adds its title.
+  // The view kept of the machine, shown while it answers: Send waits until this task's own read.
+  const { saved } = connection;
+  // Each task this window saw writable and in sync on the engine, kept by the shell
+  // (`nextConfirmations`): such a chat keeps its composer while its connection comes back, and Send
+  // waits (`reconnectHold`), also after Settings or Routines covered it meanwhile.
+  const confirmation = task ? confirmedNow(connection, interactive, transcript) : null;
+  const confirmed = task ? confirmations.get(task.key) : undefined;
+  const reconnecting = task
+    ? reconnectHold({
+        connection,
+        readOnly: info.readOnly === true,
+        interactive,
+        confirmed: confirmation ?? confirmed,
+        transcript,
+      })
+    : null;
+  // While an engine this window wrote to is away, a chat not confirmed on it shows no composer and
+  // no read-only words: its connection isn't read-only, it is coming back.
+  const awayFromOwn =
+    connection.engine === true &&
+    connection.status !== "connected" &&
+    connection.status !== "error" &&
+    !connection.error &&
+    [...confirmations.values()].some((each) => each.engineId === connection.gatewayId);
+  const held = task ? (syncHold(connection, task.key, transcript) ?? reconnecting) : null;
+  const draftScope = draftScopeOf(connection);
+  // An older build's draft of this chat, kept under its address, moves to the engine's own scope
+  // only where a machine's kept view from before proves whose it is (`provenLegacyScope`); once a
+  // chat, before its composer reads its draft.
+  const legacy = task ? provenLegacyScope(connection, task.key, draftsPerEngineSince()) : null;
+  const adoption =
+    task && legacy && draftScope === `engine:${legacy.engineId}`
+      ? `${legacy.url}|${task.key}->${draftScope}|${task.key}`
+      : null;
+  const [adopted, setAdopted] = useState<string | null>(null);
+  if (adoption !== null && adoption !== adopted) {
+    setAdopted(adoption);
+    try {
+      adoptLegacyDraft(localStorage, `${legacy!.url}|${task!.key}`, `${draftScope}|${task!.key}`);
+    } catch {
+      // Storage may be unavailable: nothing old is read, and nothing is lost.
+    }
+  }
   const pillName = bot
     ? task && !firstRun
       ? task.isMain === true
@@ -1447,12 +1837,24 @@ export function Conversation({
   // The conversation's one polite live region. It speaks a run's lifecycle,
   // the connection and access, and the result of what the person did; not
   // each phrase. A repeated message is spoken again.
-  const [announcement, setAnnouncement] = useState("");
-  const onAnnounce = (text: string) =>
-    setAnnouncement((current) => (current === text ? `${text}\u00a0` : text));
+  // A removed bot's status, still the line, is not left to be read; the bot shown with the same
+  // status owns the line instead.
+  const { bots } = useClawtrateState();
   const lastRun = transcript?.runs.filter((run) => run.state !== "queued").at(-1);
+  const lifecycle = bot ? lifecycleWords(bot, active, lastRun) : null;
+  const announcer = useAnnouncer(
+    discovery.status === "ready" ? bots : null,
+    bot ? { botId: bot.id, words: lifecycle } : null,
+  );
+  const announcement = announcer.text;
+  // Nothing said on another machine is left to be read, or said late (#2652).
+  const stillOn = useMachineChange(machine, announcer.clear);
+  const onAnnounce = (text: string) => {
+    if (!stillOn()) return;
+    announcer.say(text);
+  };
   const heard = [
-    bot ? lifecycleWords(bot, active, lastRun) : null,
+    lifecycle,
     connection.status === "reconnecting"
       ? (updatingWords ?? "Reconnecting")
       : connection.status === "connected"
@@ -1472,7 +1874,8 @@ export function Conversation({
     const news = changed.filter(
       (words) => words !== "Connected" || (spoken[1] !== null && spoken[1] !== "Connected"),
     );
-    if (news.length > 0) setAnnouncement(news.at(-1)!);
+    const said = news.at(-1);
+    if (said) announcer.status(said, said === heard[0] && bot ? bot.id : null);
   }
 
   // A control that held focus and has gone (a failed message's Resend or
@@ -1555,6 +1958,8 @@ export function Conversation({
       transcript.runs.some((run) => run.state !== "queued" && run.state !== "cancelled"));
 
   let body: ReactNode;
+  // With a task open, what its transcript holds: its messages, its loading, or a state of its own.
+  let transcriptState: "normal" | "loading" | null = null;
   if (firstRun) {
     body = (
       <EmptyState title="Set up your first bot" body={null}>
@@ -1603,10 +2008,19 @@ export function Conversation({
         </button>
       </EmptyState>
     );
+  } else if (
+    held !== null &&
+    (!transcript || (transcript.status === "loading" && itemCount === 0)) &&
+    !hasLive
+  ) {
+    // The view kept of a machine, with no words kept for this chat: its bot, and one line, until
+    // the chat's own answer.
+    body = <EmptyState under bot={bot} title={OTHER_WORDS.loadingMessages} body={null} />;
   } else if (!online && (!transcript || itemCount === 0) && !hasLive) {
     // Nothing was saved for this task, and nothing can load until the gateway is back.
     body = (
       <EmptyState
+        under
         bot={bot}
         title={
           connection.engine ? `Waiting for ${machineName(connection)}` : "Waiting for the gateway"
@@ -1616,31 +2030,28 @@ export function Conversation({
     );
   } else if (!transcript && openError) {
     body = (
-      <EmptyState bot={bot} title="Could not load this conversation" body={openError}>
+      <EmptyState under bot={bot} title="Could not load this conversation" body={openError}>
         <button type="button" className="button" onClick={onReload}>
           Try again
         </button>
       </EmptyState>
     );
   } else if (!transcript || (transcript.status === "loading" && itemCount === 0 && !hasLive)) {
+    transcriptState = "loading";
     body = (
-      <div className="transcript-wrap">
-        <div className="transcript" data-testid="transcript">
-          <div className="transcript-inner" aria-busy="true" aria-label="Loading conversation">
-            <TaskHeading task={task} bot={bot} />
-            <TaskContext task={task} />
-            <div className="skeleton" data-side="end" style={{ width: "46%", marginTop: 22 }} />
-            <div className="skeleton" style={{ width: "62%", height: 88, marginTop: 16 }} />
-            <div className="skeleton" style={{ width: "38%" }} />
-          </div>
-        </div>
-      </div>
+      <>
+        <TaskContext task={task} />
+        <div className="skeleton" data-side="end" style={{ width: "46%", marginTop: 22 }} />
+        <div className="skeleton" style={{ width: "62%", height: 88, marginTop: 16 }} />
+        <div className="skeleton" style={{ width: "38%" }} />
+      </>
     );
   } else if (transcript.status === "error" && itemCount === 0 && !hasLive) {
     // Its history may have loaded empty while its live updates didn't start (#592).
     const live = transcript.error === LIVE_UPDATES_NOT_STARTED;
     body = (
       <EmptyState
+        under
         bot={bot}
         title={live ? "Live updates didn't start" : "Could not load this conversation"}
         body={transcript.error}
@@ -1653,6 +2064,7 @@ export function Conversation({
   } else if (itemCount === 0 && !hasLive && setupAsk?.state === "unasked") {
     body = (
       <EmptyState
+        under
         bot={bot}
         title={notAskedWords(bot.name)}
         body={null}
@@ -1670,27 +2082,30 @@ export function Conversation({
         </button>
       </EmptyState>
     );
+  } else if (itemCount === 0 && !hasLive && task.isMain === true && !firstConversation) {
+    body = <MainEmpty bot={bot} connection={connection} />;
   } else if (itemCount === 0 && !hasLive) {
     body = (
       <EmptyState
+        under
         bot={bot}
         title={firstConversation ? "Send a message to start" : "Nothing here yet"}
         body={
           firstConversation
             ? null
-            : task.isMain === true
-              ? `Ask ${bot.name} anything, or to put work in a task.`
-              : `Messages between you and ${bot.name} in this task will appear here.`
+            : `Messages between you and ${bot.name} in this task will appear here.`
         }
       />
     );
   } else {
+    transcriptState = "normal";
     body = (
       <TranscriptView
         key={task.key}
         task={task}
         bot={bot}
         transcript={transcript}
+        wrap={transcriptWrap}
         liveOptions={{
           // Only the connection says "Offline": a load still being tried, or one that failed,
           // never does (#592).
@@ -1718,6 +2133,28 @@ export function Conversation({
           )
         }
       />
+    );
+  }
+
+  if (!firstRun && bot && task) {
+    body = (
+      <TaskTranscript
+        key={task.key}
+        task={task}
+        bot={bot}
+        state={transcriptState ?? "empty"}
+        status={transcript?.status}
+        wrap={setTranscriptWrap}
+      >
+        <ReplyFiles
+          taskKey={task.key}
+          transcript={transcript}
+          connection={connection}
+          ask={interactive && online && current && !held && !info.readOnly ? requestFile : null}
+        >
+          {body}
+        </ReplyFiles>
+      </TaskTranscript>
     );
   }
 
@@ -1749,6 +2186,9 @@ export function Conversation({
             type="button"
             className="title-pill"
             aria-label={pillName}
+            aria-description={
+              saved ? `${OTHER_WORDS.syncing} ${OTHER_WORDS.lastSynced(saved.at)}` : undefined
+            }
             title={task && !firstRun ? (task.isMain !== true ? task.title : bot.name) : undefined}
             onClick={onOpenPanel}
           >
@@ -1756,6 +2196,12 @@ export function Conversation({
             <bdi className="title-pill-name">{bot.name}</bdi>
             {task && !firstRun && task.isMain !== true && (
               <span className="title-pill-task">{task.title}</span>
+            )}
+            {/* Where the rail isn't, the pill says it syncs. */}
+            {saved && (
+              <span className="title-pill-sync" title={OTHER_WORDS.lastSynced(saved.at)}>
+                {OTHER_WORDS.syncing}
+              </span>
             )}
           </button>
         ) : (
@@ -1807,24 +2253,29 @@ export function Conversation({
         <JobLine bot={bot} connection={connection} readOnly={info.readOnly} />
       )}
       {task?.isMain === true && !firstRun && bot && <NewBotLines bot={bot} />}
-      {task && !firstRun && bot && interactive && (
+      {task && !firstRun && bot && saved && <SavedWait connection={connection} />}
+      {task && !firstRun && bot && (interactive || saved || reconnecting !== null) && (
         <>
           {/* Where the composer stands in the conversation, when the reading view hasn't it. */}
           <div className="composer-place" ref={composerPlace} />
           {createPortal(
             <Composer
-              key={`composer:${connection.gatewayUrl ?? ""}:${task.key}`}
+              key={`composer:${draftScope ?? ""}:${task.key}`}
               bot={bot}
-              gateway={connection.gatewayUrl}
+              gateway={draftScope}
               gatewayId={connection.gatewayId}
               taskKey={task.key}
               transcript={transcript}
-              connected={online}
+              // Writable only when connected and not held: while Send waits, every write control is
+              // offline too, and the held Send says why itself (`holding`).
+              connected={online && held === null}
               limits={connection.sendLimits}
               notices={[
                 ...stopNotices.map((notice) => ({
                   ...notice,
                   retry: () => {
+                    // Nothing is written while the connection is away or this chat not caught up.
+                    if (!online || held !== null) return;
                     const run = transcript?.runs.find((each) =>
                       notice.id.startsWith(`${each.id}:`),
                     );
@@ -1850,14 +2301,20 @@ export function Conversation({
               }}
               onAnnounce={onAnnounce}
               focusRef={fieldRef}
+              requestFile={requestFile}
+              holding={held}
             />,
             composerHost,
           )}
         </>
       )}
-      {task && !firstRun && bot && !interactive && (
-        <AccessBar bot={bot.name} connection={connection} info={info} />
-      )}
+      {task &&
+        !firstRun &&
+        bot &&
+        !interactive &&
+        !saved &&
+        reconnecting === null &&
+        !awayFromOwn && <AccessBar bot={bot.name} connection={connection} info={info} />}
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">
         {announcement}
       </p>

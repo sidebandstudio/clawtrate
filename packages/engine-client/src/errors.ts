@@ -15,8 +15,25 @@ export class NotAvailable extends Error {
  * effect is not known. Named as core's own, which the screens tell apart by its name.
  */
 export class OutcomeUnknownError extends Error {
-  constructor(message = "The engine didn't confirm it.") {
+  /**
+   * The ids the engine made, when its answer came and only the shell's catching up to it was
+   * lost: the command was taken, and these are what it made.
+   */
+  readonly made: readonly string[] | undefined;
+  constructor(message = "The engine didn't confirm it.", made?: readonly string[]) {
     super(message);
     this.name = "OutcomeUnknownError";
+    this.made = made;
+  }
+}
+
+/**
+ * A read sent once (`readNow`) whose connection ended before its answer came: it is never sent
+ * again, on this connection or the next. Not a refusal: the engine said nothing of it.
+ */
+export class ReadCutOff extends Error {
+  constructor() {
+    super("The connection ended before this read was answered.");
+    this.name = "ReadCutOff";
   }
 }

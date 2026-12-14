@@ -3,22 +3,19 @@
 // trusted, so a newer gateway adding or changing fields cannot crash the UI.
 
 import { cutText, jsonTextLength } from "./bounds.ts";
-import { utf8Length } from "./encoding.ts";
-import {
-  channelChatTitle,
-  externalChannelOf,
-  isMainSession,
-  stripChannelMetadata,
-} from "./channels.ts";
+import { channelChatTitle, externalChannelOf, isMainSession } from "./channels.ts";
 import { isOtherToolSession } from "./origins.ts";
-import { previewWithoutMarker, titleWithoutMarker } from "./send-marker.ts";
+import { titleWithoutMarker } from "./send-marker.ts";
 import { isSessionNoticeText, SESSION_NOTICE_SOURCE } from "./session-notices.ts";
 import { skillNoteOf, type SkillNote } from "./skill-notes.ts";
 import { taskFastOf } from "./fast-mode.ts";
+import { namedInAutoLabel } from "./auto-label.ts";
+import { GATEWAY_CUT_NOTE } from "./cut-note.ts";
+import { cleanFileName } from "./file-names.ts";
+import { plainPreview } from "./plain-preview.ts";
+import { listedPreviewOf, quietLinesReadFrom, tailEnd } from "./quiet-lines.ts";
 import {
   gatewayPreviewOf,
-  LIST_PREVIEW_MAX_CHARS,
-  listPreviewCut,
   rowIdempotencyKey,
   UPDATE_NOTICE_KEY_PREFIX,
   updateNoticeLine,
@@ -28,7 +25,6 @@ import {
 } from "./update-notice.ts";
 import type {
   Bot,
-  QuietEnd,
   QuietTail,
   Task,
   TaskContext,
@@ -167,32 +163,6 @@ export function isSessionRemoval(payload: unknown): boolean {
 function derivedTitle(value: unknown): string | null {
   const title = str(value);
   return title === null ? null : str(titleWithoutMarker(title));
-}
-
-/**
- * Gateway previews are the start of the last message, often markdown, and for
- * a channel turn wrapped in what the gateway wrote around it. Reduce them to
- * readable plain text for a two-line list preview.
- */
-export function plainPreview(text: string | null): string | null {
-  if (!text) return null;
-  const plain = stripChannelMetadata(text)
-    .split("\n")
-    .filter((line) => !/^\s*\|?\s*:?-{3,}/.test(line)) // table separator rows
-    .join(" ")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1") // links and images
-    .replace(/[*_~`]+/g, "") // emphasis and code marks
-    .replace(/(^|\s)(#{1,6}|>|[-+]|\d+\.)\s+/g, "$1") // headings, quotes, list markers
-    .replace(/\s*\|\s*/g, " · ") // table cells
-    .replace(/(\s*·\s*)+/g, " · ")
-    .replace(/^\s*·\s*|\s*·\s*$/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  // A person's message from Clawtrate is listed with the marker the gateway keeps after its words,
-  // and cut, as any preview, to 240 characters with "..." (`gatewayPreviewOf`).
-  const atLimit =
-    text.length >= LIST_PREVIEW_MAX_CHARS - 1 && text.length <= LIST_PREVIEW_MAX_CHARS;
-  return previewWithoutMarker(plain, atLimit) || null;
 }
 
 /**
@@ -359,11 +329,6 @@ export function isExcludedSessionKey(key: string): boolean {
  */
 export function generatedName(row: RawRecord, key: string): string | null {
   return namedInAutoLabel(key) ? str(row.autoLabel) : null;
-}
-
-/** Whether a task's `autoLabel` is its name (`generatedName`): only then does Clawtrate write it. */
-export function namedInAutoLabel(key: string): boolean {
-  return /^agent:[^:]+:dashboard:/u.test(key);
 }
 
 /** The bot a session row belongs to: its own `agentId`, else the one its key names. */
@@ -564,133 +529,6 @@ function assistantPictures(content: unknown): ChatPicture[] {
   });
 }
 
-/** The longest file name shown or offered for saving, in UTF-8 bytes: what macOS, Linux and Windows file systems all take. */
-export const MAX_FILE_NAME_BYTES = 255;
-
-/** As much of `text` as fits in `bytes` UTF-8 bytes, cut between characters. */
-function fitBytes(text: string, bytes: number): string {
-  let out = "";
-  let used = 0;
-  for (const char of text) {
-    const size = utf8Length(char);
-    if (used + size > bytes) break;
-    out += char;
-    used += size;
-  }
-  return out;
-}
-
-/** Control, format and separator characters and lone surrogates: never part of a name. */
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
-
-/**
- * The most characters of a name a gateway gave that are read: a longer one is cut to this many
- * first, then read, so no step runs over more.
- */
-export const MAX_RAW_FILE_NAME_CHARS = 8_192;
-
-/** Schemes read as links whatever their slashes (`https:host/…` included), as the URL standard does. */
-const RECOGNISED = "|http|https|ftp|ws|wss|file|";
-
-/** The scheme `text` starts with, lower-cased (`https`, `s3`, `c`), or null. */
-function schemeOf(text: string): string | null {
-  const colon = text.indexOf(":");
-  if (colon < 1 || colon > 32) return null;
-  const scheme = text.slice(0, colon);
-  return /^[a-z][a-z\d+.-]*$/i.test(scheme) ? scheme.toLowerCase() : null;
-}
-
-/** How a name is read: the cases of `cleanFileName`, in its order. */
-function shapeOf(text: string): "network" | "drive" | "link" | "plain" {
-  if (text.startsWith("\\\\")) return "network";
-  const scheme = schemeOf(text);
-  if (scheme?.length === 1) return "drive";
-  if (scheme && RECOGNISED.includes(`|${scheme}|`)) return "link";
-  const after = scheme ? text[scheme.length + 1] : undefined;
-  if (after === "/" || after === "\\") return "link";
-  if (text.startsWith("//")) return "link";
-  return "plain";
-}
-
-/** The last segment of a path, split on `/` and `\`. */
-const lastSegment = (path: string) => path.split(/[/\\]/).at(-1) ?? "";
-
-/**
- * A link's file name, as the URL standard parses the link: "" when it doesn't parse, names no file,
- * or names an address. An embedded link, in its path or in what its last segment decodes to,
- * gives its own file name, read once more the same way, or "".
- */
-function linkFileName(link: string, nested: boolean): string {
-  let url: URL;
-  try {
-    url = link.startsWith("//") ? new URL(link, "https://link.invalid") : new URL(link);
-  } catch {
-    return "";
-  }
-  const segments = url.pathname.split(/[/\\]/);
-  // An embedded link in the path, found while the whole path is there: its own file name, or none.
-  for (let at = 0; at < segments.length - 1; at += 1) {
-    if (!segments[at]!.endsWith(":")) continue;
-    const embedded = segments.slice(at).join("/");
-    if (shapeOf(embedded) === "link") return nested ? "" : linkFileName(embedded, true);
-  }
-  const raw = segments.at(-1) ?? "";
-  if (!raw) return "";
-  // A user part before a host (`user:pass@host`), written as it is in the path: an address.
-  const at = raw.indexOf("@");
-  const colon = raw.indexOf(":");
-  if (at > 0 && colon >= 0 && colon < at) return "";
-  let decoded = raw;
-  try {
-    decoded = decodeURIComponent(raw);
-  } catch {
-    // Kept as it came.
-  }
-  // What decoding gives, read by the same test: a link gives its own file name, or none.
-  if (decoded !== raw && shapeOf(decoded) === "link")
-    return nested ? "" : linkFileName(decoded, true);
-  return /[/\\]/.test(decoded) ? raw : decoded;
-}
-
-/**
- * A file name a gateway gave, safe to show and to offer for saving. Its first
- * `MAX_RAW_FILE_NAME_CHARS` characters are read, with control, format (zero-width,
- * direction, soft hyphen, tag) and separator characters and lone surrogates taken out,
- * and then by the first of these that fits:
- *
- * (a) A network path (`\\server\share\budget#final.pdf`): its last segment, split on `\`
- *     and `/`, as it is: `budget#final.pdf`.
- * (b) A drive path, a one-letter scheme (`C:\notes\plan.txt`, `C:/notes/plan.txt`,
- *     `C:plan.txt`): its last segment the same way: `plan.txt`, `plan.txt`, `C:plan.txt`.
- * (c) A link with a recognised scheme (`http`, `https`, `ftp`, `ws`, `wss`, `file`, any
- *     letter case), with any slashes or none (`https:host/a.pdf?t=x`): parsed.
- * (d) Another scheme of two or more characters, `:` and a `/` or `\` (`s3://bucket/a.txt`):
- *     parsed.
- * (e) A leading `//` (`//host/a.txt`): parsed.
- * (f) Any other name: its last segment, split on `/` and `\`, as it is (`what? notes.txt`,
- *     `notes: draft.txt`, a name with an at sign, `trail%20report.pdf` keep every character).
- *
- * Parsed, (c) to (e) give an embedded link's own file name, or "File" when it has none;
- * else the path's last segment, decoded unless that makes a `/` or `\` (`Report%3A%20drafts.pdf`
- * gives `Report: drafts.pdf`); "File" when the link doesn't parse, its last segment is
- * empty, or that segment is a user part before a host. Never the host, a user part, a query
- * or a fragment. At most `MAX_FILE_NAME_BYTES` UTF-8 bytes, cut between characters with its
- * extension kept, so the name shown is the name saved; "File" when nothing is left.
- */
-export function cleanFileName(raw: unknown): string {
-  const text = (typeof raw === "string" ? raw.slice(0, MAX_RAW_FILE_NAME_CHARS) : "")
-    .replace(HIDDEN, "")
-    .trim();
-  const last = shapeOf(text) === "link" ? linkFileName(text, false) : lastSegment(text);
-  const name = last.replace(HIDDEN, "").trim().replace(/^\.+$/, "");
-  if (!name) return "File";
-  if (utf8Length(name) <= MAX_FILE_NAME_BYTES) return name;
-  const dot = name.lastIndexOf(".");
-  const extension = dot > 0 && name.length - dot <= 16 ? name.slice(dot) : "";
-  const room = MAX_FILE_NAME_BYTES - utf8Length("…") - utf8Length(extension);
-  return `${fitBytes(name.slice(0, name.length - extension.length), room)}…${extension}`;
-}
-
 /** A media type as the gateway names it, lower-cased, or null for anything else. */
 const mediaType = (value: unknown): string | null => {
   const type = str(value);
@@ -820,12 +658,6 @@ export function sentSources(messages: unknown): Map<string, string> {
 }
 
 /**
- * What the gateway puts after a text it cut to `maxChars` (OpenClaw 2026.10.6 and 2026.11.10,
- * `truncateChatHistoryText`), on a row it flags `truncated`.
- */
-export const GATEWAY_CUT_NOTE = "\n...(truncated)...";
-
-/**
  * Mark the text blocks of a row the gateway cut that are the cut ones (#1257): those that end
  * with its note, or every one when it left the row out as too large (`reason: "oversized"`).
  */
@@ -948,6 +780,23 @@ export function interSessionStart(message: RawRecord): string | null {
   const started = key.slice(0, -":user".length);
   const named = str(info.runId);
   return started && (named === null || named === started) ? started : null;
+}
+
+/**
+ * Whether an item in the person's place is the person's own message: not one a routine or another
+ * bot sent, which the engine marks (`TranscriptItem.sender`), and not one from another session,
+ * which `interSession` lists by the item's id (the gateway's mark). Every lookup of the person's
+ * own message reads it from here, so none takes those words as theirs.
+ */
+export function isPersonsOwn(
+  item: Pick<TranscriptItem, "id" | "role" | "sender">,
+  interSession: Transcript["interSession"],
+): boolean {
+  return (
+    item.role === "user" &&
+    item.sender === undefined &&
+    !interSession.some((message) => message.itemId === item.id)
+  );
 }
 
 const SYSTEM_ROW_TEXT: Record<string, string> = {
@@ -1527,149 +1376,6 @@ function readThroughQuietLines(
 ): number {
   const from = quietLinesReadFrom(task.key, transcript, scope);
   return from === null || seenAt < from ? seenAt : task.updatedAt;
-}
-
-/**
- * The time a viewer must have read a task at to have read it through, past the quiet lines its
- * history ends with (`readThroughQuietLines`): the latest row before the first of them; 0, so any
- * read, when the whole conversation has nothing else; null when no read is enough: the history
- * doesn't end with a quiet line, or what came before them has no time or isn't loaded.
- */
-function quietLinesReadFrom(
-  taskKey: string,
-  history: Pick<Transcript, "items" | "hasMore">,
-  scope: UpdateNoticeScope,
-): number | null {
-  const items = history.items;
-  const quiet = (item: TranscriptItem | undefined) => quietLine(item, taskKey, scope);
-  if (!quiet(items.at(-1))) return null;
-  let first = items.length - 1;
-  while (first > 0 && quiet(items[first - 1])) first -= 1;
-  // Nothing loaded before the lines: the conversation had nothing else only if it is all loaded.
-  if (first === 0) return history.hasMore ? null : 0;
-  const head = items[first]!;
-  if (head.skillNote) return head.skillNote.after ?? null;
-  return (head.sessionNotice ? head.sessionNoticeAfter : head.updateNoticeAfter) ?? null;
-}
-
-/**
- * Whether an item of task `taskKey` is a quiet line (`readThroughQuietLines`): a skill note the
- * gateway marks, or an update line this device followed. A row the gateway cut is still to read: a
- * real notice is never that long (the gateway cuts at 8,000 characters; a note folds only up to
- * `MAX_SKILL_NOTE_CHARS`).
- */
-function quietLine(
-  item: TranscriptItem | undefined,
-  taskKey: string,
-  scope: UpdateNoticeScope,
-): boolean {
-  return (
-    item?.truncated !== true &&
-    ((item?.skillNote !== undefined && item.skillNote.agentId !== null) ||
-      item?.sessionNotice === true ||
-      updateNoticeLine(item, taskKey, scope) !== null)
-  );
-}
-
-/**
- * The `lastMessagePreview` the gateway lists for a quiet line when it is the task's last message
- * (`gatewayPreviewOf`), or null when that can't be told. The gateway's notice that a task changed
- * is listed as its text, flattened to one line: the gateway's Markdown flattening leaves its plain
- * words as they are, the `_` of `session_status` included (OpenClaw 2026.10.6,
- * `projectSessionDisplayMessage`).
- */
-function listedPreviewOf(item: TranscriptItem): string | null {
-  if (!item.sessionNotice) return gatewayPreviewOf(updateNoticeText(item));
-  const text = item.blocks[1];
-  return text?.kind === "text" ? listPreviewCut(text.text.replace(/\s+/g, " ").trim()) : null;
-}
-
-/** The most of a message's words kept for a preview in place of the gateway's: more than two lines show. */
-const MAX_PREVIEW_CHARS = 400;
-
-/**
- * Whether a task's loaded history was asked for while the list held the row it lists now
- * (`Transcript.listedAs`). Only then does it hold whatever made that row: the gateway stamps a
- * row's `updatedAt` after writing what moved it, and this client held that row before it asked.
- * A row moved since, by a newer reply or a change without a preview, is not yet in it.
- */
-export function historyHoldsRow(
-  task: Task,
-  transcript: Transcript | undefined,
-): transcript is Transcript {
-  const row = transcript?.listedAs;
-  return row !== undefined && row.updatedAt === task.updatedAt && row.preview === task.preview;
-}
-
-/**
- * The quiet lines a task's history ends with, read after the list held its row (F-560, F-590):
- * null unless the last row is a quiet line (`quietLine`) and the listed preview is the one the
- * gateway makes of it (`gatewayPreviewOf`). Then the time a viewer must have read at to have read
- * them through (`quietLinesReadFrom`), and the latest text before them that isn't a quiet line too,
- * null when nothing loaded has any, so the title shows. A quiet line is not what the bot said.
- */
-export function quietEnd(
-  task: Task,
-  history: Pick<Transcript, "items" | "hasMore">,
-  scope: UpdateNoticeScope,
-): QuietEnd | null {
-  const items = history.items;
-  const quiet = (item: TranscriptItem | undefined) => quietLine(item, task.key, scope);
-  const last = items.at(-1);
-  if (task.preview === null || !last || !quiet(last)) return null;
-  const listed = listedPreviewOf(last);
-  if (listed === null || plainPreview(listed) !== task.preview) return null;
-  let shown: string | null = null;
-  for (let index = items.length - 2; index >= 0 && shown === null; index -= 1) {
-    const item = items[index]!;
-    if (item.role === "system" || quiet(item)) continue;
-    const text = item.blocks.findLast((block) => block.kind === "text" && block.text.trim());
-    // Cut after its Markdown is read, so a long link isn't cut inside its address.
-    if (text?.kind === "text") shown = plainPreview(text.text)?.slice(0, MAX_PREVIEW_CHARS) ?? null;
-  }
-  return { readFrom: quietLinesReadFrom(task.key, history, scope), shown };
-}
-
-/** Whether a read of a task's last rows was for the row it lists now, on this gateway. */
-export function tailHoldsRow(
-  task: Task | undefined,
-  tail: QuietTail | undefined,
-  gatewayId: string | null,
-): tail is QuietTail {
-  return (
-    task !== undefined &&
-    gatewayId !== null &&
-    tail?.gatewayId === gatewayId &&
-    tail.updatedAt === task.updatedAt &&
-    tail.preview === task.preview
-  );
-}
-
-/** The quiet end a read of a task's last rows found, while it holds the row the task lists. */
-function tailEnd(
-  task: Task,
-  tail: QuietTail | undefined,
-  gatewayId: string | null,
-): QuietEnd | null {
-  return tailHoldsRow(task, tail, gatewayId) ? tail.end : null;
-}
-
-/**
- * A task as a list shows it (the iPhone's Home): while its newest rows are quiet lines, as its
- * loaded history read after the list held its row says (`historyHoldsRow`), or else a read of its
- * last rows for that row (`tail`), its preview is the text before them (`quietEnd`). No time is
- * changed, so the order stays the gateway's. Otherwise the task as listed.
- */
-export function taskWithoutQuietLines(
-  task: Task,
-  transcript: Transcript | undefined,
-  scope: UpdateNoticeScope,
-  tail?: QuietTail,
-): Task {
-  const end = historyHoldsRow(task, transcript)
-    ? quietEnd(task, transcript, scope)
-    : tailEnd(task, tail, scope.gatewayId);
-  return !end || end.shown === task.preview ? task : { ...task, preview: end.shown };
 }
 
 /**

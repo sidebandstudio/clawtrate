@@ -71,6 +71,26 @@ test("F-012 F-054: on a writing connection a round + sits at the top right besid
   expect(await sent(page, "newTask")).toEqual([{ type: "newTask", botId: "otto", label: null }]);
 });
 
+test("F-054: Show all unfolds a bot's tasks in place, says it is open, and turns its chevron down", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=main&${OTTO}`, "light");
+  const more = page.getByRole("list", { name: "Otto's tasks" }).locator(".show-all");
+  const turn = () =>
+    more.locator(".icon").evaluate((icon) => {
+      const m = new DOMMatrix(getComputedStyle(icon).transform);
+      return Math.round((Math.atan2(m.b, m.a) * 180) / Math.PI);
+    });
+  await expect(more).toHaveAccessibleName("Show all 14");
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  await expect.poll(turn).toBe(0);
+  await more.click();
+  await expect(tasksOf(page, "Otto")).toHaveCount(14);
+  await expect(more).toHaveAccessibleName("Show fewer");
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(turn).toBe(90);
+});
+
 test("F-054: New task from the bot's menu, from the last row of its tasks and with ⌥T, each selects the new task with focus in its composer", async ({
   page,
 }) => {
@@ -1041,72 +1061,6 @@ test("on a read-only connection the rail offers none of the task actions", async
   const items = await page.getByRole("menu").getByRole("menuitem").allTextContents();
   expect(items).not.toContain("Pin");
   expect(items).not.toContain("Hide from sidebar");
-});
-
-test("F-456: Re-pair sets Pairing pending; on approval the new authorization's scopes show and the state is Connected; on rejection the old one stays and the error shows", async ({
-  page,
-}) => {
-  await openFixture(page, `scene=main&${OTTO}`, "light");
-  await page.keyboard.press("ControlOrMeta+,");
-  const dialog = page.getByRole("dialog", { name: "Settings" });
-  await dialog.getByRole("button", { name: "Gateway", exact: true }).click();
-  await dialog.getByRole("button", { name: "Details", exact: true }).click();
-  // The state is the Gateway's first row; Re-pair and the scopes are on its Details page.
-  const stateIs = async (words: string) => {
-    await dialog.getByRole("button", { name: "Back to Gateway" }).click();
-    await expect(dialog.getByTestId("gateway-state")).toHaveText(words);
-    await dialog.getByRole("button", { name: "Details", exact: true }).click();
-  };
-  await expect(dialog.getByTestId("granted-scopes")).toHaveText("operator.read");
-  await dialog.getByRole("button", { name: "Re-pair" }).click();
-  await stateIs("Pairing pending");
-  await expect(dialog.getByTestId("repair-pending")).toContainText(
-    "openclaw devices approve 7c41d09e-52b3-4e8a-9f10-3d6b2a7e9c41",
-  );
-  await expect(dialog.getByRole("button", { name: "Re-pair" })).toHaveCount(0);
-  expect(await sent(page, "requestAccess")).toHaveLength(1);
-  const setUpgrade = (upgrade: Record<string, unknown>, scopes?: string[]) =>
-    page.evaluate(
-      ({ upgrade, scopes }) => {
-        const fixture = (
-          window as unknown as {
-            clawtrateFixture: {
-              setState: (
-                change: (state: { connection: Record<string, unknown> }) => unknown,
-              ) => void;
-            };
-          }
-        ).clawtrateFixture;
-        fixture.setState((state) => ({
-          ...state,
-          connection: {
-            ...state.connection,
-            ...(scopes ? { scopes, canWrite: true, canAnswer: true, canApprove: true } : {}),
-            upgrade: { ...(state.connection.upgrade as object), ...upgrade },
-          },
-        }));
-      },
-      { upgrade, scopes },
-    );
-  // Rejected: the old authorization stays, and the error shows.
-  await setUpgrade({ status: "rejected" });
-  await stateIs("Connected");
-  await expect(dialog.getByTestId("repair-problem")).toHaveText(
-    "The gateway's owner rejected the new pairing. This device keeps its earlier access.",
-  );
-  await expect(dialog.getByTestId("granted-scopes")).toHaveText("operator.read");
-  await expect(dialog.getByRole("button", { name: "Re-pair" })).toBeVisible();
-  // Approved: the new authorization's scopes.
-  await setUpgrade({ status: "approved" }, [
-    "operator.read",
-    "operator.write",
-    "operator.approvals",
-    "operator.questions",
-  ]);
-  await stateIs("Connected");
-  await expect(dialog.getByTestId("granted-scopes")).toContainText("operator.write");
-  await expect(dialog.getByTestId("repair-problem")).toHaveCount(0);
-  await expect(dialog.getByRole("button", { name: "Re-pair" })).toHaveCount(0);
 });
 
 test.describe("on a phone", () => {

@@ -137,8 +137,8 @@
             - radio "Max 62% left, resets in 2 h 14 min" [checked]
           - listitem:
             - radio "Work Team · 94% left"
-      - radiogroup "Codex":
-        - heading "Codex" [level=4]
+      - radiogroup "Codex · Uses its default model":
+        - heading "Codex · Uses its default model" [level=4]
         - list:
           - listitem:
             - radio "Plus 12% left, resets in 38 min"
@@ -153,5 +153,5 @@
     - button "Duplicate…"
     - button "Export…"
     - button "Delete bot…"
-  - status: Otto is no longer locked
+  - status
 - status

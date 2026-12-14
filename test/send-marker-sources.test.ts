@@ -60,8 +60,8 @@ function spelled(node: ts.Node): string | undefined {
  * string count.
  */
 function site(node: ts.Node): string | undefined {
-  // The method's name wherever it is: sent straight or through a constant, as `voice.ts` sends one,
-  // or spelled in parts. The field's name as a string is the field, as a quoted key or an index.
+  // The method's name wherever it is: sent straight, through a constant, or spelled in parts.
+  // The field's name as a string is the field, as a quoted key or an index.
   // A type names either without sending it.
   if (
     ts.isStringLiteralLike(node) ||
@@ -114,8 +114,6 @@ describe("what isn't a person's message never carries the mark", () => {
     expect(sites(root)).toEqual({
       // The Simulator checks' proxy names the method among the replies it times; it sends nothing.
       "apps/mobile/simulator/harness.ts: chat.send": 1,
-      // The F-520 relay records the idempotency key of each setup message it observes.
-      "apps/mobile/simulator/new-bot-identity.ts: chat.send": 1,
       // `sendParams`, and the one `chat.send`: `deliver`'s.
       "packages/core/src/client.ts: chatSendParams": 1,
       "packages/core/src/client.ts: chat.send": 1,

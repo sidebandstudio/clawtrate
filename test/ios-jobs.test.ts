@@ -8,7 +8,6 @@ import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
   ENGINE_JOBS,
-  FOLLOWS,
   JOBS,
   PAIRING,
   PR_CHECKS,
@@ -53,13 +52,8 @@ describe("the iOS job lists", () => {
       const pictures = selectedTitles(["--tagsFilter=bot-pictures"]);
       expect(pictures).toHaveLength(1);
       expect(pictures).toEqual(titles.filter((title) => title.startsWith("F-535:")));
-      const profile = selectedTitles(["--tagsFilter=bot-profile"]);
-      expect(profile).toHaveLength(1);
-      expect(profile).toEqual(
-        selectedTitles([`--testNamePattern=${checkPattern("F-037 F-038:", titles)}`]),
-      );
-      const ordinary = selectedTitles(["--tagsFilter=!bot-profile && !bot-pictures"]);
-      expect([...ordinary, ...profile, ...pictures].sort()).toEqual([...titles].sort());
+      const ordinary = selectedTitles(["--tagsFilter=!bot-pictures"]);
+      expect([...ordinary, ...pictures].sort()).toEqual([...titles].sort());
       const left = unlisted(titles);
       for (const prefix of ["F-230 F-389 F-390:", "F-230 F-507:"]) {
         expect(titles.some((title) => title.startsWith(prefix))).toBe(true);
@@ -88,7 +82,7 @@ describe("the iOS job lists", () => {
     async () => {
       const titles = (await listChecks()).map((path) => path[1]!);
       const codeChecks = titles.filter((title) => title.startsWith("F-507"));
-      expect(codeChecks).toHaveLength(3);
+      expect(codeChecks).toHaveLength(4);
       for (const title of codeChecks) {
         expect(startsOnItsOwn(title)).toBe(true);
         expect(JOBS.flat().filter((entry) => title.startsWith(entry))).toHaveLength(1);
@@ -124,15 +118,16 @@ describe("the iOS job lists", () => {
       const open = [
         expect.stringMatching(/^on the engine: F-666:/),
         expect.stringMatching(/^on the engine: F-667:/),
+        expect.stringMatching(/^on the engine: F-695 F-696:/),
       ];
-      const sample = expect.stringMatching(/^F-675:/);
-      const firstRun = expect.stringMatching(/^F-684:/);
-      const nameValue = expect.stringMatching(/^F-685:/);
-      const lists = expect.stringMatching(/^F-686:/);
+      const sample = expect.stringMatching(/^on the engine: F-675:/);
+      const firstRun = expect.stringMatching(/^on the engine: F-684:/);
+      const nameValue = expect.stringMatching(/^on the engine: F-685:/);
+      const lists = expect.stringMatching(/^on the engine: F-686:/);
       const sentFiles = expect.stringMatching(/^on the engine: F-687:/);
-      const frame = expect.stringMatching(/^F-678:/);
+      const frame = expect.stringMatching(/^on the engine: F-678:/);
       expect(selected(duoPattern(), titles)).toEqual([
-        expect.stringMatching(/^F-622 F-693:/),
+        expect.stringMatching(/^on the engine: F-622 F-693:/),
         expect.stringMatching(/^on the engine: F-622 F-665:/),
         sample,
         firstRun,
@@ -386,18 +381,13 @@ describe("the pattern for one check, by the start of its title (#1198)", () => {
   });
 
   it(
-    "picks each Simulator check by its title or its job list's entry, and the pairing check after the welcome",
+    "picks each Simulator check by its title or its job list's entry",
     async () => {
       const titles = (await listChecks()).map((path) => path[1]!);
-      const welcome = titles.find((title) => title.startsWith(FOLLOWS[PAIRING]!))!;
       for (const title of titles)
-        expect(selected(checkPattern(title, titles), titles)).toEqual(
-          title.startsWith(PAIRING) ? [welcome, title] : [title],
-        );
+        expect(selected(checkPattern(title, titles), titles)).toEqual([title]);
       for (const entry of JOBS.flat())
-        expect(selected(checkPattern(entry, titles), titles)).toHaveLength(
-          entry === PAIRING ? 2 : 1,
-        );
+        expect(selected(checkPattern(entry, titles), titles)).toHaveLength(1);
     },
     LISTING,
   );
@@ -422,13 +412,13 @@ describe("the pattern for one check, by the start of its title (#1198)", () => {
       const [one, none, several] = await Promise.all([
         run("F-519:"),
         run("Gone:"),
-        run("F-043: on iPhone"),
+        run("on the engine: F-115:"),
       ]);
       expect(one).toMatchObject({ code: 0, stdout: `${checkPattern("F-519:", titles)}\n` });
       expect(none).toMatchObject({ code: 1, stdout: "" });
       expect(none.stderr).toContain(`"Gone:" starts no iOS check's title`);
       expect(several).toMatchObject({ code: 1, stdout: "" });
-      expect(several.stderr).toContain(`"F-043: on iPhone" starts 2 iOS checks' titles`);
+      expect(several.stderr).toContain(`"on the engine: F-115:" starts 2 iOS checks' titles`);
     },
     LISTING,
   );

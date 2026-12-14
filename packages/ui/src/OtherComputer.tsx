@@ -3,23 +3,32 @@
 // link's session; the screens only say what was pressed, and draw the connection they are given.
 
 import {
+  firstChoice,
+  type AvatarChoice,
+  type AvatarVariation,
   type ConnectionState,
+  type DiscoveryState,
+  type MachineWait,
   type OtherComputer,
   type OtherComputerAnswer,
   type OtherComputerRead,
+  type Transcript,
 } from "@clawtrate/core";
 import {
   createContext,
   useContext,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+import { Creature } from "./Avatar.tsx";
 import { useBridge } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
+import { clockTime, daysAgo, fullDate, machineName } from "./format.ts";
 import { ChevronIcon, CloseIcon, MachineIcon } from "./icons.tsx";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
 
@@ -51,16 +60,21 @@ export const OTHER_WORDS = {
   makeCode: "Make a code",
   copyCode: "Copy code",
   doneThere: (name: string) => `Turning sharing off is done on ${name} itself.`,
-  cantReach: (name: string) => `Can't reach ${name}`,
-  cantReachLine: "Clawtrate keeps trying. Your bots keep running there.",
-  /** What to check, by the kind of address the computer has. */
+  /** Its bots loading, while the app waits for it and once it has answered. */
+  loading: "Loading your bots",
+  connecting: (name: string) => `Connecting to ${name}…`,
+  stillConnecting: (name: string) => `Still connecting to ${name}…`,
+  tryingAgain: (name: string) => `Trying ${name} again…`,
+  connected: (name: string) => `Connected to ${name}`,
+  /** What to check after a long wait, by the kind of address it has. */
   check: (name: string, tailscale: boolean) =>
     tailscale
-      ? `Check that ${name} is on and connected to Tailscale.`
-      : `Check that ${name} is on and online.`,
+      ? `Check that ${name} is connected to Tailscale.`
+      : "Check that the machine is online.",
   tryNow: "Try now",
-  /** The rail's own word for this state. */
+  /** The rail's own word for this state; and for a wait before its long stage. */
   trying: "Reconnecting…",
+  connectingWord: "Connecting…",
   ended: (here: string, name: string) => `${sentence(here)} is no longer connected to ${name}`,
   endedLine:
     "It was removed there, or went unused for 30 days. To use it again, paste a new setup code.",
@@ -73,7 +87,37 @@ export const OTHER_WORDS = {
   },
   unreachable: (name: string, here: string) => `Could not reach ${name} from ${here}.`,
   failed: (name: string) => `Couldn't connect to ${name}.`,
+  /** When Try now can't start a fresh connection (saved details gone, or refused for good). */
+  removeAndAddAgain: "Remove it and add it again with a new setup code.",
+  openMachineSettings: "Open machine settings",
+  /** The view kept of it, shown at once while it answers; and why Send waits meanwhile. */
+  syncing: "Syncing…",
+  /** In the chat of a kept view whose words weren't kept, until they come. */
+  loadingMessages: "Loading messages…",
+  holding: "You can send when this chat finishes syncing.",
+  lastSynced: (at: number) =>
+    daysAgo(at) <= 0 ? `Last synced at ${clockTime(at)}` : `Last synced ${fullDate(at)}`,
 } as const;
+
+/**
+ * Why Send waits on the task `key` while the window shows the view kept of the machine: until that
+ * task's own read has answered (its words, an empty chat or an error), on a live connection. Null
+ * once it has, or with nothing kept shown.
+ */
+export function syncHold(
+  connection: Pick<ConnectionState, "saved" | "status">,
+  key: string,
+  transcript: Pick<Transcript, "status"> | undefined,
+): string | null {
+  const { saved } = connection;
+  if (saved === undefined) return null;
+  return saved.tasks.includes(key) ||
+    connection.status !== "connected" ||
+    transcript === undefined ||
+    transcript.status === "loading"
+    ? OTHER_WORDS.holding
+    : null;
+}
 
 /** What the sheet says went wrong: its line, and the reason under it when one was given. */
 export type SheetProblem = { line: string; reason?: string };
@@ -105,8 +149,235 @@ export function otherState(connection: ConnectionState): "connected" | "trying" 
   return connection.error?.code === SESSION_ENDED ? "ended" : "trying";
 }
 
-/** Opens the sheet from anywhere in the window, filled in with a link when one came. */
-const SheetOpener = createContext<(link?: string) => void>(() => {});
+/** After this long a wait says it is still connecting. */
+export const SLOW_MS = 15_000;
+/** After this long, with `FAILED_TRIES` tries failed and none connected, it says what to check. */
+export const WAITING_MS = 120_000;
+export const FAILED_TRIES = 2;
+
+/**
+ * A wait for the other machine before it connects: opening, then slow at `SLOW_MS`; only after
+ * `WAITING_MS` and `FAILED_TRIES` failed tries, or at once when it stopped on an error, waiting on
+ * what to check (a pending first try never is); trying while a press of Try now is under way;
+ * stopped when Try now could not start a fresh connection. Never from a clock alone.
+ */
+export type WaitStage = "opening" | "slow" | "waiting" | "trying" | "stopped";
+
+export function waitStage(connection: ConnectionState, now: number, trying = false): WaitStage {
+  if (connection.wait?.stopped) return "stopped";
+  // A connection that stopped on an error of its own tries nothing more by itself: what to check
+  // and Try now at once, and never a try shown as under way.
+  if (connection.status === "error") return "waiting";
+  if (trying) return "trying";
+  const { wait } = connection;
+  const waited = wait ? now - wait.since : 0;
+  if (wait && waited >= WAITING_MS && wait.failed >= FAILED_TRIES) return "waiting";
+  return waited >= SLOW_MS ? "slow" : "opening";
+}
+
+/**
+ * What the window shows of the other machine in use: its bots (the list, its empty or first-run
+ * view, a chat) once this target's read of this engine's bot list came, empty or not, and from then
+ * on through a drop; an ended session's or another version's own screen at once; connected, while
+ * its bots load; else the wait. A failed read of the bots is the shell's, with its own retry.
+ */
+export type MachineView = "bots" | "ended" | "mismatch" | "connected" | WaitStage;
+
+export function machineView(
+  state: { connection: ConnectionState; discovery: Pick<DiscoveryState, "status" | "botsRead"> },
+  now: number,
+  trying = false,
+): MachineView {
+  const { connection, discovery } = state;
+  if (connection.error?.code === "PROTOCOL_MISMATCH") return "mismatch";
+  if (otherState(connection) === "ended") return "ended";
+  const read = discovery.botsRead ?? null;
+  if (
+    read !== null &&
+    read.gatewayId !== null &&
+    read.gatewayId === connection.gatewayId &&
+    read.target === connection.target
+  )
+    return "bots";
+  if (connection.status === "connected") return discovery.status === "error" ? "bots" : "connected";
+  return waitStage(connection, now, trying);
+}
+
+/** The wait Try now was pressed in, shared by the cover, Settings and the rail's foot. */
+const Pressed = createContext<[MachineWait | null, (wait: MachineWait) => void]>([null, () => {}]);
+
+export function WaitPressProvider({ children }: { children: ReactNode }) {
+  const pressed = useState<MachineWait | null>(null);
+  return <Pressed.Provider value={pressed}>{children}</Pressed.Provider>;
+}
+
+/**
+ * The clock a wait's stage is read at, moved on only when it passes `SLOW_MS` and `WAITING_MS`;
+ * and Try now, which shows trying until that try ends (one more failed, or another wait), and
+ * starts nothing while it is under way.
+ */
+export function useWait(connection: ConnectionState) {
+  const bridge = useBridge();
+  const { wait } = connection;
+  const [now, setNow] = useState(Date.now);
+  const [pressed, setPressed] = useContext(Pressed);
+  const trying =
+    pressed !== null &&
+    wait !== undefined &&
+    !wait.stopped &&
+    connection.status !== "connected" &&
+    connection.status !== "error" &&
+    pressed.since === wait.since &&
+    pressed.failed === wait.failed;
+  const since = wait?.since;
+  useEffect(() => {
+    if (since === undefined) return;
+    const next = [since + SLOW_MS, since + WAITING_MS].find((at) => at > now);
+    if (next === undefined) return;
+    const timer = setTimeout(() => setNow(Date.now()), next - Date.now());
+    return () => clearTimeout(timer);
+  }, [since, now]);
+  const tryNow = () => {
+    if (trying || wait?.stopped) return;
+    if (wait !== undefined) setPressed(wait);
+    else if (connection.status !== "error") return;
+    void bridge.send({ type: "retry" });
+  };
+  return { now, trying, tryNow };
+}
+
+/** Opens Tailscale's check prompt, and asks for a fresh check once one ended. */
+const CheckPrompt = createContext<{ show: () => void; again: () => void }>({
+  show: () => {},
+  again: () => {},
+});
+
+/**
+ * Holds Tailscale's check prompt for the window. It opens by itself once for each of the check's
+ * keys: once in a wait for the machine, so a retry's check is only in the status line, which opens
+ * it; once for each Add or Connect again. It closes once no check is there: connected, a new try,
+ * or another machine.
+ */
+export function TailscaleCheckProvider({
+  connection,
+  children,
+}: {
+  connection: ConnectionState;
+  children: ReactNode;
+}) {
+  const bridge = useBridge();
+  const check = connection.machine?.check;
+  const [open, setOpen] = useState(false);
+  const [opened, setOpened] = useState<number | null>(null);
+  // Set while drawing, as state that follows the connection is.
+  if (check === undefined && open) setOpen(false);
+  if (check?.state === "waiting" && opened !== check.key) {
+    setOpened(check.key);
+    setOpen(true);
+  }
+  const prompt = useMemo(
+    () => ({
+      show: () => setOpen(true),
+      // A try Try again starts may open the prompt again for its own check.
+      again: () => {
+        setOpened(null);
+        void bridge.send({ type: "retry" });
+      },
+    }),
+    [bridge],
+  );
+  return (
+    <CheckPrompt.Provider value={prompt}>
+      {children}
+      {open && check !== undefined && (
+        <TailscaleCheckSheet
+          name={check.name}
+          check={check.state}
+          onVerify={() => {
+            void bridge.send({ type: "machineVerify" });
+            setOpen(false);
+          }}
+          onAgain={prompt.again}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </CheckPrompt.Provider>
+  );
+}
+
+/** Tailscale's check: verify in the browser, or later; once it ended, try again for a new one. */
+export function TailscaleCheckSheet({
+  name,
+  check,
+  onVerify,
+  onAgain,
+  onClose,
+}: {
+  name: string;
+  check: "waiting" | "ended";
+  onVerify: () => void;
+  onAgain: () => void;
+  onClose: () => void;
+}) {
+  const waiting = check === "waiting";
+  return (
+    <Dialog
+      kind="confirm"
+      labelledBy="tailscale-check-title"
+      describedBy="tailscale-check-text"
+      onClose={onClose}
+      testId="tailscale-check"
+    >
+      <div className="b-confirm">
+        <h2 id="tailscale-check-title">
+          {waiting ? MACHINES_WORDS.checkTitle(name) : MACHINES_WORDS.checkEnded(name)}
+        </h2>
+        <p id="tailscale-check-text">
+          {waiting ? MACHINES_WORDS.checkLine : MACHINES_WORDS.checkEndedLine}
+        </p>
+        <div className="b-actions">
+          <button type="button" className="button" onClick={onClose}>
+            {MACHINES_WORDS.later}
+          </button>
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            onClick={waiting ? onVerify : onAgain}
+          >
+            {waiting ? MACHINES_WORDS.verify : MACHINES_WORDS.checkAgain}
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+/** The machine's status line and its button while Tailscale's check holds its try; else null. */
+type CheckLine = { line: string; label: string; press: () => void };
+
+function useCheckLine(connection: ConnectionState | undefined): CheckLine | null {
+  const { show, again } = useContext(CheckPrompt);
+  const check = connection?.machine?.check;
+  if (check === undefined) return null;
+  return check.state === "waiting"
+    ? {
+        line: MACHINES_WORDS.checkWaiting(check.name),
+        label: MACHINES_WORDS.verifyShow,
+        press: show,
+      }
+    : {
+        line: MACHINES_WORDS.checkEnded(check.name),
+        label: MACHINES_WORDS.checkAgain,
+        press: again,
+      };
+}
+
+/**
+ * Opens the sheet from anywhere in the window, filled in with a link when one came. `onConnected`:
+ * called once its code connects, before the sheet closes, for a sheet under it to close too.
+ */
+const SheetOpener = createContext<(link?: string, onConnected?: () => void) => void>(() => {});
 export const useOpenOtherComputer = () => useContext(SheetOpener);
 
 /** Holds the sheet for the window, and opens it for a setup link from another app. */
@@ -118,7 +389,11 @@ export function OtherComputerSheetProvider({
   children: ReactNode;
 }) {
   const bridge = useBridge();
-  const [open, setOpen] = useState<{ link: string; at: number } | null>(null);
+  const [open, setOpen] = useState<{
+    link: string;
+    at: number;
+    onConnected?: (() => void) | undefined;
+  } | null>(null);
   useEffect(
     () =>
       bridge.onChatLink?.((delivery) => {
@@ -127,13 +402,16 @@ export function OtherComputerSheetProvider({
     [bridge],
   );
   return (
-    <SheetOpener.Provider value={(link = "") => setOpen({ link, at: Date.now() })}>
+    <SheetOpener.Provider
+      value={(link = "", onConnected) => setOpen({ link, at: Date.now(), onConnected })}
+    >
       {children}
       {open && (
         <ConnectOtherSheet
           key={open.at}
           here={here}
           initial={open.link}
+          onConnected={open.onConnected}
           onClose={() => setOpen(null)}
         />
       )}
@@ -145,10 +423,13 @@ export function OtherComputerSheetProvider({
 export function ConnectOtherSheet({
   here,
   initial,
+  onConnected,
   onClose,
 }: {
   here: string;
   initial: string;
+  /** Once its code connects, before it closes. */
+  onConnected?: (() => void) | undefined;
   onClose: () => void;
 }) {
   const bridge = useBridge();
@@ -180,8 +461,9 @@ export function ConnectOtherSheet({
     bridge.invoke({ type: "otherComputerConnect", text }).then(
       (answer) => {
         setBusy(false);
-        if (answer.kind === "connected") onClose();
-        else setProblem(connectProblem(answer, here));
+        if (answer.kind !== "connected") return setProblem(connectProblem(answer, here));
+        onConnected?.();
+        onClose();
       },
       () => {
         setBusy(false);
@@ -423,41 +705,138 @@ export function isTailscaleHost(host: string): boolean {
 }
 
 /**
- * Panel 7: said once, keeps trying, says what to check, and Try now reconnects at once. `cover`:
- * the card the window shows instead of a chat, which starts the keyboard on Try now. Switching
- * lives in Settings › Machines.
+ * The rail foot's word for the other machine while its bots load: connecting, then reconnecting
+ * once the wait is long or Try now was pressed, then connected; null once they are there.
  */
-export function CantReachCard({ other, cover = false }: { other: OtherComputer; cover?: boolean }) {
-  const main = useFocusOnShow(cover);
-  const bridge = useBridge();
+export function loadingWord(view: MachineView): string | null {
+  if (view === "opening" || view === "slow") return OTHER_WORDS.connectingWord;
+  if (view === "waiting" || view === "trying") return OTHER_WORDS.trying;
+  if (view === "stopped") return MACHINES_WORDS.notConnected;
+  return view === "connected" ? MACHINES_WORDS.connectedWord : null;
+}
+
+/** A wait's line: connecting, still connecting, or trying again. */
+const waitLine = (stage: WaitStage, name: string) =>
+  stage === "opening"
+    ? OTHER_WORDS.connecting(name)
+    : stage === "trying"
+      ? OTHER_WORDS.tryingAgain(name)
+      : OTHER_WORDS.stillConnecting(name);
+
+/**
+ * The machine's page in Settings while the app waits for it: the wait's line, what to check once
+ * it is long, and Try now, there all along. Focus stays where it is.
+ */
+export function WaitCard({ connection }: { connection: ConnectionState }) {
+  const other = connection.otherComputer!;
+  const { now, trying, tryNow } = useWait(connection);
+  const checked = useCheckLine(connection);
+  const stage = waitStage(connection, now, trying);
+  const stopped = stage === "stopped";
   return (
-    <div className="facts settings-card" data-testid="other-cant-reach">
+    <div className="facts settings-card" data-testid="other-waiting">
       <div className="settings-card-row">
-        <Mark />
-        <span className="settings-card-text">
+        <span className="settings-card-text" role="status" aria-atomic="true">
           <span className="settings-card-title other-wrap">
-            {OTHER_WORDS.cantReach(other.name)}
+            {checked?.line ??
+              (stopped ? OTHER_WORDS.failed(other.name) : waitLine(stage, other.name))}
           </span>
-          <small>{OTHER_WORDS.cantReachLine}</small>
-          <small>{OTHER_WORDS.check(other.name, isTailscaleHost(other.host))}</small>
+          {checked === null &&
+            (stopped ? (
+              <small>{OTHER_WORDS.removeAndAddAgain}</small>
+            ) : (
+              stage === "waiting" && (
+                <small>{OTHER_WORDS.check(other.name, isTailscaleHost(other.host))}</small>
+              )
+            ))}
         </span>
+        {(checked !== null || !stopped) && (
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            aria-disabled={(checked === null && trying) || undefined}
+            onClick={checked?.press ?? tryNow}
+          >
+            {checked?.label ?? OTHER_WORDS.tryNow}
+          </button>
+        )}
       </div>
-      <div className="settings-card-row other-actions">
-        {/* The state on the left of the button row, Try now on the right, as panel 7 draws it. */}
-        <span className="settings-card-state other-state">
-          <span className="settings-card-dot" aria-hidden="true" />
-          {OTHER_WORDS.trying}
-        </span>
+    </div>
+  );
+}
+
+/** The three characters the loader shows, the app's own pink Lantern, blue Clawling and yellow Shellfolk. */
+const CREW: Array<{ choice: AvatarChoice; variation: AvatarVariation }> = [
+  { choice: firstChoice("lantern", "pink"), variation: { gaze: [0.75, 0.18], blink: 1800 } },
+  { choice: firstChoice("clawling", "blue"), variation: { gaze: [0, 0.18], blink: 0 } },
+  { choice: firstChoice("shellfolk", "yellow"), variation: { gaze: [-0.7, 0.18], blink: 3600 } },
+];
+
+/**
+ * Loading the other machine's bots: the characters, still under reduced motion, over a title and
+ * one line, said in one polite status region; after a long wait, what to check and Try now, which
+ * takes no focus when it comes.
+ */
+function LoadingBots({
+  other,
+  view,
+  checked,
+  onTry,
+  onOpenMachine,
+}: {
+  other: OtherComputer;
+  view: Exclude<MachineView, "bots" | "ended" | "mismatch">;
+  checked: CheckLine | null;
+  onTry: () => void;
+  onOpenMachine?: (() => void) | undefined;
+}) {
+  const title =
+    view === "stopped"
+      ? OTHER_WORDS.failed(other.name)
+      : view === "waiting"
+        ? OTHER_WORDS.stillConnecting(other.name)
+        : OTHER_WORDS.loading;
+  const line =
+    checked?.line ??
+    (view === "connected"
+      ? OTHER_WORDS.connected(other.name)
+      : view === "stopped"
+        ? OTHER_WORDS.removeAndAddAgain
+        : view === "waiting"
+          ? OTHER_WORDS.check(other.name, isTailscaleHost(other.host))
+          : waitLine(view, other.name));
+  return (
+    <div className="loading-bots" data-testid="loading-bots" data-stage={view}>
+      <div className="loading-crew" aria-hidden="true">
+        {CREW.map(({ choice, variation }) => (
+          <Creature key={choice.family} choice={choice} variation={variation} />
+        ))}
+      </div>
+      <div className="loading-words" role="status" aria-atomic="true">
+        <h2>{title}</h2>
+        <p>
+          {view === "connected" && (
+            <span className="settings-card-dot" data-tone="ok" aria-hidden="true" />
+          )}
+          {line}
+        </p>
+      </div>
+      {(checked !== null || view === "waiting") && (
         <button
           type="button"
           className="button"
           data-variant="primary"
-          ref={main}
-          onClick={() => void bridge.send({ type: "retry" })}
+          onClick={checked?.press ?? onTry}
         >
-          {OTHER_WORDS.tryNow}
+          {checked?.label ?? OTHER_WORDS.tryNow}
         </button>
-      </div>
+      )}
+      {view === "stopped" && checked === null && (
+        <button type="button" className="button" data-variant="primary" onClick={onOpenMachine}>
+          {OTHER_WORDS.openMachineSettings}
+        </button>
+      )}
     </div>
   );
 }
@@ -465,22 +844,25 @@ export function CantReachCard({ other, cover = false }: { other: OtherComputer; 
 /**
  * Panel 8: that engine let this computer go. A machine added over SSH (`ssh`) connects again by
  * itself while it is the one in use (`again`); one added with a code takes a new code. `cover` as
- * above.
+ * above. While Tailscale's check holds Connect again's try (`connection`), it says so, with Verify.
  */
 export function EndedCard({
   other,
   cover = false,
   ssh = false,
   again = true,
+  connection,
 }: {
   other: Pick<OtherComputer, "name" | "here">;
   cover?: boolean;
   ssh?: boolean;
   again?: boolean;
+  connection?: ConnectionState;
 }) {
   const main = useFocusOnShow(cover);
   const bridge = useBridge();
   const open = useOpenOtherComputer();
+  const checked = useCheckLine(connection);
   return (
     <div className="facts settings-card" data-testid="other-ended">
       <div className="settings-card-row">
@@ -488,19 +870,22 @@ export function EndedCard({
           <span className="settings-card-title other-wrap">
             {OTHER_WORDS.ended(other.here, other.name)}
           </span>
-          <small>{ssh ? MACHINES_WORDS.endedLine : OTHER_WORDS.endedLine}</small>
+          <small>{checked?.line ?? (ssh ? MACHINES_WORDS.endedLine : OTHER_WORDS.endedLine)}</small>
         </span>
       </div>
-      {again && (
+      {(again || checked !== null) && (
         <div className="settings-card-row other-actions">
           <button
             type="button"
             className="button"
             data-variant="primary"
             ref={main}
-            onClick={() => (ssh ? void bridge.send({ type: "machineConnectAgain" }) : open())}
+            onClick={
+              checked?.press ??
+              (() => (ssh ? void bridge.send({ type: "machineConnectAgain" }) : open()))
+            }
           >
-            {ssh ? MACHINES_WORDS.connectAgain : OTHER_WORDS.pasteCode}
+            {checked?.label ?? (ssh ? MACHINES_WORDS.connectAgain : OTHER_WORDS.pasteCode)}
           </button>
         </div>
       )}
@@ -556,20 +941,75 @@ export function OtherPhone({ other }: { other: OtherComputer }) {
 }
 
 /**
- * Where a chat would be while the other computer's bots aren't there to show: it can't be reached
- * yet, or it let this computer go. The app's frame stays around it.
+ * Over the view kept of the machine, after a long wait for it: still connecting, and Try now, in
+ * line above the composer and never over the chat. Nothing before then.
  */
-export function OtherComputerCover({ connection }: { connection: ConnectionState }) {
+export function SavedWait({ connection }: { connection: ConnectionState }) {
+  const { now, trying, tryNow } = useWait(connection);
+  const checked = useCheckLine(connection);
+  const stage = connection.status === "connected" ? null : waitStage(connection, now, trying);
+  if (checked === null && stage !== "waiting" && stage !== "trying" && stage !== "stopped")
+    return null;
+  const name = connection.otherComputer?.name ?? machineName(connection);
+  return (
+    <div className="saved-wait" role="status" data-testid="saved-wait">
+      <span className="other-wrap">
+        {checked?.line ??
+          (stage === "stopped"
+            ? `${OTHER_WORDS.failed(name)} ${OTHER_WORDS.removeAndAddAgain}`
+            : OTHER_WORDS.stillConnecting(name))}
+      </span>
+      {(checked !== null || stage !== "stopped") && (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          aria-disabled={(checked === null && trying) || undefined}
+          onClick={checked?.press ?? tryNow}
+        >
+          {checked?.label ?? OTHER_WORDS.tryNow}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Where a chat would be while the other computer's bots aren't there to show: they are loading, or
+ * it let this computer go. The app's frame stays around it.
+ */
+export function OtherComputerCover({
+  state,
+  onOpenMachine,
+}: {
+  state: { connection: ConnectionState; discovery: Pick<DiscoveryState, "status" | "botsRead"> };
+  onOpenMachine?: (() => void) | undefined;
+}) {
+  const { connection } = state;
   const other = connection.otherComputer!;
+  const { now, trying, tryNow } = useWait(connection);
+  const checked = useCheckLine(connection);
+  const view = machineView(state, now, trying);
   return (
     <div className="other-screen" data-testid="other-screen">
-      <div className="other-screen-card">
-        {otherState(connection) === "ended" ? (
-          <EndedCard other={other} cover ssh={connection.machine?.kept?.current === true} />
-        ) : (
-          <CantReachCard other={other} cover />
-        )}
-      </div>
+      {view === "ended" ? (
+        <div className="other-screen-card">
+          <EndedCard
+            other={other}
+            cover
+            ssh={connection.machine?.kept?.current === true}
+            connection={connection}
+          />
+        </div>
+      ) : (
+        <LoadingBots
+          other={other}
+          view={view === "bots" || view === "mismatch" ? "connected" : view}
+          checked={checked}
+          onTry={tryNow}
+          onOpenMachine={onOpenMachine}
+        />
+      )}
     </div>
   );
 }

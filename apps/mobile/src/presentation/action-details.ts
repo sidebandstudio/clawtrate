@@ -40,6 +40,7 @@ type Redact = (text: string) => string;
 
 export const ACTION_DETAIL_WORDS = {
   copyResult: "Copy result",
+  copyCommand: "Copy command",
   copyList: "Copy list",
   /** What a copy of a result the gateway cut says it copied. */
   received: "what was received",
@@ -175,6 +176,8 @@ export type ShownLine = {
   uncut?: string;
   /** The detail is a command line. */
   mono: boolean;
+  /** The whole command line, where the line shows it as its object (`ActionLine.command`). */
+  command?: string;
   /** "exit 1", after the detail. */
   exit: string;
   /** A fold's detail names a problem. */
@@ -189,13 +192,16 @@ export function callLine(call: ActionCall, ctx: ReadingContext): ShownLine {
   const line = lineOf(call, ctx);
   const s = line.state;
   const took = tookOf(call);
+  // A command line is the object, whole and in one typeface, not its program over the rest.
+  const command = line.command;
   return {
     verb: line.verb,
-    object: line.object,
+    object: command ?? line.object,
     icon: line.icon,
     working: isOpenOutcome(line.outcome) && line.outcome !== "waiting" && !line.leaves,
-    detail: line.detail,
+    detail: command === undefined ? line.detail : "",
     ...(line.uncut !== undefined ? { uncut: line.uncut } : {}),
+    ...(line.command !== undefined ? { command: line.command } : {}),
     mono: line.mono,
     exit: line.exit,
     detailTone: null,

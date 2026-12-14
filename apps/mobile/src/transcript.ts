@@ -16,8 +16,8 @@
 // A message the engine cut or the gateway truncated, and
 // earlier messages not loaded, are said. How a run ended goes under its last steer, before the next
 // turn, once history holds the run and its steers (presentation/endings.ts). A failed run's row
-// that only repeats its error is left to its card. A reply a stop or a failure cut off says
-// "Incomplete". Each
+// that only repeats its error is left to its card. A reply a failure cut off says "Incomplete"; one
+// a stop cut off is left to the stop's note. Each
 // item's rows are kept while it and what they're read from stay the same (`itemRows`), so a draw
 // while a reply streams reads only what changed. Pure, so the unit tests cover it.
 
@@ -114,9 +114,9 @@ export type ChatRow =
   | { kind: "messaged"; id: string; callId: string }
   /**
    * A message from another bot: the "Message from" card of the run it started, by that run's id,
-   * or a line when it started none (F-125).
+   * or a line when it started none (F-125). A routine's (`routine`) is the same row, as "Routine".
    */
-  | { kind: "received"; id: string; itemId: string; runId: string | null }
+  | { kind: "received"; id: string; itemId: string; runId: string | null; routine?: true }
   | {
       kind: "event";
       id: string;
@@ -162,15 +162,14 @@ export type RunningLine = {
  * is this connection's (`liveFlags`), false after a reconnect until it has loaded again; true when
  * not given.
  */
-export type Link = { connected: boolean; closed: boolean; current?: boolean };
+export type Link = { connected: boolean; closed: boolean; current?: boolean; canApprove?: boolean };
 
 /** A credential scrubber (`Runtime.redact`). */
 type Scrub = (text: string) => string;
 
 /**
  * A call as this connection sees it: last seen while the connection is down, and a wait for
- * approval in the read tier's words, as the chat's status line says it (`interactive: false`),
- * since no approval card is drawn here.
+ * approval in the read tier's words. The engine's approval card holds the decision.
  */
 const seen = (call: ActionCall, link: Link): ActionCall => ({
   ...call,
@@ -272,8 +271,10 @@ export function runningWords(
     const view = statusLineFor(run, transcript, {
       connected: link.connected,
       current,
-      // A question card shows here and waits for you (F-292); an approval card doesn't yet.
-      interactive: questionPending(transcript, run),
+      interactive:
+        questionPending(transcript, run) ||
+        (link.canApprove === true &&
+          transcript.approvals.some((card) => card.status === "pending" && card.runId === run.id)),
       ...(scrub ? { readCall: (call: ActionCall) => redactCall(call, scrub) } : {}),
     });
     // Text that streams with no tool running is the bot writing, not thinking.
@@ -476,9 +477,16 @@ function rowsOf(
     if (words) rows.push({ kind: "engine-line", id: item.id, ...words });
     return rows;
   }
-  // Another bot's message is drawn as it came, never as yours or the bot's own words.
+  // Another bot's message, or a routine's, is drawn as it came, never as yours or the bot's own
+  // words.
   if (incoming) {
-    rows.push({ kind: "received", id: item.id, itemId: item.id, runId: incoming.runId });
+    rows.push({
+      kind: "received",
+      id: item.id,
+      itemId: item.id,
+      runId: incoming.runId,
+      ...(incoming.message === null ? { routine: true as const } : {}),
+    });
     return rows;
   }
   if (item.role === "system") {
@@ -561,7 +569,8 @@ function rowsOf(
 }
 
 /** A message from another session, and the run it started here, if one did. */
-type Incoming = { message: InterSessionMessage; runId: string | null };
+/** A message from another session, or a routine's, which has none (`message` null). */
+type Incoming = { message: InterSessionMessage | null; runId: string | null };
 
 /**
  * Each item's rows, kept while the item and what else they're read from are the same: the reply
@@ -582,6 +591,18 @@ export type Ends = {
   on?: string | undefined;
   modelChanges?: readonly ModelChange[];
 };
+
+/**
+ * Whether the page before what is shown can be read and kept: the chat reads it as the reader nears
+ * the top, as the desktop does.
+ */
+export const wantsEarlier = (
+  transcript: Pick<Transcript, "status" | "hasMore" | "startsInRun" | "earlierLimit">,
+): boolean =>
+  transcript.status === "ready" &&
+  transcript.hasMore &&
+  transcript.startsInRun !== true &&
+  transcript.earlierLimit !== true;
 
 export function chatRows(
   task: Task,
@@ -617,7 +638,9 @@ export function chatRows(
           : row,
       ),
     );
-  if (transcript.hasMore)
+  // Earlier messages the chat can read come as the reader nears the top: the line is only for those
+  // it keeps no more of, or a run whose start wasn't read.
+  if (transcript.startsInRun || transcript.earlierLimit)
     rows.push({ kind: "note", id: "earlier", text: CONVERSATION_WORDS.earlier });
   const ctx = readingContextOf(transcript);
   const index = stepIndex(transcript.runs);
@@ -626,12 +649,16 @@ export function chatRows(
     transcript.runs.flatMap((run) => (run.anchorItemId ? [[run.anchorItemId, run]] : [])),
   );
   let previousUser: string | null = null;
-  const incoming = new Map(
+  const incoming = new Map<string, Incoming>(
     transcript.interSession.map((message) => [
       message.itemId,
       { message, runId: started.get(message.itemId)?.id ?? null },
     ]),
   );
+  // A routine's message on the engine, which no other session sent (#2474).
+  for (const item of transcript.items)
+    if (item.sender === "check-in")
+      incoming.set(item.id, { message: null, runId: started.get(item.id)?.id ?? null });
   const active = activeRun(transcript);
   // History's block of the reply the live row draws, known by where it stands, never by its
   // words: left out, so the reply stays the live row the person was reading.
@@ -731,7 +758,7 @@ export function chatRows(
       ...(streaming ? { streaming: true as const } : {}),
       ...(run.cut?.includes("text") ? { cut: "local" as const } : {}),
     });
-    // A reply a stop or a failure cut off keeps its text, and says so (F-433).
+    // A reply a stop or a failure cut off keeps its text, and says so once (F-433).
     if (replyCutOff(run))
       rows.push({ kind: "note", id: `incomplete:live:${run.id}`, text: ENDING_WORDS.incomplete });
   }

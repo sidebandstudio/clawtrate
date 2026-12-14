@@ -1,28 +1,13 @@
 // Pieces the account screens share (docs/design/bots.md, section 2): notes,
 // results, the waiting line, commands and codes with their copy buttons, the
-// model and effort selects, the access bar for admin, and the announcer.
+// model and effort selects, the bar that says admin was granted, and the announcer.
 
-import {
-  MAX_BOT_JOB_CHARS,
-  NEEDS_A_JOB,
-  UPGRADE_STOPPED,
-  type ConnectionState,
-  type HostInfo,
-} from "@clawtrate/core";
+import { MAX_BOT_JOB_CHARS, NEEDS_A_JOB, type ConnectionState } from "@clawtrate/core";
 import { JOB_EXAMPLE, JOB_PROMPT, jobGiven } from "./setup-ask.ts";
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { useCommand } from "../bridge.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
-import {
-  CheckIcon,
-  ChevronIcon,
-  ClockIcon,
-  CloseIcon,
-  CopyIcon,
-  EyeIcon,
-  WarnIcon,
-} from "../icons.tsx";
+import { CheckIcon, ChevronIcon, ClockIcon, CloseIcon, CopyIcon, WarnIcon } from "../icons.tsx";
 import { CopyValue } from "../AccessBar.tsx";
 import { CommandText } from "../CommandText.tsx";
 
@@ -125,8 +110,8 @@ export function CommandBlock({
   label: string;
   onCopied?: () => void;
 }) {
-  const [state, setState] = useState<"idle" | "copied" | "manual">("idle");
-  const { copied, copy: copyNow } = useCopied();
+  const [manual, setManual] = useState(false);
+  const { copied, press, copy: copyNow } = useCopied();
   const codeRef = useRef<HTMLElement>(null);
   const copy = async () => {
     const result = await copyNow(command);
@@ -137,7 +122,7 @@ export function CommandBlock({
       selection?.removeAllRanges();
       selection?.addRange(range);
     }
-    setState(result);
+    setManual(result === "manual");
     onCopied?.();
   };
   return (
@@ -161,9 +146,11 @@ export function CommandBlock({
         </button>
       </div>
       <p className="visually-hidden" role="status">
-        {state === "copied"
-          ? "Copied command"
-          : state === "manual"
+        {/* Said again on every copy: words that didn't change wouldn't be, so each other copy's
+            end in a no-break space, which nothing reads. */}
+        {copied
+          ? `Copied command${press % 2 === 0 ? "\u00a0" : ""}`
+          : manual
             ? "The command is selected. Copy it with your keyboard."
             : ""}
       </p>
@@ -425,145 +412,6 @@ export function useAnnouncer(): [ReactNode, (text: string, still?: () => boolean
 /** Whether the request under way asks for admin. */
 export function askingAdmin(connection: ConnectionState): boolean {
   return connection.upgrade.scopes.includes("operator.admin");
-}
-
-/**
- * The access bar of conversation.md section 3, asking for admin, with this
- * screen's words (bots.md section 2). The command and the request id are the
- * host's. The engine waits on the gateway's answer continuously, as the
- * conversation's bar says, so there is no "Check now" and no countdown.
- */
-export function AdminBar({
-  connection,
-  info,
-  need,
-}: {
-  connection: ConnectionState;
-  info: HostInfo;
-  need: string;
-}) {
-  const send = useCommand();
-  // The engine gives a device its access when it is let in: nothing to ask for, nothing to say.
-  if (connection.engine) return null;
-  const ask = () => void send({ type: "requestAccess", tier: "admin" }).catch(() => {});
-  const upgrade = connection.upgrade;
-  const mine = askingAdmin(connection);
-  const status = mine ? upgrade.status : "idle";
-  const readOnly = info.readOnly || !connection.canWrite;
-  let body: ReactNode;
-  let action: ReactNode = null;
-  let tone: "danger" | undefined;
-  if (connection.status === "connected" && connection.fullPairing && !info.readOnly) {
-    // A full pairing the gateway granted less: its limit stands, and nothing asks again (§2).
-    // Said only while connected: a drop clears the scopes until the next hello.
-    body = (
-      <>
-        <b>OpenClaw granted less than full control.</b> {need}
-      </>
-    );
-  } else if (info.readOnly) {
-    body = (
-      <>
-        <b>Read-only.</b> {need} This connection only reads.
-      </>
-    );
-  } else if (status === "requesting") body = "Asking the gateway…";
-  else if (status === "approved")
-    body = (
-      <>
-        <b>Approved.</b> Connecting again with the new access…
-      </>
-    );
-  else if (status === "pending")
-    body = (
-      <>
-        <b>Waiting for the gateway's owner.</b>
-        {upgrade.approveCommand
-          ? " Approve this request on the gateway's machine:"
-          : " The owner approves this request on the gateway's machine."}
-      </>
-    );
-  else if (status === "rejected") {
-    body = (
-      <>
-        <b>The request was denied.</b> Nothing changed. This device keeps the access it had.
-      </>
-    );
-    action = (
-      <button type="button" className="button" data-size="sm" onClick={ask}>
-        Request again
-      </button>
-    );
-  } else if (status === "expired") {
-    body = (
-      <>
-        <b>The request expired</b> before it was approved.
-      </>
-    );
-    action = (
-      <button type="button" className="button" data-size="sm" onClick={ask}>
-        Request again
-      </button>
-    );
-  } else if (status === "error") {
-    tone = "danger";
-    body = (
-      <>
-        <b>{upgrade.stopped ? UPGRADE_STOPPED : "Couldn't send the request."}</b> {upgrade.error}
-      </>
-    );
-    action = (
-      <button type="button" className="button" data-size="sm" onClick={ask}>
-        Try again
-      </button>
-    );
-  } else {
-    body = (
-      <>
-        <b>{readOnly ? "Read-only." : "Admin access needed."}</b> {need}
-      </>
-    );
-    action = (
-      <button type="button" className="button" data-variant="primary" data-size="sm" onClick={ask}>
-        Request admin access
-      </button>
-    );
-  }
-  if (connection.status !== "connected" || info.readOnly || connection.fullPairing) action = null;
-  const pending = status === "pending";
-  return (
-    <section
-      className="access-bar"
-      role="region"
-      aria-label="Access"
-      data-tone={tone}
-      data-status={info.readOnly ? "pinned" : status}
-      data-testid="admin-bar"
-    >
-      <div className="access-row">
-        <EyeIcon />
-        <span className="shelf-text" aria-live="polite">
-          {body}
-        </span>
-        {action}
-      </div>
-      {pending && upgrade.approveCommand && (
-        <CommandBlock command={upgrade.approveCommand} label="Copy approve command" />
-      )}
-      {pending && (
-        <p className="access-wait">
-          This changes by itself as soon as the owner approves or denies the request, or it expires.
-        </p>
-      )}
-      {pending && upgrade.requestId && (
-        <div className="access-id">
-          <span className="mono">Request {upgrade.requestId.slice(0, 8)}</span>
-          <CopyValue value={upgrade.requestId} label="Copy request id" />
-          {upgrade.approveNote && <span>{upgrade.approveNote}</span>}
-        </div>
-      )}
-    </section>
-  );
 }
 
 /**

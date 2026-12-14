@@ -11,6 +11,7 @@ import {
   type ReadStamp,
 } from "@clawtrate/core";
 import {
+  isOffered,
   SUBSCRIPTION_NAME_MAX_CHARS,
   type BotAgent,
   type Shell,
@@ -59,6 +60,8 @@ function statusOf(
   if (found === undefined || found.state === "ready") return "ok";
   if (found.state === "looking") return (held ?? agentHeld)?.status ?? null;
   if (found.state === "unchecked") return "unchecked";
+  // There, and nothing says whether it is signed in: neither signed out nor missing.
+  if (found.state === "unknown") return "unknown";
   return found.state === "not-signed-in" ? "missing" : "not-found";
 }
 
@@ -75,35 +78,59 @@ function accountOf(
   // The plan is reported only while ready: a look under way keeps the title it had.
   const max =
     found?.state === "looking" ? own?.title === PLAN_TITLES[agent](true) : found?.plan === "max";
-  // A default one's plan is its program's, as last looked at; a named one's, as its sessions said.
+  // A default one's plan is its program's, as last looked at; a named one's, as a look of its own
+  // folder read it, else as its sessions said.
   const plan = subscription.isDefault
     ? found?.state === "looking"
       ? own?.plan
       : found?.plan
-    : subscription.limits?.plan;
+    : (subscription.plan ?? subscription.limits?.plan);
+  const status = statusOf(
+    shell,
+    agent,
+    own,
+    held.accounts.find((each) => each.provider === agent),
+  );
   return {
     id,
     provider: agent,
     label: subscription.name,
     type: null,
-    status: statusOf(
-      shell,
-      agent,
-      own,
-      held.accounts.find((each) => each.provider === agent),
-    ),
+    status,
     expiresAt: null,
     kind: "subscription",
     made: null,
     keptBy: null,
     logoutSupported: false,
     title: subscription.isDefault ? PLAN_TITLES[agent](max) : subscription.name,
-    detail: `Through ${AGENT_NAMES[agent]} on ${computer}.`,
+    // The line places the program on the computer only once a look has found it there: not
+    // before the first look ends, after one cut short, or where it isn't. An added one's own look
+    // says so for it, when the engine gives one.
+    detail:
+      // An added one's own finished look places its program; before one has, its agent's does.
+      (
+        !subscription.isDefault &&
+        subscription.state !== undefined &&
+        subscription.state !== "unchecked"
+          ? subscription.state !== "not-found"
+          : status === "ok" || status === "missing" || status === "unknown"
+      )
+        ? `Through ${AGENT_NAMES[agent]} on ${computer}.`
+        : `Through ${AGENT_NAMES[agent]}.`,
     ...(plan === undefined ? {} : { plan }),
     ...(subscription.isDefault ? {} : { nameMax: SUBSCRIPTION_NAME_MAX_CHARS }),
     ...(subscription.startsHere ? { startsHere: true as const } : {}),
     ...(subscription.homeChanged ? { homeChanged: true as const } : {}),
     ...(subscription.out ? { out: { until: subscription.out.until } } : {}),
+    ...(!subscription.isDefault && subscription.state !== undefined
+      ? {
+          ownSignIn: subscription.state,
+          ...(subscription.state === "not-signed-in" && subscription.signedOutBecause
+            ? { ownSignedOutBecause: subscription.signedOutBecause }
+            : {}),
+        }
+      : {}),
+    subscription: subscription.id,
   };
 }
 
@@ -208,10 +235,11 @@ export function foldAccounts(
 ): ClawtrateState {
   const held = state.accounts;
   const computer = state.connection.computer ?? "this computer";
-  const accounts = shell.subscriptions.map((subscription) =>
-    accountOf(subscription, shell, held, computer),
-  );
-  const agents = [...new Set(shell.subscriptions.map((each) => each.agent))];
+  // Only the subscriptions of agents this app offers: one a newer engine has of another is never
+  // listed. A bot on it stays, its account missing, so it shows as unavailable and never runs here.
+  const offered = shell.subscriptions.filter((each) => isOffered(each.agent));
+  const accounts = offered.map((subscription) => accountOf(subscription, shell, held, computer));
+  const agents = [...new Set(offered.map((each) => each.agent))];
   const status = accounts.every((account) => account.status !== null) ? "ready" : "loading";
   const models = agents.flatMap((agent) => agentModels(agent, shell));
   const bindings = keepBindings(

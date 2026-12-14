@@ -15,8 +15,7 @@ name: iOS
 # version or dist-tag it names, the pinned one by default. The checks start a development gateway,
 # which runs only the versions tools/dev-gateway/src/versions.ts lists (pinned.ts refuses the
 # rest), so another version fails when that gateway starts. On the newest-version nightly that
-# failure is the signal that the tool needs bringing up for a new OpenClaw, as with
-# openclaw-latest.yml. Neither nightly gates anything: each keeps its failures in an issue of its
+# failure is the signal that the tool needs bringing up for a new OpenClaw. Neither nightly gates anything: each keeps its failures in an issue of its
 # own. Shared code under packages/ other than the engine's is checked by the nightlies on main.
 on:
   pull_request:

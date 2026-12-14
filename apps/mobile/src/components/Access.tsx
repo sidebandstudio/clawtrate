@@ -18,6 +18,7 @@ import {
 import { CLEARTEXT_WORDS, isCleartext } from "../presentation/connect-words.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, useTheme } from "../theme/index.ts";
+import { ApprovalNote } from "./ApprovalNote.tsx";
 import { EyeIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
 
@@ -119,11 +120,15 @@ export function Access({
         <Button label="Copy approve command" onPress={() => void copyAccess(command)} />
       )}
       {waiting && (
-        <Txt testID={`${testID}-wait`} size={S["text-sm"]} color="text-faint">
+        <ApprovalNote
+          command={upgrade.approveNote ? command : null}
+          testID={`${testID}-wait`}
+          color="text-faint"
+        >
           {W.wait}
           {upgrade.requestId ? ` Request ${redact(upgrade.requestId.slice(0, 8))}.` : ""}
           {upgrade.approveNote ? ` ${redact(upgrade.approveNote)}` : ""}
-        </Txt>
+        </ApprovalNote>
       )}
       {need === "admin" &&
         waiting &&

@@ -6,11 +6,8 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
-import {
-  ClawtrateClient,
-  CONNECTION_CHANGED,
-  CONNECTION_CHANGED_AFTER_SEND,
-} from "../src/client.ts";
+import { ClawtrateClient, CONNECTION_CHANGED_AFTER_SEND } from "../src/client.ts";
+import { CONNECTION_CHANGED } from "../src/failure-words.ts";
 import type { AccountsEngine } from "../src/accounts-engine.ts";
 import { pictureWithChoice } from "../src/avatar.ts";
 import { ADMIN_SCOPES, FULL_SCOPES, READ_SCOPES } from "../src/scopes.ts";
@@ -30,9 +27,6 @@ import {
   tokenKey,
   until,
 } from "./fake-gateway.ts";
-
-/** A user name and password in an address, built in parts so no address-shaped text is written. */
-const WITH_PASSWORD = `${["someone", "made-up"].join(":")}${"@"}`;
 
 const PICTURE = pictureWithChoice(
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8DAAMIM/4EAAB/uBfsL2WiLAAAAAElFTkSuQmCC",
@@ -1473,71 +1467,5 @@ describe("a removal, a task, a bot's model and account, a routine's switch from 
       const { stamp: _stamp, ...bare } = command;
       expect(() => parseBridgeCommand(bare)).toThrow();
     }
-  });
-});
-
-describe("T3 Code's address, saved from a screen read on one gateway", () => {
-  const T3_WRITES = ["config.patch", "users.prefs.set"];
-  const t3Writes = (fake: AccountsGateway) =>
-    fake.gateway.requests.filter((request) => T3_WRITES.includes(request.method));
-
-  it("F-482: a switch to another gateway as the step's read is answered ends it: nothing reaches either", async () => {
-    const { client, a, b, switchToB } = await twoGateways();
-    const stamp = gatewayStamp(client.state.connection);
-    const viewer = createBridgeSession(client);
-    // The step's first read is answered by the first gateway; as its answer arrives, before the
-    // step's next request, the person points the host at the other gateway.
-    const host = client as unknown as {
-      request: (method: string, params: unknown) => Promise<unknown>;
-    };
-    const request = host.request.bind(client);
-    let switched = false;
-    host.request = async (method, params) => {
-      const answer = await request(method, params);
-      if (method === "config.get" && !switched) {
-        switched = true;
-        await switchToB();
-      }
-      return answer;
-    };
-    await expect(
-      viewer.apply({ type: "connectT3Code", address: "https://code.example.net/mcp", stamp }),
-    ).rejects.toThrow(CONNECTION_CHANGED);
-    expect(switched).toBe(true);
-    expect(t3Writes(a)).toEqual([]);
-    expect(t3Writes(b)).toEqual([]);
-    // Nothing of the step went to the other gateway, its reads included.
-    expect(
-      b.gateway.requests.filter((request) =>
-        JSON.stringify(request.params).includes("clawtrate.t3code"),
-      ),
-    ).toEqual([]);
-  });
-
-  it("F-482: a press stamped on another gateway sends nothing, and the address is checked again at the bridge", async () => {
-    const { client, a, b, switchToB } = await twoGateways();
-    const stamp = gatewayStamp(client.state.connection);
-    await switchToB();
-    const viewer = createBridgeSession(client);
-    await expect(
-      viewer.apply({ type: "connectT3Code", address: "https://code.example.net/mcp", stamp }),
-    ).rejects.toThrow(CONNECTION_CHANGED);
-    await expect(viewer.apply({ type: "disconnectT3Code", stamp })).rejects.toThrow(
-      CONNECTION_CHANGED,
-    );
-    expect(t3Writes(a)).toEqual([]);
-    expect(t3Writes(b)).toEqual([]);
-    const now = gatewayStamp(client.state.connection);
-    for (const address of [
-      "https://code.example.net/mcp?access_token=MADE-UP",
-      "https://code.example.net/mcp#part",
-      `https://${WITH_PASSWORD}code.example.net/mcp`,
-    ])
-      expect(() => parseBridgeCommand({ type: "connectT3Code", address, stamp: now })).toThrow(
-        "invalid address",
-      );
-    expect(() =>
-      parseBridgeCommand({ type: "connectT3Code", address: "https://code.example.net/mcp" }),
-    ).toThrow();
   });
 });

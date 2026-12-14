@@ -79,11 +79,11 @@
     - heading "Subscriptions" [level=4]
     - list:
       - listitem:
-        - radio "Your ChatGPT plan, Through Codex on this Mac." [checked]: Your ChatGPT plan Through Codex on this Mac.
+        - radio "Your ChatGPT plan, Through Codex on this Mac" [checked]: Your ChatGPT plan Through Codex on this Mac.
       - listitem:
-        - radio "Your Claude Max plan, Through Claude Code on this Mac., Not on this Mac" [disabled]: Your Claude Max plan Through Claude Code on this Mac. Not on this Mac
+        - radio "Your Claude Max plan, Through Claude Code, Not on this Mac" [disabled]: Your Claude Max plan Through Claude Code. Not on this Mac
       - listitem:
-        - radio "Work, Through Codex on this Mac., Not signed in" [disabled]: Work Through Codex on this Mac. Not signed in
+        - radio "Work, Through Codex on this Mac, Not signed in" [disabled]: Work Through Codex on this Mac. Not signed in
   - heading "Model" [level=4]
   - 'button "Model: Codex''s default"': Model Codex's default
   - 'button "Effort: Medium"': Effort Medium

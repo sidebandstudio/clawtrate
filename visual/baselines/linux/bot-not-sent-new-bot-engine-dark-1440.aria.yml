@@ -118,7 +118,7 @@
     - heading "Subscriptions" [level=4]
     - list:
       - listitem:
-        - radio "Your ChatGPT plan, Through Codex on this Mac." [checked]: Your ChatGPT plan Through Codex on this Mac.
+        - radio "Your ChatGPT plan, Through Codex on this Mac" [checked]: Your ChatGPT plan Through Codex on this Mac.
   - heading "Model" [level=4]
   - paragraph: Codex's default
   - contentinfo:

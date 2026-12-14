@@ -207,7 +207,11 @@ describe("a phone on the same Wi-Fi as this Mac", () => {
     const cards = (lan: NonNullable<ConnectionState["lan"]>) =>
       render(
         createElement("div", null, [
-          createElement(ThisMacPhoneCards, { key: 1, connection: owner({ lan }) }),
+          createElement(ThisMacPhoneCards, {
+            key: 1,
+            connection: owner({ lan }),
+            owner: "engine-a",
+          }),
           createElement(ThisMacSharing, { key: 2, connection: owner({ lan }) }),
         ]),
         owner({ lan }),

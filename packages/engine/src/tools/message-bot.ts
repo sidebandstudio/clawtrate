@@ -45,32 +45,42 @@ export const messageBot = defineTool({
     if (target.id === context.botId) return refuse("You cannot message yourself.");
     if (target.status !== "ready")
       return refuse(`${target.name} is not ready: it is ${target.status}.`);
-    const events = startCounted(context, { botId: target.id, text: message });
+    const events = startCounted(context, { botId: target.id, text: message }, "message_bot");
     const taskId = String(events[0]?.taskId);
     const started = `Started task ${taskId} of ${target.name}.`;
-    if (!wait) return started;
+    const naming = (text: string) => ({ text, startedTaskId: taskId });
+    if (!wait) return naming(started);
     const release = context.holdWait();
     if (release === undefined) {
-      return `${started} It did not wait for the reply: too many calls are waiting already.`;
+      return naming(
+        `${started} It did not wait for the reply: too many calls are waiting already.`,
+      );
     }
     const turnId = events.find((event) => event.kind === "message.sent")?.payload.startsTurn;
     let ended;
     try {
+      // Its first turn's end, or that turn cancelled before it started (by a Stop of this turn).
       ended = await context.nextEvent(
-        (event) => event.kind === "turn.ended" && event.payload.turnId === turnId,
+        (event) =>
+          (event.kind === "turn.ended" || event.kind === "turn.cancelled") &&
+          event.payload.turnId === turnId,
       );
     } finally {
       release();
     }
-    if (ended === undefined) return `${started} Its reply did not come in time.`;
+    if (ended === undefined) return naming(`${started} Its reply did not come in time.`);
+    if (ended.kind === "turn.cancelled") {
+      return naming(`${started} Its turn was cancelled before it started, so there is no reply.`);
+    }
     const reply = context.record
       .snapshot(taskId, 20)
       .messages.filter((each) => each.role === "bot" && each.turnId === turnId)
       .map((each) => each.text)
       .join("\n\n");
     if (ended.payload.status !== "finished") {
-      return refuse(`${started} Its turn ended ${String(ended.payload.status)} without a reply.`);
+      // The task was started, so the call still names it: said, not refused.
+      return naming(`${started} Its turn ended ${String(ended.payload.status)} without a reply.`);
     }
-    return cutAtWord(reply, MAX_REPLY_CHARS);
+    return naming(cutAtWord(reply, MAX_REPLY_CHARS));
   },
 });

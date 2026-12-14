@@ -33,12 +33,21 @@ import {
 
 export const SECRET = "owner-secret-8d2e-41a7-b9c3-0f6e-5a1d";
 
-/** A clock that moves only when the test says. */
-export function manualClock(): EngineClock & { advance(ms: number): void } {
+/**
+ * A clock that moves only when the test says: `advance` moves time (`elapsed`, monotonic) and fires
+ * the timers it passes; `step` moves only the wall time `now` reads, as a person or the system
+ * setting the clock does.
+ */
+export function manualClock(): EngineClock & { advance(ms: number): void; step(ms: number): void } {
   let time = 1_000_000;
+  let wall = 0;
   const timers = new Set<{ at: number; fn: () => void }>();
   return {
-    now: () => time,
+    now: () => time + wall,
+    elapsed: () => time,
+    step(ms) {
+      wall += ms;
+    },
     after(ms, fn) {
       const timer = { at: time + ms, fn };
       timers.add(timer);
@@ -106,10 +115,22 @@ export interface Peer {
   sockets: { socket: WebSocket; sent: Record<string, unknown>[]; closed: Promise<void> }[];
   /** When `after` is set, the socket is cut right after the first frame it takes is sent. */
   cut: { after: ((frame: Record<string, unknown>) => boolean) | null };
+  /**
+   * While `when` is set, each frame it takes, on any socket, waits in `frames` instead of reaching
+   * the client, until its `deliver` is called.
+   */
+  hold: Hold;
   apply<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>>;
 }
 
 type Handler = ((event: unknown) => void) | null;
+
+export type Hold = {
+  when: ((frame: Record<string, unknown>) => boolean) | null;
+  frames: { frame: Record<string, unknown>; deliver(): void }[];
+  /** Told each time a frame is held, so a test waits on the frame itself and never on a clock. */
+  onHeld?: () => void;
+};
 
 /**
  * The socket as the client sees it, each event it receives handed over on a turn of the event
@@ -118,6 +139,7 @@ type Handler = ((event: unknown) => void) | null;
 function apart(
   socket: WebSocket,
   drop?: (frame: Record<string, unknown>) => boolean,
+  hold?: Hold,
 ): EngineSocket {
   const handlers: Record<"onopen" | "onmessage" | "onclose" | "onerror", Handler> = {
     onopen: null,
@@ -127,7 +149,12 @@ function apart(
   };
   for (const name of Object.keys(handlers) as (keyof typeof handlers)[]) {
     socket[name] = ((event: unknown) => {
-      if (name === "onmessage" && drop?.(JSON.parse(String((event as MessageEvent).data)))) return;
+      const frame = name === "onmessage" && JSON.parse(String((event as MessageEvent).data));
+      if (frame && drop?.(frame)) return;
+      if (frame && hold?.when?.(frame)) {
+        hold.frames.push({ frame, deliver: () => handlers[name]?.(event) });
+        return void hold.onHeld?.();
+      }
       setImmediate(() => handlers[name]?.(event));
     }) as never;
   }
@@ -149,7 +176,8 @@ function apart(
 
 /**
  * A client connected to `address` with a session of its own; `rewrite` changes what it sends,
- * `drop` says which frames it is sent never reach it, and `reconnect` is the client's own option.
+ * `drop` says which frames it is sent never reach it, and `reconnect` and `liveness` are the
+ * client's own options.
  */
 export async function peer(
   address: string,
@@ -159,16 +187,19 @@ export async function peer(
     drop?: (frame: Record<string, unknown>) => boolean;
     reconnect?: boolean;
     fileLimits?: SendLimits;
+    liveness?: boolean;
   } = {},
 ): Promise<Peer> {
   const clock = manualClock();
   const sockets: Peer["sockets"] = [];
   const cut: Peer["cut"] = { after: null };
+  const hold: Hold = { when: null, frames: [] };
   const client = createEngineClient({
     credential: options.credential ?? SECRET,
     clock,
     ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),
     ...(options.fileLimits === undefined ? {} : { fileLimits: options.fileLimits }),
+    ...(options.liveness === undefined ? {} : { liveness: options.liveness }),
     open(url) {
       const socket = new WebSocket(url);
       const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
@@ -185,13 +216,21 @@ export async function peer(
           socket.terminate();
         }
       }) as typeof socket.send;
-      return apart(socket, options.drop);
+      return apart(socket, options.drop, hold);
     },
   });
   onTestFinished(() => client.stop());
-  const session = createEngineSession(client);
+  const session = createEngineSession(client, {}, clock);
   await client.connect({ url: address });
-  return { client, session, clock, sockets, cut, apply: (command) => session.apply(command) };
+  return {
+    client,
+    session,
+    clock,
+    sockets,
+    cut,
+    hold,
+    apply: (command) => session.apply(command),
+  };
 }
 
 /** Resolves with what `pick` finds in the client's state, as soon as it finds it. */

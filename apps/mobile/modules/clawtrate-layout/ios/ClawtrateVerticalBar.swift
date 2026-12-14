@@ -21,6 +21,7 @@ struct ClawtrateBarItem: Record {
   @Field var symbol: String = ""
   @Field var title: String = ""
   @Field var label: String?
+  @Field var value: String?
   @Field var hint: String?
   @Field var group: String = "trailing"
   @Field var quiet: Bool = false
@@ -28,7 +29,8 @@ struct ClawtrateBarItem: Record {
   @Field var menu: ClawtrateMenuOffer?
 
   func hasSameButton(as other: Self) -> Bool {
-    (id, symbol, title, label, hint) == (other.id, other.symbol, other.title, other.label, other.hint)
+    (id, symbol, title, label, value, hint)
+      == (other.id, other.symbol, other.title, other.label, other.value, other.hint)
       && (group, quiet, enabled, menu != nil) == (other.group, other.quiet, other.enabled, other.menu != nil)
   }
 }
@@ -141,6 +143,11 @@ private final class VerticalNavigationController: UINavigationController {
         ? UIImage(systemName: item.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .regular))
         : UIImage(systemName: item.symbol)
       let button: UIBarButtonItem
+      let action = UIAction(title: item.title, image: image) {
+        [weak self, weak view] _ in
+        guard let view, self?.source === view else { return }
+        view.onItemPress(["id": item.id])
+      }
       if item.menu != nil {
         let menu = ClawtrateMenu.make(offer: { [weak self, weak view] in
           guard let view, self?.source === view else { return nil }
@@ -150,18 +157,14 @@ private final class VerticalNavigationController: UINavigationController {
           guard let view, self?.source === view else { return }
           view.onItemPress(["id": item.id, "choice": ["id": id, "offer": offer]])
         })
-        button = UIBarButtonItem(image: image, menu: menu)
+        button = item.id == "back" ? UIBarButtonItem(primaryAction: action, menu: menu) : UIBarButtonItem(image: image, menu: menu)
         button.preferredMenuElementOrder = .fixed
       } else {
-        let action = UIAction(title: item.title, image: image) {
-          [weak self, weak view] _ in
-          guard let view, self?.source === view else { return }
-          view.onItemPress(["id": item.id])
-        }
         button = UIBarButtonItem(primaryAction: action)
       }
       button.accessibilityIdentifier = item.id
       button.accessibilityLabel = item.label ?? item.title
+      button.accessibilityValue = item.value
       button.accessibilityHint = item.hint
       button.isEnabled = item.enabled
       button.axisBehavior = .verticalPreferred

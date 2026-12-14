@@ -7,14 +7,8 @@
   - button "New"
   - list:
     - listitem:
-      - list "Pinned bots":
-        - listitem:
-          - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto
-          - button "More for Otto"
-        - listitem:
-          - button "Pip, a run failed, 4 tasks, unread, planning": Pip
-          - button "More for Pip"
-    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - button "More for Otto"
       - list "Otto's tasks":
         - listitem:
           - button "Weekly backup check, pinned, unread": Weekly backup check
@@ -59,7 +53,7 @@
           - button "Old tickets cleanup"
           - button "More for Old tickets cleanup"
         - listitem:
-          - button "Show fewer"
+          - button "Show fewer" [expanded]
         - listitem:
           - button "New task"
         - listitem:
@@ -68,24 +62,21 @@
       - button "Juniper, 3 tasks, unread, research": Juniper research
       - button "More for Juniper"
     - listitem:
-      - paragraph: Home
-      - list "Home":
-        - listitem:
-          - button "Marlow, editing": Marlow editing
-          - button "More for Marlow"
+      - button "Marlow, editing": Marlow editing
+      - button "More for Marlow"
     - listitem:
-      - paragraph: Work
-      - list "Work":
-        - listitem:
-          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
-          - button "More for Quartermaster of the Family Calendar and Errands"
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+      - button "More for Pip"
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+      - button "More for Quartermaster of the Family Calendar and Errands"
   - status
-  - button "127.0.0.1:18789, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - status
 - button "Cancel"
 - dialog "Delete “Certificate renewal warning”?":
   - heading "Delete “Certificate renewal warning”?" [level=2]
-  - paragraph: This removes the task and its conversation from the gateway. It can't be undone. What Otto saved to memory during it stays.
+  - paragraph: This removes the task and its conversation from this Mac. It can't be undone. What Otto saved to memory during it stays.
   - button "Cancel"
   - button "Delete"

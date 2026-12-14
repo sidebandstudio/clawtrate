@@ -1,11 +1,18 @@
 // The main process's side of the engine's own process (`utility.ts`): it makes an owner's secret
 // for each start, hands it over the process's parent port, follows the engine where it listens,
 // starts it again when it ends unasked, and stops it when the app quits.
+import { FILE_NOT_REMOVED_LINE } from "@clawtrate/engine";
 import { RETRY_FIRST_MS, RETRY_MAX_MS, type EngineClock } from "@clawtrate/engine-client";
 import { randomBytes } from "node:crypto";
 import { startHostRuntime, type EngineHostRuntime } from "../host/runtime.ts";
 import type { EngineAgents } from "./mode.ts";
-import type { EnginePortTaken, EngineReady, EngineStart, EngineStop } from "./utility.ts";
+import type {
+  EngineFileNotRemoved,
+  EnginePortTaken,
+  EngineReady,
+  EngineStart,
+  EngineStop,
+} from "./utility.ts";
 
 /** What is used of Electron's utility process, `Port` being the port it is handed. */
 export interface EngineChild<Port> {
@@ -102,6 +109,46 @@ const isReady = (data: unknown): data is EngineReady => {
   );
 };
 
+/** Exactly `{ type: "file-not-removed" }`: a message with anything more is not one. */
+const isFileNotRemoved = (data: unknown): data is EngineFileNotRemoved =>
+  typeof data === "object" &&
+  data !== null &&
+  Object.keys(data).length === 1 &&
+  (data as Partial<EngineFileNotRemoved>).type === "file-not-removed";
+
+/** Lines of `sayFileNotRemoved` still being written; while any is, `dropped` is on standard error. */
+let saying = 0;
+const dropped = (): void => {
+  saying = 0;
+};
+
+/**
+ * Writes `[engine]` and `FILE_NOT_REMOVED_LINE` to standard error. A write that fails, as each one
+ * does once a pipe's reader has closed, is dropped, whether it throws or standard error reports it
+ * as its `error` after: one listener takes that report, and is on standard error only while the
+ * line is being written, so other writes there fail as before.
+ */
+function sayFileNotRemoved(): void {
+  const { stderr } = process;
+  if (stderr.destroyed || stderr.errored !== null) return;
+  if (saying === 0) stderr.once("error", dropped);
+  saying += 1;
+  const written = (): void => {
+    // None left when `dropped` took the report.
+    if (saying === 0) return;
+    saying -= 1;
+    if (saying === 0) stderr.off("error", dropped);
+  };
+  try {
+    // A failed write is reported after its callback, and `dropped` takes the report.
+    stderr.write(`[engine] ${FILE_NOT_REMOVED_LINE}\n`, (error) => {
+      if (!error) written();
+    });
+  } catch {
+    written();
+  }
+}
+
 export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): EngineProcess {
   const { clock = SYSTEM_CLOCK } = options;
   let first: { resolve(engine: ListeningEngine): void; reject(error: Error): void };
@@ -154,6 +201,9 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       });
     });
     port1.on("message", ({ data }) => {
+      // A sweep left a stored file it can't remove: said in the app's log in these words alone,
+      // whenever it comes, before the engine listens too.
+      if (isFileNotRemoved(data)) return sayFileNotRemoved();
       if (isPortTaken(data) && child?.process === forked) {
         taken = data.port;
         if (!listened) first.reject(new EnginePortTakenError(data.port));

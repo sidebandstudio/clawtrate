@@ -16,7 +16,9 @@ import {
   engineToolPrompt,
   OWN_TOOLS,
   ScriptedAgent,
+  STARTED_TASK_ADDRESS,
   type AgentAdapter,
+  type AgentEvent,
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
@@ -43,11 +45,20 @@ import {
   TASK_FILE_CHUNK_BYTES,
   TOOLS,
   TOOLS_RULES,
+  TURN_STOPPED,
   type EngineRecord,
   type StoredEvent,
   type ToolEndpoint,
 } from "../src/index.ts";
-import { recordPath, testRecord } from "./helpers.ts";
+import {
+  BEFORE_MESSAGE_PLACE,
+  BEFORE_HANDOFFS,
+  createTask,
+  recordPath,
+  sendMessage,
+  taskIdOf,
+  testRecord,
+} from "./helpers.ts";
 import { manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
 
 /** A turn that waits until the test lets it go, then says "Done". */
@@ -97,6 +108,8 @@ async function engine(
   // What each session was asked to open with, before it opened, and each turn's text.
   const opening: OpenSessionInput[] = [];
   const given: string[] = [];
+  // Each session's listeners, in the order they opened, so a test can report for its program.
+  const listening: ((event: AgentEvent) => void)[][] = [];
   const adapter: AgentAdapter = {
     kind: agent.kind,
     capabilities: () => agent.capabilities(),
@@ -104,8 +117,10 @@ async function engine(
       opening.push(input);
       await options.open?.();
       const session = await agent.openSession(input);
+      const listeners: ((event: AgentEvent) => void)[] = [];
+      listening.push(listeners);
       return {
-        subscribe: (listener) => session.subscribe(listener),
+        subscribe: (listener) => (listeners.push(listener), session.subscribe(listener)),
         startTurn: (turn) => (given.push(turn.text), session.startTurn(turn)),
         steerTurn: (steer) => session.steerTurn(steer),
         interruptTurn: () => session.interruptTurn(),
@@ -214,6 +229,8 @@ async function engine(
     release,
     closed,
     sessionOf,
+    held,
+    listening,
   };
 }
 
@@ -316,6 +333,8 @@ describe("tools for agents", () => {
       "rename_bot",
       "set_bot_picture",
       "send_file",
+      "preview_page",
+      "render_page",
       "ask_question",
       "start_task",
       "message_bot",
@@ -823,6 +842,85 @@ describe("tools for agents", () => {
     expect(e.record.snapshot(taskId).messages).toHaveLength(lines);
   });
 
+  it("F-065 a private preview returns a screenshot and an interaction report without sending a file", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { mcp } = await e.client(token);
+    const before = e.record.snapshot(taskId).messages.length;
+    const response = await mcp.callTool({
+      name: "preview_page",
+      arguments: {
+        width: 360,
+        jsx: "export default function App(){const [n,set]=React.useState(0);return <button onClick={()=>set(n+1)}>{n}</button>}",
+        check:
+          'document.querySelector("button").click();await new Promise(resolve=>setTimeout(resolve,50));console.log(document.querySelector("button").textContent);',
+      },
+    });
+    expect(e.record.snapshot(taskId).messages).toHaveLength(before);
+    const content = response.content as { text: string }[];
+    if (response.isError) expect(content[0]?.text).toMatch(/Preview needs Chrome/);
+    else {
+      expect(JSON.parse(content[0]!.text)).toMatchObject({
+        width: 360,
+        overflow: false,
+        logs: ["1"],
+        errors: [],
+      });
+      expect(content[1]).toMatchObject({
+        type: "image",
+        mimeType: "image/png",
+        data: expect.stringMatching(/^iVBOR/),
+      });
+    }
+  }, 20000);
+
+  it("F-065 publishes only complete pages in the calling task, leaving ordinary HTML inert", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    const before = e.record.snapshot(taskId).messages.length;
+    writeFileSync(join(e.root, "ada", "big.html"), "文".repeat(88000));
+    for (const bad of [
+      {},
+      { path: "../outside.html" },
+      { html: "ok", path: "a.html" },
+      { jsx: "export default (" },
+      { html: "  " },
+      { html: "a", title: "../bad" },
+      { path: "big.html" },
+    ]) {
+      expect(await call("render_page", { title: "Study", ...bad })).toMatchObject({ error: true });
+    }
+    expect(e.record.snapshot(taskId).messages).toHaveLength(before);
+    const html = "<!doctype html><html><body><button>Check</button></body></html>";
+    writeFileSync(join(e.root, "ada", "deck.html"), html);
+    const sent = await call("render_page", {
+      title: "Study",
+      path: "deck.html",
+      taskId: "elsewhere",
+    });
+    expect(sent.error).toBe(false);
+    expect(sent.text).toContain("Published Study.html in the conversation");
+    expect(sent.text).not.toContain("clawtrate://");
+    const last = () => e.record.snapshot(taskId).messages.at(-1)?.file;
+    expect(last()).toMatchObject({
+      name: "Study.html",
+      type: "application/vnd.clawtrate.page",
+      size: Buffer.byteLength(html),
+    });
+    expect((await call("send_file", { path: "deck.html" })).error).toBe(false);
+    expect(last()?.type).toBe("text/plain");
+    expect(
+      (
+        await call("render_page", {
+          title: "Quiz",
+          jsx: "export default function Quiz(){return <h1>Quiz</h1>}",
+        })
+      ).error,
+    ).toBe(false);
+    expect(last()).toMatchObject({ name: "Quiz.html", type: "application/vnd.clawtrate.page" });
+  });
+
   it("hands over a file of its own folder only, read back whole, and gone with its task", async () => {
     const e = await engine();
     const { taskId, token } = await e.working();
@@ -843,13 +941,16 @@ describe("tools for agents", () => {
     bytes.set([0x25, 0x50, 0x44, 0x46]);
     mkdirSync(join(folder, "out"));
     writeFileSync(join(folder, "out", "report.pdf"), bytes);
-    expect(
-      await call("send_file", { path: "out/report.pdf", caption: "Here", taskId: "x" }),
-    ).toEqual({
-      text: `Sent report.pdf (application/pdf, ${bytes.length} bytes).`,
-      error: false,
+    const delivery = await call("send_file", {
+      path: "out/report.pdf",
+      caption: "Here",
+      taskId: "x",
     });
     const message = e.record.snapshot(taskId).messages.at(-1);
+    expect(delivery).toEqual({
+      text: `Sent report.pdf (application/pdf, ${bytes.length} bytes).\nLink in this task: clawtrate://file/${e.record.engineId}/${taskId}/${message?.file?.id}`,
+      error: false,
+    });
     expect(message).toMatchObject({
       role: "bot",
       text: "Here",
@@ -902,7 +1003,8 @@ describe("tools for agents", () => {
     const taskId = /^Started task (.+) of Bo\.$/.exec(sent.text)?.[1] ?? "";
     expect(e.record.snapshot(taskId)).toMatchObject({
       task: { botId: "bo", startedBy: { botId: "ada", taskId: mine.taskId, depth: 1 } },
-      messages: [{ role: "person", text: "Can you help?", fromBot: "ada" }],
+      // Sent by a bot's agent, not a client: it keeps no command.
+      messages: [{ role: "person", text: "Can you help?", fromBot: "ada", commandId: null }],
     });
 
     // A loop: each bot's task messages the other, until the chain is too long.
@@ -1243,6 +1345,130 @@ describe("tools for agents", () => {
       error: true,
     });
     expect(await call("start_task", { message: "One more" })).toEqual({ text: limit, error: true });
+  });
+
+  it("names the task a waiting send started when that task's turn ends without a reply", async () => {
+    const e = await engine();
+    const mine = await e.working("ada");
+    const { mcp } = await e.client(mine.token);
+    const sent = mcp.callTool({
+      name: "message_bot",
+      arguments: { bot: "Bo", message: "Wait for me", wait: true },
+    });
+    const started = () =>
+      e.record.shell().tasks.find((task) => task.botId === "bo" && !task.isMain);
+    await vi.waitFor(() =>
+      expect(e.record.snapshot(String(started()?.id)).turns[0]?.status).toBe("running"),
+    );
+    const task = started()!;
+    e.commit("turn.stop", { turnId: String(e.record.snapshot(task.id).turns[0]?.id) });
+    e.release();
+    const result = await sent;
+    const blocks = result.content as { type: string; uri?: string; text?: string }[];
+    expect(result.isError).not.toBe(true);
+    expect(blocks[0]?.text).toMatch(/without a reply\.$/);
+    expect(blocks.flatMap((block) => (block.type === "resource_link" ? [block.uri] : []))).toEqual([
+      `${STARTED_TASK_ADDRESS}${task.id}`,
+    ]);
+  });
+
+  it("names the task a call started on that call's item, live, in the snapshot and after a restart", async () => {
+    const e = await engine();
+    e.commit("bot.create", { name: "Cy", job: "", agent: "codex" });
+    await e.worker.drain();
+    e.commit("bot.update", { botId: "cy", closedTo: ["ada"] });
+    await e.worker.drain();
+    const mine = await e.working("ada");
+    const elsewhere = String(e.commit("task.create", { botId: "bo" }).events[0]?.taskId);
+    const { mcp } = await e.client(mine.token);
+    const call = async (name: string, args: Frame) => {
+      const result = await mcp.callTool({ name, arguments: args });
+      const links = (result.content as { type: string; uri?: string }[]).flatMap((block) =>
+        block.type === "resource_link" ? [String(block.uri)] : [],
+      );
+      return { error: result.isError === true, links };
+    };
+
+    const refused = await Promise.all([
+      call("message_bot", { bot: "Ada", message: "Hi" }),
+      call("message_bot", { bot: "Zed", message: "Hi" }),
+      call("message_bot", { bot: "Cy", message: "Hi" }),
+      call("start_task", { message: "   " }),
+    ]);
+    const calls = [
+      await call("message_bot", { bot: "Bo", message: "Hi" }),
+      await call("start_task", { message: "Notes" }),
+    ];
+    // Two sends that wait, the second made while the first waits; Bo's turns end, this one runs.
+    const waiting = [
+      call("message_bot", { bot: "Bo", message: "First", wait: true }),
+      call("message_bot", { bot: "Bo", message: "Second", wait: true }),
+    ];
+    const bo = () => e.record.shell().tasks.filter((task) => task.botId === "bo" && !task.isMain);
+    await vi.waitFor(() => expect(bo()).toHaveLength(4));
+    await vi.waitFor(() => expect(e.held.length).toBeGreaterThan(2));
+    for (const resolve of e.held.splice(1)) resolve();
+    calls.push(...(await Promise.all(waiting)), await call("start_task", { message: "Last" }));
+    const overLimit = await call("start_task", { message: "One too many" });
+    expect([...refused, overLimit]).toEqual(
+      Array.from({ length: 5 }, () => ({ error: true, links: [] })),
+    );
+
+    const started = calls.map((each) => {
+      expect(each.error).toBe(false);
+      expect(each.links).toHaveLength(1);
+      return each.links[0]!.slice(STARTED_TASK_ADDRESS.length);
+    });
+    expect(new Set(started).size).toBe(5);
+    for (const taskId of started) {
+      expect(e.record.snapshot(taskId).task?.startedBy?.taskId).toBe(mine.taskId);
+    }
+
+    // The program reports each call's item; their ends come in the reverse order.
+    const turnId = String(e.record.snapshot(mine.taskId).turns[0]?.id);
+    const report = (event: AgentEvent) => {
+      for (const listener of e.listening[0] ?? []) listener(event);
+    };
+    const item = (id: string, status: "running" | "completed" | "failed") =>
+      ({
+        type: "work_item",
+        turnId,
+        id,
+        kind: "tool_call",
+        title: "clawtrate: tool",
+        status,
+      }) as const;
+    const live = new Map<string, unknown>();
+    const stop = e.record.subscribe((event) => {
+      if (event.kind === "item.changed" && event.payload.status !== "running") {
+        live.set(String(event.payload.itemId), event.payload.startedTaskId);
+      }
+    });
+    started.forEach((_, n) => report(item(`call-${n}`, "running")));
+    started.forEach((_, n, all) => {
+      const at = all.length - 1 - n;
+      report({ ...item(`call-${at}`, "completed"), startedTaskId: all[at]! });
+    });
+    report(item("refused", "failed"));
+    // A task this one did not start is named on no item.
+    report({ ...item("forged", "completed"), startedTaskId: elsewhere });
+    await vi.waitFor(() => expect(live.size).toBe(started.length + 2));
+    stop();
+    const expected = Object.fromEntries([
+      ...started.map((taskId, n) => [`call-${n}`, taskId]),
+      ["refused", undefined],
+      ["forged", undefined],
+    ]);
+    expect(Object.fromEntries(live)).toEqual(expected);
+    const kept = (record: EngineRecord) =>
+      Object.fromEntries(
+        record.snapshot(mine.taskId).items.map((each) => [each.id, each.startedTaskId]),
+      );
+    expect(kept(e.record)).toEqual(expected);
+
+    await e.runner.close();
+    e.record.close();
+    expect(kept(testRecord(e.path))).toEqual(expected);
   });
 
   it("makes a task a tool starts one deeper than its starter, and refuses past the chain's depth", async () => {
@@ -1665,5 +1891,331 @@ describe("tools for agents", () => {
     e.release();
     await e.worker.drain();
     expect(e.record.snapshot(taskId).task?.status).toBe("done");
+  });
+});
+
+describe("a person's Stop of a turn and the runs its message_bot calls started (F-296, F-298)", () => {
+  /** Ada's task with a turn running and held, a client of its token, and that turn's id. */
+  async function adaWorking(e: Awaited<ReturnType<typeof engine>>) {
+    const ada = await e.working("ada");
+    const { call } = await e.client(ada.token);
+    const turnId = String(e.record.snapshot(ada.taskId).turns[0]?.id);
+    return { ...ada, call, turnId };
+  }
+
+  /** The task a `message_bot` call's text names. */
+  const startedIn = (text: string) => /^Started task (\S+) of /.exec(text)?.[1] ?? "";
+
+  /** The first turn of a task, as the record holds it now. */
+  const firstTurn = (e: Awaited<ReturnType<typeof engine>>, taskId: string) =>
+    e.record.snapshot(taskId).turns[0];
+
+  /** The handoffs a Stop reached, as the turn's own task reads it. */
+  const reached = (e: Awaited<ReturnType<typeof engine>>, taskId: string, turnId: string) =>
+    e.record.snapshot(taskId).turns.find((turn) => turn.id === turnId)?.handoffs;
+
+  it("F-296 F-298: stops the exact run a call started, waiting for its reply or not, and says each was stopped", async () => {
+    const e = await engine();
+    const ada = await adaWorking(e);
+    const sent = await ada.call("message_bot", { bot: "Bo", message: "Look at the logs" });
+    const noWait = startedIn(sent.text);
+    await e.sessionOf(noWait);
+    const waiting = ada.call("message_bot", { bot: "Bo", message: "Say done", wait: true });
+    await vi.waitFor(() =>
+      expect(
+        e.record.shell().tasks.filter((task) => task.botId === "bo" && task.id !== noWait),
+      ).toHaveLength(2),
+    );
+    const waited = String(
+      e.record
+        .shell()
+        .tasks.find((task) => task.botId === "bo" && task.id !== noWait && !task.isMain)?.id,
+    );
+    await e.sessionOf(waited);
+
+    const stop = e.commit("turn.stop", { turnId: ada.turnId });
+    // In the Stop's own commit: Ada's turn, and each run asked to stop, on its own task.
+    expect(stop.events.map((event) => [event.kind, event.taskId])).toEqual([
+      ["turn.stopping", ada.taskId],
+      ["turn.stopping", noWait],
+      ["handoff.stop", ada.taskId],
+      ["turn.stopping", waited],
+      ["handoff.stop", ada.taskId],
+    ]);
+    // Each names the turn it is about, the task and the bot, so a follower of Ada's task needs no
+    // other read.
+    expect(stop.events.filter((event) => event.kind === "handoff.stop")[0]?.payload).toEqual({
+      turnId: ada.turnId,
+      taskId: noWait,
+      botId: "bo",
+      stop: "pending",
+    });
+    expect(reached(e, ada.taskId, ada.turnId)).toEqual([
+      { taskId: noWait, botId: "bo", stop: "pending" },
+      { taskId: waited, botId: "bo", stop: "pending" },
+    ]);
+    await e.worker.drain();
+    await vi.waitFor(() => {
+      expect(firstTurn(e, noWait)?.status).toBe("stopped");
+      expect(firstTurn(e, waited)?.status).toBe("stopped");
+    });
+    // Each confirmed only from how its run ended.
+    await vi.waitFor(() =>
+      expect(reached(e, ada.taskId, ada.turnId)).toEqual([
+        { taskId: noWait, botId: "bo", stop: "stopped" },
+        { taskId: waited, botId: "bo", stop: "stopped" },
+      ]),
+    );
+    expect((await waiting).text).toMatch(/ended stopped without a reply\.$/);
+  });
+
+  it("F-296: a call waiting for a run that a Stop cancels before it starts returns at once, saying so", async () => {
+    const e = await engine();
+    const ada = await adaWorking(e);
+    // The Stop is decided in the same turn of the event loop as the task, before its run is
+    // dispatched: its first turn is still queued.
+    const off = e.record.subscribe((event) => {
+      if (event.kind !== "task.created" || event.payload.botId !== "bo") return;
+      off();
+      queueMicrotask(() => e.commit("turn.stop", { turnId: ada.turnId }));
+    });
+    const reply = await ada.call("message_bot", { bot: "Bo", message: "Say done", wait: true });
+    expect(reply.text).toMatch(
+      /^Started task \S+ of Bo\. Its turn was cancelled before it started, so there is no reply\.$/,
+    );
+    const toBo = startedIn(reply.text);
+    expect(reached(e, ada.taskId, ada.turnId)).toEqual([
+      { taskId: toBo, botId: "bo", stop: "cancelled" },
+    ]);
+    expect(e.record.snapshot(toBo).turns).toEqual([]);
+  });
+
+  it("F-296: cancels runs not started yet, for each of several bots, before they are given anything", async () => {
+    const e = await engine();
+    e.commit("bot.create", { name: "Cy", job: "", agent: "codex" });
+    await e.worker.drain();
+    const ada = await adaWorking(e);
+    const opened = e.opening.length;
+    // As the tool commits it, bound to Ada's turn; the Stop comes before any run is dispatched.
+    const start = (botId: string) =>
+      String(
+        e.commit("task.start", {
+          botId,
+          text: "Hi",
+          startedBy: { botId: "ada", taskId: ada.taskId, turnId: ada.turnId, tool: "message_bot" },
+        }).events[0]?.taskId,
+      );
+    const toBo = start("bo");
+    const toCy = start("cy");
+    expect(firstTurn(e, toBo)?.status).toBe("queued");
+    e.commit("turn.stop", { turnId: ada.turnId });
+    expect(reached(e, ada.taskId, ada.turnId)).toEqual([
+      { taskId: toBo, botId: "bo", stop: "cancelled" },
+      { taskId: toCy, botId: "cy", stop: "cancelled" },
+    ]);
+    await e.worker.drain();
+    expect(e.record.snapshot(toBo).turns).toEqual([]);
+    expect(e.record.snapshot(toCy).turns).toEqual([]);
+    // No session was opened for either: only Ada's own turn ended.
+    expect(e.opening.length).toBe(opened);
+  });
+
+  it("F-296: leaves a later turn in the recipient's task, its other work and the turn's start_task work running", async () => {
+    const e = await engine();
+    const ada = await adaWorking(e);
+    const sent = await ada.call("message_bot", { bot: "Bo", message: "Look" });
+    const toBo = startedIn(sent.text);
+    await e.sessionOf(toBo);
+    // Its first run ended before Ada's Stop; the person then wrote in that task.
+    const first = String(firstTurn(e, toBo)?.id);
+    e.commit("turn.stop", { turnId: first });
+    await vi.waitFor(() => expect(firstTurn(e, toBo)?.status).toBe("stopped"));
+    const began = until(e.record, (event) => event.kind === "turn.began" && event.taskId === toBo);
+    e.commit("message.send", { taskId: toBo, text: "Go on" });
+    await began;
+    const later = e.record.snapshot(toBo).turns[1]!;
+    // Bo's own work elsewhere, and a task Ada's turn started for itself.
+    const elsewhere = await e.working("bo");
+    const own = await ada.call("start_task", { message: "Notes" });
+    const ownTask = /^Started task (\S+)\.$/.exec(own.text)?.[1] ?? "";
+    await e.sessionOf(ownTask);
+
+    const stop = e.commit("turn.stop", { turnId: ada.turnId });
+    expect(stop.events.map((event) => event.taskId)).toEqual([ada.taskId, ada.taskId]);
+    expect(reached(e, ada.taskId, ada.turnId)).toEqual([
+      { taskId: toBo, botId: "bo", stop: "finished" },
+    ]);
+    await vi.waitFor(() => expect(e.record.snapshot(ada.taskId).turns[0]?.status).toBe("stopped"));
+    for (const [taskId, turnId] of [
+      [toBo, later.id],
+      [elsewhere.taskId, e.record.snapshot(elsewhere.taskId).turns[0]?.id],
+      [ownTask, firstTurn(e, ownTask)?.id],
+    ]) {
+      const turn = e.record.snapshot(String(taskId)).turns.find((each) => each.id === turnId);
+      expect(turn).toMatchObject({ status: "running", stopRequested: false });
+    }
+    e.release();
+    await e.worker.drain();
+  });
+
+  it("F-296: a second Stop, a Stop of a turn already ended and a time limit's stop reach nothing more", async () => {
+    const e = await engine();
+    const ada = await adaWorking(e);
+    const toBo = startedIn((await ada.call("message_bot", { bot: "Bo", message: "Hi" })).text);
+    await e.sessionOf(toBo);
+    // The engine's own stop at the turn time limit leaves what the turn started alone.
+    const limited = e.commit("turn.limit", { turnId: ada.turnId });
+    expect(limited.events.map((event) => event.kind)).toEqual(["turn.stopping"]);
+    expect(firstTurn(e, toBo)?.stopRequested).toBe(false);
+    // Asked to stop already, the person's Stop adds nothing.
+    expect(e.commit("turn.stop", { turnId: ada.turnId }).events).toEqual([]);
+    await vi.waitFor(() => expect(e.record.snapshot(ada.taskId).turns[0]?.status).toBe("stopped"));
+    // Ended, it gives no Stop of what it started.
+    expect(e.commit("turn.stop", { turnId: ada.turnId }).events).toEqual([]);
+    expect(firstTurn(e, toBo)).toMatchObject({ status: "running", stopRequested: false });
+    expect(reached(e, ada.taskId, ada.turnId)).toBeUndefined();
+
+    // A person's Stop asked twice: the second changes nothing.
+    const second = await adaWorking(e);
+    const again = startedIn((await second.call("message_bot", { bot: "Bo", message: "Hi" })).text);
+    await e.sessionOf(again);
+    expect(e.commit("turn.stop", { turnId: second.turnId }).events).toHaveLength(3);
+    expect(e.commit("turn.stop", { turnId: second.turnId }).events).toEqual([]);
+    await vi.waitFor(() =>
+      expect(reached(e, second.taskId, second.turnId)).toEqual([
+        { taskId: again, botId: "bo", stop: "stopped" },
+      ]),
+    );
+    expect(e.commit("turn.stop", { turnId: second.turnId }).events).toEqual([]);
+  });
+
+  it("F-296: a call whose turn was asked to stop first starts nothing", async () => {
+    const e = await engine();
+    const ada = await adaWorking(e);
+    const tasks = () => e.record.shell().tasks.filter((task) => task.botId === "bo").length;
+    const before = tasks();
+    e.commit("turn.stop", { turnId: ada.turnId });
+    const late = e.commit("task.start", {
+      botId: "bo",
+      text: "Hi",
+      startedBy: { botId: "ada", taskId: ada.taskId, turnId: ada.turnId, tool: "message_bot" },
+    });
+    expect(late.receipt).toMatchObject({ status: "refused", error: TURN_STOPPED });
+    // A turn named that isn't the task's own is refused as well.
+    const other = await adaWorking(e);
+    const wrong = e.commit("task.start", {
+      botId: "bo",
+      text: "Hi",
+      startedBy: { botId: "ada", taskId: ada.taskId, turnId: other.turnId, tool: "message_bot" },
+    });
+    expect(wrong.receipt).toMatchObject({
+      status: "refused",
+      error: "A started task names the turn that started it.",
+    });
+    expect(tasks()).toBe(before);
+  });
+
+  it("F-298: a run whose first turn the record no longer holds is not known, and nothing is sent to it", async () => {
+    const e = await engine();
+    const ada = await adaWorking(e);
+    const toBo = String(
+      e.commit("task.start", {
+        botId: "bo",
+        text: "Hi",
+        startedBy: { botId: "ada", taskId: ada.taskId, turnId: ada.turnId, tool: "message_bot" },
+      }).events[0]?.taskId,
+    );
+    // Its message cancelled before it started: its turn is gone from the record.
+    const messageId = String(e.record.snapshot(toBo).messages[0]?.id);
+    e.commit("queued.cancel", { messageId });
+    const stop = e.commit("turn.stop", { turnId: ada.turnId });
+    expect(stop.events.filter((event) => event.taskId === toBo)).toEqual([]);
+    expect(reached(e, ada.taskId, ada.turnId)).toEqual([
+      { taskId: toBo, botId: "bo", stop: "uncertain" },
+    ]);
+  });
+
+  it("F-296: a task started with no binding, as before bindings were kept, is never taken for one", async () => {
+    const e = await engine();
+    const ada = await adaWorking(e);
+    // Started by Ada's task, with no turn or tool named: which turn made it is not known.
+    const unbound = String(
+      e.commit("task.start", {
+        botId: "bo",
+        text: "Hi",
+        startedBy: { botId: "ada", taskId: ada.taskId },
+      }).events[0]?.taskId,
+    );
+    await e.sessionOf(unbound);
+    const stop = e.commit("turn.stop", { turnId: ada.turnId });
+    expect(stop.events.map((event) => [event.kind, event.taskId])).toEqual([
+      ["turn.stopping", ada.taskId],
+    ]);
+    expect(firstTurn(e, unbound)).toMatchObject({ status: "running", stopRequested: false });
+    expect(reached(e, ada.taskId, ada.turnId)).toBeUndefined();
+    e.release();
+  });
+
+  it("F-298: each run's outcome is the record's, read again after the engine is opened anew", async () => {
+    const e = await engine();
+    const ada = await adaWorking(e);
+    const toBo = startedIn((await ada.call("message_bot", { bot: "Bo", message: "Hi" })).text);
+    await e.sessionOf(toBo);
+    e.commit("turn.stop", { turnId: ada.turnId });
+    const confirmed = [{ taskId: toBo, botId: "bo", stop: "stopped" }];
+    await vi.waitFor(() => expect(reached(e, ada.taskId, ada.turnId)).toEqual(confirmed));
+    await e.worker.drain();
+    e.runner.close();
+    e.record.close();
+    const reopened = testRecord(e.path);
+    const turn = reopened.snapshot(ada.taskId).turns.find((each) => each.id === ada.turnId);
+    expect(turn?.handoffs).toEqual(confirmed);
+  });
+});
+
+describe("migration 37", () => {
+  it("adds the started tasks' bindings, empty: no task started before is bound to a turn", () => {
+    const path = recordPath();
+    testRecord(path).close();
+    const db = new DatabaseSync(path);
+    db.exec(`
+      ${BEFORE_HANDOFFS}
+      UPDATE meta SET value = '36' WHERE key = 'schema_version';
+    `);
+    db.close();
+    testRecord(path).close();
+    const after = new DatabaseSync(path);
+    onTestFinished(() => after.close());
+    expect(after.prepare("SELECT count(*) AS n FROM handoffs").get()).toEqual({ n: 0 });
+    expect(() =>
+      after
+        .prepare(
+          `INSERT INTO handoffs (task_id, source_task_id, source_turn_id, tool, bot_id, stop)
+           VALUES ('t', 's', 'u', 'message_bot', 'bo', 'gone')`,
+        )
+        .run(),
+    ).toThrow();
+  });
+});
+
+describe("migration 42", () => {
+  it("adds where a message came into its turn, unknown for every message from before", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = taskIdOf(createTask(record));
+    sendMessage(record, taskId, "send-1");
+    record.close();
+    const db = new DatabaseSync(path);
+    db.exec(`
+      ${BEFORE_MESSAGE_PLACE}
+      UPDATE meta SET value = '41' WHERE key = 'schema_version';
+    `);
+    db.close();
+    testRecord(path).close();
+    const after = new DatabaseSync(path);
+    onTestFinished(() => after.close());
+    expect(
+      after.prepare("SELECT calls_before FROM messages WHERE task_id = ?").all(taskId),
+    ).toEqual([{ calls_before: null }]);
   });
 });

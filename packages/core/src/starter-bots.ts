@@ -16,8 +16,22 @@ export type StarterBot = {
   line: string;
   /** The job it is made with: already clean (`cleanJob` keeps it as it is) and within the limit. */
   job: string;
+  /**
+   * Never a Clawling, the creature a bot nobody chose a picture for is drawn as (`defaultAvatar`),
+   * so a starter never looks like the first bot beside it in the list.
+   */
   picture: AvatarChoice;
 };
+
+/**
+ * What a bot's empty main conversation says when its job is still a starter's own: that starter's
+ * line, with the bot's name for "it". A job that isn't a starter's gives null, whatever the name.
+ */
+export function starterAsk(job: string, name: string): string | null {
+  const starter = STARTER_BOTS.find((each) => each.job === job);
+  // A function, so a `$` in the name is never read as a replacement pattern.
+  return starter ? `${starter.line.replace(/^Ask it\b/, () => `Ask ${name}`)}.` : null;
+}
 
 export const STARTER_BOTS: readonly StarterBot[] = [
   {
@@ -25,7 +39,7 @@ export const STARTER_BOTS: readonly StarterBot[] = [
     name: "Scout",
     line: "Ask it to research a question and cite its sources",
     job: "Research the questions I ask. Find good sources, read them, and answer with a short summary and links to the sources you used. Say when sources disagree or when you aren't sure. Keep notes on what you found in your memory, so you can build on them next time.",
-    picture: { family: "clawling", body: "tall", eyes: "splayed", claws: "even", color: "sky" },
+    picture: { family: "lantern", body: "oval", lure: "reach", eyes: "one", color: "sky" },
   },
   {
     id: "sol",
@@ -46,6 +60,6 @@ export const STARTER_BOTS: readonly StarterBot[] = [
     name: "Keeper",
     line: "Ask it about its machine’s disks, logs and backups",
     job: "Look after the health of the machine you run on: disk space, logs, backups and updates, as far as your tools let you check them. Tell me about problems in plain words, with what you found, and say what you couldn't check. Ask me before you change, delete or install anything.",
-    picture: { family: "clawling", body: "round", eyes: "pair", claws: "big", color: "green" },
+    picture: { family: "shellfolk", shell: "dome", color: "green" },
   },
 ];

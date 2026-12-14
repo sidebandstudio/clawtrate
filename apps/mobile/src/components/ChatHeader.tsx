@@ -15,6 +15,8 @@ import { useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
 import { Avatar } from "./Avatar.tsx";
 import { AvatarMotion } from "./AvatarMotion.tsx";
+import type { Sidebar } from "../presentation/vertical-bar.ts";
+import type { MenuActions } from "../presentation/chat-menu.ts";
 import { ChatMenuButton } from "./ChatMenuButton.tsx";
 import { BackIcon, SidebarIcon } from "./icons.tsx";
 import { useInFront, useReduceMotion } from "./motion.ts";
@@ -22,6 +24,8 @@ import { HEADER_FONT_SCALE_LIMIT } from "./Top.tsx";
 import { Txt } from "./ui.tsx";
 
 const FACE_SIZE = 76;
+// With the task's name under it, the compact tile stays about as tall as Back and More.
+const COMPACT_FACE_SIZE = 20;
 const CONTROL_SIZE = 44;
 
 function Control({
@@ -79,9 +83,11 @@ export function ChatHeader({
   compact = false,
   back,
   onBack,
+  backMenu,
   onProfile,
   more,
   sidebar,
+  task,
 }: {
   bot: Bot;
   pose: AvatarState;
@@ -94,9 +100,12 @@ export function ChatHeader({
   compact?: boolean;
   back: string;
   onBack: () => void;
+  backMenu?: MenuActions | undefined;
   onProfile?: (() => void) | undefined;
   more?: Omit<ComponentProps<typeof ChatMenuButton>, "style" | "tint">;
-  sidebar?: { hidden: boolean; toggle: (after: () => void) => void } | undefined;
+  sidebar?: Sidebar | undefined;
+  /** The task's name, kept in view under the bot's; none in the bot's main conversation. */
+  task?: string | undefined;
 }) {
   const { c, scheme } = useTheme();
   const { redact } = useRuntime();
@@ -136,13 +145,7 @@ export function ChatHeader({
   const clearReaction = useCallback(() => setReaction(null), []);
   const reactionPose = pose === "idle" && moving ? reaction?.pose : undefined;
   const edge = S["space-2"];
-  const controlSpace = vertical
-    ? sidebar
-      ? CONTROL_SIZE
-      : 0
-    : duo || sidebar
-      ? CONTROL_SIZE * 2
-      : CONTROL_SIZE;
+  const controlSpace = vertical ? 0 : duo && !sidebar ? CONTROL_SIZE * 2 : CONTROL_SIZE;
   return (
     <View
       testID="chat-header"
@@ -154,7 +157,26 @@ export function ChatHeader({
         paddingBottom: S["space-2"],
       }}
     >
-      {!vertical && (
+      {!vertical && !sidebar && backMenu && (
+        <ChatMenuButton
+          back
+          buttonLabel={back}
+          tint={c.text}
+          focus={false}
+          menu={backMenu.menu}
+          onChoose={({ nativeEvent }) =>
+            nativeEvent.id === "back" ? onBack() : backMenu.choose(nativeEvent)
+          }
+          style={{
+            position: "absolute",
+            top: edge,
+            ...(duo ? { right: edge + CONTROL_SIZE } : { left: edge }),
+            width: CONTROL_SIZE,
+            height: CONTROL_SIZE,
+          }}
+        />
+      )}
+      {!vertical && !sidebar && !backMenu && (
         <Control
           id="back"
           label={back}
@@ -164,11 +186,11 @@ export function ChatHeader({
           <BackIcon color={c.text} />
         </Control>
       )}
-      {sidebar && (
+      {!vertical && sidebar && (
         <Control
           id="conversation-list-toggle"
           buttonRef={sidebarButton}
-          label={sidebar.hidden ? "Show conversations" : "Hide conversations"}
+          label={sidebar.hidden ? "Show list" : "Hide list"}
           expanded={!sidebar.hidden}
           place={{ left: edge }}
           onPress={() => sidebar.toggle(focusSidebar)}
@@ -182,13 +204,17 @@ export function ChatHeader({
         accessibilityLabel={redact(bot.name)}
         accessibilityHint="Opens bot profile"
         disabled={!onProfile}
+        // The compact tile is shorter than a 44pt touch target.
+        hitSlop={compact ? { top: 10, bottom: 10 } : undefined}
         onPress={onProfile ? () => onProfile() : undefined}
         style={({ pressed }) => ({
           maxWidth: "100%",
+          flexDirection: compact ? "row" : "column",
+          gap: compact ? S["space-1"] : 0,
           alignItems: "center",
           paddingHorizontal: S["space-3"],
-          paddingBottom: compact ? 0 : S["space-2"],
-          minHeight: compact ? CONTROL_SIZE : undefined,
+          paddingTop: compact ? 2 : 0,
+          paddingBottom: compact ? 2 : S["space-2"],
           justifyContent: "center",
           borderRadius: 30,
           backgroundColor: c[pressed ? "bg-selected" : onProfile ? "button-fill" : "bg-raised"],
@@ -196,34 +222,46 @@ export function ChatHeader({
           borderColor: scheme === "dark" ? "rgba(255, 255, 255, 0.07)" : "rgba(17, 18, 19, 0.06)",
         })}
       >
-        {!compact && (
-          <AvatarMotion
-            name={moving ? reaction?.motion : undefined}
-            unit={FACE_SIZE / 40}
-            repeat={false}
-            sequence={reaction ?? undefined}
-            onDone={clearReaction}
-          >
-            <View testID="chat-face" collapsable={false}>
-              <Avatar
-                bot={bot}
-                size={FACE_SIZE}
-                centred
-                state={reactionPose ?? pose}
-                animate={moving && !reactionPose}
-              />
-            </View>
-          </AvatarMotion>
-        )}
+        <AvatarMotion
+          name={moving ? reaction?.motion : undefined}
+          unit={(compact ? COMPACT_FACE_SIZE : FACE_SIZE) / 40}
+          repeat={false}
+          sequence={reaction ?? undefined}
+          onDone={clearReaction}
+        >
+          <View testID="chat-face" collapsable={false}>
+            <Avatar
+              bot={bot}
+              size={compact ? COMPACT_FACE_SIZE : FACE_SIZE}
+              centred
+              state={reactionPose ?? pose}
+              animate={moving && !reactionPose}
+            />
+          </View>
+        </AvatarMotion>
         <Txt
           size={S["text-md"]}
           weight="medium"
           numberOfLines={1}
           maxFontSizeMultiplier={HEADER_FONT_SCALE_LIMIT}
+          style={{ flexShrink: 1 }}
         >
           {redact(bot.name)}
         </Txt>
       </Pressable>
+      {task !== undefined && (
+        <Txt
+          testID="task-line"
+          accessibilityRole="header"
+          size={compact ? S["text-sm"] : S["text-base"]}
+          weight="medium"
+          numberOfLines={compact ? 1 : 2}
+          maxFontSizeMultiplier={HEADER_FONT_SCALE_LIMIT}
+          style={{ textAlign: "center", marginTop: compact ? 2 : S["space-2"] }}
+        >
+          {redact(task)}
+        </Txt>
+      )}
       {!vertical && more && (
         <ChatMenuButton
           {...more}

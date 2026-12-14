@@ -702,6 +702,13 @@ div.status-line:hover {
   line-height: 1.45;
 }
 
+/* A notice that must be read in full wraps too, and a long name breaks inside its column. */
+.shelf-row[data-wrap] .shelf-text {
+  white-space: normal;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 .shelf-text span {
   color: var(--text-muted);
 }
@@ -1914,6 +1921,16 @@ button.reaction {
   padding: 8px 10px;
   color: var(--text-muted);
   font-size: var(--text-md);
+}
+
+/* "Type more": held at the menu's foot while its rows scroll, so it is read without scrolling. */
+.composer-menu-more {
+  position: sticky;
+  bottom: -5px;
+  margin: 0 -5px -5px;
+  padding-inline: 15px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-raised);
 }
 
 .composer-tokens {

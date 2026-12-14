@@ -13,15 +13,8 @@
 // changes.
 // docs/decisions.md, "The gateway's skill notes", records why.
 
-import {
-  asRecord,
-  botIdFromSessionKey,
-  historyHoldsRow,
-  mapHistory,
-  quietEnd,
-  startedTaskSince,
-  tailHoldsRow,
-} from "./mapping.ts";
+import { asRecord, botIdFromSessionKey, mapHistory, startedTaskSince } from "./mapping.ts";
+import { historyHoldsRow, quietEnd, tailHoldsRow } from "./quiet-lines.ts";
 import { SESSION_NOTICE_PREVIEW } from "./session-notices.ts";
 import { MAX_SKILL_CHANGES, reviewNotes, reviewWrote, skillNoteOf } from "./skill-notes.ts";
 import type { ClawtrateState, QuietTail, Task } from "./types.ts";

@@ -69,7 +69,6 @@ import {
   TEAM_ID,
   type LatestMac,
 } from "./beta-files.ts";
-import { packagedCarried } from "./carried-plugins.ts";
 import { OUTPUT_VARIABLE } from "./output.ts";
 import { RESERVATION_FILE, reserve, reservedBy } from "./reservation.ts";
 import { APP_ID, PRODUCT_NAME } from "./config.ts";
@@ -587,32 +586,7 @@ export function verifyApp(
     gatekeeper.stderr,
   ), "spctl --assess --type execute (notarized Developer ID)", gatekeeper);
   tool("xcrun", ["stapler", "validate", app], "xcrun stapler validate");
-  requireCarried(app, require);
   return { teamId: signature.teamId! };
-}
-
-/**
- * The plugins the app carries (carried-plugins.ts): the list in its archive names at least
- * one, and each tarball it names is in the resources' plugins folder with the list's integrity.
- */
-function requireCarried(app: string, require: (ok: boolean, check: string) => void): void {
-  let carried: ReturnType<typeof packagedCarried> | null = null;
-  try {
-    carried = packagedCarried(join(app, "Contents/Resources"));
-  } catch {
-    // Said by the check below.
-  }
-  require(Array.isArray(carried?.list.plugins), "the carried plugins' list in app.asar");
-  const { list, tarballs } = carried!;
-  require(list.plugins.length > 0, "a carried plugin in app.asar's list");
-  for (const plugin of list.plugins) {
-    const path = join(tarballs, String(plugin.file));
-    const plain = basename(String(plugin.file)) === plugin.file;
-    const bytes = plain && existsSync(path) ? readFileSync(path) : null;
-    require(bytes !== null &&
-      `sha512-${sha("sha512", bytes, "base64")}` ===
-        plugin.integrity, `the carried plugin ${String(plugin.file)} with its integrity`);
-  }
 }
 
 /**
@@ -1647,7 +1621,12 @@ function requireSameSigner(
   tag: string,
   teamId: string,
 ) {
-  const earlier = releases.filter((row) => row.tag_name !== tag && isBetaTag(row.tag_name));
+  // A beta is made a prerelease and stays one when it is withdrawn, which only makes it a draft
+  // again: a three-number release that isn't a prerelease is a Stable one, a draft one too, whose
+  // signer this doesn't check.
+  const earlier = releases.filter(
+    (row) => row.tag_name !== tag && isBetaTag(row.tag_name) && row.prerelease,
+  );
   if (earlier.length === 0) {
     console.log("GitHub has no earlier beta: this is the first, so there is no signer to match.");
     return;
@@ -1978,6 +1957,11 @@ export async function withdraw(
     stop(
       `${version} is the beta the legacy Beta feed is pinned to, so it is never withdrawn: copies from before ${BETA_FEED_URL} update through it. Nothing was changed.`,
     );
+  // Three numbers alone don't make a beta: a Stable release is never turned into a draft here.
+  const listed = githubReleases(runner).find((each) => each.tag_name === tag);
+  if (!listed) stop(`GitHub doesn't list ${tag}. Nothing was changed.`);
+  if (!listed.prerelease)
+    stop(`${tag} is not a prerelease, so it is not a beta. Nothing was changed.`);
   const edited =
     runner("gh", ["release", "edit", tag, "--repo", REPOSITORY, "--draft=true"], { inherit: true })
       .status === 0;

@@ -1,11 +1,11 @@
 // The connection screen on the engine, each of its states its own picture, dark, at 1440: this
-// Mac's engine starting, this Mac's engine that didn't start, another machine that can't be
-// reached (panel 7), another machine that let this Mac go (panel 8), and versions that differ.
+// Mac's engine starting, this Mac's engine that didn't start, another machine still connecting
+// after a long wait, another machine that let this Mac go (panel 8), and versions that differ.
 // None asks for an address or a token, and none says "gateway". The host is the desktop app on
 // its engine from its start (`?engine=on`).
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
 
 type Connection = Partial<ClawtrateState["connection"]>;
 
@@ -20,7 +20,7 @@ async function connecting(page: Page, connection: Connection) {
 
 /**
  * The app on another machine's bots, which aren't there to show yet (`OtherComputerCover`): no
- * bots or tasks read from it, so the window draws its card.
+ * bots or tasks read from it, so the window draws its cover.
  */
 async function onOther(page: Page, connection: Connection) {
   await openFixture(
@@ -50,7 +50,7 @@ async function set(page: Page, connection: Connection) {
       ...state,
       bots: [],
       tasksByBot: {},
-      discovery: { ...state.discovery, tasksRead: null },
+      discovery: { ...state.discovery, tasksRead: null, botsRead: null },
       connection: { ...state.connection, ...connection },
     }));
   }, connection);
@@ -95,10 +95,16 @@ for (const size of SIZES.filter(({ name }) => name === "1440")) {
       await picture(page, `engine-connect-failed-dark-${size.name}.png`);
     });
 
-    test("another machine that can't be reached: panel 7", async ({ page }) => {
-      await onOther(page, { status: "reconnecting" });
+    test("F-150: another machine still connecting after a long wait: what to check, and Try now", async ({
+      page,
+    }) => {
+      await onOther(page, {
+        status: "reconnecting",
+        wait: { since: NOW.getTime() - 3 * 60_000, failed: 2 },
+      });
       const screen = page.getByTestId("other-screen");
-      await expect(screen.getByText("Can't reach studio", { exact: true })).toBeVisible();
+      await expect(screen.getByRole("heading")).toHaveText("Still connecting to studio…");
+      await expect(screen.getByText("Check that the machine is online.")).toBeVisible();
       await expect(screen.getByRole("button")).toHaveText(["Try now"]);
       await noGateway(page);
       await picture(page, `engine-connect-cant-reach-dark-${size.name}.png`);

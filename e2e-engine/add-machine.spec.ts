@@ -2,14 +2,19 @@
 // machine over its steps, and the first run's agents step goes on there, by the machine's name.
 // The host is the desktop app's on its engine, run in this process: this computer's engine, the
 // machines runtime over a box made up here (machine-box.ts), and the web host serving the built
-// renderer. Its machine commands are answered as the desktop host answers them.
+// renderer. Its machine and setup-code commands are answered as the desktop host answers them.
 import { expect, test, type Page } from "@playwright/test";
 import type { BridgeSession } from "../packages/core/src/index.ts";
 import { mkdtempSync, rmSync } from "node:fs";
-import type { AddressInfo } from "node:net";
+import { connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { EngineSocket } from "../packages/engine-client/src/index.ts";
+import {
+  createEngineClient,
+  engineLink,
+  type EngineSocket,
+} from "../packages/engine-client/src/index.ts";
+import { startEngine } from "../packages/engine/src/index.ts";
 import { sealedMachineStore, withMachines } from "../apps/desktop/src/host/machines.ts";
 import { sealedComputerStore, withOtherComputer } from "../apps/desktop/src/host/other-computer.ts";
 import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
@@ -17,12 +22,16 @@ import {
   answerMachineCommand,
   isMachineCommand,
 } from "../apps/desktop/src/main/machine-commands.ts";
+import {
+  answerOtherComputerCommand,
+  isOtherComputerCommand,
+} from "../apps/desktop/src/main/other-computer-commands.ts";
 import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
 import { lookingAgents, madeUpBox, PKG } from "./machine-box.ts";
 
 /**
  * The desktop app's host on this computer's engine, with the machines runtime over a made-up box,
- * serving the renderer to `page`. Each part's stop goes into `stops`.
+ * serving the renderer to `page`. Each part's stop goes into `stops`. The box, with the runtime.
  */
 async function openHost(page: Page, dir: string, stops: (() => Promise<unknown>)[]) {
   const local = (await startHostRuntime({
@@ -48,7 +57,8 @@ async function openHost(page: Page, dir: string, stops: (() => Promise<unknown>)
     deviceName: "Clawtrate e2e",
   });
   stops.unshift(() => machines.close());
-  // The desktop app's own page: its machine commands go to the host, as its main process does.
+  // The desktop app's own page: its setup-code and machine commands go to the host, as its main
+  // process does.
   const runtime = {
     ...machines,
     info: { ...machines.info, kind: "desktop" as const },
@@ -57,9 +67,16 @@ async function openHost(page: Page, dir: string, stops: (() => Promise<unknown>)
       return {
         ...session,
         apply: (command) =>
-          isMachineCommand(command)
-            ? answerMachineCommand(command, machines, () => true)
-            : session.apply(command),
+          isOtherComputerCommand(command)
+            ? answerOtherComputerCommand(command, machines, () => true)
+            : isMachineCommand(command)
+              ? answerMachineCommand(
+                  command,
+                  machines,
+                  () => true,
+                  async () => {},
+                )
+              : session.apply(command),
         openTasks: () => session.openTasks(),
         computerViewer: () => session.computerViewer(),
         dispose: () => session.dispose(),
@@ -78,8 +95,13 @@ async function openHost(page: Page, dir: string, stops: (() => Promise<unknown>)
   await new Promise((listening) => host.server.once("listening", listening));
   const { port } = host.server.address() as AddressInfo;
   await page.goto(`http://127.0.0.1:${port}/?token=${token}`);
+  // A connection the browser keeps open with nothing asked on it, as it can for its next request:
+  // the host's close ends it rather than waiting on it.
+  const spare = connect(port, "127.0.0.1");
+  spare.on("error", () => {});
+  stops.push(async () => spare.destroy());
 
-  return box;
+  return Object.assign(box, { machines });
 }
 
 /** First run: Another machine, Add "box", until the first run goes on there. */
@@ -131,7 +153,7 @@ test("Another machine, Add: set up over its steps, and the first run goes on the
   }
 });
 
-test("Remove from its page: removed, then a failed removal and Only remove it from this Mac", async ({
+test("F-227: Cmd/Ctrl+, opens Settings with Machines; Remove from its page: removed, then a failed removal and Only remove it from this Mac", async ({
   page,
 }) => {
   test.setTimeout(150_000);
@@ -150,6 +172,7 @@ test("Remove from its page: removed, then a failed removal and Only remove it fr
     // Settings › Machines: box, where the bots live; its page; Remove.
     await page.keyboard.press("ControlOrMeta+,");
     const settings = page.getByRole("dialog", { name: "Settings" });
+    await expect(settings).toBeVisible();
     await settings
       .getByRole("button", { name: /^Machines/ })
       .first()
@@ -191,6 +214,74 @@ test("Remove from its page: removed, then a failed removal and Only remove it fr
     await sheet.getByRole("button", { name: /^Only remove it from/ }).click();
     await expect(sheet).toHaveCount(0);
     await expect(row).toHaveCount(0);
+  } finally {
+    for (const stop of stops) await stop().catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("#2627: a setup code that connects from Settings › Add a machine closes both sheets itself, and the keyboard is back on Add a machine", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const dir = mkdtempSync(join(tmpdir(), "cm-"));
+  const stops: (() => Promise<unknown>)[] = [];
+  try {
+    // Another machine's engine, disposable, and its owner, who makes the setup code there.
+    const secret = "owner-secret-e2e-add-machine-code-made-up-47e1";
+    const forge = await startEngine({
+      home: join(dir, "forge"),
+      ownerSecret: secret,
+      agents: lookingAgents(),
+      env: {},
+      computer: { host: "forge", os: "test", arch: "arm64" },
+    });
+    stops.push(() => forge.close());
+    const owner = createEngineClient({
+      credential: secret,
+      open: (address) => new WebSocket(address) as unknown as EngineSocket,
+    });
+    stops.unshift(async () => owner.stop());
+    await owner.connect({ url: `ws://127.0.0.1:${forge.port}/ws` });
+    await expect.poll(() => owner.state.connection.status).toBe("connected");
+    const { code } = (await owner.call("device.code.create", {})) as { code: string };
+
+    const { machines } = await openHost(page, dir, stops);
+    // Past the first run, to Settings › Machines.
+    const where = page.getByTestId("where-bots-live");
+    await expect(where.getByRole("heading", { name: "Welcome to Clawtrate" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(where).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await expect(settings).toBeVisible();
+    await settings
+      .getByRole("button", { name: /^Machines/ })
+      .first()
+      .click();
+
+    // Add a machine › Have a setup code?, the code pasted, Connect.
+    const addButton = settings.getByRole("button", { name: /^Add a machine/ });
+    await addButton.click();
+    const add = page.getByTestId("add-machine");
+    await add.getByRole("button", { name: /^Have a setup code/ }).click();
+    const sheet = page.getByTestId("other-computer");
+    await sheet
+      .getByRole("textbox", { name: "Setup code" })
+      .fill(engineLink(`127.0.0.1:${forge.port}`, code));
+    await sheet.getByRole("button", { name: "Connect" }).click();
+
+    // The app closes both, as a finished setup over SSH does: the test never does.
+    await expect(sheet).toHaveCount(0, { timeout: 30_000 });
+    await expect(add).toHaveCount(0);
+    await expect(settings.locator('[data-machine="code"]')).toContainText("forgeYour bots");
+    await expect(addButton).toBeFocused();
+    // Paired there for real, and the machine in use.
+    expect(machines.paired()?.current).toBe(true);
+    const devices = (await owner.read("devices.list", {})) as { id: string; connected: boolean }[];
+    expect(devices.map(({ id, connected }) => ({ id, connected }))).toEqual([
+      { id: machines.paired()!.device, connected: true },
+    ]);
   } finally {
     for (const stop of stops) await stop().catch(() => {});
     rmSync(dir, { recursive: true, force: true });

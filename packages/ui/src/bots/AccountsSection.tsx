@@ -22,7 +22,7 @@ import { CLAUDE_PLAN_WORDS } from "./claude-plan-words.ts";
 import { Connect, keptLabel } from "./Connect.tsx";
 import { foundChoices, FoundRows, useFindAccounts, type FoundPath } from "./FoundAccounts.tsx";
 import { Confirm } from "./Dialog.tsx";
-import { AdminBar, GrantedBar, Note, StateDot, useGranted } from "./parts.tsx";
+import { GrantedBar, Note, StateDot, useGranted } from "./parts.tsx";
 import {
   accountGroups,
   accountName,
@@ -83,6 +83,7 @@ export function useAccountsSection({
   const granted = useGranted(connection);
   const admin = connection.canAdmin;
   const engine = connection.engine === true;
+  const computer = engine ? (connection.computer ?? "this computer") : undefined;
   useFindAccounts(connection, shown);
 
   // Settings reads the accounts when it opens, and so the locks of the bots on them.
@@ -129,15 +130,7 @@ export function useAccountsSection({
       <BackIcon />
     </button>
   );
-  const adminFoot = granted ? (
-    <GrantedBar />
-  ) : admin || engine ? null : (
-    <AdminBar
-      connection={connection}
-      info={info}
-      need="Connecting and changing accounts needs admin access."
-    />
-  );
+  const adminFoot = granted ? <GrantedBar /> : null;
 
   if (page.page === "connect") {
     return {
@@ -205,7 +198,7 @@ export function useAccountsSection({
       connected: connection.status === "connected",
       connectedAt: connection.connectedAt,
     });
-    const { tone, word } = stateWord(account, now, engine);
+    const { tone, word } = stateWord(account, now, computer);
     const keeper = account.keptBy
       ? (bots.find((bot) => bot.id === account.keptBy)?.name ?? account.keptBy)
       : null;
@@ -579,7 +572,7 @@ export function useAccountsSection({
                       bots={bots}
                       now={now}
                       onOpen={() => go({ page: "account", id: each.id })}
-                      engine={engine}
+                      computer={computer}
                     />
                   ))}
                 </ul>

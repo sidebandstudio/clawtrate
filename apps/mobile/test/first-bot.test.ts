@@ -1,0 +1,464 @@
+import {
+  AttachmentStore,
+  botMainConversation,
+  firstChoice,
+  initialState,
+  mapAgents,
+  STARTER_BOTS,
+  type BridgeCommand,
+  type ClawtrateState,
+  type GatewayAccount,
+} from "@clawtrate/core";
+import { OutcomeUnknownError } from "@clawtrate/engine-client";
+import { createElement } from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { createAttached } from "../src/attached.ts";
+import { FirstBot } from "../src/screens/FirstBot.tsx";
+import { StarterCard } from "../src/components/StarterCard.tsx";
+import { createDrafts } from "../src/drafts.ts";
+import { useFirstBot } from "../src/presentation/first-bot.ts";
+import { randomLook } from "../src/presentation/new-bot.ts";
+import { createSetupAsks } from "../src/setup-asks.ts";
+import { creaturePng } from "./fixtures/creature-png.ts";
+
+vi.mock("react-native", async () => ({
+  ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  View: "View",
+  Text: "Text",
+  Pressable: "Pressable",
+  ScrollView: "ScrollView",
+  TextInput: "TextInput",
+  Keyboard: {
+    addListener: () => ({ remove: () => {} }),
+    metrics: () => undefined,
+    dismiss: vi.fn(),
+  },
+  useWindowDimensions: () => ({ scale: 3, fontScale: 1, width: 390, height: 844 }),
+}));
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
+vi.mock("../src/components/Creature.tsx", () => ({ Creature: "Creature" }));
+vi.mock("../src/components/CreaturePicker.tsx", () => ({
+  PictureForCapture: "PictureForCapture",
+  CreaturePicker: "CreaturePicker",
+  capturePicture: async () => creaturePng,
+}));
+const runtime = vi.hoisted(() => vi.fn());
+vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
+const settings = new Map<string, string>();
+vi.mock("../src/reads-store.ts", () => ({
+  READS_STORE: {
+    get: (key: string) => settings.get(key) ?? null,
+    set: (key: string, value: string) => settings.set(key, value),
+  },
+}));
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const text = "What is taking up disk space?";
+const account = (provider: string): GatewayAccount => ({
+  id: provider + ":plan",
+  provider,
+  label: "Personal",
+  title: provider === "codex" ? "Your ChatGPT plan" : "Your Claude plan",
+  kind: "subscription",
+  made: null,
+  type: null,
+  status: "ok",
+  expiresAt: null,
+  keptBy: null,
+  logoutSupported: false,
+});
+
+async function phone(providers = ["codex"], gatewayId = "garden") {
+  const stamp = { gatewayId, target: 1, connectedAt: 3 };
+  let state: ClawtrateState = {
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      ...stamp,
+      engine: true,
+      computer: "Garden Mac",
+      status: "connected",
+      canAdmin: true,
+      canWrite: true,
+    },
+    discovery: { ...initialState.discovery, status: "ready", botsRead: stamp, tasksRead: stamp },
+    accounts: {
+      ...initialState.accounts,
+      readOn: stamp,
+      status: "ready",
+      modelsStatus: "ready",
+      accounts: providers.map(account),
+      models: providers.map((provider) => ({
+        provider,
+        id: "model",
+        name: null,
+        available: true,
+        levels: [],
+        defaultLevel: null,
+      })),
+    },
+  };
+  const drafts = createDrafts({
+    get: async () => null,
+    set: async () => {},
+    delete: async () => {},
+  });
+  await drafts.ready;
+  const key = drafts.place(state.connection, "first-bot").key;
+
+  const read = () => state;
+  const failed = new Set<string>();
+  const bot = (id: string) => {
+    const listed = state.bots.find((each) => each.id === id);
+    return (
+      listed && {
+        ...listed,
+        agent: "codex",
+        subscription: "plan",
+        createdAt: 1,
+        status: failed.has(id) ? "failed" : "ready",
+      }
+    );
+  };
+  const send = vi.fn(async (command: BridgeCommand) => {
+    if (command.type === "readBotDelete")
+      return {
+        botId: command.botId,
+        name: bot(command.botId)?.name,
+        createdAt: 1,
+        listed: true,
+        sharedWith: [],
+        stamp,
+      };
+    if (command.type === "deleteBot") {
+      state = { ...state, bots: state.bots.filter((each) => each.id !== command.botId) };
+      failed.delete(command.botId);
+      return { kind: "answered" };
+    }
+    if (command.type === "createBot") {
+      const botId = command.name.toLowerCase();
+      state = {
+        ...state,
+        bots: [...state.bots, ...mapAgents({ agents: [{ id: botId, name: command.name }] })],
+      };
+      return { botId, missing: [] };
+    }
+    return { messageId: "sent" };
+  });
+  runtime.mockReturnValue({
+    work: { bot },
+    client: { store: { get: read, subscribe: () => () => {} } },
+    attached: createAttached(new AttachmentStore({ newId: () => "file" }), {
+      read: async () => "",
+      remove: () => {},
+    }),
+    drafts,
+    send,
+    redact: String,
+    engine: true,
+  });
+  const asks = createSetupAsks(read, send as Parameters<typeof createSetupAsks>[1], vi.fn());
+  let flow!: ReturnType<typeof useFirstBot>;
+  function Screens({ layout }: { layout: string }) {
+    flow = useFirstBot(state, asks.created);
+    if (flow.first)
+      return createElement(FirstBot, { key: layout, state, first: flow.first, active: true });
+    return flow.starters && createElement(StarterCard, { key: layout, starters: flow.starters });
+  }
+  let view!: ReactTestRenderer;
+  await act(async () => {
+    view = create(createElement(Screens, { layout: "phone" }));
+  });
+  onTestFinished(async () => {
+    await act(async () => view.unmount());
+  });
+  const host = (id: string) =>
+    view.root.find((node) => typeof node.type === "string" && node.props.testID === id);
+  const press = (id: string) => act(async () => host(id).props.onPress({ nativeEvent: {} }));
+  await act(async () => host("composer-field").props.onChangeText(text));
+  const redraw = () => act(async () => view.update(createElement(Screens, { layout: "folded" })));
+  const capture = async () => creaturePng;
+  return {
+    get flow() {
+      return flow;
+    },
+    send,
+    host,
+    failed,
+    press,
+    read,
+    redraw,
+    capture,
+    revise: (patch: Partial<ClawtrateState>) => {
+      state = { ...state, ...patch };
+      return redraw();
+    },
+    submit: () => press("send"),
+    words: () => drafts.get(key),
+    ask: () => asks.forTask(botMainConversation("juniper", undefined), state),
+  };
+}
+
+it("F-005: only a current empty engine roster with manage access offers a first bot", async () => {
+  const p = await phone();
+  const { connection, discovery } = p.read();
+  expect(p.flow.first?.name).toBe("Juniper");
+  await p.revise({ discovery: { ...discovery, botsRead: null } });
+  expect(p.flow.first).toBeNull();
+  await p.revise({ discovery, connection: { ...connection, canAdmin: false } });
+  expect(p.flow.first).toBeNull();
+  await p.revise({ connection, bots: mapAgents({ agents: [{ id: "ada" }] }) });
+  expect(p.flow.first).toBeNull();
+  expect(p.flow.starters).toBeNull();
+});
+
+it("F-005: Runs on offers two radio pills only when both agents are ready and names the chosen plan", async () => {
+  const p = await phone(["codex", "claude"]);
+  const groups = () => p.host("home").findAllByProps({ accessibilityRole: "radiogroup" });
+  const group = groups()[0]!;
+  expect(group.props.accessibilityLabel).toBe("Runs on");
+  expect(group.props.style.flexDirection).toBe("row");
+  const radios = () => group.findAllByProps({ accessibilityRole: "radio" });
+  expect(radios().map((radio) => radio.props.accessibilityLabel)).toEqual(["Claude Code", "Codex"]);
+  const checked = () => radios().map((radio) => radio.props.accessibilityState.checked);
+  expect(checked()).toEqual([false, false]);
+  await p.press("first-bot-codex");
+  expect(checked()).toEqual([false, true]);
+  expect(p.host("first-bot-plan").props.children).toBe("Your ChatGPT plan");
+  await p.press("first-bot-claude");
+  expect(checked()).toEqual([true, false]);
+  expect(p.host("first-bot-plan").props.children).toBe("Your Claude plan");
+  const { accounts } = p.read();
+  await p.revise({ accounts: { ...accounts, accounts: [account("codex")] } });
+  expect(groups()).toHaveLength(0);
+  expect(p.flow.first?.account).toBe("codex:plan");
+});
+
+it("F-005: the first bot starts from a random look, as New bot does", async () => {
+  const random = vi.spyOn(Math, "random").mockReturnValue(0.7);
+  onTestFinished(() => random.mockRestore());
+  const p = await phone(["claude"]);
+  expect(p.flow.first?.picture).toEqual(randomLook(() => 0.7));
+});
+
+it("F-005: two ready agents need a choice and a fold keeps the picture, name, choice and message", async () => {
+  const p = await phone(["claude", "codex"]);
+  expect(p.flow.first?.disabled).toBe("Choose what this bot runs on.");
+  await p.submit();
+  expect(p.host("send").props.disabled).toBe(true);
+  expect(p.send.mock.calls.every(([cmd]) => cmd.type === "refreshAccounts")).toBe(true);
+  const picture = firstChoice("clawling", "green");
+  expect(p.host("composer-field").props.autoFocus).toBe(true);
+  await act(async () => p.host("first-bot-name").props.onChangeText("Pip"));
+  await p.press("first-bot-claude");
+  await p.press("first-bot-picture");
+  await act(async () => p.flow.first!.patch({ picture }));
+  await p.redraw();
+  expect(p.flow.first).toMatchObject({
+    name: "Pip",
+    picture,
+    account: "claude:plan",
+    disabled: null,
+  });
+  expect(p.host("composer-field").props.value).toBe(text);
+  await p.submit();
+  expect(p.send).toHaveBeenCalledWith(
+    expect.objectContaining({ name: "Pip", account: "claude:plan" }),
+  );
+});
+
+it("F-005: with nothing ready, Read again keeps the text until a subscription can answer", async () => {
+  const p = await phone();
+  const { accounts } = p.read();
+  await p.revise({
+    accounts: { ...accounts, accounts: [{ ...account("codex"), status: "missing" }] },
+  });
+  expect(p.host("send").props.disabled).toBe(true);
+  await p.press("first-bot-refresh");
+  expect(p.send).toHaveBeenLastCalledWith({ type: "refreshAccounts" });
+  await p.revise({ accounts });
+  expect(p.host("composer-field").props.value).toBe(text);
+  expect(p.host("send").props.disabled).toBe(false);
+});
+
+it("F-005: a bot arriving during picture capture prevents a second first bot", async () => {
+  const p = await phone();
+  const first = p.flow.first!;
+  await p.revise({ bots: mapAgents({ agents: [{ id: "pip" }] }) });
+  await act(async () => first.submit(text, p.capture));
+  expect(p.send.mock.calls.every(([cmd]) => cmd.type === "refreshAccounts")).toBe(true);
+  expect(p.words()).toBe(text);
+});
+
+it("F-005 F-052: a refused create keeps the message and offers Send again", async () => {
+  const p = await phone();
+  p.send.mockRejectedValueOnce(new Error("Refused"));
+  await p.submit();
+  expect(p.flow.first?.note).toBe("Could not create the bot. Please try again.");
+  expect(p.words()).toBe(text);
+  expect(p.ask()).toBeNull();
+  await p.submit();
+  expect(p.ask()?.state).toBe("send");
+});
+
+it.each([["juniper"], [undefined]])(
+  "F-005: a lost create reply with ID %s offers the draft once in the reconnected chat",
+  async (id) => {
+    const p = await phone();
+    const { connection, discovery } = p.read();
+    p.send.mockRejectedValueOnce(new OutcomeUnknownError(undefined, id ? [id] : undefined));
+    await p.submit();
+    expect(p.words()).toBe(text);
+    await p.revise({
+      connection: { ...connection, status: "disconnected" },
+      bots: mapAgents({ agents: [{ id: "juniper", name: "Juniper" }] }),
+    });
+    expect(p.ask()).toBeNull();
+    await p.revise({ connection: { ...connection, connectedAt: 4 } });
+    expect(p.words()).toBe(text);
+    await p.revise({
+      discovery: { ...discovery, botsRead: { ...discovery.botsRead!, connectedAt: 4 } },
+    });
+    expect(p.ask()).toMatchObject({ state: "unasked", firstMessage: text });
+    expect(p.words()).toBe("");
+    await p.ask()!.ask();
+    await p.redraw();
+    expect(p.ask()).toBeNull();
+    expect(p.send.mock.calls.filter(([cmd]) => cmd.type === "sendSetupMessage")).toHaveLength(1);
+  },
+);
+
+it("F-005: a bot with the same name but a different reserved ID cannot take the message", async () => {
+  const p = await phone();
+  p.send.mockRejectedValueOnce(new OutcomeUnknownError(undefined, ["juniper-2"]));
+  await p.submit();
+  await p.revise({ bots: mapAgents({ agents: [{ id: "juniper", name: "Juniper" }] }) });
+  expect(p.ask()).toBeNull();
+  expect(p.words()).toBe(text);
+});
+
+it("F-005: one Send makes the bot once, then a refusal leaves the person's message in its chat for Retry", async () => {
+  const p = await phone();
+  p.send.mockClear();
+  const first = p.flow.first!;
+  await act(async () => {
+    await Promise.all([first.submit(text, p.capture), first.submit(text, p.capture)]);
+  });
+  expect(p.send.mock.calls.map(([c]) => c.type)).toEqual(["createBot"]);
+  expect(p.send.mock.calls[0]![0]).toMatchObject({
+    name: "Juniper",
+    provider: "codex",
+    account: "codex:plan",
+    avatar: expect.stringContaining("data:image/png"),
+  });
+  expect(p.send.mock.calls[0]![0]).not.toHaveProperty("job");
+  expect(p.words()).toBe("");
+  const ask = p.ask()!;
+  p.send.mockRejectedValueOnce(new Error("Refused"));
+  await ask.ask();
+  expect(p.ask()).toMatchObject({ state: "unasked", firstMessage: text });
+  expect(p.read().bots).toHaveLength(1);
+  await p.ask()!.ask();
+  expect(p.send.mock.calls.slice(1).map(([c]) => c)).toEqual(
+    [1, 2].map(() => expect.objectContaining({ type: "sendSetupMessage", text })),
+  );
+});
+
+it("F-714: starters begin unticked, run in order on the first subscription, and retry only the failed row", async () => {
+  const p = await phone();
+  await p.submit();
+  p.send.mockClear();
+  const starters = () => p.flow.starters!;
+  expect(starters().ticked).toEqual([]);
+  expect(p.host("starters-add").props.disabled).toBe(true);
+  await p.press("starter-patch");
+  await p.press("starter-scout");
+  expect(starters().ticked).toEqual(["scout", "patch"]);
+  const gate = Promise.withResolvers<string>();
+  p.send.mockRejectedValueOnce(new Error("Refused"));
+  let adding!: Promise<void>;
+  await act(async () => {
+    adding = starters().add(() => gate.promise);
+  });
+  expect(starters().rows.scout?.at).toBe("creating");
+  await act(async () => {
+    gate.resolve(creaturePng);
+    await adding;
+  });
+  expect(starters().rows).toMatchObject({ scout: { at: "failed" }, patch: { at: "added" } });
+  await act(async () => starters().add(p.capture, "scout"));
+  expect(starters().rows.scout?.at).toBe("added");
+  expect(p.send.mock.calls.map(([c]) => c)).toEqual(
+    [0, 2, 0].map((i) =>
+      expect.objectContaining({
+        type: "createBot",
+        name: STARTER_BOTS[i]!.name,
+        job: STARTER_BOTS[i]!.job,
+        account: "codex:plan",
+        model: "model",
+      }),
+    ),
+  );
+});
+
+it("F-714: a starter that finished after losing the reply is Added without another create", async () => {
+  const p = await phone();
+  await p.submit();
+  await p.press("starter-scout");
+  p.send.mockRejectedValueOnce(new OutcomeUnknownError(undefined, ["scout-2"]));
+  await act(async () => p.flow.starters!.add(p.capture));
+  p.send.mockClear();
+  await p.revise({
+    bots: [...p.read().bots, ...mapAgents({ agents: [{ id: "scout-2", name: "Scout" }] })],
+  });
+  expect(p.flow.starters!.rows.scout?.at).toBe("added");
+  expect(p.send).not.toHaveBeenCalled();
+});
+
+it.each(["failed", "unconfirmed"])(
+  "F-714: retry requires confirmation before replacing a %s starter reservation",
+  async (outcome) => {
+    const p = await phone();
+    await p.submit();
+    await p.press("starter-scout");
+    p.send.mockRejectedValueOnce(
+      outcome === "failed"
+        ? Object.assign(new Error("The bot was not made."), { made: ["scout-2"] })
+        : new OutcomeUnknownError(),
+    );
+    await act(async () => p.flow.starters!.add(p.capture));
+    p.failed.add("scout-2");
+    await p.revise({
+      bots: [...p.read().bots, ...mapAgents({ agents: [{ id: "scout-2", name: "Scout" }] })],
+    });
+    p.send.mockClear();
+    expect(p.host("starter-retry-scout").props.disabled).toBe(true);
+    await act(async () => p.host("starter-confirm-scout").props.onChangeText("Scout"));
+    await p.press("starter-retry-scout");
+    expect(p.send.mock.calls.map(([cmd]) => cmd.type)).toEqual([
+      "readBotDelete",
+      "deleteBot",
+      "createBot",
+    ]);
+    expect(p.send.mock.calls[1]![0]).toMatchObject({
+      botId: "scout-2",
+      deleteFiles: false,
+      typed: "Scout",
+    });
+    expect(p.flow.starters!.rows.scout?.at).toBe("added");
+  },
+);
+
+it("F-714: Not now stays on this phone for this machine alone", async () => {
+  const p = await phone(["codex"], "studio");
+  await p.submit();
+  await p.press("starters-dismiss");
+  expect(p.flow.starters).toBeNull();
+  const again = await phone(["codex"], "studio");
+  await again.submit();
+  expect(again.flow.starters).toBeNull();
+  const other = await phone(["codex"], "second");
+  await other.submit();
+  expect(other.flow.starters).not.toBeNull();
+});

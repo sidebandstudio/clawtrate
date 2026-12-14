@@ -3,7 +3,6 @@ import {
   AVATAR_PARTS,
   botMainConversation,
   choiceFromPicture,
-  createBridgeSession,
   gatewayStamp,
   jobDigest,
   firstChoice,
@@ -22,14 +21,8 @@ import {
 import { AccessibilityInfo } from "react-native";
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSetupAsks } from "../src/setup-asks.ts";
-import {
-  grantingGateway,
-  openTask,
-  sentTexts,
-} from "../../../packages/core/test/client-harness.ts";
-import { GatewayError, until } from "../../../packages/core/test/fake-gateway.ts";
 import { GATEWAY_CHOICE } from "../../../packages/ui/src/bots/words.ts";
 import { MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { COLOR_WORDS } from "../../../packages/ui/src/bots/avatar-words.ts";
@@ -40,6 +33,8 @@ import {
   NO_ACCOUNTS_POINTER,
   READ_ACCOUNTS_AGAIN,
   READING_ACCOUNTS,
+  randomLook,
+  STARTER,
   useNewBotDraft,
 } from "../src/presentation/new-bot.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
@@ -77,9 +72,14 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/Creature.tsx", () => ({ Creature: () => null }));
+vi.mock("../src/components/CreaturePicker.tsx", async (actual) => ({
+  ...(await actual()),
+  capturePicture: async () => (await import("./fixtures/creature-png.ts")).creaturePng,
+}));
 vi.mock("../src/components/icons.tsx", () => ({
   BackIcon: () => null,
   CheckIcon: () => null,
+  ChevronIcon: () => null,
   CloseIcon: () => null,
   EyeIcon: () => null,
 }));
@@ -102,9 +102,15 @@ const drawn: ReactTestRenderer[] = [];
 const JOB = "Keeps my reading list.";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+// The look New bot starts from is random: each check starts from the first of every list.
+beforeEach(() => {
+  vi.spyOn(Math, "random").mockReturnValue(0);
+});
+
 afterEach(async () => {
   await act(async () => drawn.splice(0).forEach((renderer) => renderer.unmount()));
   dimensions.fontScale = 1;
+  vi.restoreAllMocks();
 });
 
 describe("the account a new bot runs on", () => {
@@ -153,7 +159,7 @@ function setupState(): ClawtrateState {
 async function sheet(
   defaultModel: string | null,
   admin = true,
-  options?: { accounts?: GatewayAccount[]; labels?: boolean; engine?: true },
+  options?: { accounts?: GatewayAccount[]; labels?: boolean; engine?: true; simulator?: true },
 ) {
   let state: ClawtrateState = {
     ...initialState,
@@ -208,6 +214,7 @@ async function sheet(
     redact: (text: string) => text,
     client: { store: { get: () => state } },
     ...(options?.engine ? { engine: true } : {}),
+    ...(options?.simulator && { simulator: true }),
   } as unknown as Runtime;
   function Screens() {
     const draftState = useNewBotDraft(state.connection.gatewayId);
@@ -292,6 +299,68 @@ async function sheet(
 }
 
 describe("New bot on iPhone", () => {
+  it("F-035: a random look can be any creature, part and colour the picker offers", () => {
+    // A seeded Lehmer generator: the same thousand looks every run.
+    let seed = 1;
+    const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const looks = Array.from({ length: 1000 }, () => randomLook(next));
+    expect(randomLook(() => 0)).toEqual(firstChoice("clawling", AVATAR_ALL_COLOR_NAMES[0]!));
+    expect(new Set(looks.map((look) => look.color))).toEqual(new Set(AVATAR_ALL_COLOR_NAMES));
+    for (const [family, parts] of Object.entries<Record<string, readonly string[]>>(AVATAR_PARTS)) {
+      const ofFamily = looks.filter((look) => look.family === family);
+      expect(ofFamily.length).toBeGreaterThan(0);
+      for (const [part, values] of Object.entries(parts)) {
+        const seen = new Set(ofFamily.map((look) => look[part as keyof AvatarChoice]));
+        expect(seen, `${family} ${part}`).toEqual(new Set(values));
+      }
+      for (const look of ofFamily)
+        expect(Object.keys(look).sort()).toEqual([...Object.keys(parts), "family", "color"].sort());
+    }
+  });
+
+  it("F-035: New bot opens on a random look with its parts folded behind Change picture; the Simulator's opens on the starter", async () => {
+    vi.mocked(Math.random).mockReturnValue(0.7);
+    const ui = await sheet("openai/model");
+    expect(ui.picture()).toEqual(randomLook(() => 0.7));
+    expect(ui.picture()).not.toEqual(STARTER);
+    expect(ui.creatureOptions()).toHaveLength(0);
+    const toggle = () => ui.host("new-bot-picture").props;
+    expect(toggle()).toMatchObject({
+      accessibilityRole: "button",
+      accessibilityLabel: "Change picture",
+      accessibilityState: { expanded: false },
+    });
+    await ui.press("new-bot-picture");
+    expect(toggle().accessibilityState).toEqual({ expanded: true });
+    expect(ui.host("creature-lantern").props.accessibilityState.checked).toBe(true);
+    await ui.press("new-bot-picture");
+    expect(ui.creatureOptions()).toHaveLength(0);
+    const simulator = await sheet("openai/model", true, { simulator: true });
+    expect(simulator.picture()).toEqual(STARTER);
+  });
+
+  it("F-035: the parts chosen under Change picture stay when it folds and the sheet reopens, and Create sends them", async () => {
+    const ui = await sheet("openai/model");
+    await ui.press("new-bot-picture");
+    await ui.press("creature-shellfolk");
+    await ui.press("creature-shell-turret");
+    await ui.press("creature-teal");
+    const chosen: AvatarChoice = { family: "shellfolk", shell: "turret", color: "teal" };
+    await ui.press("new-bot-picture");
+    expect(ui.picture()).toEqual(chosen);
+    await ui.press("new-bot-close");
+    await ui.setOpen(false);
+    vi.mocked(Math.random).mockReturnValue(0.9);
+    await ui.setOpen(true);
+    expect(ui.picture()).toEqual(chosen);
+    await ui.job();
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-gateway-choice");
+    await ui.press("new-bot-create");
+    const made = ui.send.mock.calls.find(([command]) => command.type === "createBot")![0];
+    expect(choiceFromPicture((made as { avatar: string }).avatar)).toEqual(chosen);
+  });
+
   it("F-035: at accessibility text sizes New bot leaves the picker clear of the keyboard", async () => {
     const standard = await sheet("openai/model");
     expect(standard.host("new-bot-name").props.autoFocus).toBe(true);
@@ -303,6 +372,7 @@ describe("New bot on iPhone", () => {
   it("F-035: each family offers its own parts and fourteen colours in order, and every choice reaches the live picture", async () => {
     const ui = await sheet("openai/model");
     expect(ui.face()).toMatchObject({ size: 104, centred: true });
+    await ui.press("new-bot-picture");
     const families = ["clawling", "shellfolk", "lantern"] as const;
     expect(AVATAR_ALL_COLOR_NAMES).toHaveLength(14);
     for (const family of families) {
@@ -387,57 +457,6 @@ describe("New bot on iPhone", () => {
     expect(ui.text()).not.toContain(NEEDS_A_JOB);
   });
 
-  it("F-627: a refused setup retries the original outbox message once after creating another bot", async () => {
-    const task = botMainConversation("first", undefined);
-    const second = botMainConversation("second", undefined);
-    const server = grantingGateway();
-    server.handlers["agents.list"] = () => ({ agents: [{ id: task.botId }, { id: second.botId }] });
-    const { client, gateway, transcript } = await openTask({ key: task.key, gateway: server });
-    try {
-      const bridge = createBridgeSession(client);
-      await bridge.apply({ type: "openSession", key: task.key });
-      const asks = createSetupAsks(client.store.get, (command) => bridge.apply(command), vi.fn());
-      const current = gatewayStamp(client.state.connection);
-      asks.created(task.botId, newBotSetup(task.botId, JOB, current, true));
-      const first = asks.forTask(task, client.state)!;
-      expect(first.state).toBe("send");
-      gateway.handlers["chat.send"] = () => {
-        throw new GatewayError({ code: "INVALID_REQUEST", message: "Setup message refused" });
-      };
-      await Promise.all([first.ask(), first.ask()]);
-      await until(() => transcript().outbox[0]?.status === "failed");
-      asks.reconcile();
-      asks.created(second.botId, newBotSetup(second.botId, "Sorts books.", current, false));
-      expect(asks.forTask(second, client.state)?.state).toBe("unasked");
-      const replacement = { ...task, key: "agent:first:replacement" };
-      expect(
-        asks.forTask(replacement, {
-          ...client.state,
-          tasksByBot: { ...client.state.tasksByBot, first: [replacement] },
-        }),
-      ).toBeNull();
-      const retry = asks.forTask(task, client.state)!;
-      expect(retry.state).toBe("unasked");
-      await first.ask();
-      expect(sentTexts(gateway)).toEqual([setupMessage(JOB)]);
-      const id = transcript().outbox[0]!.id;
-      gateway.handlers["chat.send"] = () => ({ runId: id, status: "started" });
-      await Promise.all([retry.ask(), retry.ask()]);
-      await until(() => transcript().outbox[0]?.status === "sent");
-      asks.reconcile();
-      await retry.ask();
-      expect(sentTexts(gateway)).toEqual([setupMessage(JOB), setupMessage(JOB)]);
-      expect(gateway.calls("chat.send")).toEqual([
-        expect.objectContaining({ idempotencyKey: id }),
-        expect.objectContaining({ idempotencyKey: id }),
-      ]);
-      expect(asks.forTask(task, client.state)).toBeNull();
-      expect(asks.forTask(second, client.state)?.state).toBe("unasked");
-    } finally {
-      client.stop();
-    }
-  });
-
   it.each([true, false])(
     "F-627: a replacement bot cannot inherit the removed bot's setup (automatic: %s)",
     async (automatic) => {
@@ -502,6 +521,7 @@ describe("New bot on iPhone", () => {
       key: listed.key,
       text: setupMessage(JOB),
       stamp,
+      id: expect.any(String),
     });
   });
 
@@ -538,6 +558,7 @@ describe("New bot on iPhone", () => {
       key: task.key,
       text: setupMessage(JOB),
       stamp,
+      id: expect.any(String),
     });
   });
 
@@ -569,6 +590,7 @@ describe("New bot on iPhone", () => {
       key: replacement.key,
       text: setupMessage(JOB),
       stamp,
+      id: expect.any(String),
     });
   });
 
@@ -668,7 +690,7 @@ describe("New bot on iPhone", () => {
     expect(ui.send).toHaveBeenCalledWith({
       type: "createBot",
       name: "",
-      avatar: null,
+      avatar: expect.stringMatching(/^data:image\/png;base64,/),
       job: JOB,
       account: account.id,
       provider: "openai",
@@ -799,6 +821,7 @@ describe("New bot on iPhone", () => {
   it("F-034 F-035: Back and reopening keep the draft. A successful Create clears it", async () => {
     const ui = await sheet("openai/model");
     await ui.type("Test bot");
+    await ui.press("new-bot-picture");
     await ui.press("creature-lantern");
     await ui.press("creature-pink");
     await ui.job();
@@ -809,6 +832,7 @@ describe("New bot on iPhone", () => {
     await ui.setOpen(false);
     await ui.setOpen(true);
     expect(ui.host("new-bot-name").props.value).toBe("Test bot");
+    await ui.press("new-bot-picture");
     expect(ui.host("creature-lantern").props.accessibilityState.checked).toBe(true);
     expect(ui.host("creature-pink").props.accessibilityState.checked).toBe(true);
     await ui.job();

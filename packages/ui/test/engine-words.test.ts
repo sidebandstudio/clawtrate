@@ -38,7 +38,7 @@ import { CUT_WORDS, cutWords, wholeMessageText } from "../src/message-words.ts";
 import { problems, type Draft } from "../src/routines/draft.ts";
 import { FIRST_RUN_WORDS } from "../src/setup/first-run-words.ts";
 import { MACHINE_WORDS } from "../src/setup/machine-words.ts";
-import { triggerWords, zoneWords } from "../src/routines/schedule.ts";
+import { zoneWords } from "../src/routines/schedule.ts";
 import { nextRunZoneWords, omittedWords } from "../src/routines/words.ts";
 import { Deadline, SEARCH_WORDS, searchStatus } from "../src/search/rules.ts";
 import { deleteQuestion } from "../src/task-menu.ts";
@@ -247,7 +247,7 @@ describe("each changed line, on the engine and on a gateway", () => {
     expect(unconfirmedLine("Otto", true, "this Mac")).toBe(
       "Couldn't confirm creation. This Mac lists a bot called Otto. Open it to review it.",
     );
-    expect(elsewhereLine("gateway", true)).toMatch(/another machine/);
+    expect(elsewhereLine("gateway")).toMatch(/another machine/);
   });
 
   it("a bot's instructions name its agent", () => {
@@ -324,8 +324,6 @@ describe("each changed line, on the engine and on a gateway", () => {
     expect(nextRunZoneWords(routine, NOW, "this Mac")).toBe(
       "Your time. The schedule itself runs in this Mac's time zone.",
     );
-    const other = { schedule: { kind: "other", name: "inbox" }, gated: false } as never;
-    expect(triggerWords(other, "this Mac")).toBe("This Mac's inbox trigger, not a clock schedule.");
   });
 
   it("a routine's instruction takes the engine's limit, and says so past it", () => {
@@ -338,12 +336,10 @@ describe("each changed line, on the engine and on a gateway", () => {
       cron: "",
       locked: true,
     } as unknown as Draft;
-    expect(problems(draft, NOW, false, "this Mac").text).toBe(
+    expect(problems(draft, NOW, "this Mac").text).toBe(
       "This instruction is longer than a routine can hold. Shorten it to save a change.",
     );
-    expect(problems({ ...draft, text: "x".repeat(5_000) }, NOW, false, "this Mac").text).toBe(
-      undefined,
-    );
+    expect(problems({ ...draft, text: "x".repeat(5_000) }, NOW, "this Mac").text).toBe(undefined);
   });
 
   it("search, usage and an update's restart", () => {

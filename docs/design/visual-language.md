@@ -405,7 +405,7 @@ No bar. Three things float over the top of the transcript in a 56 px band:
 
 ### The task's name
 
-The first line of every transcript is the task's title in full (14/500, centred, balanced over up to two lines). It is where the task is named on the phone, where the pill has no room for it. It is the conversation's heading: an `h1`, the only one on the screen, as the shell's title is today.
+The first line of every transcript is the task's title in full (14/500, centred, balanced over up to two lines). It is where the task is named on the phone, where the pill has no room for it; the iPhone app names it in the chat's header instead (section 12). It is the conversation's heading: an `h1`, the only one on the screen, as the shell's title is today.
 
 ### Messages
 
@@ -531,7 +531,7 @@ One centred column, 360 px wide, on the bare stage. No card, no border, no shado
 - "Waiting for approval, checking again in 4s" with a pulsing `--warn` dot, in a live region; the count is the host's own retry time. After "Check now" finds nothing it reads "Not approved yet, checking again in 5s".
 - What the device asks for, in plain words, as a chip: "Read bots, tasks and conversations". One chip per scope requested.
 - A default button "Check now" ("Checking…" and disabled while it checks) and a quiet button "Use another gateway".
-- A footer line (12, faint) with the request id and the device id, for support.
+- A footer line (12, faint) with the app and its version. The request id and the device id, for support, are one level down (standard.md, rule 18): a quiet "Details" under the line, with a small chevron that turns, opens them. A setup code's pairing shows the device id beside the version so the person can find it in the pending devices list. Connect's footer opens Details with the device id alone.
 
 **The bots.** A row of creatures from all three families stands along the foot of both screens, cropped by the bottom edge, at different sizes and tilts. They are decoration: `aria-hidden`, not interactive, and they do not move. They are in the page's flow, after the form with 24 px between, so they can never sit over it; when the form is tall, the page scrolls and they follow it. Below 640 px of height they are not shown at all, so the command, the waiting line and the way out always fit by themselves.
 
@@ -582,7 +582,7 @@ The shell stays mounted with its cached content when the connection drops. One c
 | A bot's task list | The bot's avatar and name, its task rows at touch sizes (title, time, mark), and "New task" | Home                |
 | A task's chat     | The conversation                                                                            | The bot's task list |
 
-Tapping a bot opens its task list, tapping a task opens its chat, Back returns to the task list, and Back again returns to Home. This holds for every bot, whatever its number of tasks. The narrow desktop window keeps the single unfolding list described above, because there the rail and its tasks are one pane.
+Tapping a bot opens its task list, tapping a task opens its chat, Back returns to the task list, and Back again returns to Home. This holds for every bot, whatever its number of tasks. A task's chat opens at its end, so the task's name sits in the header under the bot's pill, where it stays in view, and not at the start of the transcript. The bot's main conversation has no name of its own there. The narrow desktop window keeps the single unfolding list described above, because there the rail and its tasks are one pane.
 
 **iPhone Duo.** Folded, the outer display shows the three screens as above. Unfolded, the inner display shows two panes from the same route: the list (Home, or the bot's task list once a bot is open) and the chat. With the fold upright, each fills its side of the fold; with the fold across the screen, the list is a column of 280 to 360 points and a hairline divides it from the chat. With no task open, the chat pane says "No chat open". The open task's row has the selected background. Back in the chat closes it, and Back in the list returns to Home. Folding shows the open chat alone, with Back to the bot's tasks.
 

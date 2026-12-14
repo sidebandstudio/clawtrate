@@ -183,11 +183,13 @@ export function readingContextOf(transcript: {
   mcpTools: Transcript["mcpTools"];
   builtinTools?: string[] | undefined;
   workspaceRoot?: string | null | undefined;
+  runsOn?: string | undefined;
 }): ReadingContext {
   return {
     toolServers: transcript.mcpTools,
     builtinTools: transcript.builtinTools ?? [],
     workspaceRoot: transcript.workspaceRoot ?? null,
+    ...(transcript.runsOn ? { runsOn: transcript.runsOn } : {}),
   };
 }
 
@@ -493,7 +495,9 @@ export function runLineOf(
   // Only times the gateway reported: its lifecycle start, and an end that is not a history row's.
   const start = run.reportedStartAt;
   const end = run.endFromRows ? null : run.endedAt;
-  const after = start !== null && end !== null && end > start ? durationWords(end - start) : null;
+  // Under a second reads as no duration: "Worked for 0s" looks like a fault.
+  const after =
+    start !== null && end !== null && end - start >= 1000 ? durationWords(end - start) : null;
   const label =
     run.state === "stopped"
       ? RUN_LINE.stopped(after)
