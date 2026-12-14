@@ -234,6 +234,7 @@ function messagedOf(
   task: Task | null,
   bots: readonly Named[],
   tasks: Listed,
+  repliedFrom: ReadonlySet<string> = new Set(),
 ): Messaged | null {
   const taskId = item.startedTaskId;
   if (item.kind !== "tool_call" || item.status !== "completed" || taskId === undefined) return null;
@@ -256,6 +257,7 @@ function messagedOf(
     taskId,
     ...(unavailable ? { unavailable } : {}),
     ...(item.startedTurnId ? { turnId: item.startedTurnId } : {}),
+    ...(repliedFrom.has(taskId) ? { replied: true as const } : {}),
   };
 }
 
@@ -478,7 +480,9 @@ export function transcriptOf(
       shown.push(itemOf(message, message.id === brief, followsOf(record, message)));
   }
   const drawn = new Set(shown.map((item) => item.id));
-  const messaged = (item: WorkItem) => messagedOf(item, record.task, bots, tasks);
+  // The tasks whose reply came back here, by each reply's own record of where it was written.
+  const repliedFrom = new Set(record.messages.flatMap((message) => message.fromTask ?? []));
+  const messaged = (item: WorkItem) => messagedOf(item, record.task, bots, tasks, repliedFrom);
   const started = (item: WorkItem) => startedOf(item, record.task, tasks);
   const runs = record.turns.map((turn) => {
     const work = record.items

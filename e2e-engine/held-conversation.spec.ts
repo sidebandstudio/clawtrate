@@ -244,7 +244,7 @@ test.describe("on a read-only device", () => {
     }
   });
 
-  test("F-119 F-121: a Messaged card reads Sent, live and after a reload; the other bot's task, its message and its reply read there too; nothing is sent", async ({
+  test("F-119 F-121: a Messaged card reads Replied once the reply came back, live and after a reload; the other bot's task, its message and its reply read there too; nothing is sent", async ({
     page,
     browser,
   }) => {
@@ -265,7 +265,8 @@ test.describe("on a read-only device", () => {
         }
         await expect(said(reader, "I messaged Gannet.")).toHaveCount(1);
         await expect(messaged).toHaveCount(1);
-        await expect(summary).toHaveAttribute("aria-label", "Messaged Gannet. Sent.");
+        // The call did not wait: Gannet's reply came back to this task.
+        await expect(summary).toHaveAttribute("aria-label", "Messaged Gannet. Replied.");
       }
       // The reply has evidence of its own: in Gannet's task, the message from Fulmar and the
       // answer Gannet's agent gave it, read on the read-only device.
