@@ -350,6 +350,28 @@ describe("a turn on the machine a bot works on", () => {
     expect(at.atHome).toEqual([]);
   });
 
+  it("F-274 a machine that loses its home ends the turn it ran for it", async () => {
+    const program = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
+    const ended: string[] = [];
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: async (input) => {
+        const session = await program.openSession(input);
+        session.subscribe((event) => {
+          if (event.type === "session" && event.status === "closed") ended.push("closed");
+        });
+        return session;
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await vi.waitFor(async () => expect(await at.turns()).toMatchObject([{ status: "running" }]));
+    expect(ended).toEqual([]);
+    await at.running.close();
+    await vi.waitFor(() => expect(ended).toEqual(["closed"]));
+  });
+
   it("F-274 only a machine's own session sends `work` frames", async () => {
     const at = await machineAndHome(scripted());
     at.me.send({ t: "work", body: { kind: "agents", agents: {} } });
