@@ -59,6 +59,12 @@ async function snapshot(peer: Peer, taskId: string) {
   return shown as Frame & { turns: Frame[]; messages: Frame[]; requests: Frame[] };
 }
 
+/** What the home's record holds on disk, its write-ahead log included. */
+const kept = (engineHome: string): string[] =>
+  readdirSync(engineHome)
+    .filter((name) => name.startsWith("record.sqlite"))
+    .map((name) => readFileSync(join(engineHome, name)).toString("latin1"));
+
 /** The home's own agent, which never runs a turn bound to a machine: every session is kept. */
 function homeAgent(opened: OpenSessionInput[]): AgentAdapter {
   return {
@@ -141,27 +147,50 @@ const scripted = (...turns: ScriptStep[][]) =>
 
 describe("a turn on the machine a bot works on", () => {
   it("F-274 runs there, on that machine's own program and sign-in, and its events land at home", async () => {
-    const agent = scripted([
-      { type: "work", id: "w1", kind: "file_change", title: "Edit", status: "completed", changes: [] },
-      { type: "say", pieces: ["Planned ", "on the laptop."] },
-    ]);
+    // It names the file it made by its whole path on the machine, as a program does.
+    const opened: OpenSessionInput[] = [];
+    const programs: ScriptedAgent[] = [];
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => scripted().capabilities(),
+      openSession: async (input) => {
+        opened.push(input);
+        const made = { path: join(input.cwd, "notes.md"), kind: "made" as const };
+        const script: ScriptStep[] = [
+          { type: "work", id: "w1", kind: "file_change", title: "Edit", status: "completed", changes: [made] },
+          { type: "say", pieces: ["Planned ", "on the laptop."] },
+        ];
+        const program = new ScriptedAgent({ turns: [script] });
+        programs.push(program);
+        return program.openSession(input);
+      },
+    };
     const at = await machineAndHome(agent);
     expect(await at.send("Plan the launch.")).toMatchObject({ ok: true });
     await vi.waitFor(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
     const shown = await snapshot(at.me, at.taskId);
     expect(shown.messages.at(-1)).toMatchObject({ role: "bot", text: "Planned on the laptop." });
     expect(shown.turns[0]).toMatchObject({ worksOn: at.machineId, subscriptionId: "codex" });
-    expect(agent.started.map((turn) => turn.text)).toEqual([expect.stringContaining("Plan the launch.")]);
+    expect(programs.flatMap((program) => program.started.map((turn) => turn.text))).toEqual([
+      expect.stringContaining("Plan the launch."),
+    ]);
+    const item = await ask(at.me, "read", "task.item", { taskId: at.taskId, turnId: shown.turns[0]!.id, itemId: "w1" });
+    expect(item.value).toMatchObject({ item: { changes: [{ path: "notes.md", kind: "made" }] } });
 
     // The machine's own folder, environment and sign-in: nothing of the home's.
-    const [opened] = agent.opened;
-    expect(opened!.cwd).toBe(join(at.work, "bots", at.botId));
-    expect(opened!.env).toEqual(MACHINE_ENV);
-    expect(opened!.home).toBeUndefined();
-    expect(opened!.instructions).not.toContain(at.engineHome);
-    expect(opened!.instructions).toContain("Every turn starts in your folder.");
-    expect(new URL(opened!.toolServer!.url).host).not.toBe(`127.0.0.1:${at.running.port}`);
+    const [first] = opened;
+    expect(first!.cwd).toBe(join(at.work, "bots", at.botId));
+    expect(first!.env).toEqual(MACHINE_ENV);
+    expect(first!.home).toBeUndefined();
+    expect(first!.instructions).not.toContain(at.engineHome);
+    expect(first!.instructions).toContain("Every turn starts in your folder.");
+    expect(new URL(first!.toolServer!.url).host).not.toBe(`127.0.0.1:${at.running.port}`);
     expect(at.atHome).toEqual([]);
+    // And nothing of the machine's is kept at home: neither its folder nor its environment.
+    for (const bytes of kept(at.engineHome)) {
+      expect(bytes).not.toContain(at.work);
+      expect(bytes).not.toContain(MACHINE_ENV.HOME);
+    }
   });
 
   it("F-274 Stop ends a turn running there", async () => {
@@ -267,10 +296,7 @@ describe("a turn on the machine a bot works on", () => {
     expect(await post(`${server.bearerToken}x`)).toBe(401);
     expect(await post(server.bearerToken, { origin: "http://example.invalid" })).toBe(401);
     // The secret is the machine's own: the home neither keeps nor sees it.
-    const kept = readdirSync(at.engineHome)
-      .filter((name) => name.startsWith("record.sqlite"))
-      .map((name) => readFileSync(join(at.engineHome, name)).toString("latin1"));
-    expect(kept.some((bytes) => bytes.includes(server.bearerToken))).toBe(false);
+    expect(kept(at.engineHome).some((bytes) => bytes.includes(server.bearerToken))).toBe(false);
 
     const [turn] = await at.turns();
     await command(at.me, "request.answer", { turnId: turn!.id, requestId: "q1", answer: { text: "Friday" } });
