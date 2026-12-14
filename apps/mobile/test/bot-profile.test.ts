@@ -700,7 +700,7 @@ it("F-040 F-211 F-242 F-361: renders partial reads, opens documents, refreshes a
 });
 
 it.each([true, false])(
-  "F-043: a mounted profile edits advertised effort with catalogue available=%s and preserves the configured account",
+  "F-043 F-042: a mounted profile edits advertised effort with catalogue available=%s, shows the model as information and preserves the configured account",
   checkProfileEffort,
 );
 
@@ -830,6 +830,12 @@ async function checkProfileEffort(available: boolean) {
       expect(send.mock.calls.filter(([c]) => c.type === "setBotEffort")).toEqual([]);
     }
     await draw();
+    // #2805: the phone has no picker for a bot's model, so its row reads as information: a muted
+    // name, as read-only rows have, and nothing to press.
+    const modelLabel = hosts("profile-model-label")[0]!;
+    expect(JSON.stringify(modelLabel.props.style)).toContain(themeFor("light").c["text-muted"]);
+    for (let up = modelLabel.parent; up; up = up.parent)
+      expect(up.props.accessibilityRole === "button" || !!up.props.onPress).toBe(false);
     await press(change()[0]!);
     expect(modelName()).toBe(available ? "Demo One" : "one");
     const reads = client.readProfileSettings.mock.calls.length;

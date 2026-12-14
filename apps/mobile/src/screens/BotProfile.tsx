@@ -605,11 +605,12 @@ export function BotProfile({
                 <Row name="Files" onPress={onFiles} id="profile-files" />
               </View>
               <View style={{ gap: gap }}>
-                {/* Each name is a heading, as a section's is, for VoiceOver's Headings rotor (#1947). */}
+                {/* Each name is a heading, as a section's is, for VoiceOver's Headings rotor (#1947).
+                    The phone has no picker for a bot's model: a muted name, as read-only rows have. */}
                 <NameValueRow
                   label="Model"
                   labelProps={{
-                    weight: "medium",
+                    color: "text-muted",
                     accessibilityRole: "header",
                     testID: "profile-model-label",
                   }}
