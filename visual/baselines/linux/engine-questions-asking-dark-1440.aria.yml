@@ -1,0 +1,102 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list:
+    - listitem:
+      - button "Otto, working, 14 tasks, unread, home server operations" [expanded]: Otto home server operations
+      - list "Otto's tasks":
+        - listitem:
+          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+        - listitem:
+          - button "Disk almost full on the media box"
+        - listitem:
+          - button "Weekly backup check, unread": Weekly backup check
+        - listitem:
+          - button "Certificate renewal warning"
+        - listitem:
+          - button "Router firmware"
+        - listitem:
+          - button "Printer offline again"
+        - listitem:
+          - button "Show all 14"
+        - listitem:
+          - button "New task"
+        - listitem:
+          - button "Archived"
+    - listitem:
+      - button "Juniper, 3 tasks, unread, research": Juniper research
+    - listitem:
+      - button "Marlow, editing": Marlow editing
+    - listitem:
+      - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+    - listitem:
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:11 PM
+    - paragraph: Clear space on the build server's data disk.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: I'll check which folders are largest.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: Leave this week's logs.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - 'button "Answer to: The build cache takes 41 GB and the old container images 12 GB. Which should I clear first?"': The build cache takes 41 GB and the old container images 12 GB. Which should I clear first?
+    - paragraph: Build cache
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: Clearing the build cache now.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: Also look at the backups folder.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: The backups folder holds copies from last year.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - 'region "Otto asks: Last year''s backup copies take 9 GB. Should I delete them, or move them to the archive disk first? It has 120 GB free."':
+      - heading "Last year's backup copies take 9 GB. Should I delete them, or move them to the archive disk first? It has 120 GB free." [level=3]
+      - button "Dismiss Otto's question"
+      - radiogroup "Last year's backup copies take 9 GB. Should I delete them, or move them to the archive disk first? It has 120 GB free."
+      - text: Type your own answer
+      - textbox "Type your own answer Send this answer":
+        - /placeholder: Type your own answer
+      - button "Send this answer" [disabled]
+    - group "Otto, waiting for you.": Waiting for you
+    - status
+  - text: Otto asked you a question
+  - button "Review"
+  - button "Attach files"
+  - textbox "Answer above, or message Otto"
+  - button "Stop Otto"
+  - button "Hold until you answer" [disabled]
+  - status: Otto is waiting for you
+- status
