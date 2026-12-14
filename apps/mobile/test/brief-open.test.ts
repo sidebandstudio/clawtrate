@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
 
 const vector = new URL("./fixtures/brief-vector.json", import.meta.url);
 
@@ -16,6 +17,8 @@ it.runIf(process.platform === "darwin" && process.env.CI)(
     const check = readFileSync(new URL("./fixtures/brief-open.swift", import.meta.url), "utf8");
     const result = execFileSync("xcrun", ["swift", "-", fileURLToPath(vector)], {
       input: `${source}\n${check}`,
+      // Swift writes a TemporaryDirectory.* there; tempDir removes it when the test ends.
+      env: { ...process.env, TMPDIR: tempDir("brief-open-") },
       encoding: "utf8",
       timeout: 120_000,
     });

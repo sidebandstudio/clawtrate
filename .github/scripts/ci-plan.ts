@@ -128,6 +128,8 @@ export const MACOS_PATHS = [
   "apps/mobile/config/briefs/Brief.swift",
   "apps/mobile/test/brief-open.test.ts",
   "apps/mobile/test/fixtures/brief-*",
+  "test/run-temp.ts",
+  "test/temp-dir.ts",
   "tools/dev-gateway/src/instance.ts",
   "tools/dev-gateway/src/state-guard.ts",
   "tools/dev-gateway/src/endpoint.ts",
