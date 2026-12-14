@@ -86,6 +86,7 @@ const SHOTS: Shot[] = [
   { name: "approval-messaged", scene: "approval-messaged", rows: APPROVAL },
   { name: "approval-readonly", scene: "approval-readonly", rows: APPROVAL },
   { name: "approval-plugin", scene: "approval-plugin", rows: APPROVAL },
+  { name: "approval-action", scene: "approval-action", rows: "F-721" },
   { name: "approval-allowed-once", scene: "approval-allowed-once", rows: RESOLVED },
   { name: "approval-always-allowlist", scene: "approval-always-allowlist", rows: "F-167" },
   { name: "approval-always-routine", scene: "approval-always-routine", rows: "F-167" },

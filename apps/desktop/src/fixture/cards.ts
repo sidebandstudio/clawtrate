@@ -62,6 +62,7 @@ export const CARD_SCENES = [
   "approval-messaged",
   "approval-readonly",
   "approval-plugin",
+  "approval-action",
   "approval-allowed-once",
   "approval-always-allowlist",
   "approval-always-routine",
@@ -680,6 +681,27 @@ function build(
       return { b: waitingApproval(now) };
     case "approval-plugin":
       return { b: waitingApproval(now, {}, pluginRecord as never) };
+    case "approval-action": {
+      // An engine approval whose call the engine recorded: its prompt is the command itself.
+      const command = "rm -rf ~/Downloads/old-receipts";
+      return {
+        b: waitingApproval(now, {}, pluginRecord as never).update((a) => ({
+          ...a,
+          approvals: a.approvals.map((card) => ({
+            ...card,
+            plugin: {
+              title: command,
+              description: null,
+              detail: null,
+              severity: null,
+              pluginId: null,
+              toolName: null,
+            },
+            action: { kind: "command" as const, command },
+          })),
+        })),
+      };
+    }
     case "approval-allowed-once":
       return {
         b: waitingApproval(now).update(settle(resolution("allowed", "allow-once", ago(1)))),
