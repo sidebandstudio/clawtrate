@@ -99,14 +99,19 @@ function allTimeZones(): string[] {
   return [viewerZone()];
 }
 
+type Measurable = {
+  measureInWindow: (cb: (x: number, y: number, width: number, height: number) => void) => void;
+  isFocused?: () => boolean;
+};
+
 function reveal(
-  field: ComponentRef<typeof TextInput> | null,
-  group: ComponentRef<typeof View> | null,
-  view: ComponentRef<typeof ScrollView> | null,
+  field: Measurable | null,
+  group: Measurable | null,
+  view: Pick<ComponentRef<typeof ScrollView>, "measureInWindow" | "scrollTo"> | null,
   scrollY: number,
   focused = false,
 ) {
-  if (!view || (!focused && !field?.isFocused())) return;
+  if (!view || (!focused && !field?.isFocused?.())) return;
   view.measureInWindow((_vx, viewY, _vw, viewHeight) =>
     (group ?? field)?.measureInWindow((_gx, top) => {
       const target = field ?? group;
@@ -273,6 +278,9 @@ export function RoutineEditor({
   const timeRef = useRef<ComponentRef<typeof TextInput>>(null);
   const dateRef = useRef<ComponentRef<typeof TextInput>>(null);
   const whenGroup = useRef<ComponentRef<typeof View>>(null);
+  const whenFieldsRef = useRef<ComponentRef<typeof View>>(null);
+  const previewRef = useRef<ComponentRef<typeof View>>(null);
+  const [whenChosen, setWhenChosen] = useState(0);
   const cronRef = useRef<ComponentRef<typeof TextInput>>(null);
   const cronGroup = useRef<ComponentRef<typeof View>>(null);
   const tzSearchRef = useRef<ComponentRef<typeof TextInput>>(null);
@@ -294,6 +302,22 @@ export function RoutineEditor({
   const dismissKeyboard = () => {
     Keyboard.dismiss?.();
   };
+
+  useEffect(() => {
+    if (whenChosen === 0 || !scroller.current) return;
+    let inner = 0;
+    const outer = requestAnimationFrame(() => {
+      inner = requestAnimationFrame(() => {
+        const top = whenFieldsRef.current ?? whenGroup.current;
+        const bottom = previewRef.current ?? whenFieldsRef.current ?? whenGroup.current;
+        if (bottom) reveal(bottom, top, scroller.current, scrollY.current, true);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(outer);
+      if (inner) cancelAnimationFrame(inner);
+    };
+  }, [whenChosen]);
 
   useEffect(() => {
     const shownSub = Keyboard.addListener("keyboardDidShow", () =>
@@ -972,197 +996,76 @@ export function RoutineEditor({
                               onPress={() => {
                                 dismissKeyboard();
                                 set({ when: kind });
+                                setWhenChosen((count) => count + 1);
                               }}
                             />
                           ))}
                         </View>
 
-                        {draft.when === "days" && (
-                          <View
-                            accessibilityLabel="Days"
-                            style={{
-                              flexDirection: "row",
-                              flexWrap: "wrap",
-                              gap: S["space-2"],
-                              paddingTop: S["space-1"],
-                            }}
-                          >
-                            {WEEK_DAYS.map(([day, label]) => {
-                              const selected = draft.days.includes(day);
-                              return (
-                                <Pressable
-                                  key={day}
-                                  testID={`routine-day-${day}`}
-                                  accessibilityRole="button"
-                                  accessibilityLabel={label}
-                                  accessibilityState={{ selected, disabled: busy }}
-                                  disabled={busy}
-                                  onPress={() => {
-                                    dismissKeyboard();
-                                    set({
-                                      days: selected
-                                        ? draft.days.filter((each) => each !== day)
-                                        : [...draft.days, day],
-                                    });
-                                  }}
-                                  style={({ pressed }) => ({
-                                    minHeight: TOUCH.roundButton,
-                                    minWidth: 48,
-                                    paddingHorizontal: S["space-3"],
-                                    borderRadius: 999,
-                                    alignItems: "center",
-                                    justifyContent: "center",
-                                    backgroundColor: selected
-                                      ? c["bg-inverse"]
-                                      : pressed
-                                        ? c["bg-selected"]
-                                        : c["bg-bubble"],
-                                  })}
-                                >
-                                  <Txt
-                                    weight={selected ? "strong" : "regular"}
-                                    color={selected ? "text-inverse" : "text"}
-                                    size={S["text-sm"]}
-                                  >
-                                    {label}
-                                  </Txt>
-                                </Pressable>
-                              );
-                            })}
-                          </View>
-                        )}
-
-                        {(draft.when === "daily" ||
-                          draft.when === "weekdays" ||
-                          draft.when === "days") && (
-                          <View style={{ gap: S["space-1"], paddingTop: S["space-1"] }}>
-                            <Txt size={S["text-sm"]} color="text-muted">
-                              At (24-hour, HH:MM)
-                            </Txt>
-                            <TextInput
-                              ref={timeRef}
-                              testID="routine-time"
-                              accessibilityLabel="At"
-                              placeholder="08:00"
-                              placeholderTextColor={c["text-faint"]}
-                              keyboardType="numbers-and-punctuation"
-                              keyboardAppearance={scheme}
-                              autoCorrect={false}
-                              editable={!busy}
-                              value={draft.time}
-                              onChangeText={(time) => set({ time })}
-                              onBlur={() => {
-                                clearFocus(timeRef.current);
-                                normalizeTime();
-                              }}
-                              onFocus={() => trackFocus(timeRef.current, whenGroup.current)}
-                              style={inputStyle}
-                            />
-                          </View>
-                        )}
-
-                        {draft.when === "every" && (
-                          <View style={{ gap: S["space-2"], paddingTop: S["space-1"] }}>
-                            <Txt size={S["text-sm"]} color="text-muted">
-                              Every
-                            </Txt>
+                        <View
+                          ref={whenFieldsRef}
+                          testID="routine-when-fields"
+                          style={{ gap: S["space-2"] }}
+                        >
+                          {draft.when === "days" && (
                             <View
+                              accessibilityLabel="Days"
                               style={{
-                                flexDirection: stack ? "column" : "row",
-                                alignItems: stack ? "stretch" : "center",
+                                flexDirection: "row",
+                                flexWrap: "wrap",
                                 gap: S["space-2"],
+                                paddingTop: S["space-1"],
                               }}
                             >
-                              <TextInput
-                                ref={countRef}
-                                testID="routine-count"
-                                accessibilityLabel="Every"
-                                placeholder="30"
-                                placeholderTextColor={c["text-faint"]}
-                                keyboardType="number-pad"
-                                keyboardAppearance={scheme}
-                                editable={!busy}
-                                value={draft.count}
-                                onChangeText={(count) => set({ count })}
-                                onFocus={() => trackFocus(countRef.current, whenGroup.current)}
-                                onBlur={() => clearFocus(countRef.current)}
-                                style={[inputStyle, !stack && { width: 96 }]}
-                              />
-                              <View
-                                accessibilityRole="radiogroup"
-                                accessibilityLabel="Unit"
-                                style={{
-                                  flexDirection: "row",
-                                  gap: S["space-1"],
-                                  flex: stack ? undefined : 1,
-                                }}
-                              >
-                                {(["minutes", "hours"] as const).map((unit) => {
-                                  const selected = draft.unit === unit;
-                                  return (
-                                    <Pressable
-                                      key={unit}
-                                      testID={`routine-unit-${unit}`}
-                                      accessibilityRole="radio"
-                                      accessibilityLabel={unit}
-                                      accessibilityState={{ checked: selected, disabled: busy }}
-                                      disabled={busy}
-                                      onPress={() => {
-                                        dismissKeyboard();
-                                        set({ unit });
-                                      }}
-                                      style={({ pressed }) => ({
-                                        flex: 1,
-                                        minHeight: TOUCH.large,
-                                        paddingHorizontal: S["space-3"],
-                                        borderRadius: S["radius-md"],
-                                        alignItems: "center",
-                                        justifyContent: "center",
-                                        backgroundColor: selected
-                                          ? c["bg-inverse"]
-                                          : pressed
-                                            ? c["bg-selected"]
-                                            : c["bg-bubble"],
-                                      })}
+                              {WEEK_DAYS.map(([day, label]) => {
+                                const selected = draft.days.includes(day);
+                                return (
+                                  <Pressable
+                                    key={day}
+                                    testID={`routine-day-${day}`}
+                                    accessibilityRole="button"
+                                    accessibilityLabel={label}
+                                    accessibilityState={{ selected, disabled: busy }}
+                                    disabled={busy}
+                                    onPress={() => {
+                                      dismissKeyboard();
+                                      set({
+                                        days: selected
+                                          ? draft.days.filter((each) => each !== day)
+                                          : [...draft.days, day],
+                                      });
+                                    }}
+                                    style={({ pressed }) => ({
+                                      minHeight: TOUCH.roundButton,
+                                      minWidth: 48,
+                                      paddingHorizontal: S["space-3"],
+                                      borderRadius: 999,
+                                      alignItems: "center",
+                                      justifyContent: "center",
+                                      backgroundColor: selected
+                                        ? c["bg-inverse"]
+                                        : pressed
+                                          ? c["bg-selected"]
+                                          : c["bg-bubble"],
+                                    })}
+                                  >
+                                    <Txt
+                                      weight={selected ? "strong" : "regular"}
+                                      color={selected ? "text-inverse" : "text"}
+                                      size={S["text-sm"]}
                                     >
-                                      <Txt
-                                        weight={selected ? "strong" : "regular"}
-                                        color={selected ? "text-inverse" : "text"}
-                                      >
-                                        {unit}
-                                      </Txt>
-                                    </Pressable>
-                                  );
-                                })}
-                              </View>
+                                      {label}
+                                    </Txt>
+                                  </Pressable>
+                                );
+                              })}
                             </View>
-                          </View>
-                        )}
+                          )}
 
-                        {draft.when === "once" && (
-                          <View style={{ gap: S["space-2"], paddingTop: S["space-1"] }}>
-                            <View style={{ gap: S["space-1"] }}>
-                              <Txt size={S["text-sm"]} color="text-muted">
-                                On (YYYY-MM-DD)
-                              </Txt>
-                              <TextInput
-                                ref={dateRef}
-                                testID="routine-date"
-                                accessibilityLabel="On"
-                                placeholder="2026-12-20"
-                                placeholderTextColor={c["text-faint"]}
-                                keyboardType="numbers-and-punctuation"
-                                keyboardAppearance={scheme}
-                                autoCorrect={false}
-                                editable={!busy}
-                                value={draft.date}
-                                onChangeText={(date) => set({ date })}
-                                onFocus={() => trackFocus(dateRef.current, whenGroup.current)}
-                                onBlur={() => clearFocus(dateRef.current)}
-                                style={inputStyle}
-                              />
-                            </View>
-                            <View style={{ gap: S["space-1"] }}>
+                          {(draft.when === "daily" ||
+                            draft.when === "weekdays" ||
+                            draft.when === "days") && (
+                            <View style={{ gap: S["space-1"], paddingTop: S["space-1"] }}>
                               <Txt size={S["text-sm"]} color="text-muted">
                                 At (24-hour, HH:MM)
                               </Txt>
@@ -1178,13 +1081,141 @@ export function RoutineEditor({
                                 editable={!busy}
                                 value={draft.time}
                                 onChangeText={(time) => set({ time })}
-                                onBlur={normalizeTime}
+                                onBlur={() => {
+                                  clearFocus(timeRef.current);
+                                  normalizeTime();
+                                }}
                                 onFocus={() => trackFocus(timeRef.current, whenGroup.current)}
                                 style={inputStyle}
                               />
                             </View>
-                          </View>
-                        )}
+                          )}
+
+                          {draft.when === "every" && (
+                            <View style={{ gap: S["space-2"], paddingTop: S["space-1"] }}>
+                              <Txt size={S["text-sm"]} color="text-muted">
+                                Every
+                              </Txt>
+                              <View
+                                style={{
+                                  flexDirection: stack ? "column" : "row",
+                                  alignItems: stack ? "stretch" : "center",
+                                  gap: S["space-2"],
+                                }}
+                              >
+                                <TextInput
+                                  ref={countRef}
+                                  testID="routine-count"
+                                  accessibilityLabel="Every"
+                                  placeholder="30"
+                                  placeholderTextColor={c["text-faint"]}
+                                  keyboardType="number-pad"
+                                  keyboardAppearance={scheme}
+                                  editable={!busy}
+                                  value={draft.count}
+                                  onChangeText={(count) => set({ count })}
+                                  onFocus={() => trackFocus(countRef.current, whenGroup.current)}
+                                  onBlur={() => clearFocus(countRef.current)}
+                                  style={[inputStyle, !stack && { width: 96 }]}
+                                />
+                                <View
+                                  accessibilityRole="radiogroup"
+                                  accessibilityLabel="Unit"
+                                  style={{
+                                    flexDirection: "row",
+                                    gap: S["space-1"],
+                                    flex: stack ? undefined : 1,
+                                  }}
+                                >
+                                  {(["minutes", "hours"] as const).map((unit) => {
+                                    const selected = draft.unit === unit;
+                                    return (
+                                      <Pressable
+                                        key={unit}
+                                        testID={`routine-unit-${unit}`}
+                                        accessibilityRole="radio"
+                                        accessibilityLabel={unit}
+                                        accessibilityState={{ checked: selected, disabled: busy }}
+                                        disabled={busy}
+                                        onPress={() => {
+                                          dismissKeyboard();
+                                          set({ unit });
+                                        }}
+                                        style={({ pressed }) => ({
+                                          flex: 1,
+                                          minHeight: TOUCH.large,
+                                          paddingHorizontal: S["space-3"],
+                                          borderRadius: S["radius-md"],
+                                          alignItems: "center",
+                                          justifyContent: "center",
+                                          backgroundColor: selected
+                                            ? c["bg-inverse"]
+                                            : pressed
+                                              ? c["bg-selected"]
+                                              : c["bg-bubble"],
+                                        })}
+                                      >
+                                        <Txt
+                                          weight={selected ? "strong" : "regular"}
+                                          color={selected ? "text-inverse" : "text"}
+                                        >
+                                          {unit}
+                                        </Txt>
+                                      </Pressable>
+                                    );
+                                  })}
+                                </View>
+                              </View>
+                            </View>
+                          )}
+
+                          {draft.when === "once" && (
+                            <View style={{ gap: S["space-2"], paddingTop: S["space-1"] }}>
+                              <View style={{ gap: S["space-1"] }}>
+                                <Txt size={S["text-sm"]} color="text-muted">
+                                  On (YYYY-MM-DD)
+                                </Txt>
+                                <TextInput
+                                  ref={dateRef}
+                                  testID="routine-date"
+                                  accessibilityLabel="On"
+                                  placeholder="2026-12-20"
+                                  placeholderTextColor={c["text-faint"]}
+                                  keyboardType="numbers-and-punctuation"
+                                  keyboardAppearance={scheme}
+                                  autoCorrect={false}
+                                  editable={!busy}
+                                  value={draft.date}
+                                  onChangeText={(date) => set({ date })}
+                                  onFocus={() => trackFocus(dateRef.current, whenGroup.current)}
+                                  onBlur={() => clearFocus(dateRef.current)}
+                                  style={inputStyle}
+                                />
+                              </View>
+                              <View style={{ gap: S["space-1"] }}>
+                                <Txt size={S["text-sm"]} color="text-muted">
+                                  At (24-hour, HH:MM)
+                                </Txt>
+                                <TextInput
+                                  ref={timeRef}
+                                  testID="routine-time"
+                                  accessibilityLabel="At"
+                                  placeholder="08:00"
+                                  placeholderTextColor={c["text-faint"]}
+                                  keyboardType="numbers-and-punctuation"
+                                  keyboardAppearance={scheme}
+                                  autoCorrect={false}
+                                  editable={!busy}
+                                  value={draft.time}
+                                  onChangeText={(time) => set({ time })}
+                                  onBlur={normalizeTime}
+                                  onFocus={() => trackFocus(timeRef.current, whenGroup.current)}
+                                  style={inputStyle}
+                                />
+                              </View>
+                            </View>
+                          )}
+                        </View>
                       </>
                     )}
                     {errors.when && (
@@ -1296,14 +1327,16 @@ export function RoutineEditor({
                   )}
 
                   {preview && (
-                    <Txt
-                      testID="routine-preview"
-                      size={S["text-sm"]}
-                      color="text-muted"
-                      accessibilityLiveRegion={preview.hasNext ? "polite" : "none"}
-                    >
-                      {preview.text}
-                    </Txt>
+                    <View ref={previewRef} testID="routine-preview-row">
+                      <Txt
+                        testID="routine-preview"
+                        size={S["text-sm"]}
+                        color="text-muted"
+                        accessibilityLiveRegion={preview.hasNext ? "polite" : "none"}
+                      >
+                        {preview.text}
+                      </Txt>
+                    </View>
                   )}
                 </>
               )}

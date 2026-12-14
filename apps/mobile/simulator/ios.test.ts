@@ -3419,8 +3419,9 @@ describe("the iOS app", () => {
         // multiline and number-pad keyboards that have no Done key.
         const dismissKeyboard: Step[] = [tap({ id: "routine-editor-title" }), still];
 
-        // Open New routine, verify the 5-minute floor refuses a 2-minute interval.
-        await steps("engine-routine-floor", [
+        // Open New routine and pick "Every few hours or minutes"; its fields and preview scroll
+        // into the form body above the Cancel/Save footer on their own.
+        await steps("engine-routine-every", [
           tap({ id: "new-routine" }),
           waitFor({ id: "routine-editor" }, 30_000),
           see({ id: "routine-editor-title", text: "New routine" }),
@@ -3432,7 +3433,28 @@ describe("the iOS app", () => {
           ...dismissKeyboard,
           scrollTo({ id: "routine-when-every" }, "DOWN"),
           tap({ id: "routine-when-every" }),
-          scrollTo({ id: "routine-count" }, "DOWN"),
+          still,
+        ]);
+        await waitForLayout(
+          "routine-count and preview inside the editor body above the footer",
+          (at) => {
+            const body = at.get("routine-editor-body")?.[0];
+            const count = at.get("routine-count")?.[0];
+            const preview = at.get("routine-preview")?.[0];
+            if (!body || !count || !preview) return null;
+            return count.y1 >= body.y1 && count.y2 <= body.y2 && preview.y2 <= body.y2
+              ? { body, count, preview }
+              : null;
+          },
+          {
+            describe: (at) =>
+              `${whereAre(at, "routine-editor-body", "routine-count")}; ${whereAre(at, "routine-editor-body", "routine-preview")}`,
+            ms: 15_000,
+          },
+        );
+
+        // Verify the 5-minute floor refuses a 2-minute interval.
+        await steps("engine-routine-floor", [
           typeInto("routine-count", "2"),
           ...dismissKeyboard,
           tap({ id: "routine-editor-save" }),

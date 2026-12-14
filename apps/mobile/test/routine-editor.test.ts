@@ -7,8 +7,14 @@ import {
   type ClawtrateState,
   type Routine,
 } from "@clawtrate/core";
-import { createElement } from "react";
-import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { createElement, type ReactElement } from "react";
+import {
+  act,
+  create,
+  type ReactTestInstance,
+  type ReactTestRenderer,
+  type TestRendererOptions,
+} from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { Keyboard } from "react-native";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
@@ -112,13 +118,18 @@ const onTask = vi.fn();
 afterEach(async () => {
   await act(async () => view?.unmount());
   view = undefined;
+  vi.unstubAllGlobals();
   send.mockReset();
   onBack.mockReset();
   onRoutine.mockReset();
   onTask.mockReset();
 });
 
-async function render(state: ClawtrateState, id: string | null = null) {
+async function render(
+  state: ClawtrateState,
+  id: string | null = null,
+  options?: TestRendererOptions,
+) {
   latest = state;
   const content = createElement(
     ThemeContext.Provider,
@@ -135,7 +146,7 @@ async function render(state: ClawtrateState, id: string | null = null) {
   );
   await act(async () => {
     if (view) view.update(content);
-    else view = create(content);
+    else view = create(content, options);
   });
 }
 
@@ -424,4 +435,56 @@ it("F-189: renders the Bot field as a tappable picker even with a single bot", a
   expect(picker.findAllByType(nativeType("Svg"))).toHaveLength(1);
   await press("routine-bot-picker");
   expect(allById(`routine-bot-${alder.id}`)).toHaveLength(1);
+});
+
+it("F-195: choosing a When option scrolls its added fields and preview into view above the footer without focusing", async () => {
+  send.mockResolvedValue(EMPTY_RUNS);
+  const frames: Array<() => void> = [];
+  vi.stubGlobal("requestAnimationFrame", (run: () => void) => {
+    frames.push(run);
+    return frames.length;
+  });
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  const scrollTo = vi.fn();
+  const focus = vi.fn();
+  const measure =
+    (y: number, height: number) => (cb: (x: number, y: number, w: number, h: number) => void) =>
+      cb(0, y, 390, height);
+  await render(fixture({ admin: true, routines: [] }), null, {
+    createNodeMock: (element: ReactElement) => {
+      const testID = (element.props as { testID?: string }).testID;
+      if (testID === "routine-editor-body") return { measureInWindow: measure(115, 652), scrollTo };
+      if (testID === "routine-when-fields") return { measureInWindow: measure(768, 78) };
+      if (testID === "routine-preview-row") return { measureInWindow: measure(862, 39) };
+      if (element.type === "TextInput")
+        return { focus, isFocused: () => false, measureInWindow: measure(798, 48) };
+      return null;
+    },
+  });
+  await press("new-routine");
+  // Simulate scrolled form before picking "Every few hours or minutes".
+  await act(async () => {
+    byId("routine-editor-body").props.onScroll({ nativeEvent: { contentOffset: { y: 200 } } });
+  });
+  expect(scrollTo).not.toHaveBeenCalled();
+
+  await press("routine-when-every");
+  while (frames.length > 0) {
+    const next = frames.shift()!;
+    await act(async () => next());
+  }
+
+  // Body bottom is 767, preview bottom is 901; with 12pt gap, shift is 146 -> y = 346.
+  expect(scrollTo).toHaveBeenCalledWith({ y: 346, animated: true });
+  expect(focus).not.toHaveBeenCalled();
+
+  // Switching to another When choice ("Some days of the week") also reveals its fields.
+  scrollTo.mockClear();
+  await press("routine-when-days");
+  while (frames.length > 0) {
+    const next = frames.shift()!;
+    await act(async () => next());
+  }
+  expect(scrollTo).toHaveBeenCalledWith({ y: 346, animated: true });
+  expect(focus).not.toHaveBeenCalled();
 });
