@@ -1838,8 +1838,8 @@ describe("bringing bots over again after Undo", () => {
     const row = await startImport(e, home);
     expect(row().status).toBe("running");
     release();
-    await vi.waitFor(() => expect(row().status).toBe("done"));
     await e.worker.drain();
+    expect(row().status).toBe("done");
     const again = row();
     expect(again.bots.map((bot) => bot.made)).toEqual([true, true]);
     for (const bot of again.bots) expect(firstIds).not.toContain(bot.botId);
@@ -1866,8 +1866,8 @@ describe("bringing bots over again after Undo", () => {
     const row = await startImport(e, home);
     expect(row().status).toBe("running");
     release();
-    await vi.waitFor(() => expect(row().status).toBe("done"));
     await e.worker.drain();
+    expect(row().status).toBe("done");
     const again = row();
     expect(again.bots.map((bot) => bot.botId)).toEqual(firstIds);
     expect(again.bots.map((bot) => bot.made)).toEqual([undefined, undefined]);
