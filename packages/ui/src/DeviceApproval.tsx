@@ -67,7 +67,7 @@ export const NOT_FULL_CONTROL_WORDS =
 /** Removing a device already paired whose approval left it with other access than shown. */
 export const REMOVED_WORDS = "Removed. The device is no longer paired.";
 export const removeFailedWords = (error: string | null) =>
-  `Clawtrate couldn't remove it${error ? `: ${error}` : "."} Look in Settings, Computer, Paired devices.`;
+  `Clawtrate couldn't remove it${error ? `: ${error}` : "."} Press Remove this device to try again.`;
 
 /** A decision on this request is under way: no other is taken until it ends. */
 export const DECIDING_WORDS =
@@ -84,7 +84,7 @@ export const rereadFailedWords = (error: string | null) =>
 /** After an outcome that isn't known, the list is read to see what the gateway holds now. */
 export const CHECKING_WORDS = "Clawtrate is checking the waiting devices again.";
 export const CHECKED_WORDS =
-  "Clawtrate read the waiting devices again: Settings, Gateway and Settings, Computer, Paired devices show what the gateway holds now.";
+  "Clawtrate read the waiting devices again: Settings, Gateway shows the ones still waiting.";
 export const checkFailedWords = (error: string | null) =>
   `Clawtrate couldn't read the waiting devices again${error ? `: ${error}` : "."}`;
 export const SPENT_WORDS =
@@ -133,9 +133,9 @@ export function decisionWords(
     case "undone":
       return `The gateway paired the device with another ${listWords(decision.what)} than shown, so Clawtrate removed that pairing at once. Nothing stays approved.`;
     case "undo-failed":
-      return `The gateway paired the device with another ${listWords(decision.what)} than shown, and Clawtrate couldn't remove it${why(decision.message)} Remove it in Settings, Computer, Paired devices.`;
+      return `The gateway paired the device with another ${listWords(decision.what)} than shown, and Clawtrate couldn't remove it${why(decision.message)} It stays paired until an admin connection to the gateway removes it.`;
     case "undo-unknown":
-      return `The gateway paired the device with another ${listWords(decision.what)} than shown. Clawtrate asked to remove that pairing but couldn't confirm it is gone. Look in Settings, Computer, Paired devices.`;
+      return `The gateway paired the device with another ${listWords(decision.what)} than shown. Clawtrate asked to remove that pairing but couldn't confirm it is gone. If it isn't, it stays paired until an admin connection to the gateway removes it.`;
     case "refused":
       return `The gateway refused${why(decision.message)} ${none}`;
     case "interrupted":
@@ -149,7 +149,7 @@ export function decisionWords(
         ? "Clawtrate didn't get the gateway's answer, so it can't say whether the request was denied."
         : act === "none-match"
           ? "Clawtrate didn't get an answer, so it can't say whether this pick was kept. Nothing was approved."
-          : "Clawtrate didn't get the gateway's answer, so it can't say whether the device was approved. Look in Settings, Computer, Paired devices.";
+          : "Clawtrate didn't get the gateway's answer, so it can't say whether the device was approved.";
     case "not-allowed":
       return "This request can't be approved here.";
   }

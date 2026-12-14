@@ -571,9 +571,8 @@ describe("a file opened from the Files tab on the engine", () => {
 });
 
 describe("Settings' parts on the engine", () => {
-  it("offers search no Computer section, and no words for what is hidden", () => {
+  it("offers search no words for what is hidden", () => {
     const engine = settingEntries(true);
-    expect(engine.map(([section]) => section)).not.toContain("computer");
     const words = engine.flatMap(([, name, line]) => [name, line ?? ""]).join(" ");
     for (const hidden of ["T3 Code", "OpenClaw", "budgets", "skills", "paired devices"])
       expect(words).not.toContain(hidden);

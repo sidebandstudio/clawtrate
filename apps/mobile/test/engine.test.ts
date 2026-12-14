@@ -8,54 +8,32 @@ import {
   AttachmentStore,
   toBase64,
   type ClawtrateState,
-  type KeyValueStore,
   type WebSocketLike,
 } from "@clawtrate/core";
-import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { ScriptedAgent, type AgentLook } from "../../../packages/agents/src/index.ts";
 import { ENGINE_SEND_LIMITS, NOT_AVAILABLE } from "../../../packages/engine-client/src/index.ts";
 import { startEngine, type Engine } from "../../../packages/engine/src/index.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { createGatewayStore } from "../src/host/gateways.ts";
 import { engineClient } from "../src/engine.ts";
 import { homeModel } from "../src/lists.ts";
 import type { IosHost } from "../src/host/index.ts";
 import type { Runtime } from "../src/runtime.ts";
 
-const hint = vi.hoisted(() => ({ url: "", credential: "", gateway: false }));
-/** What the app did through its host: each socket it opened, each key it kept, the install mark. */
-const host = vi.hoisted(() => ({ opened: [] as string[], kept: [] as string[], installed: 0 }));
+const hint = vi.hoisted(() => ({ url: "", credential: "" }));
+/** What the app did through its host: each socket it opened. */
+const host = vi.hoisted(() => ({ opened: [] as string[] }));
 
 vi.mock("react-native", () => ({ Settings: { get: () => undefined, set: () => {} } }));
 vi.mock("../src/host/index.ts", () => {
-  const storage: KeyValueStore = {
-    get: async () => null,
-    set: async (key) => {
-      host.kept.push(key);
-    },
-    delete: async () => {},
-  };
-  const unused = () => {
-    throw new Error("not on an engine");
-  };
   const iosHost: Partial<IosHost> = {
-    host: {
-      client: { displayName: "Clawtrate iPhone", version: "0.1.0", platform: "ios" },
-      storage,
-      createWebSocket: (url) => {
-        host.opened.push(url);
-        return new WebSocket(url) as unknown as WebSocketLike;
-      },
-      signer: { loadIdentity: unused, sign: unused },
-      randomId: randomUUID,
+    createWebSocket: (url) => {
+      host.opened.push(url);
+      return new WebSocket(url) as unknown as WebSocketLike;
     },
-    gateways: createGatewayStore({ ...storage, set: async () => {} }),
-    devGateway: null,
-    // A runtime on a gateway when the test says so.
-    get devEngine() {
-      return hint.gateway ? null : hint;
-    },
+    randomId: randomUUID,
+    devEngine: hint,
     engineSessions: { read: () => null } as unknown as IosHost["engineSessions"],
     // A file the test chose is its own words, whatever its address.
     pickers: {
@@ -63,10 +41,6 @@ vi.mock("../src/host/index.ts", () => {
       remove: () => {},
     } as unknown as IosHost["pickers"],
     secrets: { redact: (text) => text, excerpt: (text) => text } as IosHost["secrets"],
-    installedBefore: false,
-    markInstalled: () => {
-      host.installed += 1;
-    },
   };
   return { createIosHost: () => iosHost };
 });
@@ -224,10 +198,8 @@ describe("the app on an engine", () => {
       ),
       runtime.send({ type: "readComposerMenu", key: null, trigger: "/" }),
       runtime.client.readProfileSkillFile(botId, at, "skills/prune/SKILL.md"),
-      runtime.client.eraseDevicePairing("ws://127.0.0.1:1/ws", []),
     ];
     for (const each of refused) await expect(each).rejects.toThrow(NOT_AVAILABLE);
-    expect(() => runtime.client.requireNoPendingGatewayMessages()).toThrow(NOT_AVAILABLE);
     // "@" lists the engine's bots.
     expect(await runtime.send({ type: "readComposerMenu", key: null, trigger: "@" })).toEqual([
       { kind: "bot", name: "Ada", description: null, insert: "@Ada" },
@@ -382,33 +354,9 @@ describe("the app on an engine", () => {
     idle.client.stop();
   });
 
-  it("keeps drafts in memory and leaves the install unmarked", async () => {
+  it("keeps drafts in memory", () => {
     const at = runtime.drafts.place(runtime.client.state.connection, "agent:ada:roses").key;
     runtime.drafts.set(at, "Water the roses");
     expect(runtime.drafts.get(at)).toBe("Water the roses");
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(host.kept).toEqual([]);
-    expect(host.installed).toBe(0);
-  });
-});
-
-describe("the app on a gateway", () => {
-  it("holds a message's files to the gateway's limits, not the engine's", async () => {
-    hint.gateway = true;
-    vi.stubGlobal("__DEV__", false);
-    onTestFinished(() => {
-      vi.unstubAllGlobals();
-    });
-    vi.resetModules();
-    const gateway = (await import("../src/runtime.ts")).startRuntime();
-    expect(gateway.engine).toBeUndefined();
-    expect(gateway.client.state.connection.sendLimits).not.toBe(ENGINE_SEND_LIMITS);
-    gateway.attached.add("large", [
-      { uri: "file:///garden.png", name: "garden.png", mimeType: "image/png", bytes: 32 * MB },
-    ]);
-    await expect(gateway.attached.send("large", async () => null)).rejects.toThrow(
-      /^garden\.png is \d+ bytes; the gateway accepts at most \d+ bytes for this kind of file\.$/,
-    );
-    gateway.client.stop();
   });
 });

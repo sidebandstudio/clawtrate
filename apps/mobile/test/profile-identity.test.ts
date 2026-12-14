@@ -20,7 +20,7 @@ import type * as Picker from "../src/components/CreaturePicker.tsx";
 import { BotProfile } from "../src/screens/BotProfile.tsx";
 import { ProfileIdentity } from "../src/components/ProfileIdentity.tsx";
 import type * as MobileRuntime from "../src/runtime.ts";
-import { eraseLocalGateway, type ProfilePictureSave } from "../src/runtime.ts";
+import type { ProfilePictureSave } from "../src/runtime.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
 const { capture, runtime, dimensions } = vi.hoisted(() => ({
@@ -543,48 +543,6 @@ it("F-037: a remounted profile keeps an outstanding save through a lost reply, c
   expect(ui.send).toHaveBeenCalledTimes(1);
   expect(capture).toHaveBeenCalledTimes(1);
   expect(ui.text()).not.toContain("profile-edit-save");
-});
-
-it("F-037: a late reply to a forgotten gateway's save leaves the re-paired editor on its accepted picture", async () => {
-  const ui = await profile();
-  const oldReply = Promise.withResolvers<never>();
-  ui.send.mockReturnValueOnce(oldReply.promise);
-  await ui.press("profile-change-picture");
-  await ui.press("creature-lantern");
-  await ui.press("profile-edit-save");
-  expect(ui.profilePictures.get()).toHaveLength(1);
-  await ui.show(ui.bot, false);
-  await eraseLocalGateway(gatewayId, {
-    profilePictures: ui.profilePictures,
-    drafts: { forgetGateway: vi.fn() },
-    attached: { forgetGateway: vi.fn() },
-    questions: { forgetGateway: vi.fn() },
-    arrangements: { forget: vi.fn() },
-    reads: { forget: vi.fn() },
-  });
-  const paired = { ...shown, target: target + 1, connectedAt: shown.connectedAt + 1 };
-  ui.change({
-    connection: { ...ui.state().connection, ...paired },
-    discovery: { ...ui.state().discovery, botsRead: paired },
-  });
-  await ui.show(ui.bot, true, paired);
-  await ui.press("profile-change-picture");
-  await ui.press("creature-shellfolk");
-  await ui.press("creature-shell-turret");
-  ui.send.mockResolvedValueOnce({ confirmed: true });
-  await ui.press("profile-edit-save");
-  const [accepted] = ui.send.mock.lastCall!;
-  if (accepted.type !== "setBotPicture") throw new Error("Expected a picture save");
-  expect(accepted.stamp).toEqual({ gatewayId, target: paired.target });
-  const saved = { ...ui.bot, avatarUrl: accepted.avatar };
-  ui.change({ bots: [saved] });
-  await ui.show(saved, true, paired);
-  await act(async () => oldReply.reject(new Error("Reply lost.")));
-  await ui.press("profile-change-picture");
-  expect(ui.host("creature-shell-turret").props.accessibilityState.checked).toBe(true);
-  expect(ui.host("profile-edit-save").props.disabled).toBe(true);
-  expect(ui.profilePictures.get()).toEqual([]);
-  expect(ui.send).toHaveBeenCalledTimes(2);
 });
 
 it("F-037: a superseded picture check keeps an initial save from writing and an unconfirmed save in check-only mode", async () => {

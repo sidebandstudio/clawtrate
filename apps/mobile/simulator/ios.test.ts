@@ -5,7 +5,6 @@
 // the largest text size, and Settings with the app switcher and a reinstall.
 // Each title starts with the parity rows it proves on iOS.
 
-import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -21,51 +20,31 @@ import {
   avatarVariation,
   defaultAvatar,
   firstChoice,
-  INTERACTIVE_SCOPES,
   pictureWithChoice,
   plainPreview,
-  READ_AGAIN_TRIES,
-  DISCOVERY_NOT_READY,
-  LIVE_UPDATES_NOT_STARTED,
   NEEDS_A_JOB,
   DRAFT_DISCARD_EMOJI,
   draftLength,
   draftLengthWords,
-  MAX_TEXT_BLOCK_CHARS,
   splitDrafts,
-  parseSidebar,
   parseThreadLinkMarkdown,
-  SIDEBAR_PREF_KEY,
   threadLinkMarkdown,
   THREAD_LINK_PREFIX,
   THREAD_LINK_WORDS,
   type AvatarChoice,
   type Task,
 } from "@clawtrate/core";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  onTestFinished,
-} from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import {
   CONNECT_WORDS,
   ENGINE_CODE_WORDS,
   ENGINE_CONNECT_WORDS,
-  pairingLede,
   PRODUCT_NAME,
-  scopeWords,
   SETUP_CODE_WORDS,
   SLOGAN,
 } from "../src/presentation/connect-words.ts";
 import { ENSEMBLE } from "../src/presentation/ensemble.ts";
-import { noTasksBody, TASK_WORDS } from "../src/presentation/summary.ts";
 import { CONVERSATION_WORDS } from "../src/presentation/conversation-words.ts";
-import { DETAIL_TOGGLE_SLOP, STRIP_HEIGHT } from "../src/presentation/strip.ts";
 import { sentPictureAlt } from "../src/presentation/sent-files.ts";
 import { BOT_FILE_WORDS } from "../src/presentation/bot-files.ts";
 import {
@@ -76,38 +55,22 @@ import {
 import { JOB_ROW, MADE_SETUP_ASK, NOT_SET_YET } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { rowTime } from "../../../packages/ui/src/format.ts";
 import { reactionName } from "../../../packages/ui/src/message-words.ts";
-import { DETAIL_SHOWN_CHARS, detailText } from "../../../packages/ui/src/strip-detail.ts";
-import { addressWords, MACHINE_WORDS, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
-import { WebSocket, WebSocketServer } from "ws";
+import { MACHINE_WORDS, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
+import { WebSocketServer } from "ws";
 import { decodePng, encodePng } from "../../../tools/brand/src/png.ts";
-import { checkPicture, pictureInHistory } from "./bot-pictures.ts";
 import { checkCreaturePreview } from "./creature-preview.ts";
 import {
   duoPosture,
   duoTouchTool,
   foldTool,
-  hasDuoLabel,
   scrollDuoUntilVisible,
   stopDuoTouch,
   tapDuo,
   waitForDuoLabels,
 } from "./duo-posture.ts";
-import { issuedPath } from "../../../packages/core/src/pictures.ts";
-import { instanceForm, openInstance } from "../../../tools/dev-gateway/src/cli.ts";
-import {
-  IMAGE_PROMPT,
-  SEND_PICTURE_TEXT,
-  SEND_PICTURE_AFTER,
-} from "../../../tools/dev-gateway/src/scenarios.ts";
-import { scriptedPicture } from "../../../tools/dev-gateway/src/scripted-images.ts";
-import { trailMap } from "../../../tools/dev-gateway/src/seed-files.ts";
-import { LOOKED_AT_TEXT } from "../../../tools/dev-gateway/src/scenarios.ts";
-import { MAIN_BOT, SHELL_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
-import { REDACTED } from "../src/host/secrets.ts";
-import { TASKS_FAILED } from "../src/lists.ts";
+import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
 import { SAMPLE_REPLY } from "../src/sample-bots.ts";
 import { SAMPLE_ROW_PROOF_ARG } from "../src/sample-bot-data.ts";
-import { SETUP_CODE_PROOF_ARG } from "../src/setup-code.ts";
 import { CHAT_HEADER_FADE } from "../src/presentation/chat-header-layout.ts";
 import { LINK_WORDS } from "../src/markdown.ts";
 import { DARK, LIGHT, SIZE_TOKENS, TOUCH } from "../src/theme/tokens.ts";
@@ -116,22 +79,15 @@ import {
   APP_LOG_TOTAL_MS,
   attemptsNotice,
   appLog,
-  appLogRecords,
   backInFront,
   backWhereItWas,
-  closeWithin,
   containerHits,
   countAttempts,
-  devGateway,
-  devices,
   displays,
   env,
   expectNoLogTokens,
   frame,
-  gatewayCall,
   holdUntilShown,
-  infoPlist,
-  inject,
   keepAppWarnings,
   launch,
   layout,
@@ -142,16 +98,11 @@ import {
   moves,
   near,
   notSee,
-  openclaw,
-  operator,
-  relay,
   pasteboard,
   setPasteboard,
   simctlOnce,
-  protectedFront,
   Proxy,
   quit,
-  reconnecting,
   reduceMotion,
   reinstall,
   retriedAtOnce,
@@ -179,7 +130,6 @@ import {
   tapUntilGone,
   tapUntilShown,
   textSize,
-  timedAppLog,
   transcriptLinkTap,
   typeInto,
   until,
@@ -188,14 +138,12 @@ import {
   waitGone,
   whereAre,
   withSetupCode,
-  workspaceFor,
-  type RelayFrame,
   type ReportLine,
   type Selector,
   type Step,
 } from "./harness.ts";
 import { loadOrTryAgain, triedAgain } from "./held-runs.ts";
-import { PAIRING, startsOnItsOwn } from "./jobs.ts";
+import { endInView, readSheet, sheetNumbers } from "./forget-sheet.ts";
 import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts";
 import { EngineProxy } from "./engine-proxy.ts";
 import {
@@ -207,6 +155,7 @@ import {
   ENGINE_FILED,
   ENGINE_FILER,
   ENGINE_NOTER,
+  ENGINE_PONDERER,
   ENGINE_READER,
   ENGINE_LONG_ASKER,
   ENGINE_LONG_END,
@@ -228,10 +177,15 @@ import {
   engineInstruction,
   engineLateReply,
   engineLink,
+  engineLinkExpiring,
   engineMadeLines,
   engineMessages,
+  engineQueuedRounds,
+  ENGINE_ROUNDS,
   engineMessagedBot,
   ENGINE_PASSED,
+  ENGINE_NAME_FROM,
+  ENGINE_NEW_NAME,
   ENGINE_MADE,
   ENGINE_RENAMED,
   enginePicture,
@@ -292,90 +246,6 @@ import {
   engineQuestionOpen,
 } from "./engine-fixture.ts";
 import { linkOnSimulator, opensInSafari, SAFARI } from "./link-tap.ts";
-import { instanceReads, ranOn } from "./openclaw-version.ts";
-
-type SessionRow = {
-  key: string;
-  sessionId?: string;
-  agentId?: string;
-  label?: string;
-  derivedTitle?: string;
-  updatedAt?: number | null;
-  lastInteractionAt?: number;
-  lastActivityAt?: number;
-  createdAt?: number;
-  lastMessagePreview?: string;
-  archived?: boolean;
-  isMain?: boolean;
-  hasActiveRun?: boolean;
-  status?: string;
-  totalTokens?: number;
-  contextTokens?: number;
-  totalTokensFresh?: boolean;
-};
-
-const SESSION_LIST = {
-  limit: 500,
-  includeDerivedTitles: true,
-  includeLastMessage: true,
-  excludeCron: true,
-  excludeSubagents: true,
-};
-
-async function sessions(): Promise<SessionRow[]> {
-  return (
-    await gatewayCall<{ sessions: SessionRow[] }>("sessions.list", SESSION_LIST)
-  ).sessions.filter((row) => !row.archived);
-}
-
-/** A task of the check's own, made on the gateway. */
-async function gatewayTask(botId: string, label: string): Promise<{ key: string; title: string }> {
-  const suffix = Math.random().toString(16).slice(2, 6);
-  const title = `${label} ${suffix}`;
-  const key = `agent:${botId}:ios-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${suffix}`;
-  await gatewayCall("sessions.create", { key, agentId: botId, label: title });
-  return { key, title };
-}
-
-/** How long a bot's first run in a job may take on the gateway, with nothing waiting for it. */
-const FIRST_RUN_S = 600;
-/** The bots that have run in this job. */
-const ran = new Set<string>();
-/**
- * A bot's first run in this job, on the gateway and to its end, in a task of its own: the gateway
- * loads what that bot's runs need first, and on a busy hosted runner a run stood at "Gathering
- * context" for three minutes before its model was asked. Its time is said in the run's report.
- */
-async function firstRun(
-  botId: string,
-  annotate: (message: string, type?: string) => Promise<unknown>,
-) {
-  if (ran.has(botId)) return;
-  const { key } = await gatewayTask(botId, "First run");
-  const started = Date.now();
-  try {
-    await openclaw([
-      "agent",
-      "--agent",
-      botId,
-      "--session-key",
-      key,
-      "--message",
-      "Hello",
-      "--thinking",
-      "low",
-      "--timeout",
-      String(FIRST_RUN_S),
-      "--json",
-    ]);
-  } finally {
-    await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
-  }
-  ran.add(botId);
-  await annotate(
-    `${botId}'s first run on the gateway took ${Math.round((Date.now() - started) / 1000)} s, the command and its task included.`,
-  );
-}
 
 /** `bot`'s working avatar on Home, if `shown` has one: an `avatar-working` in the bot's row. */
 function workingAvatar(shown: Awaited<ReturnType<typeof layout>>, bot: string) {
@@ -437,9 +307,6 @@ async function creaturesAtFoot(screenId: string): Promise<boolean> {
   return hits > 100;
 }
 
-const hostOf = (url: string) => url.replace(/^ws:\/\//, "");
-/** What a first pairing at a protected address asks for: the interactive tier, in its order. */
-const INTERACTIVE = [...INTERACTIVE_SCOPES];
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /**
  * How long a scroll in a chat's transcript may take (#570). What it looks for can be several
@@ -491,22 +358,6 @@ async function standInSender() {
   onTestFinished(() => new Promise<void>((resolve) => sender.close(() => resolve())));
   return `http://127.0.0.1:${(sender.address() as { port: number }).port}`;
 }
-const gatewayDetails = [
-  tap({ id: "gateway-details-open" }),
-  waitFor({ id: "gateway-details" }, 20_000),
-];
-const openSavedGateways = [
-  ...openSettings,
-  ...gatewayDetails,
-  tap({ id: "gateways-open" }),
-  waitFor({ id: "gateways" }, 20_000),
-];
-const openConversationSettings = [
-  ...openSettings,
-  scrollTo({ id: "conversation-open" }, "DOWN", SETTINGS_SCROLL_MS),
-  tap({ id: "conversation-open" }),
-  waitFor({ id: "settings-conversation" }, 20_000),
-];
 /**
  * How long iOS's share sheet may take to fill in, and each part of its header after it. On a loaded
  * runner it took most of a minute (#963), and once its empty frame was up for over a minute with
@@ -587,13 +438,7 @@ function expectNoCover(snapshot: Awaited<ReturnType<typeof switcherSnapshot>>) {
   if (off) expect(off.background).toBeGreaterThan(snapshot.width * snapshot.height * 0.01);
 }
 
-let proxy: Proxy;
-/** The gateway as the app reaches it: through the check's proxy, which can drop it. */
-let gateway = "";
-let deviceId = "";
 let started = 0;
-/** Which OpenClaw this job runs on, read once from the gateway and said once (#1115). */
-let openclawRun: Promise<ReportLine> | null = null;
 const LATER_NOTE = "A later note from the check.";
 const FAR_CELL = "Far corner";
 const WIDE_TABLE = [
@@ -602,9 +447,6 @@ const WIDE_TABLE = [
   `| ${Array.from({ length: 9 }, (_, i) => (i === 8 ? "Last near" : `A long value in column ${i + 1}`)).join(" | ")} |`,
   `| ${Array.from({ length: 9 }, (_, i) => (i === 8 ? FAR_CELL : `Another long value ${i + 1}`)).join(" | ")} |`,
 ].join("\n");
-const LONG_MESSAGE = "This line repeats to make a message longer than a block may be. ".repeat(
-  Math.ceil(MAX_TEXT_BLOCK_CHARS / 64) + 4,
-);
 const HIDDEN_LINK_TEXT = "the quarterly report on heating costs";
 const HIDDEN_LINK = `[${HIDDEN_LINK_TEXT}](https://example.com/report)`;
 /** An address on the person's own network, built from its parts (test/addresses.test.ts). */
@@ -651,88 +493,16 @@ const browser = createServer((req, res) => {
   res.end("Clawtrate link check");
 });
 
-beforeAll(async () => {
+beforeAll(() => {
   keepAppWarnings();
   started = Date.now();
-  // The checks on the engine have no gateway.
-  if (env.engine) return;
-  // Read while the rest is set up; it never throws.
-  openclawRun = ranOn(instanceReads());
-  proxy = new Proxy(Number(new URL(env.gateway).port));
-  gateway = await proxy.start();
-  await new Promise<void>((resolve, reject) => {
-    browser.once("error", reject);
-    browser.listen(0, "127.0.0.1", resolve);
-  });
-  const address = browser.address();
-  if (!address || typeof address === "string") throw new Error("No browser fixture address");
-  browserUrl = `http://127.0.0.1:${address.port}/clawtrate-link-check`;
 });
 
 afterAll(async () => {
   textSize("large");
-  await proxy?.stop();
   browser.closeAllConnections();
   await new Promise<void>((resolve) => browser.close(() => resolve()));
 });
-
-// A run without the pairing check (one of CI's jobs, jobs.ts) pairs first, as that check does.
-beforeEach(async ({ task, annotate }) => {
-  // The job's first check says which OpenClaw the job ran on: a notice on CI, a line in the log.
-  if (openclawRun) {
-    const line = await openclawRun;
-    openclawRun = null;
-    console.log(line.message);
-    await annotate(line.message, line.type);
-  }
-  // On the engine there is no gateway to pair with: each check there launches the app itself.
-  if (!env.engine && !deviceId && !startsOnItsOwn(task.name)) await pairedSession();
-}, 15 * 60_000);
-// A check that set the app up itself leaves it on another gateway, with a new identity: the next
-// check pairs again. The pairing check alone ends in the paired session.
-afterEach(({ task }) => {
-  if (startsOnItsOwn(task.name) && !task.name.startsWith(PAIRING)) deviceId = "";
-});
-
-/** Another device of the same user, for reading back and changing the shared arrangement. */
-async function arrangementDevice(name: string) {
-  const other = await operator(name, ["operator.read", "operator.write"]);
-  onTestFinished(() => other.close());
-  const read = async () => {
-    const held = await other.request<{ status: string; entries?: Record<string, unknown> }>(
-      "users.prefs.get",
-      {
-        keys: [SIDEBAR_PREF_KEY],
-      },
-    );
-    expect(held.status).toBe("ok");
-    return held.entries?.[SIDEBAR_PREF_KEY] ?? null;
-  };
-  const keep = async (value: unknown, expected: unknown) => {
-    const answer = await other.request<{ status?: string }>("users.prefs.set", {
-      entries: { [SIDEBAR_PREF_KEY]: value },
-      expectedEntries: { [SIDEBAR_PREF_KEY]: expected },
-    });
-    expect(answer.status).toBe("ok");
-  };
-  return { read, keep, other };
-}
-
-/** Pair a fresh phone with write access to the check's protected gateway. */
-async function pairWritingPhone(url: string) {
-  launch({ fresh: true, devGateway: url });
-  await steps("arrangement-connect", [
-    waitFor({ id: "welcome" }),
-    tap({ id: "connect-a-gateway" }),
-    ...typeAddress(url, env.token),
-    waitFor({ id: "pairing" }, 90_000),
-  ]);
-  const phone = await until("the app's pairing request", async () =>
-    (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
-  );
-  devGateway("approve");
-  return phone;
-}
 
 describe("the iOS app", () => {
   it(
@@ -835,129 +605,6 @@ describe("the iOS app", () => {
     },
   );
 
-  it("F-002 F-003 F-009: on iPhone, a read-only pairing lists the read scope this device signed with the dev tool's approve command to copy, an expired request and a rejected one are no longer pending, and approval opens Home by itself", async () => {
-    launch({ fresh: true, devGateway: gateway });
-    await steps("connect", [
-      waitFor({ id: "welcome" }),
-      tap({ id: "connect-a-gateway" }),
-      ...typeAddress(gateway, env.token),
-    ]);
-    const first = await until("the app's pairing request", async () =>
-      (await devices()).pending.find((request) => request.displayName === "Clawtrate iPhone"),
-    );
-    // The gateway was asked for read access and nothing more.
-    expect(first.scopes).toEqual(["operator.read"]);
-    deviceId = first.deviceId!;
-    const command = `pnpm dev-gateway approve --instance ${env.instance}`;
-    // From the top down; on a screen shorter than the list (iPhone Duo folded) the
-    // steps scroll to what they look at, and on an iPhone nothing needs to scroll.
-    await steps("pairing", [
-      waitFor({ id: "pairing" }, 90_000),
-      see(lit(CONNECT_WORDS.approveTitle)),
-      see({ id: "mark", text: PRODUCT_NAME }),
-      see({ id: "approve-command", text: lit(command) }),
-      notSee(".*openclaw devices approve.*"),
-      tap({ id: "copy-command" }),
-      waitFor({ id: "copy-status", text: lit(CONNECT_WORDS.copied) }, 30_000),
-      scrollTo({ id: "setup-step-0", text: lit(`Connected to ${hostOf(gateway)}`) }, "DOWN"),
-      scrollTo({ id: "setup-step-1", text: `${lit(CONNECT_WORDS.waiting)}.*` }, "DOWN"),
-      scrollTo({ id: "setup-step-2", text: "Load bots" }, "DOWN"),
-      scrollTo(
-        { id: "scope-operator.read", text: lit("Read bots, tasks and conversations") },
-        "DOWN",
-      ),
-      notSee({ id: "scope-operator.write" }),
-      notSee({ id: "scope-operator.approvals" }),
-      notSee({ id: "scope-operator.questions" }),
-      notSee({ id: "scope-operator.admin" }),
-      // The gateway's echo is what this device signed: nothing to point out.
-      notSee({ id: "scopes-differ" }),
-      scrollTo(
-        {
-          id: "connect-foot",
-          text: `Request ${first.requestId!.slice(0, 8)} · this device ${deviceId.slice(0, 8)} · .*`,
-        },
-        "DOWN",
-      ),
-    ]);
-    expect(pasteboard()).toBe(command);
-    await shoot("pairing");
-    await steps("pairing-foot", ["scroll", "scroll"]);
-    expect(await creaturesAtFoot("pairing")).toBe(true);
-    await steps("pairing-top", [
-      scrollTo({ id: "mark" }, "UP"),
-      see({ id: "copy-status", text: lit(CONNECT_WORDS.copied) }),
-    ]);
-
-    // Expiry: nothing reaches the gateway, so nothing refreshes the request, and
-    // the gateway lets it go. Back in reach, the app is told of another request.
-    await proxy.cut();
-    await until(
-      "the pending request to expire",
-      async () => !(await devices()).pending.some((r) => r.requestId === first.requestId),
-      9 * 60_000,
-    );
-    await proxy.restore();
-    await steps("expired", [
-      waitFor(
-        { id: "connect-error-title", text: "The pairing request is no longer pending" },
-        180_000,
-      ),
-      see({
-        id: "connect-error-message",
-        text: `${lit("It was rejected, or it expired before anyone approved it; the gateway does not say which.")}.*`,
-      }),
-    ]);
-    await shoot("pairing-ended");
-    // A new request says only that approval is needed, not that the device is new.
-    const lede = see(lit(pairingLede(gateway)));
-    await steps("after-expiry", [
-      tap({ id: "try-again" }),
-      waitFor({ id: "pairing" }, 90_000),
-      lede,
-    ]);
-    const second = await until("a new pairing request", async () =>
-      (await devices()).pending.find(
-        (r) => r.displayName === "Clawtrate iPhone" && r.requestId !== first.requestId,
-      ),
-    );
-
-    // The gateway's owner rejects it: the app can say only that it is no longer pending.
-    await openclaw(["devices", "reject", second.requestId!]);
-    await steps("rejected", [
-      waitFor(
-        { id: "connect-error-title", text: "The pairing request is no longer pending" },
-        90_000,
-      ),
-      see({
-        id: "connect-error-message",
-        text: `${lit("It was rejected, or it expired before anyone approved it; the gateway does not say which.")}.*`,
-      }),
-      tap({ id: "try-again" }),
-      waitFor({ id: "pairing" }, 90_000),
-      lede,
-      waitGone({ id: "connect-foot", text: `Request ${second.requestId!.slice(0, 8)} .*` }, 30_000),
-    ]);
-    const third = await until("a third pairing request", async () =>
-      (await devices()).pending.find(
-        (r) =>
-          r.displayName === "Clawtrate iPhone" &&
-          r.requestId !== first.requestId &&
-          r.requestId !== second.requestId,
-      ),
-    );
-    expect(third.scopes).toEqual(["operator.read"]);
-    expect(third.deviceId).toBe(deviceId);
-
-    devGateway("approve");
-    await steps("opens-home", [
-      waitFor({ id: "home" }, 120_000),
-      waitFor({ id: "bot-pip" }, 60_000),
-    ]);
-    const paired = (await devices()).paired.find((d) => d.deviceId === deviceId);
-    expect(paired?.scopes).toEqual(["operator.read"]);
-  });
-
   const isDuo = process.env.CLAWTRATE_IOS_FORM === "duo";
   const canUnfold = isDuo && Boolean(foldTool);
   const idleChat = new RegExp(`^${lit(CONVERSATION_WORDS.noChat)}$`);
@@ -996,33 +643,6 @@ describe("the iOS app", () => {
     });
     return tap({ point });
   };
-
-  it("F-562: on iPhone, Settings Home and chats shows and hides the gateway's own bot on Home on a read-only connection", async () => {
-    const { defaultId } = await gatewayCall<{ defaultId: string }>("agents.list", {});
-    const own = { id: `bot-${lit(defaultId)}` };
-    const setting = { id: "gateway-bot", text: lit(SETTINGS_WORDS.gatewayBot) };
-    const set = (on: boolean): Step[] => [
-      ...openConversationSettings,
-      see({ id: "settings-conversation", text: lit(SETTINGS_WORDS.conversation) }),
-      see({ ...setting, checked: !on }),
-      tap(setting),
-      waitFor({ ...setting, checked: on }, 20_000),
-      notSee({ id: "gateway-bot-error" }),
-      tap({ id: "settings-close" }),
-      waitFor({ id: "home" }, 20_000),
-    ];
-
-    const connections = proxy.connections;
-    await steps("gateway-bot-show", [
-      waitFor({ id: "home" }),
-      notSee(own),
-      ...set(true),
-      waitFor(own),
-    ]);
-    await shoot("home-with-gateway-bot");
-    await steps("gateway-bot-hide", [...set(false), waitGone(own)]);
-    expect(proxy.connections).toBe(connections);
-  });
 
   // The checks share one engine. This runs before any of them seeds a bot.
   it(
@@ -1440,898 +1060,6 @@ describe("the iOS app", () => {
     },
   );
 
-  it("F-243: on iPhone, Copy and Show all read the whole of a shortened reply", async () => {
-    const holdLine = "Here is the end of the start.";
-    const tail = "Here is the rest of the message.";
-    const start = LONG_MESSAGE.slice(0, MAX_TEXT_BLOCK_CHARS - 90).trimEnd();
-    const message = [start, holdLine, LONG_MESSAGE.slice(0, 150).trimEnd(), tail].join("\n\n");
-    const long = await gatewayTask(MAIN_BOT, "Long message check");
-    const openMenu = [
-      still,
-      { longPressOn: { text: lit(holdLine) } },
-      waitFor("Select Text", 10_000),
-    ];
-    try {
-      await inject(long.key, message);
-      setPasteboard("read-long", "Before Copy");
-      await steps("read-long", [
-        ...openBotTasks(MAIN_BOT),
-        waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
-        waitFor({ id: `task-${lit(long.key)}` }, 60_000),
-        tap({ id: `task-${lit(long.key)}` }),
-        // A bubble this tall is mostly off screen; the task opens at its last visible lines.
-        waitFor({ id: "reply-ellipsis" }, 60_000),
-        see({ id: "reply-show-all", text: "Show all" }),
-        notSee({ id: "shortened-note" }),
-        ...openMenu,
-        tap("Copy"),
-      ]);
-      await until("Copy has the whole message", async () => pasteboard() === message);
-      setPasteboard("select-long", "Before Show all");
-      await steps("select-long", [
-        tap({ id: "reply-show-all" }),
-        waitFor({ id: "select-text-field" }, 20_000),
-        tap({ id: "select-copy" }),
-        tap({ id: "select-text-done" }),
-        tap({ id: "back" }),
-        waitFor({ id: `bot-tasks-${MAIN_BOT}` }, 20_000),
-        ...backToBots(),
-        waitFor({ id: "home" }, 20_000),
-      ]);
-      await until("Show all has the whole message", async () => pasteboard() === message);
-    } finally {
-      await gatewayCall("sessions.delete", { key: long.key, deleteTranscript: true });
-    }
-  });
-
-  // On the engine a step carries no time, so only a gateway's commands can be told apart from the check.
-  it("F-448: on iPhone, an empty file list says commands ran since it was checked, with Refresh and no sort", async ({
-    annotate,
-  }) => {
-    await firstRun(SHELL_BOT, annotate);
-    const task = await gatewayTask(SHELL_BOT, "Commands since");
-    const approver = await operator("Clawtrate commands check", ["operator.approvals"]);
-    onTestFinished(() => approver.close());
-    try {
-      await steps("files-command-before", [
-        ...openBotTasks(SHELL_BOT),
-        waitFor({ id: `bot-tasks-${SHELL_BOT}` }, 20_000),
-        waitFor({ id: `task-${lit(task.key)}` }, 60_000),
-        tap({ id: `task-${lit(task.key)}` }),
-        // The session is read-only: the chat has no composer, but its menu.
-        waitFor({ id: "chat-more" }, 60_000),
-        ...chatAction("Task details"),
-        waitFor({ id: "task-info-details" }),
-        waitFor("No files yet", 60_000),
-        notSee("Refresh"),
-      ]);
-      // The scripted model's command, sent while Task info is open: its list was checked before.
-      await gatewayCall("chat.send", {
-        sessionKey: task.key,
-        message: "#exit-code",
-        idempotencyKey: task.key,
-      });
-      const asked = await approver.waitFor(
-        "the command's approval request",
-        (event) => event.event === "exec.approval.requested",
-        120_000,
-      );
-      await approver.request("exec.approval.resolve", {
-        id: (asked.payload as { id: string }).id,
-        decision: "allow-once",
-      });
-      await steps("files-command", [
-        waitFor({ text: "Commands ran since then.*" }, 120_000),
-        see("No files yet"),
-        see("Refresh"),
-        notSee({ text: "Sort: .*" }),
-      ]);
-      await shoot("task-files-command");
-      await steps("files-command-home", [
-        tap({ id: "back", text: "Back to chat" }),
-        tap({ id: "back" }),
-        waitFor({ id: `bot-tasks-${SHELL_BOT}` }, 20_000),
-        ...backToBots(),
-        waitFor({ id: "home" }, 20_000),
-      ]);
-    } finally {
-      await gatewayCall("sessions.delete", { key: task.key, deleteTranscript: true });
-    }
-  });
-
-  it("F-507: on iPhone, a device without a camera offers the paste field and clears it on Back", async () => {
-    launch({ fresh: true, devGateway: gateway });
-    await steps("code-entry", [
-      waitFor({ id: "welcome" }),
-      see({ id: "paste-setup-code", text: lit(SETUP_CODE_WORDS.paste) }),
-      tap({ id: "scan-setup-code" }),
-      waitFor({ id: "setup-code-camera-note", text: lit(SETUP_CODE_WORDS.noCamera) }),
-      tap({ id: "setup-code-field" }),
-      { inputText: "test" },
-      waitFor({ id: "review-setup-code", enabled: true }),
-      tap({ id: "setup-code-back" }),
-      tap({ id: "paste-setup-code" }),
-      waitFor({ id: "setup-code-field" }),
-      see({ id: "review-setup-code", enabled: false }),
-    ]);
-  });
-
-  it("F-507: setup sends no credential on an untrusted socket or through a redirect", async () => {
-    const port = Number(new URL(env.gateway).port);
-    const target = await protectedFront(port);
-    onTestFinished(() => target.close());
-    const untrusted = await protectedFront(port, undefined, undefined, { trust: false });
-    onTestFinished(() => untrusted.close());
-    const redirect = await protectedFront(port, undefined, undefined, {
-      redirectUpgrade: target.url.replace(/^wss:/, "https:"),
-    });
-    onTestFinished(() => redirect.close());
-    launch({ fresh: true, devGateway: target.url });
-    for (const [label, front] of [
-      ["untrusted", untrusted],
-      ["redirect", redirect],
-    ] as const) {
-      const raw = Buffer.from(
-        JSON.stringify({
-          url: front.url,
-          bootstrapToken: randomBytes(32).toString("base64url"),
-          // Maestro's start and its waits can take minutes before the paste: a life well inside
-          // core's ten-minute limit, so the code is still good when the app reads it.
-          expiresAtMs: Date.now() + 540_000,
-        }),
-      ).toString("base64url");
-      await withSetupCode(`code-${label}`, raw, () =>
-        steps(`code-${label}`, [
-          waitFor({ id: "paste-setup-code" }),
-          tap({ id: "paste-setup-code" }),
-          { longPressOn: { id: "setup-code-field" } },
-          waitFor("Paste"),
-          tap("Paste"),
-          waitFor({ id: "review-setup-code", enabled: true }),
-          tap({ id: "review-setup-code" }),
-          waitFor({ id: "connect-setup-code" }),
-          tap({ id: "connect-setup-code" }),
-          waitFor(
-            { id: "connect-error-message", text: lit(SETUP_CODE_WORDS.problems.unreachable) },
-            90_000,
-          ),
-          tap({ id: "setup-back" }),
-        ]),
-      );
-      expect(front.setupTraffic()).toEqual({
-        upgrades: label === "redirect" ? 1 : 0,
-        bootstrapFrames: 0,
-        firstCloser: null,
-      });
-      expect(target.setupTraffic()).toEqual({
-        upgrades: 0,
-        bootstrapFrames: 0,
-        firstCloser: null,
-      });
-      expect(target.requests).toHaveLength(0);
-    }
-  });
-
-  it("F-507: the unfinished setup screen asks for a new code", async () => {
-    const pictures = await shoot();
-    if (pictures) {
-      simctlOnce(["ui", env.device, "appearance", "dark"]);
-      onTestFinished(() => {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
-      });
-    }
-    launch({ fresh: true, devGateway: gateway, args: [`-${SETUP_CODE_PROOF_ARG}`, "unfinished"] });
-    await steps("unfinished-code", [
-      waitFor({ id: "connect-error-message", text: lit(SETUP_CODE_WORDS.problems.unfinished) }),
-      see({ id: "try-again" }),
-      still,
-    ]);
-    if (pictures) {
-      await shoot(`setup-code-unfinished-${phonePosture}`, "dark");
-      if (canUnfold) {
-        try {
-          for (const posture of ["upright", "wide"] as const) {
-            await duoPosture(posture);
-            await pause(900);
-            await shoot(`setup-code-unfinished-${posture}`, "dark");
-          }
-        } finally {
-          await duoPosture("folded");
-        }
-      }
-    }
-  });
-
-  it("F-507 F-509: a pasted limited setup code waits for approval and keeps the scopes the phone asked for", async () => {
-    const front = await protectedFront(Number(new URL(env.gateway).port));
-    onTestFinished(() => front.close());
-    const admin = await operator("Clawtrate setup code check", ["operator.admin"]);
-    onTestFinished(() => admin.close());
-    const issued = await admin.request<{ setupCode: string; access: string }>(
-      "device.pair.setupCode",
-      {
-        bootstrapProfile: "limited",
-        publicUrl: front.url,
-        includeQr: false,
-      },
-    );
-    expect(issued.access).toBe("limited");
-    if (typeof issued.setupCode !== "string" || !issued.setupCode)
-      throw new Error("The development gateway returned no setup code");
-    const before = new Set((await devices()).pending.map((entry) => entry.requestId));
-    launch({ fresh: true, devGateway: front.url });
-    await withSetupCode("paste-code", issued.setupCode, () =>
-      steps("paste-code", [
-        waitFor({ id: "paste-setup-code" }),
-        tap({ id: "paste-setup-code" }),
-        { longPressOn: { id: "setup-code-field" } },
-        waitFor("Paste"),
-        tap("Paste"),
-        waitFor({ id: "review-setup-code", enabled: true }),
-        tap({ id: "review-setup-code" }),
-        waitFor({
-          id: "setup-code-address",
-          text: lit(SETUP_CODE_WORDS.address(new URL(front.url).host)),
-        }),
-        see({ id: "setup-code-expiry" }),
-      ]),
-    );
-    expect(
-      (await devices()).pending.map((entry) => entry.requestId).filter((id) => !before.has(id)),
-    ).toEqual([]);
-    await steps("confirm-code", [
-      tap({ id: "connect-setup-code" }),
-      waitFor({ id: "pairing-device-code" }, 90_000),
-      see(lit(CONNECT_WORDS.waitingStep)),
-    ]).catch((error: unknown) => {
-      const { upgrades, bootstrapFrames, firstCloser } = front.setupTraffic();
-      const closed = firstCloser ? `${firstCloser.side} (${firstCloser.code})` : "none";
-      throw new Error(
-        `${error instanceof Error ? error.message : String(error)}\nSetup traffic: upgrades=${upgrades}, bootstrapFrames=${bootstrapFrames}, firstCloser=${closed}`,
-        { cause: error },
-      );
-    });
-    const request = await until("the phone's setup-code pairing request", async () =>
-      (await devices()).pending.find((entry) => entry.requestId && !before.has(entry.requestId)),
-    );
-    expect(request.scopes).toEqual(INTERACTIVE);
-    await openclaw(["devices", "approve", request.requestId!, "--json"]);
-    await steps("code-home", [waitFor({ id: "home" }, 120_000)]);
-    expect(
-      (await devices()).paired.find((entry) => entry.deviceId === request.deviceId)?.scopes,
-    ).toEqual(INTERACTIVE);
-  });
-
-  it("F-519: on iPhone, on a read-only connection, chats from Discord and Slack stay out of Home and the bot's task list until Home and chats shows them in Settings, at once and without reconnecting; the main conversation stays, and the choice is kept when the app opens again", async ({
-    annotate,
-  }) => {
-    // A bot of the check's own, given chats as Discord and Slack would, as the desktop's
-    // check does: an admin `chat.send` may name the channel a turn came from, and with
-    // `deliver: false` nothing is sent anywhere. The main task gets a Telegram turn too,
-    // so its channel sticks, as with the gateway's default `dmScope: "main"`.
-    const admin = await operator("Clawtrate channel chats check", [
-      "operator.read",
-      "operator.write",
-      "operator.admin",
-    ]);
-    const stamp = Date.now().toString(36);
-    const name = `Courier${stamp}`;
-    let created: string | null = null;
-    onTestFinished(async () => {
-      if (created)
-        await admin
-          .request("agents.delete", { agentId: created, deleteFiles: true })
-          .catch(() => {});
-      await admin.close();
-    });
-    const bot = (
-      await admin.request<{ agentId: string }>("agents.create", {
-        name,
-        workspace: workspaceFor(name.toLowerCase()),
-        model: "scripted/dev-1",
-      })
-    ).agentId;
-    created = bot;
-    const key = {
-      main: `agent:${bot}:main`,
-      native: `agent:${bot}:ios-native`,
-      discord: `agent:${bot}:discord:channel:1234567890`,
-      slack: `agent:${bot}:slack:direct:u0123`,
-    };
-    const reader = await operator("Clawtrate channel chats reader", ["operator.read"]);
-    onTestFinished(() => reader.close());
-    expect(reader.grantedScopes).toEqual(["operator.read"]);
-    type Row = SessionRow & { channel?: string; unread?: boolean };
-    const rows = async (sortBy: "lastInteractionAt" | "updatedAt") =>
-      (
-        await reader.request<{ sessions: Row[] }>("sessions.list", {
-          agentId: bot,
-          limit: 50,
-          includeLastMessage: true,
-          sortBy,
-        })
-      ).sessions;
-    /** A turn in a task, from a channel when one is named, and the end of its run. */
-    const turn = async (sessionKey: string, text: string, channel?: { id: string; to: string }) => {
-      await admin.send(sessionKey, text, {
-        deliver: false,
-        ...(channel ? { originatingChannel: channel.id, originatingTo: channel.to } : {}),
-      });
-      await until(
-        `the turn in ${sessionKey} to end`,
-        async () => {
-          const row = (await rows("lastInteractionAt")).find((each) => each.key === sessionKey);
-          return row?.status === "done" && row.hasActiveRun !== true && row.lastMessagePreview;
-        },
-        180_000,
-      );
-    };
-    // Oldest first: the main task, the bot's own task, then the two channel chats.
-    await turn(key.main, `Hello from Telegram ${stamp}`, { id: "telegram", to: "telegram:555000" });
-    await turn(key.native, `A note of its own ${stamp}`);
-    await turn(key.discord, `Status in the server ${stamp}`, {
-      id: "discord",
-      to: "channel:1234567890",
-    });
-    await turn(key.slack, `Quick question ${stamp}`, { id: "slack", to: "user:U0123" });
-    // Only the Discord chat is unread, so an unread mark can only come from it.
-    for (const each of Object.values(key))
-      await admin.request("sessions.patch", { key: each, unread: false });
-    // The gateway timestamps edits in milliseconds. Give the unread edit its own tick.
-    const lastReadAt = (await rows("updatedAt"))[0]!.updatedAt!;
-    expect(lastReadAt).toBeTypeOf("number");
-    await pause(Math.max(0, lastReadAt + 1 - Date.now()));
-    await admin.request("sessions.patch", { key: key.discord, unread: true });
-    const listed = await rows("lastInteractionAt");
-    expect(listed.map((row) => row.key)).toEqual([key.slack, key.discord, key.native, key.main]);
-    expect(listed.filter((row) => row.unread).map((row) => row.key)).toEqual([key.discord]);
-    const [slack, discord, native, main] = listed;
-    expect(slack!.channel).toBe("slack");
-    expect(discord!.channel).toBe("discord");
-    expect(main).toMatchObject({ isMain: true, channel: "telegram" });
-    expect(slack!.lastInteractionAt).toBeGreaterThan(discord!.lastInteractionAt!);
-    expect(native!.lastInteractionAt).toBeGreaterThan(main!.lastInteractionAt!);
-    const [latestEdit, nextEdit] = await rows("updatedAt");
-    expect(latestEdit!.key).toBe(key.discord);
-    expect(latestEdit!.updatedAt).toBeGreaterThan(nextEdit!.updatedAt!);
-    const nativePreview = plainPreview(native!.lastMessagePreview ?? null)!;
-    const slackPreview = plainPreview(slack!.lastMessagePreview ?? null)!;
-    expect(nativePreview).toContain(`A note of its own ${stamp}`);
-    expect(slackPreview).toContain(`Quick question ${stamp}`);
-    expect(discord!.lastMessagePreview).toContain(`Status in the server ${stamp}`);
-    await annotate(
-      `Read-only operator: Slack replied at ${slack!.lastInteractionAt}, Discord at ${discord!.lastInteractionAt}. Discord's unread edit at ${latestEdit!.updatedAt} was the latest update.`,
-    );
-    const { agents } = await reader.request<{
-      agents: Array<{ id: string; identity?: { theme?: string } }>;
-    }>("agents.list", {});
-    const theme = agents.find((agent) => agent.id === bot)?.identity?.theme;
-    /** The bot's row on Home, as it is spoken: its time, when it shows one, comes last. */
-    const spoken = (count: number, unread: boolean) =>
-      `${lit(name)}, ${count} ${count === 1 ? "task" : "tasks"}${unread ? ", unread" : ""}${theme ? `, ${lit(theme)}` : ""}(, .*)?`;
-    const task = (sessionKey: string) => ({ id: `task-${lit(sessionKey)}` });
-
-    const hidden: Step[] = [
-      waitFor({ id: `bot-${bot}`, text: spoken(1, false) }, 60_000),
-      see({ id: `bot-preview-${bot}`, text: lit(nativePreview) }),
-      ...openBotTasks(bot),
-      waitFor({ id: `bot-tasks-${bot}` }, 20_000),
-      notSee(task(key.main)),
-      see(task(key.native)),
-      notSee(task(key.discord)),
-      notSee(task(key.slack)),
-      ...backToBots(),
-      waitFor({ id: "home" }, 20_000),
-    ];
-    const shown: Step[] = [
-      waitFor({ id: `bot-${bot}`, text: spoken(3, true) }, 60_000),
-      see({ id: `bot-preview-${bot}`, text: lit(slackPreview) }),
-      ...openBotTasks(bot),
-      waitFor({ id: `bot-tasks-${bot}` }, 20_000),
-      waitFor({ ...task(key.discord), text: "Discord chat.*" }),
-      see(task(key.slack)),
-      notSee(task(key.main)),
-      see(task(key.native)),
-      ...backToBots(),
-      waitFor({ id: "home" }, 20_000),
-    ];
-    /** Open Settings, see the switch as it is, and change it when `to` is given. */
-    const settings = (on: boolean, to?: boolean): Step[] => [
-      ...openConversationSettings,
-      see({ id: "channel-chats", text: lit(SETTINGS_WORDS.channelChats), checked: on }),
-      ...(to === undefined || to === on
-        ? []
-        : [
-            tap({ id: "channel-chats" }),
-            waitFor({ id: "channel-chats", checked: to }, 20_000),
-            notSee({ id: "channel-chats-error" }),
-          ]),
-      tap({ id: "settings-close" }),
-      waitFor({ id: "home" }, 20_000),
-    ];
-
-    // Opened again, the app reads the bots, this one among them. Off by default: the chats
-    // have arrived and nothing shows them, and the main task stays.
-    launch({ devGateway: gateway });
-    await steps("channel-chats-hidden", [waitFor({ id: "home" }, 60_000), ...hidden]);
-    await steps("channel-chats-settings", [
-      ...openConversationSettings,
-      see({ id: "channel-chats", checked: false }),
-    ]);
-    await shoot("settings-channel-chats");
-    await steps("channel-chats-settings-close", [
-      tap({ id: "settings-close" }),
-      waitFor({ id: "home" }, 20_000),
-    ]);
-
-    // Shown, then hidden again: from the rows the app already holds, with no new connection.
-    const connections = proxy.connections;
-    await steps("channel-chats-show", [...settings(false, true), ...shown]);
-    await steps("channel-chats-hide", [...settings(true, false), ...hidden]);
-    expect(proxy.connections).toBe(connections);
-
-    // The choice is this device's, kept for the next launch.
-    await steps("channel-chats-show-again", [...settings(false, true), ...shown]);
-    launch({ devGateway: gateway });
-    await steps("channel-chats-kept", [
-      waitFor({ id: "home" }, 60_000),
-      ...shown,
-      ...settings(true, false),
-      ...hidden,
-    ]);
-  });
-
-  it("F-014 F-027 F-244 F-399: on iPhone, swiping a bot's row shows Pin and Hide, and Pin makes it a tile; touching and holding the tile offers Unpin and Hide from sidebar, kept on this device where the gateway keeps no arrangement for it; Hide moves the bot into Hidden bots at the foot, and Unhide brings it back to its tile; a pin made on another device shows at once", async () => {
-    const row = { id: "bot-otto" };
-    const tile = { id: "pin-otto" };
-    await steps("pins-swipe", [
-      waitFor({ id: "home" }, 60_000),
-      scrollTo(row, "DOWN"),
-      { swipe: { from: row, direction: "LEFT" } },
-      waitFor({ id: "swipe-pin-otto", text: "Pin" }, 10_000),
-      see({ id: "swipe-hide-otto", text: "Hide" }),
-    ]);
-    await shoot("pins-swipe");
-    await steps("pins-pinned", [
-      tap({ id: "swipe-pin-otto" }),
-      waitFor(tile, 10_000),
-      notSee(row),
-      scrollTo(tile, "UP"),
-      { longPressOn: tile },
-      waitFor("Unpin", 10_000),
-      see("Hide from sidebar"),
-      see("This device only"),
-      // This session only reads: no New task.
-      notSee("New task"),
-    ]);
-    await shoot("pins-tile-sheet");
-    await steps("pins-hidden", [
-      tap("Hide from sidebar"),
-      waitGone(tile, 10_000),
-      scrollTo({ id: "hidden-toggle" }, "DOWN"),
-      tap({ id: "hidden-toggle" }),
-      waitFor({ id: "unhide-otto" }, 10_000),
-      see(row),
-    ]);
-    await shoot("pins-hidden");
-    // Its pin kept, as the desktop's own arrangement keeps it; then back as it was, for the checks
-    // after this one.
-    await steps("pins-unhidden", [
-      tap({ id: "unhide-otto" }),
-      waitGone({ id: "hidden-toggle" }, 10_000),
-      scrollTo(tile, "UP"),
-      { longPressOn: tile },
-      waitFor("Unpin", 10_000),
-      tap("Unpin"),
-      waitGone(tile, 10_000),
-      see(row),
-    ]);
-
-    // Pinned on another of the person's devices, which the check's own client plays: the gateway
-    // keeps it for them, and Home shows it at once.
-    const other = await operator("Clawtrate pins check", ["operator.read", "operator.write"]);
-    onTestFinished(() => other.close());
-    const held = await other.request<{ entries?: Record<string, unknown> }>("users.prefs.get", {
-      keys: [SIDEBAR_PREF_KEY],
-    });
-    const before = held.entries?.[SIDEBAR_PREF_KEY] ?? null;
-    const rev = before === null ? 0 : (parseSidebar(before).rev ?? 0);
-    const arranged = (pins: string[], at: number) => ({
-      pins,
-      sections: [],
-      hidden: [],
-      order: [],
-      rev: at,
-    });
-    const keep = async (value: unknown, expected: unknown) => {
-      const answer = await other.request<{ status?: string }>("users.prefs.set", {
-        entries: { [SIDEBAR_PREF_KEY]: value },
-        expectedEntries: { [SIDEBAR_PREF_KEY]: expected },
-      });
-      expect(answer.status).toBe("ok");
-    };
-    let now: unknown = arranged(["pip"], rev + 1);
-    await keep(now, before);
-    try {
-      await steps("pins-other-device", [waitFor({ id: "pin-pip" }, 60_000), see(row)]);
-      await shoot("pins-other-device");
-      // Nothing pinned again, on Home too.
-      await keep(arranged([], rev + 2), now);
-      now = arranged([], rev + 2);
-      await steps("pins-other-device-undone", [waitGone({ id: "pin-pip" }, 60_000)]);
-    } finally {
-      // The gateway's record as it was before (none deletes it), so the next read-only session
-      // keeps its arrangement on the phone, as this one did.
-      await keep(before, now);
-    }
-  });
-
-  it("F-014: iPhone Home saves Pin and Unpin and reads back a pin whose reply was lost", async ({
-    annotate,
-  }) => {
-    const { read, keep } = await arrangementDevice("Clawtrate pin reader");
-    const before = await read();
-    const seeded = {
-      pins: [MAIN_BOT, "pip"],
-      sections: [{ name: "Planning", bots: ["marlow"] }],
-      hidden: ["main"],
-      order: ["marlow", "otto", "pip", MAIN_BOT],
-      rev: (parseSidebar(before).rev ?? 0) + 1,
-    };
-    const pinned = { ...seeded, pins: [...seeded.pins, "otto"], rev: seeded.rev + 1 };
-    const unpinned = { ...seeded, rev: seeded.rev + 2 };
-    const lastPin = { ...pinned, rev: seeded.rev + 3 };
-
-    let writes = 0;
-    let loseNext = false;
-    let lostId: string | undefined;
-    let droppedSuccess = false;
-    let mutedNotifications = 0;
-    let relaunching = false;
-    let readOnRelaunch: unknown;
-    const wire = await relay(env.gateway, {
-      fromPhone(frame) {
-        if (frame.type === "req" && frame.method === "users.prefs.set") {
-          writes++;
-          const entries = frame.params?.entries;
-          if (
-            loseNext &&
-            entries &&
-            typeof entries === "object" &&
-            Object.hasOwn(entries, SIDEBAR_PREF_KEY)
-          ) {
-            lostId = frame.id;
-            loseNext = false;
-          }
-        }
-        return null;
-      },
-      fromGateway(frame, method) {
-        const keys = frame.payload?.keys;
-        if (
-          lostId &&
-          !relaunching &&
-          frame.type === "event" &&
-          "event" in frame &&
-          frame.event === "users.prefs.changed" &&
-          Array.isArray(keys) &&
-          keys.includes(SIDEBAR_PREF_KEY)
-        ) {
-          // Keep the event sequence intact. Until relaunch, remove just the sidebar key so
-          // its notification cannot reconcile the phone before the write times out.
-          frame.payload!.keys = keys.filter((key) => key !== SIDEBAR_PREF_KEY);
-          mutedNotifications++;
-        }
-        if (frame.type !== "res" || !frame.ok || frame.payload?.status !== "ok") return;
-        if (lostId && frame.id === lostId && method === "users.prefs.set") {
-          droppedSuccess = true;
-          return false;
-        }
-        if (relaunching && method === "users.prefs.get") {
-          const entries = frame.payload.entries as Record<string, unknown> | undefined;
-          if (entries && Object.hasOwn(entries, SIDEBAR_PREF_KEY))
-            readOnRelaunch = entries[SIDEBAR_PREF_KEY];
-        }
-      },
-    });
-    onTestFinished(() => wire.close());
-    const front = await protectedFront(Number(new URL(wire.url).port));
-    onTestFinished(() => front.close());
-
-    const row = { id: "bot-otto" };
-    const tile = { id: "pin-otto" };
-    const choose = (from: typeof row, action: "Pin" | "Unpin"): Step[] => [
-      { longPressOn: from },
-      waitFor(action),
-      notSee("This device only"),
-      tap(action),
-    ];
-    const expectStored = async (expected: typeof seeded, count: number) => {
-      const record = await until("the phone's change on the reader's connection", async () => {
-        const value = await read();
-        return parseSidebar(value).rev === expected.rev ? value : null;
-      });
-      expect(record).toEqual(expected);
-      expect(writes).toBe(count);
-    };
-
-    await keep(seeded, before);
-    try {
-      await pairWritingPhone(front.url);
-      await steps("shared-pin", [
-        waitFor({ id: "pin-pip" }, 120_000),
-        see({ id: "section-Planning" }),
-        waitFor(row),
-        ...choose(row, "Pin"),
-        waitFor(tile),
-        notSee(row),
-      ]);
-      await expectStored(pinned, 1);
-      await shoot("shared-pin");
-      await steps("shared-unpin", [...choose(tile, "Unpin"), waitFor(row), notSee(tile)]);
-      await expectStored(unpinned, 2);
-      await shoot("shared-unpin");
-
-      loseNext = true;
-      await steps("shared-pin-lost-reply", [
-        ...choose(row, "Pin"),
-        waitFor(tile),
-        waitFor(
-          {
-            id: "task-notice-text",
-            text: lit(
-              "Couldn't confirm the change to Otto. Home shows what the gateway kept once it reconnects.",
-            ),
-          },
-          120_000,
-        ),
-        see(row),
-        notSee(tile),
-      ]);
-      expect(droppedSuccess).toBe(true);
-      await expectStored(lastPin, 3);
-
-      relaunching = true;
-      launch({ devGateway: front.url });
-      await steps("shared-pin-read-back", [
-        waitFor(tile, 120_000),
-        notSee(row),
-        see({ id: "pin-pip" }),
-        see({ id: "section-Planning" }),
-      ]);
-      expect(readOnRelaunch).toEqual(lastPin);
-      await expectStored(lastPin, 3);
-      await shoot("shared-pin-read-back");
-      await annotate(
-        `The gateway accepted all ${writes} phone preference writes. The relay dropped the third write's successful reply and removed the sidebar key from ${mutedNotifications} change notifications. Home returned Otto to a row with an unconfirmed notice. The relaunch read restored his tile.`,
-      );
-    } finally {
-      await keep(before, await read());
-    }
-  });
-
-  it("F-230 F-507: Add gateway offers setup codes and returns to Gateways", async () => {
-    const raw = Buffer.from(
-      JSON.stringify({
-        url: "wss://setup.example.test",
-        bootstrapToken: randomBytes(32).toString("base64url"),
-        // Maestro's start and its waits can take minutes before the paste (see the check above).
-        expiresAtMs: Date.now() + 540_000,
-      }),
-    ).toString("base64url");
-    await withSetupCode("add-gateway-code", raw, () =>
-      steps("add-gateway-code", [
-        ...openSavedGateways,
-        tap({ id: "add-gateway" }),
-        waitFor({ id: "add-gateway-choices" }),
-        see({ id: "scan-setup-code" }),
-        tap({ id: "paste-setup-code" }),
-        { longPressOn: { id: "setup-code-field" } },
-        waitFor("Paste"),
-        tap("Paste"),
-        waitFor({ id: "review-setup-code", enabled: true }),
-        tap({ id: "review-setup-code" }),
-        tap({ id: "cancel-setup-code" }),
-        waitFor({ id: "add-gateway-choices" }),
-        { swipe: { start: "1%,50%", end: "80%,50%", duration: 400 } },
-        waitFor({ id: "gateways" }),
-        notSee({ id: "saved-gateway-1" }),
-        tap({ id: "gateways-back" }),
-        waitFor({ id: "home" }),
-      ]),
-    );
-  });
-
-  it("F-230 F-389 F-390: on iPhone, add a gateway, switch back, and remove the other address", async () => {
-    const second = new Proxy(Number(new URL(env.gateway).port));
-    const address = await second.start();
-    try {
-      await steps("add-gateway", [
-        ...openSavedGateways,
-        tap({ id: "add-gateway" }),
-        waitFor({ id: "add-gateway-choices" }),
-        see({ id: "scan-setup-code" }),
-        see({ id: "paste-setup-code" }),
-        tap({ id: "connect-a-gateway", text: lit(SETUP_CODE_WORDS.advanced) }),
-        still,
-        ...typeAddress(address, env.token),
-        waitFor({ id: "home" }, 120_000),
-      ]);
-      await steps("switch-gateway", [
-        ...openSavedGateways,
-        see({ id: "saved-gateway-1", text: lit(`${address}. Connected. Open gateway options`) }),
-        tap({ id: "saved-gateway-0" }),
-        waitFor({ id: "home" }, 60_000),
-      ]);
-      await steps("remove-gateway", [
-        ...openSavedGateways,
-        see({ id: "saved-gateway-0", text: lit(`${gateway}. Connected. Open gateway options`) }),
-        { longPressOn: { id: "saved-gateway-1" } },
-        tap(lit("Remove")),
-        waitGone({ id: "saved-gateway-1" }, 20_000),
-        tap({ id: "gateways-back" }),
-        tap({ id: "settings-close" }),
-      ]);
-    } finally {
-      await second.stop();
-    }
-  });
-
-  it("F-526: name one saved gateway on iPhone, disconnect, relaunch and clear its name", async () => {
-    const name = "Print studio";
-    let receivedRosterRead = false;
-    let receivedRename = false;
-    const second = await relay(env.gateway, {
-      fromPhone(frame) {
-        if (frame.method === "agents.list") receivedRosterRead = true;
-        if (frame.method === "nameGateway" || JSON.stringify(frame).includes(name))
-          receivedRename = true;
-        return null;
-      },
-    });
-    const address = second.url;
-    const firstRow = { id: "saved-gateway-0" };
-    const secondRow = { id: "saved-gateway-1" };
-    const open = [...openSavedGateways, waitFor(firstRow)];
-    const edit = [
-      tap(secondRow),
-      tap(lit("Rename gateway…")),
-      waitFor({ id: "gateway-name-address", text: lit(address) }),
-    ];
-    try {
-      await steps("gateway-name-add", [
-        ...open,
-        tap({ id: "add-gateway" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(address, env.token),
-        waitFor({ id: "home" }, 120_000),
-        ...open,
-        see({ ...secondRow, text: lit(`${address}. Connected. Open gateway options`) }),
-      ]);
-      await shootPostures("gateways");
-      if (phonePosture === "iphone" && (await shoot())) {
-        try {
-          textSize("accessibility-extra-extra-extra-large");
-          await steps("gateways-largest-title", [
-            see({ id: "gateways-title", text: "Gateways" }),
-            see({ id: "gateways-back" }),
-          ]);
-          await shoot("gateways-largest-iphone");
-        } finally {
-          textSize("large");
-        }
-      }
-      await steps("gateway-name-edit", [...edit, typeInto("gateway-name-field", name)]);
-      await shootPostures("gateway-name");
-      if (phonePosture === "iphone" && (await shoot())) {
-        try {
-          textSize("accessibility-extra-extra-extra-large");
-          await steps("gateway-name-largest", [
-            "hideKeyboard",
-            scrollTo({ id: "gateway-name-save" }, "DOWN", LARGEST_TEXT_SCROLL_MS),
-            see({ id: "gateway-name-cancel", text: "Cancel" }),
-          ]);
-          await shoot("gateway-name-largest-iphone");
-        } finally {
-          textSize("large");
-        }
-      }
-      await steps("gateway-name-save", [
-        tap({ id: "gateway-name-save" }),
-        waitFor({
-          ...secondRow,
-          text: lit(`${name}. ${address}. Connected. Open gateway options`),
-        }),
-        see({ ...firstRow, text: lit(gateway) }),
-      ]);
-      await shoot("gateway-name-after");
-      await steps("gateway-name-disconnect", [
-        tap({ id: "gateways-back" }),
-        tap({ id: "gateway-details-back" }),
-        waitFor({ id: "gateway-details-open", text: lit(`${name}, Connected`) }),
-        tap({ id: "disconnect" }),
-        waitFor({ id: "gateway-details-open", text: lit(`${name}, Disconnected`) }),
-        ...gatewayDetails,
-        waitFor({ id: "reconnect", text: "Reconnect" }),
-      ]);
-      launch({ devGateway: gateway });
-      await steps("gateway-name-relaunch", [
-        waitFor({ id: "reconnect-saved", text: lit(`Reconnect to ${name}`) }),
-        tap({ id: "connect-gateways" }),
-        waitFor({ ...secondRow, text: lit(`${name}. Disconnected. Open gateway options`) }),
-        see({ ...firstRow, text: lit(gateway) }),
-        ...edit,
-        see({ id: "gateway-name-field", text: lit(name) }),
-        tap({ id: "gateway-name-field" }),
-        { eraseText: 80 },
-        tap({ id: "gateway-name-save" }),
-        waitFor({ ...secondRow, text: lit(`${address}. Disconnected. Open gateway options`) }),
-        tap({ id: "gateways-back" }),
-        waitFor({ id: "reconnect-saved", text: lit(`Reconnect to ${new URL(address).host}`) }),
-      ]);
-      // Return to the suite's original address and leave its pairing in place.
-      await steps("gateway-name-original", [
-        tap({ id: "connect-gateways" }),
-        tap(firstRow),
-        waitFor({ id: "home" }, 120_000),
-        ...open,
-        see({ ...firstRow, text: lit(`${gateway}. Connected. Open gateway options`) }),
-        { longPressOn: secondRow },
-        tap(lit("Remove")),
-        waitGone(secondRow),
-        tap({ id: "gateways-back" }),
-        tap({ id: "settings-close" }),
-        waitFor({ id: "home" }),
-      ]);
-      expect(receivedRosterRead).toBe(true);
-      expect(receivedRename).toBe(false);
-    } finally {
-      await second.close();
-    }
-  });
-
-  it("on iPhone, Use another gateway lets go: connected to it again, a task read before is unread again (#1200)", async () => {
-    const { key, title } = await gatewayTask("pip", "Forget reads");
-    await inject(key, "A note to read before forgetting.");
-    await gatewayCall("sessions.patch", { key, unread: true });
-    const row = (unread: boolean) => ({
-      id: `task-${lit(key)}`,
-      text: `${lit(title)}${unread ? ", unread" : ""}${ROW_TIME}`,
-    });
-    try {
-      // Read on this read-only connection, kept on the phone: the gateway still calls it unread.
-      await steps("forget-reads-read", [
-        ...openBotTasks("pip"),
-        waitFor({ id: "bot-tasks-pip" }, 20_000),
-        waitFor(row(true), 60_000),
-        tap(row(true)),
-        waitFor("A note to read before forgetting\\.", 60_000),
-        tap({ id: "back" }),
-        waitFor(row(false), 20_000),
-        ...backToBots(),
-        waitFor({ id: "home" }, 20_000),
-      ]);
-      // Forgotten, and connected again with the device token it kept: unread again.
-      await steps("forget-reads-again", [
-        tap({ id: "settings-button" }),
-        waitFor({ id: "settings" }, 20_000),
-        scrollTo({ id: "forget" }, "DOWN", SETTINGS_SCROLL_MS),
-        tap({ id: "forget" }),
-        waitFor(lit("Use another gateway?")),
-        tap(lit("Use another gateway")),
-        ...typeAddress(gateway, env.token),
-        waitFor({ id: "home" }, 120_000),
-        ...openBotTasks("pip"),
-        waitFor({ id: "bot-tasks-pip" }, 20_000),
-        waitFor(row(true), 60_000),
-        ...backToBots(),
-        waitFor({ id: "home" }, 20_000),
-      ]);
-    } finally {
-      await gatewayCall("sessions.delete", { key, deleteTranscript: true }).catch(() => {});
-    }
-  });
-
   it(
     "on the engine: F-235: on iPhone, Settings names each limit in the app's words, not the agent's own",
     { tags: ["engine"] },
@@ -2373,889 +1101,6 @@ describe("the iOS app", () => {
       ]);
     },
   );
-
-  it("F-664: iPhone Settings puts connection facts behind the gateway row", async () => {
-    const summary = {
-      id: "gateway-details-open",
-      text: lit(`${new URL(gateway).hostname}, Connected`),
-    };
-    await steps("settings-rows", [
-      ...openSettings,
-      see(summary),
-      see({ id: "disconnect" }),
-      see({ id: "forget", text: lit("Use another gateway") }),
-      tap({ id: "forget" }),
-      waitFor(lit("Use another gateway?")),
-      tap(lit("Cancel")),
-      waitFor(summary),
-      scrollTo({ id: "usage-open" }, "DOWN", SETTINGS_SCROLL_MS),
-      scrollTo(
-        { id: "bubbles-open", text: lit("Your messages, Accent") },
-        "DOWN",
-        SETTINGS_SCROLL_MS,
-      ),
-      scrollTo({ id: "conversation-open" }, "DOWN", SETTINGS_SCROLL_MS),
-      scrollTo({ id: "licenses-open" }, "DOWN", SETTINGS_SCROLL_MS),
-      "scroll",
-      see({ id: "settings-version" }),
-      notSee({ id: "gateway-address" }),
-      notSee({ id: "gateway-device-id" }),
-      notSee({ id: "granted-scopes" }),
-      notSee({ id: "gateway-version" }),
-      notSee({ id: "show-thinking" }),
-      notSee({ id: "show-commands" }),
-      scrollTo(summary, "UP", SETTINGS_SCROLL_MS),
-    ]);
-    if (phonePosture === "iphone") {
-      const boxes = await layout();
-      const title = boxes.get("settings-title")![0]!;
-      const close = boxes.get("settings-close")![0]!;
-      const card = boxes.get(summary.id)![0]!;
-      expect(Math.abs(title.x1 - card.x1)).toBeLessThanOrEqual(2);
-      expect(Math.abs(close.x2 - card.x2)).toBeLessThanOrEqual(2);
-    }
-    await shootPostures("settings");
-    await steps("settings-gateway-details", [
-      ...gatewayDetails,
-      see({ id: "gateways-open" }),
-      see({ id: "gateway-address", text: lit(addressWords(gateway)) }),
-      see({ id: "gateway-state-text", text: "Connected" }),
-      notSee({ id: "cleartext" }),
-      scrollTo(
-        { id: "gateway-version", text: "OpenClaw .+ · protocol [0-9]+" },
-        "DOWN",
-        SETTINGS_SCROLL_MS,
-      ),
-      scrollTo({ id: "gateway-device", text: "Clawtrate iPhone" }, "DOWN", SETTINGS_SCROLL_MS),
-      scrollTo({ id: "gateway-device-id", text: "[a-f0-9]{8}" }, "DOWN", SETTINGS_SCROLL_MS),
-      see({ id: "gateway-device-copy", text: "Copy device ID" }),
-      tap({ id: "gateway-device-copy" }),
-    ]);
-    await until("the full device ID to be copied", async () => pasteboard() === deviceId);
-    await shootPostures("gateway-details");
-    await steps("settings-gateway-forget", [
-      scrollTo({ id: "granted-scopes", text: "operator\\.read" }, "DOWN", SETTINGS_SCROLL_MS),
-      see(lit(scopeWords("operator.read"))),
-      scrollTo({ id: "settings-access", text: lit("Read-only") }, "DOWN", SETTINGS_SCROLL_MS),
-      scrollTo({ id: "gateway-forget" }, "DOWN", SETTINGS_SCROLL_MS),
-      tap({ id: "gateway-forget", text: "Forget" }),
-      waitFor(lit("Forget?")),
-      tap(lit("Cancel")),
-      waitFor({ id: "gateway-details" }),
-    ]);
-    await shootPostures("gateway-forget");
-    await steps("settings-gateway-back", [
-      tap({ id: "gateway-details-back" }),
-      waitFor(summary),
-      tap({ id: "settings-close" }),
-      waitFor({ id: "home" }),
-    ]);
-  });
-
-  it("on iPhone, Settings shows gateway details: licenses, Disconnect, Reconnect, reinstall and Forget", async ({
-    annotate,
-  }) => {
-    await steps("settings", [
-      ...openSettings,
-      ...gatewayDetails,
-      see({ id: "gateway-address", text: lit(addressWords(gateway)) }),
-      notSee({ id: "cleartext" }),
-      scrollTo({ id: "granted-scopes", text: "operator\\.read" }, "DOWN", SETTINGS_SCROLL_MS),
-      tap({ id: "gateway-details-back" }),
-      waitFor({ id: "settings" }, 20_000),
-    ]);
-    await shoot("settings");
-    await steps("licenses", [
-      scrollTo({ id: "licenses-open" }, "DOWN", SETTINGS_SCROLL_MS),
-      // The sheet's last row: Maestro calls it visible while it is still half below the sheet's
-      // edge, where a tap opens nothing. One more scroll goes to the end (#1275).
-      "scroll",
-      tap({ id: "licenses-open" }),
-      waitFor({ id: "licenses" }, 20_000),
-      see("Figtree"),
-      see("(?s).*SIL OPEN FONT LICENSE Version 1\\.1.*"),
-    ]);
-    await shootPostures("licenses");
-    await steps("licenses-next", [
-      // Figtree's whole license comes first: five swipes, each taking seconds
-      // more on a slow runner.
-      scrollTo({ text: "JetBrains Mono" }, "DOWN", 180_000),
-    ]);
-    await steps("licenses-back", [
-      tap({ id: "licenses-back" }),
-      waitFor({ id: "settings" }, 20_000),
-      tap({ id: "settings-close" }),
-      waitFor({ id: "home" }, 20_000),
-    ]);
-
-    // The words iOS shows when it asks for the local network are the app's own.
-    const config = JSON.parse(readFileSync(join(import.meta.dirname, "../app.json"), "utf8")) as {
-      expo: { ios: { infoPlist: Record<string, string> } };
-    };
-    expect(infoPlist("NSLocalNetworkUsageDescription")).toBe(
-      config.expo.ios.infoPlist.NSLocalNetworkUsageDescription,
-    );
-
-    await steps("disconnect", [
-      tap({ id: "settings-button" }),
-      waitFor({ id: "settings" }, 20_000),
-      tap({ id: "disconnect" }),
-      waitFor({ id: "gateway-details-open", text: ".*, Disconnected" }, 30_000),
-      ...gatewayDetails,
-      see({ id: "reconnect" }),
-      tap({ id: "settings-close" }),
-      waitFor({ id: "status-strip-text", text: "Disconnected.*" }, 30_000),
-      see({ id: "status-strip-action", text: "Reconnect" }),
-      see({ id: "connection-dot-disconnected" }),
-      see({ id: "bot-otto" }),
-    ]);
-    // Disconnected keeps the pairing: the gateway still has the device, and Reconnect connects it.
-    expect((await devices()).paired.some((d) => d.deviceId === deviceId)).toBe(true);
-    // A hosted runner can take more than a minute to connect again (#611), so the wait is three.
-    const upgrades = () => proxy.requests.filter((request) => request.upgrade);
-    const sockets = upgrades().length;
-    const tapped = Date.now();
-    const bound = 60_000;
-    // Then it settles: the strip goes and the dot stays connected. Reconnect opened
-    // one socket that got the gateway's hello, and no other since, so nothing dropped and
-    // reconnected. On a slow hosted runner the app can give up on several connects the gateway
-    // hasn't answered and open another each time (#611, #1032), so up to three such abandoned
-    // connects before it are allowed: none of them dropped. #678's run had two. The 180 s wait
-    // is Maestro's wait for the connected dot and only limits how long they can go on; the list is
-    // read after the wait of up to 120 s for the strip to go. Neither bounds how many, so the rule
-    // caps them, and a fourth fails as a retry storm. Two that each got hello are a drop and a
-    // reconnect, and fail. The list is logged either way, and the run's report (a notice in the
-    // job's log) says how many there were and how many with hello closed, so a rising rate shows.
-    // A failure, of the steps too, says which side closed each one, as the proxy saw it, and adds
-    // the app's own lines about its connection since the tap, read in a minute at most (#1145).
-    const opened = await reconnecting(
-      async () => {
-        await steps("reconnect", [
-          tap({ id: "status-strip-action", text: "Reconnect" }),
-          waitFor({ id: "connection-dot-connected" }, 180_000),
-        ]);
-        await steps("reconnect-settles", [
-          waitGone({ id: "status-strip" }, 120_000),
-          see({ id: "connection-dot-connected" }),
-        ]);
-      },
-      () => upgrades().slice(sockets),
-      tapped,
-      () => appLogRecords(Math.ceil((Date.now() - tapped) / 1000), bound),
-      annotate,
-      bound,
-    );
-    console.log(`WebSockets since Reconnect was tapped:\n${opened}`);
-
-    // Deleted and installed again, the app does not walk back into the gateway:
-    // it offers it, and the same device reconnects when asked.
-    reinstall();
-    launch({ devGateway: gateway });
-    await steps("reinstalled", [
-      waitFor({ id: "welcome" }, 60_000),
-      notSee({ id: "home" }),
-      see({
-        id: "reconnect-saved",
-        text: lit(CONNECT_WORDS.reconnectTo(hostOf(gateway))),
-      }),
-    ]);
-    await shoot("reinstalled");
-    // Opened a second time before any choice, it still offers and does not reconnect.
-    const before = proxy.connections;
-    launch({ devGateway: gateway });
-    await steps("reinstalled-again", [
-      waitFor({ id: "welcome" }, 60_000),
-      notSee({ id: "home" }),
-      see({
-        id: "reconnect-saved",
-        text: lit(CONNECT_WORDS.reconnectTo(hostOf(gateway))),
-      }),
-    ]);
-    expect(proxy.connections - before).toBe(0);
-    await steps("reconnect-saved", [
-      tap({ id: "reconnect-saved" }),
-      waitFor({ id: "home" }, 90_000),
-      waitFor({ id: "connection-dot-connected" }, 60_000),
-    ]);
-
-    await steps("forget", [
-      ...openSettings,
-      ...gatewayDetails,
-      scrollTo({ id: "gateway-forget" }, "DOWN", SETTINGS_SCROLL_MS),
-      tap({ id: "gateway-forget" }),
-      waitFor(lit("Forget?")),
-      tap(lit("Forget")),
-      waitFor({ id: "address-field" }, 30_000),
-    ]);
-    // Opened again, the app remembers no gateway; Welcome's foot names only the app. The gateway's list below shows it is still the same device.
-    launch({ devGateway: gateway });
-    await steps("forgotten", [
-      waitFor({ id: "welcome" }, 60_000),
-      notSee({ id: "reconnect-saved" }),
-      see({ id: "connect-foot", text: "^Clawtrate [^ ]+$" }),
-    ]);
-    // Through the whole session the device asked for nothing but read.
-    const listed = await devices();
-    expect(listed.paired.find((d) => d.deviceId === deviceId)?.scopes).toEqual(["operator.read"]);
-    expect(listed.pending.filter((r) => r.deviceId === deviceId)).toEqual([]);
-  });
-  it("on iPhone, a paired gateway that repeats both of this device's tokens: bots, tasks, gateway details, accessible names, logs and files hide both", async ({
-    annotate,
-  }) => {
-    const since = Date.now();
-    const tokens = [env.token, ""];
-    const version = "2026.10.6-simulator-echo";
-    let echoing = false;
-    let echoedVersion = false;
-    const upstream = new Set<WebSocket>();
-    const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
-    await new Promise((resolve) => server.once("listening", resolve));
-    const url = `ws://127.0.0.1:${(server.address() as { port: number }).port}`;
-    // A loopback relay to the checks' gateway that, once asked, writes both tokens into
-    // the server's version, Otto's name and label, and the title of Otto's disk task.
-    server.on("connection", (phone) => {
-      const gateway = new WebSocket(env.gateway);
-      upstream.add(gateway);
-      gateway.on("close", () => {
-        upstream.delete(gateway);
-        phone.close();
-      });
-      gateway.on("error", () => phone.close());
-      phone.on("close", () => gateway.terminate());
-      phone.on("error", () => gateway.terminate());
-      phone.on("message", (data) => {
-        if (gateway.readyState === WebSocket.OPEN) gateway.send(String(data));
-        else gateway.once("open", () => gateway.send(String(data)));
-      });
-      gateway.on("message", (data) => {
-        const reply = JSON.parse(String(data)) as EchoFrame;
-        const issued = reply.payload?.auth?.deviceToken;
-        if (issued) tokens[1] = issued;
-        if (echoing && reply.ok) {
-          const both = `${tokens[0]} ${tokens[1]}`;
-          if (reply.payload?.server) {
-            reply.payload.server.version = `${version} ${both}`;
-            echoedVersion = true;
-          }
-          const otto = reply.payload?.agents?.find((agent) => agent.id === "otto");
-          if (otto?.identity) {
-            otto.identity.name = `Otto ${tokens[0]}`;
-            otto.identity.theme = `Echo ${tokens[1]}`;
-          }
-          const rows = reply.payload?.list?.sessions ?? reply.payload?.sessions;
-          const row = rows?.find((item) => item.key === "agent:otto:disk-space");
-          if (row) row.label = `Disk ${both}`;
-        }
-        if (phone.readyState === WebSocket.OPEN) phone.send(JSON.stringify(reply));
-      });
-    });
-    const scan = async () => {
-      const text = await screenText();
-      return tokens.map((token) => text.includes(token));
-    };
-    try {
-      launch({ fresh: true, devGateway: url });
-      await steps("echo-connect", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      devGateway("approve");
-      await steps("echo-paired", [waitFor({ id: "bot-otto" }, 120_000)]);
-      expect(tokens.every((token) => token !== "")).toBe(true);
-      // The gateway starts repeating them; the app reconnects in the same process and reads them.
-      echoing = true;
-      for (const phone of server.clients) phone.terminate();
-      await steps("echo-home", [
-        waitFor({ id: "bot-otto", text: `Otto ${lit(REDACTED)}.*` }, 120_000),
-      ]);
-      expect(await scan()).toEqual([false, false]);
-      expect(echoedVersion).toBe(true);
-      await steps("echo-settings", [
-        ...openSettings,
-        ...gatewayDetails,
-        scrollTo(
-          {
-            id: "gateway-version",
-            text: `${lit(`OpenClaw ${version} ${REDACTED} ${REDACTED} · protocol `)}\\d+`,
-          },
-          "DOWN",
-          SETTINGS_SCROLL_MS,
-        ),
-      ]);
-      expect(await scan()).toEqual([false, false]);
-      await steps("echo-tasks", [
-        tap({ id: "settings-close" }),
-        waitFor({ id: "bot-otto" }),
-        ...openBotTasks("otto"),
-        waitFor({ id: "bot-tasks-otto" }),
-        waitFor({ id: `task-${lit("agent:otto:disk-space")}` }),
-      ]);
-      expect(await scan()).toEqual([false, false]);
-      await steps("echo-chat", [
-        tap({ id: `task-${lit("agent:otto:disk-space")}` }),
-        waitFor({ id: "task-line", text: `Disk ${lit(REDACTED)}.*` }, 60_000),
-      ]);
-      expect(await scan()).toEqual([false, false]);
-      const log = timedAppLog(
-        Math.ceil((Date.now() - since) / 1000) + 30,
-        APP_LOG_TOTAL_MS,
-        (line) => void annotate(line),
-      );
-      // F-001 checks that the same log reader sees a known app warning at Info.
-      expectNoLogTokens(log, ...tokens);
-      expect(containerHits(tokens)).toEqual([0, 0]);
-    } finally {
-      for (const phone of server.clients) phone.terminate();
-      for (const socket of upstream) socket.terminate();
-      await closeWithin(new Promise<void>((resolve) => server.close(() => resolve())));
-    }
-  });
-  it("on iPhone, a bot whose tasks the gateway failed to send claims no count on Home and says so in its list, the strip opens the gateway's message whole on screen at the largest text size, and nothing says offline; sent an empty list, the list says it has none; a task whose live updates couldn't start says so with Try again in its chat and after a drop in the strip, until a retry works", async () => {
-    let mode: "fail" | "empty" | "live" | "pass" = "fail";
-    let failed = 0;
-    let notLive = 0;
-    // The app reads a task list the gateway may answer if asked again (an `UNAVAILABLE` with no
-    // reason) READ_AGAIN_TRIES more times, then once more on the gateway's next event, which
-    // arms no other read: with every task list failing, the count ends there.
-    const FAILED_READS = 1 + READ_AGAIN_TRIES + 1;
-    // A task's live subscription, refused the same way, is asked as many more times.
-    const SUBSCRIBES = 1 + READ_AGAIN_TRIES;
-    // The gateway's own words, with a control character in them and longer than the strip shows.
-    const GATEWAY_WORDS = `The task list is not available\u0007 right now. ${"The gateway is still starting its agent databases. ".repeat(14)}`;
-    const SHOWN = detailText(`Could not load tasks: ${GATEWAY_WORDS}`);
-    const refused = (id: string, message: string): RelayFrame => ({
-      type: "res",
-      id,
-      ok: false,
-      error: { code: "UNAVAILABLE", message },
-    });
-    // Two tasks of the check's own: one with nothing in it, which the relay keeps empty, and one
-    // with a message the gateway added.
-    const empty = await gatewayTask("otto", "Live updates empty");
-    const noted = await gatewayTask("otto", "Live updates noted");
-    const NOTE = "The backup drive is at 80 percent.";
-    const LATER = "The backup finished.";
-    await inject(noted.key, NOTE);
-    const emptyReads = new Set<string>();
-    const proxy = await relay(env.gateway, {
-      fromPhone: (frame) => {
-        if (!frame.id) return null;
-        // Every task list fails until the switch below, as a gateway that stays unavailable would.
-        if (mode === "fail" && frame.method === "sessions.subscribe") {
-          failed += 1;
-          return refused(frame.id, GATEWAY_WORDS);
-        }
-        // Later, every task's live updates fail to start, until the last switch.
-        if (mode === "live" && frame.method === "sessions.messages.subscribe") {
-          notLive += 1;
-          return refused(frame.id, "Live updates are not available");
-        }
-        const params = (frame as { params?: { sessionKey?: string } }).params;
-        if (frame.method === "chat.history" && params?.sessionKey === empty.key)
-          emptyReads.add(frame.id);
-        return null;
-      },
-      fromGateway: (frame, method) => {
-        if (!frame.ok || !frame.payload) return;
-        // The empty task's history is empty, whatever the gateway keeps for a new task. A request
-        // id names one request on one connection: the set is cleared at each drop.
-        if (frame.id !== undefined && emptyReads.delete(frame.id))
-          Object.assign(frame.payload, { messages: [], hasMore: false });
-        // After the first switch, every task list the gateway sends is empty.
-        if (mode !== "empty") return;
-        if (method === "sessions.subscribe")
-          frame.payload.list = { ...(frame.payload.list as object), sessions: [], hasMore: false };
-        if (method === "sessions.list")
-          Object.assign(frame.payload, { sessions: [], hasMore: false });
-      },
-    });
-    /** Only the connection says offline: on a live connection, nothing on screen does. */
-    const nothingOffline = [notSee(".*Offline.*"), notSee(".*Reconnecting.*")];
-    try {
-      launch({ fresh: true, devGateway: proxy.url });
-      await steps("tasks-fail-connect", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(proxy.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      devGateway("approve");
-      // The tries take about 15 seconds before the failure shows; the wait covers them.
-      await steps("tasks-failed-home", [
-        // Spoken with its job tag (and its time, if one shows): "Otto, operations".
-        waitFor({ id: "bot-otto", text: "Otto(, .*)?" }, 120_000),
-        waitFor({ id: "bot-preview-otto", text: lit(TASKS_FAILED) }, 120_000),
-        notSee(".*, 0 tasks.*"),
-      ]);
-      // The gateway's next event (a tick comes at least every 30 seconds) makes the last read.
-      await until("the next event's read", async () => failed >= FAILED_READS, 90_000);
-      await new Promise((resolve) => setTimeout(resolve, 2_000));
-      expect(failed).toBe(FAILED_READS);
-      await steps("tasks-failed-home-after", [
-        see({ id: "bot-preview-otto", text: lit(TASKS_FAILED) }),
-        notSee(".*, 0 tasks.*"),
-      ]);
-      // The strip says what failed, and not that the gateway wasn't ready: its answer gave no
-      // reason. The connection is up, and only it may say otherwise.
-      // VoiceOver reads the strip's whole state, the phone showing its shorter words.
-      await steps("tasks-failed-strip", [
-        see({ id: "status-strip-text", text: lit("Couldn't load bots and tasks") }),
-        notSee(`.*${lit(DISCOVERY_NOT_READY)}.*`),
-        see({ id: "status-strip-action", text: "Retry now" }),
-        see({ id: "settings-button", text: lit("Settings. Gateway connected.") }),
-        see({ id: "connection-dot-connected" }),
-        ...nothingOffline,
-        notSee({ id: "status-strip-detail" }),
-      ]);
-      // The chevron's touch reaches 44 points: a tap just inside its top edge, above the 34-point
-      // strip, opens the message, and one just inside its bottom edge, below it, closes it.
-      const closedAt = await layout();
-      const pill = closedAt.get("status-strip")![0]!;
-      const chevron = closedAt.get("status-strip-detail-toggle")![0]!;
-      const x = Math.round((chevron.x1 + chevron.x2) / 2);
-      const above = Math.floor(chevron.y1 - DETAIL_TOGGLE_SLOP.top + 2);
-      const below = Math.ceil(chevron.y2 + DETAIL_TOGGLE_SLOP.bottom - 2);
-      expect(pill.y2 - pill.y1).toBeLessThanOrEqual(STRIP_HEIGHT + 1);
-      expect(above).toBeLessThan(pill.y1);
-      expect(below).toBeGreaterThan(pill.y2);
-      await steps("tasks-failed-strip-open-at-edge", [
-        ...tapUntilShown(
-          { point: `${x},${above}` },
-          { id: "status-strip-detail-text" },
-          "open the gateway's message at its touch's top",
-        ),
-        // Cleaned and bounded: the control character gone, the end cut with an ellipsis.
-        waitFor({ id: "status-strip-detail-text", text: `${lit(SHOWN.slice(0, 80))}.*…` }, 20_000),
-        see({ id: "status-strip-detail-toggle" }),
-      ]);
-      const panelAt = (await layout()).get("status-strip-detail")![0]!;
-      expect(below).toBeLessThan(panelAt.y1);
-      await steps("tasks-failed-strip-close-at-edge", [
-        ...tapUntilGone(
-          { point: `${x},${below}` },
-          { id: "status-strip-detail" },
-          "close the gateway's message at its touch's bottom",
-        ),
-        ...tapUntilShown(
-          { id: "status-strip-detail-toggle" },
-          { id: "status-strip-detail-text" },
-          "open the gateway's message again",
-        ),
-      ]);
-      const opened = await layout();
-      expect(opened.get("status-strip-detail-text")![0]!.text.length).toBeLessThanOrEqual(
-        DETAIL_SHOWN_CHARS,
-      );
-      expect(opened.get("status-strip")![0]!.text).not.toContain("task list");
-      await shoot("tasks-failed-strip-message");
-      // At the largest text size the open message stays whole on screen, scrolling within.
-      textSize("accessibility-extra-extra-extra-large");
-      try {
-        await until(
-          "the strip at the largest size",
-          async () => {
-            const strip = (await layout()).get("status-strip")?.[0];
-            return strip && strip.y2 - strip.y1 > 44 ? true : null;
-          },
-          60_000,
-        );
-        const largest = await layout();
-        const panel = largest.get("status-strip-detail")![0]!;
-        const home = largest.get("home")![0]!;
-        expect(panel.x1).toBeGreaterThanOrEqual(0);
-        expect(panel.y1).toBeGreaterThanOrEqual(0);
-        expect(panel.x2).toBeLessThanOrEqual(home.x2 + 1);
-        expect(panel.y2).toBeLessThanOrEqual(home.y2);
-        // The message is longer than that, so it scrolls in a panel at most 40% of the screen.
-        expect(panel.y2 - panel.y1).toBeLessThanOrEqual(home.y2 * 0.4 + 1);
-        await shoot("tasks-failed-strip-message-largest");
-      } finally {
-        textSize("large");
-      }
-      await steps("tasks-failed-list", [
-        ...openBotTasks("otto"),
-        waitFor({ id: "bot-tasks-otto" }),
-        see(lit(TASKS_FAILED)),
-        notSee(lit(TASK_WORDS.loading)),
-        notSee(lit(TASK_WORDS.none)),
-        ...nothingOffline,
-      ]);
-      // Connected again, the gateway sends the list, and it is empty.
-      mode = "empty";
-      emptyReads.clear();
-      proxy.drop();
-      await steps("tasks-empty-list", [
-        waitFor({ id: "bot-tasks-otto" }),
-        waitFor(lit(TASK_WORDS.none), 120_000),
-        see(lit(noTasksBody("Otto"))),
-        notSee(lit(TASKS_FAILED)),
-      ]);
-      // Nothing failed after the switch.
-      expect(failed).toBe(FAILED_READS);
-
-      // Connected again, the lists load, but no task's live updates start.
-      mode = "live";
-      emptyReads.clear();
-      proxy.drop();
-      await steps("live-updates-list", [
-        waitFor({ id: `task-${lit(noted.key)}` }, 120_000),
-        waitFor({ id: `task-${lit(empty.key)}` }, 20_000),
-      ]);
-      // A task with nothing in it says it as the desktop's empty state does, after core's tries.
-      let before = notLive;
-      await steps("live-updates-empty", [
-        tap({ id: `task-${lit(empty.key)}` }),
-        waitFor(lit(CONVERSATION_WORDS.liveNotStarted), 90_000),
-        see(lit(LIVE_UPDATES_NOT_STARTED)),
-        see({ id: "chat-try-again", text: lit(CONVERSATION_WORDS.tryAgain) }),
-        notSee({ id: "status-strip" }),
-        ...nothingOffline,
-      ]);
-      expect(notLive - before).toBeGreaterThanOrEqual(SUBSCRIBES);
-      await shoot("live-updates-empty");
-      // A task with a message shows it, with the words and Try again above it.
-      before = notLive;
-      await steps("live-updates-note", [
-        tap({ id: "back" }),
-        waitFor({ id: `task-${lit(noted.key)}` }, 20_000),
-        tap({ id: `task-${lit(noted.key)}` }),
-        waitFor({ id: "refresh-note" }, 90_000),
-        see(lit(LIVE_UPDATES_NOT_STARTED)),
-        see({ id: "refresh-try-again", text: lit(CONVERSATION_WORDS.tryAgain) }),
-        see(lit(NOTE)),
-        notSee({ id: "status-strip" }),
-        ...nothingOffline,
-      ]);
-      expect(notLive - before).toBeGreaterThanOrEqual(SUBSCRIBES);
-      await shoot("live-updates-note");
-      // Try again while the live updates still fail: the note keeps its words and says it is
-      // retrying until core's tries end, then offers Try again once more.
-      before = notLive;
-      await steps("live-updates-note-retry", [
-        tap({ id: "refresh-try-again", text: lit(CONVERSATION_WORDS.tryAgain) }),
-        waitFor({ id: "refresh-try-again", text: lit(CONVERSATION_WORDS.retrying) }, 10_000),
-        see(lit(LIVE_UPDATES_NOT_STARTED)),
-        see(lit(NOTE)),
-        waitFor({ id: "refresh-try-again", text: lit(CONVERSATION_WORDS.tryAgain) }, 90_000),
-      ]);
-      expect(notLive - before).toBe(SUBSCRIBES);
-      // After a drop the strip says it, and the note leaves it to the strip.
-      before = notLive;
-      emptyReads.clear();
-      proxy.drop();
-      await steps("live-updates-strip", [
-        waitFor(
-          {
-            id: "status-strip-text",
-            text: `Couldn't sync this task · ${lit(LIVE_UPDATES_NOT_STARTED)}`,
-          },
-          120_000,
-        ),
-        see({ id: "status-strip-action", text: lit(CONVERSATION_WORDS.tryAgain) }),
-        notSee({ id: "refresh-note" }),
-        see(lit(NOTE)),
-      ]);
-      // The reconnect's own read of the task tried its live updates again, and they failed.
-      await until("the reconnect's tries", async () => notLive - before >= SUBSCRIBES, 60_000);
-      await steps("live-updates-strip-after", [
-        see({ id: "status-strip-text", text: `Couldn't sync this task.*` }),
-        notSee({ id: "refresh-note" }),
-        ...nothingOffline,
-      ]);
-      await shoot("live-updates-strip");
-      // The strip's Try again says it is retrying; pressed again meanwhile, it asks nothing more.
-      before = notLive;
-      await steps("live-updates-strip-retrying", [
-        tap({ id: "status-strip-action", text: lit(CONVERSATION_WORDS.tryAgain) }),
-        waitFor({ id: "status-strip-action", text: lit(CONVERSATION_WORDS.retrying) }, 10_000),
-        see({ id: "status-strip-text", text: `Couldn't sync this task.*` }),
-        tap({ id: "status-strip-action", text: lit(CONVERSATION_WORDS.retrying) }),
-        waitFor({ id: "status-strip-action", text: lit(CONVERSATION_WORDS.tryAgain) }, 90_000),
-      ]);
-      expect(notLive - before).toBe(SUBSCRIBES);
-      // The gateway takes the subscription now: Try again starts the live updates, the words go,
-      // and what the gateway adds shows in the chat.
-      mode = "pass";
-      await steps("live-updates-retry", [
-        tap({ id: "status-strip-action", text: lit(CONVERSATION_WORDS.tryAgain) }),
-        waitGone({ id: "status-strip" }, 60_000),
-        notSee({ id: "refresh-note" }),
-        notSee(`.*${lit(LIVE_UPDATES_NOT_STARTED)}.*`),
-      ]);
-      await inject(noted.key, LATER);
-      await steps("live-updates-live", [
-        waitFor(lit(LATER), 60_000),
-        notSee({ id: "refresh-note" }),
-        notSee({ id: "status-strip" }),
-      ]);
-      await shoot("live-updates-live");
-    } finally {
-      await proxy.close();
-      for (const task of [empty, noted])
-        await gatewayCall("sessions.delete", { key: task.key, deleteTranscript: true }).catch(
-          () => {},
-        );
-    }
-  });
-  it("on iPhone, long names: a long pinned name is whole in its tile's accessible name, and at the largest text size takes more than one line, breaking only at a space", async () => {
-    // The long name has one word longer than a line at the largest size: it ends in "…" there.
-    const LONG_PIN = "Pip, the planner of weekend trips, errands and dinners";
-    // A short name in the same place, one line at any size: the control.
-    const names: Record<string, string> = { pip: LONG_PIN, marlow: "Mo" };
-    const proxy = await relay(env.gateway, {
-      // Pip and Marlow are pinned, as the gateway would keep it for its user.
-      fromPhone: (frame) =>
-        frame.method === "users.prefs.get" && frame.id
-          ? {
-              type: "res",
-              id: frame.id,
-              ok: true,
-              payload: {
-                status: "ok",
-                entries: { "clawtrate.sidebar": { pins: ["pip", "marlow"] } },
-              },
-            }
-          : null,
-      fromGateway: (frame, method) => {
-        if (!frame.ok || !frame.payload || method !== "agents.list") return;
-        for (const agent of (frame.payload.agents ?? []) as Array<{
-          id: string;
-          identity?: { name?: string };
-        }>)
-          if (agent.identity && names[agent.id]) agent.identity.name = names[agent.id]!;
-      },
-    });
-    /** Each element's height, and that it holds the whole string. */
-    const heightOf = async (id: string, whole: string) => {
-      const view = (await layout()).get(id)?.[0];
-      expect(view?.text).toBe(whole);
-      return view!.y2 - view!.y1;
-    };
-    try {
-      launch({ fresh: true, devGateway: proxy.url });
-      await steps("long-connect", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(proxy.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      devGateway("approve");
-      await steps("long-home", [waitFor({ id: "pin-pip" }, 120_000)]);
-      // At the usual size the accessible name is whole, whatever the tile shows.
-      expect((await layout()).get("pin-pip")?.[0]?.text.startsWith(`${LONG_PIN}, `)).toBe(true);
-      textSize("accessibility-extra-extra-extra-large");
-      await steps("long-home-largest", [
-        // The long pinned name can be taller than the screen: its short neighbour brings the
-        // row of tiles into view, and the layout reads both.
-        scrollTo({ id: "pin-name-marlow" }, "UP", LARGEST_TEXT_SCROLL_MS),
-      ]);
-      // Wait for the tiles to take the new size.
-      await until("the pinned names at the largest size", async () => {
-        const at = await layout();
-        const long = at.get("pin-name-pip")?.[0];
-        const short = at.get("pin-name-marlow")?.[0];
-        return long && short && long.y2 - long.y1 > 1.8 * (short.y2 - short.y1) ? true : null;
-      });
-      const pin = await heightOf("pin-name-pip", LONG_PIN);
-      expect(pin).toBeGreaterThan(1.8 * (await heightOf("pin-name-marlow", "Mo")));
-      await shoot("home-long-largest");
-    } finally {
-      textSize("large");
-      await proxy.close();
-    }
-  });
-
-  it(
-    "F-535: on iPhone, a generated picture and a picture sent with the message tool appear with their messages, and a failed download can be retried",
-    { tags: ["bot-pictures"] },
-    async () => {
-      const made = await gatewayTask("pip", "Hill illustration");
-      const sent = await gatewayTask("pip", "Trail map");
-      const form = instanceForm(openInstance(env.instance));
-      await openclaw(["agent", "--agent", "pip", "--session-key", made.key, "--message", "#image"]);
-      const hill = await pictureInHistory(made.key, false, scriptedPicture());
-      if (form.pictureTurn) expect(hill.caption).toContain("Here is the picture you asked for.");
-      await gatewayCall("chat.send", {
-        sessionKey: sent.key,
-        message: "#send-picture",
-        idempotencyKey: sent.key,
-      });
-      const map = await pictureInHistory(sent.key, true, trailMap());
-      expect(map.caption).toBe(SEND_PICTURE_TEXT);
-
-      // The first map download fails. Every request from the phone must be one of
-      // these two ticketed downloads, including its second attempt at the map.
-      let failMap = true;
-      const front = await protectedFront(Number(new URL(env.gateway).port), (url) => {
-        if (failMap && issuedPath(sent.key, map.id, url.pathname + url.search)) {
-          failMap = false;
-          return { status: 503, headers: {} };
-        }
-        return null;
-      });
-      onTestFinished(() => front.close());
-      await pairWritingPhone(front.url);
-      const open = (key: string) => [
-        waitFor({ id: `task-${lit(key)}` }),
-        tap({ id: `task-${lit(key)}` }),
-        waitFor({ id: "transcript" }),
-      ];
-      await steps("bot-picture-task", [
-        waitFor({ id: "bot-pip" }, 120_000),
-        ...openBotTasks("pip"),
-        ...open(made.key),
-      ]);
-
-      await checkPicture(
-        "bot-picture-made",
-        `Picture made from the description: ${IMAGE_PROMPT}`,
-        hill.caption,
-        scriptedPicture(),
-      );
-      await steps("bot-picture-sent-task", [tap({ id: "back" }), ...open(sent.key)]);
-      await steps("bot-picture-retry", [
-        waitFor({ id: "bot-picture-error", text: ".*The gateway answered 503 for this picture.*" }),
-        tap({ id: "bot-picture-retry" }),
-      ]);
-      await checkPicture(
-        "bot-picture-sent",
-        "A picture the bot handed over",
-        map.caption,
-        trailMap(),
-        form.messageSendEndsTurn ? undefined : SEND_PICTURE_AFTER,
-      );
-      expect(
-        front.requests.map((request) => [
-          issuedPath(made.key, hill.id, request.url)
-            ? "made"
-            : issuedPath(sent.key, map.id, request.url)
-              ? "sent"
-              : "unexpected path",
-          request.method,
-          request.status,
-          request.authorizations,
-          request.cookie !== undefined,
-        ]),
-      ).toEqual([
-        ["made", "GET", 200, 0, false],
-        ["sent", "GET", 503, 0, false],
-        ["sent", "GET", 200, 0, false],
-      ]);
-    },
-  );
-
-  it("F-683: on iPhone, pictures the bot looked at fold under its reply and its full-size picture", async () => {
-    const task = await gatewayTask("pip", "Pictures looked at");
-    await gatewayCall("chat.send", {
-      sessionKey: task.key,
-      message: "show what you looked at",
-      idempotencyKey: task.key,
-    });
-    const front = await protectedFront(Number(new URL(env.gateway).port));
-    onTestFinished(() => front.close());
-    await pairWritingPhone(front.url);
-
-    const entry = { id: `task-${lit(task.key)}` };
-    const line = { id: "looked-at", text: "Looked at 2 pictures" };
-    const full = { id: "bot-picture", text: "A picture the bot handed over" };
-    const latest = { id: "jump-to-latest" };
-    const follow = {
-      runFlow: { when: { visible: latest }, commands: [tap(latest), waitGone(latest)] },
-    };
-    const thumbnail = (n: number) => ({
-      id: "looked-at-thumbnail",
-      text: `Looked at picture ${n}`,
-    });
-    const openTask = [
-      waitFor(entry, 120_000),
-      tap(entry),
-      waitFor({ id: "transcript" }),
-      waitFor(line, 120_000),
-    ];
-    const posture = process.env.CLAWTRATE_IOS_FORM === "duo" ? "folded" : "iphone";
-    const pictures = await shoot();
-    const take = async (part: "closed" | "open") => {
-      if (!pictures) return;
-      await steps(`looked-at-${part}-in-view`, [follow, still]);
-      await shoot(`looked-at-${part}-${posture}`, "dark");
-    };
-    if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
-    await steps("looked-at-closed", [
-      waitFor({ id: "bot-pip" }, 120_000),
-      ...openBotTasks("pip"),
-      ...openTask,
-      waitFor(full, 120_000),
-      follow,
-      notSee(thumbnail(1)),
-      notSee(thumbnail(2)),
-    ]);
-    const before = await layout(LOOKED_AT_TEXT);
-    const made = before.get(full.id) ?? [];
-    expect(made).toHaveLength(1);
-    const count = before.get(line.id)![0]!;
-    expect(before.get(LOOKED_AT_TEXT)![0]!.y2).toBeLessThanOrEqual(made[0]!.y1);
-    expect(made[0]!.y2).toBeLessThanOrEqual(count.y1);
-    expect(made[0]!.x2 - made[0]!.x1).toBeGreaterThan(150);
-    expect(
-      front.requests.filter((request) => request.url.includes("/media/outgoing/")),
-    ).toHaveLength(1);
-    await take("closed");
-
-    await steps("looked-at-open", [
-      follow,
-      tap(line),
-      waitFor(thumbnail(1), 120_000),
-      waitFor(thumbnail(2), 120_000),
-    ]);
-    const after = await layout();
-    const thumbs = after.get(thumbnail(1).id) ?? [];
-    expect(thumbs).toHaveLength(2);
-    for (const box of thumbs) {
-      expect(box.x2 - box.x1).toBeCloseTo(96, 0);
-      expect(box.y2 - box.y1).toBeCloseTo(96, 0);
-    }
-    await take("open");
-
-    const viewer = { id: "picture-viewer-close" };
-    await steps("looked-at-viewer", [
-      follow,
-      tap(thumbnail(1)),
-      waitFor(viewer),
-      tap(viewer),
-      waitGone(viewer),
-      tap({ id: "back" }),
-      ...openTask,
-      follow,
-      notSee(thumbnail(1)),
-      notSee(thumbnail(2)),
-    ]);
-    if (pictures && canUnfold && duoTouchTool) {
-      // Finish the cover-display check before switching displays. The inner display uses a
-      // different driver for taps, so the posture changes don't interrupt the cover-display driver.
-      const followDuo = () => {
-        if (hasDuoLabel(/Jump to latest/)) tapDuo(latest);
-      };
-      try {
-        for (const inner of ["upright", "wide"] as const) {
-          await duoPosture(inner);
-          await waitForDuoLabels(/^Looked at 2 pictures$/);
-          followDuo();
-          await waitForDuoLabels(/^A picture the bot handed over$/);
-          await shoot(`looked-at-closed-${inner}`, "dark");
-          tapDuo(line);
-          await waitForDuoLabels(/^Looked at picture 1$/, /^Looked at picture 2$/);
-          followDuo();
-          await shoot(`looked-at-open-${inner}`, "dark");
-          tapDuo(line);
-        }
-      } finally {
-        await duoPosture("folded");
-        stopDuoTouch();
-      }
-    }
-  });
 
   it(
     "on the engine: F-557: on iPhone, a picture you sent from another device shows in your message, read back on this device's own connection to the engine, whose requests name no credential and carry no cookie, and the credential shows nowhere on screen or in the app's log",
@@ -3754,6 +1599,104 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: the live row with its turn: on iPhone, a reply still being written and the line that says the bot works stay under the message they answer, above the routines queued behind it, and go with the next turn when it starts",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const made: string[] = [];
+      // The routines first, then the bot, which stops its held turns as its name is freed.
+      onTestFinished(async () => {
+        for (const checkInId of made)
+          await engineCommand(url, credential, "checkin.remove", { checkInId }).catch(() => {});
+        await engineRemoveBots(url, credential, ["Purslane"]);
+      });
+      // Purslane holds each turn's reply until the check lets it go on.
+      const [purslane] = await engineBots(url, credential, ["Purslane"], ENGINE_BRIEF);
+      const { key, routines } = await engineQueuedRounds(url, credential, purslane!);
+      made.push(...routines);
+      // The engine's record: the two messages behind the held turn are the routines' own, which
+      // Purslane made itself, so they are Purslane's.
+      const messages = await engineMessages(url, credential, key);
+      expect(messages.filter((each) => each.checkInId !== null)).toEqual(
+        ENGINE_ROUNDS.map((text, at) => ({
+          role: "person",
+          checkInId: routines[at],
+          fromBot: purslane,
+          text,
+        })),
+      );
+      const routine = (text: string, state: string) => ({
+        id: "messaged-toggle",
+        text: `Routine: ${lit(text)} ${state}\\.`,
+      });
+      const [beans, roses] = ENGINE_ROUNDS as [string, string];
+      const box = (shown: Awaited<ReturnType<typeof layout>>, id: string, at = 0) => {
+        const found = shown.get(id)?.[at];
+        expect(found, `${id} ${at}`).toBeDefined();
+        return found!;
+      };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-live-row-queued", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${purslane}` }, 60_000),
+          ...openBotTasks(purslane!),
+          waitFor({ id: `task-${lit(key)}` }, 60_000),
+          tap({ id: `task-${lit(key)}` }),
+          waitFor({ id: "running" }, 60_000),
+          waitFor(routine(beans, "Queued"), 60_000),
+          see(routine(roses, "Queued")),
+          see(lit(HELD_FIRST)),
+          still,
+        ]);
+        // The held reply and the line that says Purslane works, then both routines, in order.
+        const queued = await layout(HELD_FIRST);
+        expect(box(queued, HELD_FIRST).y2).toBeLessThanOrEqual(box(queued, "running").y1);
+        expect(box(queued, "running").y2).toBeLessThanOrEqual(box(queued, "messaged-toggle").y1);
+        expect(box(queued, "messaged-toggle").y2).toBeLessThanOrEqual(
+          box(queued, "messaged-toggle", 1).y1,
+        );
+        await shoot("engine-live-row-queued", "dark");
+        // The turn goes on to its end, and the first routine's turn starts, held in its turn.
+        await engineGoOn(url, credential, purslane!);
+        await engineGoOn(url, credential, purslane!);
+        await steps("engine-live-row-next", [
+          waitFor(routine(beans, "Working"), 120_000),
+          see(routine(roses, "Queued")),
+          waitFor({ id: "running" }, 60_000),
+          waitFor(lit(HELD_FIRST), 60_000),
+          still,
+        ]);
+        const next = await layout(HELD_FIRST);
+        // The first routine's row, then its held reply and the working line, then the second.
+        expect(box(next, "messaged-toggle").y2).toBeLessThanOrEqual(box(next, HELD_FIRST).y1);
+        expect(box(next, HELD_FIRST).y2).toBeLessThanOrEqual(box(next, "running").y1);
+        expect(box(next, "running").y2).toBeLessThanOrEqual(box(next, "messaged-toggle", 1).y1);
+        await shoot("engine-live-row-next", "dark");
+        // The same at the largest text size, in place: the working line between the two routines.
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("engine-live-row-next-ax5", [
+          still,
+          { tapOn: { id: "jump-to-latest", optional: true } },
+          waitGone({ id: "jump-to-latest" }, 20_000),
+          // From the chat's end, where the second routine is, a slow drag down brings the working
+          // line above it into view, clear of the header that Maestro counts as in view.
+          { swipe: { start: "50%,35%", end: "50%,65%", duration: 1_500 } },
+          still,
+          see({ id: "running" }),
+        ]);
+        await shoot("engine-live-row-next-ax5", "dark");
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
     "on the engine: F-351: on iPhone, Run once now runs a paused routine once and leaves it paused, and a second while that run goes on is skipped",
     { tags: ["engine"] },
     async ({ annotate }) => {
@@ -4076,202 +2019,6 @@ describe("the iOS app", () => {
     },
   );
 
-  it("F-002: on iPhone, a first pairing at a protected address asks once for what sending needs and nothing at the admin tier, lists those scopes, and once approved holds them: Settings asks for nothing more, and a task's chat has no read-only line", async () => {
-    const own = await gatewayTask("pip", "Write check");
-    let front: Awaited<ReturnType<typeof protectedFront>> | null = null;
-    try {
-      front = await protectedFront(Number(new URL(env.gateway).port));
-      launch({ fresh: true, devGateway: front.url });
-      await steps("write-connect", [
-        waitFor({ id: "welcome" }),
-        tap({ id: "connect-a-gateway" }),
-        ...typeAddress(front.url, env.token),
-        waitFor({ id: "pairing" }, 90_000),
-      ]);
-      const request = await until("the app's pairing request", async () =>
-        (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
-      );
-      // One request: the interactive tier, in its order, and neither admin nor device access.
-      expect(request.scopes).toEqual(INTERACTIVE);
-      const profiles = lit("About OpenClaw profiles");
-      await steps("write-approval-note", [waitFor({ id: "approve-note" }), see(profiles)]);
-      await shootPostures("pairing-approval-note");
-      await steps("write-profile-help", [tap(profiles), see("Add .*profile.* after openclaw.*")]);
-      await shootPostures("pairing-profile-help");
-      await steps("write-pairing", [
-        ...INTERACTIVE.map((scope) =>
-          scrollTo({ id: `scope-${lit(scope)}`, text: lit(scopeWords(scope)) }, "DOWN"),
-        ),
-        notSee({ id: "scope-operator.admin" }),
-        notSee({ id: "scope-operator.pairing" }),
-        notSee({ id: "scopes-differ" }),
-      ]);
-      await shoot("pairing-write");
-      devGateway("approve");
-      await steps("write-home", [
-        waitFor({ id: "home" }, 120_000),
-        waitFor({ id: "bot-pip" }, 60_000),
-      ]);
-      const paired = (await devices()).paired.find((d) => d.deviceId === request.deviceId);
-      expect(paired?.scopes).toEqual(INTERACTIVE);
-      await steps("write-settings", [
-        ...openSettings,
-        ...gatewayDetails,
-        scrollTo(
-          { id: "granted-scopes", text: lit(INTERACTIVE.join(", ")) },
-          "DOWN",
-          SETTINGS_SCROLL_MS,
-        ),
-        notSee({ id: "settings-access" }),
-        notSee({ id: "settings-access-ask" }),
-        tap({ id: "settings-close" }),
-        waitGone({ id: "settings" }, 20_000),
-      ]);
-      await steps("write-chat", [
-        ...openBotTasks("pip"),
-        waitFor({ id: `task-${lit(own.key)}` }, 60_000),
-        tap({ id: `task-${lit(own.key)}` }),
-        waitFor({ id: "transcript" }, 30_000),
-        notSee({ id: "read-only" }),
-        notSee({ id: "read-only-ask" }),
-      ]);
-      await shoot("chat-write");
-      // Holding what it asked for, the app asked the gateway's owner for nothing more.
-      expect((await devices()).pending.filter((r) => r.deviceId === request.deviceId)).toEqual([]);
-    } finally {
-      await front?.close();
-      await gatewayCall("sessions.delete", { key: own.key, deleteTranscript: true }).catch(
-        () => {},
-      );
-    }
-  });
-
-  it("F-648: on iPhone, Regenerate name replaces a task's name", async () => {
-    const isIPhoneSE = process.env.CLAWTRATE_IOS_DEVICE_TYPE === "iPhone SE (3rd generation)";
-    type Provider = { models: Record<string, unknown>[] };
-    type Config = { hash: string; config: { models: { providers: Record<string, Provider> } } };
-    const config = await gatewayCall<Config>("config.get", {});
-    const models = config.config.models.providers.scripted!.models;
-    const utility = { ...models[0]!, id: "dev-2", name: "Scripted small model" };
-    await gatewayCall("config.patch", {
-      baseHash: config.hash,
-      raw: JSON.stringify({
-        models: { providers: { scripted: { models: [...models, utility] } } },
-        agents: { defaults: { utilityModel: "scripted/dev-2" } },
-      }),
-    });
-    onTestFinished(async () => {
-      const latest = await gatewayCall<Config>("config.get", {});
-      await gatewayCall("config.patch", {
-        baseHash: latest.hash,
-        raw: JSON.stringify({
-          models: { providers: { scripted: { models } } },
-          agents: { defaults: { utilityModel: null } },
-        }),
-        replacePaths: ["models.providers.scripted.models"],
-      });
-    });
-
-    const key = `agent:marlow:dashboard:${randomBytes(6).toString("hex")}`;
-    const title = "Weekend garden plan";
-    await gatewayCall("sessions.create", { key, agentId: "marlow", label: title });
-    onTestFinished(() => gatewayCall("sessions.delete", { key, deleteTranscript: true }));
-    await gatewayCall("chat.send", {
-      sessionKey: key,
-      message: "Plan the spring garden beds. #text",
-      idempotencyKey: key,
-    });
-    await until(
-      "Marlow's scripted reply",
-      async () => {
-        const row = (await sessions()).find((each) => each.key === key);
-        return row?.status === "done" && row.lastMessagePreview;
-      },
-      180_000,
-    );
-
-    const front = await protectedFront(Number(new URL(env.gateway).port));
-    onTestFinished(() => front.close());
-    launch({ fresh: true, devGateway: front.url });
-    await steps("regenerate-name-connect", [
-      waitFor({ id: "welcome" }),
-      ...(isIPhoneSE ? [scrollTo({ id: "connect-a-gateway" }, "DOWN")] : []),
-      tap({ id: "connect-a-gateway" }),
-      ...typeAddress(front.url, env.token),
-      waitFor({ id: "pairing" }, 90_000),
-    ]);
-    await until("the app's pairing request", async () =>
-      (await devices()).pending.find((each) => each.displayName === "Clawtrate iPhone"),
-    );
-    devGateway("approve");
-    const row = { id: `task-${lit(key)}` };
-    const titleId = `task-title-${lit(key)}`;
-    const showTask = (step: string) =>
-      steps(step, [
-        waitFor({ id: "home" }, 120_000),
-        waitFor({ id: "bot-marlow" }, 60_000),
-        ...openBotTasks("marlow"),
-        waitFor({ id: titleId, text: lit(title) }, 60_000),
-      ]);
-    const showLargeText = (step: string) => {
-      textSize("accessibility-extra-extra-extra-large");
-      return steps(step, [scrollTo(row, "DOWN", LARGEST_TEXT_SCROLL_MS)]);
-    };
-    await showTask("regenerate-name-open");
-    if (isIPhoneSE) {
-      onTestFinished(() => textSize("large"));
-      await showLargeText("regenerate-name-large-text");
-    }
-    await shoot("regenerate-name-before");
-    const openMenu = (step: string) =>
-      steps(step, [{ longPressOn: row }, waitFor("Regenerate name", 10_000), see("Rename")]);
-    await openMenu("regenerate-name-menu");
-    if (await shoot("regenerate-name-menu", "light")) {
-      // The native action sheet takes the app's appearance when it opens.
-      if (!isIPhoneSE) {
-        await steps("regenerate-name-close-menu", [tap("Cancel"), waitGone("Regenerate name")]);
-      }
-      simctlOnce(["ui", env.device, "appearance", "dark"]);
-      onTestFinished(() => {
-        simctlOnce(["ui", env.device, "appearance", "light"]);
-      });
-      await pause(1_500);
-      if (isIPhoneSE) {
-        // At AX5, the native sheet puts Cancel below the visible options.
-        textSize("large");
-        launch({ devGateway: front.url });
-        await showTask("regenerate-name-reopen-task");
-        await showLargeText("regenerate-name-dark-large-text");
-      }
-      await openMenu("regenerate-name-dark-menu");
-      await shoot("regenerate-name-menu", "dark");
-    }
-    await steps("regenerate-name-choose", [tap("Regenerate name")]);
-    const name = await until(
-      "the regenerated name on the gateway",
-      async () => {
-        const { session } = await gatewayCall<{ session?: { autoLabel?: string; label?: string } }>(
-          "sessions.describe",
-          { key },
-        );
-        return session?.autoLabel && !session.label ? session.autoLabel : null;
-      },
-      60_000,
-    );
-    await steps("regenerate-name-renamed", [
-      waitFor({ id: titleId, text: lit(name) }, 30_000),
-      notSee({ id: "task-notice-text" }),
-    ]);
-    if (isIPhoneSE) {
-      await steps("regenerate-name-show-row", [
-        { swipe: { start: "50%,70%", end: "50%,60%", duration: 1_000 } },
-        still,
-        see({ id: titleId, text: lit(name) }),
-      ]);
-    }
-    await shoot("regenerate-name-renamed");
-  });
-
   async function tapFastSwitch(id: string) {
     const boxes = (await layout()).get(id);
     expect(boxes).toHaveLength(1);
@@ -4365,149 +2112,6 @@ describe("the iOS app", () => {
       ]);
     },
   );
-
-  it("F-119 F-121 F-122 F-123 F-124 F-440: on iPhone, a Messaged card opens to the exchange and collapses in place; touch and hold copies the message, and after reopening, Back from the recipient's task or its deletion returns to the open card", async ({
-    annotate,
-  }) => {
-    await firstRun("pip", annotate);
-    await firstRun("marlow", annotate);
-    const { key } = await gatewayTask("pip", "Messaged check");
-    // The task of Marlow's the message goes to: one the gateway can delete, as it can't a main task.
-    const there = await gatewayTask("marlow", "Messaged here");
-    // Pip messages it, and Marlow replies in the same call (the scripted model's `#message`).
-    const sent = "#reply Could you look over the plan?";
-    const reply = "Happy to help. The plan looks sound; I would leave half an hour earlier.";
-    const card = { id: "messaged-toggle", text: lit(`Messaged Marlow: ${sent} Replied.`) };
-    const body = { id: "messaged-body" };
-    const sentText = { id: "messaged-sent", text: lit(sent) };
-    const replyText = { id: "messaged-reply", text: lit(reply) };
-    // Maestro counts Open as shown while the transcript's lower edge cuts it off, and then taps the
-    // read-only bar below it (#1961), so Open is tapped once it is wholly in the transcript.
-    const openButton = /^Open this message in Marlow's task$/;
-    try {
-      await gatewayCall("chat.send", {
-        sessionKey: key,
-        message: `#message ${there.key}`,
-        idempotencyKey: `ios-messaged-${Date.now().toString(36)}`,
-      });
-      await until(
-        "the check's run to end",
-        async () => {
-          const row = (await sessions()).find((each) => each.key === key);
-          return row && !row.hasActiveRun && row.status !== "running" ? row : null;
-        },
-        // As long as a `#message` run may take: `SAME_CALL_RUN_MS` in tools/dev-gateway's scenarios.
-        300_000,
-      );
-      // Leave more transcript below the exchange than fits on screen, so a jump to the end is visible.
-      await inject(
-        key,
-        Array.from({ length: 20 }, (_, i) => `Stop ${i + 1} on the route.`).join("\n\n"),
-      );
-      await steps("messaged-card", [
-        ...openBotTasks("pip"),
-        waitFor({ id: `task-${lit(key)}` }, 60_000),
-        tap({ id: `task-${lit(key)}` }),
-        // History can arrive after the chat opens. Start the search above the card, even if
-        // the phone is already showing the later route note at the bottom.
-        waitFor({ id: "turn-bot" }, 60_000),
-        scrollTo({ id: "transcript-start" }, "UP", TRANSCRIPT_SCROLL_MS),
-        still,
-        ...scrollToChat({ id: "run-line", text: ".*actions?.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
-        tap({ id: "run-line", text: ".*actions?.*" }),
-        scrollTo(card, "DOWN", TRANSCRIPT_SCROLL_MS),
-        still,
-        see({ id: "jump-to-latest" }),
-        notSee(body),
-      ]);
-      // The user's directive above the toggle and Pip's final answer below it are transcript
-      // anchors. Maestro reads their bounds in screen points, including any scroll offset.
-      const box = (shown: Awaited<ReturnType<typeof layout>>, id: string) => {
-        // iOS can expose both a paragraph and its nested text with the same label and frame.
-        const first = shown.get(id)?.[0];
-        expect(first, id).toBeDefined();
-        return first!;
-      };
-      const answer = "Marlow replied:";
-      const closed = await layout(answer);
-      await shoot("messaged-closed");
-      expect(box(closed, "turn-user").y2).toBeLessThanOrEqual(box(closed, card.id).y1);
-      expect(box(closed, card.id).y2).toBeLessThanOrEqual(box(closed, answer).y1);
-      // F-440: a placeholder, read back first, makes a Copy that did nothing fail the check.
-      setPasteboard("messaged-hold", "Clawtrate messaged check: before Copy message");
-      await steps("messaged-hold", [
-        { longPressOn: card },
-        waitFor("Copy message", 10_000),
-        see("Copy raw"),
-        tap("Copy message"),
-        waitGone("Copy message", 10_000),
-      ]);
-      expect(pasteboard()).toBe(sent);
-      await steps("messaged-open", [tap(card), waitFor(replyText, 10_000), see(sentText), still]);
-      const open = await layout();
-      await shoot("messaged-open");
-      for (const id of ["turn-user", card.id]) expect(box(open, id)).toEqual(box(closed, id));
-      // No scroll or navigation between these taps: compare the same three native elements.
-      await steps("messaged-reclose", [
-        tap(card),
-        waitGone(body, 10_000),
-        notSee(sentText),
-        notSee(replyText),
-        see(card),
-        still,
-      ]);
-      const reclosed = await layout(answer);
-      await shoot("messaged-reclosed");
-      for (const id of ["turn-user", card.id, answer])
-        expect(box(reclosed, id)).toEqual(box(closed, id));
-      await annotate(
-        `After collapse, the prompt, Messaged row and answer returned to y = ${["turn-user", card.id, answer].map((id) => box(reclosed, id).y1).join(", ")} points.`,
-      );
-      await steps("messaged-recipient-scroll", [
-        tap(card),
-        waitFor(replyText, 10_000),
-        see(sentText),
-        ...scrollToChat({ id: "messaged-open" }, "DOWN"),
-      ]);
-      await steps("messaged-recipient", [
-        await transcriptLinkTap(openButton),
-        // Marlow's task, at the Message from Pip card of the run this message started, open.
-        waitFor({ id: "messaged-toggle", text: "Message from Pip: .*" }, 60_000),
-        still,
-        see({ id: "messaged-sent" }),
-      ]);
-      await shoot("messaged-recipient");
-      await steps("messaged-back-scroll", [
-        tap({ id: "back" }),
-        waitFor(card, 20_000),
-        see({ id: "messaged-reply" }),
-        ...scrollToChat({ id: "messaged-open" }, "DOWN"),
-      ]);
-      await steps("messaged-back", [
-        await transcriptLinkTap(openButton),
-        waitFor({ id: "messaged-toggle", text: "Message from Pip: .*" }, 60_000),
-        still,
-      ]);
-      // Marlow's task deleted on the gateway while it shows: the phone goes back to Pip's chat,
-      // the card still open.
-      await gatewayCall("sessions.delete", { key: there.key, deleteTranscript: true });
-      await steps("messaged-gone", [
-        waitFor(card, 60_000),
-        see({ id: "messaged-reply" }),
-        notSee({ id: "messaged-toggle", text: "Message from Pip: .*" }),
-      ]);
-      await shoot("messaged-gone");
-      await steps("messaged-home", [
-        tap({ id: "back" }),
-        waitFor({ id: "bot-tasks-pip" }, 20_000),
-        ...backToBots(),
-        waitFor({ id: "home" }, 20_000),
-      ]);
-    } finally {
-      for (const each of [key, there.key])
-        await gatewayCall("sessions.delete", { key: each, deleteTranscript: true }).catch(() => {});
-    }
-  });
 
   it(
     "on the engine: F-125 F-440: on iPhone, another bot's message shows in the task it started as Message from that bot, never as yours, opens to the message and collapses in place, and touch and hold copies it",
@@ -5172,6 +2776,70 @@ describe("the iOS app", () => {
         ]);
       } finally {
         if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-081: on iPhone, your message in an idle chat shows at once, with Sending in the status line before the engine answers, then Thinking in its place, and the engine keeps it once, at both text sizes",
+    { tags: ["engine"] },
+    async () => {
+      const { engine, link, launchThrough } = await cuttableEngine();
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Orache"]));
+      // Orache's turns say nothing for two minutes: its run shows Thinking.
+      const [orache] = await engineBots(url, credential, ["Orache"], ENGINE_PONDERER);
+      const key = await engineNewTask(url, credential, orache!, "Seed order");
+      const pictures = await shoot();
+      onTestFinished(() => {
+        link.release();
+        textSize("large");
+        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+      if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      launchThrough();
+      await steps("sending-open", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${orache}` }, 60_000),
+        ...openBotTasks(orache!),
+        waitFor({ id: `task-${lit(key)}` }, 30_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+      ]);
+      const sent: string[] = [];
+      for (const [size, text] of [
+        ["large", "Order the seeds"],
+        ["accessibility-extra-extra-extra-large", "Order the bulbs"],
+      ] as const) {
+        textSize(size);
+        await steps(`sending-typed-${size}`, [
+          typeInto("composer-field", text),
+          waitFor({ id: "send" }),
+        ]);
+        // Nothing the engine sends reaches the app until let go: its answer, its events, its run.
+        link.hold();
+        await steps(`sending-${size}`, [
+          tap({ id: "send" }),
+          waitFor({ id: "outgoing-waiting", text: `${lit(text)}, Sending` }, 30_000),
+          // Once, by what the app knows: "Sending", nothing of the bot.
+          see({ id: "running", text: "Sending" }),
+          see({ id: "running-text", text: "Sending" }),
+        ]);
+        await shoot(`sending-${size}`, "dark");
+        link.release();
+        await steps(`sending-thinking-${size}`, [
+          waitFor({ id: "running", text: "Orache, thinking\\." }, 60_000),
+          see({ id: "running-text", text: "Thinking" }),
+          notSee({ id: "outgoing-waiting" }),
+        ]);
+        await shoot(`sending-thinking-${size}`, "dark");
+        await steps(`sending-answered-${size}`, [waitGone({ id: "running" }, 240_000)]);
+        // The engine's own record holds each message once.
+        sent.push(text);
+        const persons = (await engineMessages(url, credential, key)).filter(
+          (message) => message.role === "person",
+        );
+        expect(persons.map((message) => message.text)).toEqual(sent);
       }
     },
   );
@@ -7257,61 +4925,78 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-016 F-027 F-266 F-417 F-624: on iPhone, Home offers no way to arrange the bots: no Sort or Edit order, no Hidden bots, a swiped row shows no Pin or Hide, and a held bot's menu has no Hide, Move to… or Move up and down",
+    "on the engine: F-016 F-027 F-266 F-417 F-624: on iPhone, Home keeps Hide, Move and Edit order on this device for the engine, never Pin: a held bot's sheet says This device only, a swiped row shows Hide alone, and Hide moves the bot into Hidden bots, which Unhide brings back",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const { url, credential } = engine;
-      // The engine keeps no arrangement of the bots, so the phone never learns where one would
-      // live and offers none of it (`arrangementPlace` in src/presentation/bot-actions.ts).
+      // The engine keeps no arrangement of the bots: this iPhone keeps its own, per engine, and
+      // pins no bot there (#2379 item 58; `arrangementPlace` in src/presentation/bot-actions.ts).
       const names = ["Burdock", "Lovage"];
       onTestFinished(() => engineRemoveBots(url, credential, names));
       const ids = await engineBots(url, credential, names);
+      const rows = ids.map((id) => ({ id: `bot-${id}` }));
+      const [row] = rows;
+      const id = ids[0]!;
+      const sheet = () => [
+        ...holdUntilShown(row!, "Profile", `Hold ${names[0]}`),
+        see("This device only"),
+        see("Hide from sidebar"),
+        see("Move to…"),
+        notSee("Pin"),
+        notSee("Unpin"),
+      ];
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         launch({ fresh: true, engine: true });
-        const rows = ids.map((id) => ({ id: `bot-${id}` }));
         await steps("engine-arrange-home", [
           waitFor({ id: "home" }, 120_000),
-          ...rows.map((row) => waitFor(row, 60_000)),
-          notSee({ id: "home-sort" }),
+          ...rows.map((each) => waitFor(each, 60_000)),
+          see({ id: "home-sort" }),
           notSee({ id: "hidden-toggle" }),
         ]);
-        await shoot("engine-arrange-home", "dark");
-        const [row] = rows;
-        const id = ids[0]!;
-        await steps("engine-arrange-swipe", [{ swipe: { from: row!, direction: "LEFT" } }, still]);
-        await shoot("engine-arrange-swiped", "dark");
-        // The row has no actions to swipe open: the drag ends on it as a tap does, so its
-        // conversation can open; back to Home then.
-        await steps("engine-arrange-swipe-nothing", [
+        await steps("engine-arrange-swipe", [
+          { swipe: { from: row!, direction: "LEFT" } },
+          waitFor({ id: `swipe-hide-${id}`, text: "Hide" }, 10_000),
           notSee({ id: `swipe-pin-${id}` }),
-          notSee({ id: `swipe-hide-${id}` }),
           notSee({ id: `swipe-unpin-${id}` }),
-          {
-            runFlow: {
-              when: { visible: { id: "back", text: "Back to bots" } },
-              commands: [tap({ id: "back", text: "Back to bots" })],
-            },
-          },
-          waitFor(row!, 20_000),
         ]);
-        await steps("engine-arrange-sheet", [
-          ...holdUntilShown(row!, "Profile", `Hold ${names[0]}`),
-          see("New task"),
-          ...["Pin", "Hide from sidebar", "Move to…", "Move up", "Move down"].map((word) =>
-            notSee(word),
-          ),
-          notSee("This device only"),
+        await shoot("engine-arrange-swiped", "dark");
+        // A tap on the row closes it and opens nothing.
+        await steps("engine-arrange-swipe-closed", [
+          tap(row!),
+          waitGone({ id: `swipe-hide-${id}` }, 10_000),
         ]);
+        await steps("engine-arrange-sheet", sheet());
         await shoot("engine-arrange-sheet", "dark");
-        await steps("engine-arrange-sheet-closed", [
-          tap({ point: "50%,95%" }),
-          waitGone("Profile"),
-          waitFor(row!),
+        await steps("engine-arrange-hidden", [
+          tap("Hide from sidebar"),
+          waitGone(row!, 10_000),
+          scrollTo({ id: "hidden-toggle" }, "DOWN"),
+          tap({ id: "hidden-toggle" }),
+          waitFor({ id: `unhide-${id}` }, 10_000),
+          see(row!),
+        ]);
+        await shoot("engine-arrange-hidden", "dark");
+        // At the largest text size: the sheet of the hidden bot, and Hidden bots open.
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("engine-arrange-hidden-ax5", [still, waitFor({ id: `unhide-${id}` }, 20_000)]);
+        await shoot("engine-arrange-hidden-ax5", "dark");
+        await steps("engine-arrange-sheet-ax5", [
+          ...holdUntilShown(row!, "Profile", `Hold ${names[0]}`),
+          see("This device only"),
+          see("Unhide"),
+          notSee("Pin"),
+        ]);
+        await shoot("engine-arrange-sheet-ax5", "dark");
+        await steps("engine-arrange-unhidden", [
+          tap("Unhide"),
+          waitGone({ id: "hidden-toggle" }, 10_000),
+          waitFor(row!, 10_000),
         ]);
       } finally {
+        textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
     },
@@ -9581,6 +7266,62 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: F-648: on iPhone, Regenerate name on a task with a typed name and a reply gives it the name the bot's agent writes, the same task in the engine and in its list, with no notice",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const sorrel = (await engineBots(url, credential, ["Sorrel"]))[0]!;
+      const typed = "Compost plan";
+      // Its first message is the one the fixture's agent writes a name from (`ENGINE_NAME_FROM`).
+      const key = await engineTask(url, credential, sorrel, ENGINE_NAME_FROM, typed);
+      const place = () => engineTaskPlace(url, credential, sorrel, key);
+      onTestFinished(async () => {
+        if ((await place()).place !== "gone")
+          await engineCommand(url, credential, "task.delete", { taskId: key });
+      });
+      await until("the task's first reply", async () => (await place()).status === "done", 120_000);
+      // The typed name holds before the press, so no naming of the engine's own passes this check.
+      expect(await place()).toMatchObject({ place: "listed", title: typed });
+      const row = { id: `task-${key}` };
+      const titleId = `task-title-${key}`;
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-regenerate-name-open", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${sorrel}` }, 60_000),
+          ...openBotTasks(sorrel),
+          waitFor({ id: `bot-tasks-${sorrel}` }, 20_000),
+          waitFor({ id: titleId, text: lit(typed) }, 60_000),
+        ]);
+        expect(await place()).toMatchObject({ place: "listed", title: typed });
+        await steps("engine-regenerate-name-menu", [
+          { longPressOn: row },
+          waitFor("Regenerate name", 10_000),
+          see("Rename"),
+        ]);
+        await shoot("engine-regenerate-name-menu", "dark");
+        await steps("engine-regenerate-name-choose", [tap("Regenerate name")]);
+        await until(
+          "the new name on the engine",
+          async () => (await place()).title === ENGINE_NEW_NAME,
+          60_000,
+        );
+        await steps("engine-regenerate-name-renamed", [
+          waitFor({ id: titleId, text: lit(ENGINE_NEW_NAME) }, 30_000),
+          notSee({ id: "task-notice-text" }),
+        ]);
+        expect(await place()).toMatchObject({ place: "listed", title: ENGINE_NEW_NAME });
+        await shoot("engine-regenerate-name-renamed", "dark");
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
     "on the engine: F-045: on iPhone, a task's fast mode and model change in Task details, the engine keeps each on the task alone, and the chat shows one line for each",
     { tags: ["engine"] },
     async () => {
@@ -10187,7 +7928,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: joins by a setup code: a pasted link joins with no owner secret, stays joined after a relaunch, names its computer in Settings, shows the ended session once removed there and never dials with the old token again, refuses the used code, and Forget this computer leaves it",
+    "on the engine: F-002: joins by a setup code: a pasted link joins with no owner secret, stays joined after a relaunch, names its computer in Settings, shows the ended session once removed there and never dials with the old token again, refuses the used code, and Forget this computer leaves it",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -10278,7 +8019,10 @@ describe("the iOS app", () => {
             notSee({ id: "disconnect" }),
             notSee({ id: "forget" }),
           ]);
-          if (tag === "default") await shoot("engine-settings-computer", "dark");
+          await shoot(
+            tag === "default" ? "engine-settings-computer" : "engine-settings-computer-ax5",
+            "dark",
+          );
           // Machines, then the machine's own page, named for it.
           await steps(`engine-join-settings-page-${tag}`, [
             tap({ id: "gateway-details-open" }),
@@ -10394,7 +8138,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: connecting, can't reach and Machines: the phone names its machine while it connects and while it can't reach it, Use another machine opens a code's screen and keeps it, Try now reconnects, and Settings › Machines lists it with Forget's confirm",
+    "on the engine: F-003 F-009: connecting, can't reach and Machines: the phone names its machine while it connects and while it can't reach it, Use another machine opens a code's screen and keeps it, Try now reconnects, and Settings › Machines lists it with Forget's confirm",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -10407,37 +8151,79 @@ describe("the iOS app", () => {
       onTestFinished(() => proxy.stop());
       const through = new URL(engine.url);
       through.port = String(proxy.port);
-      // Named as its last hello named it, kept from the join. `silent` never answers: connecting.
+      // Named as its last hello named it, kept from the join.
       const named = computer;
-      const silent = createServer();
-      onTestFinished(() => void silent.close());
-      const release = () => {
-        silent.closeAllConnections();
-        return new Promise((resolve) => silent.close(resolve));
+      // A listener of the check's own, where the machine was: it takes the phone's socket and its
+      // hello, and holds back the engine's welcome, so the phone stays connecting until the check
+      // has seen it. Of each frame, only that one came is noted: the hello carries the session's
+      // token. Then it closes the sockets and goes, which is how the machine is lost.
+      let held: WebSocketServer | null = null;
+      let helloCame = false;
+      const holdWelcome = async () => {
+        helloCame = false;
+        const listener = new WebSocketServer({ host: "127.0.0.1", port: proxy.port });
+        await new Promise<void>((resolve, reject) => {
+          listener.once("listening", resolve);
+          listener.once("error", reject);
+        });
+        listener.on("connection", (socket) => socket.once("message", () => (helloCame = true)));
+        held = listener;
       };
+      const release = () => {
+        const listener = held;
+        held = null;
+        if (!listener) return Promise.resolve();
+        for (const client of listener.clients) client.terminate();
+        return new Promise<void>((resolve) => listener.close(() => resolve()));
+      };
+      onTestFinished(release);
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
           const tag = size === "large" ? "default" : "ax5";
           textSize(size);
           launch({ fresh: true, engine: "joined" });
-          const link = await engineLink(engine.url, engine.credential, through.host);
-          await withSetupCode(`engine-machines-join-${tag}`, link, () =>
-            steps(`engine-machines-join-${tag}`, [
-              waitFor({ id: "welcome" }, 120_000),
-              scrollTo({ id: "paste-setup-code" }, "DOWN"),
-              tap({ id: "paste-setup-code" }),
-              typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
-              { pressKey: "Enter" },
-              waitFor({ id: "setup-code-review" }),
-              scrollTo({ id: "connect-setup-code" }, "DOWN"),
-              tap({ id: "connect-setup-code" }),
-              waitFor({ id: `bot-${ada}` }, 120_000),
-            ]),
+          await steps(`engine-machines-welcome-${tag}`, [waitFor({ id: "welcome" }, 120_000)]);
+          await shoot(`engine-machines-welcome-${tag}`, "dark");
+          await steps(`engine-machines-paste-${tag}`, [
+            scrollTo({ id: "paste-setup-code" }, "DOWN"),
+            tap({ id: "paste-setup-code" }),
+            waitFor({ id: "setup-code-field" }),
+          ]);
+          // The code is made only now, with the paste page open: it lasts five minutes from when it
+          // is made. On a first join only the code lets the phone in at this address, so once it
+          // has expired the engine refuses the socket and the phone says it couldn't reach it; a
+          // session already joined there keeps the address open, and an expired code is then
+          // refused as used instead. Starting a flow can take minutes on a loaded runner (#2261),
+          // so entry, review and Connect go in one flow.
+          const dialsBefore = proxy.requests.length;
+          const { link, expiresAt } = await engineLinkExpiring(
+            engine.url,
+            engine.credential,
+            through.host,
           );
+          try {
+            await withSetupCode(`engine-machines-join-${tag}`, link, () =>
+              steps(`engine-machines-join-${tag}`, [
+                typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+                { pressKey: "Enter" },
+                waitFor({ id: "setup-code-review" }),
+                scrollTo({ id: "connect-setup-code" }, "DOWN"),
+                tap({ id: "connect-setup-code" }),
+                waitFor({ id: `bot-${ada}` }, 120_000),
+              ]),
+            );
+          } finally {
+            // One line of timing, joined or not: when the proxy took the first new WebSocket
+            // upgrade, against the code's expiry. Nothing of the code, the address or the frames.
+            console.log(joinTiming(tag, proxy.requests.slice(dialsBefore), expiresAt));
+          }
           await proxy.cut();
-          await new Promise<void>((resolve) => silent.listen(proxy.port, "127.0.0.1", resolve));
+          await holdWelcome();
           launch({ engine: "joined" });
+          // The phone dialled the listener and said hello: until the check releases it, nothing
+          // answers, so the phone shows it is connecting however long the driver takes to look.
+          await until("the phone's hello", async () => helloCame, 120_000);
           await steps(`engine-machines-connecting-${tag}`, [
             waitFor(lit(ENGINE_CONNECT_WORDS.connecting(named)), 120_000),
             scrollTo(
@@ -10533,15 +8319,67 @@ describe("the iOS app", () => {
               expect((button!.y1 + button!.y2) / 2, id).toBeLessThan((title!.y1 + title!.y2) / 2);
             }
           }
-          await steps(`engine-machines-forget-${tag}`, [
-            tap({ id: "forget-computer" }),
-            waitFor(lit(MACHINE_WORDS.forgetMessage(computer)), 20_000),
-            see(lit(MACHINE_WORDS.forgetTitle(computer))),
-          ]);
+          // Forget asks first, naming this machine, with its whole explanation and both choices.
+          const forgetTitle = MACHINE_WORDS.forgetTitle(computer);
+          const forgetMessage = MACHINE_WORDS.forgetMessage(computer);
+          if (tag === "ax5") {
+            // At the largest size the explanation scrolls in a viewport of its own above the
+            // choices: it is scrolled there, never by a choice, until its end is inside it.
+            await steps(`engine-machines-forget-${tag}`, [
+              tap({ id: "forget-computer" }),
+              waitFor(lit(forgetTitle), 20_000),
+              see(lit(forgetMessage)),
+            ]);
+            let swipes = 0;
+            let reading = readSheet(await screenText(), forgetTitle, forgetMessage);
+            while ("geometry" in reading && !endInView(reading.geometry) && swipes < 8) {
+              const { viewport } = reading.geometry;
+              const x = Math.round((viewport.x1 + viewport.x2) / 2);
+              const lift = Math.round((viewport.y2 - viewport.y1) * 0.6);
+              const from = viewport.y2 - Math.round((viewport.y2 - viewport.y1) * 0.2);
+              await steps(`engine-machines-forget-scroll-${tag}`, [
+                { swipe: { start: `${x},${from}`, end: `${x},${from - lift}`, duration: 800 } },
+                still,
+              ]);
+              swipes += 1;
+              reading = readSheet(await screenText(), forgetTitle, forgetMessage);
+            }
+            if (!("geometry" in reading) || !endInView(reading.geometry)) {
+              // The confirm as it was, then only its numbers.
+              await shoot(`engine-machines-forget-${tag}`, "dark");
+              throw new Error(
+                `Forget's explanation (${tag}, ${swipes} swipes) didn't end inside its viewport above both choices: ${sheetNumbers(reading)}`,
+              );
+            }
+            await steps(`engine-machines-forget-choices-${tag}`, [
+              see({ text: "Forget", enabled: true }),
+              see({ text: "Cancel", enabled: true }),
+            ]);
+          } else {
+            // At the default size the whole explanation shows at once, above both choices.
+            await steps(`engine-machines-forget-${tag}`, [
+              tap({ id: "forget-computer" }),
+              waitFor(lit(forgetTitle), 20_000),
+              {
+                scrollUntilVisible: {
+                  element: { text: `.*${lit(forgetMessage.split(" ").slice(-4).join(" "))}` },
+                  direction: "DOWN",
+                  timeout: 30_000,
+                  visibilityPercentage: 100,
+                },
+              },
+              still,
+              see(lit(forgetMessage)),
+              see({ text: "Cancel", enabled: true }),
+              see({ text: "Forget", enabled: true }),
+            ]);
+          }
           await shoot(`engine-machines-forget-${tag}`, "dark");
+          // Cancel keeps it: the sheet goes, and the page still names this machine.
           await steps(`engine-machines-kept-${tag}`, [
             tap("Cancel"),
-            see({ id: "forget-computer" }),
+            waitGone(lit(forgetTitle), 10_000),
+            see({ id: "forget-computer", text: lit(MACHINE_WORDS.forget(computer)) }),
           ]);
         }
       } finally {
@@ -12211,59 +10049,18 @@ describe("the iOS app", () => {
   );
 });
 
-/** A gateway frame, as far as the echoing relay reads and changes it. */
-type EchoFrame = {
-  ok?: boolean;
-  payload?: {
-    auth?: { deviceToken?: string };
-    server?: { version: string };
-    agents?: Array<{ id: string; identity?: { name?: string; theme?: string } }>;
-    sessions?: Array<{ key: string; label?: string }>;
-    list?: { sessions?: Array<{ key: string; label?: string }> };
-  };
-};
-
 /**
- * Pair the app read-only through the check's proxy and open Home, where the pairing check leaves
- * it, for a run that leaves that check out. The gateway's owner approves with the dev tool.
+ * The setup code's timing for one join, as one line: the size, and when the check's proxy took the
+ * first new WebSocket upgrade, in ms from the code's expiry (negative before it). It says when the
+ * proxy accepted the socket, not when the engine looked at the code.
  */
-async function pairedSession(): Promise<void> {
-  launch({
-    fresh: true,
-    devGateway: gateway,
-  });
-  await steps("session-connect", [
-    waitFor({ id: "welcome" }),
-    tap({ id: "connect-a-gateway" }),
-    ...typeAddress(gateway, env.token),
-    waitFor({ id: "pairing" }, 90_000),
-  ]);
-  const request = await until("the app's pairing request", async () =>
-    (await devices()).pending.find((r) => r.displayName === "Clawtrate iPhone"),
-  );
-  expect(request.scopes).toEqual(["operator.read"]);
-  devGateway("approve");
-  await steps("session-home", [
-    waitFor({ id: "home" }, 120_000),
-    waitFor({ id: "bot-pip" }, 60_000),
-  ]);
-  deviceId = request.deviceId!;
-}
-
-/**
- * Type a gateway's address and token, each confirmed in its field, and connect
- * with the keyboard's Go key. iOS offers to save what a secure field held; the
- * app gives it nothing to offer, so no sheet comes, and the check would fail
- * rather than dismiss one.
- */
-function typeAddress(url: string, token: string): Step[] {
-  return [
-    waitFor({ id: "address-field" }, 30_000),
-    typeInto("address-field", url),
-    typeInto("token-field", token, { secret: true, from: "address-field" }),
-    { pressKey: "Enter" },
-    { extendedWaitUntil: { visible: "Save Password\\?", timeout: 5_000, optional: true } },
-    notSee("Save Password\\?"),
-    notSee("(Not Now|Save Password)"),
-  ];
+function joinTiming(
+  size: string,
+  requests: readonly { upgrade: boolean; openedAt: number }[],
+  expiresAt: number,
+): string {
+  const first = requests.find((each) => each.upgrade);
+  return first
+    ? `Join timing (${size}): first new WebSocket upgrade at ${first.openedAt - expiresAt} ms from the code's expiry.`
+    : `Join timing (${size}): No new WebSocket upgrade observed.`;
 }

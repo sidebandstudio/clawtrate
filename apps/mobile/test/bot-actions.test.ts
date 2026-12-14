@@ -1,5 +1,4 @@
 import { applySidebarChange } from "@clawtrate/core";
-import { forgetGateway } from "../src/gateway-actions.ts";
 // What a bot offers on Home on iPhone, apart from how it is drawn: where the arrangement lives,
 // the sheet and its words, a change shown while it goes to the gateway, this phone's own
 // arrangement per gateway, and when a touch is a swipe. held-bots.test.ts draws them over the
@@ -15,7 +14,7 @@ import {
   type SidebarState,
 } from "@clawtrate/core";
 import { initialState } from "../../../packages/core/src/types.ts";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { ARRANGEMENTS_KEY, createArrangements } from "../src/arrangements.ts";
 import { homeArrangement, homeModel } from "../src/lists.ts";
 import {
@@ -80,9 +79,35 @@ describe("where the arrangement lives, as the desktop's rail decides it", () => 
     );
     expect(arrangementPlace(ok({ pins: [] }), true, null).editable).toBe(false);
   });
+
+  it("#2379 item 58: on the engine, this phone's own once the engine has named itself, whatever the sidebar says; a gateway still waits for its read", () => {
+    const unknown: SidebarState = { status: "unknown", prefs: null };
+    expect(arrangementPlace(unknown, true, "engine-1", true)).toEqual({
+      synced: false,
+      editable: true,
+    });
+    // Even with an arrangement in the state, the engine's is never shared.
+    expect(arrangementPlace(ok({ pins: ["otto"] }), true, "engine-1", true).synced).toBe(false);
+    expect(arrangementPlace(unknown, true, null, true).editable).toBe(false);
+    expect(arrangementPlace(unknown, true, "gw").editable).toBe(false);
+  });
 });
 
 describe("a held bot's choices and the sheet", () => {
+  it("#2379 item 58: on the engine a bot is never pinned: no Pin or Unpin, in the sheet or the swipe; Hide, Move and the section stay", () => {
+    const shown = { pinned: false, hidden: false };
+    const engine = { writes: true, editable: true, pins: false };
+    expect(botActions({ ...engine, ...shown, moves: ["move-down"] })).toEqual([
+      "new",
+      "profile",
+      "section",
+      "move-down",
+      "hide",
+    ]);
+    expect(botActions({ ...engine, pinned: true, hidden: false })).not.toContain("unpin");
+    expect(swipeActions(botActions({ ...engine, ...shown }))).toEqual(["hide"]);
+  });
+
   it("F-014 F-027: New task where the connection writes, Pin or Unpin, then Hide from sidebar, in the desktop's order and words; a hidden bot has Unhide and no Pin", () => {
     const shown = { pinned: false, hidden: false };
     expect(botActions({ writes: true, editable: true, ...shown })).toEqual([
@@ -251,27 +276,6 @@ describe("this phone's own arrangement, per gateway", () => {
     expect(createArrangements(store).get("gw8")).toBeNull();
     expect(createArrangements(settings({ [ARRANGEMENTS_KEY]: "{oops" })).get("gw")).toBeNull();
   });
-});
-
-it("F-014: Forget fails visibly if the kept arrangement can't be erased", async () => {
-  const store = settings();
-  const kept = createArrangements(store);
-  kept.change("gw", { op: "pin", botId: "otto", pinned: true });
-  const send = vi.fn(async () => {});
-  const onForgotten = vi.fn();
-  const erase = { forget: async () => kept.forget() };
-  const denied = vi.spyOn(store, "set").mockImplementationOnce(() => {
-    throw new Error("Storage unavailable");
-  });
-  await expect(forgetGateway(send, "wss://gateway.example", onForgotten, erase)).resolves.toBe(
-    false,
-  );
-  expect(onForgotten).not.toHaveBeenCalled();
-  expect(kept.get("gw")?.pins).toEqual(["otto"]);
-  await expect(forgetGateway(send, null, onForgotten, erase)).resolves.toBe(true);
-  expect(onForgotten).toHaveBeenCalledOnce();
-  expect(kept.get("gw")).toBeNull();
-  denied.mockRestore();
 });
 
 describe("Home's arrangement", () => {

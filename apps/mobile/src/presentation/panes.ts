@@ -103,3 +103,19 @@ export function panes(shape: WindowShape | null): Panes {
     atFold: fold !== null,
   };
 }
+
+/** Leave the setup form on one display when the Duo reports a fold through its window. */
+export function setupWindowInsets(shape: WindowShape | null) {
+  if (!shape?.hasHinge || shape.sizeClass !== "regular") return null;
+  const upright = uprightFold(shape);
+  if (upright) return { paddingRight: shape.width - upright.x };
+  const across = shape.regions.find(
+    (region) =>
+      region.kind === "division" &&
+      region.width >= shape.width / 2 &&
+      region.width > region.height &&
+      region.y > 0 &&
+      region.y + region.height < shape.height,
+  );
+  return across ? { paddingBottom: shape.height - across.y } : null;
+}
