@@ -184,25 +184,42 @@ const LAN_UNAVAILABLE_CALLERS = {
 const isObject = (value: unknown): boolean =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** Each output with lines of a log still being written: how many, and the listener they share. */
+const writing = new WeakMap<Writable, { lines: number; drop(): void }>();
+
 /**
  * A log that writes each line it is told to `out`. A write that fails, as one does once a pipe's
- * reader has closed, is dropped, whether `out` throws it or reports it as its `error` after: the
- * listener that takes that report is on `out` only until then, so other writes to `out` fail as
- * before. Nothing is written to an `out` already destroyed or failed.
+ * reader has closed, is dropped, whether `out` throws it or reports it as its `error` after: one
+ * listener takes that report for every line still being written to `out`, by any log, and is on
+ * `out` only until then, so other writes to `out` fail as before. Nothing is written to an `out`
+ * already destroyed or failed.
  */
 export const logTo =
   (out: Writable) =>
   (line: string): void => {
     if (out.destroyed || out.errored !== null) return;
-    const drop = (): void => {};
-    out.once("error", drop);
+    let these = writing.get(out);
+    if (these === undefined) {
+      const drop = (): void => void writing.delete(out);
+      these = { lines: 0, drop };
+      writing.set(out, these);
+      out.once("error", drop);
+    }
+    const shared = these;
+    shared.lines += 1;
+    const written = (): void => {
+      shared.lines -= 1;
+      if (shared.lines > 0 || writing.get(out) !== shared) return;
+      writing.delete(out);
+      out.off("error", shared.drop);
+    };
     try {
       // A failed write is reported after its callback, and `drop` takes the report.
       out.write(`${line}\n`, (error) => {
-        if (!error) out.off("error", drop);
+        if (!error) written();
       });
     } catch {
-      out.off("error", drop);
+      written();
     }
   };
 
