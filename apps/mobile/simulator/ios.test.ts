@@ -10689,6 +10689,60 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: F-720: iPhone Home's bot rows say what each bot is doing",
+    { tags: ["engine"], timeout: 20 * 60_000 },
+    async () => {
+      const { url, credential } = ownEngine();
+      const names = ["Pip", "Fern", "Ada", "Otto"];
+      const [pip] = await engineBots(url, credential, ["Pip"], ENGINE_WORK_ASKER);
+      const [ada] = await engineBots(url, credential, ["Ada"], ENGINE_NOTER);
+      onTestFinished(async () => {
+        await engineLeave(url, credential, pip!);
+        await engineRemoveBots(url, credential, names);
+      });
+      const [fern, otto] = await engineBots(url, credential, ["Fern", "Otto"]);
+      const working = await engineWorking(url, credential, fern!);
+      const question = await engineTask(url, credential, pip!, "Water the garden", "Watering");
+      await until("the question", async () =>
+        (await engineRequests(url, credential, question)).find((row) => row.status === "open"),
+      );
+      await engineTask(url, credential, ada!, "Two packets of beans", "Seed order");
+      const shots = await shoot();
+      if (shots) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      onTestFinished(() => {
+        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+      launch({ fresh: true, engine: true });
+      await steps("bot-rows", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `need-${question}` }, 60_000),
+        waitFor({ id: `recent-${working}`, text: ".*Working.*" }, 60_000),
+        waitFor({ id: "home-bots" }),
+        still,
+      ]);
+      await shoot("home-bot-rows", "dark");
+      // From the screen's hierarchy, so a row below the folded Duo's fold is read too.
+      const boxes = await until("Ada's line", async () => {
+        const at = await layout();
+        return at.get(`bot-preview-${ada}`)?.[0]?.text === "Noted: Two packets of beans"
+          ? at
+          : null;
+      });
+      const text = (id: string) => boxes.get(id)?.[0]?.text;
+      expect(text(`bot-time-${fern}`)).toBe("Working");
+      expect(text(`bot-preview-${pip}`)).toBe("Waiting for you: a question");
+      const list = boxes.get("home")![0]!;
+      for (const id of [pip, fern, ada, otto]) {
+        const row = boxes.get(`bot-${id}`)?.[0];
+        expect(row, id).toBeDefined();
+        // Still one bot row tall, so four bots fit under Needs you and Recent.
+        expect(row!.y2 - row!.y1, id).toBeLessThanOrEqual(69);
+        if (!isDuo) expect(row!.y2, id).toBeLessThanOrEqual(list.y2 + 1);
+      }
+    },
+  );
+
+  it(
     "on the engine: F-704 F-705 F-073 F-112 F-113 F-292 F-302 F-303 F-663: iPhone answers in the composer, keeps the question and draft through a relaunch, and approves with activity closed",
     { tags: ["engine"], timeout: 75 * 60_000 },
     async () => {
