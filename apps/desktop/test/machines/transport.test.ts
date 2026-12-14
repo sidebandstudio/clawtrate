@@ -50,11 +50,11 @@ function setUp(
   return { fake, transport };
 }
 
-/** Three checks, each with a page of its own, the last after a first check's wait of 2 s. */
+/** Three checks, each with a page of its own: the last after a first check's wait of 2 s, within a second one. */
 const CHECKS: [number, string][] = [
   [0, banner("https://login.tailscale.com/a/0example1")],
-  [1_000, banner("https://login.tailscale.com/a/0example2")],
-  [3_500, banner("https://login.tailscale.com/a/0example3")],
+  [1_200, banner("https://login.tailscale.com/a/0example2")],
+  [2_700, banner("https://login.tailscale.com/a/0example3")],
 ];
 
 describe("run", () => {
