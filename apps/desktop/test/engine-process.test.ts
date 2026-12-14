@@ -5,14 +5,16 @@ import { ScriptedAgent } from "@clawtrate/agents";
 import type { BridgeCommand, ClawtrateState } from "@clawtrate/core";
 import { RETRY_FIRST_MS, RETRY_MAX_MS, type EngineClock } from "@clawtrate/engine-client";
 import { EventEmitter } from "node:events";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import type * as NodeFs from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createEngineClient } from "@clawtrate/engine-client";
-import { startEngine } from "@clawtrate/engine";
+import { FILE_NOT_REMOVED_LINE, startEngine } from "@clawtrate/engine";
 import { startHostRuntime } from "../src/host/runtime.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -399,7 +401,53 @@ describe("the engine's process, from the main process", () => {
       expect(children).toHaveLength(again ? 3 : 2);
     }
   });
+
+  it("says a stored file a sweep left in the app's log, in its own words, before and after the engine listens", async () => {
+    const said = consoleLines();
+    const { engine, channels } = supervised();
+    const { port1, port2 } = channels[0]!;
+    // Anything more than the type, and anything else, is no such message: nothing of it is said.
+    for (const data of [
+      { type: "file-not-removed", path: "C:\\home of 7f3a canary\\files\\0a" },
+      { type: "file-not-removed", line: "7f3a canary" },
+      FILE_NOT_REMOVED_LINE,
+      "[engine] 7f3a canary",
+      { type: "log", line: FILE_NOT_REMOVED_LINE },
+      ["file-not-removed"],
+      null,
+    ])
+      port2.postMessage(data);
+    await settle();
+    expect(said).toEqual([]);
+    // Before the engine listens and after, one line each.
+    port2.postMessage({ type: "file-not-removed" });
+    await settle();
+    expect(said).toEqual([`error: [engine] ${FILE_NOT_REMOVED_LINE}`]);
+    port2.postMessage({ type: "ready", port: 4100, engineId: "engine-1" });
+    await expect(engine.ready).resolves.toMatchObject({ port: 4100, engineId: "engine-1" });
+    port2.postMessage({ type: "file-not-removed" });
+    await settle();
+    expect(said).toEqual([
+      `error: [engine] ${FILE_NOT_REMOVED_LINE}`,
+      `error: [engine] ${FILE_NOT_REMOVED_LINE}`,
+    ]);
+    // Nothing is answered, and the engine runs on as it was.
+    expect(port1.sent).toEqual([]);
+    expect(engine.running()).toMatchObject({ port: 4100 });
+  });
 });
+
+/** Each line said on the console until the test ends, with the method that said it. */
+function consoleLines(): string[] {
+  const said: string[] = [];
+  for (const method of ["error", "warn", "log", "info", "debug"] as const) {
+    const spy = vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+      said.push(`${method}: ${args.map(String).join(" ")}`);
+    });
+    onTestFinished(() => spy.mockRestore());
+  }
+  return said;
+}
 
 /** The app's log of a failed start, kept out of the test's output for this test. */
 function quietErrors() {
@@ -696,7 +744,69 @@ describe("the desktop app on its engine", () => {
     expect(await letsIn(newPort, first!)).toBe(false);
     expect(await letsIn(newPort, second!)).toBe(true);
   });
+
+  it("says each sweep that leaves a stored file once in the app's log, naming nothing of it, until it goes", async () => {
+    // A stored file no task holds, whose removal the system refuses in words naming its path, which
+    // carries a mark.
+    const where = join(tempDir("engine-process-"), "home of 7f3a canary");
+    mkdirSync(join(where, "files"), { recursive: true });
+    const bytes = "made-up refused\n";
+    const refused = join(where, "files", createHash("sha256").update(bytes).digest("hex"));
+    writeFileSync(refused, bytes);
+    const refusal = refuseRemoving(refused);
+    const said = consoleLines();
+    const line = `error: [engine] ${FILE_NOT_REMOVED_LINE}`;
+
+    // The start's sweep, before the engine listens.
+    const engine = inProcessEngine(where);
+    const desktop = startDesktopEngine({ ...engine, version: "0.2.0" });
+    onTestFinished(() => desktop.stop());
+    const runtime = await desktop.started;
+    expect(said).toEqual([line]);
+    // A task's deletion sweeps again once it listens.
+    const { window, botId } = await newBot(runtime);
+    const deleteTask = async () => {
+      const { key } = await window.apply({ type: "newTask", botId, label: null });
+      await until(runtime, (state) => !!state.tasksByBot[botId]?.some((task) => task.key === key));
+      const { gatewayId, target } = runtime.client.state.connection;
+      await window.apply({ type: "deleteTask", key, stamp: { gatewayId, target } });
+    };
+    await deleteTask();
+    await vi.waitFor(() => expect(said).toEqual([line, line]));
+    // Once the system lets it go, the next sweep removes it and says nothing.
+    refusal.end();
+    await deleteTask();
+    await vi.waitFor(() => expect(existsSync(refused)).toBe(false));
+    expect(said).toEqual([line, line]);
+  });
 });
+
+/** Until `end`, the system refuses to remove `path`, in words that name it, as the system's do. */
+function refuseRemoving(path: string): { end(): void } {
+  const fs = createRequire(import.meta.url)("node:fs") as typeof NodeFs;
+  const { rmSync, unlinkSync } = fs;
+  let refusing = true;
+  const refused =
+    <T extends (at: NodeFs.PathLike, ...rest: never[]) => void>(name: string, real: T) =>
+    (at: NodeFs.PathLike, ...rest: never[]): void => {
+      if (!refusing || String(at) !== path) return real(at, ...rest);
+      const words = `EPERM: operation not permitted, ${name} '${path}'`;
+      throw Object.assign(new Error(words), { code: "EPERM", syscall: name, path });
+    };
+  fs.rmSync = refused("rm", rmSync) as typeof rmSync;
+  fs.unlinkSync = refused("unlink", unlinkSync) as typeof unlinkSync;
+  syncBuiltinESMExports();
+  onTestFinished(() => {
+    fs.rmSync = rmSync;
+    fs.unlinkSync = unlinkSync;
+    syncBuiltinESMExports();
+  });
+  return {
+    end: () => {
+      refusing = false;
+    },
+  };
+}
 
 describe("the desktop app on an engine whose kept port is taken", () => {
   it("says so, and on Try again starts again in the same home with a new secret", async () => {
