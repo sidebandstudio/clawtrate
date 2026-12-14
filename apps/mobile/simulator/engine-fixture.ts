@@ -1331,7 +1331,7 @@ export function engineTaskPlace(url: string, credential: string, botId: string, 
     const listed = tasks.find((task) => task.key === key);
     if (listed !== undefined) {
       const { title, status, unread } = listed;
-      return { place: "listed" as const, title, status, unread };
+      return { place: "listed" as const, title, status, unread, pinned: listed.pinned === true };
     }
     const read = (await client.read("tasks.archived", { botId, limit: 50 })) as {
       tasks: { id: string; title: string }[];

@@ -2,6 +2,7 @@ import { cloneElement, useState, type ComponentProps, type ReactElement } from "
 import { View, useWindowDimensions, type LayoutChangeEvent, type ViewStyle } from "react-native";
 import { graphemeSegments } from "unicode-segmenter/grapheme";
 import { rowWidths } from "../presentation/row-widths.ts";
+import { S } from "../theme/index.ts";
 import type { Txt } from "./ui.tsx";
 
 type RowText = ReactElement<ComponentProps<typeof Txt>>;
@@ -107,11 +108,13 @@ export function PriorityRow({
 /** Leave room for the time, then let the task title truncate in the space it has. */
 export function TaskTitleRow({
   name,
+  pin,
   time,
   gap,
   belowName,
 }: {
   name: RowText;
+  pin?: ReactElement | null;
   time: RowText | null;
   gap: number;
   belowName?: ReactElement | null;
@@ -119,7 +122,18 @@ export function TaskTitleRow({
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap }}>
       <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-        {cloneElement(name, { numberOfLines: 1, ellipsizeMode: "tail" })}
+        {pin ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
+            {pin}
+            {cloneElement(name, {
+              numberOfLines: 1,
+              ellipsizeMode: "tail",
+              style: [name.props.style, { flexShrink: 1 }],
+            })}
+          </View>
+        ) : (
+          cloneElement(name, { numberOfLines: 1, ellipsizeMode: "tail" })
+        )}
         {belowName}
       </View>
       {time && cloneElement(time, { style: [time.props.style, { flexShrink: 0 }] })}

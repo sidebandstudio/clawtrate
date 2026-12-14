@@ -484,20 +484,21 @@ async function swipeLeft(drawn: Drawn, key: string) {
 const draftOf = (made: Phone, key: string) => draftKey(made.chat.me.client.state.connection, key);
 
 describe("touching and holding a task on iPhone", () => {
-  it("F-056 F-022 F-277 F-278: the sheet and VoiceOver actions offer Rename, Mark as unread, Copy link, Archive and Delete", async () => {
+  it("F-056 F-022 F-277 F-278 F-715: the sheet and VoiceOver actions offer Rename, Pin, Mark as unread, Copy link, Archive and Delete", async () => {
     const made = await phone();
     const drawn = await draw(made, { dark: true });
     const sheet = await hold(drawn, made.disk);
     expect(sheet?.options).toEqual({
       title: "Disk space",
       message: "Archive: ends anything running in this task.",
-      options: ["Rename", "Mark as unread", "Copy link", "Archive", "Delete…", "Cancel"],
-      cancelButtonIndex: 5,
-      destructiveButtonIndex: 4,
+      options: ["Rename", "Pin", "Mark as unread", "Copy link", "Archive", "Delete…", "Cancel"],
+      cancelButtonIndex: 6,
+      destructiveButtonIndex: 5,
       userInterfaceStyle: "dark",
     });
     expect(row(drawn, made.disk).props.accessibilityActions).toEqual([
       { name: "rename", label: "Rename" },
+      { name: "pin", label: "Pin" },
       { name: "mark", label: "Mark as unread" },
       { name: "copy", label: "Copy link" },
       { name: "archive", label: "Archive: ends anything running in this task." },
@@ -984,7 +985,7 @@ describe("at the largest text size, in dark, and with Reduce Motion", () => {
     });
     const drawn = await draw(made);
     expect(one(drawn, `task-title-${made.disk}`).props.numberOfLines).toBeUndefined();
-    expect(row(drawn, made.disk).props.accessibilityActions).toHaveLength(5);
+    expect(row(drawn, made.disk).props.accessibilityActions).toHaveLength(6);
     await choose((await hold(drawn, made.disk))!, "Rename");
     expect(one(drawn, "rename-header").props.style).toMatchObject({
       flexDirection: "row",

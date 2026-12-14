@@ -140,6 +140,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: the bot profile:", // runs on an engine, with no gateway
   "on the engine: F-043: on iPhone", // runs on an engine, with no gateway
   "on the engine: F-022 F-056 F-277 F-278:", // runs on an engine, with no gateway
+  "on the engine: F-715:", // runs on an engine, with no gateway
   "on the engine: F-070 F-071:", // runs on an engine, with no gateway
   "on the engine: F-649: task picker:", // runs on an engine, with no gateway
   "on the engine: F-038:", // runs on an engine, with no gateway

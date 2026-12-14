@@ -10,6 +10,7 @@ import {
   EDIT_PERSONALITY,
   jobDigest,
   NEEDS_A_JOB,
+  renamedElsewhere,
   gatewayStamp,
   sameStamp,
   type GatewayStamp,
@@ -18,7 +19,7 @@ import {
   type InstructionRead,
   type MemoryFile,
 } from "@clawtrate/core";
-import { AGENTS, type BotAgent, type ShellBot } from "@clawtrate/engine/wire";
+import { AGENTS, BOT_NAME_CHANGED, type BotAgent, type ShellBot } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { DEFAULT_MODEL } from "../fold/accounts.ts";
@@ -184,9 +185,21 @@ export const BOT_COMMANDS = {
     });
     return { botId, missing: [] };
   },
+  /** Held to `seen`, the name the field opened on; a second Enter sends the name it was shown. */
   async renameBot(command, { client }) {
     heldTo(client, command.stamp);
-    await client.command("bot.rename", { botId: command.botId, name: command.name });
+    const { botId, name, seen } = command;
+    // Refused here too, as last read: an engine from before `was` renames whatever the name is now.
+    const renamedSince = () => {
+      const now = client.bot(botId)?.name;
+      if (now !== undefined && now !== seen) throw new Error(renamedElsewhere(seen, now));
+    };
+    renamedSince();
+    await client.command("bot.rename", { botId, name, was: seen }).catch((error: unknown) => {
+      // The shell that says the new name came before the engine's refusal.
+      if (error instanceof EngineRefusal && error.reason === BOT_NAME_CHANGED) renamedSince();
+      throw error;
+    });
   },
   async setBotModel(command, { client }) {
     heldTo(client, command.stamp);
