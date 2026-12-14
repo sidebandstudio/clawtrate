@@ -288,7 +288,7 @@ describe("F-073: a draft follows its engine, not its address (#2559)", () => {
   });
 });
 
-describe("F-721: a draft typed on This Mac before drafts were kept per engine (#2608)", () => {
+describe("F-722: a draft typed on This Mac before drafts were kept per engine (#2608)", () => {
   const AT = (port: number) => `ws://127.0.0.1:${port}/ws|${TASK}`;
   const twoCopies = () =>
     storage({

@@ -42,7 +42,7 @@ const sent = (page: Page) =>
 test.describe("drafts from before the update", () => {
   test.use(contextFor(SIZES.find((size) => size.name === "1440")!));
 
-  test("F-721: two old copies are listed, never shown; Use takes one and sends nothing, Discard removes only its own", async ({
+  test("F-722: two old copies are listed, never shown; Use takes one and sends nothing, Discard removes only its own", async ({
     page,
   }) => {
     const [firstTask, secondTask] = await withTwoCopies(page);
@@ -94,7 +94,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`drafts from before the update at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("F-721: the line above the composer matches its baseline", async ({ page }) => {
+    test("F-722: the line above the composer matches its baseline", async ({ page }) => {
       await withTwoCopies(page);
       await expect(page.getByTestId("old-drafts")).toBeVisible();
       await page.mouse.move(0, 0);
@@ -102,7 +102,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`old-drafts-line-dark-${size.name}.png`);
     });
 
-    test("F-721: the opened list matches its baseline", async ({ page }) => {
+    test("F-722: the opened list matches its baseline", async ({ page }) => {
       await withTwoCopies(page);
       await page.getByRole("button", { name: "2 drafts from before the update" }).click();
       await expect(page.getByTestId("old-draft")).toHaveCount(2);
