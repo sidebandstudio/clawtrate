@@ -795,9 +795,11 @@ export function Rail({
   // The view kept of it, shown while it answers: syncing, with when it was last confirmed. While
   // the engine is away, the strip's own words.
   const { saved } = connection;
+  // Once nothing tries, the kept view isn't syncing: not connected, as without it.
+  const stopped = wait.stage === "unreached" || wait.stage === "stopped";
   const loading =
     footWords(connection, wait.stage) ??
-    (saved
+    (saved && (connection.status === "connected" || !stopped)
       ? OTHER_WORDS.syncing
       : connection.otherComputer?.current
         ? loadingWord(machineView({ connection, discovery }, wait.now, wait.trying))

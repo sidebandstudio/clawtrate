@@ -1880,10 +1880,14 @@ export function createFixtureBridge(
           const fresh = withConnection(state, { wait: { since: Date.now(), failed: 0 } });
           set(withConnection(fresh, { status: "reconnecting", retryAt: null, error: null }));
           await new Promise<void>((resolve) => deferred(resolve, 300));
-          const back = catchingUp(state);
-          const connection = { ...back.connection };
-          delete connection.wait;
-          set({ ...back, connection });
+          // Back: the wait ends, and the catch-up finishes as after any retry.
+          const ended = (next: ClawtrateState): ClawtrateState => {
+            const connection = { ...next.connection };
+            delete connection.wait;
+            return { ...next, connection };
+          };
+          set(ended(catchingUp(state)));
+          setTimeout(() => set(ended(caughtUp(state))), 700);
           return;
         }
         set(withConnection(state, { status: "reconnecting", retryAt: null, error: null }));

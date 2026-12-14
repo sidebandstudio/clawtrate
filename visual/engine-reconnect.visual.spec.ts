@@ -137,9 +137,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.evaluate(() =>
         (window as unknown as { clawtrateFixture: { release(): void } }).clawtrateFixture.release(),
       );
-      // Back: the wait leaves, and the strip catches up as before.
+      // Back: the wait leaves, and the strip catches up as before, to the end.
       await expect(strip(page)).not.toHaveAttribute("data-scene");
       await expect(strip(page)).toContainText("Connected");
+      await expect(strip(page)).toContainText("Synced");
     });
 
     test("reduced motion: the bot holds still, with the same words", async ({ page }) => {

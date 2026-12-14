@@ -248,6 +248,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(strip.getByRole("button")).toHaveText(["Try again"]);
       await expect(page.getByTestId("saved-wait")).toHaveCount(0);
       await expect(conversation(page).locator(".msg").first()).toBeVisible();
+      // Nothing tries: the rail's foot says so, not that it syncs.
+      if (!size.phone)
+        await expect(page.getByRole("button", { name: /^studio, not connected\./ })).toBeVisible();
       // Settings stays there, in the rail beside it (on a phone, in the list a step back).
       if (!size.phone) await expect(page.getByRole("button", { name: /^Settings/ })).toBeVisible();
       await picture(page, `reopen-still-connecting-dark-${size.name}.png`);
