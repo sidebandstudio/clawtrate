@@ -347,7 +347,7 @@ test("F-649: a task dragged into another bot's chat goes with the message, the b
   ]);
   const read = transcript(page).locator('details.card.action[data-call="read"]');
   await expect(read.locator(":scope > summary")).toHaveAccessibleName(
-    /^Call to clawtrate: read task, call made/,
+    /^Call to clawtrate: read task, (done|\S+ seconds)/,
   );
   // The engine keeps the reply written from what was read, and no step of the run failed.
   const run = await recorded(key, (state) => {
