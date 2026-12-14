@@ -500,6 +500,16 @@ function ZoneDialog({
   }, [result, busy]);
   const [shown, setShown] = useState(routines);
   const [reconfirm, setReconfirm] = useState(false);
+  // While this dialog is open. Once it closes (another machine, a cover, the view gone), a save of
+  // its still in flight starts no write, reads nothing more and says nothing: what already went
+  // stays where it went.
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   const tz = zone === "auto" ? viewerZone() : zone;
   const willChange = (routine: Routine) => zoned(routine) && routine.schedule.tz !== tz;
   const changes = shown.filter(willChange);
@@ -510,6 +520,7 @@ function ZoneDialog({
     const notes = [...existingNotes];
     const unresolved: ZoneResult["pending"] = [];
     for (const entry of pending) {
+      if (!open.current) return;
       const { routine, schedule } = entry;
       try {
         const current = await bridge.invoke({
@@ -531,9 +542,11 @@ function ZoneDialog({
       } catch {
         unresolved.push(entry);
       }
+      if (!open.current) return;
     }
     if (pending.length > unresolved.length)
       await bridge.invoke({ type: "refreshRoutines" }).catch(() => {});
+    if (!open.current) return;
     onChecking(unresolved.length > 0);
     setBusy(false);
     if (notes.length || unresolved.length) setResult({ changed, notes, pending: unresolved });
@@ -552,11 +565,13 @@ function ZoneDialog({
     try {
       ({ routines: fresh, omitted } = await bridge.invoke({ type: "readBotRoutines", botId }));
     } catch (error) {
+      if (!open.current) return;
       setResult({ changed: [], notes: [errorText(error)], pending: [] });
       onChecking(false);
       setBusy(false);
       return;
     }
+    if (!open.current) return;
     // Changing only the listed ones would leave the bot's routines in two zones.
     if (omitted > 0) {
       setResult({
@@ -584,6 +599,7 @@ function ZoneDialog({
     setReconfirm(false);
     const outcome: ZoneResult = { changed: [], notes: [], pending: [] };
     for (const routine of next) {
+      if (!open.current) return;
       const original = fieldsOf(routine);
       const schedule = { ...original.schedule, tz };
       try {
@@ -614,6 +630,7 @@ function ZoneDialog({
         outcome.pending.push({ routine, schedule });
       }
     }
+    if (!open.current) return;
     await settle(outcome);
   };
   const needsCheck = result && result.pending.length > 0;

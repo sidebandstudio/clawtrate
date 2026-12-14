@@ -1,6 +1,7 @@
 // A task's turns as the runs its conversation draws, and each turn's work items as its steps.
 import {
   BOT_MESSAGE_TOOL,
+  MAX_STEP_PATHS,
   type CardCloseReason,
   type ClosedCard,
   type PendingCard,
@@ -63,15 +64,49 @@ function callOf(item: WorkItem): { toolName: string | null; args: Record<string,
 
 const text = (value: string) => ({ text: value, totalChars: value.length });
 
-/** The bot a call messaged, by its id and its name, and the task the call started (`messagedOf`). */
-export type Messaged = { botId: string; name: string; taskId: string };
+/**
+ * A file change's files as the engine recorded them, at the paths its list of the task's files
+ * names them by (`Step.files`): those it is changing while it runs; once done, only those it
+ * changed. A file outside the bot's folder is recorded by its name alone, which a file in the
+ * folder may share, so it is named by none. Nothing for any other item: a command's changes are
+ * not recorded.
+ */
+function filesOf(item: WorkItem): Pick<Step, "files" | "details"> {
+  if (item.kind !== "file_change" || !Array.isArray(item.changes) || item.changes.length === 0)
+    return {};
+  const done = item.status === "completed";
+  const changed = done
+    ? item.changes.some((change) => change.applied !== false)
+    : item.status === "failed"
+      ? false
+      : null;
+  // Its card reads whether it changed from its details, as from a file tool's result.
+  const details = changed === null ? {} : { details: { changed } };
+  const named = item.changes.filter(
+    (change) => change.outside !== true && (!done || change.applied !== false),
+  );
+  const paths = [...new Set(named.map((change) => change.path))].slice(0, MAX_STEP_PATHS);
+  return paths.length === 0 ? details : { ...details, files: { paths, changed, created: null } };
+}
+
+/**
+ * The bot a call messaged, by its id and its name, the task the call started and that task's first
+ * turn when the engine named it (`messagedOf`).
+ */
+export type Messaged = NonNullable<Step["messaged"]> & { name: string };
 
 /**
  * `messaged`: the bot and task a `message_bot` call reached. The call is then the Messaged card's
- * (`Step.messaged`), and its line names the bot (`label`). Its Raw is the engine's record alone: its
- * tool, its result and the task it started; the engine keeps no input.
+ * (`Step.messaged`), and its line names the bot (`label`). `startedTask`: the task of the bot's own
+ * a `start_task` call started, which makes the call the "Started a task" card's
+ * (`Step.startedTask`). Either one's Raw is the engine's record alone: its tool, its result and the
+ * task it started; the engine keeps no input.
  */
-export function stepOf(item: WorkItem, messaged: Messaged | null = null): Step {
+export function stepOf(
+  item: WorkItem,
+  messaged: Messaged | null = null,
+  startedTask: string | null = null,
+): Step {
   const reasoning = item.kind === "thinking";
   const detail = typeof item.detail === "string" && item.detail !== "" ? item.detail : null;
   const status = STEP_STATUS[item.status] ?? "unknown";
@@ -80,6 +115,7 @@ export function stepOf(item: WorkItem, messaged: Messaged | null = null): Step {
     messaged === null
       ? callOf(item)
       : { toolName: BOT_MESSAGE_TOOL, args: { label: messaged.name } };
+  const started = messaged?.taskId ?? startedTask;
   return {
     id: `${reasoning ? "reasoning" : "tool"}:${item.id}`,
     kind: reasoning ? "reasoning" : "tool",
@@ -102,18 +138,29 @@ export function stepOf(item: WorkItem, messaged: Messaged | null = null): Step {
     correction: 0,
     continuation: null,
     raw:
-      messaged === null
+      started === null
         ? null
         : {
             source: "live",
             runId: item.turnId,
             call: { tool: item.title },
-            result: { detail: item.detail, startedTaskId: messaged.taskId },
+            result: { detail: item.detail, startedTaskId: started },
           },
     rawSize: null,
     ...(reasoning ? {} : { args }),
-    ...(messaged === null ? {} : { messaged: { botId: messaged.botId, taskId: messaged.taskId } }),
+    ...(messaged === null
+      ? {}
+      : {
+          messaged: {
+            botId: messaged.botId,
+            taskId: messaged.taskId,
+            ...(messaged.unavailable ? { unavailable: messaged.unavailable } : {}),
+            ...(messaged.turnId === undefined ? {} : { turnId: messaged.turnId }),
+          },
+        }),
+    ...(startedTask === null ? {} : { startedTask }),
     ...(item.kind === "command" ? { commandBearing: true } : {}),
+    ...filesOf(item),
   };
 }
 
@@ -139,6 +186,7 @@ export function runOf(
   requests: readonly AgentRequest[],
   text: { messageId: string; text: string; whole: boolean; first: boolean } | null,
   messaged: (item: WorkItem) => Messaged | null = () => null,
+  startedTask: (item: WorkItem) => string | null = () => null,
 ): Run {
   const open = requests.filter((request) => request.status === "open");
   return {
@@ -158,7 +206,7 @@ export function runOf(
     // Only a turn that finished wrote its whole reply; one stopped or failed was cut short. A
     // running turn's reply is whole once the engine holds it so.
     textComplete: turn.status === "finished" || (turn.status === "running" && text?.whole === true),
-    steps: items.map((item) => stepOf(item, messaged(item))),
+    steps: items.map((item) => stepOf(item, messaged(item), startedTask(item))),
     pendingCards: open.map(card),
     suspendedCards: [],
     closedCards: requests
@@ -193,6 +241,10 @@ export function runOf(
     // A Stop is a person's, through the engine, which keeps that one was asked but not when. No
     // screen shows the time, only whether it stands.
     stopRequestedAt: turn.stopRequested ? (turn.endedAt ?? turn.startedAt ?? turn.createdAt) : null,
+    // What that Stop did to the runs the turn's messages to other bots started, as the record says.
+    ...(turn.handoffs?.length
+      ? { handoffs: turn.handoffs.map(({ taskId, botId, stop }) => ({ taskId, botId, stop })) }
+      : {}),
     finishedBeforeStop: false,
     stopError: null,
     lastSeq: null,

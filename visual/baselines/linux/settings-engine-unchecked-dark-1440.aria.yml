@@ -14,7 +14,7 @@
     - heading "Providers" [level=3]
     - list:
       - listitem:
-        - button "Codex, Couldn't check Codex. Open.": Codex Couldn't check Codex.
+        - button "Codex · Default, Couldn't check Codex. Open.": Codex · Default Couldn't check Codex.
         - button "Check again for Codex": Check again
   - status
 - navigation "Bots":

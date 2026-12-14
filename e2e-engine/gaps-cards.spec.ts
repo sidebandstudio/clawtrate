@@ -12,7 +12,7 @@ import { NOTE_OPEN } from "../packages/engine/src/situation.ts";
 import { fromBotText } from "../packages/engine/src/tools/record.ts";
 import { CODER_LINK, MADE_JOB, startGapsEngine, type GapsEngine } from "./gaps-engine.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
-import { seedBot, seedCommand } from "./seed.ts";
+import { seedArchive, seedDelete, seedBot, seedCommand } from "./seed.ts";
 import { openMain as viewMain, openViewer, type Viewer } from "./viewer.ts";
 
 let own: GapsEngine;
@@ -245,7 +245,7 @@ test.describe("questions", () => {
 });
 
 test.describe("a message to another bot", () => {
-  test("F-119 F-121 F-124: the agent's message_bot is a Messaged card, live and after a reload; Open goes to the message in the other bot's task, and back", async ({
+  test("F-119 F-121 F-124: the agent's message_bot is a Messaged card, live and after a reload; Open lands on the message in the other bot's task, open and focused, and back", async ({
     page,
   }) => {
     await seedBot(own.url, "Sanderling");
@@ -272,11 +272,14 @@ test.describe("a message to another bot", () => {
     );
     await messaged.locator(":scope > summary").click();
     await messaged.getByRole("button", { name: "Open this message in Turnstone's task" }).click();
-    // Turnstone's task, the one the engine lists under it, at the message from Sanderling.
+    // Turnstone's task, the one the engine lists under it, at the message from Sanderling: that
+    // card open, in view and focused.
     const received = page.getByTestId("received-card");
     await expect(received).toHaveCount(1);
     await expect(received).toContainText("the shed key under the pot");
-    await received.locator(":scope > summary").click();
+    await expect(received).toHaveAttribute("open", "");
+    await expect(received.locator(":scope > summary")).toBeFocused();
+    await expect(received).toBeInViewport();
     const viewer = await openViewer(own.url);
     try {
       const listed = viewer.state().tasksByBot[turnstone] ?? [];
@@ -286,6 +289,85 @@ test.describe("a message to another bot", () => {
     }
     await received.getByRole("button", { name: "Open this message in Sanderling's task" }).click();
     await expect(messaged).toHaveAttribute("open", "");
+  });
+
+  test("F-119 F-124: a Messaged card keeps the send when its task is archived or deleted, live and after a reload", async ({
+    page,
+  }) => {
+    await seedBot(own.url, "Skimmer");
+    const recipient = await seedBot(own.url, "Shearwater");
+    await openMain(page, "Skimmer");
+    await send(page, "Please message Shearwater about the garden gate");
+    await expect(said(page, "I messaged Shearwater.")).toBeVisible();
+    const card = page.getByTestId("messaged-card");
+    const summary = card.locator(":scope > summary");
+    await summary.click();
+    const open = card.getByRole("button", { name: "Open this message in Shearwater's task" });
+    await expect(open).toBeVisible();
+    const viewer = await openViewer(own.url);
+    const target = () => viewer.state().tasksByBot[recipient]?.find((task) => !task.isMain);
+    try {
+      await expect.poll(() => target()?.status).toBe("done");
+    } finally {
+      viewer.close();
+    }
+    const key = target()!.key;
+    const check = async (state: string) => {
+      await expect(summary).toHaveAccessibleName("Messaged Shearwater. Sent.");
+      await expect(card.getByText(state, { exact: true })).toBeVisible();
+      await expect(open).toHaveCount(0);
+    };
+    const checkAgain = async (state: string) => {
+      await check(state);
+      await page.reload();
+      await botRow(page, "Skimmer").click();
+      await summary.click();
+      await check(state);
+    };
+    await seedArchive(own.url, key);
+    await checkAgain("Archived");
+    await seedCommand(own.url, (stamp) => ({ type: "restoreTask", key, stamp }));
+    await expect(open).toBeVisible();
+    await seedDelete(own.url, key);
+    await checkAgain("No longer there");
+  });
+
+  test("F-124 F-587: one turn that starts a task and messages another bot draws each card once, live and from the record, and Open on each goes to its own task", async ({
+    page,
+  }) => {
+    await seedBot(own.url, "Oystercatcher");
+    await seedBot(own.url, "Sandpiper");
+    await openMain(page, "Oystercatcher");
+    await send(
+      page,
+      "Please start a task to water the beans, then message Sandpiper about the gate latch",
+    );
+    await expect(said(page, "I started a task and messaged Sandpiper.")).toHaveCount(1);
+    const started = transcript(page).getByTestId("started-task-card");
+    const messaged = transcript(page).getByTestId("messaged-card");
+    for (const live of [true, false]) {
+      if (!live) await openMain(page, "Oystercatcher");
+      await expect(started).toHaveCount(1);
+      await expect(messaged).toHaveCount(1);
+      await expect(started.locator(".started-title")).toHaveText("water the beans");
+      await expect(messaged.locator(":scope > summary")).toHaveAttribute(
+        "aria-label",
+        "Messaged Sandpiper. Sent.",
+      );
+    }
+
+    await started.getByRole("button", { name: "Open water the beans" }).click();
+    await expect(
+      page.getByRole("button", { name: "Oystercatcher, water the beans. Show details." }),
+    ).toBeVisible();
+
+    await openMain(page, "Oystercatcher");
+    await messaged.locator(":scope > summary").click();
+    await messaged.getByRole("button", { name: "Open this message in Sandpiper's task" }).click();
+    const received = page.getByTestId("received-card");
+    await expect(received).toContainText("the gate latch");
+    await expect(received).toHaveAttribute("open", "");
+    await expect(received.locator(":scope > summary")).toBeFocused();
   });
 
   test("F-122: the other bot asks its own person: its question is answered in its task, and its turn goes on there", async ({
@@ -402,7 +484,7 @@ test.describe("calls of another tool server's tools", () => {
     await expect(page.getByTestId("t3-card")).toHaveCount(0);
   });
 
-  test("F-134: a slow call ends as an ordinary step, and a call stopped mid-way leaves an ordinary stopped run", async ({
+  test("F-134: #2611 a slow call ends as an ordinary step, and a call stopped mid-way shows as a stopped step, live and after a reload", async ({
     page,
   }) => {
     await seedBot(own.url, "Siskin");
@@ -419,17 +501,26 @@ test.describe("calls of another tool server's tools", () => {
     await expect(await openStep(page, "coder-slow")).toContainText("All 12 checks passed.");
     await expect(page.getByTestId("t3-card")).toHaveCount(0);
 
-    // Stopped while its call runs: the run line counts the call, and no card stands for it.
+    // Stopped while its call runs, before it said anything: the call is a stopped step, and the
+    // run line counts it as shown.
     await send(page, "Please make a long call");
     await expect.poll(() => own.pausing()).toBe(1);
     const stop = page.getByRole("button", { name: "Stop Siskin" });
     await stop.click();
     await expect(page.getByRole("status").filter({ hasText: /^Stopped$/ })).toBeVisible();
-    await expect(
-      transcript(page).getByTestId("run-line").last().locator(":scope > summary"),
-    ).toHaveAttribute("aria-label", /^Stopped · 1 action\b/);
-    await expect(page.getByTestId("t3-card")).toHaveCount(0);
-    await expect(page.getByTestId("messaged-card")).toHaveCount(0);
+    for (const reloaded of [false, true]) {
+      if (reloaded) {
+        await page.reload();
+        await botRow(page, "Siskin").click();
+      }
+      await expect(
+        transcript(page).getByTestId("run-line").last().locator(":scope > summary"),
+      ).toHaveAttribute("aria-label", /^Stopped( after [^·]+)? · 1 action · 1 stopped$/);
+      await openLastRun(page);
+      await expect(step(page, "coder-watch")).toHaveAttribute("data-status", "stopped");
+      await expect(page.getByTestId("t3-card")).toHaveCount(0);
+      await expect(page.getByTestId("messaged-card")).toHaveCount(0);
+    }
   });
 });
 

@@ -13,7 +13,6 @@ export * from "./fast-mode.ts";
 export * from "./origins.ts";
 export * from "./update-notice.ts";
 export * from "./skill-notes.ts";
-export * from "./skills-library.ts";
 export * from "./avatar.ts";
 export * from "./gateway-update.ts";
 export * from "./openclaw-update.ts";
@@ -85,6 +84,7 @@ export * from "./machines.ts";
 export * from "./phone-code.ts";
 export * from "./other-computer.ts";
 export * from "./phone-wifi.ts";
+export * from "./paired-devices.ts";
 export * from "./ssh-machines.ts";
 export * from "./device-approval.ts";
 export * from "./bot-copy.ts";
@@ -162,7 +162,6 @@ export {
   USER_TEMPLATES,
   type MemoryItem,
 } from "./memory-items.ts";
-export { type BotVoice, type BotVoiceAnswer, type VoiceHook } from "./voice.ts";
 export * from "./start-tasks.ts";
 export * from "./guides.ts";
 export * from "./guide-text.ts";
@@ -170,6 +169,4 @@ export * from "./gateway-version.ts";
 export * from "./nothing-new.ts";
 export * from "./notifications.ts";
 export * from "./claude-code.ts";
-export * from "./t3-code.ts";
-export * from "./t3-sign-in.ts";
 export * from "./drafts.ts";

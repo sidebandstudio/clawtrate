@@ -255,7 +255,7 @@ export function BotMessageCardView({
           </p>
         )}
         {onlyTask ? (
-          <p className="exchange-note">{conversationLine(recipient.name)}</p>
+          <p className="exchange-note">{conversationLine(recipient.name, card.unavailable)}</p>
         ) : full ? (
           <ol
             className="exchange"

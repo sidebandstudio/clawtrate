@@ -9,6 +9,7 @@ import {
   gatewayStamp,
   sameStamp,
   type GatewayStamp,
+  type HelloStamp,
   type InstructionFile,
   type InstructionRead,
   type MemoryFile,
@@ -26,16 +27,29 @@ export const CHANGED_SINCE_READ = "This file changed since it was read.";
 const STALE = "stale";
 /** A bot's job is its `SOUL.md`, which ends with a line break. */
 const JOB = "SOUL.md";
-const jobOf = (text: string) => text.replace(/\n$/, "");
 
 type BotFile = { text: string; hash: string | null };
 type FileEntry = { name: string; size: number; hash: string | null };
+
+/** The job a `SOUL.md` holds: none without the file, or with only blank text in it. */
+const jobOf = ({ text, hash }: BotFile) =>
+  hash === null || text.trim() === "" ? null : text.replace(/\n$/, "");
 
 /** Nothing is sent to an engine other than the one the screen was read from. */
 export function heldTo(client: EngineClient, stamp: GatewayStamp): void {
   if (!sameStamp(stamp, gatewayStamp(client.state.connection))) {
     throw new Error(CHANGED_WHILE_CHOOSING);
   }
+}
+
+/**
+ * A read a window asked on one connection (`HelloStamp`) goes on only while that is still the
+ * client's: the same engine, target and hello. Another engine at the same address, or the same
+ * engine welcomed again, refuses it.
+ */
+export function heldToHello(client: EngineClient, stamp: HelloStamp): void {
+  heldTo(client, stamp);
+  if (client.state.connection.hello !== stamp.hello) throw new Error(CHANGED_WHILE_CHOOSING);
 }
 
 export function agentOf(provider: string): BotAgent {
@@ -229,9 +243,8 @@ export const BOT_COMMANDS = {
   },
 
   async readBotJob(command, { client }) {
-    const { text, hash } = await readFile(client, command.botId, JOB);
     return {
-      job: hash === null ? null : jobOf(text),
+      job: jobOf(await readFile(client, command.botId, JOB)),
       stamp: gatewayStamp(client.state.connection),
     };
   },
@@ -239,15 +252,12 @@ export const BOT_COMMANDS = {
     heldTo(client, command.stamp);
     const job = cleanJob(command.job);
     if (job === "") throw new Error(NEEDS_A_JOB);
-    const { text, hash } = await readFile(client, command.botId, JOB);
+    const file = await readFile(client, command.botId, JOB);
     // `expected` is the digest of what the job's field opened with.
-    if (
-      command.expected !== undefined &&
-      jobDigest(hash === null ? null : jobOf(text)) !== command.expected
-    ) {
+    if (command.expected !== undefined && jobDigest(jobOf(file)) !== command.expected) {
       throw new Error(JOB_CHANGED);
     }
-    if ((await writeFile(client, command.botId, JOB, `${job}\n`, hash)) === "changed") {
+    if ((await writeFile(client, command.botId, JOB, `${job}\n`, file.hash)) === "changed") {
       throw new Error(JOB_CHANGED);
     }
     return { job };

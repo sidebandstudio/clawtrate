@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import {
   adoptLegacyDraft,
+  draftScopeOf,
   perEngineSince,
   provenLegacyScope,
   type DraftStorage,
@@ -220,5 +221,58 @@ describe("F-287: an older build's draft moved to its proven engine", () => {
       adoptLegacyDraft(store, OLD, other);
     expect(shown(store, other)).toEqual({ words: null, linked: null });
     expect(shown(store, OLD).words).toBe("Water the beds tonight");
+  });
+});
+
+describe("F-073: a draft follows its engine, not its address (#2559)", () => {
+  // A computer paired by a typed address, before and after the network gives it a new one.
+  const AT = "wss://192.0.2.10:4790/ws";
+  const MOVED = "wss://192.0.2.20:4790/ws";
+  const ONE = "engine:engine-1";
+
+  it("keeps the same engine's drafts at its new address, before and after its welcome", () => {
+    expect(draftScopeOf({ engine: true, gatewayId: "engine-1", gatewayUrl: AT })).toBe(ONE);
+    expect(draftScopeOf({ engine: true, gatewayId: "engine-1", gatewayUrl: MOVED })).toBe(ONE);
+    expect(
+      draftScopeOf({
+        engine: true,
+        gatewayId: null,
+        gatewayUrl: MOVED,
+        saved: { ...kept, url: AT },
+      }),
+    ).toBe(ONE);
+  });
+
+  it("never gives one engine's drafts to another, at the same address or a new one", () => {
+    expect(draftScopeOf({ engine: true, gatewayId: "engine-2", gatewayUrl: AT })).toBe(
+      "engine:engine-2",
+    );
+    expect(
+      draftScopeOf({ engine: true, gatewayId: "engine-2", gatewayUrl: MOVED, saved: kept }),
+    ).toBe("engine:engine-2");
+  });
+
+  it("keeps none while no engine is known, and a gateway's by its address as before", () => {
+    expect(draftScopeOf({ engine: true, gatewayId: null, gatewayUrl: MOVED })).toBeNull();
+    expect(draftScopeOf({ gatewayId: "gateway-1", gatewayUrl: AT })).toBe(AT);
+  });
+
+  it("shows an older build's draft, kept under the old address, once at the new one", () => {
+    const from = `${AT}|${TASK}`;
+    const store = storage({ [WORDS(from)]: "Water the beds tonight" });
+    const connection = {
+      engine: true as const,
+      gatewayId: "engine-1",
+      gatewayUrl: MOVED,
+      saved: { ...kept, url: AT },
+    };
+    expect(provenLegacyScope(connection, TASK, SINCE)?.url).toBe(AT);
+    const to = `${draftScopeOf(connection)}|${TASK}`;
+    expect(adoptLegacyDraft(store, from, to)).toBe("moved");
+    expect(shown(store, to).words).toBe("Water the beds tonight");
+    // Sent, and the app starts again: the old words don't come back.
+    store.removeItem(WORDS(to));
+    expect(adoptLegacyDraft(store, from, to)).toBe("none");
+    expect(shown(store, to).words).toBeNull();
   });
 });

@@ -3,7 +3,8 @@
 // drag ends as the window loses focus or the page is hidden, where it was. Back in the window, ⌘B
 // folds, the first press lands where it is pressed, and another drag starts from the width the
 // first one left. The Work pane's edge is the same edge. A step of the drag whose frame isn't drawn
-// yet when the window goes leaves the separator saying the width the pane really has.
+// yet when the window goes leaves the separator saying the width the pane really has. The app is
+// on its engine (`rail-engine.ts`).
 //
 // Native or simulated: the window's focus is the browser's own. Playwright's focus emulation, which
 // keeps every page focused, is turned off, and the window is minimised and restored over CDP, so
@@ -13,6 +14,7 @@
 // set and `visibilitychange` sent, with no blur.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { railOnEngine } from "./rail-engine.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 
@@ -138,6 +140,7 @@ test.describe("the sidebar's edge when the window changes mid-drag, desktop", ()
     page,
   }) => {
     await openFixture(page, `scene=composer&${OTTO_DISK}`);
+    await railOnEngine(page);
     const native = await nativeWindow(page);
     await native.hold(340);
     await native.away();
@@ -152,6 +155,7 @@ test.describe("the sidebar's edge when the window changes mid-drag, desktop", ()
     // Opened again, the app has the width.
     await page.reload();
     await page.locator(".app").waitFor();
+    await railOnEngine(page);
     expect(await railWidth(page)).toBe(340);
   });
 
@@ -159,6 +163,7 @@ test.describe("the sidebar's edge when the window changes mid-drag, desktop", ()
     page,
   }) => {
     await openFixture(page, `scene=composer&${OTTO_DISK}`);
+    await railOnEngine(page);
     const native = await nativeWindow(page);
     await native.hold(340);
     await native.away();
@@ -176,6 +181,7 @@ test.describe("the sidebar's edge when the window changes mid-drag, desktop", ()
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await railOnEngine(page);
     const native = await nativeWindow(page);
     await native.hold(340);
     await native.away();
@@ -191,6 +197,7 @@ test.describe("the sidebar's edge when the window changes mid-drag, desktop", ()
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await railOnEngine(page);
     const native = await nativeWindow(page);
     const y = await native.hold(344);
     await native.release(344, y);
@@ -212,6 +219,7 @@ test.describe("the sidebar's edge when the window changes mid-drag, desktop", ()
     page,
   }) => {
     await openFixture(page, `scene=composer&${OTTO_DISK}`);
+    await railOnEngine(page);
     const native = await nativeWindow(page);
     await native.hold(340);
     await visibility(page, true);
@@ -231,6 +239,7 @@ test.describe("the sidebar's edge when the window changes mid-drag, desktop", ()
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await railOnEngine(page);
     const native = await nativeWindow(page);
     const frames = await holdFrames(page);
     const box = (await edge(page).boundingBox())!;
@@ -272,6 +281,7 @@ test.describe("the Work pane's edge when the window changes mid-drag, desktop", 
   /** Open the Work pane, hold the page's frames, and press its edge's middle. */
   async function pressDivider(page: Page) {
     await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`);
+    await railOnEngine(page);
     expect(await paneWidth(page)).toBe(360);
     const native = await nativeWindow(page);
     const frames = await holdFrames(page);

@@ -37,13 +37,6 @@ import {
   type BotGuidesAnswer,
 } from "./guides.ts";
 import {
-  readVoice,
-  setVoice,
-  VOICE_CHANGED_EVENT,
-  VOICE_GET,
-  type BotVoiceAnswer,
-} from "./voice.ts";
-import {
   DEFAULT_PREAUTH_HANDSHAKE_TIMEOUT_MS,
   GatewayBrowserDeviceAuthLifecycle,
   GatewayProtocolClient,
@@ -111,7 +104,6 @@ import {
   type ModelList,
   type ModelRefresh,
   type ModelRef,
-  type OrderClear,
   parseModelRef,
 } from "./accounts.ts";
 import { SETUP_ACTIVATE, SETUP_DETECT, type ClaudeCodeSwitch } from "./found-accounts.ts";
@@ -128,7 +120,6 @@ import {
   type BotRoutines,
   type CalendarRuns,
   type RoutineRuns,
-  type GatewayHooks,
   type NewRoutine,
   type Routine,
   type RoutineFields,
@@ -283,13 +274,6 @@ import type {
 } from "./host.ts";
 import { externalChannelOf } from "./channels.ts";
 import { isOtherToolSession } from "./origins.ts";
-import { type T3CodeView, type T3Gateway, type T3Outcome } from "./t3-code.ts";
-import {
-  initialT3Code,
-  T3SignInEngine,
-  type T3CatchReturn,
-  type T3StartAnswer,
-} from "./t3-sign-in.ts";
 import {
   asRecord,
   botIdFromSessionKey,
@@ -319,15 +303,6 @@ import {
   skillNoteOf,
   type SkillNote,
 } from "./skill-notes.ts";
-import {
-  activateSkillLibrary,
-  listSkillLibrary,
-  parseSkillMarkdown,
-  saveLibrarySkill,
-  type SkillLibraryActivateResult,
-  type SkillLibraryList,
-  type SkillLibrarySaveResult,
-} from "./skills-library.ts";
 import {
   MAX_SEARCHES_IN_FLIGHT,
   searchFiles,
@@ -481,7 +456,6 @@ import { capId, enforce, jsonLength, jsonTextLength } from "./bounds.ts";
 import {
   endpointSpellings,
   gatewayEndpoint,
-  loopbackHost,
   protectedGatewayUrl,
   validateGatewayUrl,
 } from "./gateway-url.ts";
@@ -1199,15 +1173,6 @@ export type ClientOptions = {
   supersededMs?: number;
   /** OpenClaw's settings' read-back waits (`gateway-settings.ts`), unless a test shortens them. */
   settingsWaits?: { restartMs: number; pauseMs: number };
-  /** A development build: T3 Code's own port on this machine is never used, whoever typed it. */
-  devBuild?: boolean;
-  /**
-   * The desktop app catching the browser's return from T3 Code's sign-in for a gateway on another
-   * computer, on this computer's loopback (`t3-sign-in.ts`, `T3CatchReturn`).
-   */
-  catchT3Return?: T3CatchReturn;
-  /** Where Connect first tries T3 Code on the gateway's own computer (`HostInfo.t3CodeAddress`). */
-  t3CodeAddress?: string;
   /** How long a device that didn't send a run waits before applying a name its bot wrote (`CLAIM_DELAY_MS`). */
   nameClaimDelayMs?: number;
   /**
@@ -1228,6 +1193,8 @@ export type ClientOptions = {
    * runs on the developer's own: only a packaged app asks it by itself.
    */
   findAccounts?: boolean;
+  /** Kept for compatibility with callers that still pass it during gateway removal. */
+  devBuild?: boolean;
   /**
    * Hold the connection to the interactive tier (`INTERACTIVE_SCOPES`) at most: a first pairing
    * with full access asks for those four instead of the six, admin, device access and full
@@ -1874,13 +1841,6 @@ function withLive(transcript: Transcript): Transcript {
       live.text === transcript.live.text);
   return same ? transcript : { ...transcript, live };
 }
-
-/** The T3 Code steps' requests that change nothing: every other one counts as sent. */
-const isT3Read = (method: string) =>
-  method === "config.get" ||
-  method === "users.prefs.get" ||
-  method === "agent.wait" ||
-  method === "tools.effective";
 
 export class ClawtrateClient {
   /** The last credential set `withHeldHidden` scrubbed with; a change drops its `before` cache. */
@@ -2826,30 +2786,6 @@ export class ClawtrateClient {
     scrub: (text) => this.scrub(text),
     waits: () => this.options.settingsWaits,
   });
-  /** T3 Code's sign-in window (`t3-sign-in.ts`); its state is `t3Code`. */
-  private readonly t3 = new T3SignInEngine({
-    get: () => this.state.t3Code ?? initialT3Code,
-    set: (next) => this.store.update((state) => ({ ...state, t3Code: next })),
-    request: (method, params) => this.request(method, params),
-    gateway: (what, stamp) => this.t3Gateway(what, stamp),
-    canWrite: () =>
-      !this.options.readOnly &&
-      this.holds(ADMIN_SCOPE) &&
-      this.state.connection.scopes.includes(ADMIN_SCOPE),
-    linkSignIn: () => openClawAtLeast(this.state.connection.serverVersion, 2026, 12, 1),
-    devBuild: () => this.options.devBuild === true,
-    local: () => this.gatewayHere(),
-    gatewayHost: () => {
-      try {
-        return new URL(this.state.connection.gatewayUrl ?? "").hostname;
-      } catch {
-        return "";
-      }
-    },
-    catchReturn: () => this.options.catchT3Return,
-    offered: () => this.options.t3CodeAddress ?? null,
-    now: () => this.now(),
-  });
   /**
    * Where a bot runs and the gateway's machines (`machines.ts`): read when a page
    * asks and answered, never kept; writes read back before they answer.
@@ -2930,8 +2866,6 @@ export class ClawtrateClient {
    * views and the control. Tickets, streams, frames, generations and queued
    * input stay in it; only codes and plain facts reach the state.
    */
-  /** Whether the latest hello's `features.methods` lists the voice plugin's read, or null when it listed none. */
-  private voiceAdvertised: boolean | null = null;
   /** Whether the latest hello's `features.methods` lists the setup sign-in (#932). */
   private setupAuthAdvertised = false;
   /** Whether the latest hello's `features.methods` lists the gateway's account finder. */
@@ -3353,8 +3287,6 @@ export class ClawtrateClient {
       const token = options.token?.trim() || null;
       const switched = this.settings?.url !== url;
       if (switched) this.requireNoPendingGatewayMessages();
-      // T3 Code's sign-in window is shut on its gateway before the socket goes.
-      if (this.t3Open()) await this.t3.leaving();
       const routed = setup.createSocket !== undefined && setup.route !== undefined;
       // Over a proved route, the gateway is saved with that route, and so is its token. It is
       // saved only once this device is paired there (its first hello): until then the saved
@@ -3419,10 +3351,6 @@ export class ClawtrateClient {
       const url = validateGatewayUrl(options.url);
       if (!this.isAllowed(url)) throw new GatewayNotAllowedError(url);
       if (!options.bootstrapToken) throw new Error("A setup code needs its token.");
-      if (this.t3Open()) {
-        await this.t3.leaving();
-        if (external?.signal.aborted || (external && stops !== this.stops)) return;
-      }
       this.selectionApplied = selection;
       // The person chose to connect, and that choice is now the attempt: a new pairing may ask
       // for full access, unless a refusal or loss accepted since this Connect began says not.
@@ -3482,7 +3410,6 @@ export class ClawtrateClient {
     return this.changeConnection(async () => {
       const target = validateGatewayUrl(url);
       if (!this.isAllowed(target)) throw new GatewayNotAllowedError(target);
-      if (this.t3Open()) await this.t3.leaving();
       this.selectionApplied = selection;
       if (this.settings?.url !== target) this.abandonAccessRequest("Switched to another gateway.");
       this.setupCode = null;
@@ -3579,7 +3506,6 @@ export class ClawtrateClient {
         this.selectAgain(asked, previous);
         return;
       }
-      if (this.t3Open()) await this.t3.leaving();
       // Forgotten first: a gateway the host could not forget stays connected, as it stays saved,
       // and stays the selection it was. A record another client on this store saved or changed
       // since is that client's, and stays, even for this gateway.
@@ -3733,7 +3659,6 @@ export class ClawtrateClient {
           });
         }
       }
-      if (this.t3Open()) await this.t3.leaving();
       if (stops !== this.stops) return;
       // Counted once it opens: one whose open failed, or was stopped, leaves startup to open the
       // saved gateway. A stop frees the queue at once: the open, still reading this device's
@@ -4139,7 +4064,6 @@ export class ClawtrateClient {
     return this.connectionCommand(async (stops) => {
       this.requireSelectedGateway(stamp);
       if (!this.settings) return;
-      if (this.t3Open()) await this.t3.leaving();
       // Saved, so a restart does not reconnect by itself; a token typed for this attempt ends with it.
       // Taken before the read: a refusal during it ends the attempt and drops its token from memory.
       const url = this.settings.url;
@@ -10205,11 +10129,6 @@ export class ClawtrateClient {
     return this.routines.remove(id, owner, listedOn, stamp);
   }
 
-  /** The gateway's inbound hooks, read with admin; null below it. */
-  readGatewayHooks(): Promise<GatewayHooks | null> {
-    return this.routines.hooks();
-  }
-
   // Provider accounts (`accounts.ts`, `accounts-engine.ts`; bots.md sections 3 to 11) ----------
 
   /** Read the accounts, sign-ins, bindings and catalogue the account screens show. */
@@ -10826,24 +10745,6 @@ export class ClawtrateClient {
   }
 
   /**
-   * Unlock, or Clear a kept order, after its confirmation (#660): only to the gateway the screen
-   * showed (`stamp`), each request on the connection that check read, and only while the bot's
-   * order still names `account` alone (`AccountsEngine.clearOrder`).
-   */
-  async clearBotOrder(
-    id: string,
-    botId: string,
-    provider: string,
-    account: string,
-    kind: OrderClear["kind"],
-    stamp: GatewayStamp,
-  ): Promise<void> {
-    if (this.options.readOnly) throw new Error("This host only reads.");
-    await this.requireSameGateway(stamp);
-    return this.accounts.clearOrder(id, botId, provider, account, kind, this.sameConnection(stamp));
-  }
-
-  /**
    * Undo a name a bot took (`bot-names.ts`): only for the change the record still holds, only to
    * put back `from`, the name the line or the settings showed, on the gateway they read it from
    * (`stamp`).
@@ -11178,78 +11079,6 @@ export class ClawtrateClient {
   ): Promise<{ workspace: string | null; asTyped: boolean }> {
     // The bot list carries no workspace: nothing else is read, so no late list can replace a newer one.
     return this.machines.setWorkspace(botId, path);
-  }
-
-  // T3 Code on the gateway (`t3-code.ts`; bots.md section 16) --------------------------------
-
-  /** What T3 Code is on the gateway, read now; the state (`t3Code`) shows it. */
-  readT3Code(): Promise<T3CodeView> {
-    return this.t3.read();
-  }
-
-  /** Take out exactly the entry Clawtrate wrote, read back, then its receipt. */
-  disconnectT3Code(stamp: GatewayStamp): Promise<T3Outcome> {
-    return this.t3.disconnect(stamp);
-  }
-
-  /**
-   * The person's press on Connect: the address saved, the sign-in window recorded and opened (the
-   * server on for every bot), and the gateway's link to open in their browser. The engine runs the
-   * window from there (`t3-sign-in.ts`).
-   */
-  startT3SignIn(address: string, stamp: GatewayStamp, remembered = false): Promise<T3StartAnswer> {
-    return this.t3.start(address, stamp, remembered);
-  }
-
-  /** The app came back to the front: the open window asks at once whether its link was used. */
-  async checkT3SignIn(stamp: GatewayStamp): Promise<void> {
-    this.requireSameTarget(stamp);
-    await this.t3.check();
-  }
-
-  /** T3 Code's sign-in window is held on this gateway: leaving it waits for it to be shut. */
-  private t3Open(): boolean {
-    return this.state.t3Code?.waiting === true;
-  }
-
-  /** Cancel, or Turn off: the server switched off, read back. */
-  endT3SignIn(stamp: GatewayStamp): Promise<T3Outcome> {
-    return this.t3.end(stamp);
-  }
-
-  /**
-   * The gateway a T3 Code step goes to: the one the screen's read was made on (`stamp`), on the
-   * connection open now. Every request of the step, its reads, its patch and its receipt, is
-   * checked against both before it goes and again when it is answered: another gateway or
-   * connection meanwhile ends the step there, and nothing more is sent.
-   */
-  private async t3Gateway(what: string, stamp: GatewayStamp | null): Promise<T3Gateway> {
-    if (stamp === null) stamp = gatewayStamp(this.state.connection);
-    if (this.options.readOnly) throw new Error("This host only reads; it changes nothing.");
-    if (!this.holds(ADMIN_SCOPE) || !this.state.connection.scopes.includes(ADMIN_SCOPE))
-      throw new Error(`${what} needs admin access.`);
-    await this.requireSameGateway(stamp);
-    const holds = this.sameConnection(stamp);
-    const protocol = this.protocol;
-    let sent = false;
-    const check = () => {
-      holds(sent);
-      if (this.protocol !== protocol)
-        throw new Error(sent ? CONNECTION_CHANGED_AFTER_SEND : CONNECTION_CHANGED);
-    };
-    return {
-      request: async (method, params) => {
-        check();
-        if (!isT3Read(method)) sent = true;
-        const answer = await this.request(method, params);
-        check();
-        return answer;
-      },
-      answered: (error) => error instanceof GatewayProtocolRequestError,
-      stopped: (error) =>
-        error instanceof Error &&
-        (error.message === CONNECTION_CHANGED || error.message === CONNECTION_CHANGED_AFTER_SEND),
-    };
   }
 
   /** `owner` names the viewer that asked: once it is withdrawn, the write read first is not sent. */
@@ -12509,30 +12338,6 @@ export class ClawtrateClient {
   }
 
   /**
-   * Whether the voice guide is added to the bots' prompts, read now from the gateway's voice
-   * plugin, stamped with where it was read. The identity is null when the gateway names none or
-   * the connection changed during the read, so it is never shown as another's.
-   */
-  async readBotVoice(): Promise<BotVoiceAnswer> {
-    const protocol = this.protocol;
-    const epoch = this.epoch;
-    const target = this.target;
-    const alive = () =>
-      protocol !== null &&
-      this.protocol === protocol &&
-      this.epoch === epoch &&
-      this.target === target &&
-      this.state.connection.status === "connected";
-    const gatewayId = await this.readGatewayIdentity();
-    this.confirmGatewayIdentity(gatewayId, alive);
-    const voice = await readVoice(
-      (method, params) => this.request(method, params),
-      this.voiceAdvertised,
-    );
-    return { ...voice, stamp: { gatewayId: alive() ? gatewayId : null, target } };
-  }
-
-  /**
    * Clawtrate's guides in the bots' `AGENTS.md` (guides.ts), read now, stamped with where they were
    * read. A guide change on its way (Clawtrate's own after a connect included) finishes first, so
    * what is shown is what it left. Reads need `operator.read`.
@@ -12692,46 +12497,6 @@ export class ClawtrateClient {
     void this.keepGuides(this.generation, this.epoch, { bot: botId, afterRun: true });
   }
 
-  /** Settings reads the voice setting again (`state.voiceChanges`). */
-  private voiceChanged(): void {
-    this.store.update((state) => ({ ...state, voiceChanges: (state.voiceChanges ?? 0) + 1 }));
-  }
-
-  /**
-   * Turn the voice guide on or off for the bots on the gateway (operator.write). `stamp` is where
-   * the setting on screen was read: unless that gateway and target still hold, nothing is sent.
-   * Nor is it sent once `owner`, the viewer that asked, is withdrawn.
-   */
-  async setBotVoice(
-    on: boolean,
-    stamp: GatewayStamp,
-    owner: object | null = null,
-  ): Promise<BotVoiceAnswer> {
-    if (this.options.readOnly || !this.state.connection.canWrite)
-      throw new Error("Changing how the bots talk needs write access.");
-    // The connection the guard checks is the one the change goes out on: captured first,
-    // checked again after the guard, and the request refused if it closed or moved on.
-    const protocol = this.protocol;
-    const epoch = this.epoch;
-    const alive = () =>
-      protocol !== null &&
-      this.protocol === protocol &&
-      this.epoch === epoch &&
-      this.target === stamp.target &&
-      this.state.connection.status === "connected";
-    await this.requireSameGateway(stamp);
-    if (!alive()) throw new Error(CONNECTION_CHANGED);
-    this.checkNotWithdrawn(owner);
-    const voice = await setVoice(
-      (method, params) =>
-        protocol && alive()
-          ? protocol.request(method, params)
-          : Promise.reject(new Error(CONNECTION_CHANGED)),
-      on,
-    );
-    return { ...voice, stamp };
-  }
-
   /**
    * Undo what a background skill review changed, the gateway's own way (OpenClaw 2026.11.10,
    * `skills.workshop.undo`, which needs `operator.admin`): `undone` is false when the gateway says
@@ -12745,7 +12510,6 @@ export class ClawtrateClient {
   ): Promise<{ undone: boolean }> {
     if (this.options.readOnly || !this.state.connection.canAdmin)
       throw new Error("Undoing a skill change needs admin access to the gateway.");
-    // The connection the guard checks is the one the undo goes out on, as for the bots' voice.
     const protocol = this.protocol;
     const epoch = this.epoch;
     const alive = () =>
@@ -12762,95 +12526,6 @@ export class ClawtrateClient {
       runId: `${SKILL_REVIEW_RUN_PREFIX}${reviewId}`,
     });
     return { undone: asRecord(answer)?.status === "undone" };
-  }
-
-  /**
-   * The gateway's skill library (`skills.library.list`, `operator.read`), stamped with the
-   * connected gateway's identity so an import preview stays bound to it.
-   */
-  async listSkillLibrary(): Promise<SkillLibraryList> {
-    const protocol = this.protocol;
-    const epoch = this.epoch;
-    const target = this.target;
-    const alive = () =>
-      protocol !== null &&
-      this.protocol === protocol &&
-      this.epoch === epoch &&
-      this.target === target &&
-      this.state.connection.status === "connected";
-    const gatewayId = await this.readGatewayIdentity();
-    this.confirmGatewayIdentity(gatewayId, alive);
-    const request = (method: string, params: unknown) =>
-      alive() ? protocol!.request(method, params) : Promise.reject(new Error(CONNECTION_CHANGED));
-    return listSkillLibrary(request, { gatewayId: alive() ? gatewayId : null, target });
-  }
-
-  /**
-   * Import a local SKILL.md into the gateway's personal skill library (`skills.library.save`,
-   * `operator.write`). Validates size, encoding and front matter at the trust boundary, checks the
-   * gateway identity before sending, and never overwrites an existing skill.
-   */
-  async importLibrarySkill(
-    slug: string,
-    bytes: Uint8Array,
-    stamp: GatewayStamp,
-    owner: object | null = null,
-  ): Promise<SkillLibrarySaveResult> {
-    if (this.options.readOnly || !this.state.connection.canWrite)
-      throw new Error("Importing a skill needs write access to the gateway.");
-    const parsed = parseSkillMarkdown(bytes);
-    if (!parsed.ok) throw new Error(parsed.error);
-    const protocol = this.protocol;
-    const epoch = this.epoch;
-    const alive = () =>
-      protocol !== null &&
-      this.protocol === protocol &&
-      this.epoch === epoch &&
-      this.target === stamp.target &&
-      this.state.connection.status === "connected";
-    await this.requireSameGateway(stamp);
-    if (!alive()) throw new Error(CONNECTION_CHANGED);
-    this.checkNotWithdrawn(owner);
-    return saveLibrarySkill(
-      (method, params) =>
-        alive() ? protocol!.request(method, params) : Promise.reject(new Error(CONNECTION_CHANGED)),
-      { slug, content: parsed.content, stamp },
-    );
-  }
-
-  /**
-   * Refresh, attach or detach library skills for an existing task (`skills.library.activate`,
-   * `operator.write`).
-   */
-  async activateSkillLibrary(
-    sessionKey: string,
-    action: "attach" | "detach" | "refresh",
-    stamp: GatewayStamp,
-    options: { skillId?: string; revision?: string; owner?: object | null } = {},
-  ): Promise<SkillLibraryActivateResult> {
-    if (this.options.readOnly || !this.state.connection.canWrite)
-      throw new Error("Updating a task's skills needs write access to the gateway.");
-    const protocol = this.protocol;
-    const epoch = this.epoch;
-    const alive = () =>
-      protocol !== null &&
-      this.protocol === protocol &&
-      this.epoch === epoch &&
-      this.target === stamp.target &&
-      this.state.connection.status === "connected";
-    await this.requireSameGateway(stamp);
-    if (!alive()) throw new Error(CONNECTION_CHANGED);
-    this.checkNotWithdrawn(options.owner ?? null);
-    return activateSkillLibrary(
-      (method, params) =>
-        alive() ? protocol!.request(method, params) : Promise.reject(new Error(CONNECTION_CHANGED)),
-      {
-        sessionKey,
-        action,
-        ...(options.skillId ? { skillId: options.skillId } : {}),
-        ...(options.revision ? { revision: options.revision } : {}),
-      },
-    );
   }
 
   /** A task's files and the folder it works in, read now (`sessions.files.list`, `sessions.describe`). */
@@ -15143,7 +14818,6 @@ export class ClawtrateClient {
     const listed = Array.isArray(methods)
       ? methods.filter((m): m is string => typeof m === "string")
       : null;
-    this.voiceAdvertised = listed === null ? null : listed.includes(VOICE_GET);
     this.taskModelsAdvertised =
       listed === null ? null : listed.includes("models.list") && listed.includes("sessions.patch");
     this.setupAuthAdvertised = listed?.includes(SETUP_AUTH_START) ?? false;
@@ -15178,7 +14852,6 @@ export class ClawtrateClient {
                 this.accounts.confirmEnded();
             });
         this.gatewaySettings.onHello();
-        void this.t3.connected();
         // Every connect reads the list again: runs that started or ended while away are in it.
         if (this.state.connection.status === "connected") void this.routines.load();
         if (!this.options.usageOnDemand) this.usage.onHello();
@@ -16894,7 +16567,6 @@ export class ClawtrateClient {
       case "config.changed":
         if (this.discoveryRead) this.discoveryRead.botsChanged = true;
         else void this.refreshBotsOnChange(generation);
-        this.t3.configChanged();
         this.rereadCheckIns();
         return;
       case "plugins.changed":
@@ -16902,12 +16574,6 @@ export class ClawtrateClient {
         for (const key of Object.keys(this.state.transcripts)) {
           if (this.tracked(key)) void this.readToolMap(key, generation);
         }
-        // The voice plugin may have come or gone, so the hello's list no longer says.
-        this.voiceAdvertised = null;
-        this.voiceChanged();
-        return;
-      case VOICE_CHANGED_EVENT:
-        this.voiceChanged();
         return;
       case "session.message": {
         const key = asRecord(event.payload)?.sessionKey;
@@ -17183,9 +16849,6 @@ export class ClawtrateClient {
   }
   computerCheck(viewer: string): Promise<void> {
     return this.computer.check(viewer);
-  }
-  computerDismiss(viewer: string): void {
-    this.computer.dismiss(viewer);
   }
   computerStopTask(viewer: string, options: { owner?: object } = {}): Promise<void> {
     return this.computer.stopTask(viewer, options.owner ?? null);
@@ -18727,21 +18390,6 @@ export class ClawtrateClient {
    * gateway was saved with, as the host gives it. The one place a proved route is named, for the
    * full-access gate.
    */
-  /**
-   * The gateway is known to run on this computer: a loopback address, or local connect's proved
-   * route. An address not known, or that can't be read, is another computer.
-   */
-  private gatewayHere(): boolean {
-    const url = this.state.connection.gatewayUrl;
-    if (url === null) return false;
-    if (this.socketsProved(url)) return true;
-    try {
-      return loopbackHost(new URL(url).hostname);
-    } catch {
-      return false;
-    }
-  }
-
   private socketsProved(url: string): boolean {
     const check = this.setupCheck?.url === url ? this.setupCheck : null;
     // The setup's own factory, when it has one, makes every socket: its last proof decides.

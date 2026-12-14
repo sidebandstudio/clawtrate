@@ -22,7 +22,6 @@ import type { ComputerState } from "./computer.ts";
 import type { TaskFast } from "./fast-mode.ts";
 import { initialUsage, type UsageState } from "./usage.ts";
 import type { GatewaySettingsState } from "./gateway-settings.ts";
-import type { T3CodeState } from "./t3-sign-in.ts";
 import type { OtherComputer } from "./other-computer.ts";
 import type { MachineState } from "./ssh-machines.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
@@ -245,6 +244,12 @@ export const sameStamp = (a: GatewayStamp | null | undefined, b: GatewayStamp | 
 export type ReadStamp = GatewayStamp & { connectedAt: number | null };
 /** A phone code's connection (F-506): its gateway, target and hello count (`hello`). */
 export type PhoneStamp = GatewayStamp & { hello: number };
+/**
+ * The connection a window asked a read on, as it drew it: its engine, target and hello count. A
+ * read whose stamp is no longer the client's connection is refused, before it goes and after each
+ * wait, so nothing a window asked of one engine, or of one connection, reaches another.
+ */
+export type HelloStamp = GatewayStamp & { hello: number };
 
 /**
  * Why a write that had already sent part of itself stopped: the connection changed before its
@@ -657,6 +662,12 @@ export type TranscriptItem = {
    * has no blocks. Only the engine sets it, and only for a kind this build draws.
    */
   engineLine?: EngineLine;
+  /**
+   * On the engine, a bot's message that began after some of its turn's calls: the last of them, by
+   * its call id. History draws the calls up to it before the message, where the engine's record
+   * places them. Absent when no call came first, or where the message began is not known.
+   */
+  followsCall?: string;
 };
 
 /** An agent a bot can run on, as the engine names it: one this app offers. */
@@ -692,6 +703,11 @@ export type EngineAgent = {
   signingIn: boolean;
   /** How the last sign-in the engine started ended. */
   lastSignIn: "finished" | "not-finished" | "code-refused" | "expired" | "failed" | null;
+  /**
+   * That sign-in's own mark, as its start gave it (`AgentSignInStart`'s `id`): which attempt
+   * `lastSignIn` is of. Null before one has ended; absent from an engine that gives no marks.
+   */
+  lastSignInId?: string | null;
 };
 
 /** Where bots are brought over from. */
@@ -735,6 +751,8 @@ export type ImportBotPreview = {
   chats: number;
   left: ImportCounts;
   before: boolean;
+  /** The bot here that holds it, for one brought over before; absent from an older engine. */
+  botId?: string;
   new?: { files: number; skills: number; chats: number; schedules: number };
 };
 
@@ -742,8 +760,9 @@ export type ImportBotPreview = {
 export type ImportPreview = { product: ImportProduct; bots: ImportBotPreview[] };
 
 /**
- * How an import ended (`import.result`), each bot with what came and what stayed, and `paused`:
- * how many of its routines are paused because they came over (`pausedReason: "imported"`).
+ * How an import ended (`import.result`), each bot with what came and what stayed, `paused`: how
+ * many of its routines are paused because they came over (`pausedReason: "imported"`), and for a
+ * bot already here, `added`: how many chats the run made for it, which its Undo removes.
  */
 export type ImportResult = {
   id: string;
@@ -754,6 +773,7 @@ export type ImportResult = {
     came: ImportCounts;
     left: ImportCounts;
     paused: number;
+    added?: number;
   }[];
 };
 
@@ -777,10 +797,14 @@ export type AgentInstallEnd =
  * How `signInAgent` started: the engine's own answer. An away one's address, and the device way's
  * code, are for the screen that asked alone: never kept in the state, a log or an error.
  */
+/**
+ * `id`, on a start: that sign-in's own mark, which its end carries as the agent's `lastSignInId`;
+ * absent from an engine that doesn't give one.
+ */
 export type AgentSignInStart =
-  | { result: "started" | "already" }
-  | { result: "started"; way: "paste"; url: string; expiresAt: number }
-  | { result: "started"; way: "device"; url: string; code: string; expiresAt: number }
+  | { result: "started" | "already"; id?: string }
+  | { result: "started"; id?: string; way: "paste"; url: string; expiresAt: number }
+  | { result: "started"; id?: string; way: "device"; url: string; code: string; expiresAt: number }
   | { result: "failed"; reason: string };
 
 /**
@@ -996,11 +1020,6 @@ export type ClawtrateState = {
    */
   showChannelChats?: boolean;
   /**
-   * Counts the times the gateway said the voice plugin's setting may have changed: its
-   * `changed` event, or `plugins.changed`. Settings reads `readBotVoice` again when it moves.
-   */
-  voiceChanges?: number;
-  /**
    * "Show sessions from other tools": whether `tasksByBot` lists sessions an API client, a
    * scheduled run or another tool opened with a bot (`Task.otherTool`). Off by default, kept by
    * the host.
@@ -1057,8 +1076,6 @@ export type ClawtrateState = {
    * each with its baseline, and the last write's outcome. Absent until the first edit.
    */
   gatewaySettings?: GatewaySettingsState;
-  /** T3 Code on the gateway and this run's sign-in window (`t3-sign-in.ts`). Absent until read. */
-  t3Code?: T3CodeState;
   /**
    * Names bots wrote for themselves (`bot-names.ts`): one line each in that bot's conversation,
    * what happened and Undo. Absent until the first.

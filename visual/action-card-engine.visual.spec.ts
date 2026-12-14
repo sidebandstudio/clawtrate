@@ -9,7 +9,7 @@ import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState, StepRead, Transcript } from "../packages/core/src/index.ts";
 import type { Message, Turn, WorkItem } from "../packages/engine/src/wire/frames.ts";
 import { EXTRA_COMMANDS } from "../packages/engine-client/src/commands/extras.ts";
-import type { TaskRecord } from "../packages/engine-client/src/fold/record.ts";
+import { withoutOwn, type TaskRecord } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
 import { contextFor, expect, NOW, openFixture, settle, SIZES } from "./fixture.ts";
 import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
@@ -70,15 +70,21 @@ function record(ended: boolean): TaskRecord {
     task: null,
     messages: [
       message({ id: "asked", role: "person", text: "Read your instructions" }),
-      message({ id: "replied", role: "bot", text: REPLY, turnId: turn.id, ordinal: 2 }),
+      // It came into the turn after the turn's one command, as the engine keeps it.
+      message({
+        id: "replied",
+        role: "bot",
+        text: REPLY,
+        turnId: turn.id,
+        ordinal: 2,
+        callsBefore: 1,
+      }),
     ],
     turns: [turn],
     items: [item],
     requests: [],
     earlier: false,
     live: {},
-    // This client saw the reply begin after the turn's one command.
-    begun: { replied: 1 },
   };
 }
 
@@ -87,6 +93,8 @@ async function rawRead(held: TaskRecord): Promise<StepRead | null> {
   const item = held.items[0]!;
   const client = {
     record: () => held,
+    // Made up: the client's own credential, which nothing in this record repeats.
+    hideOwn: (text: string) => withoutOwn(text, "owner-secret-made-up-0000"),
     read: async () => ({ item, cut: false }),
   };
   return EXTRA_COMMANDS.readStepRaw({ type: "readStepRaw", key: TASK, stepId: `tool:${item.id}` }, {
@@ -96,10 +104,10 @@ async function rawRead(held: TaskRecord): Promise<StepRead | null> {
 }
 
 /** Otto's disk task as the engine folds the record, with Raw answered as the engine client reads it. */
-async function onTurn(page: Page, ended: boolean, commands: "show" | "hide" = "show") {
+async function onTurn(page: Page, held: TaskRecord, commands: "show" | "hide" = "show") {
   await openFixture(page, `${OPEN}${commands === "show" ? "&commands=show" : ""}`);
   await onEngine(page);
-  const raw = await rawRead(record(ended));
+  const raw = await rawRead(held);
   await page.evaluate((raw) => {
     const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
     const fixture = clawtrateFixture as Fixture & { invoke: (c: unknown) => Promise<unknown> };
@@ -107,12 +115,11 @@ async function onTurn(page: Page, ended: boolean, commands: "show" | "hide" = "s
     fixture.invoke = async (command: unknown) =>
       (command as { type: string }).type === "readStepRaw" ? raw : invoke(command);
   }, raw);
-  await turnIs(page, ended);
+  await turnIs(page, held);
 }
 
 /** The task's transcript as the engine folds the record, the turn running or ended. */
-async function turnIs(page: Page, ended: boolean) {
-  const held = record(ended);
+async function turnIs(page: Page, held: TaskRecord) {
   const folded = transcriptOf(TASK, { ...held, task: { botId: "otto" } as TaskRecord["task"] }, AT);
   await page.evaluate(
     ({ task, folded }) => {
@@ -154,6 +161,8 @@ async function opened(page: Page) {
 async function gapToReply(page: Page, card: Locator) {
   const reply = transcript(page).locator(".bubble", { hasText: REPLY });
   await expect(reply).toHaveCount(1);
+  // A new card rises 4 px into place: measured where it comes to rest.
+  await card.evaluate((node) => Promise.all(node.getAnimations().map((each) => each.finished)));
   const end = await card.evaluate((node) => node.getBoundingClientRect().bottom);
   const start = await reply.evaluate((node) => node.getBoundingClientRect().top);
   return { end, start };
@@ -166,7 +175,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("opened while the turn runs, it stays above the reply, 8 px apart, as the turn ends", async ({
       page,
     }) => {
-      await onTurn(page, false);
+      await onTurn(page, record(false));
       const card = await opened(page);
       // The line says the command; Readable doesn't say it again (#2428).
       await expect(card.locator(":scope > summary .action-detail")).toHaveText("AGENTS.md");
@@ -177,7 +186,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-action-card-running-dark-${size.name}.png`);
-      await turnIs(page, true);
+      await turnIs(page, record(true));
       await expect(transcript(page).getByTestId("run-line")).toHaveCount(1);
       await expect(card.getByRole("tab", { name: "Readable" })).toHaveAttribute(
         "aria-selected",
@@ -195,10 +204,60 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`engine-action-card-ended-dark-${size.name}.png`);
     });
 
+    test("F-293: opened cold, the command's details sit between its summary and the reply", async ({
+      page,
+    }) => {
+      await onTurn(page, record(true));
+      const card = await opened(page);
+      await settle(page);
+      const summary = await card.locator(":scope > summary").boundingBox();
+      const panel = await card.getByRole("tabpanel").boundingBox();
+      expect(panel!.y).toBeGreaterThanOrEqual(summary!.y + summary!.height);
+      const { start, end } = await gapToReply(page, card);
+      expect(start).toBeGreaterThan(end);
+    });
+
+    test("F-293: opened cold, each command stays between the messages around it", async ({
+      page,
+    }) => {
+      const held = record(true);
+      const [asked, reply] = held.messages;
+      const intro = "I’ll check my instructions.";
+      const last = "The disk is 64% full.";
+      await onTurn(page, {
+        ...held,
+        messages: [
+          asked!,
+          { ...reply!, id: "intro", text: intro, callsBefore: 0 },
+          { ...reply!, ordinal: 3 },
+          { ...reply!, id: "last", text: last, ordinal: 4, callsBefore: 2 },
+        ],
+        items: [
+          ...held.items,
+          { ...held.items[0]!, id: "disk", title: "df -h", detail: "64% used", ordinal: 2 },
+        ],
+      });
+      const card = await opened(page);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      const rows = transcript(page).locator(".bubble, details.card.action");
+      await expect(rows).toHaveText([
+        "Read your instructions",
+        intro,
+        /AGENTS\.md/,
+        REPLY,
+        /df\s*-h/,
+        last,
+      ]);
+      const { start, end } = await gapToReply(page, card);
+      expect(start).toBeGreaterThan(end);
+      await expect(page).toHaveScreenshot(`engine-action-card-cold-dark-${size.name}.png`);
+    });
+
     test("with commands hidden, the run line stays after the reply and its list opens under it", async ({
       page,
     }) => {
-      await onTurn(page, true, "hide");
+      await onTurn(page, record(true), "hide");
       const line = transcript(page).getByTestId("run-line");
       await line.locator("summary").first().click();
       const listed = line.getByText("Ran a command");
@@ -214,7 +273,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
 
     test("its Raw names the command's arguments, as Readable does", async ({ page }) => {
-      await onTurn(page, true);
+      await onTurn(page, record(true));
       const card = await opened(page);
       await card.getByRole("tab", { name: "Raw" }).click();
       await expect(card.getByRole("region", { name: "What this Mac sent" })).toBeVisible();

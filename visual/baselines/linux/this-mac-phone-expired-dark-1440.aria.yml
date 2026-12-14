@@ -26,6 +26,11 @@
     - heading "Sharing" [level=4]
     - text: Reachable on your Wi-Fi Phones on the same Wi-Fi as this Mac.
     - button "Turn off sharing…"
+    - region "Paired devices":
+      - heading "Paired devices" [level=4]
+      - text: iPhone Connected
+      - button "Rename iPhone": Rename
+      - button "Remove iPhone": Remove
     - button "Details"
   - status
 - navigation "Bots":

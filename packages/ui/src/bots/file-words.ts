@@ -296,7 +296,6 @@ export const NO_ACCOUNT_LINE =
   "Nor any account binding or sign-in store: the gateway chooses one of the provider's accounts for each run.";
 export const engineNoAccountLine = (name: string) =>
   `Nor any sign-in: ${name} runs on the subscription new bots start on.`;
-export const ADD_NEEDS_ADMIN = "Adding a bot needs admin access.";
 
 /**
  * Why Import a bot… isn't offered, in the menu's note: it adds a bot, so it needs admin. On the

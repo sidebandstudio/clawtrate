@@ -1115,6 +1115,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       return closed;
     },
     paired: () => computers.paired(),
+    devicesOn: () => (using() ? { client: client!, self: kept!.device.id } : computers.devicesOn()),
     async close() {
       closed = true;
       // The last view is written beside the machine's own ending, never before it: a slow disk

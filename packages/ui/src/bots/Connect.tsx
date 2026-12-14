@@ -37,7 +37,7 @@ import { CopyFace, useCopied } from "../copied.tsx";
 import { ChevronIcon, CopyIcon, LockIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { recall, remember } from "./memory.ts";
-import { AdminBar, CodeBlock, Note, Result, Wait } from "./parts.tsx";
+import { CodeBlock, Note, Result, Wait } from "./parts.tsx";
 import { CardWait, ConnectCard } from "./connect-card.tsx";
 import { AccountTitle } from "./AccountChoices.tsx";
 import {
@@ -48,13 +48,6 @@ import {
   type FoundPath,
 } from "./FoundAccounts.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
-import {
-  CLAUDE_PLAN_TILE,
-  ClaudePlanCard,
-  ClaudePlanTile,
-  WithPlanTile,
-} from "./claude-plan-tile.tsx";
-import { CLAUDE_PLAN_WORDS } from "./claude-plan-words.ts";
 import { answerDigest, isPastedAnswer } from "./sign-in-answer.ts";
 import {
   KNOWN_PROVIDERS,
@@ -106,8 +99,6 @@ type Where =
   | { view: "methods" }
   /** A provider's several sign-in methods, from its tile. */
   | { view: "provider"; tile: string }
-  /** The person's Claude plan through Claude Code, from its tile (the offer draws the card). */
-  | { view: "claude-plan" }
   /**
    * Switching the bot to Claude Code's sign-in on the gateway's computer, from Claude's tile (#934).
    * `shownOn`: the hello of the connection whose find showed the offer; Use sends it.
@@ -132,7 +123,6 @@ export function useConnect({
   accounts,
   bots,
   connection,
-  info,
   announce,
   onDone,
   onLeave,
@@ -151,6 +141,7 @@ export function useConnect({
   accounts: AccountsState;
   bots: readonly Bot[];
   connection: ConnectionState;
+  /** Unused: the admin bar it was for is gone. */
   info: HostInfo;
   announce: (text: string) => void;
   /** A sign-in or key finished with this account (or none appeared). */
@@ -508,20 +499,6 @@ export function useConnect({
     };
   }
 
-  // --- The person's Claude plan, from its tile: the card the offer around the picker has ---
-  if (where.view === "claude-plan")
-    return {
-      title: CLAUDE_PLAN_WORDS.tileName,
-      backLabel: CLAUDE_PLAN_WORDS.backToProviders,
-      top: true,
-      body: <ClaudePlanCard />,
-      foot: null,
-      onBack: () => {
-        setLeftTile(CLAUDE_PLAN_TILE);
-        setWhere({ view: "methods" });
-      },
-    };
-
   // --- A provider's methods -------------------------------------------------------
   if (where.view === "provider") {
     const tile = tiles.find((each) => each.key === where.tile);
@@ -624,13 +601,7 @@ export function useConnect({
           )}
         </>
       ),
-      foot: admin ? null : (
-        <AdminBar
-          connection={connection}
-          info={info}
-          need="Connecting an account needs admin access. The gateway lets only admin connections start a sign-in."
-        />
-      ),
+      foot: null,
       onBack: back,
     };
   }
@@ -642,7 +613,6 @@ export function useConnect({
     const { first, rest: hidden } = planFirst(tiles);
     const showAll = moreTiles || first.length === 0 || hidden.some((tile) => tile.key === leftTile);
     const shown = showAll ? [...first, ...hidden] : first;
-    const claudeAt = shown[0]?.key === "openai" ? 1 : 0;
     // A tile with a Claude plan's way opens its ways without admin access too: the plan's way then
     // says it needs full control, beside the request for it (#932).
     const hasPlan = (tile: ProviderTile) => tile.methods.some((m) => m.method.flow === "token");
@@ -753,53 +723,31 @@ export function useConnect({
           connection={connection}
           onChoose={(path) => ("key" in path ? void toKey(path.key) : choose(path.tile))}
         />
-        {/* The grid, with Claude's tile where the offer around the picker has one: drawn when
-            either is there (#1657). */}
-        <WithPlanTile>
-          {(planTile) => (
-            <>
-              {found.length > 0 && (tiles.length > 0 || planTile) && (
-                <h4 className="b-group">Choose a provider</h4>
-              )}
-              {(tiles.length > 0 || planTile) && (
-                <ul className="b-tiles" aria-label="Providers">
-                  {/* The person's Claude plan, where the offer around the picker has a tile
-                      for it: second after OpenAI, else first (#1657). */}
-                  {shown.slice(0, claudeAt).map(tileButton)}
-                  <ClaudePlanTile
-                    key={CLAUDE_PLAN_TILE}
-                    focus={leftTile === CLAUDE_PLAN_TILE}
-                    onOpen={() => {
-                      setLeftTile(CLAUDE_PLAN_TILE);
-                      setWhere({ view: "claude-plan" });
-                    }}
-                  />
-                  {shown.slice(claudeAt).map((tile, index) => tileButton(tile, index + claudeAt))}
-                </ul>
-              )}
-              {!showAll && hidden.length > 0 && (
-                <button
-                  type="button"
-                  className="b-more"
-                  onClick={() => {
-                    setMoreTiles(true);
-                    // The button goes once pressed: focus moves to the first tile it showed.
-                    requestAnimationFrame(() => firstMoreRef.current?.focus());
-                  }}
-                >
-                  Show more
-                  <ChevronIcon />
-                </button>
-              )}
-              {tiles.length === 0 && found.length === 0 && !planTile && (
-                <p className="b-hint">
-                  This gateway offers no sign-in Clawtrate can start. Sign in on the gateway's
-                  machine.
-                </p>
-              )}
-            </>
-          )}
-        </WithPlanTile>
+        {found.length > 0 && tiles.length > 0 && <h4 className="b-group">Choose a provider</h4>}
+        {tiles.length > 0 && (
+          <ul className="b-tiles" aria-label="Providers">
+            {shown.map(tileButton)}
+          </ul>
+        )}
+        {!showAll && hidden.length > 0 && (
+          <button
+            type="button"
+            className="b-more"
+            onClick={() => {
+              setMoreTiles(true);
+              // The button goes once pressed: focus moves to the first tile it showed.
+              requestAnimationFrame(() => firstMoreRef.current?.focus());
+            }}
+          >
+            Show more
+            <ChevronIcon />
+          </button>
+        )}
+        {tiles.length === 0 && found.length === 0 && (
+          <p className="b-hint">
+            This gateway offers no sign-in Clawtrate can start. Sign in on the gateway's machine.
+          </p>
+        )}
         {accounts.keyProviders.length > 0 && (
           <details
             className="b-disclosure"
@@ -897,13 +845,7 @@ export function useConnect({
       backLabel: "Back to accounts",
       top: true,
       body,
-      foot: admin ? null : (
-        <AdminBar
-          connection={connection}
-          info={info}
-          need="Connecting an account needs admin access. The gateway lets only admin connections start a sign-in."
-        />
-      ),
+      foot: null,
       onBack: onLeave,
     };
   }
@@ -1561,13 +1503,6 @@ export function useConnect({
   let foot: ReactNode = null;
   if (!admin) {
     body = <p className="b-lead">{chosen ? flowWords(chosen.flow) : ""}.</p>;
-    foot = (
-      <AdminBar
-        connection={connection}
-        info={info}
-        need="Signing in needs admin access. The gateway lets only admin connections start a sign-in."
-      />
-    );
   } else if (!current || current.stage === "starting") {
     body = card(<CardWait bot={waitBot}>Asking the gateway to start the sign-in…</CardWait>);
     foot = cancelButton;

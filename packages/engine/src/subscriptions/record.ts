@@ -16,6 +16,7 @@ import {
   isKnown,
   isOffered,
   NOT_OFFERED_LINE,
+  renamedMeanwhile,
   SUBSCRIPTION_NAME_MAX_CHARS,
   type LimitWindow,
   type ShellSubscription,
@@ -479,6 +480,9 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
     "subscription.rename": (state, command) =>
       decide(() => {
         const found = ownSubscription(state, command);
+        const { was } = command.payload;
+        if (was !== undefined && was !== found.name)
+          throw new Refusal(renamedMeanwhile(found.name));
         const name = nameOf(command.payload.name);
         checkFreeName(state.subscriptions(), found.agent, name, found.id);
         const payload = { subscriptionId: found.id, name };

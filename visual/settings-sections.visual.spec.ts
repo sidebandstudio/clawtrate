@@ -63,7 +63,6 @@ for (const size of [WIDE, PHONE]) {
         ["usage", ["Usage"]],
         ["machine", ["Computer", "media-box"]],
         ["gateway", ["Gateway"]],
-        ["details", ["Gateway", "Details"]],
         ["page", ["Accounts", "Default model"]],
       ] as const) {
         test(`${open_.join(" › ")}`, async ({ page }) => {
@@ -161,16 +160,16 @@ test.describe("settings sections, how they move and where they open", () => {
     await openFixture(page, ADMIN, "dark");
     const settings = await open(page);
     const view = settings.locator(".b-view");
-    await settings.getByRole("button", { name: "Gateway", exact: true }).click();
+    await settings.getByRole("button", { name: "Updates", exact: true }).click();
     await expect(view).toHaveAttribute("data-move", "cross");
-    const details = settings.getByRole("button", { name: "Details", exact: true });
-    await details.click();
+    const credits = settings.getByTestId("credits-open");
+    await credits.click();
     await expect(view).toHaveAttribute("data-move", "in");
     await expect(heading(page)).toBeFocused();
-    await expect(heading(page)).toHaveText("Details");
-    await settings.getByRole("button", { name: "Back to Gateway" }).click();
+    await expect(heading(page)).toHaveText("Credits and licenses");
+    await settings.getByRole("button", { name: "Back to Updates" }).click();
     await expect(view).toHaveAttribute("data-move", "back");
-    await expect(details).toBeFocused();
+    await expect(credits).toBeFocused();
     // Only transform and opacity move, for a fifth of a second at most.
     const motion = await view.evaluate((each) => {
       const style = getComputedStyle(each);
@@ -193,8 +192,8 @@ test.describe("settings sections, how they move and where they open", () => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await openFixture(page, ADMIN, "dark");
     const settings = await open(page);
-    await settings.getByRole("button", { name: "Gateway", exact: true }).click();
-    await settings.getByRole("button", { name: "Details", exact: true }).click();
+    await settings.getByRole("button", { name: "Updates", exact: true }).click();
+    await settings.getByTestId("credits-open").click();
     await expect(
       settings.locator(".b-view").evaluate((each) => getComputedStyle(each).animationName),
     ).resolves.toBe("none");
@@ -206,11 +205,11 @@ test.describe("settings sections, how they move and where they open", () => {
     await openFixture(page, ADMIN, "dark");
     const settings = await open(page);
     await expect(heading(page)).toHaveText("Accounts");
-    await settings.getByRole("button", { name: "Gateway", exact: true }).click();
-    await settings.getByRole("button", { name: "Details", exact: true }).click();
+    await settings.getByRole("button", { name: "Updates", exact: true }).click();
+    await settings.getByTestId("credits-open").click();
     await page.keyboard.press("Escape");
     await open(page);
-    await expect(heading(page)).toHaveText("Gateway");
+    await expect(heading(page)).toHaveText("Updates");
   });
 
   test("the search palette's rows open their sections", async ({ page }) => {
@@ -257,29 +256,23 @@ test.describe("settings sections, how they move and where they open", () => {
       }
     });
 
-  // General as cards: three labels in order, no filled button, every control inside a card, and
-  // each row where it belongs; a press still turns a switch, and Other chats still opens its page.
-  test("General is cards under their labels, with no filled button, and Other chats under Bots", async ({
-    page,
-  }) => {
+  // General as cards: two labels in order, no filled button, every control inside a card, and
+  // each row where it belongs; a press still turns a switch.
+  test("General is cards under their labels, with no filled button", async ({ page }) => {
     await openFixture(page, ADMIN, "dark");
     const settings = await open(page);
     await settings.getByRole("button", { name: "General", exact: true }).click();
     const body = settings.locator(".b-section-body");
-    await expect(body.locator("h4.b-group")).toHaveText(["Conversation", "Bots", "Notifications"]);
+    await expect(body.locator("h4.b-group")).toHaveText(["Conversation", "Notifications"]);
     await expect(body.locator('.button[data-variant="primary"]')).toHaveCount(0);
     const cards = body.locator(".settings-card");
-    await expect(cards).toHaveCount(3);
+    await expect(cards).toHaveCount(2);
     const controls = body.locator("button, input");
     const inCards = cards.locator("button, input");
     await expect(controls).toHaveCount(await inCards.count());
-    const [conversation, bots, notifications] = [cards.nth(0), cards.nth(1), cards.nth(2)];
+    const [conversation, notifications] = [cards.nth(0), cards.nth(1)];
     await expect(conversation.getByRole("switch")).toHaveCount(2);
     await expect(conversation.getByRole("spinbutton", { name: "Turn time limit" })).toBeVisible();
-    const otherChats = bots.getByRole("button", { name: "Other chats", exact: true });
-    await expect(otherChats).toHaveAccessibleDescription(
-      "Chats from channels and from other tools.",
-    );
     await expect(notifications.getByRole("switch", { name: "Quiet hours" })).toBeVisible();
     const thinking = conversation.getByRole("switch", { name: "Show thinking" });
     // Every row has exactly its one grey line, said once: no "i" note shows the same words.
@@ -287,7 +280,6 @@ test.describe("settings sections, how they move and where they open", () => {
       ["Show thinking", "A bot's reasoning, when its model shares it."],
       ["Show commands", "Each action a bot takes, as its own card."],
       ["Turn time limit", "Stops a turn started on this device when it runs this long."],
-      ["Other chats", "Chats from channels and from other tools."],
       ["Quiet hours", "No notifications on this device between two times."],
     ];
     const rows = body.locator(".settings-card > div:not(.info-tip-card, .form-error)");
@@ -299,10 +291,6 @@ test.describe("settings sections, how they move and where they open", () => {
     }
     await thinking.click();
     await expect(thinking).toHaveAttribute("aria-checked", "true");
-    await otherChats.click();
-    await expect(heading(page)).toHaveText("Other chats");
-    await settings.getByRole("button", { name: "Back to General" }).click();
-    await expect(otherChats).toBeFocused();
   });
 
   // Accounts as cards: each group a card under its label, then the found accounts, Connect an

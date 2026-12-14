@@ -143,7 +143,10 @@ function stepIndex(runs: Run[]): Map<string, { step: Step; run: Run }> {
   return index;
 }
 
-/** The run an assistant history item belongs to: by its calls, else by the user message before it. */
+/**
+ * The run an assistant history item belongs to: by its calls, else by the run it names, else by
+ * the user message before it, which after a steer is the steer, never the run's own message.
+ */
 function runOfItem(
   item: TranscriptItem,
   previousUser: string | null,
@@ -156,6 +159,8 @@ function runOfItem(
       if (found) return found.run;
     }
   }
+  const named = item.runId === undefined ? undefined : runs.find((run) => run.id === item.runId);
+  if (named) return named;
   return previousUser ? runs.find((run) => run.anchorItemId === previousUser) : undefined;
 }
 
@@ -349,6 +354,8 @@ function itemEntries(
   let r = 0;
   // A bubble is keyed by its text, not its place, so a block history adds before it keeps it.
   const seen = new Map<string, number>();
+  // The calls the engine's record places before this message come first (`followsCall`).
+  if (record && item.followsCall) record.through(item.followsCall, entries);
   item.blocks.forEach((block, i) => {
     if (block.kind === "text") {
       // The engine already shows this text for its run, before the call it came with, or as its
@@ -413,6 +420,8 @@ type EngineRecord = {
   drawn: Set<string>;
   /** Draw the run's calls not in any row, before this step, not drawn yet. */
   before: (step: Step, entries: FeedEntry<FeedRef>[]) => void;
+  /** Draw the run's calls not in any row, up to and with this call and its reasoning after, not drawn yet. */
+  through: (callId: string, entries: FeedEntry<FeedRef>[]) => void;
   /** Draw every call not drawn yet: after the run's last item. */
   rest: (entries: FeedEntry<FeedRef>[]) => void;
   /** This item is the run's last. */
@@ -448,6 +457,13 @@ function engineRecord(
     drawn,
     last,
     before: (step, entries) => draw(steps.slice(0, steps.indexOf(step)).filter(missing), entries),
+    through: (callId, entries) => {
+      const at = steps.findIndex((step) => step.toolCallId === callId);
+      if (at === -1) return;
+      // The reasoning after the call came before the message too: an agent thinks, then writes.
+      const next = steps.findIndex((step, i) => i > at && step.kind === "tool");
+      draw(steps.slice(0, next === -1 ? undefined : next).filter(missing), entries);
+    },
     rest: (entries) => draw(steps.filter(missing), entries),
   };
 }

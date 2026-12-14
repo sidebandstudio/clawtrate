@@ -285,10 +285,9 @@ describe("F-569: Settings › Models", () => {
     );
   });
 
-  it("without admin, the controls can't be changed and the bar asks for admin", () => {
+  it("without admin, the controls can't be changed", () => {
     const html = render(accounts, { ...admin, canAdmin: false, scopes: ["operator.read"] });
     expect(html).toContain("disabled");
-    expect(html).toContain("Changing the models needs admin access.");
     // Nothing that looks pressable is shown for what can't be changed.
     expect(html).not.toContain(">Remove<");
   });

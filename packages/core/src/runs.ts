@@ -201,9 +201,20 @@ export type Step = {
   cut?: string[];
   /**
    * On the engine, a `message_bot` call that started a task of another bot: that bot and that task,
-   * which draw the call as its Messaged card (`selectMessageCards`). `raw` stays the engine's record.
+   * which draw the call as its Messaged card (`selectMessageCards`), and that task's first turn, the
+   * recipient's run, when the engine named it. `raw` stays the engine's record.
    */
-  messaged?: { botId: string; taskId: string };
+  messaged?: {
+    botId: string;
+    taskId: string;
+    turnId?: string;
+    unavailable?: "archived" | "gone" | "unlisted";
+  };
+  /**
+   * On the engine, a `start_task` call that started a task of the bot's own: that task, which
+   * draws the call as its "Started a task" card (`selectStartedTasks`).
+   */
+  startedTask?: string;
   /**
    * The raw call and result as known so far, inline when its JSON form is at
    * most `RAW_INLINE_LIMIT` characters (set at the tool's start and again when
@@ -337,6 +348,13 @@ export function markTurnLimit(
 ): TaskActivity {
   return updateRun(activity, runId, (run) => ({ ...run, turnLimit: minutes }));
 }
+
+/**
+ * On the engine, what a person's Stop of a run did to a run its `message_bot` call started, as the
+ * engine's record keeps it. Only `stopped` is a confirmed stop.
+ */
+export type HandoffStop =
+  "pending" | "cancelled" | "finished" | "refused" | "uncertain" | "stopped";
 
 /**
  * What this client's Stop of a run did to what the run started, each as the gateway said. The
@@ -719,6 +737,12 @@ export type Run = {
    * (F-296, F-297, F-298). Absent until a Stop of this client's is confirmed.
    */
   stoppedWith?: StoppedWith;
+  /**
+   * On the engine, what a person's Stop of this run did to each run its `message_bot` calls
+   * started, in the order they were started, read from the engine's record: each by the task it
+   * started (two may be one bot's) and that task's bot. Absent when none.
+   */
+  handoffs?: { taskId: string; botId: string; stop: HandoffStop }[];
   /**
    * This client stopped the run because that many of its tool calls in a row timed out
    * (`TIMEOUTS_IN_A_ROW`; F-101). 0 once that stop failed (the gateway refused it): the run goes

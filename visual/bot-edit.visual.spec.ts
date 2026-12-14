@@ -60,6 +60,43 @@ const renameInRow = async (page: Page, name: string) => {
   await row(page, name).locator(".bot-name").dblclick();
 };
 
+/** Answers the save `botedit=release` holds for `text`, a name or a label: saved, or refused. */
+const answer = (page: Page, text: string, refused = false) =>
+  page.evaluate(
+    ([text, refused]) =>
+      (window as unknown as { heldSaves: Map<string, (refused: boolean) => void> }).heldSaves.get(
+        text,
+      )!(refused),
+    [text, refused] as const,
+  );
+/** Holds the page's animation frames, the focus a closed field queues among them, until released. */
+const holdFrames = (page: Page) =>
+  page.evaluate(() => {
+    const held: FrameRequestCallback[] = [];
+    const own = window.requestAnimationFrame;
+    window.requestAnimationFrame = (callback) => held.push(callback);
+    (window as unknown as { releaseFrames: () => void }).releaseFrames = () => {
+      window.requestAnimationFrame = own;
+      for (const callback of held) callback(performance.now());
+    };
+  });
+const releaseFrames = (page: Page) =>
+  page.evaluate(() => (window as unknown as { releaseFrames: () => void }).releaseFrames());
+/** Otto's label saved as "Backups", with the focus its closed field queues held back. */
+async function labelSavedFocusHeld(page: Page) {
+  await openFixture(page, `${ADMIN}&botedit=release`, "dark");
+  await noLabel(page);
+  await hero(page).getByRole("button", { name: "Add a label to Otto" }).click();
+  const label = page.getByRole("textbox", { name: "Otto's label" });
+  await label.fill("Backups");
+  await label.press("Enter");
+  await holdFrames(page);
+  await answer(page, "Backups");
+  await expect(
+    hero(page).getByRole("button", { name: "Change Otto's label, Backups" }),
+  ).toBeVisible();
+}
+
 for (const size of [WIDE, PHONE]) {
   test.describe(`bot edit ${size.name} dark`, () => {
     test.use(contextFor(size, "dark"));
@@ -338,6 +375,232 @@ test.describe("bot edit behaviour", () => {
     await page.keyboard.press("Escape");
     await expect(name).toBeFocused();
     expect(await sent(page, "renameBot")).toEqual([]);
+  });
+});
+
+// Saves that land late (#2678): each answer, and the focus a closed field queues, held by the test.
+for (const size of [WIDE, PHONE]) {
+  test.describe(`bot edit ${size.name} dark: saves that land late`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("F-038: a label saved while the name is being typed leaves the name's field open, with its text and the focus", async ({
+      page,
+    }) => {
+      await openFixture(page, `${ADMIN}&botedit=release`, "dark");
+      await noLabel(page);
+      await hero(page).getByRole("button", { name: "Add a label to Otto" }).click();
+      const label = page.getByRole("textbox", { name: "Otto's label" });
+      await label.fill("Backups");
+      await label.press("Enter");
+      await expect(label).toHaveAttribute("aria-busy", "true");
+      await hero(page).getByRole("button", { name: "Otto. Rename" }).click();
+      const field = page.getByRole("textbox", { name: "Rename Otto" });
+      await field.fill("Otto Prime");
+      await answer(page, "Backups");
+      await expect(
+        hero(page).getByRole("button", { name: "Change Otto's label, Backups" }),
+      ).toBeVisible();
+      await settle(page);
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue("Otto Prime");
+      expect(await sent(page, "renameBot")).toEqual([]);
+    });
+
+    test("F-038: Rename opened before a saved label's focus comes back keeps the typed name and the focus, and sends no rename", async ({
+      page,
+    }) => {
+      await labelSavedFocusHeld(page);
+      await hero(page).getByRole("button", { name: "Otto. Rename" }).click();
+      const field = page.getByRole("textbox", { name: "Rename Otto" });
+      await field.fill("Otto Prime");
+      await releaseFrames(page);
+      await settle(page);
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue("Otto Prime");
+      expect(await sent(page, "renameBot")).toEqual([]);
+    });
+
+    test("F-039: a control focused before a saved label's focus comes back keeps the focus", async ({
+      page,
+    }) => {
+      await labelSavedFocusHeld(page);
+      const close = page
+        .getByTestId("work-panel")
+        .getByRole("button", { name: "Close work panel" });
+      await close.focus();
+      await releaseFrames(page);
+      await settle(page);
+      await expect(close).toBeFocused();
+    });
+
+    for (const refusedFirst of [true, false])
+      test(`F-039: a label left by Escape while saving and refused ${refusedFirst ? "before" : "after"} the next label saves: the next is saved, its field closes, nothing more is sent`, async ({
+        page,
+      }) => {
+        await openFixture(page, `${ADMIN}&botedit=release`, "dark");
+        await noLabel(page);
+        const add = hero(page).getByRole("button", { name: "Add a label to Otto" });
+        const field = page.getByRole("textbox", { name: "Otto's label" });
+        await add.click();
+        await field.fill("Backups");
+        await field.press("Enter");
+        await expect(field).toHaveAttribute("aria-busy", "true");
+        await field.press("Escape");
+        await expect(field).toHaveCount(0);
+        await add.click();
+        await field.fill("Research help");
+        await field.press("Enter");
+        await expect(field).toHaveAttribute("aria-busy", "true");
+        if (refusedFirst) await answer(page, "Backups", true);
+        await answer(page, "Research help");
+        if (!refusedFirst) await answer(page, "Backups", true);
+        const saved = hero(page).getByRole("button", {
+          name: "Change Otto's label, Research help",
+        });
+        await expect(saved).toBeVisible();
+        await expect(field).toHaveCount(0);
+        await settle(page);
+        await expect(saved).toBeFocused();
+        expect(
+          (await sent(page, "setBotLabel")).map(({ label, seen }) => ({ label, seen })),
+        ).toEqual([
+          { label: "Backups", seen: null },
+          { label: "Research help", seen: null },
+        ]);
+      });
+  });
+}
+
+// The sidebar's rename, with each answer held by the test.
+test.describe("bot edit 1440 dark: sidebar renames that land late", () => {
+  test.use(contextFor(WIDE, "dark"));
+  const RAIL = `scene=main&${OTTO_DISK}&access=admin&botedit=release`;
+  const field = (page: Page) => page.getByTestId("bot-rename").getByRole("textbox");
+  /** Pip renamed "Pipkin", then left by Escape while that save is out. */
+  async function pipkinLeftSaving(page: Page) {
+    await openFixture(page, RAIL, "dark");
+    await renameInRow(page, "Pip");
+    await field(page).fill("Pipkin");
+    await field(page).press("Enter");
+    await expect(field(page)).toHaveAttribute("aria-busy", "true");
+    await field(page).press("Escape");
+    await expect(field(page)).toHaveCount(0);
+  }
+
+  test("F-026: a rename saved while a task's title is being typed leaves that field open, with its text and the focus, and renames no task", async ({
+    page,
+  }) => {
+    await openFixture(page, RAIL, "dark");
+    await renameInRow(page, "Otto");
+    await field(page).fill("Otto Prime");
+    await field(page).press("Enter");
+    await expect(field(page)).toHaveAttribute("aria-busy", "true");
+    await page.getByRole("button", { name: "Router firmware", exact: true }).focus();
+    await page.keyboard.press("F2");
+    const title = page.getByTestId("task-rename").getByRole("textbox");
+    await title.fill("Router firmware update");
+    await answer(page, "Otto Prime");
+    await expect(row(page, "Otto Prime")).toBeVisible();
+    await settle(page);
+    await expect(title).toBeFocused();
+    await expect(title).toHaveValue("Router firmware update");
+    expect(await sent(page, "renameTask")).toEqual([]);
+  });
+
+  test("F-026: a control focused while a rename is saving keeps the focus when the save lands", async ({
+    page,
+  }) => {
+    await openFixture(page, RAIL, "dark");
+    await renameInRow(page, "Pip");
+    await field(page).fill("Pipkin");
+    await field(page).press("Enter");
+    await expect(field(page)).toHaveAttribute("aria-busy", "true");
+    const composer = page.locator(".composer-input");
+    await composer.click();
+    await expect(composer).toBeFocused();
+    await answer(page, "Pipkin");
+    await expect(row(page, "Pipkin")).toBeVisible();
+    await settle(page);
+    await expect(composer).toBeFocused();
+  });
+
+  test("F-026: a rename saved after another bot's name was opened leaves that field open, with its text and the focus, and sends nothing more", async ({
+    page,
+  }) => {
+    await openFixture(page, RAIL, "dark");
+    await renameInRow(page, "Pip");
+    const pip = page.getByRole("textbox", { name: "Rename Pip" });
+    await pip.fill("Pipkin");
+    await pip.press("Enter");
+    await expect(pip).toHaveAttribute("aria-busy", "true");
+    await renameInRow(page, "Otto");
+    const otto = page.getByRole("textbox", { name: "Rename Otto" });
+    await otto.fill("Otto Prime");
+    await answer(page, "Pipkin");
+    await expect(row(page, "Pipkin")).toBeVisible();
+    await settle(page);
+    await expect(otto).toBeFocused();
+    await expect(otto).toHaveValue("Otto Prime");
+    expect((await sent(page, "renameBot")).map(({ name }) => name)).toEqual(["Pipkin"]);
+  });
+
+  test("F-026: a rename left by Escape and saved after the name was opened again leaves the new field open, with its text and the focus, and sends nothing more", async ({
+    page,
+  }) => {
+    await pipkinLeftSaving(page);
+    await renameInRow(page, "Pip");
+    await field(page).fill("Pip Two");
+    await answer(page, "Pipkin");
+    await expect(page.getByRole("textbox", { name: "Rename Pipkin" })).toBeVisible();
+    await settle(page);
+    await expect(field(page)).toBeFocused();
+    await expect(field(page)).toHaveValue("Pip Two");
+    expect((await sent(page, "renameBot")).map(({ name }) => name)).toEqual(["Pipkin"]);
+  });
+
+  for (const refusedFirst of [true, false])
+    test(`F-026: a rename left by Escape while saving and refused ${refusedFirst ? "before" : "after"} the next rename saves: the next is saved, its field closes, nothing more is sent`, async ({
+      page,
+    }) => {
+      await pipkinLeftSaving(page);
+      await renameInRow(page, "Pip");
+      await field(page).fill("Pip Two");
+      await field(page).press("Enter");
+      await expect(field(page)).toHaveAttribute("aria-busy", "true");
+      if (refusedFirst) await answer(page, "Pipkin", true);
+      await answer(page, "Pip Two");
+      if (!refusedFirst) await answer(page, "Pipkin", true);
+      await expect(row(page, "Pip Two")).toBeVisible();
+      await expect(field(page)).toHaveCount(0);
+      await settle(page);
+      await expect(row(page, "Pip Two")).toBeFocused();
+      expect((await sent(page, "renameBot")).map(({ name, seen }) => ({ name, seen }))).toEqual([
+        { name: "Pipkin", seen: "Pip" },
+        { name: "Pip Two", seen: "Pip" },
+      ]);
+    });
+
+  test("F-026: a rename left by Escape and refused after the name was renamed elsewhere leaves the open field held to the name it opened on", async ({
+    page,
+  }) => {
+    await pipkinLeftSaving(page);
+    await renameInRow(page, "Pip");
+    await field(page).fill("Pip Two");
+    await page.evaluate(() =>
+      (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+        ...state,
+        bots: state.bots.map((bot) => (bot.id === "pip" ? { ...bot, name: "Juniper Two" } : bot)),
+      })),
+    );
+    await answer(page, "Pipkin", true);
+    await settle(page);
+    await expect(field(page)).toHaveAccessibleName("Rename Juniper Two");
+    await field(page).press("Enter");
+    await expect(field(page)).toHaveAttribute("aria-busy", "true");
+    expect((await sent(page, "renameBot")).map(({ name, seen }) => ({ name, seen }))).toEqual([
+      { name: "Pipkin", seen: "Pip" },
+      { name: "Pip Two", seen: "Pip" },
+    ]);
   });
 });
 

@@ -20,7 +20,6 @@ import {
   defaultApprovalInstructions,
   FULL_SCOPES,
   INTERACTIVE_SCOPES,
-  INSTALL_OPENCLAW_VERSION,
   SETUP_TOKEN_METHOD,
   initialState,
   MAX_RAW_ENTRY_CHARS,
@@ -50,8 +49,8 @@ import {
   type HostInfo,
   type PhoneCodeAnswer,
   type PhoneCodeRead,
+  type PairedDevicesRead,
   type PhoneCodeRemoval,
-  type SetupCodeRead,
   type RunRawRead,
   type TaskActivity,
   type Transcript,
@@ -99,7 +98,6 @@ import {
   type AccountParams,
 } from "./accounts.ts";
 import { machineCommands, NO_MACHINE_PARAMS, type MachineParams } from "./machines.ts";
-import { FIXTURE_T3_URL, t3CodeCommands } from "./t3-code.ts";
 import { botDeleteCommands, NO_BOT_DELETE_PARAMS, type BotDeleteParams } from "./bot-delete.ts";
 import { botCopyCommands, exportSave, NO_BOT_COPY_PARAMS, type BotCopyParams } from "./bot-copy.ts";
 import {
@@ -136,20 +134,8 @@ import {
   withComputerRuns,
   type ComputerParams,
 } from "./computer.ts";
-import {
-  isSetupState,
-  REFUSED_RECONNECT,
-  setupCommand,
-  setupInfo,
-  SETUP_STATES,
-  SETUP_STEPS,
-} from "./setup.ts";
-import { removalFixture, type RemovalParam } from "./removal.ts";
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands } from "./memory.ts";
-import { voiceCommands, type VoiceParams } from "./voice.ts";
-import { guidesCommands } from "./guides.ts";
-import { NO_SKILLS_PARAMS, skillsCommands, type SkillsParams } from "./skills.ts";
 import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
 import {
   fixtureGatewaySettings,
@@ -169,7 +155,6 @@ export const FIXTURE_INFO: HostInfo = {
   version: "0.1.0",
   devGateway: { url: "ws://127.0.0.1:19001" },
   deviceName: "Clawtrate Web",
-  t3CodeAddress: FIXTURE_T3_URL,
 };
 
 export const GATEWAY_URL = "ws://127.0.0.1:18789";
@@ -933,27 +918,20 @@ function answerStrings(
 
 export function createFixtureBridge(
   name: SceneName,
-  /** `setup`: the desktop's first screen and a state of setup (`setup.ts`), over the connect scene. */
   options: {
     desktopUpdates?: ClawtrateBridge["desktopUpdates"];
     files?: FileParams;
     accounts?: AccountParams;
-    setup?: string | null;
     routines?: RoutineParams;
     usage?: UsageParams;
     /** OpenClaw's settings waiting in Settings › OpenClaw's foot (`gateway-settings.ts`). */
     settings?: SettingsParam;
     machines?: MachineParams;
-    /** What the gateway holds of T3 Code (`t3-code.ts`): `t3=` in the address. */
-    t3Code?: string | null;
     botDelete?: BotDeleteParams;
     botCopy?: BotCopyParams;
     computer?: ComputerParams;
     checkIns?: CheckInParams;
     search?: SearchParams;
-    voice?: VoiceParams;
-    /** The bots' guides (guides.ts): `guides=` in the address. */
-    guides?: string | null;
     /** `full=1`: the scene's connection is a full pairing, on a host that pairs with full control. */
     fullPairing?: boolean;
     /**
@@ -982,22 +960,13 @@ export function createFixtureBridge(
     engine?: boolean;
     /** A phone on the same Wi-Fi (`?wifi=`, `phone-wifi.ts`): this Mac's engine answers it. */
     wifi?: string | null;
-    /**
-     * A pasted setup code (`?code=`, F-508): what the host finds in whatever is pasted (`ready`
-     * unless `cleartext`, `unsafe-address`, `expired`, `invalid` or `full-access`; `port`, one at port 8443), and with `refused`, a ready
-     * code whose Connect the gateway refuses.
-     */
-    code?: string | null;
     /** A name given to the fixture gateway on this device (`?gatewayName=`). */
     gatewayName?: string | null;
-    /** The OpenClaw Clawtrate set up on this Mac, and how removing it goes (`?removal=`, `removal.ts`). */
-    removal?: RemovalParam | null;
     /**
      * "Show the gateway's own bot" (F-562). Off, as a person starts, so the gateway's own bot
      * `main` is out of view beside Juniper, the Main Bot; `gatewaybot=on` shows it.
      */
     showGatewayBot?: boolean;
-    skills?: SkillsParams;
     /** A task's own model and effort (`?taskmodel=`, `task-model.ts`). */
     taskModel?: string | null;
     /**
@@ -1075,34 +1044,7 @@ export function createFixtureBridge(
   openedPictures: SavedFile[];
 } {
   const now = Date.now();
-  const setupName = isSetupState(options.setup ?? null) ? options.setup! : null;
-  const { initial: sceneInitial, steps: sceneSteps } = scene(setupName ? "connect" : name, now);
-  const steps = [
-    ...sceneSteps,
-    // The host's result for the scene's own look at start: applied only while that look is still
-    // the one shown, never over a look or Connect the person started since.
-    ...(setupName ? (SETUP_STEPS[setupName] ?? []) : []).map(({ after, setup }) => ({
-      after,
-      change: (state: ClawtrateState) =>
-        state.setup === SETUP_STATES[setupName!] ? { ...state, setup } : state,
-    })),
-  ];
-  // The `local-refused` scenes: a gateway saved through This computer, whose reconnect was
-  // refused, with the app behind it (`-bots`) or nothing kept.
-  const refused = setupName?.startsWith("local-refused") === true;
-  const refusedToken = setupName === "local-refused-token";
-  const base = setupName === "local-refused-bots" ? loaded(now) : sceneInitial;
-  const initial = setupName
-    ? {
-        ...(refused
-          ? withConnection(base, {
-              ...REFUSED_RECONNECT,
-              gatewayUrl: refusedToken ? "wss://remote.example.test" : GATEWAY_URL,
-            })
-          : base),
-        setup: SETUP_STATES[setupName]!,
-      }
-    : sceneInitial;
+  const { initial, steps } = scene(name, now);
   // The Work pane's Files scenes add the disk task's file runs, and answer the file commands.
   const fileParams = options.files ?? { state: null, checkout: false, failFirstOpen: false };
   const fileAnswer = fileAnswers(now, fileParams);
@@ -1394,14 +1336,6 @@ export function createFixtureBridge(
   const searchCommand = searchCommands(search, deferred);
   const later = (ms: number, change: (state: ClawtrateState) => ClawtrateState) =>
     deferred(() => set(change(state)), ms);
-  const removal = options.removal
-    ? removalFixture(
-        options.removal,
-        () => state,
-        set,
-        (ms, run) => deferred(run, ms),
-      )
-    : null;
   const approval = (key: string, id: string): ApprovalCard | undefined =>
     state.transcripts[key]?.approvals.find((each) => each.id === id);
 
@@ -1418,29 +1352,9 @@ export function createFixtureBridge(
   const railRace = { archive: false };
   const railCommand = railCommands(now, railRefused, railRace);
   const machineCommand = machineCommands(now, options.machines ?? NO_MACHINE_PARAMS);
-  const t3Command = t3CodeCommands(options.t3Code ?? null);
   const botDeleteCommand = botDeleteCommands(options.botDelete ?? NO_BOT_DELETE_PARAMS);
   const botCopyCommand = botCopyCommands(options.botCopy ?? NO_BOT_COPY_PARAMS);
   const memory = memoryCommands(now);
-  const voice = voiceCommands(
-    options.voice ?? { voice: null, save: null },
-    () => state.connection.canWrite,
-    () => gatewayStamp(state.connection),
-    now,
-  );
-  const guides = guidesCommands(options.guides ?? null, () => gatewayStamp(state.connection));
-  const skills = skillsCommands(
-    now,
-    options.skills ?? NO_SKILLS_PARAMS,
-    () => gatewayStamp(state.connection),
-    (id) => {
-      const entry = files.get(id);
-      if (!entry?.bytes) return null;
-      files.delete(id);
-      return entry.bytes;
-    },
-    () => state.connection.canWrite,
-  );
   const routineCommand = routineCommands(now, routineParams);
   let latestAccessRequest = 0;
   async function apply(command: BridgeCommand, view = PAGE_VIEW): Promise<unknown> {
@@ -1457,22 +1371,6 @@ export function createFixtureBridge(
     if (checkIn) {
       sent.push(command);
       return checkIn;
-    }
-    if (command.type === "readBotVoice" || command.type === "setBotVoice") {
-      sent.push(command);
-      return voice(command);
-    }
-    if (command.type === "readBotGuides") {
-      sent.push(command);
-      return guides();
-    }
-    if (
-      command.type === "listSkillLibrary" ||
-      command.type === "importLibrarySkill" ||
-      command.type === "activateSkillLibrary"
-    ) {
-      sent.push(command);
-      return skills(command);
     }
     // A bot's job (#1444): kept here as the host keeps it in the bot's instructions.
     if (command.type === "readBotJob") {
@@ -1648,11 +1546,6 @@ export function createFixtureBridge(
       sent.push(command);
       return machine;
     }
-    const t3 = t3Command(command, () => state, set, deferred);
-    if (t3) {
-      sent.push(command);
-      return t3;
-    }
     if (!accountParams.plan) {
       if (command.type === "startSignIn" && command.methodId === SETUP_TOKEN_METHOD)
         throw new Error("Connecting a Claude plan isn't available in this version.");
@@ -1775,8 +1668,6 @@ export function createFixtureBridge(
           return e.release(v, command.answer ? { answer: command.answer } : {});
         case "computerCheck":
           return e.check(v);
-        case "computerDismiss":
-          return e.dismiss(v);
         case "computerStopTask":
           return e.stopTask(v);
       }
@@ -1803,7 +1694,6 @@ export function createFixtureBridge(
       if (!computer) throw new Error("Not connected to the gateway.");
       return computer.machine(command.key, command.probe, command.nodes);
     }
-    if (removal?.command(command)) return;
     if (
       command.type === "connect" ||
       command.type === "connectDevGateway" ||
@@ -1812,50 +1702,6 @@ export function createFixtureBridge(
       command.type === "setupConnect"
     )
       target += 1;
-    if (
-      setupCommand(
-        command,
-        () => state,
-        set,
-        () => {
-          const at = Date.now();
-          if (command.type !== "setupInstall") return loaded(at);
-          // As a fresh install answers once its bots are read: only `main`, full control, and
-          // no account saved yet (onboarding skipped sign-in), the accounts read on this hello.
-          // On the fixture's target as it is now, so the account read's stamp matches it.
-          const installed = withConnection(scene("first-bot", at).initial, {
-            target,
-            scopes: [...FULL_SCOPES],
-            requestedScopes: [...FULL_SCOPES],
-            canWrite: true,
-            canAnswer: true,
-            canApprove: true,
-            canAdmin: true,
-            fullPairing: true,
-            serverVersion: INSTALL_OPENCLAW_VERSION,
-          });
-          return {
-            ...installed,
-            accounts: {
-              ...fixtureAccounts(at, { ...accountParams, accounts: "none" }),
-              modelsStatus: "ready",
-              readOn: {
-                ...gatewayStamp(installed.connection),
-                connectedAt: installed.connection.connectedAt,
-              },
-            },
-          };
-        },
-        (ms, run) => deferred(run, ms),
-        setupName === "found-protocol" ? "protocol" : refusedToken ? "token-refused" : "connected",
-        options.code === "refused"
-          ? "code-refused"
-          : options.code === "unfinished"
-            ? "unfinished"
-            : "connected",
-      )
-    )
-      return;
     switch (command.type) {
       case "connect":
       case "connectDevGateway":
@@ -2531,28 +2377,6 @@ export function createFixtureBridge(
               : { kind: "read", use: { used: false } };
         return read as unknown as BridgeResultFor<C>;
       }
-      case "setupInstalled":
-        return (removal?.installed() ?? null) as BridgeResultFor<C>;
-      case "setupReadCode": {
-        // Recorded without its text: what was pasted is kept nowhere.
-        sent.push({ type: "setupReadCode", text: "" });
-        const kind = options.code;
-        const read: SetupCodeRead =
-          kind === "cleartext" ||
-          kind === "unsafe-address" ||
-          kind === "expired" ||
-          kind === "invalid" ||
-          kind === "full-access"
-            ? { kind }
-            : {
-                kind: "ready",
-                // `port`: a code whose address has a port other than 443.
-                host: kind === "port" ? "gateway.example:8443" : "gateway.example",
-                expiresAtMs: Date.now() + 600_000,
-                readId: "fixture-read",
-              };
-        return read as BridgeResultFor<C>;
-      }
       case "readApprovalText": {
         const whole = wholeApproval(name, now, command.approvalId);
         if (!whole) throw new Error("That approval is no longer open.");
@@ -2608,6 +2432,31 @@ export function createFixtureBridge(
         const removal: PhoneCodeRemoval = { kind: "removed" };
         return removal as unknown as BridgeResultFor<C>;
       }
+      // Paired devices: one phone, connected. A scene with its own list answers these itself.
+      case "pairedDevices": {
+        sent.push({ ...command });
+        const now = Date.now();
+        const read: PairedDevicesRead = {
+          kind: "listed",
+          stamp: { gatewayId: "fixture-engine", target: 0, hello: 1, list: 1 },
+          devices: [
+            {
+              id: "device-iphone",
+              name: "iPhone",
+              createdAt: now - 3 * 86_400_000,
+              lastSeenAt: now,
+              connected: true,
+            },
+          ],
+          self: null,
+        };
+        return read as unknown as BridgeResultFor<C>;
+      }
+      case "pairedDeviceRename":
+      case "pairedDeviceRemove": {
+        sent.push({ ...command });
+        return { kind: "done" } as unknown as BridgeResultFor<C>;
+      }
       default:
         // The live scenes answer their own commands (takeBackMessage, sendAgain, sendMessage).
         return (await apply(command)) as BridgeResultFor<C>;
@@ -2626,25 +2475,17 @@ export function createFixtureBridge(
               kind: "desktop",
               setup: { look: true, pair: true, platform: "darwin", phone: true },
             }
-          : setupName
-            ? setupInfo(FIXTURE_INFO, setupName)
-            : options.removal
-              ? {
-                  ...FIXTURE_INFO,
-                  kind: "desktop",
-                  setup: { look: true, pair: true, platform: "darwin", local: true, install: true },
-                }
-              : name === "access-pinned"
-                ? { ...FIXTURE_INFO, readOnly: true }
-                : name === "connect-full" ||
-                    name === "pairing-full" ||
-                    name === "access-narrowed" ||
-                    name === "access-offer" ||
-                    name === "access-plain" ||
-                    name === "access-plain-tailscale" ||
-                    options.fullPairing
-                  ? { ...FIXTURE_INFO, fullControl: true }
-                  : FIXTURE_INFO,
+          : name === "access-pinned"
+            ? { ...FIXTURE_INFO, readOnly: true }
+            : name === "connect-full" ||
+                name === "pairing-full" ||
+                name === "access-narrowed" ||
+                name === "access-offer" ||
+                name === "access-plain" ||
+                name === "access-plain-tailscale" ||
+                options.fullPairing
+              ? { ...FIXTURE_INFO, fullControl: true }
+              : FIXTURE_INFO,
     getState: () => snapshot,
     subscribe(listener) {
       listeners.add(listener);

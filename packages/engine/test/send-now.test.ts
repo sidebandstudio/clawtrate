@@ -95,9 +95,12 @@ describe("queued.send-now", () => {
     ]);
     const { messages, turns } = e.record.snapshot(e.taskId);
     expect(turns.map((turn) => [turn.id, turn.status])).toEqual([[first.turnId, "running"]]);
-    expect(messages.map(({ id, status, turnId }) => [id, status, turnId])).toEqual([
-      [first.messageId, "sent", null],
-      [second.messageId, "steered", first.turnId],
+    // It came into the turn before any of its items.
+    expect(
+      messages.map(({ id, status, turnId, callsBefore }) => [id, status, turnId, callsBefore]),
+    ).toEqual([
+      [first.messageId, "sent", null, undefined],
+      [second.messageId, "steered", first.turnId, 0],
     ]);
 
     // A second press finds nothing waiting.

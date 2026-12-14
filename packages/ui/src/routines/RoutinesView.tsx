@@ -3,8 +3,7 @@
 // and a run's conversation. It takes the conversation's place in the main
 // pane. With admin access a routine is created and changed in the editor, and
 // paused, run and deleted from its row and its page (sections 9 and 10);
-// without it nothing that writes is offered, and the access bar at the foot
-// says how to ask for admin.
+// without it nothing that writes is offered.
 
 import { BRING_WORDS } from "../import/words.ts";
 import { GetHelpButton } from "../GetHelp.tsx";
@@ -31,7 +30,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { Menu, type MenuEntry } from "../Menu.tsx";
-import { AdminBar, GrantedBar, useAnnouncer, useGranted } from "../bots/parts.tsx";
+import { GrantedBar, useAnnouncer, useGranted } from "../bots/parts.tsx";
 import {
   canAdmin,
   DeleteRoutine,
@@ -42,13 +41,14 @@ import {
   useRoutineActions,
   type RoutineActions,
 } from "./Actions.tsx";
-import { ADMIN_NEED, Editor, type EditorTarget } from "./Editor.tsx";
+import { Editor, type EditorTarget } from "./Editor.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, ChevronIcon, ClockIcon, MoreIcon, PlusIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { Note } from "../bots/parts.tsx";
 import { Calendar } from "./Calendar.tsx";
+import { useRunRefresh } from "./runHistory.ts";
 import { useKeyedRead, type Read } from "./read.ts";
 import { shownStamp } from "../stamp.ts";
 import {
@@ -339,20 +339,21 @@ type OlderRuns = { reading: boolean; error: string | null; load: () => void };
  * list over from it.
  */
 function useRuns(
-  gateway: string,
-  target: number,
+  state: ClawtrateState,
   routine: Routine | undefined,
   listed: boolean,
   announce: (text: string, still: () => boolean) => void,
 ): [Read<RoutineRuns>, () => void, OlderRuns] {
   const bridge = useBridge();
   const id = routine?.id ?? null;
-  const [first, retry] = useKeyedRead(
-    // A new host target (a restarted host) reads the first page again, which drops older pages.
+  const { gatewayUrl, target, engine } = state.connection;
+  // A new host target (a restarted host) reads the first page again, which drops older pages.
+  const readKey =
     id === null
       ? null
-      : `${gateway}:${target}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}:${routine?.lastTurn ?? ""}`,
-    () => bridge.invoke({ type: "readRoutineRuns", id: id!, offset: 0 }),
+      : `${gatewayUrl ?? ""}:${target}:${id}:${routine?.lastRunAt ?? ""}:${routine?.runningAt ?? ""}:${routine?.lastTurn ?? ""}`;
+  const [first, retry] = useKeyedRead(readKey, () =>
+    bridge.invoke({ type: "readRoutineRuns", id: id!, offset: 0 }),
   );
   // Older pages hold only under the first page they were read after.
   const [older, setOlder] = useState<{
@@ -368,8 +369,16 @@ function useRuns(
     shownAfter.current = listed ? after : null;
   }, [after, listed]);
   const current = older !== null && older.after === after ? older : null;
+  const shown = current?.shown ?? after;
+  // When lastTurn tracks the running turn, its own change already refreshes the page.
+  const previous = useRunRefresh(
+    engine && routine?.lastTurn !== "running" ? state : undefined,
+    readKey,
+    shown,
+    retry,
+  );
+  const history = shown ?? (first.status === "loading" ? previous : null);
   const load = () => {
-    const shown = current?.shown ?? after;
     if (after === null || shown === null || shown.nextOffset === null || current?.reading) return;
     setOlder({ after, shown, reading: true, error: null });
     const settle = (next: Partial<NonNullable<typeof older>>) =>
@@ -385,7 +394,7 @@ function useRuns(
     );
   };
   return [
-    current ? { status: "ready", value: current.shown } : first,
+    history ? { status: "ready", value: history } : first,
     retry,
     { reading: current?.reading ?? false, error: current?.error ?? null, load },
   ];
@@ -852,6 +861,7 @@ function ModeSwitch({
 export function RoutinesView({
   state,
   info,
+  owner,
   nav,
   onNav,
   onClose,
@@ -861,6 +871,8 @@ export function RoutinesView({
 }: {
   state: ClawtrateState;
   info: HostInfo;
+  /** The verified id of the engine or gateway these routines are on; null until it is known. */
+  owner: string | null;
   nav: RoutinesNav;
   onNav: (nav: RoutinesNav) => void;
   onClose: () => void;
@@ -907,8 +919,7 @@ export function RoutinesView({
   const running = named !== null && named === routine?.runningAt;
   // A rail row's run still in progress is not among the runs yet: they are read once it finishes.
   const [runs, retryRuns, older] = useRuns(
-    gateway,
-    state.connection.target,
+    state,
     running ? undefined : shown?.routine,
     !nav.run,
     announce,
@@ -921,12 +932,29 @@ export function RoutinesView({
     if (match) onNav({ ...nav, run: match });
   }, [match, nav, onNav]);
   const run = isRun(nav.run) ? nav.run : undefined;
-  const deleted =
+  // Said only from the routines' own engine, connected to it: its removal of the routine, or a
+  // complete read of its list. A reconnect or another machine's list never says it.
+  const fromOwner =
+    owner !== null &&
+    state.connection.status === "connected" &&
+    state.connection.gatewayId === owner;
+  const deletedNow =
     shown !== null &&
     !routine &&
+    fromOwner &&
     (store.removed?.id === nav.routine ||
       (store.status === "loaded" &&
         (store.omitted === 0 || (botRead.status === "ready" && botRead.value.omitted === 0))));
+  // A deletion its own engine already said, held for this routine on this page while a
+  // gateway's identity is being read again after a reconnect: the note stays and nothing that
+  // writes comes back. Nothing learnt while the identity is unknown says or ends one; it ends on
+  // leaving this routine, on a remount (another machine), or when its own engine lists it again.
+  const [established, setEstablished] = useState<string | null>(null);
+  if (deletedNow && established !== nav.routine) setEstablished(nav.routine);
+  else if (established !== null && (established !== nav.routine || (fromOwner && routine)))
+    setEstablished(null);
+  const deleted =
+    deletedNow || (shown !== null && established !== null && established === nav.routine);
   const modes = phone ? MODES.slice(0, 2) : MODES;
   const mode = phone && nav.mode !== "list" ? "day" : nav.mode;
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -976,6 +1004,13 @@ export function RoutinesView({
     shownStamp(state.connection),
   );
   const [editor, setEditor] = useState<EditorTarget | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [deleting, setDeleting] = useState<Routine | null>(null);
   const [menu, setMenu] = useState<{ routine: Routine; x: number; y: number } | null>(null);
   const edit = (target: EditorTarget) => admin && setEditor(target);
@@ -1241,16 +1276,10 @@ export function RoutinesView({
           </>
         )}
       </div>
-      {granted ? (
+      {granted && (
         <div className="r-foot">
           <GrantedBar />
         </div>
-      ) : (
-        !admin && (
-          <div className="r-foot">
-            <AdminBar connection={state.connection} info={info} need={ADMIN_NEED} />
-          </div>
-        )
       )}
       {announcer}
       {menu && (
@@ -1289,6 +1318,9 @@ export function RoutinesView({
           shown={shownStamp(state.connection)}
           onCancel={() => setDeleting(null)}
           onDeleted={() => {
+            // A reply that comes back once this view is gone (closed, covered, another machine)
+            // is said, focused and followed nowhere.
+            if (!mounted.current) return;
             announce(`Deleted ${deleting.name}`);
             setDeleting(null);
             onNav({ ...nav, routine: null, run: null });

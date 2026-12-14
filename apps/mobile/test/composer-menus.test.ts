@@ -4,7 +4,10 @@
 // checks do.
 
 import {
+  atMenuRows,
   MAX_INSERT_CHARS,
+  MAX_SHOWN,
+  mentionRows,
   type AttachmentStore,
   THREAD_LINK_WORDS,
   withThreadLinks,
@@ -267,6 +270,27 @@ describe('the "@" menu on iPhone (F-070)', () => {
     const long = named("B".repeat(MAX_INSERT_CHARS));
     const fits = named("B".repeat(MAX_INSERT_CHARS - 1));
     expect(shownRows([long, fits], "", (text) => text)).toEqual([fits]);
+  });
+
+  it("F-070: a bare @ with 60 bots shows the bot's 3 tasks in the last 3 rows the phone shows", () => {
+    const bots = [
+      { id: "ada", name: "Ada" },
+      ...Array.from({ length: 59 }, (_, n) => ({ id: `bot-${n}`, name: `Bot ${n}` })),
+    ];
+    const tasks = ["Trip", "Budget", "Garden"].map((title, n) => ({
+      key: `agent:ada:${n}`,
+      botId: "ada",
+      title,
+      updatedAt: n,
+    }));
+    const menu = atMenuRows(mentionRows(bots, null), "ada", tasks, "a".repeat(64), "", () => "Ada");
+    const shown = shownRows(menu, "", (text) => text);
+    expect(shown).toHaveLength(MAX_SHOWN);
+    expect(shown.slice(MAX_SHOWN - 3).map((row) => [row.kind, row.name])).toEqual([
+      ["thread", "Garden"],
+      ["thread", "Budget"],
+      ["thread", "Trip"],
+    ]);
   });
 });
 

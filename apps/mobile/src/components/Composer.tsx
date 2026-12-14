@@ -28,19 +28,21 @@
 // ("Steer", "Queue" or "Hold") stands before Stop and opens the send menu in the system's sheet
 // (presentation/send-menu.ts), as a touch and hold on Send does, which with no run offers Send
 // and Start as new task; VoiceOver has the items as actions on both. A mode chosen lasts for the
-// rest of the run, then Steer again; Queue sends with core's queue mode. Start as new task makes
-// a task under the same bot with the message, and this one stays open with its draft cleared. A
-// choice acts only while the composer is still where the sheet opened. Above it, under
+// rest of the run, then Steer again; Queue sends with core's queue mode. On the engine nothing is
+// chosen: a message steers a running turn that takes one (`runningTurn`), else it waits, and the
+// mode word and the menu say which. Start as new task makes a task under the same bot with the
+// message, and this one stays open with its draft cleared. A choice acts only while the composer
+// is still where the sheet opened. Above it, under
 // "Notifications", are the notices of what didn't go as asked (F-103, F-300), as the desktop's
 // shelf has them: why a send or a Stop didn't go, and a Stop the gateway refused, "Couldn't stop
 // Otto." with Try again, which asks again where the chat was opened, with write held, once per
 // press. Each has Dismiss, and two or more Clear all. Dictation is not here yet.
 
 import {
+  atMenuRows,
   isStopNow,
   parseThreadLinkMarkdown,
   sameStamp,
-  threadMentionRows,
   THREAD_LINK_WORDS,
   withThreadLinks,
   type Bot,
@@ -51,6 +53,7 @@ import {
   type Run,
   type Transcript,
 } from "@clawtrate/core";
+import { runningTurn } from "@clawtrate/engine-client";
 import {
   useContext,
   useEffect,
@@ -252,7 +255,7 @@ export function Composer({
   /** How many draft lines can fit before the field itself should scroll. */
   fieldLines?: number | undefined;
 }) {
-  const { client, send, redact, readOn, drafts, attached, questions, sample } = useRuntime();
+  const { client, send, redact, readOn, drafts, attached, questions, sample, work } = useRuntime();
   const links = useContext(ThreadLinksContext);
   const { c, scheme } = useTheme();
   const { fontScale, height } = useWindowDimensions();
@@ -314,10 +317,18 @@ export function Composer({
   }
   const sentFor = useRef<Pressed | null>(null);
   const replyTo = taskKey ? replyToId : null;
-  // The mode chosen from the menu lasts for the run it was chosen in, then Steer again.
+  // The mode chosen from the menu lasts for the run it was chosen in, then Steer again. On the
+  // engine the engine chooses, by its running turn.
   const run = currentRun(transcript);
   const [chosenMode, setChosenMode] = useState<Chosen | null>(null);
-  const chosen = chosenMode && chosenMode.run === run?.id ? chosenMode : null;
+  const decided: Chosen["mode"] | null =
+    work && run && taskKey ? (runningTurn(work.record(taskKey))?.steers ? "steer" : "queue") : null;
+  const chosen: Chosen | null =
+    run && decided
+      ? { run: run.id, mode: decided }
+      : chosenMode && chosenMode.run === run?.id
+        ? chosenMode
+        : null;
   const view = composerView(transcript, bot.name, connected, answersHere, chosen?.mode ?? null);
   const pending =
     connection.engine &&
@@ -408,16 +419,15 @@ export function Composer({
   const slashRows = at?.trigger === "/" ? menu.rows : null;
   const menuRows =
     menu.rows && at?.trigger === "@" && links && links.gatewayId === connection.gatewayId
-      ? [
-          ...menu.rows,
-          ...threadMentionRows(
-            links.tasks,
-            links.gatewayId,
-            taskKey ?? "",
-            (id) => links.bots.find((bot) => bot.id === id)?.name ?? null,
-            redact,
-          ),
-        ]
+      ? atMenuRows(
+          menu.rows,
+          bot.id,
+          links.tasks,
+          links.gatewayId,
+          taskKey ?? "",
+          (id) => links.bots.find((each) => each.id === id)?.name ?? null,
+          redact,
+        )
       : menu.rows;
   useEffect(() => outside?.subscribe(() => setClosed(true)), [outside]);
   // Where the caret goes once the field shows the text a choice set.
@@ -903,7 +913,8 @@ export function Composer({
 
   // The send menu (conversation.md, section 15): a task's alone, since a new task's first message
   // is what makes it. Its sheet is this composer's own, and goes with it.
-  const items = !questionId && !sample && taskKey !== null ? sendMenu(view, attach.count > 0) : [];
+  const items =
+    !questionId && !sample && taskKey !== null ? sendMenu(view, attach.count > 0, decided) : [];
   const [owner] = useState(() => ({}));
   const mounted = useRef(false);
   useEffect(() => {

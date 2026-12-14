@@ -1,6 +1,7 @@
 // A web host on an engine of its own, in this process, whose agent plays the scripts the
 // conversation's checks need: steps and their failures, narration between actions, a long reply,
-// a draft, a bold figure, a task started or read through the engine's own tools. A message that
+// a draft, a bold figure, a file written and then rewritten, a task started or read through the
+// engine's own tools. A message that
 // names none of them plays the web host's scripted agent's script
 // (apps/desktop/src/engine/scripted-agents.ts). Every pause waits until the check calls `release`.
 // It keeps each turn and each steer as the agent was given them and the stops it was asked for,
@@ -36,9 +37,15 @@ export const SAID = {
   notes: "That file does not exist, so the step failed. I will carry on without it.",
   readTask: "I read the task you gave me.",
   started: "I started a task for the hedge.",
+  startedSlow: "I started a task for the path.",
   draftAfter: "Want it shorter?",
   draftText: "Fair. Mine sits on two open projects and says so in the readme.",
+  planned: "I wrote the plan.",
+  revised: "I revised the plan.",
 } as const;
+
+/** The file the plan's scripts change, at its path in the bot's folder. */
+export const PLAN = "notes/plan.md";
 
 /** A reply of about 10,000 characters: numbered lines, so a cut anywhere shows. */
 export const LONG_REPLY = Array.from(
@@ -54,6 +61,12 @@ export const DRAFT_REPLY =
 
 /** The brief and name of the task the "start a task" script starts. */
 export const HEDGE = { title: "Trim the hedge", brief: "Trim the hedge along the lane." } as const;
+
+/**
+ * The brief and name of the task the "start a slow task" script starts: its brief is a busy run,
+ * so the started task works until the check calls `release`.
+ */
+export const SWEEP = { title: "Sweep the path", brief: "Sweep the path as a busy run." } as const;
 
 const work = (
   id: string,
@@ -83,6 +96,27 @@ function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
         changes: [{ path: "notes/scratch.md", kind: "made" }],
       }),
       { type: "say", pieces: [SAID.narrationLast] },
+    ];
+  // Each holds its run open after its change, until the check calls `release`.
+  if (/\bwrite the plan\b/i.test(text))
+    return [
+      work("plan", "file_change", PLAN, {
+        status: "completed",
+        changes: [{ path: PLAN, kind: "made" }],
+      }),
+      { type: "pause", ms: 1 },
+      { type: "say", pieces: [SAID.planned] },
+    ];
+  if (/\brevise the plan\b/i.test(text))
+    return [
+      work("revise", "file_change", PLAN, { changes: [{ path: PLAN, kind: "changed" }] }),
+      { type: "pause", ms: 1 },
+      work("revise", "file_change", PLAN, {
+        status: "completed",
+        changes: [{ path: PLAN, kind: "changed" }],
+      }),
+      { type: "pause", ms: 1 },
+      { type: "say", pieces: [SAID.revised] },
     ];
   if (/\btwo bubbles\b/i.test(text))
     return [
@@ -139,6 +173,16 @@ function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
         input: { message: HEDGE.brief, title: HEDGE.title },
       },
       { type: "say", pieces: [SAID.started] },
+    ];
+  if (/\bstart a slow task\b/i.test(text))
+    return [
+      {
+        type: "tool",
+        id: "start",
+        tool: "start_task",
+        input: { message: SWEEP.brief, title: SWEEP.title },
+      },
+      { type: "say", pieces: [SAID.startedSlow] },
     ];
   const link = turn.links?.[0];
   if (/\bread the linked task\b/i.test(text) && link !== undefined)

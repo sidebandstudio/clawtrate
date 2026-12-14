@@ -7,14 +7,12 @@
   - button "New"
   - list:
     - listitem:
-      - button "main, primary bot": main
+      - strong: No bots
   - status
-  - button "New gateway, connected. Open the gateway menu."
+  - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
-  - button "main, no task selected. Show details.": main
-  - button "Show work panel"
   - heading "Set up your first bot" [level=1]
   - button "Get started"
   - status
@@ -26,9 +24,13 @@
   - textbox "Name":
     - /placeholder: Juniper
     - text: Juniper
-  - paragraph:
-    - text: Uses OpenAI.
-    - button "About checking this account"
+  - radiogroup "Account":
+    - heading "Subscriptions" [level=4]
+    - list:
+      - listitem:
+        - radio "Your ChatGPT plan, Through Codex on this Mac" [checked]: Your ChatGPT plan Through Codex on this Mac.
+      - listitem:
+        - radio "Your Claude plan, Through Claude Code on this Mac": Your Claude plan Through Claude Code on this Mac.
   - group "Add starter bots too":
     - heading "Add starter bots too" [level=3]
     - list:
@@ -46,5 +48,5 @@
         - text: Keeper Ask it about its machine’s disks, logs and backups
   - contentinfo:
     - button "Create 3 bots"
-  - status: Connected to OpenAI
+  - status
 - status

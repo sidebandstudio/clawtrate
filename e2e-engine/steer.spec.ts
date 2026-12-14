@@ -6,7 +6,7 @@
 // record, by its own order of events.
 
 import { expect, test, type Page } from "@playwright/test";
-import { STEER_ME, STEERED } from "../apps/desktop/src/engine/scripted-agents.ts";
+import { NARRATED, STEER_ME, STEERED } from "../apps/desktop/src/engine/scripted-agents.ts";
 import { startSteeringEngine, type RecordEvent, type SteeringEngine } from "./steering-engine.ts";
 import { seedBot } from "./seed.ts";
 
@@ -42,7 +42,7 @@ async function newBot(page: Page, bot: string): Promise<void> {
   await botRow(page, bot).click();
   await expect(
     transcript(page).getByRole("heading", {
-      level: 1,
+      level: 2,
       name: /^(Send a message to start|Nothing here yet)$/,
     }),
   ).toBeVisible();
@@ -60,6 +60,18 @@ async function send(page: Page, text: string): Promise<void> {
   await field(page).fill(text);
   await field(page).press("Enter");
   await expect(field(page)).toHaveValue("");
+}
+
+/** Turns on Show commands, this device's setting in General: each action is a card of its own. */
+async function showCommands(page: Page): Promise<void> {
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "General", exact: true }).click();
+  const commands = settings.getByRole("switch", { name: "Show commands" });
+  await commands.click();
+  await expect(commands).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
 }
 
 /** The person's message of these words in the record, and the events that name it. */
@@ -187,6 +199,42 @@ test("F-096: a message steered into a working turn is captioned Steer, and still
   expect(events.filter((event) => event.kind === "turn.queued")).toEqual([]);
   expect(engine.turns).toEqual(["Steer me"]);
   expect(engine.steers).toEqual([text]);
+});
+
+test("F-088: with a steer before the bot's first words, each action is drawn once between the words written before and after it, after the turn ends and after a reload", async ({
+  page,
+}) => {
+  await newBot(page, "Yarrow");
+  await showCommands(page);
+  await send(page, "Steer me, then narrate");
+  await expect(page.getByRole("button", { name: "Stop Yarrow" })).toBeVisible();
+  const text = "Start with the oldest.";
+  await steer(page, text);
+  await expect(caption(page, text)).toHaveText("Steer");
+  await expect(page.getByRole("status").filter({ hasText: "Yarrow finished" })).toBeVisible();
+  /** The bot's bubbles and the action cards, in the order the conversation draws them. */
+  const parts = () =>
+    transcript(page)
+      .locator('.msg[data-role="assistant"] .bubble, details.card.action:not(.run-line details)')
+      .evaluateAll((nodes) =>
+        nodes.map((node) =>
+          node.matches("details")
+            ? `[${node.querySelector("summary")!.getAttribute("aria-label")!.split(",")[0]}]`
+            : node.textContent!.trim(),
+        ),
+      );
+  const ended = [
+    `${STEERED}${text}`,
+    "[Ran ls notes]",
+    NARRATED.middle,
+    "[Ran cat notes/march.md]",
+    NARRATED.last,
+  ];
+  await expect.poll(parts).toEqual(ended);
+  await page.reload();
+  await botRow(page, "Yarrow").click();
+  await expect(caption(page, text)).toHaveText("Steer");
+  await expect.poll(parts).toEqual(ended);
 });
 
 test("F-097 F-468 F-106: Stop ends a turn whose agent had not yet been given a steer; the steer is never given as one, and runs as a turn of its own after", async ({

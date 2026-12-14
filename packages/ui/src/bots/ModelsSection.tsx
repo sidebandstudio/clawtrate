@@ -24,7 +24,7 @@ import { useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
-import { AdminBar, GrantedBar, useGranted } from "./parts.tsx";
+import { GrantedBar, useGranted } from "./parts.tsx";
 import { accountName, accountParts, providerName } from "./words.ts";
 import type { SectionView } from "./AccountsSection.tsx";
 
@@ -501,10 +501,6 @@ export function useModelsSection({
     </div>
   );
 
-  const foot = granted ? (
-    <GrantedBar />
-  ) : admin ? null : (
-    <AdminBar connection={connection} info={info} need="Changing the models needs admin access." />
-  );
+  const foot = granted ? <GrantedBar /> : null;
   return { title: "Models", back: toNav, body, foot };
 }
