@@ -360,9 +360,17 @@ describe("Rename on the engine (F-056)", () => {
     const header = guide.parent!;
     expect(header.props.style).toEqual({ minHeight: 72 });
     expect(header.findAll((node) => node.props.testID === "rename-field")).toHaveLength(0);
-    expect(header.findAll((node) => node.props.testID === "rename-header").length).toBeGreaterThan(
-      0,
-    );
+    // Cancel and Save share the top row; the title takes its own row under them.
+    const row = one(renderer, "rename-header");
+    expect(textOf(row)).not.toContain(W.renameTitle);
+    for (const id of ["rename-cancel", "rename-save"])
+      expect(row.findAll((node) => node.props.testID === id).length).toBeGreaterThan(0);
+    expect(textOf(header)).toContain(W.renameTitle);
+
+    // On the regular iPhone, the one row keeps the title between Cancel and Save.
+    const phone = await listed();
+    await rename(phone.renderer, phone.chat.key);
+    expect(textOf(one(phone.renderer, "rename-header"))).toContain(W.renameTitle);
   });
 
   it("an empty name says so and sends nothing; the same name, or Cancel, closes it and sends nothing", async () => {

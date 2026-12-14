@@ -5591,6 +5591,33 @@ describe("the iOS app", () => {
         ]);
         // On the folded Duo the field starts below the foot of the clock and connection mark.
         await viewport("rename-sheet", "rename-frame", "rename-field", 16);
+        const renameBoxes = await layout();
+        const [cancel, save] = ["rename-cancel", "rename-save"].map((id) => {
+          const box = renameBoxes.get(id)?.[0];
+          expect(box, id).toBeDefined();
+          return box!;
+        });
+        // Cancel and Save share the top row, Save clear of the clock and connection mark.
+        expect(Math.min(cancel!.y2, save!.y2)).toBeGreaterThan(Math.max(cancel!.y1, save!.y1));
+        if (duo) {
+          const shape = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1)!;
+          if (shape.bar === "left") expect(cancel!.x1).toBeGreaterThanOrEqual(shape.safe.left - 2);
+          else expect(save!.x2).toBeLessThanOrEqual(shape.width - shape.safe.right + 2);
+        }
+        // The field opens focused with the keyboard up: words typed with no tap go into it. A
+        // fresh device's first keyboard shows its tip about sliding to type, closed once it comes.
+        await steps("frame-task-rename-focus", [
+          still,
+          {
+            runFlow: {
+              when: { visible: { text: "Continue" } },
+              commands: [tap({ text: "Continue" })],
+            },
+          },
+          waitFor({ id: "space" }, 20_000),
+          { inputText: "Frames" },
+          see({ id: "rename-field", text: "Frames" }),
+        ]);
         await take("task-rename");
         await steps("frame-select-text", [
           tap({ id: "rename-cancel" }),
