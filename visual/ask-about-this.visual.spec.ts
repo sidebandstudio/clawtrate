@@ -84,7 +84,13 @@ for (const size of [WIDE, PHONE]) {
       await show(page, "disk_sizes.py", "code");
       await selectLines(page, 6, 8);
       await action(page).click();
-      await show(page, "disk_sizes.py", "code");
+      await expect(chips(page)).toHaveCount(2);
+      // Focus returns after the chip is drawn. The next selection belongs after that move.
+      await expect(page.getByTestId("composer-input")).toBeFocused();
+      // A drawer closes on Ask. The docked reader stays on the same file. Opening
+      // it again would select across the old reader and its replacement while it loads.
+      if (size.phone) await show(page, "disk_sizes.py", "code");
+      await expect(reader(page).locator(".code-line").nth(14)).toBeVisible();
       await selectLines(page, 15, 15);
       await action(page).click();
       await expect(chips(page)).toHaveCount(3);

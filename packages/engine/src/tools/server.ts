@@ -21,6 +21,7 @@ import { makeBot } from "./make-bot.ts";
 import { guardMark } from "../situation.ts";
 import { createFileStore, sweepUnused, taskFileReader, type FileStore } from "./files.ts";
 import { botNamed, MAX_WAITING_CALLS, messageBot } from "./message-bot.ts";
+import { previewPage, renderPage } from "./page.ts";
 import { sendFile } from "./send-file.ts";
 import { setBotPicture } from "./set-bot-picture.ts";
 import { readTask } from "./read-task.ts";
@@ -41,6 +42,8 @@ export const TOOLS: readonly Tool[] = [
   renameBot,
   setBotPicture,
   sendFile,
+  previewPage,
+  renderPage,
   askQuestion,
   startTask,
   messageBot,
@@ -207,10 +210,11 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       async (input: Record<string, unknown>) => {
         let text: string;
         let startedTaskId: string | undefined;
+        let png: string | undefined;
         let isError = false;
         try {
           const result: ToolResult = await tool.run(input as never, context);
-          ({ text, startedTaskId } = typeof result === "string" ? { text: result } : result);
+          ({ text, startedTaskId, png } = typeof result === "string" ? { text: result } : result);
         } catch (error) {
           isError = true;
           if (error instanceof ToolRefusal) text = error.message;
@@ -238,7 +242,11 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
                 },
               ];
         return {
-          content: [{ type: "text" as const, text }, ...started],
+          content: [
+            { type: "text" as const, text },
+            ...started,
+            ...(png ? [{ type: "image" as const, mimeType: "image/png", data: png }] : []),
+          ],
           ...(isError ? { isError } : {}),
         };
       },

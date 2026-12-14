@@ -8,6 +8,7 @@ import {
   type Message,
   type Payload,
   type StoredEvent,
+  type TaskChange,
   type TaskLink,
   type Turn,
   type WorkItem,
@@ -42,11 +43,18 @@ const byOrdinal = (a: Message, b: Message) => a.ordinal - b.ordinal;
 const startedId = (value: unknown): value is string =>
   typeof value === "string" && value !== "" && value.length <= MAX_STARTED_TASK_ID_CHARS;
 
+const isTargetState = (value: unknown): value is NonNullable<WorkItem["targetState"]> =>
+  value === "open" || value === "archived" || value === "gone";
+
 /** An item's started task and that task's first turn as an event names them; nothing for others. */
-const startedTask = (payload: Payload): Pick<WorkItem, "startedTaskId" | "startedTurnId"> =>
+const startedTask = (
+  payload: Payload,
+): Pick<WorkItem, "startedTaskId" | "startedTurnId" | "messagedBotId" | "targetState"> =>
   startedId(payload.startedTaskId)
     ? {
         startedTaskId: payload.startedTaskId,
+        ...(startedId(payload.messagedBotId) ? { messagedBotId: payload.messagedBotId } : {}),
+        ...(isTargetState(payload.targetState) ? { targetState: payload.targetState } : {}),
         ...(startedId(payload.startedTurnId) ? { startedTurnId: payload.startedTurnId } : {}),
       }
     : {};
@@ -87,12 +95,15 @@ function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
   };
 }
 
+/** Where a message came into its turn among the calls (`Message.callsBefore`), when the engine says. */
+const callsBeforeOf = (value: unknown) => (typeof value === "number" ? { callsBefore: value } : {});
+
 /** A turn for the message; a message that could not steer the turn it was sent to has its own. */
 function queue(record: TaskRecord, event: StoredEvent, turnId: string, messageId: string) {
   const messages = change(
     record.messages,
     (message) => message.id === messageId && message.status === "steered",
-    (message) => ({ ...message, status: "sent", turnId: null }),
+    ({ callsBefore: _, ...message }) => ({ ...message, status: "sent", turnId: null }),
   );
   return { ...record, messages, turns: [...record.turns, queuedTurn(event, turnId, messageId)] };
 }
@@ -165,10 +176,14 @@ export const PROJECT: Record<string, Projector> = {
           ? (payload.line as Message["line"])
           : null,
       reactions: [],
+      ...(typeof payload.replyTo === "object" && payload.replyTo !== null
+        ? { replyTo: payload.replyTo as NonNullable<Message["replyTo"]> }
+        : {}),
       // As the engine keeps it: only a message a client sent has the command that sent it.
       commandId: payload.byClient === true ? commandIdOf(event.commandId) : null,
       createdAt: event.occurredAt,
       ordinal: Number(payload.ordinal),
+      ...callsBeforeOf(payload.callsBefore),
     };
     const at =
       message.status === "steered" && message.turnId !== null
@@ -318,6 +333,16 @@ export const PROJECT: Record<string, Projector> = {
   // The turn's message was given to the agent's program: from here it can't be removed.
   "turn.handed": (record, event) =>
     editTurn(record, text(event.payload, "turnId"), (turn) => ({ ...turn, handed: true })),
+  "handoff.target"(record, { payload }) {
+    const { targetState } = payload;
+    if (!isTargetState(targetState) || !startedId(payload.taskId)) return record;
+    const items = change(
+      record.items,
+      (item) => item.startedTaskId === payload.taskId,
+      (item): WorkItem => ({ ...item, targetState }),
+    );
+    return items === record.items ? record : { ...record, items };
+  },
   /**
    * What a person's Stop of the turn did to a run its `message_bot` call started: kept in the
    * order first told, each later word replacing its own.
@@ -400,7 +425,12 @@ export const PROJECT: Record<string, Projector> = {
       messages: change(
         record.messages,
         (message) => message.id === messageId,
-        (message) => ({ ...message, status: "steered", turnId: text(payload, "turnId") }),
+        (message) => ({
+          ...message,
+          status: "steered",
+          turnId: text(payload, "turnId"),
+          ...callsBeforeOf(payload.callsBefore),
+        }),
       ),
     };
   },
@@ -449,6 +479,7 @@ export const PROJECT: Record<string, Projector> = {
       commandId: null,
       createdAt: known?.createdAt ?? event.occurredAt,
       ordinal: known?.ordinal ?? Number(payload.ordinal),
+      ...callsBeforeOf(payload.callsBefore ?? known?.callsBefore),
     };
     const others = record.messages.filter((each) => each.id !== id);
     return { ...begun, messages: [...others, message].sort(byOrdinal) };
@@ -463,6 +494,8 @@ export const PROJECT: Record<string, Projector> = {
       title: text(payload, "title"),
       detail: payload.detail ?? null,
       ...startedTask(payload),
+      // As the projector keeps them: an event that carries none leaves the earlier ones.
+      ...(Array.isArray(payload.changes) ? { changes: payload.changes as TaskChange[] } : {}),
     };
     // The times the engine's projector keeps: a start only when first seen running, and the
     // first time it was seen not running.

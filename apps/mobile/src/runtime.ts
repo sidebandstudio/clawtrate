@@ -68,7 +68,7 @@ export type Runtime = {
   generation: number;
   /** The app runs on an engine (`engine.ts`); without one, only the welcome screens show. */
   engine?: true;
-  work?: Pick<EngineClient, "follow" | "unfollow">;
+  work?: Pick<EngineClient, "follow" | "unfollow" | "record" | "bot">;
   /**
    * The session this phone joined the engine by, with a code (`engine-join.ts`), and what the
    * computer is called until the engine says its name: its host.
@@ -103,6 +103,8 @@ export type Runtime = {
   setupCodes?: SetupCodes;
   /** Files chosen for each draft and not sent yet, kept while the app runs (`attached.ts`). */
   attached: Attached;
+  /** Core's store of files a command takes by id, such as Add Bot's bot file. */
+  attachments: AttachmentStore;
   /** Question cards' answers so far, kept while the app runs (`question-drafts.ts`). */
   questions: QuestionDrafts;
   /** This phone's own arrangement of Home, per gateway, where the gateway keeps none (`arrangements.ts`). */
@@ -367,6 +369,7 @@ function createRuntime(
     // takes none.
     ...(!devEngine && { setupCodes: engineCodes(join) }),
     attached,
+    attachments,
     questions,
     arrangements,
     reads: phoneReads,
@@ -423,6 +426,7 @@ export function sampleRuntime(base: Runtime, close: () => void): Runtime {
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts,
     attached: createAttached(attachments, pickers),
+    attachments,
     pickers,
     prepareScan: unavailable,
     inlinePictures: createInlinePictures(),

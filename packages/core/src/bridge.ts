@@ -14,15 +14,8 @@ import type {
 import { MAX_GATEWAY_URL_CHARS } from "./gateway-url.ts";
 import { MAX_PICTURE_CHARS } from "./avatar.ts";
 import { utf8Length } from "./encoding.ts";
-import {
-  skillSlugProblem,
-  type SkillLibraryActivateResult,
-  type SkillLibraryList,
-  type SkillLibrarySaveResult,
-} from "./skills-library.ts";
 import { MAX_MEMORY_BYTES, type MemoryDocument, type MemoryList } from "./memory.ts";
 import type { TaskNameOutcome } from "./task-names.ts";
-import type { BotVoiceAnswer } from "./voice.ts";
 import type { BotGuidesAnswer } from "./guides.ts";
 import type { DesktopUpdates, UpdateTrack } from "./desktop-updates.ts";
 import type { ChatLinkDelivery } from "./chat-link.ts";
@@ -69,8 +62,6 @@ import {
   type ModelRefresh,
 } from "./accounts.ts";
 import { allowRefProblem, withoutProfile } from "./model-allow.ts";
-import { t3Address, type T3CodeView, type T3Outcome } from "./t3-code.ts";
-import type { T3StartAnswer } from "./t3-sign-in.ts";
 import { parseInput, type ComputerFrame, type ComputerInput } from "./computer.ts";
 import { MAX_SIGN_IN_BYTES, type DesktopRead } from "./desktop.ts";
 import type { MachineFacts } from "./machine.ts";
@@ -118,7 +109,6 @@ import {
   MAX_MESSAGE_LINE_CHARS,
   MAX_NAME_CHARS,
   MAX_PHONE_CODE_ID_CHARS,
-  MAX_T3_ADDRESS_CHARS,
 } from "./state-bounds.ts";
 import type { ComputerUseChange } from "./not-run.ts";
 import type {
@@ -158,7 +148,6 @@ import {
   type BotRoutines,
   type CalendarRuns,
   type RoutineRuns,
-  type GatewayHooks,
   type NewRoutine,
   type Routine,
   type RoutineFields,
@@ -280,8 +269,9 @@ export type BridgeCommand =
    * Bots on a machine reached over SSH (`ssh-machines.ts`), answered by the desktop host on its
    * engine: list the person's machines, add one by its SSH name (its progress is in
    * `connection.machine`), connect it again, remove Clawtrate from it, only forget it here
-   * (Clawtrate and its bots stay there), go to its bots or back to this computer's, and remove the
-   * phone that joined it with a code made there.
+   * (Clawtrate and its bots stay there), go to its bots or back to this computer's, remove the
+   * phone that joined it with a code made there, and open the page of the Tailscale check its try
+   * waits on (`MachineState.check`) in the browser.
    */
   | { type: "machinesFound" }
   | { type: "machineAdd"; name: string }
@@ -290,6 +280,7 @@ export type BridgeCommand =
   | { type: "machineForget" }
   | { type: "machineUse"; computer: "this" | "machine" }
   | { type: "machinePhoneRemove"; deviceId: string }
+  | { type: "machineVerify" }
   /**
    * The devices let in to the engine in use (`paired-devices.ts`), answered by the desktop host on
    * that engine: read the list, then rename or remove one device of it, carrying where the list
@@ -392,10 +383,6 @@ export type BridgeCommand =
   | { type: "setReaction"; key: string; messageId: string; emoji: string; remove: boolean }
   /** The "Turn time limit", in minutes, for every run this client starts (F-100). */
   | { type: "setTurnLimit"; minutes: number }
-  /** Whether the voice guide is added to the bots' prompts, as the gateway's voice plugin reads it back. */
-  | { type: "readBotVoice" }
-  /** Turn the voice guide on or off for the gateway's bots; needs operator.write. */
-  | { type: "setBotVoice"; on: boolean; stamp: GatewayStamp }
   /** Clawtrate's guides in the bots' `AGENTS.md`, read now (guides.ts). */
   | { type: "readBotGuides" }
   /**
@@ -403,22 +390,6 @@ export type BridgeCommand =
    * (OpenClaw 2026.11.10, admin): the bot and the review a skill note's mark names.
    */
   | { type: "undoSkillChange"; agentId: string; reviewId: string; stamp: GatewayStamp }
-  /** The gateway's skill library (`skills.library.list`, `operator.read`). */
-  | { type: "listSkillLibrary" }
-  /**
-   * Import a local SKILL.md into the gateway skill library (`skills.library.save`,
-   * `operator.write`). The file travels via `attach` first and is named by `attachmentId`.
-   */
-  | { type: "importLibrarySkill"; slug: string; attachmentId: string; stamp: GatewayStamp }
-  /** Refresh, attach or detach library skills for an open task (`skills.library.activate`). */
-  | {
-      type: "activateSkillLibrary";
-      key: string;
-      action: "attach" | "detach" | "refresh";
-      skillId?: string;
-      revision?: string;
-      stamp: GatewayStamp;
-    }
   /** "Show external channel chats": list chats from Discord, Telegram and other channels, or not. */
   | { type: "setShowChannelChats"; on: boolean }
   /** "Show sessions from other tools": list sessions an API client, a routine or a plugin opened, or not. */
@@ -651,7 +622,6 @@ export type BridgeCommand =
     }
   | { type: "runRoutineNow"; id: string; listedOn: number; stamp: GatewayStamp }
   | { type: "removeRoutine"; id: string; listedOn: number; stamp: GatewayStamp }
-  | { type: "readGatewayHooks" }
   // Provider accounts (bots.md sections 3 to 11). Writes need admin.
   /**
    * Read the accounts, sign-ins, bindings and catalogue again. `named`, from Providers only: on the
@@ -841,7 +811,7 @@ export type BridgeCommand =
       key: string;
       text: string;
       stamp: GatewayStamp;
-      /** An offer's ask (#1750): its own message id, the same for every press of that offer. */
+      /** An ask's own message id (#1750), the same for every press of that ask or offer. */
       id?: string;
     }
   /** Undo of a bot the Main Bot made (`bot-requests.ts`): only that bot, only while unwritten to. */
@@ -945,21 +915,6 @@ export type BridgeCommand =
    * shown: its bot and its id.
    */
   | { type: "undoModelAllowed"; botId: string; id: string; stamp: GatewayStamp }
-  /**
-   * Unlock, or Clear a kept order, after its confirmation (#660): `account` is the one account
-   * the order named on screen, and nothing is sent unless it still does, on the gateway `stamp`
-   * names (`ClawtrateState.accounts.clear`).
-   */
-  | {
-      type: "clearBotOrder";
-      /** The press's id, chosen by the screen: the line it shows as its own. */
-      press: string;
-      botId: string;
-      provider: string;
-      account: string;
-      kind: "unlock" | "clear";
-      stamp: GatewayStamp;
-    }
   /**
    * Undo a name a bot took, for the change `run` names (`ClawtrateState.botNames`,
    * `botNameRecord`), putting back `from`, the name its button showed; and put a name line away
@@ -1092,7 +1047,6 @@ export type BridgeCommand =
       answer: { questionId: string; itemId: string; option: number } | null;
     }
   | { type: "computerCheck" }
-  | { type: "computerDismiss" }
   | { type: "computerStopTask" }
   /**
    * The gateway's own computer (`desktop.ts`), on this viewer's pane: read it again, turn Host
@@ -1153,17 +1107,6 @@ export type BridgeCommand =
       baseHash: string | null;
     }
   | { type: "setBotWorkspace"; botId: string; path: string }
-  // T3 Code on the gateway (t3-code.ts). Read now, never kept; writes need admin, are bound to the
-  // gateway and connection the screen's read was made on, and are read back.
-  | { type: "readT3Code" }
-  // Connect starts a sign-in on the person's press; the engine runs its window from there
-  // (`t3-sign-in.ts`). The screen asks it to look at once when the app comes back to the front
-  // (`checkT3SignIn`), and Cancel or Turn off ends it (`endT3SignIn`).
-  /** `remembered`: the address is the one saved or offered, not one the person gave for this press. */
-  | { type: "connectT3Code"; address: string; stamp: GatewayStamp; remembered?: true }
-  | { type: "checkT3SignIn"; stamp: GatewayStamp }
-  | { type: "endT3SignIn"; stamp: GatewayStamp }
-  | { type: "disconnectT3Code"; stamp: GatewayStamp }
   | {
       type: "setMachineDefaults";
       machineId: string;
@@ -1315,6 +1258,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   machineForget: void;
   machineUse: void;
   machinePhoneRemove: PhoneRemoval;
+  machineVerify: void;
   pairedDevices: PairedDevicesRead;
   pairedDeviceRename: PairedDeviceChange;
   pairedDeviceRemove: PairedDeviceChange;
@@ -1340,13 +1284,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   answerLateQuestion: { messageId: string };
   setReaction: void;
   setTurnLimit: void;
-  readBotVoice: BotVoiceAnswer;
-  setBotVoice: BotVoiceAnswer;
   readBotGuides: BotGuidesAnswer;
   undoSkillChange: { undone: boolean };
-  listSkillLibrary: SkillLibraryList;
-  importLibrarySkill: SkillLibrarySaveResult;
-  activateSkillLibrary: SkillLibraryActivateResult;
   setShowChannelChats: void;
   setShowOtherToolSessions: void;
   setShowGatewayBot: void;
@@ -1405,7 +1344,6 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setRoutineEnabled: RoutineWrite;
   runRoutineNow: RoutineRunNow;
   removeRoutine: RoutineRemove;
-  readGatewayHooks: GatewayHooks | null;
   refreshAccounts: void;
   checkClaudeCode: ClaudeCodeCheck;
   useClaudeCode: ClaudeCodeMove;
@@ -1482,7 +1420,6 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setBotPermissions: void;
   allowBotModel: void;
   undoModelAllowed: void;
-  clearBotOrder: void;
   undoBotName: void;
   dismissBotName: void;
   renameBot: void;
@@ -1528,7 +1465,6 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   computerInput: { sent: boolean };
   computerRelease: void;
   computerCheck: void;
-  computerDismiss: void;
   computerStopTask: void;
   desktopRetry: void;
   desktopSetUp: void;
@@ -1553,11 +1489,6 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readMachines: MachinesView;
   setCommandMachine: ConfigSave;
   setBotWorkspace: { workspace: string | null; asTyped: boolean };
-  readT3Code: T3CodeView;
-  connectT3Code: T3StartAnswer;
-  checkT3SignIn: void;
-  endT3SignIn: T3Outcome;
-  disconnectT3Code: T3Outcome;
   setMachineDefaults: ApprovalsFile;
   renameMachine: void;
   removeMachine: void;
@@ -1614,12 +1545,6 @@ export type HostInfo = {
    * address-and-token form as its first screen, as the web preview does by default.
    */
   setup?: SetupOffer;
-  /**
-   * Where Connect first tries T3 Code when the gateway has no address saved: T3 Code's usual one
-   * (`T3_USUAL_ADDRESS`) in the packaged app; on a development host only its own instance's
-   * stand-in, or none. The app never fetches it; the gateway does.
-   */
-  t3CodeAddress?: string;
   /**
    * Set on the first launch on the engine of an install that connected to an OpenClaw gateway,
    * until its first run is skipped or its bots are brought over: where that gateway ran, this
@@ -2025,13 +1950,6 @@ function count(value: unknown, max: number, what: string): number {
 
 function botId(value: unknown): string {
   if (typeof value !== "string" || !BOT_ID_PATTERN.test(value)) throw new Error("invalid bot id");
-  return value;
-}
-
-/** A press's id, as a screen makes one: short, plain characters. */
-function pressId(value: unknown): string {
-  if (typeof value !== "string" || !/^[\w-]{8,64}$/.test(value))
-    throw new Error("invalid press id");
   return value;
 }
 
@@ -2655,8 +2573,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         id: id(command.id, "routine id"),
         ...(command.stamp === undefined ? {} : { stamp: gatewayStampOf(command.stamp) }),
       };
-    case "readGatewayHooks":
-      return { type: "readGatewayHooks" };
     case "dismissSignIn":
       return command.signInId === undefined
         ? { type: "dismissSignIn" }
@@ -2902,16 +2818,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "undoModelAllowed",
         botId: botId(command.botId),
         id: id(command.id, "addition"),
-        stamp: gatewayStampOf(command.stamp),
-      };
-    case "clearBotOrder":
-      return {
-        type: "clearBotOrder",
-        press: pressId(command.press),
-        botId: botId(command.botId),
-        provider: providerId(command.provider),
-        account: profileId(command.account),
-        kind: oneOf(command.kind, ["unlock", "clear"] as const, "kind"),
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoBotName":
@@ -3266,6 +3172,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "machineConnectAgain":
     case "machineRemove":
     case "machineForget":
+    case "machineVerify":
       return { type: command.type };
     case "setupInstall":
       if (command.action === undefined) return { type: "setupInstall" };
@@ -3344,8 +3251,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (typeof command.minutes !== "number" || !Number.isInteger(command.minutes))
         throw new Error("invalid turn limit");
       return { type: "setTurnLimit", minutes: command.minutes };
-    case "readBotVoice":
-      return { type: "readBotVoice" };
     case "readBotGuides":
       return { type: "readBotGuides" };
     case "undoSkillChange":
@@ -3355,53 +3260,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "undoSkillChange",
         agentId: botId(command.agentId),
         reviewId: command.reviewId,
-        stamp: gatewayStampOf(command.stamp),
-      };
-    case "listSkillLibrary":
-      return { type: "listSkillLibrary" };
-    case "importLibrarySkill": {
-      if (typeof command.slug !== "string" || skillSlugProblem(command.slug) !== null)
-        throw new Error("invalid skill slug");
-      return {
-        type: "importLibrarySkill",
-        slug: command.slug,
-        attachmentId: id(command.attachmentId, "attachment id"),
-        stamp: gatewayStampOf(command.stamp),
-      };
-    }
-    case "activateSkillLibrary": {
-      if (
-        command.action !== "attach" &&
-        command.action !== "detach" &&
-        command.action !== "refresh"
-      )
-        throw new Error("invalid skill library action");
-      const skillId = command.skillId;
-      if (
-        skillId !== undefined &&
-        (typeof skillId !== "string" || !/^[a-f0-9-]{36}$/.test(skillId))
-      )
-        throw new Error("invalid skill id");
-      const revision = command.revision;
-      if (
-        revision !== undefined &&
-        (typeof revision !== "string" || !/^[a-f0-9]{64}$/.test(revision))
-      )
-        throw new Error("invalid skill revision");
-      return {
-        type: "activateSkillLibrary",
-        key: sessionKey(command.key),
-        action: command.action,
-        ...(skillId !== undefined ? { skillId } : {}),
-        ...(revision !== undefined ? { revision } : {}),
-        stamp: gatewayStampOf(command.stamp),
-      };
-    }
-    case "setBotVoice":
-      if (typeof command.on !== "boolean") throw new Error("invalid voice setting");
-      return {
-        type: "setBotVoice",
-        on: command.on,
         stamp: gatewayStampOf(command.stamp),
       };
     case "setShowChannelChats":
@@ -3851,7 +3709,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "computerTake":
     case "computerCancelTake":
     case "computerCheck":
-    case "computerDismiss":
     case "computerStopTask":
       return { type: command.type };
     case "computerChoose":
@@ -4066,23 +3923,6 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: botId(command.botId),
         path: shortText(command.path, MAX_PATH_CHARS, "path"),
       };
-    case "readT3Code":
-      return { type: command.type };
-    case "disconnectT3Code":
-    case "endT3SignIn":
-    case "checkT3SignIn":
-      return { type: command.type, stamp: gatewayStampOf(command.stamp) };
-    case "connectT3Code": {
-      const address = shortText(command.address, MAX_T3_ADDRESS_CHARS, "address");
-      // Refused here too, before anything is dispatched: one that could carry a secret included.
-      if ("problem" in t3Address(address)) throw new Error("invalid address");
-      return {
-        type: "connectT3Code",
-        address,
-        stamp: gatewayStampOf(command.stamp),
-        ...(command.remembered === true ? { remembered: true as const } : {}),
-      };
-    }
     case "setMachineDefaults": {
       if (!DEFAULTS_CHOICES.includes(command.choice as DefaultsChoice))
         throw new Error("invalid choice");
@@ -4326,21 +4166,6 @@ class ViewerSession implements BridgeSession {
     return { ...list, models };
   }
 
-  /** A skill library list this view can receive: entries past the frame cap are omitted and `truncated` is set. */
-  private fitSkillLibrary(list: SkillLibraryList): SkillLibraryList {
-    const max = this.policy.maxResultChars;
-    if (max === undefined || JSON.stringify(list).length <= max) return list;
-    let lo = 0;
-    let hi = list.entries.length;
-    while (lo < hi) {
-      const mid = Math.ceil((lo + hi) / 2);
-      const candidate = { ...list, entries: list.entries.slice(0, mid), truncated: true };
-      if (JSON.stringify(candidate).length <= max) lo = mid;
-      else hi = mid - 1;
-    }
-    return { ...list, entries: list.entries.slice(0, lo), truncated: true };
-  }
-
   /** Export's read as this view can receive it: a file past the bound is offered unshown. */
   private exportResult(read: BotExportRead): BotExportRead {
     const max = this.policy.maxResultChars;
@@ -4504,8 +4329,6 @@ class ViewerSession implements BridgeSession {
         return client.runRoutineNow(command.id, owner, command.listedOn, command.stamp);
       case "removeRoutine":
         return client.removeRoutine(command.id, owner, command.listedOn, command.stamp);
-      case "readGatewayHooks":
-        return client.readGatewayHooks();
       case "refreshAccounts":
         return client.refreshAccounts();
       // Only a host that can look on its own Mac answers this, before it gets here (#1657).
@@ -4536,6 +4359,7 @@ class ViewerSession implements BridgeSession {
       case "machineForget":
       case "machineUse":
       case "machinePhoneRemove":
+      case "machineVerify":
       case "pairedDevices":
       case "pairedDeviceRename":
       case "pairedDeviceRemove":
@@ -4719,15 +4543,6 @@ class ViewerSession implements BridgeSession {
         );
       case "undoModelAllowed":
         return client.undoModelAllowed({ botId: command.botId, id: command.id }, command.stamp);
-      case "clearBotOrder":
-        return client.clearBotOrder(
-          command.press,
-          command.botId,
-          command.provider,
-          command.account,
-          command.kind,
-          command.stamp,
-        );
       case "undoBotName":
         return client.undoBotName(command.botId, command.run, command.from, command.stamp);
       case "dismissBotName":
@@ -4868,30 +4683,8 @@ class ViewerSession implements BridgeSession {
         return client.stopRun(this.mine(command.key), command.runId, { owner });
       case "setTurnLimit":
         return client.setTurnLimit(command.minutes);
-      case "readBotVoice":
-        return client.readBotVoice();
       case "readBotGuides":
         return client.readBotGuides();
-      case "listSkillLibrary":
-        return this.fitSkillLibrary(await client.listSkillLibrary());
-      case "importLibrarySkill": {
-        if (!policy.attachments) throw new Error("This host does not take files.");
-        // Consume the uploaded bytes immediately so failed or conflicted imports leave nothing held.
-        const taken = policy.attachments.take([command.attachmentId]);
-        const bytes = fromBase64(taken.attachments[0]!.content);
-        if (!bytes) throw new Error("The uploaded file could not be decoded.");
-        return client.importLibrarySkill(command.slug, bytes, command.stamp, owner);
-      }
-      case "activateSkillLibrary": {
-        const key = this.mine(command.key);
-        return client.activateSkillLibrary(key, command.action, command.stamp, {
-          ...(command.skillId ? { skillId: command.skillId } : {}),
-          ...(command.revision ? { revision: command.revision } : {}),
-          owner: this.open.get(key) ?? owner,
-        });
-      }
-      case "setBotVoice":
-        return client.setBotVoice(command.on, command.stamp, owner);
       case "setShowChannelChats":
         return client.setShowChannelChats(command.on);
       case "setShowOtherToolSessions":
@@ -5095,8 +4888,6 @@ class ViewerSession implements BridgeSession {
         return client.computerRelease(this.viewer, command.answer);
       case "computerCheck":
         return client.computerCheck(this.viewer);
-      case "computerDismiss":
-        return client.computerDismiss(this.viewer);
       case "computerStopTask": {
         // Only the task of this viewer's pane, while this viewer has that task open.
         const key = this.viewerId ? client.state.computer?.panes[this.viewerId]?.key : undefined;
@@ -5166,16 +4957,6 @@ class ViewerSession implements BridgeSession {
         );
       case "setBotWorkspace":
         return client.setBotWorkspace(command.botId, command.path);
-      case "readT3Code":
-        return client.readT3Code();
-      case "connectT3Code":
-        return client.startT3SignIn(command.address, command.stamp, command.remembered === true);
-      case "checkT3SignIn":
-        return client.checkT3SignIn(command.stamp);
-      case "endT3SignIn":
-        return client.endT3SignIn(command.stamp);
-      case "disconnectT3Code":
-        return client.disconnectT3Code(command.stamp);
       case "readBotCopy":
         return client.readBotCopy(command.botId);
       case "readBotExport":

@@ -432,13 +432,18 @@ function LineView({ line, open, sentence }: { line: ShownLine; open: boolean; se
           testID="action-sentence"
           size={sentence}
           color="text-muted"
-          numberOfLines={2}
+          // Opened, a command shows whole: Readable leaves out the command the line shows.
+          numberOfLines={open && line.command !== undefined ? undefined : 2}
           style={{ flex: 1 }}
         >
           {line.verb}{" "}
           {line.working ? <WorkingMark /> : <KindIcon icon={line.icon} color={c["text-faint"]} />}
           {line.object ? (
-            <Txt size={sentence} weight="medium">
+            <Txt
+              size={sentence}
+              weight="medium"
+              style={line.command !== undefined ? { fontFamily: FONTS.mono } : undefined}
+            >
               {` ${line.object}`}
             </Txt>
           ) : null}

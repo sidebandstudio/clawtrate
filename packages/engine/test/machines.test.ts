@@ -1,0 +1,1241 @@
+// A machine bots work on: it joins an engine, its home, with a work code and its own switch; either
+// side ends it; and it keeps its own rules. Two engines on one computer, each in a home of its own.
+import { getEventListeners } from "node:events";
+import { readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { createServer } from "node:https";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { PassThrough, Readable, Writable } from "node:stream";
+import {
+  ScriptedAgent,
+  type AgentAdapter,
+  type AgentSession,
+  type PermissionMode,
+} from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { WebSocketServer, type WebSocket } from "ws";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { answerControl } from "../src/control.ts";
+import { createDevices, deviceCalls } from "../src/devices/devices.ts";
+import { findOpenssl, makeLanMaterial } from "../src/lan/key.ts";
+import {
+  DEVICE_SESSION_TTL_MS,
+  ENGINE_PROTOCOL,
+  PAIR_CODE_TTL_MS,
+  PING_INTERVAL_MS,
+  startEngine,
+  UNCLAIMED_SESSION_MS,
+} from "../src/index.ts";
+import {
+  BUSY,
+  JOINED_FILE,
+  joinHome,
+  LOCK_FILE,
+  leaveHome,
+  NOT_JOINED,
+  readWork,
+  RECONNECT_FIRST_MS,
+  RECONNECT_MAX_MS,
+  runWorkCommand,
+  setWork,
+  startWork,
+  stricter,
+  SWITCH_OFF,
+  type WorkClock,
+} from "../src/work.ts";
+import { CALL_SCOPES, COMMAND_SCOPES, READ_SCOPES } from "../src/wire/scopes.ts";
+import { testRecord } from "./helpers.ts";
+import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
+
+const NAME = "Spare laptop";
+const DEVICE_SCOPES = ["read", "operate", "manage"];
+const REFUSED = { t: "refused", reason: "credential" };
+/** Ids and a token in the forms a home makes them, for what stands in for one. */
+const FAKE_ENGINE = "00000000-0000-4000-8000-00000000000f";
+const ANOTHER_ENGINE = "00000000-0000-4000-8000-00000000000a";
+const SESSION = { id: "00000000-0000-4000-8000-000000000001", token: `${"A".repeat(42)}E` };
+let ids = 0;
+
+async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
+  for (;;) {
+    const frame = await peer.next();
+    if (match(frame)) return frame;
+  }
+}
+
+async function ask(peer: Peer, t: "call" | "read", kind: string, payload: Frame = {}) {
+  const id = `ask-${++ids}`;
+  peer.send({ t, id, kind, payload });
+  const frame = await until(peer, (each) => each.t === "answer" && each.id === id);
+  return frame.ok === true ? { value: frame.value } : { refused: frame.reason };
+}
+
+async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame> {
+  const id = `c-${++ids}`;
+  peer.send({ t: "command", id, kind, payload });
+  return until(peer, (frame) => frame.t === "result" && frame.id === id);
+}
+
+async function codeOf(peer: Peer, kind: "device.code.create" | "machine.code.create") {
+  const answer = await ask(peer, "call", kind);
+  if (!("value" in answer)) throw new Error(`no code: ${String(answer.refused)}`);
+  return (answer.value as { code: string }).code;
+}
+
+/** Says hello with `asked`, a credential or a code to join or pair with. */
+async function hello(port: number, asked: Frame) {
+  const peer = await connect(port);
+  peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, ...asked });
+  return { peer, frame: await peer.next() };
+}
+
+const joinWith = (port: number, code: string) => hello(port, { join: { code, name: NAME } });
+const pair = (port: number, code: string) => hello(port, { pair: { code, name: "Ada's phone" } });
+
+/** The home: an engine's server and its owner. */
+async function home(record = testRecord(), clock = manualClock(), port?: number) {
+  const server = await serve(record, { clock, ...(port !== undefined && { port }) });
+  const me = await owner(server.port);
+  return { record, clock, server, me, port: server.port, address: `ws://127.0.0.1:${server.port}` };
+}
+
+type Home = Awaited<ReturnType<typeof home>>;
+
+/** Where a home is, as its work code came: its address and its engine's id. */
+const homeAt = (at: Home) => ({ address: at.address, engineId: at.record.engineId });
+
+/**
+ * Something at a loopback address that answers as `answer` says, standing in for a home that
+ * misbehaves; it counts the hellos it is sent.
+ */
+async function fakeHome(answer: (frame: Frame, socket: WebSocket) => void) {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await new Promise((resolve) => server.once("listening", resolve));
+  onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const seen = { hellos: 0 };
+  server.on("connection", (socket) => {
+    socket.on("message", (data) => {
+      const frame = JSON.parse(String(data)) as Frame;
+      if (frame.t === "hello") seen.hellos += 1;
+      answer(frame, socket);
+    });
+  });
+  const { port } = server.address() as { port: number };
+  return { seen, address: `ws://127.0.0.1:${port}`, engineId: FAKE_ENGINE };
+}
+
+/** A welcome as a home's own engine says it to a machine. */
+const welcomeAs = (engineId: string, more: Frame = {}) =>
+  JSON.stringify({ t: "welcome", protocol: ENGINE_PROTOCOL, engineId, scopes: ["work"], ...more });
+
+/** The joining computer's own home for this work, kept as if it had joined `at`. */
+function keptJoined(at: { address: string; engineId: string }): string {
+  const work = join(tempDir("engine-work-"), "work");
+  setWork(work, { on: true });
+  const joined = { address: at.address, engineId: at.engineId, ...SESSION };
+  writeFileSync(join(work, JOINED_FILE), JSON.stringify(joined), { mode: 0o600 });
+  return work;
+}
+
+/** Resolves once the session has closed. */
+const closing = (session: AgentSession) =>
+  new Promise<void>((resolve) => {
+    session.subscribe((event) => {
+      if (event.type === "session" && event.status === "closed") resolve();
+    });
+  });
+
+/**
+ * A whole engine in `engineHome`, whose scripted agents are kept in `agents`, and its owner. Codex
+ * is signed in there, and Claude Code is signed out.
+ */
+async function engineAt(engineHome: string, agents: ScriptedAgent[] = [], named: string[] = []) {
+  const adapter = (signedIn: boolean): AgentAdapter => ({
+    kind: "scripted",
+    capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
+    look: async () => ({ found: true, signedIn }),
+    nameTask: async ({ text }) => (named.push(text), "Named"),
+    openSession: (input) => {
+      const agent = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Done"] }]] });
+      agents.push(agent);
+      return agent.openSession(input);
+    },
+  });
+  const clock = manualClock();
+  const running = await startEngine({
+    home: engineHome,
+    ownerSecret: SECRET,
+    agents: new Map([
+      ["codex", adapter(true)],
+      ["claude", adapter(false)],
+    ]),
+    env: {},
+    clock,
+  });
+  onTestFinished(() => running.close());
+  return { running, clock, me: await owner(running.port) };
+}
+
+const machines = async (me: Peer) => (await ask(me, "read", "machines.list")).value as Frame[];
+
+/**
+ * The joining computer's own home for this work, with its switch on, joined to `at`, once the home
+ * has let go of the socket it joined on: a later `connected` is the link's.
+ */
+async function joined(at: Home, work = join(tempDir("engine-work-"), "work")): Promise<string> {
+  setWork(work, { on: true });
+  await joinHome(work, homeAt(at), await codeOf(at.me, "machine.code.create"), NAME);
+  const { id } = readWork(work).home!;
+  await vi.waitFor(async () =>
+    expect(await machines(at.me)).toContainEqual(expect.objectContaining({ id, connected: false })),
+  );
+  return work;
+}
+
+/** `work` running for the joining computer until the test ends, with its own agents. */
+function working(
+  work: string,
+  options: { clock?: WorkClock; agents?: ReadonlyMap<string, AgentAdapter> } = {},
+) {
+  const stop = new AbortController();
+  const { clock, agents = new Map() } = options;
+  const running = startWork({
+    home: work,
+    agents,
+    env: { PATH: "/usr/bin", HOME: "/machine/own" },
+    signal: stop.signal,
+    ...(clock && { clock }),
+  });
+  onTestFinished(async () => {
+    stop.abort();
+    await running.done;
+  });
+  return { ...running, signal: stop.signal, stop: () => stop.abort() };
+}
+
+/** Keeps `work` linked to its home until the test ends; resolves when the work ends for good. */
+const linked = (work: string, clock?: WorkClock): Promise<void> =>
+  working(work, clock && { clock }).done;
+
+const connected = (me: Peer) =>
+  vi.waitFor(async () => expect(await machines(me)).toMatchObject([{ connected: true }]));
+
+function lines() {
+  const said: string[] = [];
+  const stdout = new Writable({
+    write(chunk, _encoding, done) {
+      said.push(String(chunk).trimEnd());
+      done();
+    },
+  });
+  return { said, stdout };
+}
+
+describe("a machine joins a home", () => {
+  it("F-710 joins with a work code and its own switch, and is listed apart from paired devices", async () => {
+    const at = await home();
+    const work = join(tempDir("engine-work-"), "work");
+    const { said, stdout } = lines();
+    const stop = new AbortController();
+    const run = (argv: string[], stdin = "") =>
+      runWorkCommand({
+        argv: [...argv, "--home", work],
+        personHome: tempDir("engine-person-"),
+        agents: new Map(),
+        env: {},
+        stdin: Readable.from([stdin]),
+        stdout,
+        signal: stop.signal,
+      });
+    await run(["on"]);
+    // A work code comes with the engine's id, which the joining computer checks; a device code
+    // has none.
+    const made = await ask(at.me, "call", "machine.code.create");
+    expect(made.value).toMatchObject({ engineId: at.record.engineId });
+    expect((await ask(at.me, "call", "device.code.create")).value).not.toHaveProperty("engineId");
+    const { code } = made.value as { code: string };
+    const engine = at.record.engineId;
+    await run(["join", "--address", at.address, "--engine", engine, "--name", NAME], `${code}\n`);
+    expect(said.at(-1)).toBe(
+      "This computer joined the engine. Keep it connected with: clawtrate-engine work",
+    );
+    const { home: place } = readWork(work);
+    expect(place).toEqual({
+      address: at.address,
+      engineId: engine,
+      id: expect.any(String),
+      token: expect.any(String),
+    });
+    // Joining took its session up: it lasts past the 10 minutes one never taken up has.
+    at.clock.advance(UNCLAIMED_SESSION_MS + 1);
+    expect(await machines(at.me)).toMatchObject([{ id: place!.id }]);
+
+    const running = run([]);
+    onTestFinished(async () => {
+      stop.abort();
+      await running;
+    });
+    await connected(at.me);
+    expect(await machines(at.me)).toEqual([
+      {
+        id: place!.id,
+        name: NAME,
+        createdAt: expect.any(Number),
+        lastSeenAt: expect.any(Number),
+        connected: true,
+      },
+    ]);
+    // Its session has `work` alone.
+    expect((await hello(at.port, { credential: place!.token })).frame).toMatchObject({
+      t: "welcome",
+      scopes: ["work"],
+    });
+
+    const { frame } = await pair(at.port, await codeOf(at.me, "device.code.create"));
+    const phone = (frame as { device: { id: string } }).device.id;
+    expect((await ask(at.me, "read", "devices.list")).value).toMatchObject([{ id: phone }]);
+    expect(await machines(at.me)).toMatchObject([{ id: place!.id }]);
+    at.me.send({ t: "follow", stream: "shell" });
+    expect(await until(at.me, (each) => each.t === "shell")).toMatchObject({
+      sharing: { on: true, devices: 1 },
+    });
+  });
+
+  it("F-710 a code without the joining computer's switch is refused there, and stays good", async () => {
+    const at = await home();
+    const work = join(tempDir("engine-work-"), "work");
+    const code = await codeOf(at.me, "machine.code.create");
+    await expect(joinHome(work, homeAt(at), code, NAME)).rejects.toThrow(SWITCH_OFF);
+    expect(readWork(work)).toEqual({ on: false, limit: null });
+    expect(await machines(at.me)).toEqual([]);
+
+    setWork(work, { on: true });
+    await joinHome(work, homeAt(at), code, NAME);
+    expect(await machines(at.me)).toMatchObject([{ name: NAME }]);
+  });
+
+  it("F-710 joins only the engine its code came from, and never in plain text to another computer", async () => {
+    const at = await home();
+    const work = join(tempDir("engine-work-"), "work");
+    setWork(work, { on: true });
+    const code = await codeOf(at.me, "machine.code.create");
+    const pin = "A".repeat(42) + "E";
+    for (const address of [
+      `ws://192.0.2.10:${at.port}`,
+      "ws://example.invalid:8080",
+      "ws://127.0.0.1",
+      "http://127.0.0.1:8080",
+    ]) {
+      await expect(joinHome(work, { ...homeAt(at), address }, code, NAME)).rejects.toThrow(
+        "The home's address is wss://",
+      );
+    }
+    // A pin is for the local network's encrypted address, never a plain one.
+    await expect(joinHome(work, { ...homeAt(at), pin }, code, NAME)).rejects.toThrow(
+      "The home's address is wss://",
+    );
+    // Another engine at the address: nothing is kept, and the session it gave is ended there.
+    await expect(
+      joinHome(work, { ...homeAt(at), engineId: ANOTHER_ENGINE }, code, NAME),
+    ).rejects.toThrow("That address answered as another engine than the code's.");
+    expect(readWork(work).home).toBeUndefined();
+    expect(await machines(at.me)).toEqual([]);
+  });
+
+  it("F-710 a welcome that isn't a home's, or a session it can't keep, is not joined", async () => {
+    const answers = [
+      "null",
+      "[]",
+      welcomeAs(FAKE_ENGINE, { scopes: ["read", "operate", "manage"], machine: SESSION }),
+      welcomeAs(FAKE_ENGINE, { scopes: "work", machine: SESSION }),
+      welcomeAs(FAKE_ENGINE, { protocol: ENGINE_PROTOCOL + 1, machine: SESSION }),
+      welcomeAs(ANOTHER_ENGINE, { machine: SESSION }),
+      welcomeAs(FAKE_ENGINE, { machine: { id: 5, token: null } }),
+      welcomeAs(FAKE_ENGINE, { machine: { id: SESSION.id } }),
+      welcomeAs(FAKE_ENGINE, { machine: { ...SESSION, id: "machine-1" } }),
+      welcomeAs(FAKE_ENGINE, { machine: { ...SESSION, token: "token-1" } }),
+    ];
+    for (const said of answers) {
+      const fake = await fakeHome((_frame, socket) => socket.send(said));
+      const work = join(tempDir("engine-work-"), "work");
+      setWork(work, { on: true });
+      await expect(joinHome(work, fake, "ABCDEFGHIJKLMNOPQRST", NAME)).rejects.toThrow();
+      expect(readWork(work)).toEqual({ on: true, limit: null });
+    }
+  });
+
+  it("F-710 a switch turned off while joining keeps nothing, and the session is ended there", async () => {
+    const at = await home();
+    const work = join(tempDir("engine-work-"), "work");
+    setWork(work, { on: true });
+    const joining = joinHome(work, homeAt(at), await codeOf(at.me, "machine.code.create"), NAME);
+    setWork(work, { on: false });
+    await expect(joining).rejects.toThrow(SWITCH_OFF);
+    expect(readWork(work).home).toBeUndefined();
+    expect(await machines(at.me)).toEqual([]);
+  });
+
+  it("F-710 a join says it joined only once the home confirms it, and one the home ends as it joins keeps nothing", async () => {
+    const run = (at: { address: string; engineId: string }) => {
+      const work = join(tempDir("engine-work-"), "work");
+      setWork(work, { on: true });
+      const { said, stdout } = lines();
+      const ran = runWorkCommand({
+        argv: [
+          "join",
+          "--address",
+          at.address,
+          "--engine",
+          at.engineId,
+          "--name",
+          NAME,
+          "--home",
+          work,
+        ],
+        personHome: tempDir("engine-person-"),
+        agents: new Map(),
+        env: {},
+        stdin: Readable.from(["ABCDEFGHIJKLMNOPQRST\n"]),
+        stdout,
+        signal: new AbortController().signal,
+      });
+      return { work, said, ran };
+    };
+    // A home that welcomes it, then closes at its first word: kept, for `work` to link or forget.
+    const quiet = await fakeHome((frame, socket) => {
+      if (frame.t === "hello") return socket.send(welcomeAs(FAKE_ENGINE, { machine: SESSION }));
+      socket.close();
+    });
+    const kept = run(quiet);
+    await kept.ran;
+    expect(kept.said).toEqual([
+      "The engine didn't confirm this computer joined it. clawtrate-engine work links it once the engine answers, or forgets it if the engine ended it.",
+    ]);
+    expect(readWork(kept.work).home).toEqual({
+      address: quiet.address,
+      engineId: FAKE_ENGINE,
+      ...SESSION,
+    });
+
+    // One that ends the session at its first word.
+    const ending = await fakeHome((frame, socket) => {
+      if (frame.t === "hello") return socket.send(welcomeAs(FAKE_ENGINE, { machine: SESSION }));
+      const ended = { engineId: FAKE_ENGINE, machineId: SESSION.id };
+      socket.send(JSON.stringify({ t: "refused", reason: "revoked", ended }));
+      socket.close();
+    });
+    const none = run(ending);
+    await expect(none.ran).rejects.toThrow("Nothing was joined.");
+    expect(readWork(none.work)).toEqual({ on: true, limit: null });
+  });
+
+  it("F-710 its files change one process at a time, each replaced whole and kept private", async () => {
+    const at = await home();
+    const work = join(tempDir("engine-work-"), "work");
+    setWork(work, { on: true });
+    const path = join(work, "work.json");
+    const before = statSync(path).ino;
+    setWork(work, { limit: "ask" });
+    expect(statSync(path).ino).not.toBe(before);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+    expect(readWork(work)).toEqual({ on: true, limit: "ask" });
+
+    // Another process is changing them: nothing here is written meanwhile, and a session the home
+    // gave a join is ended there.
+    const lock = join(work, LOCK_FILE);
+    writeFileSync(lock, "");
+    expect(() => setWork(work, { on: false })).toThrow(BUSY);
+    await expect(
+      joinHome(work, homeAt(at), await codeOf(at.me, "machine.code.create"), NAME),
+    ).rejects.toThrow(BUSY);
+    expect(readWork(work)).toEqual({ on: true, limit: "ask" });
+    expect(await machines(at.me)).toEqual([]);
+    // A lock left by a process that stopped holding it is taken over.
+    utimesSync(lock, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+    setWork(work, { on: false });
+    expect(readWork(work).on).toBe(false);
+    expect(readdirSync(work).filter((name) => name !== "bots")).toEqual(["work.json"]);
+  });
+
+  it("F-710 of two joins at once, one keeps its home and the other's session is ended there", async () => {
+    const first = await home();
+    const second = await home();
+    const work = join(tempDir("engine-work-"), "work");
+    setWork(work, { on: true });
+    const codes = [
+      await codeOf(first.me, "machine.code.create"),
+      await codeOf(second.me, "machine.code.create"),
+    ];
+    const results = await Promise.allSettled([
+      joinHome(work, homeAt(first), codes[0]!, NAME),
+      joinHome(work, homeAt(second), codes[1]!, NAME),
+    ]);
+    expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(results.find((result) => result.status === "rejected")).toMatchObject({
+      reason: {
+        message: "This computer joined another engine meanwhile. Nothing else was joined.",
+      },
+    });
+    const kept = readWork(work).home!;
+    expect([...(await machines(first.me)), ...(await machines(second.me))]).toEqual([
+      expect.objectContaining({ id: kept.id }),
+    ]);
+  });
+
+  it("F-710 a code whose tunnel host comes after sharing is turned off is never made", async () => {
+    const devices = createDevices({
+      rows: testRecord().deviceRows(),
+      clock: manualClock(),
+      ended: () => {},
+      sharingChanged: () => {},
+    });
+    let found = (_host: string | undefined): void => {};
+    const calls = deviceCalls(
+      devices,
+      FAKE_ENGINE,
+      () => {},
+      () => new Promise((resolve) => (found = resolve)),
+    );
+    const owner = { deviceId: undefined, host: "127.0.0.1:4317" };
+    for (const kind of ["machine.code.create", "device.code.create"]) {
+      const asking = calls[kind]!({}, owner);
+      devices.off();
+      found("box.example.invalid");
+      expect(await asking).toEqual({ refused: "Sharing was turned off. No code was made." });
+      expect(devices.sharing()).toEqual({ on: false, devices: 0 });
+    }
+    // Asked after, it is made, and sharing is on.
+    const asking = calls["machine.code.create"]!({}, owner);
+    found("box.example.invalid");
+    expect(await asking).toMatchObject({ value: { host: "box.example.invalid" } });
+    expect(devices.sharing().on).toBe(true);
+  });
+
+  it("F-710 a device code never joins, and a work code never pairs a device", async () => {
+    const at = await home();
+    const device = await codeOf(at.me, "device.code.create");
+    const work = await codeOf(at.me, "machine.code.create");
+    expect((await joinWith(at.port, device)).frame).toEqual(REFUSED);
+    expect((await pair(at.port, work)).frame).toEqual(REFUSED);
+
+    // Neither was used up: each is still good for its own kind.
+    const machine = (await joinWith(at.port, work)).frame;
+    expect(machine).toMatchObject({
+      t: "welcome",
+      scopes: ["work"],
+      machine: { id: expect.any(String) },
+    });
+    expect(machine).not.toHaveProperty("device");
+    const phone = (await pair(at.port, device)).frame;
+    expect(phone).toMatchObject({
+      t: "welcome",
+      scopes: DEVICE_SCOPES,
+      device: { id: expect.any(String) },
+    });
+    expect(phone).not.toHaveProperty("machine");
+  });
+
+  it("F-710 SSH access alone grants nothing: the control socket makes no work code, and its code can't join", async () => {
+    const at = await home();
+    const engine = { port: at.port, engineId: at.record.engineId, owner: at.server.owner };
+    const control = (line: string) =>
+      answerControl(engine, line, new AbortController().signal, at.clock);
+    for (const line of [
+      '{"request":"code","work":true}',
+      '{"request":"work-code"}',
+      '{"request":"machine-code"}',
+    ]) {
+      expect(await control(line)).toEqual({ ok: false, reason: "unknown request" });
+    }
+    // What `pair --here` asks for, over SSH or at the computer.
+    const here = (await control('{"request":"code","host":null}')) as unknown as { code: string };
+    expect((await joinWith(at.port, here.code)).frame).toEqual(REFUSED);
+    const { peer, frame } = await pair(at.port, here.code);
+    expect(frame).toMatchObject({ t: "welcome", scopes: DEVICE_SCOPES });
+    // A device's session can't leave as a machine does.
+    peer.send({ t: "leave" });
+    expect(await peer.next()).toEqual(REFUSED);
+    expect(await machines(at.me)).toEqual([]);
+  });
+
+  it("F-710 a used or five-minute-old work code is refused", async () => {
+    const at = await home();
+    const first = await codeOf(at.me, "machine.code.create");
+    const second = await codeOf(at.me, "machine.code.create");
+    expect((await joinWith(at.port, first)).frame).toMatchObject({
+      t: "welcome",
+      scopes: ["work"],
+    });
+    expect((await joinWith(at.port, first)).frame).toEqual(REFUSED);
+    at.clock.advance(PAIR_CODE_TTL_MS);
+    expect((await joinWith(at.port, second)).frame).toEqual(REFUSED);
+    expect(await machines(at.me)).toHaveLength(1);
+  });
+
+  it("F-710 a machine's session is refused every command, read and call, and the shell", async () => {
+    const { running, me } = await engineAt(join(tempDir("engine-home-"), "home"));
+    const { peer, frame } = await joinWith(running.port, await codeOf(me, "machine.code.create"));
+    const { token } = (frame as { machine: { token: string } }).machine;
+    for (const kind of Object.keys(COMMAND_SCOPES)) {
+      expect(await command(peer, kind, {})).toMatchObject({ ok: false, reason: "not allowed" });
+    }
+    for (const [t, table] of [
+      ["read", READ_SCOPES],
+      ["call", CALL_SCOPES],
+    ] as const) {
+      for (const kind of Object.keys(table)) {
+        expect(await ask(peer, t, kind)).toEqual({ refused: "not allowed" });
+      }
+    }
+    peer.send({ t: "ping" });
+    expect(await peer.next()).toEqual({ t: "pong" });
+    for (const follow of [{ stream: "shell" }, { stream: "task", taskId: "task-1" }]) {
+      const again = (await hello(running.port, { credential: token })).peer;
+      again.send({ t: "follow", ...follow });
+      expect(await again.next()).toEqual(REFUSED);
+    }
+  });
+});
+
+describe("either side ends it", () => {
+  it("F-710 Leave on the machine ends its session on the home at once", async () => {
+    const at = await home();
+    const work = await joined(at);
+    const { id, token } = readWork(work).home!;
+    const link = linked(work);
+    await connected(at.me);
+    expect(await leaveHome(work)).toBe(true);
+    await link;
+    expect(readWork(work)).toEqual({ on: true, limit: null });
+    expect(await machines(at.me)).toEqual([]);
+    // Its token is refused, and the home says which engine ended which session, over a restart too.
+    const ended = { engineId: at.record.engineId, machineId: id };
+    expect((await hello(at.port, { credential: token })).frame).toEqual({
+      t: "refused",
+      reason: "revoked",
+      ended,
+    });
+  });
+
+  it("F-710 a Leave the home can't hear yet keeps the session, and `work` tells the home once it can, with the switch off too", async () => {
+    const record = testRecord();
+    const first = await home(record);
+    const work = await joined(first);
+    const { id, token } = readWork(work).home!;
+    await first.server.close();
+    expect(await leaveHome(work)).toBe(false);
+    expect(readWork(work).home).toMatchObject({ id, token, leaving: true });
+    // Nothing else is joined, and no session opens, until the home has heard it.
+    await expect(joinHome(work, homeAt(first), "ABCDEFGHIJKLMNOPQRST", NAME)).rejects.toThrow(
+      "This computer works for another engine already.",
+    );
+    const early = working(work);
+    await expect(early.open({ botId: "pip", agent: "codex", instructions: "" })).rejects.toThrow(
+      NOT_JOINED,
+    );
+    early.stop();
+    await early.done;
+    setWork(work, { on: false });
+
+    const again = await home(record, manualClock(), first.port);
+    expect(await machines(again.me)).toMatchObject([{ id }]);
+    await linked(work);
+    expect(readWork(work).home).toBeUndefined();
+    expect(await machines(again.me)).toEqual([]);
+  });
+
+  it("F-710 a running `work` tells the home of a Leave it finds kept", async () => {
+    const at = await home();
+    const work = await joined(at);
+    const link = linked(work);
+    await connected(at.me);
+    // As a Leave whose own word to the home was lost leaves it, while this link stays up.
+    const kept = JSON.parse(readFileSync(join(work, JOINED_FILE), "utf8")) as Frame;
+    writeFileSync(join(work, JOINED_FILE), JSON.stringify({ ...kept, leaving: true }));
+    await link;
+    expect(readWork(work).home).toBeUndefined();
+    expect(await machines(at.me)).toEqual([]);
+  });
+
+  it("F-710 a refusal that doesn't name this session at its own engine ends nothing here", async () => {
+    const refusals = [
+      { t: "refused", reason: "credential" },
+      { t: "refused", reason: "revoked" },
+      {
+        t: "refused",
+        reason: "revoked",
+        ended: { engineId: ANOTHER_ENGINE, machineId: SESSION.id },
+      },
+      { t: "refused", reason: "revoked", ended: { engineId: FAKE_ENGINE, machineId: "machine-2" } },
+    ];
+    for (const refusal of refusals) {
+      // Another engine at the address, which never had this session.
+      const fake = await fakeHome((_frame, socket) => {
+        socket.send(JSON.stringify(refusal));
+        socket.close();
+      });
+      const work = keptJoined(fake);
+      expect(await leaveHome(work)).toBe(false);
+      expect(readWork(work).home).toMatchObject({ ...SESSION, leaving: true });
+      const clock = manualClock();
+      working(work, { clock });
+      await vi.waitFor(() => {
+        clock.advance(RECONNECT_FIRST_MS);
+        expect(fake.seen.hellos).toBeGreaterThanOrEqual(3);
+      });
+      expect(readWork(work).home).toMatchObject(SESSION);
+    }
+  });
+
+  it("F-710 Leave says the machine left only once the home confirms it", async () => {
+    // A home that welcomes the machine, then closes without ending its session.
+    const fake = await fakeHome((frame, socket) => {
+      if (frame.t === "hello") return socket.send(welcomeAs(FAKE_ENGINE));
+      socket.close();
+    });
+    const work = keptJoined(fake);
+    expect(await leaveHome(work)).toBe(false);
+    expect(readWork(work).home).toMatchObject({ id: SESSION.id, leaving: true });
+    const { said, stdout } = lines();
+    await runWorkCommand({
+      argv: ["leave", "--home", work],
+      personHome: tempDir("engine-person-"),
+      agents: new Map(),
+      env: {},
+      stdin: Readable.from([]),
+      stdout,
+      signal: new AbortController().signal,
+    });
+    expect(said).toEqual([
+      "This computer works for that engine no more, but couldn't tell it yet. clawtrate-engine work tells it once it can be reached.",
+    ]);
+  });
+
+  it("F-710 Ctrl-C ends a join or a Leave still waiting, and a join it ends keeps nothing", async () => {
+    // A home that never answers.
+    const fake = await fakeHome(() => {});
+    const work = join(tempDir("engine-work-"), "work");
+    setWork(work, { on: true });
+    const { said, stdout } = lines();
+    const run = (argv: string[], stdin: Readable, signal: AbortSignal) =>
+      runWorkCommand({
+        argv: [...argv, "--home", work],
+        personHome: tempDir("engine-person-"),
+        agents: new Map(),
+        env: {},
+        stdin,
+        stdout,
+        signal,
+      });
+    const joining = ["join", "--address", fake.address, "--engine", fake.engineId, "--name", NAME];
+    const code = "ABCDEFGHIJKLMNOPQRST\n";
+
+    // While it waits for the code: one typed after is never sent.
+    const typing = new PassThrough();
+    const early = new AbortController();
+    const waiting = run(joining, typing, early.signal);
+    early.abort();
+    typing.end(code);
+    await expect(waiting).rejects.toThrow("aborted");
+    // While it dials.
+    const late = new AbortController();
+    const dialling = run(joining, Readable.from([code]), late.signal);
+    await vi.waitFor(() => expect(fake.seen.hellos).toBe(1));
+    late.abort();
+    await expect(dialling).rejects.toThrow("aborted");
+    expect(readWork(work)).toEqual({ on: true, limit: null });
+
+    // A Leave the home doesn't answer is kept, for `work` to tell it.
+    writeFileSync(
+      join(work, JOINED_FILE),
+      JSON.stringify({ address: fake.address, engineId: FAKE_ENGINE, ...SESSION }),
+      { mode: 0o600 },
+    );
+    const stop = new AbortController();
+    const leaving = run(["leave"], Readable.from([]), stop.signal);
+    await vi.waitFor(() => expect(fake.seen.hellos).toBe(2));
+    stop.abort();
+    await leaving;
+    expect(said).toEqual([
+      "This computer works for that engine no more, but couldn't tell it yet. clawtrate-engine work tells it once it can be reached.",
+    ]);
+    expect(readWork(work).home).toMatchObject({ ...SESSION, leaving: true });
+  });
+
+  it("F-710 Remove on the home ends it at once, and the machine forgets the home", async () => {
+    const at = await home();
+    const work = await joined(at);
+    const { id } = readWork(work).home!;
+    const link = linked(work);
+    await connected(at.me);
+    // A machine and a device are removed each by their own call.
+    expect(await ask(at.me, "call", "device.revoke", { deviceId: id })).toEqual({
+      refused: "No such device.",
+    });
+    const { frame } = await pair(at.port, await codeOf(at.me, "device.code.create"));
+    const phone = (frame as { device: { id: string } }).device.id;
+    expect(await ask(at.me, "call", "machine.remove", { machineId: phone })).toEqual({
+      refused: "No such machine.",
+    });
+    expect(await ask(at.me, "call", "machine.remove", { machineId: id })).toEqual({ value: null });
+    await link;
+    expect(readWork(work).home).toBeUndefined();
+    expect(await machines(at.me)).toEqual([]);
+    expect((await ask(at.me, "read", "devices.list")).value).toMatchObject([{ id: phone }]);
+  });
+
+  it("F-710 Remove takes effect while the machine is away, and it forgets the home when it dials", async () => {
+    const at = await home();
+    const work = await joined(at);
+    const { id } = readWork(work).home!;
+    expect(await ask(at.me, "call", "machine.remove", { machineId: id })).toEqual({ value: null });
+    expect(await machines(at.me)).toEqual([]);
+    await linked(work);
+    expect(readWork(work).home).toBeUndefined();
+  });
+
+  it("F-710 turning sharing off on the home ends it too", async () => {
+    const at = await home();
+    const work = await joined(at);
+    const link = linked(work);
+    await connected(at.me);
+    expect(await ask(at.me, "call", "sharing.off")).toEqual({ value: null });
+    await link;
+    expect(readWork(work).home).toBeUndefined();
+  });
+
+  it("F-710 an ended session found on dialling forgets only that session, never a later join", async () => {
+    const at = await home();
+    const work = await joined(at);
+    const { id } = readWork(work).home!;
+    expect(await ask(at.me, "call", "machine.remove", { machineId: id })).toEqual({ value: null });
+    const later = readFileSync(join(await joined(at), JOINED_FILE), "utf8");
+    // `work` dials with the ended session, and the computer joins again before the home answers.
+    working(work);
+    writeFileSync(join(work, JOINED_FILE), later);
+    await vi.waitFor(async () =>
+      expect(await machines(at.me)).toMatchObject([{ id: JSON.parse(later).id, connected: true }]),
+    );
+    expect(readFileSync(join(work, JOINED_FILE), "utf8")).toBe(later);
+  });
+
+  it("F-710 a connected machine is in use however quiet it is, and its session outlasts 30 days", async () => {
+    const at = await home();
+    const work = await joined(at);
+    void linked(work);
+    await connected(at.me);
+    const { id } = readWork(work).home!;
+    const now = DEVICE_SESSION_TTL_MS - PING_INTERVAL_MS;
+    at.clock.advance(now);
+    // The home's ping, which the machine answers on its session.
+    await vi.waitFor(async () =>
+      expect(await machines(at.me)).toMatchObject([{ id, lastSeenAt: now }]),
+    );
+    at.clock.advance(2 * PING_INTERVAL_MS);
+    expect(await machines(at.me)).toMatchObject([{ id, connected: true }]);
+  });
+
+  it("F-710 a home that answers what can't be read is not linked, and is dialled again", async () => {
+    const fake = await fakeHome((_frame, socket) => socket.send("null"));
+    const work = keptJoined(fake);
+    const clock = manualClock();
+    const running = working(work, { clock });
+    await vi.waitFor(() => {
+      clock.advance(RECONNECT_MAX_MS);
+      expect(fake.seen.hellos).toBeGreaterThanOrEqual(3);
+    });
+    expect(readWork(work).home).toMatchObject({ id: SESSION.id });
+    // Each wait to dial again lets go of the work's signal once it ends.
+    expect(getEventListeners(running.signal, "abort").length).toBeLessThanOrEqual(1);
+  });
+
+  it("F-710 a link that sends what can't be read once linked is ended, and dialled again", async () => {
+    const fake = await fakeHome((frame, socket) => {
+      if (frame.t !== "hello") return;
+      socket.send(welcomeAs(FAKE_ENGINE));
+      socket.send("null");
+    });
+    const work = keptJoined(fake);
+    const clock = manualClock();
+    working(work, { clock });
+    // Sooner than a quiet link is cut.
+    await vi.waitFor(() => {
+      clock.advance(RECONNECT_FIRST_MS);
+      expect(fake.seen.hellos).toBeGreaterThanOrEqual(2);
+    });
+    expect(readWork(work).home).toMatchObject({ id: SESSION.id });
+  });
+
+  it("F-710 on the local network, only the home whose key matches the pin hears anything", async () => {
+    const made = await makeLanMaterial({
+      home: tempDir("engine-lan-"),
+      openssl: () => findOpenssl(process.env.PATH ?? "", process.platform),
+      signal: new AbortController().signal,
+    });
+    if ("refused" in made) throw new Error(made.refused);
+    const server = createServer({ key: made.key, cert: made.cert });
+    const sockets = new WebSocketServer({ server });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    onTestFinished(async () => {
+      sockets.close();
+      await new Promise((resolve) => server.close(resolve));
+    });
+    const heard = { connections: 0, frames: 0 };
+    sockets.on("connection", (socket) => {
+      heard.connections += 1;
+      socket.on("message", () => (heard.frames += 1));
+    });
+    const address = `wss://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const joinedAt = (pin: string) => {
+      const work = keptJoined({ address, engineId: FAKE_ENGINE });
+      const kept = JSON.parse(readFileSync(join(work, JOINED_FILE), "utf8")) as Frame;
+      writeFileSync(join(work, JOINED_FILE), JSON.stringify({ ...kept, pin }));
+      return work;
+    };
+
+    // Another key: the socket is opened and ended before a frame is sent, each time it is dialled.
+    const clock = manualClock();
+    const other = working(joinedAt(`${"B".repeat(42)}E`), { clock });
+    await vi.waitFor(() => {
+      clock.advance(RECONNECT_MAX_MS);
+      expect(heard.connections).toBeGreaterThanOrEqual(2);
+    });
+    other.stop();
+    await other.done;
+    expect(heard.frames).toBe(0);
+    // Its own key: the hello is sent.
+    working(joinedAt(made.pin));
+    await vi.waitFor(() => expect(heard.frames).toBe(1));
+  });
+
+  it("F-710 the machine dials its home again by itself while it is kept", async () => {
+    const record = testRecord();
+    const first = await home(record);
+    const work = await joined(first);
+    const clock = manualClock();
+    void linked(work, clock);
+    await connected(first.me);
+    await first.server.close();
+    const again = await home(record, manualClock(), first.port);
+    await vi.waitFor(async () => {
+      clock.advance(RECONNECT_FIRST_MS);
+      expect(await machines(again.me)).toMatchObject([{ connected: true }]);
+    });
+    expect(readWork(work).home?.address).toBe(first.address);
+  });
+});
+
+describe("what the machine keeps for itself", () => {
+  const botId = "pip";
+  const asked = { botId, agent: "codex", instructions: "Helps." };
+
+  it("F-710 a session opens only once the machine has joined with its switch on, in its own bot folder with its own environment, and the switch ends it at once", async () => {
+    const agent = new ScriptedAgent({ turns: [] });
+    const agents = new Map([["codex", agent]]);
+    const work = join(tempDir("engine-work-"), "work");
+    setWork(work, { on: true });
+    await expect(working(work, { agents }).open(asked)).rejects.toThrow(NOT_JOINED);
+
+    const at = await home();
+    await joined(at, work);
+    const running = working(work, { agents });
+    await connected(at.me);
+    const { session } = await running.open(asked);
+    const cwd = join(work, "bots", botId);
+    expect(agent.opened).toEqual([
+      { cwd, instructions: "Helps.", env: { PATH: "/usr/bin", HOME: "/machine/own" } },
+    ]);
+    expect(statSync(cwd).isDirectory()).toBe(true);
+    for (const other of ["../pip", "pip/files", "", "Pip", "con"]) {
+      await expect(running.open({ ...asked, botId: other })).rejects.toThrow(
+        "That is not a bot's id.",
+      );
+    }
+
+    // Off: the session ends and the link with it, and nothing more opens.
+    const closed = closing(session);
+    setWork(work, { on: false });
+    await closed;
+    await vi.waitFor(async () =>
+      expect(await machines(at.me)).toMatchObject([{ connected: false }]),
+    );
+    await expect(running.open(asked)).rejects.toThrow(SWITCH_OFF);
+    expect(agent.opened).toHaveLength(1);
+    // On again: the machine kept its session, and dials again by itself.
+    setWork(work, { on: true });
+    await connected(at.me);
+  });
+
+  it("F-156 the most a bot may do here starts at no limit, and the stricter of it and the bot's own setting wins", async () => {
+    const at = await home();
+    const work = await joined(at);
+    expect(readWork(work).limit).toBeNull();
+    const modes: PermissionMode[] = ["read-only", "ask", "auto-edit", "full-access"];
+    const agent = new ScriptedAgent({ turns: [], capabilities: { permissionModes: modes } });
+    // As Codex offers them: no `auto-edit`.
+    const fewer = new ScriptedAgent({
+      turns: [],
+      capabilities: { permissionModes: ["read-only", "ask", "full-access"] },
+    });
+    const none = new ScriptedAgent({ turns: [] });
+    const running = working(work, {
+      agents: new Map([
+        ["codex", agent],
+        ["fewer", fewer],
+        ["none", none],
+      ]),
+    });
+    const open = async (permissionMode?: PermissionMode, on = "codex") => {
+      const opened = await running.open({
+        ...asked,
+        agent: on,
+        ...(permissionMode && { permissionMode }),
+      });
+      await opened.session.close();
+      return [opened.permissionMode, opened.limited];
+    };
+    expect(await open("full-access")).toEqual(["full-access", false]);
+    expect(await open()).toEqual([undefined, false]);
+
+    const { said, stdout } = lines();
+    const run = (argv: string[]) =>
+      runWorkCommand({
+        argv: [...argv, "--home", work],
+        personHome: tempDir("engine-person-"),
+        agents: new Map(),
+        env: {},
+        stdin: Readable.from([]),
+        stdout,
+        signal: new AbortController().signal,
+      });
+    await run(["limit", "ask"]);
+    expect(said.at(-1)).toBe("The most a bot may do here: ask.");
+    expect(await open("full-access")).toEqual(["ask", true]);
+    expect(await open("auto-edit")).toEqual(["ask", true]);
+    expect(await open("read-only")).toEqual(["read-only", false]);
+    expect(await open()).toEqual(["ask", true]);
+    expect(agent.opened.map((input) => input.permissionMode)).toEqual([
+      "full-access",
+      undefined,
+      "ask",
+      "ask",
+      "read-only",
+      "ask",
+    ]);
+    // An agent that doesn't offer the mode opens at the most it offers below it, or not at all.
+    await run(["limit", "auto-edit"]);
+    expect(await open("full-access", "fewer")).toEqual(["ask", true]);
+    expect(await open(undefined, "fewer")).toEqual(["ask", true]);
+    expect(await open("read-only", "fewer")).toEqual(["read-only", false]);
+    expect(fewer.opened.map((input) => input.permissionMode)).toEqual(["ask", "ask", "read-only"]);
+    await expect(open("ask", "none")).rejects.toThrow(`"none" here offers no mode within ask.`);
+    expect(none.opened).toEqual([]);
+    await run(["limit", "ask"]);
+    await expect(run(["limit", "everything"])).rejects.toThrow("Use: clawtrate-engine work");
+    expect(readWork(work).limit).toBe("ask");
+    await run(["limit", "none"]);
+    expect(readWork(work).limit).toBeNull();
+    expect(await open("full-access")).toEqual(["full-access", false]);
+
+    for (const [i, asked] of modes.entries()) {
+      for (const [j, limit] of modes.entries())
+        expect(stricter(asked, limit)).toBe(modes[Math.min(i, j)]);
+    }
+  });
+});
+
+describe("after a machine is removed", () => {
+  const newBot = async (me: Peer, name: string, agent = "codex") => {
+    const made = await command(me, "bot.create", { name, job: "Helps.", agent });
+    const botId = (made.made as string[])[0]!;
+    await vi.waitFor(async () => {
+      me.send({ t: "follow", stream: "shell" });
+      const shell = await until(me, (frame) => frame.t === "shell");
+      me.send({ t: "unfollow", stream: "shell" });
+      expect(shell.bots).toContainEqual(expect.objectContaining({ id: botId, status: "ready" }));
+    });
+    const task = await command(me, "task.create", { botId, title: "Plan" });
+    return { botId, taskId: (task.made as string[])[0]! };
+  };
+
+  it("F-710 this engine's agent never names a task from what was sent for another machine", async () => {
+    const engineHome = join(tempDir("engine-home-"), "home");
+    const named: string[] = [];
+    const first = await engineAt(engineHome, [], named);
+    const { frame } = await joinWith(
+      first.running.port,
+      await codeOf(first.me, "machine.code.create"),
+    );
+    const machineId = (frame as { machine: { id: string } }).machine.id;
+    const pip = await newBot(first.me, "Pip");
+    const otto = await newBot(first.me, "Otto");
+    await first.running.close();
+    const db = new DatabaseSync(join(engineHome, "record.sqlite"));
+    db.prepare("UPDATE bots SET works_on = ? WHERE id = ?").run(machineId, pip.botId);
+    db.close();
+
+    const { me } = await engineAt(engineHome, [], named);
+    const again = (taskId: string) => ask(me, "call", "task.name.again", { taskId });
+    await command(me, "message.send", { taskId: pip.taskId, text: "Plan the launch." });
+    expect(await again(pip.taskId)).toEqual({ value: { status: "failed", reason: "noModel" } });
+    // At home, the same asks this engine's agent.
+    await command(me, "message.send", { taskId: otto.taskId, text: "Plan the party." });
+    expect(await again(otto.taskId)).toEqual({ value: { status: "renamed", name: "Named" } });
+    expect(named).toEqual([expect.stringContaining("Plan the party.")]);
+  });
+
+  it("F-710 a machine whose end the engine didn't keep is ended at its next start", async () => {
+    const engineHome = join(tempDir("engine-home-"), "home");
+    const first = await engineAt(engineHome);
+    const { frame } = await joinWith(
+      first.running.port,
+      await codeOf(first.me, "machine.code.create"),
+    );
+    const machineId = (frame as { machine: { id: string } }).machine.id;
+    const { botId } = await newBot(first.me, "Pip");
+    await first.running.close();
+    // Pip worked there, and the engine stopped once the machine's session was gone, before it kept
+    // the machine's end.
+    const db = new DatabaseSync(join(engineHome, "record.sqlite"));
+    db.prepare("UPDATE bots SET works_on = ? WHERE id = ?").run(machineId, botId);
+    db.prepare("DELETE FROM devices WHERE id = ?").run(machineId);
+    db.close();
+
+    await (await engineAt(engineHome)).running.close();
+    const after = new DatabaseSync(join(engineHome, "record.sqlite"), { readOnly: true });
+    onTestFinished(() => after.close());
+    // Nothing has looked at a subscription yet at a start, so none is known to be signed in.
+    expect(
+      after.prepare("SELECT works_on, subscription_chosen FROM bots WHERE id = ?").get(botId),
+    ).toEqual({ works_on: null, subscription_chosen: 0 });
+  });
+
+  it("F-710 a bot with no subscription chosen here, or one no longer signed in, starts nothing, and its waiting message stays bound", async () => {
+    const engineHome = join(tempDir("engine-home-"), "home");
+    const agents: ScriptedAgent[] = [];
+    const start = () => engineAt(engineHome, agents);
+    const first = await start();
+    const machine = (
+      await joinWith(first.running.port, await codeOf(first.me, "machine.code.create"))
+    ).frame as { machine: { id: string } };
+    const machineId = machine.machine.id;
+    const pip = await newBot(first.me, "Pip");
+    const otto = await newBot(first.me, "Otto");
+    const rue = await newBot(first.me, "Rue", "claude");
+    const quince = await newBot(first.me, "Quince", "claude");
+    await first.running.close();
+    // All work on the machine; Otto, Rue and Quince had a subscription chosen here before they went
+    // there.
+    const db = new DatabaseSync(join(engineHome, "record.sqlite"));
+    db.prepare("UPDATE bots SET works_on = ?, subscription_chosen = 0 WHERE id = ?").run(
+      machineId,
+      pip.botId,
+    );
+    for (const { botId } of [otto, rue, quince]) {
+      db.prepare("UPDATE bots SET works_on = ? WHERE id = ?").run(machineId, botId);
+    }
+    db.close();
+
+    const again = await start();
+    const { me } = again;
+    // This engine has looked at each subscription: Rue's is signed out now.
+    await vi.waitFor(async () => {
+      me.send({ t: "follow", stream: "shell" });
+      const shell = await until(me, (frame) => frame.t === "shell");
+      me.send({ t: "unfollow", stream: "shell" });
+      expect(shell.subscriptions).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: "codex", state: "ready" }),
+          expect.objectContaining({ id: "claude", state: "not-signed-in" }),
+        ]),
+      );
+    });
+    expect(await command(me, "message.send", { taskId: pip.taskId, text: "Before" })).toMatchObject(
+      { ok: true },
+    );
+    const created = await command(me, "checkin.create", {
+      botId: pip.botId,
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+    });
+    const checkInId = (created.made as string[])[0]!;
+    // Quince moves to Codex, which is signed in here, with no subscription named.
+    expect(await command(me, "bot.update", { botId: quince.botId, agent: "codex" })).toMatchObject({
+      ok: true,
+    });
+
+    expect(await ask(me, "call", "machine.remove", { machineId })).toEqual({ value: null });
+    expect(await command(me, "message.send", { taskId: pip.taskId, text: "After" })).toMatchObject({
+      ok: false,
+      reason: "Pip needs a subscription chosen here before it can work.",
+    });
+    expect(await command(me, "checkin.run", { checkInId })).toMatchObject({
+      ok: false,
+      reason: "Pip needs a subscription chosen here before it can work.",
+    });
+    again.clock.advance(3_600_000);
+    expect((await ask(me, "read", "checkin.runs", { checkInId })).value).toMatchObject({
+      runs: [{ status: "skipped-no-subscription", turn: null }],
+    });
+    for (const [bot, name] of [
+      [rue, "Rue"],
+      [quince, "Quince"],
+    ] as const) {
+      expect(await command(me, "message.send", { taskId: bot.taskId, text: "Go" })).toMatchObject({
+        ok: false,
+        reason: `${name} needs a subscription chosen here before it can work.`,
+      });
+    }
+    // A new agent's own subscription is none the person chose, and the message Pip was sent
+    // before stays bound to the subscription it was sent for.
+    const turns = async (peer: Peer, taskId: string) => {
+      peer.send({ t: "follow", stream: "task", taskId });
+      const shown = await until(
+        peer,
+        (frame) => frame.t === "task.snapshot" && frame.taskId === taskId,
+      );
+      peer.send({ t: "unfollow", stream: "task", taskId });
+      return shown.turns as Frame[];
+    };
+    const waiting = async (peer: Peer) =>
+      (await turns(peer, pip.taskId)).filter((turn) => turn.status === "queued");
+    const update = (agent: string) => command(me, "bot.update", { botId: pip.botId, agent });
+    expect(await update("claude")).toMatchObject({ ok: true });
+    expect(await command(me, "message.send", { taskId: pip.taskId, text: "After" })).toMatchObject({
+      ok: false,
+      reason: "Pip needs a subscription chosen here before it can work.",
+    });
+    const [held] = await waiting(me);
+    expect(held).toMatchObject({
+      worksOn: machineId,
+      subscriptionId: "codex",
+      messageId: expect.any(String),
+    });
+    expect(await update("codex")).toMatchObject({ ok: true });
+
+    // Otto works on this engine from its next task.
+    await command(me, "message.send", { taskId: otto.taskId, text: "Go" });
+    await vi.waitFor(async () =>
+      expect(await turns(me, otto.taskId)).toMatchObject([{ status: "finished" }]),
+    );
+    expect(agents).toHaveLength(1);
+    // Pip works here once a subscription is chosen for it.
+    expect(
+      await command(me, "bot.update", { botId: pip.botId, subscription: "codex" }),
+    ).toMatchObject({ ok: true });
+    await command(me, "message.send", { taskId: pip.taskId, text: "Again" });
+    await vi.waitFor(() => expect(agents).toHaveLength(2));
+    // The message it sent before still waits for the machine it was sent for, over a restart too,
+    // and can be cancelled.
+    expect(await waiting(me)).toEqual([held]);
+    await again.running.close();
+    const last = await start();
+    expect(await waiting(last.me)).toEqual([held]);
+    expect(await command(last.me, "queued.cancel", { messageId: held!.messageId })).toMatchObject({
+      ok: true,
+    });
+    expect(await waiting(last.me)).toEqual([]);
+    expect(agents).toHaveLength(2);
+  });
+});

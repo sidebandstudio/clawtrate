@@ -21,6 +21,7 @@ import type {
   TaskLine,
   TaskLink,
 } from "./types.ts";
+import type { MessageReply } from "./wire/frames.ts";
 
 type Row = Record<string, unknown>;
 
@@ -96,8 +97,12 @@ const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message =>
   line: row.line_json == null ? lineOf(row) : (JSON.parse(String(row.line_json)) as TaskLine),
   reactions: row.reactions_json == null ? [] : (JSON.parse(String(row.reactions_json)) as string[]),
   commandId: row.command_id == null ? null : String(row.command_id),
+  ...(row.reply_json == null
+    ? {}
+    : { replyTo: JSON.parse(String(row.reply_json)) as MessageReply }),
   createdAt: Number(row.created_at),
   ordinal: Number(row.ordinal),
+  ...(row.calls_before == null ? {} : { callsBefore: Number(row.calls_before) }),
 });
 
 /** Reads the state rows; it has no way to write them. */
@@ -132,6 +137,16 @@ export function stateView(db: DatabaseSync): StateView {
             status: row.status === "refused" ? "refused" : "accepted",
             made: JSON.parse(String(row.made_json)) as string[],
           };
+    },
+    startOf(messageId) {
+      // Read through the partial index migration 40 made, never a scan of the receipts.
+      const row = db
+        .prepare(
+          `SELECT made_json FROM receipts WHERE kind = 'task.start' AND status = 'accepted'
+             AND json_extract(made_json, '$[1]') = ?`,
+        )
+        .get(messageId);
+      return row === undefined ? undefined : (JSON.parse(String(row.made_json)) as string[]);
     },
     personWrote(id) {
       return (
@@ -255,8 +270,9 @@ export const PROJECTORS: Record<string, Projector> = {
       : [];
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
-         ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
+         reply_json, calls_before)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -275,6 +291,8 @@ export const PROJECTORS: Record<string, Projector> = {
       event.payload.line == null ? null : JSON.stringify(event.payload.line),
       // Only a message a client sent keeps the command that sent it.
       event.payload.byClient === true ? event.commandId : null,
+      event.payload.replyTo == null ? null : JSON.stringify(event.payload.replyTo),
+      typeof event.payload.callsBefore === "number" ? event.payload.callsBefore : null,
     );
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);

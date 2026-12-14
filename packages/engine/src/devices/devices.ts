@@ -1,11 +1,14 @@
 // Who besides the owner may connect: one-time codes the owner (or a device) makes, exchanged for a
-// device session. Codes live only in memory, as hashes; sessions are rows holding their token's hash.
+// device session, or with a work code for a machine bots work on. Codes live only in memory, as
+// hashes; sessions are rows holding their token's hash. A device and a machine never share a code,
+// a session, a list or a removal.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import type { DirectRequest } from "../bots/work.ts";
 import { LAN_HOST, LAN_NO_ADDRESS, type LanShown } from "../lan/lan.ts";
 import type { Payload } from "../types.ts";
 import { isDeviceName, type DeviceSummary, type Scope, type Sharing } from "../wire/frames.ts";
+import { pushKeyFrom, type PushKey } from "./brief.ts";
 import { pushChoicesFrom, type PushChoices } from "./push.ts";
 import type { DeviceRows } from "./rows.ts";
 
@@ -26,6 +29,8 @@ export const LAST_SEEN_WRITE_MS = 60 * 60_000;
 export const PUSH_ADDRESS_MAX_CHARS = 512;
 /** What every device session has, for now. Never `owner`. */
 export const DEVICE_SCOPES: readonly Scope[] = ["read", "operate", "manage"];
+/** What a machine's session has: `work` alone. */
+export const WORK_SCOPES: readonly Scope[] = ["work"];
 
 /** RFC 4648 base32: safe in a link, and a QR picture's compact alphanumeric mode. */
 const CODE_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -60,6 +65,8 @@ interface Code {
   hash: Buffer;
   expiresAt: number;
   host: string | null;
+  /** A work code: redeemed only by a `join`, for a machine's session. */
+  work: boolean;
 }
 
 interface Session {
@@ -77,6 +84,8 @@ interface Session {
   /** Where its notifications go while it has no socket open. */
   pushAddress: string | null;
   pushChoices: PushChoices | null;
+  /** The key its briefs are sealed to, given with the address. */
+  pushKey: PushKey | null;
 }
 
 /** The time and the timers devices use: the server's own. */
@@ -88,8 +97,11 @@ export interface DevicesClock {
 export interface DevicesOptions {
   rows: DeviceRows;
   clock: DevicesClock;
-  /** The sessions given have ended, whatever ended them: their sockets are told and closed. */
-  ended(ids: readonly string[]): void;
+  /**
+   * The sessions given have ended, whatever ended them: their sockets are told and closed.
+   * `machines` are those of them that were machines'.
+   */
+  ended(ids: readonly string[], machines: readonly string[]): void;
   /** What `sharing()` says has changed. */
   sharingChanged(): void;
 }
@@ -105,9 +117,12 @@ export interface Devices {
    * A new code, good once, for `PAIR_CODE_TTL_MS`, with its `codeId`, which `device.paired` names
    * when it is redeemed. Sharing is on from now.
    */
-  makeCode(host: string | null): { code: string; codeId: string; expiresAt: number };
-  /** The live code `given` is, when it may be redeemed through `via`, or undefined. */
-  findCode(given: string, via: Via): Code | undefined;
+  makeCode(
+    host: string | null,
+    work?: boolean,
+  ): { code: string; codeId: string; expiresAt: number };
+  /** The live code `given` is, of the kind asked for, when it may be redeemed through `via`. */
+  findCode(given: string, via: Via, work?: boolean): Code | undefined;
   /** Uses `code` up and opens a session for the device that gave it. */
   redeem(
     code: Code,
@@ -125,20 +140,31 @@ export interface Devices {
   use(id: string): boolean;
   /** Writes the session's last use, when it is later than the one written: its last socket closed. */
   flush(id: string): void;
-  revoke(id: string): boolean;
+  /** Ends the session, a device's or with `machine` a machine's; false for no such session. */
+  revoke(id: string, machine?: boolean): boolean;
+  /** The id of the machine's session `token` was for, once that session has ended. */
+  machineEnded(token: string): string | undefined;
   rename(id: string, name: string): boolean;
   /**
    * Keeps `address` (or none) as the live session's push address, with what the device chose
-   * about its notifications; false for no such session.
+   * about its notifications and the key for its briefs; false for no such session.
    */
-  setPush(id: string, address: string | null, choices?: PushChoices): boolean;
-  /** The live sessions that keep a push address, with it and their choices. */
-  pushTargets(): { id: string; address: string; choices: PushChoices | null }[];
+  setPush(id: string, address: string | null, choices?: PushChoices, key?: PushKey | null): boolean;
+  /** The live sessions that keep a push address, with it, their choices and their key. */
+  pushTargets(): {
+    id: string;
+    address: string;
+    choices: PushChoices | null;
+    key: PushKey | null;
+  }[];
   /** Forgets the session's push address while it is still `address`: the sender said it is no longer valid. */
   dropPush(id: string, address: string): void;
-  list(connected: (id: string) => boolean): DeviceSummary[];
+  /** The devices' sessions, or with `machines` the machines'. */
+  list(connected: (id: string) => boolean, machines?: boolean): DeviceSummary[];
   /** Ends every session and drops every code. */
   off(): void;
+  /** How many times sharing has been turned off: a code asked for before the last is never made. */
+  offs(): number;
   /** The hosts answered for device sessions: those of live sessions and live codes. */
   hosts(): Set<string>;
   sharing(): Sharing;
@@ -148,6 +174,9 @@ export interface Devices {
 
 /** `setTimeout` takes no longer wait; a later expiry is waited for in turns. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
+
+const isMachine = (session: { scopes: readonly Scope[] }): boolean =>
+  session.scopes.includes("work");
 
 export function createDevices(options: DevicesOptions): Devices {
   const { rows, clock, ended, sharingChanged } = options;
@@ -167,8 +196,12 @@ export function createDevices(options: DevicesOptions): Devices {
   // No count of failed pairings is kept: a 100-bit code cannot be guessed, and dropping codes
   // after failures would let any program on the network keep the owner from pairing at all.
   let codes: Code[] = [];
+  let offs = 0;
 
-  const state = (): Sharing => ({ on: sharing, devices: sessions.size });
+  const state = (): Sharing => ({
+    on: sharing,
+    devices: [...sessions.values()].filter((session) => !isMachine(session)).length,
+  });
   let told = JSON.stringify(state());
   /** The shell is told only when what it carries changed. */
   const tell = (): void => {
@@ -192,9 +225,20 @@ export function createDevices(options: DevicesOptions): Devices {
 
   /** The one way a session ends: its row goes, its sockets are closed, the shell is told. */
   const end = (ids: readonly string[]): void => {
-    const gone = ids.filter((id) => sessions.delete(id));
-    for (const id of gone) rows.remove(id);
-    if (gone.length > 0) ended(gone);
+    const gone = ids.flatMap((id) => {
+      const session = sessions.get(id);
+      return session !== undefined && sessions.delete(id) ? [session] : [];
+    });
+    for (const session of gone) {
+      if (isMachine(session)) rows.endMachine(session.id, session.hash.toString("hex"));
+      else rows.remove(session.id);
+    }
+    const machines = gone.filter(isMachine).map(({ id }) => id);
+    if (gone.length > 0)
+      ended(
+        gone.map(({ id }) => id),
+        machines,
+      );
     tell();
   };
   /** Ends the sessions past their time and returns the rest. */
@@ -252,23 +296,23 @@ export function createDevices(options: DevicesOptions): Devices {
   };
 
   return {
-    makeCode(host) {
+    makeCode(host, work = false) {
       const bytes = randomBytes(CODE_CHARS);
       const code = [...bytes].map((byte) => CODE_ALPHABET[byte & 31]).join("");
       const expiresAt = now() + PAIR_CODE_TTL_MS;
       const codeId = randomUUID();
-      const made = { id: codeId, hash: digest(code), expiresAt, host };
+      const made = { id: codeId, hash: digest(code), expiresAt, host, work };
       codes = [...liveCodes(), made].slice(-MAX_LIVE_CODES);
       if (!sharing) rows.setSharing((sharing = true));
       tell();
       return { code, codeId, expiresAt };
     },
-    findCode(given, via) {
+    findCode(given, via, work = false) {
       const hash = digest(given.toUpperCase());
       // Every live code is compared, in constant time, whichever matches.
       let found: Code | undefined;
       for (const code of liveCodes()) if (timingSafeEqual(code.hash, hash)) found = code;
-      return found !== undefined && fits(found.host, via) ? found : undefined;
+      return found?.work === work && fits(found.host, via) ? found : undefined;
     },
     redeem(code, name) {
       codes = codes.filter((each) => each !== code);
@@ -277,7 +321,7 @@ export function createDevices(options: DevicesOptions): Devices {
       const session: Session = {
         id: randomUUID(),
         name,
-        scopes: [...DEVICE_SCOPES],
+        scopes: [...(code.work ? WORK_SCOPES : DEVICE_SCOPES)],
         hash: digest(token),
         host: code.host,
         createdAt: at,
@@ -286,6 +330,7 @@ export function createDevices(options: DevicesOptions): Devices {
         claimed: false,
         pushAddress: null,
         pushChoices: null,
+        pushKey: null,
       };
       rows.insert({ ...session, tokenHash: session.hash.toString("hex") });
       sessions.set(session.id, session);
@@ -317,52 +362,62 @@ export function createDevices(options: DevicesOptions): Devices {
       const session = sessions.get(id);
       if (session !== undefined) flush(session);
     },
-    revoke(id) {
-      if (!sessions.has(id)) return false;
+    revoke(id, machine = false) {
+      const session = sessions.get(id);
+      if (session === undefined || isMachine(session) !== machine) return false;
       end([id]);
       return true;
     },
+    machineEnded: (token) => rows.endedMachine(digest(token).toString("hex")),
     rename(id, name) {
-      const session = live().find((each) => each.id === id);
+      const session = live().find((each) => each.id === id && !isMachine(each));
       if (session === undefined) return false;
       session.name = name;
       rows.rename(id, name);
       return true;
     },
-    setPush(id, address, given) {
+    setPush(id, address, given, givenKey = null) {
       const session = live().find((each) => each.id === id);
       if (session === undefined) return false;
-      // An address alone keeps no choices, as before the device could give them.
+      // An address alone keeps no choices and no key, as before the device could give them.
       const choices =
         address === null || given === undefined || Object.keys(given).length === 0 ? null : given;
-      // The same address and choices again write nothing.
-      const same = JSON.stringify(session.pushChoices) === JSON.stringify(choices);
+      const key = address === null ? null : givenKey;
+      // The same address, choices and key again write nothing.
+      const same =
+        JSON.stringify([session.pushChoices, session.pushKey]) === JSON.stringify([choices, key]);
       if (session.pushAddress === address && same) return true;
       session.pushAddress = address;
       session.pushChoices = choices;
-      rows.setPush(id, address, choices);
+      session.pushKey = key;
+      rows.setPush(id, address, choices, key);
       return true;
     },
     pushTargets: () =>
-      live().flatMap(({ id, pushAddress: address, pushChoices: choices }) =>
-        address === null ? [] : [{ id, address, choices }],
+      live().flatMap(({ id, pushAddress: address, pushChoices: choices, pushKey: key }) =>
+        address === null ? [] : [{ id, address, choices, key }],
       ),
     dropPush(id, address) {
       const session = sessions.get(id);
       if (session?.pushAddress !== address) return;
       session.pushAddress = null;
       session.pushChoices = null;
-      rows.setPush(id, null, null);
+      session.pushKey = null;
+      rows.setPush(id, null, null, null);
     },
-    list: (connected) =>
-      live().map((session) => ({
-        id: session.id,
-        name: session.name,
-        createdAt: session.createdAt,
-        lastSeenAt: Math.max(session.lastSeenAt, session.lastUse),
-        connected: connected(session.id),
-      })),
+    list: (connected, machines = false) =>
+      live()
+        .filter((session) => isMachine(session) === machines)
+        .map((session) => ({
+          id: session.id,
+          name: session.name,
+          createdAt: session.createdAt,
+          lastSeenAt: Math.max(session.lastSeenAt, session.lastUse),
+          connected: connected(session.id),
+        })),
+    offs: () => offs,
     off() {
+      offs += 1;
       const all = [...sessions.keys()];
       codes = [];
       rows.setSharing((sharing = false));
@@ -391,11 +446,14 @@ type Answered = ReturnType<DirectRequest>;
 export type DeviceCall = (payload: Payload, caller: Caller) => Answered | Promise<Answered>;
 
 const NO_SUCH_DEVICE = "No such device.";
+const NO_SUCH_MACHINE = "No such machine.";
+const SHARING_TURNED_OFF = "Sharing was turned off. No code was made.";
 const DEVICE_OWN_HOST = "A device can only name the host it came in by.";
 const HOST_OR_LAN = "A host or the local network may be asked for, not both.";
 const PUSH_NO_DEVICE = "Only a paired device can keep a push address.";
 const PUSH_BAD_ADDRESS = "That push address can't be used.";
 const PUSH_BAD_CHOICES = "Those notification choices can't be used.";
+const PUSH_BAD_KEY = "That notification key can't be used.";
 
 /** A push address: printable ASCII, 1 to `PUSH_ADDRESS_MAX_CHARS` characters. */
 export const isPushAddress = (value: unknown): value is string =>
@@ -411,22 +469,25 @@ export interface DevicesLan {
 }
 
 /**
- * The calls on devices. `closeAll` closes every socket of a device, whether or not its session is
- * held; `ownHost` is the host a code the owner makes without naming one carries, when there is
- * one: a `host` of null names none. With no tunnel host, a code the owner makes without one is for
- * the local network while `lan` listens there, as is one asked for with `lan: true`: its answer
- * names the first private address with the listener's port, and the pin.
+ * The calls on devices and on machines bots work on. `closeAll` closes every socket of a device,
+ * whether or not its session is held; `ownHost` is the host a code the owner makes without naming
+ * one carries, when there is one: a `host` of null names none. With no tunnel host, a code the
+ * owner makes without one is for the local network while `lan` listens there, as is one asked for
+ * with `lan: true`: its answer names the first private address with the listener's port, and the
+ * pin. A work code is made by the same rules for its host.
  */
 export function deviceCalls(
   devices: Devices,
+  engineId: string,
   closeAll: () => void,
   ownHost?: () => Promise<string | undefined>,
   lan?: DevicesLan,
 ): Readonly<Record<string, DeviceCall>> {
   const deviceId = (payload: Payload): string | undefined =>
     typeof payload.deviceId === "string" ? payload.deviceId : undefined;
-  return {
-    "device.code.create"(payload, caller) {
+  const createCode =
+    (work: boolean): DeviceCall =>
+    (payload, caller) => {
       const keys = Object.keys(payload);
       if (keys.some((key) => key !== "host" && key !== "lan")) {
         return { refused: "Only a host may be given." };
@@ -434,15 +495,17 @@ export function deviceCalls(
       if (payload.lan !== undefined && (payload.lan !== true || payload.host !== undefined)) {
         return { refused: HOST_OR_LAN };
       }
+      // A work code goes with the engine's id, which the joining machine checks in its welcome.
+      const own = work ? { engineId } : {};
       const make = (host: string | null): Answered => ({
-        value: { ...devices.makeCode(host), host },
+        value: { ...devices.makeCode(host, work), host, ...own },
       });
       /** A code for the local network, good by whichever of its addresses it is redeemed. */
       const makeLan = (shown: LanShown | undefined): Answered => {
         const first = shown?.addresses[0];
         if (shown === undefined || first === undefined) return { refused: LAN_NO_ADDRESS };
         const host = `${first}:${shown.port}`;
-        return { value: { ...devices.makeCode(LAN_HOST), host, pin: shown.pin } };
+        return { value: { ...devices.makeCode(LAN_HOST, work), host, pin: shown.pin, ...own } };
       };
       // A code for the local network, asked for on purpose: refused, never made for another host,
       // when the engine does not listen there now.
@@ -475,11 +538,25 @@ export function deviceCalls(
         return shown !== undefined && shown.addresses.length > 0 ? makeLan(shown) : make(null);
       };
       if (ownHost === undefined) return lanOrNone();
-      return ownHost().then((own) => (own === undefined ? lanOrNone() : make(own)));
-    },
+      // Sharing turned off while the tunnel's host was looked up: no code turns it on again.
+      const asked = devices.offs();
+      return ownHost().then((own) => {
+        if (devices.offs() !== asked) return { refused: SHARING_TURNED_OFF };
+        return own === undefined ? lanOrNone() : make(own);
+      });
+    };
+  return {
+    "device.code.create": createCode(false),
+    "machine.code.create": createCode(true),
     "device.revoke"(payload) {
       const id = deviceId(payload);
       if (id === undefined || !devices.revoke(id)) return { refused: NO_SUCH_DEVICE };
+      return { value: null };
+    },
+    // At once, while the machine is away too: its bots work on this engine from their next task.
+    "machine.remove"(payload) {
+      const id = typeof payload.machineId === "string" ? payload.machineId : undefined;
+      if (id === undefined || !devices.revoke(id, true)) return { refused: NO_SUCH_MACHINE };
       return { value: null };
     },
     "device.rename"(payload) {
@@ -495,7 +572,9 @@ export function deviceCalls(
       if (!isPushAddress(payload.address)) return { refused: PUSH_BAD_ADDRESS };
       const choices = pushChoicesFrom(payload);
       if (choices === undefined) return { refused: PUSH_BAD_CHOICES };
-      if (!devices.setPush(caller.deviceId, payload.address, choices)) {
+      const key = payload.key === undefined ? null : pushKeyFrom(payload.key);
+      if (key === undefined) return { refused: PUSH_BAD_KEY };
+      if (!devices.setPush(caller.deviceId, payload.address, choices, key)) {
         return { refused: NO_SUCH_DEVICE };
       }
       return { value: null };

@@ -105,6 +105,11 @@ export interface StateView
   /** The receipt kept for the command `commandId`, if one came. */
   receipt(commandId: string): Pick<Receipt, "kind" | "status" | "made"> | undefined;
   /**
+   * The ids an accepted `task.start` made, `[task, message, first turn]`, for the message it sent:
+   * the one record of a started task's brief from before handoffs were kept.
+   */
+  startOf(messageId: string): readonly string[] | undefined;
+  /**
    * Whether a client sent the message with `message.send`: what the person wrote, never a
    * bot's, a check-in's, an import's or the first message of a task a bot started.
    */
@@ -136,8 +141,15 @@ export interface StateView
   ): Retry[];
   /** The folder a named subscription was confirmed on when the turn began; null with none kept. */
   turnHome(turnId: string): string | null;
+  /**
+   * The folder the task's saved conversation was made in: its named subscription's confirmed one
+   * when its session was opened; null on a default, and for a conversation kept before this was.
+   */
+  agentHome(taskId: string): string | null;
   /** Every attempt of a message: its own turn, then each retry of it, in order. */
   turnsOfMessage(messageId: string): Turn[];
+  /** How many calls the turn holds: its work items but its thinking. */
+  callCount(turnId: string): number;
   /** The tasks the turn's tools started, as each was bound when made, in the order made. */
   handoffsOf(turnId: string): Handoff[];
   /** The started task whose first turn this is, if a tool started one with it. */

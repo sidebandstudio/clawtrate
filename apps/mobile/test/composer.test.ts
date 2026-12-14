@@ -419,7 +419,9 @@ describe("the composer at the foot of a task's chat (F-068)", () => {
     await left(1_400, 3_850);
     await sendText(drawn, "And the rest");
     await at(1_500, 3_950);
-    await act(async () => view().onMomentumScrollEnd());
+    await act(async () =>
+      view().onMomentumScrollEnd({ nativeEvent: { contentOffset: { y: 1_500 } } }),
+    );
     await left(1_400, 3_950);
     client.stop();
   });
@@ -565,7 +567,10 @@ describe("sending (F-075, F-106, F-287)", () => {
   });
 
   it("a message sent while the bot works goes into the run as a steer, and says so", async () => {
-    const { client, transcript } = await openTask();
+    const { client, gateway, transcript } = await openTask();
+    // Each accepted send reads history 150 ms later; this fake's empty history would end the run
+    // and leave both messages unconfirmed (#2609). Held, the caption is the one before that read.
+    gateway.handlers["chat.history"] = () => deferred<unknown>().promise;
     const drawn = await draw(client);
     await sendText(drawn, "Start");
     await settle(() => transcript().outbox[0]?.status === "sent");

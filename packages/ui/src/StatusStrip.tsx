@@ -4,6 +4,7 @@ import { ordinaryUpdate, updatingHere, updatingStripWords } from "./bots/update-
 import { gatewayTitle, machineName } from "./format.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { taskInSync, type SyncPhase } from "./live-flags.ts";
+import { OTHER_WORDS } from "./OtherComputer.tsx";
 import { detailText } from "./strip-detail.ts";
 
 export { DETAIL_SHOWN_CHARS, detailText } from "./strip-detail.ts";
@@ -121,6 +122,17 @@ export function stripFor(
       };
     }
     case "error":
+      if (connection.wait?.stopped && connection.otherComputer?.current) {
+        const name = connection.otherComputer.name;
+        return {
+          tone: "danger",
+          text: OTHER_WORDS.failed(name),
+          short: OTHER_WORDS.failed(name),
+          more: OTHER_WORDS.removeAndAddAgain,
+          action: null,
+          countdown: false,
+        };
+      }
       return {
         tone: "danger",
         text: `Can't reach ${gatewayTitle(connection)}`,

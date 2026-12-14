@@ -5,6 +5,7 @@
 // Hiding, moving and swiping on the engine, kept on this phone and with no bot pin, are in
 // engine-home-arrangement.test.ts. Every name and text is invented.
 
+import type { ClawtrateState } from "@clawtrate/core";
 import { createElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -128,7 +129,13 @@ type Drawn = { renderer: ReactTestRenderer; chat: EngineChat; arrangements: Arra
  * arrangements; `hidden` is what this phone kept hidden for the engine before, and `also` names
  * one more bot made there.
  */
-async function home(hidden: string[] = [], also?: string, editable = false): Promise<Drawn> {
+async function home(
+  hidden: string[] = [],
+  also?: string,
+  editable = false,
+  selected = false,
+  shape: (state: ClawtrateState) => ClawtrateState = (state) => state,
+): Promise<Drawn> {
   const chat = await engineChat([[{ type: "say", pieces: ["The disk is 91% full."] }]]);
   await chat.session.apply({
     type: "sendMessage",
@@ -152,10 +159,14 @@ async function home(hidden: string[] = [], also?: string, editable = false): Pro
   } as never);
   const renderer = await drawOver(
     chat,
-    (state) =>
-      createElement(Home, {
+    (drawnState) => {
+      const state = shape(drawnState);
+      return createElement(Home, {
         state: editable ? { ...state, sidebar: { status: "ok", prefs: null } } : state,
         seen: {},
+        selectedKey: selected ? chat.key : null,
+        besideChat: selected,
+        onOpenBeside: selected ? vi.fn() : undefined,
         work: {
           ...homeWork(state, {}, runtime.drafts.list(gatewayId)),
           allTasks: false,
@@ -171,7 +182,8 @@ async function home(hidden: string[] = [], also?: string, editable = false): Pro
         onNewTask: () => {},
         onSettings: () => {},
         onSearch: () => {},
-      }),
+      });
+    },
     { runtime },
   );
   return { renderer, chat, arrangements };
@@ -211,13 +223,40 @@ const where = (drawn: Drawn) => {
   return { pinned: ids("pin"), rows: ids("bot") };
 };
 describe("Home on the engine", () => {
+  it("F-553: the open task has a rounded selection with neither adjacent divider", async () => {
+    const drawn = await home([], undefined, false, true);
+    const selected = one(drawn, `recent-${drawn.chat.key}`);
+    expect(selected.props.accessibilityState).toEqual({ selected: true });
+    expect(selected.props.style({ pressed: false })).toMatchObject({
+      backgroundColor: themeFor("light").c["bg-selected"],
+      borderRadius: S["radius-sm"],
+    });
+    const recent = drawn.renderer.root.findAll(
+      (node) =>
+        typeof node.type === "string" &&
+        String(node.props.testID).startsWith("recent-") &&
+        node.props.accessibilityRole === "button",
+    );
+    expect(recent).toHaveLength(2);
+    const beside = { name: "beside", label: "Open beside" };
+    expect(selected.props.accessibilityActions).not.toContainEqual(beside);
+    expect(recent.find((row) => row !== selected)!.props.accessibilityActions).toContainEqual(
+      beside,
+    );
+    for (const row of recent) {
+      expect(
+        row.find((node) => node.props.style?.borderTopWidth !== undefined).props.style
+          .borderTopWidth,
+      ).toBe(0);
+    }
+  });
+
   it("F-017 F-707: Recent shows the reply and the bot name leads its time on Home", async () => {
     const drawn = await home();
     const { c } = themeFor("light");
     expect(one(drawn, "bot-name-otto").props.style[0]).toMatchObject({
       fontFamily: FONTS.strong,
     });
-    expect(has(drawn, "bot-preview-otto")).toBe(false);
     const preview = one(drawn, `recent-preview-${drawn.chat.key}`);
     expect(textOf(preview)).toBe("The disk is 91% full.");
     expect(preview.props.style[0]).toMatchObject({
@@ -252,6 +291,61 @@ describe("Home on the engine", () => {
     expect(all(drawn, "bot-time-otto")).toHaveLength(0);
     expect(one(drawn, "bot-name-otto").children).toEqual(["Otto"]);
     expect(row.props.accessibilityLabel).toContain(words);
+  });
+
+  it("F-720: each bot row on Home shows its state and one grey line of what it is doing", async () => {
+    const { c } = themeFor("light");
+    const line = (drawn: Drawn, id: string) => {
+      const node = one(drawn, `bot-preview-${id}`);
+      expect(node.props.style[0]).toMatchObject({ color: c["text-muted"] });
+      return textOf(node);
+    };
+    const idle = await home();
+    // Its last reply; Pip's new task has no message yet, so its title.
+    expect(line(idle, "otto")).toBe("The disk is 91% full.");
+    expect(line(idle, "pip")).toBe("Plan");
+    expect(one(idle, "bot-otto").findAll((node) => node.props.testID === "state-working")).toEqual(
+      [],
+    );
+    idle.renderer.unmount();
+
+    const busy = await home([], undefined, false, false, (state) => {
+      const [otto, pip] = ["otto", "pip"].map((id) => state.tasksByBot[id] ?? []);
+      return {
+        ...state,
+        tasksByBot: {
+          ...state.tasksByBot,
+          otto: otto.map((task) => ({ ...task, status: "running" as const })),
+          pip: pip.map((task, i) =>
+            i === 0
+              ? { ...task, status: "waiting" as const, waitingFor: "question" as const }
+              : task,
+          ),
+        },
+      };
+    });
+    const ottoRow = one(busy, "bot-otto");
+    expect(ottoRow.findAll((node) => node.props.testID === "state-working")).toHaveLength(1);
+    const layout = (width: number) => ({ nativeEvent: { layout: { width } } });
+    const fit = ottoRow.find(
+      (node) => String(node.type) === "View" && typeof node.props.onLayout === "function",
+    );
+    await act(async () => fit.props.onLayout(layout(200)));
+    await act(async () => {
+      for (const text of fit.findAll(
+        (node) => String(node.type) === "Text" && typeof node.props.onLayout === "function",
+      ))
+        text.props.onLayout(layout(40));
+    });
+    const working = one(busy, "bot-time-otto");
+    expect(textOf(working)).toBe("Working");
+    expect(working.props.style[0]).toMatchObject({ color: c["text-muted"] });
+    expect(line(busy, "otto")).toBe("The disk is 91% full.");
+    expect(ottoRow.props.accessibilityLabel).toMatch(/^Otto, working, /);
+    const pipRow = one(busy, "bot-pip");
+    expect(pipRow.findAll((node) => node.props.testID === "state-waiting")).toHaveLength(1);
+    expect(line(busy, "pip")).toBe("Waiting for you: a question");
+    expect(pipRow.props.accessibilityLabel).toMatch(/^Pip, waiting for you, /);
   });
 
   it("lifts no bot as the Main Bot on the engine, not even one whose ID is a gateway's Main Bot's: it is a row", async () => {

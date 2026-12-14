@@ -10,7 +10,7 @@ import type {
   Turn,
   WorkItem,
 } from "@clawtrate/engine/wire";
-import { HELD_MARK } from "@clawtrate/core";
+import { HELD_MARK, scrubHeld } from "@clawtrate/core";
 import { begin, commandIdOf, PROJECT } from "./events.ts";
 
 export interface TaskRecord {
@@ -34,6 +34,19 @@ export interface TaskRecord {
    * among its turn's items is not known.
    */
   begun?: Readonly<Record<string, number>>;
+}
+
+/**
+ * The task's running turn, and whether a message sent now steers it, as the engine's
+ * `message.send` and `queued.send-now` decide: its agent program takes one while it works, and no
+ * Stop was asked of it. A message that doesn't steer waits behind the turns there are, or starts
+ * one.
+ */
+export function runningTurn(
+  record: TaskRecord | undefined,
+): { turn: Turn; steers: boolean } | undefined {
+  const turn = record?.turns.find((each) => each.status === "running");
+  return turn && { turn, steers: turn.canSteer && !turn.stopRequested };
 }
 
 type Snapshot = Extract<ServerFrame, { t: "task.snapshot" }>;
@@ -132,7 +145,7 @@ function settleLive(record: TaskRecord): TaskRecord {
 
 /** `text` with `own`, this device's own credential for the engine, shown as `HELD_MARK`. */
 export const withoutOwn = (text: string, own: string | null) =>
-  own ? text.replaceAll(own, HELD_MARK) : text;
+  own ? scrubHeld(text, [own], HELD_MARK) : text;
 
 /**
  * The shortest piece of the credential taken for one that a cut left at an excerpt's edge, as the
@@ -143,7 +156,7 @@ export const OWN_PIECE_CHARS = 4;
 
 /**
  * An excerpt the engine cut from a longer text, a task's preview or a search snippet, with `own`
- * hidden whole (`withoutOwn`) and also where the cut went through it: its end where the excerpt
+ * hidden whole or shortened (`withoutOwn`) and also where the cut went through it: its end where the excerpt
  * starts, its start where the excerpt ends, beside the "…" that marks the cut. Only a piece of
  * `own` itself, at least `OWN_PIECE_CHARS` long, is taken; nothing is guessed from a key's shape.
  */

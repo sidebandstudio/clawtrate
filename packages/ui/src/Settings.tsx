@@ -28,7 +28,7 @@ import { useOpenClawPages } from "./bots/OpenClawSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
 import { useMachinesSection } from "./machines/Machines.tsx";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
-import { useEngineMachines } from "./setup/MachinesSection.tsx";
+import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { recall, remember } from "./bots/memory.ts";
 import { QuietHoursRow } from "./bots/NotificationsRow.tsx";
@@ -382,6 +382,7 @@ export function Settings({
   waitingMessages,
   initialSection,
   initialAccount = null,
+  initialMachine = null,
   atOpenClaw = false,
   updateReading,
   onClose,
@@ -396,6 +397,8 @@ export function Settings({
   initialSection: Section | null;
   /** With `initialSection` "accounts": the subscription whose page it opens on. */
   initialAccount?: string | null;
+  /** With `initialSection` "gateway": the machine whose page it opens on. */
+  initialMachine?: Machine["kind"] | null;
   /** With `initialSection` "updates": open at its OpenClaw section, with focus on its heading. */
   atOpenClaw?: boolean;
   updateReading: ReturnType<typeof useDesktopUpdateSnapshot>;
@@ -523,10 +526,10 @@ export function Settings({
   useEffect(() => {
     const dialog = dialogRef.current;
     if (atOpenClaw && toOpenClaw()) return;
-    // Opened on a subscription's own page (View in Providers): on its heading, as Providers' own
-    // pages take it; the Providers heading when that page is gone.
+    // Opened on a subscription's own page (View in Providers) or a machine's page: on its heading.
     const opened =
-      initialAccount !== null && section === "accounts"
+      (initialAccount !== null && section === "accounts") ||
+      (initialMachine !== null && section === "gateway")
         ? dialog?.querySelector<HTMLElement>("#b-section-title")
         : null;
     if (opened) return void opened.focus();
@@ -668,6 +671,7 @@ export function Settings({
     toNav,
     onClose,
     announce,
+    initialMachine,
   });
 
   const sectionView = (): SectionView => {

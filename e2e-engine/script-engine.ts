@@ -1,6 +1,7 @@
 // A web host on an engine of its own, in this process, whose agent plays the scripts the
 // conversation's checks need: steps and their failures, narration between actions, a long reply,
-// a draft, a bold figure, a task started or read through the engine's own tools. A message that
+// a draft, a bold figure, a file written and then rewritten, a task started or read through the
+// engine's own tools. A message that
 // names none of them plays the web host's scripted agent's script
 // (apps/desktop/src/engine/scripted-agents.ts). Every pause waits until the check calls `release`.
 // It keeps each turn and each steer as the agent was given them and the stops it was asked for,
@@ -39,7 +40,12 @@ export const SAID = {
   startedSlow: "I started a task for the path.",
   draftAfter: "Want it shorter?",
   draftText: "Fair. Mine sits on two open projects and says so in the readme.",
+  planned: "I wrote the plan.",
+  revised: "I revised the plan.",
 } as const;
+
+/** The file the plan's scripts change, at its path in the bot's folder. */
+export const PLAN = "notes/plan.md";
 
 /** A reply of about 10,000 characters: numbered lines, so a cut anywhere shows. */
 export const LONG_REPLY = Array.from(
@@ -72,6 +78,23 @@ const work = (
 /** The script a turn plays, by a phrase in its message; undefined for the web host's own. */
 function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
   const { text } = turn;
+  if (text === "Show the trail report")
+    return [
+      {
+        type: "say",
+        pieces: [
+          "Both bridges are closed.\n\n~~~html preview\n<h1>Take the ridge</h1>\n",
+          "~~~\n\n[Open the Word draft](sandbox:/out/report.docx)",
+        ],
+      },
+    ];
+  if (text === "Please attach the original file “report.docx” here, including its comments.")
+    return scriptFor("Please hand over out/report.docx");
+  // Refer back to an exact file the test has just read from this engine's record.
+  if (text.startsWith("Show the report again: ")) {
+    const url = text.slice("Show the report again: ".length);
+    return [{ type: "say", pieces: ["[Open report](" + url + ")"] }];
+  }
   if (/\bbold figure\b/i.test(text)) return [{ type: "say", pieces: [SAID.bold] }];
   if (/\blong answer\b/i.test(text)) {
     const pieces = LONG_REPLY.match(/[\s\S]{1,500}/g)!;
@@ -90,6 +113,27 @@ function scriptOf(turn: TurnInput): ScriptStep[] | undefined {
         changes: [{ path: "notes/scratch.md", kind: "made" }],
       }),
       { type: "say", pieces: [SAID.narrationLast] },
+    ];
+  // Each holds its run open after its change, until the check calls `release`.
+  if (/\bwrite the plan\b/i.test(text))
+    return [
+      work("plan", "file_change", PLAN, {
+        status: "completed",
+        changes: [{ path: PLAN, kind: "made" }],
+      }),
+      { type: "pause", ms: 1 },
+      { type: "say", pieces: [SAID.planned] },
+    ];
+  if (/\brevise the plan\b/i.test(text))
+    return [
+      work("revise", "file_change", PLAN, { changes: [{ path: PLAN, kind: "changed" }] }),
+      { type: "pause", ms: 1 },
+      work("revise", "file_change", PLAN, {
+        status: "completed",
+        changes: [{ path: PLAN, kind: "changed" }],
+      }),
+      { type: "pause", ms: 1 },
+      { type: "say", pieces: [SAID.revised] },
     ];
   if (/\btwo bubbles\b/i.test(text))
     return [
@@ -179,7 +223,7 @@ export type ScriptEngine = {
   /** Ends every pause a turn waits in now. */
   release(): void;
   /** Writes files into the bot's own folder, as its agent writes them. */
-  write(botId: string, files: Record<string, string>): void;
+  write(botId: string, files: Record<string, string | Uint8Array>): void;
   /** Closes the engine under the host, as an engine's process goes down. */
   drop(): Promise<void>;
   /** Starts the engine again in its home, and the host's client goes back to it. */

@@ -335,9 +335,11 @@ describe("the constants the build writes for the update engine", () => {
 
   it("electron-vite writes them into the main process's bundle only", () => {
     const config = readFileSync(join(APP, "electron.vite.config.ts"), "utf8");
-    expect(config).toContain(
-      "define: { ...updateDefines(buildEnv, new Date()), ...engineDefines(buildEnv) },",
-    );
+    const main = config.slice(config.indexOf("main: {"), config.indexOf("preload: {"));
+    for (const value of ["...updateDefines(buildEnv, new Date())", "...engineDefines(buildEnv)"]) {
+      expect(main).toContain(value);
+      expect(config.slice(config.indexOf("preload: {"))).not.toContain(value);
+    }
     // F-561: the build's environment, with this checkout's commit unless the build names one.
     expect(config).toContain("const buildEnv = withCommit(process.env, process.cwd());");
     expect(config.indexOf("define:")).toBeLessThan(config.indexOf("preload:"));

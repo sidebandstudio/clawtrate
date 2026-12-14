@@ -13,7 +13,8 @@ export function plainPreview(text: string | null): string | null {
   if (!text) return null;
   const plain = stripChannelMetadata(text)
     .split("\n")
-    .filter((line) => !/^\s*\|?\s*:?-{3,}/.test(line)) // table separator rows
+    // A rule or table separator row, keeping words an engine preview flattened onto its line.
+    .map((line) => line.replace(/^\s*\|?\s*:?-{3,}[\s|:-]*/, ""))
     .join(" ")
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1") // links and images
     .replace(/[*_~`]+/g, "") // emphasis and code marks

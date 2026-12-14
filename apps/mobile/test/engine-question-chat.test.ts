@@ -7,12 +7,13 @@
 // behind the turn until the card is answered. Every name and text is invented.
 
 import { toBase64 } from "@clawtrate/core";
-import type { ReactElement } from "react";
+import { cloneElement, type ReactElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createAttached } from "../src/attached.ts";
+import { SHELF_WORDS } from "../src/components/Shelf.ts";
 import type { Picked, Pickers } from "../src/host/pickers.ts";
 import { chatScreen, drawAppearing, engineChat, type ScriptStep } from "./fixtures/engine-chat.ts";
 import { sleep, until } from "./fixtures/waits.ts";
@@ -25,7 +26,7 @@ const native = vi.hoisted(() => ({ sheets: [] as Sheet[] }));
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
-  const motion = (await import("./animated-native.ts")).animatedNative();
+  const motion = (await import("./swipe-back-native.ts")).swipeBackNative();
   return {
     ...motion,
     View: "View",
@@ -36,7 +37,11 @@ vi.mock("react-native", async () => {
     TextInput: forwardRef<unknown, object>((props, ref) =>
       createElement("TextInput", { ...props, ref }),
     ),
-    Keyboard: { addListener: () => ({ remove: () => {} }), metrics: () => undefined },
+    Keyboard: {
+      addListener: () => ({ remove: () => {} }),
+      metrics: () => undefined,
+      dismiss: () => {},
+    },
     Linking: { openURL: async () => {} },
     useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
     ActionSheetIOS: {
@@ -123,6 +128,12 @@ const createNodeMock = (element: ReactElement) =>
  */
 const NOTES = Uint8Array.from("Trail map notes\n", (char) => char.charCodeAt(0));
 const NOTES_URI = "file:///cache/DocumentPicker/notes.txt";
+const NOTES_FILE = {
+  uri: NOTES_URI,
+  name: "notes.txt",
+  mimeType: "text/plain",
+  bytes: NOTES.length,
+};
 function fakePickers() {
   const pickers = {
     next: { status: "cancelled" } as Picked,
@@ -140,32 +151,62 @@ function fakePickers() {
 
 /**
  * The bot answered your first message, and asks in the turn of your second; the chat is drawn
- * with its card open.
+ * with its card open. With `reply`, the second is a reply to the bot's answer, sent from another
+ * client, so the answer has a thread. With `file`, the chat opens with a file already attached.
  */
-async function asked(steps = ASKING) {
+async function asked(steps = ASKING, reply = false, file = false) {
   const chat = await engineChat([ANSWERED, steps, AFTER]);
   const transcript = () => chat.me.client.state.transcripts[chat.key]!;
-  const send = (text: string) =>
+  const send = (text: string, replyToId?: string) =>
     chat.session.apply({
       type: "sendMessage",
       key: chat.key,
       text,
       mode: "auto",
       attachmentIds: [],
+      ...(replyToId === undefined ? {} : { replyToId }),
     });
   await send(ASK);
   await until(() => transcript().runs[0]?.state === "completed");
-  await send(PICK);
+  const answer = transcript().items.find((item) => item.role === "assistant")?.messageId;
+  await send(PICK, reply ? answer : undefined);
   await until(() => (transcript().questions[0] ?? transcript().approvals[0])?.status === "pending");
   const pickers = fakePickers();
   const runtime = chat.runtime({
     pickers: pickers as Pickers,
     attached: createAttached(chat.files, pickers),
   });
-  const drawn = await drawAppearing(chat, chatScreen(chat), { runtime, createNodeMock });
+  if (file) {
+    const draft = runtime.drafts.place(chat.me.client.state.connection, chat.key).key;
+    runtime.attached.add(draft, [NOTES_FILE]);
+  }
+  const screen = chatScreen(chat);
+  let split: boolean | undefined;
+  const drawn = await drawAppearing(
+    chat,
+    (state) =>
+      split === undefined
+        ? screen(state)
+        : cloneElement(screen(state), {
+            duo: true,
+            backSwipe: { page: "home", left: split ? 320 : 0 },
+            sidebar: split ? { hidden: false, toggle: () => {} } : undefined,
+          }),
+    { runtime, createNodeMock },
+  );
   // The bot's message drawn in its place, above the card.
   await settle(() => all(drawn.renderer, "turn-bot").length === 1);
-  return { chat, transcript, pickers, runtime, ...drawn };
+  return {
+    chat,
+    transcript,
+    pickers,
+    runtime,
+    ...drawn,
+    posture: (open: boolean) => {
+      split = open;
+      return drawn.appearance("light");
+    },
+  };
 }
 
 const all = (renderer: ReactTestRenderer, id: string) =>
@@ -175,6 +216,8 @@ const one = (renderer: ReactTestRenderer, id: string) => {
   expect(found, id).toHaveLength(1);
   return found[0]!;
 };
+const textOf = (node: ReactTestInstance | string): string =>
+  typeof node === "string" ? node : node.children.map(textOf).join("");
 /** A press, with the event React Native hands it. */
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
 const settle = (check: () => boolean) => act(() => until(check));
@@ -199,6 +242,23 @@ const order = (renderer: ReactTestRenderer) =>
     )
     .map((node) => node.props.testID as string);
 describe("a bot's question card in a chat on the engine", () => {
+  it("F-555: folding keeps the same field, draft and answer target", async () => {
+    const { renderer, posture, chat, transcript, runtime } = await asked();
+    await posture(false);
+    await press(one(renderer, "question-own"));
+    const input = one(renderer, "composer-field");
+    await act(async () => input.props.onChangeText("Ridge trail"));
+    const key = runtime.drafts.place(chat.me.client.state.connection, chat.key).key;
+    for (const split of [true, false, true]) {
+      await posture(split);
+      expect(all(renderer, "back")).toHaveLength(split ? 0 : 1);
+      expect(all(renderer, "conversation-list-toggle")).toHaveLength(split ? 1 : 0);
+      expect(one(renderer, "composer-field")).toBe(input);
+      expect(input.props.value).toBe("Ridge trail");
+      expect(runtime.drafts.questionId(key)).toBe(transcript().questions[0]!.id);
+    }
+  });
+
   it("F-704 F-303: Own answer and Answer focus the one composer, which sends to the question", async () => {
     const { chat, renderer, appearance, runtime, transcript } = await asked();
     const field = () => one(renderer, "composer-field").props;
@@ -392,7 +452,7 @@ describe("a bot's question card in a chat on the engine", () => {
     expect(order(renderer)).toEqual(["turn-user", "turn-bot", "turn-user", "question-card"]);
     await holdAndChoose(one(renderer, "turn-bot"), "Cancel");
     const sheet = native.sheets.at(-1)!.options;
-    // The engine's messages keep no reply's reference: no Reply (#2467). The engine keeps
+    // The question holds the composer, where a reply would go unseen: no Reply. The engine keeps
     // reactions, so React is offered.
     expect(sheet.options.filter((_, i) => i !== sheet.cancelButtonIndex)).toEqual([
       "React",
@@ -452,5 +512,157 @@ describe("a bot's question card in a chat on the engine", () => {
       ["Take these too", 1],
     ]);
     expect(transcript().outbox).toEqual([]);
+  });
+});
+
+describe("a reply in a thread while a question is open, on the engine", () => {
+  /** The bot's answer, which your second message replies to, as the engine keeps it. */
+  const parentOf = (transcript: () => { items: { role: string; messageId?: string }[] }) =>
+    transcript().items.find((item) => item.role === "assistant")!.messageId!;
+  /** Your typed words, then the answer's thread opened from the quote on your reply. */
+  async function threadWithDraft(renderer: ReactTestRenderer, words: string) {
+    await act(async () => one(renderer, "composer-field").props.onChangeText(words));
+    await press(one(renderer, "reply-quote"));
+    await settle(() => all(renderer, "reply-thread").length === 1);
+  }
+
+  it("F-067 F-704: after Stop leaves the question open, the thread and a hold offer no Reply, and the words go as a message with no reply", async () => {
+    const { chat, renderer, transcript } = await asked(ASKING, true);
+    const runId = transcript().questions[0]!.runId!;
+    await act(async () => {
+      await chat.session.apply({ type: "stopRun", key: chat.key, runId });
+      await until(() => transcript().runs.find((run) => run.id === runId)?.state === "stopped");
+    });
+    await settle(() => all(renderer, "answer-resume").length === 1);
+    await threadWithDraft(renderer, "Do this instead");
+    expect(all(renderer, "thread-write")).toHaveLength(0);
+    await press(one(renderer, "thread-close"));
+    await holdAndChoose(one(renderer, "turn-bot"), "Cancel");
+    expect(native.sheets.at(-1)!.options.options).not.toContain("Reply");
+    expect(all(renderer, "reply-bar-text")).toHaveLength(0);
+    expect(one(renderer, "composer-field").props.value).toBe("Do this instead");
+    await press(one(renderer, "send"));
+    await settle(() => chat.sent("message.send").length === 3);
+    expect(chat.sent("message.send")[2]).toMatchObject({ text: "Do this instead" });
+    expect(chat.sent("message.send")[2]).not.toHaveProperty("replyTo");
+    expect(chat.sent("request.answer")).toEqual([]);
+  });
+
+  it("F-067 F-704: while the question waits, the thread offers no Reply, and the words stay the answer they show as", async () => {
+    const { chat, renderer } = await asked(ASKING, true);
+    await threadWithDraft(renderer, "By the coast");
+    expect(all(renderer, "thread-write")).toHaveLength(0);
+    await press(one(renderer, "thread-close"));
+    expect(one(renderer, "answer-bar").props.accessibilityLabel).toContain(ROUTE);
+    expect(one(renderer, "composer-field").props.value).toBe("By the coast");
+    await press(one(renderer, "send"));
+    await settle(() => chat.sent("request.answer").length === 1);
+    expect(chat.sent("request.answer")).toMatchObject([{ answer: { text: "By the coast" } }]);
+    expect(chat.sent("message.send")).toHaveLength(2);
+  });
+
+  it("F-067 F-704: Edit of a reply held while the question waits leaves it as it is, with its reply, and says why", async () => {
+    const { chat, renderer, transcript } = await asked();
+    const parent = parentOf(transcript);
+    // The engine's answer held: the reply stays on its way, held behind the question.
+    chat.held.hold();
+    const going = chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text: "And the coast?",
+      mode: "auto",
+      attachmentIds: [],
+      replyToId: parent,
+    });
+    await settle(() => all(renderer, "outgoing-takeBackMessage").length === 1);
+    expect(transcript().outbox).toMatchObject([
+      { text: "And the coast?", status: "held", replyToId: parent },
+    ]);
+    await press(one(renderer, "outgoing-takeBackMessage"));
+    await settle(() => all(renderer, "outgoing-note").length === 1);
+    expect(textOf(one(renderer, "outgoing-note"))).toBe(SHELF_WORDS.questionOpen);
+    expect(chat.commands.filter((each) => each.type === "takeBackMessage")).toEqual([]);
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    await act(() => chat.held.release());
+    await act(() => going);
+    expect(chat.sent("message.send").at(-1)).toMatchObject({ replyTo: parent });
+  });
+
+  /** The VoiceOver actions on each part of the bot's answer, by name. */
+  const spoken = (renderer: ReactTestRenderer) =>
+    one(renderer, "turn-bot")
+      .findAll(
+        (node) => typeof node.type === "string" && Array.isArray(node.props.accessibilityActions),
+      )
+      .map((node) => node.props as { accessibilityActions: { name: string }[] } & Handlers);
+  type Handlers = { onAccessibilityAction: (event: object) => void };
+  const offersReply = (renderer: ReactTestRenderer) =>
+    spoken(renderer).map((part) => part.accessibilityActions.some((each) => each.name === "reply"));
+  /** The sheet a hold on the bot's answer opens, left open. */
+  async function hold(renderer: ReactTestRenderer) {
+    const bubble = one(renderer, "turn-bot");
+    await act(async () => {
+      bubble.props.onPressIn({ nativeEvent: {} });
+      bubble.props.onLongPress({ nativeEvent: {} });
+    });
+    return native.sheets.at(-1)!;
+  }
+  async function attachNotes(renderer: ReactTestRenderer, pickers: ReturnType<typeof fakePickers>) {
+    pickers.next = { status: "picked", files: [NOTES_FILE] };
+    await press(one(renderer, "attach"));
+    const files = native.sheets.at(-1)!.options.options.indexOf("Files");
+    await act(async () => {
+      native.sheets.at(-1)!.choose(files);
+      await sleep(0);
+    });
+    await settle(() => all(renderer, "answer-bar").length === 0);
+  }
+
+  it("F-067 F-704: a file added while the question waits takes Answer away and brings Reply back to a hold and to VoiceOver", async () => {
+    const { renderer, pickers } = await asked();
+    expect((await hold(renderer)).options.options).not.toContain("Reply");
+    expect(offersReply(renderer)).not.toContain(true);
+    await attachNotes(renderer, pickers);
+    expect((await hold(renderer)).options.options).toContain("Reply");
+    expect(offersReply(renderer)).not.toContain(false);
+    expect(offersReply(renderer).length).toBeGreaterThan(0);
+  });
+
+  it("F-067 F-704: a chat opened with a file, the file removed, brings Answer back and takes Reply from a hold and VoiceOver, and a Reply pressed from before chooses no parent and sends nothing", async () => {
+    const { chat, renderer } = await asked(ASKING, false, true);
+    expect(all(renderer, "answer-bar")).toHaveLength(0);
+    const sheet = await hold(renderer);
+    expect(sheet.options.options).toContain("Reply");
+    const [part] = spoken(renderer);
+    expect(offersReply(renderer)).not.toContain(false);
+    await press(one(renderer, "attached-remove"));
+    await settle(() => all(renderer, "answer-bar").length === 1);
+    expect((await hold(renderer)).options.options).not.toContain("Reply");
+    expect(offersReply(renderer)).not.toContain(true);
+    // The sheet and the VoiceOver action drawn while the file was there, pressed now.
+    await act(async () => sheet.choose(sheet.options.options.indexOf("Reply")));
+    await act(async () => part!.onAccessibilityAction({ nativeEvent: { actionName: "reply" } }));
+    await act(() => sleep(20));
+    expect(all(renderer, "reply-bar")).toHaveLength(0);
+    expect(all(renderer, "answer-bar")).toHaveLength(1);
+    expect(chat.sent("message.send")).toHaveLength(2);
+    expect(chat.sent("request.answer")).toEqual([]);
+  });
+
+  it("F-067: once the question is answered, the thread's Reply shows its parent above the field and the reply names it", async () => {
+    const { chat, renderer, transcript } = await asked(ASKING, true);
+    await press(one(renderer, "question-option-A"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    await threadWithDraft(renderer, "And the ridge?");
+    await press(one(renderer, "thread-write"));
+    await settle(() => all(renderer, "reply-thread").length === 0);
+    expect(textOf(one(renderer, "reply-bar-text"))).toBe(BOT_TEXT);
+    expect(one(renderer, "composer-field").props.value).toBe("And the ridge?");
+    await press(one(renderer, "send"));
+    await settle(() => chat.sent("message.send").length === 3);
+    expect(chat.sent("message.send")[2]).toMatchObject({
+      text: "And the ridge?",
+      replyTo: parentOf(transcript),
+    });
   });
 });

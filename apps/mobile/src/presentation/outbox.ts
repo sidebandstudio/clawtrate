@@ -3,8 +3,9 @@
 // shows at once, in the raised fill until the gateway accepts it and in your colour then, with a
 // line under it while its delivery needs saying; once history holds it, core takes it out of the
 // outbox as the history row comes in, so it shows exactly once. Messages that wait (queued, held,
-// not sent after a Stop) come last, where the desktop's shelf is, with its actions: Queued, Send
-// now (not while the run stops or a question is pending) and Cancel; Held, Edit and Cancel; Not
+// not sent after a Stop) come last, where the desktop's shelf is, with its actions: Queued, Edit on
+// the engine, Send now (not while the run stops or a question is pending, nor on the engine while
+// the running turn takes no message) and Cancel; Held, Edit and Cancel; Not
 // sent, Send or Send again and Remove; Couldn't start, Try again and Delete. A new task's first
 // message shows the same way while core creates the task (`creationRow`). VoiceOver hears each
 // message's own state
@@ -110,7 +111,8 @@ const RESEND: OutgoingAction[] = [
 /**
  * One message of the outbox as the chat draws it; `writes` false keeps only what takes it away.
  * A held one says where to answer: above, when `answersHere`, else on the computer. A queued one
- * offers Send now only when `sendNow`: not while the run stops or a question is pending.
+ * offers Send now only when `sendNow`: not while the run stops or a question is pending; on the
+ * engine (`on`), Edit too, when it has no files and replies to no message.
  */
 export function outgoingRow(
   message: OutgoingMessage,
@@ -199,6 +201,11 @@ function drawnRow(
         ...row,
         caption: W.queued,
         actions: [
+          // The engine takes a queued message back; a file it keeps can't join this phone's draft,
+          // and a reply's words would come back without the message it answers.
+          ...(on !== undefined && message.attachments.length === 0 && !message.replyToId
+            ? [{ label: "Edit", command: "takeBackMessage" } as const]
+            : []),
           ...(sendNow ? [{ label: "Send now", command: "sendQueuedNow" } as const] : []),
           { label: "Cancel", command: "cancelQueued" },
         ],
@@ -325,6 +332,8 @@ export function withOutgoing(
   bots?: readonly Pick<Bot, "id" | "name">[],
   /** On the engine, its machine's name (`endingRows`). */
   on?: string,
+  /** The engine takes a queued message's Send now: no turn runs, or the running one takes it. */
+  sendsNow = true,
 ): ShownRow[] {
   const active = activeRun(transcript);
   const { foot, resent } = endPlaces(transcript);
@@ -385,7 +394,7 @@ export function withOutgoing(
     } else put(before, promptPlaces.get(message.id) ?? live.get(owner) ?? reply, message);
   }
   // Send now steers into the run, so not while it stops or a question holds every message.
-  const sendNow = active?.state !== "stopping" && !questionPending(transcript, active);
+  const sendNow = sendsNow && active?.state !== "stopping" && !questionPending(transcript, active);
   const shown: ShownRow[] = [
     ...rows
       .slice(0, end)

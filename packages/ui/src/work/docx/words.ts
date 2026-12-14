@@ -26,6 +26,7 @@ export const DOCX_WORDS = {
     if (left.includes("changes")) sentences.push("Tracked changes are shown as accepted.");
     const out = left.flatMap((each) => LEFT_OUT[each] ?? []);
     if (out.length) sentences.push(`This preview leaves out its ${listed(out)}.`);
+    if (left.includes("some-comments")) sentences.push("Some comments could not be shown.");
     if (left.includes("macros")) sentences.push("Its macros never run here.");
     return sentences.length ? sentences.join(" ") : null;
   },

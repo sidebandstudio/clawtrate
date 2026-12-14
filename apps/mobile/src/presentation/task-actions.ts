@@ -1,8 +1,8 @@
 // What touching and holding a task offers on iPhone, apart from how it is drawn: the desktop's
-// menu as packages/ui/src/task-menu.ts decides it, less pins; its words;
+// menu as packages/ui/src/task-menu.ts decides it (pins on the engine); its words;
 // what a row shows while a rename is on its way; whether a sheet still belongs to the gateway it
 // was opened for and to the same session of its task; and what follows a task leaving the list
-// (F-022, F-056, F-277, F-278, F-424).
+// (F-022, F-056, F-277, F-278, F-424, F-715).
 // components/TaskActions.tsx draws it. Pure, so the unit tests cover it.
 
 import {
@@ -19,19 +19,21 @@ import {
   isActive,
   linkOffered,
   markWords,
+  pinWords,
   TASK_MENU_WORDS,
   taskMenuItems,
   type ArchivedMenuItem,
 } from "../../../../packages/ui/src/task-menu.ts";
 
 /** What a listed task's sheet offers here, in the desktop's order. */
-export type HeldTaskAction = "rename" | "regenerate" | "mark" | "copy" | "archive" | "delete";
+export type HeldTaskAction =
+  "beside" | "rename" | "regenerate" | "pin" | "mark" | "copy" | "archive" | "delete";
 
 /**
  * Copy link is available for a conversation the gateway lists, including on read access.
  * Regenerate name follows Rename on the engine (`engine`, the connection's own word), as on the
- * desktop: every task there is one Clawtrate made, and its session is its id. A bot's main row
- * offers only Copy link.
+ * desktop: every task there is one Clawtrate made, and its session is its id. Pin and Unpin are
+ * offered on the engine where the connection writes. A bot's main row offers only Copy link.
  */
 export function heldTaskActions(
   task: Task,
@@ -42,7 +44,7 @@ export function heldTaskActions(
 ): HeldTaskAction[] {
   return taskMenuItems(task, writes && !task.isMain).flatMap<HeldTaskAction>((item) => {
     if (item === "rename" && engine && liveWrite && task.sessionId) return ["rename", "regenerate"];
-    if (item === "pin" || (item === "copy" && !linkOffered(task, listed))) return [];
+    if ((item === "pin" && !engine) || (item === "copy" && !linkOffered(task, listed))) return [];
     return [item];
   });
 }
@@ -50,10 +52,14 @@ export function heldTaskActions(
 /** A choice's words on the sheet. */
 export function heldTaskWords(action: HeldTaskAction, task: Task, unread: boolean): string {
   switch (action) {
+    case "beside":
+      return "Open beside";
     case "rename":
       return TASK_MENU_WORDS.rename;
     case "regenerate":
       return TASK_MENU_WORDS.regenerate;
+    case "pin":
+      return pinWords(task.pinned === true);
     case "mark":
       return markWords(unread);
     case "copy":

@@ -118,6 +118,19 @@ describe("packaging configuration", () => {
       { target: "zip", arch: ["arm64", "x64"] },
     ]);
     expect(config.win?.target).toEqual([{ target: "nsis", arch: ["x64"] }]);
+    const hostArch = process.arch === "arm64" ? "arm64" : "x64";
+    expect(builderConfig({ CLAWTRATE_PACKAGE_HOST_ONLY: "1" }, "45.3.2").mac?.target).toEqual([
+      { target: "dmg", arch: [hostArch] },
+      { target: "zip", arch: [hostArch] },
+    ]);
+    // Signed builds always package both Mac architectures.
+    expect(
+      builderConfig({ CLAWTRATE_PACKAGE_HOST_ONLY: "1", CSC_LINK: "cert.p12" }, "45.3.2").mac
+        ?.target,
+    ).toEqual([
+      { target: "dmg", arch: ["arm64", "x64"] },
+      { target: "zip", arch: ["arm64", "x64"] },
+    ]);
   });
 
   it("without signing variables, never looks for an identity and never notarizes", () => {

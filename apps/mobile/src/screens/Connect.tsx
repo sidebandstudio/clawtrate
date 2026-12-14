@@ -78,9 +78,11 @@ function Column({
           contentContainerStyle={{ flexGrow: 1, paddingBottom: ensemble ? 0 : bottom }}
         >
           {header && (
-            <ClockRow style={{ paddingHorizontal: S["space-4"], paddingTop: S["space-3"] }}>
-              {header}
-            </ClockRow>
+            <ScreenContent>
+              <ClockRow style={{ paddingHorizontal: S["space-4"], paddingTop: S["space-3"] }}>
+                {header}
+              </ClockRow>
+            </ScreenContent>
           )}
           <ScreenContent
             style={{
@@ -170,6 +172,7 @@ function Mark({ named }: { named: boolean }) {
 function Brand() {
   return (
     <ClockRow
+      centred
       style={{
         alignItems: "center",
         gap: S["space-2"],
@@ -869,7 +872,7 @@ export function Protocol({
   const retrying = connection.status === "connecting" || connection.status === "reconnecting";
   return (
     <Column testID="protocol-notice">
-      <ClockRow style={{ gap: S["space-4"] }}>
+      <ClockRow centred style={{ gap: S["space-4"] }}>
         <Mark named />
         <Txt size={22} weight="strong" accessibilityRole="header" style={{ textAlign: "center" }}>
           {EC.versions(machine)}

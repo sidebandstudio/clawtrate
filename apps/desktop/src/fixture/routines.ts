@@ -20,7 +20,6 @@
 //                                    `changed` finds a new routine landed and
 //                                    changed elsewhere since
 //   pause=fail, run=already|fail, delete=fail   how those end
-//   hooks=on                         the gateway's inbound hooks are on
 
 // The module, not the package: the package brings the DOM, which the node-typed tests lack.
 import { zonedTime } from "../../../../packages/ui/src/routines/schedule.ts";
@@ -62,7 +61,6 @@ export type RoutineParams = {
   pause?: "fail" | null;
   run?: "already" | "fail" | "held" | null;
   remove?: "fail" | null;
-  hooks?: boolean;
   botOmitted?: number;
 };
 
@@ -93,7 +91,6 @@ export function routineParams(params: URLSearchParams): RoutineParams {
     pause: oneOf(params.get("pause"), ["fail"] as const),
     run: oneOf(params.get("run"), ["already", "fail", "held"] as const),
     remove: oneOf(params.get("delete"), ["fail"] as const),
-    hooks: params.get("hooks") === "on",
     botOmitted: Number(params.get("botomitted")) || 0,
   };
 }
@@ -753,8 +750,6 @@ export function routineCommands(now: number, params: RoutineParams) {
           return { status: "removed" };
         });
       }
-      case "readGatewayHooks":
-        return Promise.resolve(admin() ? { enabled: params.hooks === true, path: "/hooks" } : null);
       case "refreshRoutines":
         return Promise.resolve();
       case "readBotRoutines":

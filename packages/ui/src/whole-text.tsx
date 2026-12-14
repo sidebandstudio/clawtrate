@@ -276,10 +276,10 @@ export function CutMarkdown({
     if (itemId && shown.whole && reads?.takeFocus(itemId))
       box.current?.focus({ preventScroll: true });
   }, [itemId, shown.whole, reads]);
-  if (!cut) return <Markdown text={text} />;
+  if (!cut) return <Markdown text={text} reply={role === "assistant"} />;
   return (
     <div className="cut-text" tabIndex={-1} ref={box} data-testid="cut-text">
-      <Markdown text={shown.text} />
+      <Markdown text={shown.text} reply={role === "assistant"} />
     </div>
   );
 }
