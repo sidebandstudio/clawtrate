@@ -375,6 +375,60 @@ describe("a machine joins a home", () => {
     expect(await machines(at.me)).toEqual([]);
   });
 
+  it("F-710 a join says it joined only once the home confirms it, and one the home ends as it joins keeps nothing", async () => {
+    const run = (at: { address: string; engineId: string }) => {
+      const work = join(tempDir("engine-work-"), "work");
+      setWork(work, { on: true });
+      const { said, stdout } = lines();
+      const ran = runWorkCommand({
+        argv: [
+          "join",
+          "--address",
+          at.address,
+          "--engine",
+          at.engineId,
+          "--name",
+          NAME,
+          "--home",
+          work,
+        ],
+        personHome: tempDir("engine-person-"),
+        agents: new Map(),
+        env: {},
+        stdin: Readable.from(["ABCDEFGHIJKLMNOPQRST\n"]),
+        stdout,
+        signal: new AbortController().signal,
+      });
+      return { work, said, ran };
+    };
+    // A home that welcomes it, then closes at its first word: kept, for `work` to link or forget.
+    const quiet = await fakeHome((frame, socket) => {
+      if (frame.t === "hello") return socket.send(welcomeAs(FAKE_ENGINE, { machine: SESSION }));
+      socket.close();
+    });
+    const kept = run(quiet);
+    await kept.ran;
+    expect(kept.said).toEqual([
+      "The engine didn't confirm this computer joined it. clawtrate-engine work links it once the engine answers, or forgets it if the engine ended it.",
+    ]);
+    expect(readWork(kept.work).home).toEqual({
+      address: quiet.address,
+      engineId: FAKE_ENGINE,
+      ...SESSION,
+    });
+
+    // One that ends the session at its first word.
+    const ending = await fakeHome((frame, socket) => {
+      if (frame.t === "hello") return socket.send(welcomeAs(FAKE_ENGINE, { machine: SESSION }));
+      const ended = { engineId: FAKE_ENGINE, machineId: SESSION.id };
+      socket.send(JSON.stringify({ t: "refused", reason: "revoked", ended }));
+      socket.close();
+    });
+    const none = run(ending);
+    await expect(none.ran).rejects.toThrow("Nothing was joined.");
+    expect(readWork(none.work)).toEqual({ on: true, limit: null });
+  });
+
   it("F-710 its files change one process at a time, each replaced whole and kept private", async () => {
     const at = await home();
     const work = join(tempDir("engine-work-"), "work");

@@ -346,14 +346,15 @@ export interface HomeAddress {
 /**
  * Joins the home with a work code its person made, once this computer's switch is on: both are
  * needed. The home must answer as the engine the code came from. A computer works for one home at a
- * time.
+ * time. Resolves with whether the home confirmed the session kept; unconfirmed, it stays kept, and
+ * `work` links it, or forgets it once the home says it ended.
  */
 export async function joinHome(
   home: string,
   at: HomeAddress,
   code: string,
   name: string,
-): Promise<void> {
+): Promise<boolean> {
   socketUrl(at.address, at.pin);
   if (!isId(at.engineId)) throw new Refusal("Give the home's engine id with --engine.", "usage");
   if (at.pin !== undefined && !PIN_PATTERN.test(at.pin)) {
@@ -407,7 +408,12 @@ export async function joinHome(
       throw error;
     }
     // Said once the token is kept: a session nothing is said on after its welcome ends in 10 minutes.
-    await told(socket, PING);
+    const confirmed = await told(socket, PING);
+    if (endedThere(confirmed, joined)) {
+      forget(home, joined.id);
+      throw new Error("The engine ended this computer's session as it joined. Nothing was joined.");
+    }
+    return confirmed?.t === "pong";
   } finally {
     await closed(socket);
   }
@@ -786,13 +792,17 @@ export async function runWorkCommand(options: WorkCommandOptions): Promise<void>
     if (!isDeviceName(name)) throw new Refusal("Give this computer a name with --name.", "usage");
     const code = await firstLine(options.stdin);
     if (code === "") throw new Refusal("Give the work code on standard input.", "usage");
-    await joinHome(
+    const confirmed = await joinHome(
       home,
       { address, engineId: engine, ...(pin !== undefined && { pin }) },
       code,
       name,
     );
-    return say("This computer joined the engine. Keep it connected with: clawtrate-engine work");
+    return say(
+      confirmed
+        ? "This computer joined the engine. Keep it connected with: clawtrate-engine work"
+        : "The engine didn't confirm this computer joined it. clawtrate-engine work links it once the engine answers, or forgets it if the engine ended it.",
+    );
   }
   if (verb === "leave") {
     const left = await leaveHome(home);
