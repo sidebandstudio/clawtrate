@@ -39,6 +39,8 @@ export function barBack(
   return { ...barAction(id, "chevron.backward", title, "leading", press), ...backMenu };
 }
 
+export type Sidebar = { hidden: boolean; toggle: (after: () => void) => void };
+
 export function chatBarActions(
   back: string,
   onBack: () => void,
@@ -46,9 +48,21 @@ export function chatBarActions(
   menu: ChatMenu,
   choose: (choice: ChatMenuChoice) => void,
   backMenu?: MenuActions,
+  sidebar?: Sidebar,
 ): [BarButton, BarMenu] {
   return [
-    { ...barBack(back, onBack, "back", backMenu), quiet: true },
+    {
+      ...(sidebar
+        ? barAction(
+            "conversation-list-toggle",
+            "sidebar.left",
+            sidebar.hidden ? "Show list" : "Hide list",
+            "leading",
+            () => sidebar.toggle(() => {}),
+          )
+        : barBack(back, onBack, "back", backMenu)),
+      quiet: true,
+    },
     {
       id: "chat-more",
       symbol: "ellipsis",

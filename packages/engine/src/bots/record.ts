@@ -47,6 +47,8 @@ import {
 } from "./bot.ts";
 import {
   BOT_CONTENT_TOO_LARGE,
+  BOT_LABEL_CHANGED,
+  BOT_NAME_CHANGED,
   isKnown,
   isOffered,
   NOT_OFFERED_LINE,
@@ -744,9 +746,18 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // Its own name in another case is its own.
       const other = namedOther(state, name, botIdOf(command));
       if (other !== undefined) return { refused: nameTaken(other) };
-      return requestWrite(state.bot(botIdOf(command)), ["ready"], (row) => ({
+      const row = state.bot(botIdOf(command));
+      // `was`, the name the field opened on: a rename never overwrites a newer one. Without it
+      // (a bot's own rename, a client before it) whatever the name is now is replaced.
+      // shortcut: compared with the name written, not one a rename still writing will write; a
+      // pending name would need its own column if two renames a few milliseconds apart matter.
+      const { was } = command.payload;
+      if (row !== undefined && was !== undefined && was !== row.name) {
+        return { refused: BOT_NAME_CHANGED };
+      }
+      return requestWrite(row, ["ready"], ({ id }) => ({
         kind: "bot.change",
-        payload: { botId: row.id, name, rename, requestId: command.id },
+        payload: { botId: id, name, rename, requestId: command.id },
       }));
     }),
 
@@ -785,6 +796,10 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const closedTo = closing ? checkClosedTo(payload.closedTo, botIdOf(command)) : null;
       const row = state.bot(botIdOf(command));
       if (row === undefined) return { refused: "That bot does not exist." };
+      // `labelWas`, the label the field opened on (null for none): only the label is held to it.
+      if ("labelWas" in payload && payload.labelWas !== row.label) {
+        return { refused: BOT_LABEL_CHANGED };
+      }
       // A newer build's bot on an agent this one doesn't offer: its row is never changed here, a
       // move between subscriptions included.
       if (!isOffered(row.agent)) return { refused: NOT_OFFERED_LINE };

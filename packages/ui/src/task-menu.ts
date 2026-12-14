@@ -11,6 +11,17 @@ export function isActive(task: Pick<Task, "status">): boolean {
   return task.status === "running" || task.status === "waiting" || task.status === "queued";
 }
 
+/** Pinned tasks first, then newest activity first, keeping input order on ties. */
+export function sortTasksPinnedFirst<
+  T extends { pinned?: boolean | undefined; updatedAt: number | null },
+>(tasks: readonly T[]): T[] {
+  return [...tasks].sort(
+    (a, b) =>
+      Number(b.pinned === true) - Number(a.pinned === true) ||
+      (b.updatedAt ?? 0) - (a.updatedAt ?? 0),
+  );
+}
+
 /** The row to focus once a task leaves its list: the next, else the previous, else none. */
 export function neighbour(tasks: Task[], key: string): string | null {
   const index = tasks.findIndex((task) => task.key === key);
@@ -70,6 +81,9 @@ export const TASK_MENU_WORDS = {
   cancel: "Cancel",
 } as const;
 
+/** Unpin for a pinned task, else Pin. */
+export const pinWords = (pinned: boolean) => (pinned ? TASK_MENU_WORDS.unpin : TASK_MENU_WORDS.pin);
+
 /** Mark as read for a task that reads as unread, else Mark as unread. */
 export const markWords = (unread: boolean) =>
   unread ? TASK_MENU_WORDS.markRead : TASK_MENU_WORDS.markUnread;
@@ -117,6 +131,8 @@ export const TASK_SAID = {
   deleted: (title: string) => `Deleted ${title}.`,
   restored: (title: string) => `Restored ${title}.`,
   renamed: (label: string) => `Renamed to ${label}.`,
+  pinned: (title: string) => `Pinned ${title}.`,
+  unpinned: (title: string) => `Unpinned ${title}.`,
   /** A Regenerate whose model wrote the name the task already has. */
   nameFits: "The name already fits this task.",
   /** The gateway's archive stopped a run that started while the archive was on its way. */
@@ -127,6 +143,7 @@ export const TASK_SAID = {
 export const TASK_FAILED = {
   archive: (title: string) => `archive ${title}`,
   restore: (title: string) => `restore ${title}`,
+  pin: (pinned: boolean) => (pinned ? "pin it" : "unpin it"),
   mark: (unread: boolean) => (unread ? "mark it unread" : "mark it read"),
   regenerate: "regenerate the name",
 } as const;

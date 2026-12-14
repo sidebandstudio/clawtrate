@@ -22,7 +22,6 @@ import type { ComputerState } from "./computer.ts";
 import type { TaskFast } from "./fast-mode.ts";
 import { initialUsage, type UsageState } from "./usage.ts";
 import type { GatewaySettingsState } from "./gateway-settings.ts";
-import type { T3CodeState } from "./t3-sign-in.ts";
 import type { OtherComputer } from "./other-computer.ts";
 import type { MachineState } from "./ssh-machines.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
@@ -204,7 +203,12 @@ export type ConnectionState = {
 };
 
 /** A wait for another machine's engine (`ConnectionState.wait`). */
-export type MachineWait = { since: number; failed: number };
+export type MachineWait = {
+  since: number;
+  failed: number;
+  /** Try now could not start a fresh connection (saved details gone, or refused for good). */
+  stopped?: true;
+};
 
 /** A kept view of another machine's engine, shown until its live one (`ConnectionState.saved`). */
 export type SavedMark = {
@@ -1021,11 +1025,6 @@ export type ClawtrateState = {
    */
   showChannelChats?: boolean;
   /**
-   * Counts the times the gateway said the voice plugin's setting may have changed: its
-   * `changed` event, or `plugins.changed`. Settings reads `readBotVoice` again when it moves.
-   */
-  voiceChanges?: number;
-  /**
    * "Show sessions from other tools": whether `tasksByBot` lists sessions an API client, a
    * scheduled run or another tool opened with a bot (`Task.otherTool`). Off by default, kept by
    * the host.
@@ -1082,8 +1081,6 @@ export type ClawtrateState = {
    * each with its baseline, and the last write's outcome. Absent until the first edit.
    */
   gatewaySettings?: GatewaySettingsState;
-  /** T3 Code on the gateway and this run's sign-in window (`t3-sign-in.ts`). Absent until read. */
-  t3Code?: T3CodeState;
   /**
    * Names bots wrote for themselves (`bot-names.ts`): one line each in that bot's conversation,
    * what happened and Undo. Absent until the first.

@@ -2,11 +2,12 @@
 // and its session on a real engine in this process: a setup the engine refused is sent again by
 // the next press, once however often it is pressed, with the setup's words, then settles; an ask
 // taken before the refusal sends nothing, the refused one follows the bot's listed main
-// conversation, and another bot's ask stays its own. The asks' pages are in
+// conversation, and another bot's ask stays its own. One that went and whose answer was lost
+// through a reconnect is in the main task once and offers no Retry. The asks' pages are in
 // new-bot.test.ts. Every name and text is invented.
 
 import type { Task } from "@clawtrate/core";
-import { createEngineSession } from "@clawtrate/engine-client";
+import { createEngineSession, RETRY_FIRST_MS } from "@clawtrate/engine-client";
 import { describe, expect, it, vi } from "vitest";
 import { bot, engine, peer, stamp, until } from "../../../packages/engine-client/test/engine.ts";
 import { MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
@@ -37,10 +38,12 @@ describe("F-627 on the engine: a new bot's setup ask", () => {
     // The ask is pressed from the bot's main chat, open on the phone.
     await session.apply({ type: "openSession", key: ada.key });
     const commands: string[] = [];
+    const ids: unknown[] = [];
     const asks = createSetupAsks(
       me.client.store.get,
       ((command) => {
         commands.push(command.type);
+        if (command.type === "sendSetupMessage") ids.push(command.id);
         return session.apply(command);
       }) as Parameters<typeof createSetupAsks>[1],
       vi.fn(),
@@ -96,5 +99,61 @@ describe("F-627 on the engine: a new bot's setup ask", () => {
     ]);
     expect(persons().map((message) => message.text)).toEqual([MADE_SETUP_ASK]);
     expect(asks.forTask(bea, me.client.state)?.state).toBe("unasked");
+    // The retry went under the first press's id.
+    expect(ids).toEqual([expect.any(String), ids[0]]);
+  });
+
+  it("one that went and whose answer was lost through a reconnect is in the main task once, with no Retry", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["Set up."] }]]);
+    const me = await peer(address);
+    const first = await bot(me, "Ada");
+    const ada = await until(me.client, (state) =>
+      state.tasksByBot[first]?.find((task) => task.isMain),
+    );
+    const session = createEngineSession(me.client);
+    await session.apply({ type: "openSession", key: ada.key });
+    await until(me.client, (state) => state.transcripts[ada.key]?.status === "ready");
+    const asks = createSetupAsks(
+      me.client.store.get,
+      ((command) => session.apply(command)) as Parameters<typeof createSetupAsks>[1],
+      vi.fn(),
+    );
+    asks.created(first, newBotSetup(first, JOB, stamp(me.client), true, true));
+    const offered = asks.forTask(ada, me.client.state)!;
+    const persons = () =>
+      me.client.record(ada.key)?.messages.filter((message) => message.role === "person") ?? [];
+    const sends = () =>
+      me.sockets.flatMap((socket) => socket.sent).filter((f) => f.kind === "message.send");
+    const answers = () => me.hold.frames.filter((each) => each.frame.t === "result").length;
+    const answered = () =>
+      new Promise<void>((resolve) => {
+        me.hold.onHeld = () => answers() > 0 && resolve();
+      });
+
+    // The engine takes it, and its answer and the message's events are lost on two connections.
+    me.hold.when = (frame) => frame.t === "result" || frame.t === "task.events";
+    let held = answered();
+    const pressed = offered.ask();
+    await held;
+    me.hold.frames = [];
+    held = answered();
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.clock.advance(RETRY_FIRST_MS);
+    await held;
+    me.hold.frames = [];
+    me.sockets.at(-1)!.socket.terminate();
+    await pressed;
+    expect(asks.forTask(ada, me.client.state)).toBeNull();
+
+    me.hold.when = null;
+    me.clock.advance(2 * RETRY_FIRST_MS);
+    await until(me.client, () => persons().length === 1);
+    asks.reconcile();
+    expect(asks.forTask(ada, me.client.state)).toBeNull();
+    await offered.ask();
+    // One message: sent again only under its own request, which the engine knows.
+    expect(new Set(sends().map((frame) => frame.id)).size).toBe(1);
+    expect(persons().map((message) => message.text)).toEqual([MADE_SETUP_ASK]);
   });
 });

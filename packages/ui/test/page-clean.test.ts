@@ -12,12 +12,14 @@ function clean(css: string): { out: string; work: number } {
 }
 
 describe("a page's styles, cleaned", () => {
-  it("keep a data: address, and lose an @import and every other address", () => {
+  it("keep embedded images and local SVG paints, and lose imports and outside addresses", () => {
     expect(
       clean(
         `@import url(https://outside.example/a.css); p { background: url('https://outside.example/b.png') } i { background: URL( "data:image/png;base64,AA==" ) }`,
       ).out,
     ).toBe(` p { background: none } i { background: URL( "data:image/png;base64,AA==" ) }`);
+    const paint = "path { fill: url(#sun); clip-path: url('#ridge') }";
+    expect(clean(paint).out).toBe(paint);
     expect(clean("a { b: url(relative.png) }").out).toBe("a { b: none }");
     // An address that never closes takes the rest of the style with it.
     expect(clean("a { b: url(https://outside.example/c.png; } p { color: red }").out).toBe(

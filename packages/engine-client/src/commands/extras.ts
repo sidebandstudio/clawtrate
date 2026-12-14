@@ -2,16 +2,18 @@
 // output, answered in the shapes a gateway's answers have. Each write held to a stamp is held to it.
 import {
   FILE_SEARCH_WAIT_MS,
+  LabelChangedError,
   MAX_FILE_HITS,
   type FileSearch,
   type StepRead,
 } from "@clawtrate/core";
-import { ITEM_INPUT_MAX_BYTES, type WorkItem } from "@clawtrate/engine/wire";
+import { BOT_LABEL_CHANGED, ITEM_INPUT_MAX_BYTES, type WorkItem } from "@clawtrate/engine/wire";
 import { shownItem } from "../fold/record.ts";
 import { commandArgs } from "../fold/runs.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo, heldToHello } from "./bots.ts";
 import { ReadCutOff } from "../errors.ts";
+import { EngineRefusal } from "../requests.ts";
 import { Dropped, folderRead, holdHere, NotSentOffline, Unanswered, Unsent } from "./work-files.ts";
 
 /**
@@ -38,8 +40,18 @@ export const EXTRA_COMMANDS = {
   /** The engine cleans and cuts the label; the list then shows it as the engine kept it. */
   async setBotLabel(command, { client }) {
     heldTo(client, command.stamp);
-    await client.command("bot.update", { botId: command.botId, label: command.label });
-    const kept = command.label.trim();
+    const { botId, label, seen } = command;
+    // Held to `seen`, the label the field opened on (null for none), as `renameBot` is to its name.
+    const changedSince = () => {
+      const now = client.bot(botId)?.label;
+      if (now !== undefined && now !== seen) throw new LabelChangedError(now);
+    };
+    changedSince();
+    await client.command("bot.update", { botId, label, labelWas: seen }).catch((error: unknown) => {
+      if (error instanceof EngineRefusal && error.reason === BOT_LABEL_CHANGED) changedSince();
+      throw error;
+    });
+    const kept = label.trim();
     return { label: kept === "" ? null : kept, confirmed: true };
   },
   async setReaction(command, { client, mine }) {

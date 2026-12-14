@@ -23,7 +23,9 @@ async function existing(page: Page, claude: string, access = "admin", open = tru
   await expect(settings(page).getByRole("heading", { name: "Accounts", level: 3 })).toBeVisible();
   if (!open) return;
   await settings(page).getByTestId("existing-sign-in").click();
-  await expect(settings(page).getByRole("heading", { name: W.title, level: 3 })).toBeVisible();
+  // Accounts focuses the heading on the next frame. Let navigation finish before
+  // giving the keyboard to the page's own controls.
+  await expect(settings(page).getByRole("heading", { name: W.title, level: 3 })).toBeFocused();
 }
 
 /** The fixture's own hooks this file uses. */

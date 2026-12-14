@@ -386,6 +386,15 @@ export interface TaskChangedFile {
   size: number | null;
 }
 
+/** A change as the record keeps it: by its path in the bot's folder, as `task.files` names it. */
+export interface TaskChange {
+  path: string;
+  kind: TaskChangedFile["change"];
+  outside?: true;
+  /** False when it did not happen: only its file is named. */
+  applied?: false;
+}
+
 /** One entry of a folder in a bot's folder, as `bot.workspace` lists it. A link is never followed. */
 export interface FolderEntry {
   /** What is shown of its name: each control or format character as U+FFFD, cut when long. */
@@ -567,6 +576,9 @@ export interface WorkItem {
    * none for a task started before it kept one (schema 37), or from an engine before this field.
    */
   startedTurnId?: string;
+  /** The message_bot handoff survives the removal of its destination. */
+  messagedBotId?: string;
+  targetState?: "open" | "archived" | "gone";
   /**
    * When the engine recorded the item's first event, running, by its own clock; none on an item
    * first reported already done, or from an engine before it kept one.
@@ -574,6 +586,11 @@ export interface WorkItem {
   startedAt?: number;
   /** When the engine recorded the item no longer running; none while it runs, or from before. */
   endedAt?: number;
+  /**
+   * A file change's files as its last event carried them: while it runs, those it is changing;
+   * once done, what it did. None on any other item, or one kept before the engine kept them.
+   */
+  changes?: TaskChange[];
 }
 
 export interface AgentRequest {
@@ -675,6 +692,10 @@ export type BotFailure = BotErrorCode | "missing" | "interrupted";
 
 /** The line under a bot's name is at most this many characters, as a person sees them. */
 export const BOT_LABEL_MAX_CHARS = 40;
+/** Why `bot.rename` with `was` is refused: the bot's name is no longer the one the field opened on. */
+export const BOT_NAME_CHANGED = "That bot was renamed since its name was read.";
+/** Why `bot.update` with `labelWas` is refused: the label is no longer the one the field opened on. */
+export const BOT_LABEL_CHANGED = "That bot's label changed since it was read.";
 
 /** The largest of the bot's own files that is read or written. */
 export const BOT_FILE_MAX_BYTES = 1024 * 1024;

@@ -88,10 +88,19 @@ describe("the plan", () => {
     // The screenshot fixture loads the engine's wire, so a change to it redraws.
     expect(pr(["packages/engine/src/wire/frames.ts"])).toEqual({ ...engineOnly, visual: true });
     expect(pr(["packages/agents/src/text.ts"])).toEqual({ ...engineOnly, visual: true });
+    for (const pageFile of tracked("packages/engine/pages/*")) {
+      expect(pr([pageFile])).toEqual({ ...engineOnly, visual: true });
+    }
   });
 
   it("runs every job but those its own lists leave out for a shared file", () => {
     expect(pr(["packages/ui/src/Shell.tsx"])).toEqual({
+      ...ALL,
+      macos: false,
+      windows: false,
+      engine: false,
+    });
+    expect(pr(["packages/ui/src/notify.ts"])).toEqual({
       ...ALL,
       macos: false,
       engine: false,
@@ -231,8 +240,9 @@ describe("ci.yml", () => {
   it("runs the engine's suite on its own and the gateway's in a workflow of its own", () => {
     expect(workflow.jobs.e2e).toBeUndefined();
     const runs = (job: string) => workflow.jobs[job]!.steps.map((step) => step.run);
-    expect(runs("e2e-engine")).toContain("pnpm e2e:engine");
-    expect(runs("test")).toContain("pnpm test --shard=${{ matrix.shard }}/8");
+    expect(runs("e2e-engine")).toContain("pnpm e2e:engine --shard=${{ matrix.shard }}/6");
+    expect(runs("test")).toContain("pnpm test ${ENV_UNIT_TESTS//,/ }");
+    expect(runs("test")).toContain("pnpm test --shard=$(( ${{ matrix.shard }} - 1 ))/7");
     expect(Object.keys(workflow.on).sort()).toEqual([
       "merge_group",
       "pull_request",
@@ -240,6 +250,34 @@ describe("ci.yml", () => {
       "workflow_dispatch",
     ]);
     expect(workflow.on.push).toEqual({ branches: ["main", "clawtrate-engine-v2"] });
+  });
+
+  it("runs every OpenClaw- or Chromium-dependent unit test on shard 1", () => {
+    const testJob = workflow.jobs.test as Job & { env?: Record<string, string> };
+    const envTests = new Set(
+      (testJob.env?.ENV_UNIT_TESTS ?? "")
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter(Boolean),
+    );
+    const unitFiles = tracked(
+      "packages/*/test/**/*.test.ts",
+      "tools/*/test/**/*.test.ts",
+      "apps/*/test/**/*.test.ts",
+      "test/**/*.test.ts",
+      "plugins/*/test/**/*.test.ts",
+    );
+    const needsEnv = unitFiles.filter((file) => {
+      if (file === "test/no-machine-openclaw.test.ts" || file === "test/ci-plan.test.ts")
+        return false;
+      const source = readFileSync(join(ROOT, file), "utf8");
+      return (
+        /\b(OPENCLAW_PACKAGE_DIR|CLAWTRATE_PINNED_OPENCLAW)\b/.test(source) ||
+        (/from\s+["']@playwright\/test["']/.test(source) && /\bchromium\b/.test(source)) ||
+        /toHaveScreenshot\(/.test(source)
+      );
+    });
+    expect(needsEnv.filter((file) => !envTests.has(file))).toEqual([]);
   });
 });
 

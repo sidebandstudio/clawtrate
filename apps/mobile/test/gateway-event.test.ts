@@ -301,7 +301,6 @@ function eventInChat(raw: unknown) {
   const component = renderChild(childrenOf(row)[0]!);
   return {
     scroll: scroller!.props,
-    body: body!.props,
     row: row.props,
     event: () => renderChild(component),
     /** Whether Chat's next draw shows Jump to latest. */
@@ -324,7 +323,7 @@ const VIEW = 500;
  * out new content and runs the next frame.
  */
 function inChat(raw: unknown, at: { height: number; offset: number }) {
-  const { scroll, body, row, event, jumpShown } = eventInChat(raw);
+  const { scroll, row, event, jumpShown } = eventInChat(raw);
   const frames: ((time: number) => void)[] = [];
   vi.stubGlobal("requestAnimationFrame", (callback: (time: number) => void) =>
     frames.push(callback),
@@ -347,8 +346,7 @@ function inChat(raw: unknown, at: { height: number; offset: number }) {
 
   scroll.onLayout!(layout(0, VIEW));
   scroll.onContentSizeChange(390, at.height);
-  body.onLayout!(layout(100, at.height - 100));
-  row.onLayout!(layout(1_270, 74));
+  row.onLayout!(layout(1_370, 74));
   sendScroll(at.offset, at.height);
   // The chat opened at its end, where each case puts the reader.
   scrollToEnd.mockClear();
@@ -368,14 +366,14 @@ function openInChat(raw: unknown, at: { height: number; offset: number; added: n
   toggle.props.onPress!({ nativeEvent: {} });
   // A queued event for the old scroll extent still reports where the reader was.
   sendScroll(at.offset, at.height);
-  row.onLayout!(layout(1_270, 74 + at.added));
+  row.onLayout!(layout(1_370, 74 + at.added));
   resize(at.height + at.added);
   const moved = scrollTo.mock.lastCall?.[0].y;
   if (moved !== undefined && moved !== at.offset) sendScroll(moved, at.height + at.added);
 
   const close = (height = at.height) => {
     childrenOf(event())[1]!.props.onPress!({ nativeEvent: {} });
-    row.onLayout!(layout(1_270, 74));
+    row.onLayout!(layout(1_370, 74));
     resize(height);
   };
   return { ...chat, close };

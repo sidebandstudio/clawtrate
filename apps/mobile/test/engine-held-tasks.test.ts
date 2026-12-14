@@ -9,6 +9,7 @@
 // held-tasks.test.ts. Every name and text is invented.
 
 import type { Task } from "@clawtrate/core";
+import { OutcomeUnknownError } from "@clawtrate/engine-client";
 import type * as TaskMenu from "../../../packages/ui/src/task-menu.ts";
 import { isActive } from "../../../packages/ui/src/task-menu.ts";
 import { createElement } from "react";
@@ -160,6 +161,7 @@ beforeEach(() => {
  */
 async function listed(
   options: {
+    onOpenBeside?: (task: Task) => void;
     send?: (chat: EngineChat) => Runtime["send"];
     turns?: ScriptStep[][];
     pace?: ReturnType<typeof paced>;
@@ -183,6 +185,7 @@ async function listed(
         seen: {},
         now: Date.now(),
         openKey: null,
+        onOpenBeside: options.onOpenBeside,
         onBack: () => {},
         onProfile: () => {},
         onOpenTask: () => {},
@@ -379,6 +382,18 @@ const choose = (sheet: Sheet, words: string) =>
     expect(index, words).toBeGreaterThanOrEqual(0);
     sheet.choose(index);
   });
+it("F-553: holding a task offers Open beside and sends no edit", async () => {
+  const onOpenBeside = vi.fn();
+  const { chat, renderer } = await listed({ onOpenBeside });
+  const row = one(renderer, `task-${chat.key}`);
+  expect(row.props.accessibilityActions).toContainEqual({ name: "beside", label: "Open beside" });
+  const sheet = await hold(renderer, chat.key);
+  const before = chat.commands.length;
+  await choose(sheet, "Open beside");
+  expect(chat.commands).toHaveLength(before);
+  expect(onOpenBeside).toHaveBeenCalledExactlyOnceWith(chat.task());
+});
+
 /** A message sent to the task: from this phone's session, or another device's, which opens it. */
 async function working(chat: EngineChat, other?: Peer) {
   const message = {
@@ -575,5 +590,102 @@ describe("Delete and Stop and archive act on the task as the engine lists it now
     await answer("Stop and archive");
     await settle(() => all(renderer, `task-${chat.key}`).length === 0);
     expect(chat.sent("task.archive")).toEqual([{ taskId: chat.key, stop: true }]);
+  });
+});
+
+describe("Pin and Unpin on the engine (F-715)", () => {
+  const rowKeys = (renderer: ReactTestRenderer) =>
+    renderer.root
+      .findAll(
+        (node) =>
+          typeof node.type === "string" &&
+          typeof node.props.testID === "string" &&
+          node.props.testID.startsWith("task-") &&
+          !node.props.testID.startsWith("task-title-") &&
+          !node.props.testID.startsWith("task-time-") &&
+          !node.props.testID.startsWith("task-pin-") &&
+          !node.props.testID.startsWith("task-notice"),
+      )
+      .map((node) => (node.props.testID as string).slice("task-".length));
+
+  it("F-715: pinning an older task moves it first with its pin and accessible label, unpinning puts it back, and a pin from another device shows live", async () => {
+    const { chat, renderer } = await listed();
+    const older = chat.key;
+    let newer = "";
+    await act(async () => {
+      newer = (
+        await chat.session.apply({
+          type: "newTask",
+          botId: chat.botId,
+          label: "Water the beds",
+        })
+      ).key;
+    });
+    await settle(() => rowKeys(renderer).length === 2);
+    expect(rowKeys(renderer)).toEqual([newer, older]);
+    expect(all(renderer, `task-pin-${older}`)).toHaveLength(0);
+    expect(one(renderer, `task-${older}`).props.accessibilityLabel).not.toContain(", pinned");
+
+    // Pin from the hold menu: moves first, shows pin icon, announces and reads ", pinned".
+    const pinSheet = await hold(renderer, older);
+    expect(pinSheet.options.options).toContain("Pin");
+    await choose(pinSheet, "Pin");
+    await settle(() => all(renderer, `task-pin-${older}`).length === 1);
+    expect(chat.sent("task.pin")).toEqual([{ taskId: older, pinned: true }]);
+    expect(rowKeys(renderer)).toEqual([older, newer]);
+    expect(one(renderer, `task-${older}`).props.accessibilityLabel).toContain(", pinned");
+    expect(native.announced).toContain("Pinned Disk space.");
+
+    // Unpin from the hold menu: offers Unpin, removes pin icon, restores recency order.
+    const unpinSheet = await hold(renderer, older);
+    expect(unpinSheet.options.options).toContain("Unpin");
+    await choose(unpinSheet, "Unpin");
+    await settle(() => all(renderer, `task-pin-${older}`).length === 0);
+    expect(chat.sent("task.pin")).toEqual([
+      { taskId: older, pinned: true },
+      { taskId: older, pinned: false },
+    ]);
+    expect(rowKeys(renderer)).toEqual([newer, older]);
+    expect(one(renderer, `task-${older}`).props.accessibilityLabel).not.toContain(", pinned");
+    expect(native.announced).toContain("Unpinned Disk space.");
+
+    // Pinned on another device: updates live on the iPhone without sending from this device.
+    const other = await peer(chat.address);
+    await connected(other.client);
+    await act(async () => {
+      await other.apply({
+        type: "pinTask",
+        key: older,
+        pinned: true,
+        stamp: stamp(other.client),
+      });
+    });
+    await settle(() => all(renderer, `task-pin-${older}`).length === 1);
+    expect(rowKeys(renderer)).toEqual([older, newer]);
+    expect(one(renderer, `task-${older}`).props.accessibilityLabel).toContain(", pinned");
+    expect(chat.sent("task.pin")).toHaveLength(2);
+  });
+
+  it("F-715: a refused pin says why scrubbed of credentials, and a lost answer says it couldn't confirm the change", async () => {
+    const refused = await listed({
+      send: (chat) => (command) =>
+        command.type === "pinTask"
+          ? Promise.reject(new Error(`rejected for ${CREDENTIAL}`))
+          : chat.session.apply(command),
+    });
+    await choose(await hold(refused.renderer, refused.chat.key), "Pin");
+    await settle(() => all(refused.renderer, "task-notice-text").length === 1);
+    expect(notice(refused.renderer)).toBe(`Couldn't pin it. rejected for ${REDACTED}`);
+    expect(all(refused.renderer, `task-pin-${refused.chat.key}`)).toHaveLength(0);
+
+    const lost = await listed({
+      send: (chat) => (command) =>
+        command.type === "pinTask"
+          ? Promise.reject(new OutcomeUnknownError())
+          : chat.session.apply(command),
+    });
+    await choose(await hold(lost.renderer, lost.chat.key), "Pin");
+    await settle(() => all(lost.renderer, "task-notice-text").length === 1);
+    expect(notice(lost.renderer)).toMatch(/^Couldn't confirm the change\. Showing what .+ has\.$/);
   });
 });

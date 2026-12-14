@@ -80,6 +80,7 @@ export function PdfFind({
   useEffect(() => {
     if (!open) return search.stop();
     fieldRef.current?.focus();
+    fieldRef.current?.select();
     if (queryRef.current.trim()) search.run(queryRef.current, setState);
   }, [open, fieldRef, search]);
 

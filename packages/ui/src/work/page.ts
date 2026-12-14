@@ -19,6 +19,9 @@ export const PAGE_POLICY =
 /** Elements taken out whole: each runs, loads, frames or redirects. */
 const REMOVED = [
   "script",
+  // A visual can offer local controls, but never ask for a password or a local file.
+  'input[type="file" i]',
+  'input[type="password" i]',
   // A template's content is a tree of its own that the cleaning's selectors don't reach, and a
   // declarative shadow root would put it in the page: taken out, content and all.
   "template",
@@ -62,7 +65,15 @@ const ADDRESSES = new Set([
 ]);
 
 /** Attributes taken out whatever their value: each names more than one address, or acts. */
-const DROPPED = new Set(["srcset", "imagesrcset", "ping", "download", "target", "formtarget"]);
+const DROPPED = new Set([
+  "autofocus",
+  "srcset",
+  "imagesrcset",
+  "ping",
+  "download",
+  "target",
+  "formtarget",
+]);
 
 /** The work left for one page's cleaning: each character looked at takes one. */
 export type Meter = { left: number };
@@ -76,7 +87,7 @@ const at = (text: string, index: number, word: string) =>
   text.slice(index, index + word.length).toLowerCase() === word;
 
 /**
- * A style with every `@import` and every `url()` that isn't a `data:` address taken out (a
+ * A style with every `@import` and every `url()` that isn't a `data:` address or a local SVG fragment taken out (a
  * `url()` becomes `none`), in one pass: each character is looked at once and never again. A
  * `url(` that never closes takes the rest of the style with it; an `@import` takes everything
  * to its `;`. Escaped forms (`u\rl(`) are the frame policy's to refuse, not this.
@@ -111,10 +122,7 @@ export function cleanStyle(css: string, meter: Meter): string {
         .trim()
         .replace(/^['"]/, "")
         .trimStart();
-      out +=
-        end < css.length && inside.toLowerCase().startsWith("data:")
-          ? css.slice(index, end + 1)
-          : "none";
+      out += end < css.length && keptAddress(inside) ? css.slice(index, end + 1) : "none";
       index = from = Math.min(end + 1, css.length);
       continue;
     }

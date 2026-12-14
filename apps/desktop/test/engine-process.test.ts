@@ -780,4 +780,43 @@ describe("the desktop's runtime on an engine it started", () => {
     await runtime.reattach(engine);
     expect(runtime.client.state.connection.status).toBe("connected");
   });
+
+  it("brought back, a socket that goes before any welcome leaves the client as it was, for the host to dial again", async () => {
+    const engine = await listeningEngine();
+    let drops = 0;
+    const runtime = await startHostRuntime({
+      kind: "desktop",
+      displayName: "Clawtrate Desktop",
+      version: "0.2.0",
+      engine: { ...engine, dropped: () => (drops += 1) },
+    });
+    onTestFinished(() => runtime.stop());
+    const session = runtime.session({});
+    const { gatewayId, target } = runtime.client.state.connection;
+    await session.apply({
+      type: "createBot",
+      name: "Ada",
+      avatar: null,
+      account: null,
+      provider: "codex",
+      model: "",
+      effort: null,
+      stamp: { gatewayId, target },
+    });
+    await until(runtime, (state) => state.bots.length === 1);
+    // Where the host says the engine is now, a socket opens and goes before any welcome.
+    const cutting = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    onTestFinished(() => new Promise<void>((resolve) => cutting.close(() => resolve())));
+    await new Promise((resolve) => cutting.once("listening", resolve));
+    cutting.on("connection", (socket) => socket.terminate());
+    const port = (cutting.address() as { port: number }).port;
+    await expect(runtime.reattach({ ...engine, port })).rejects.toThrow();
+    // Waiting as after a drop, with what it holds: not let go, and the host told to dial again.
+    expect(runtime.client.state.connection.status).toBe("reconnecting");
+    expect(runtime.client.state.bots.map((each) => each.name)).toEqual(["Ada"]);
+    expect(drops).toBeGreaterThan(0);
+    await runtime.reattach(engine);
+    expect(runtime.client.state.connection.status).toBe("connected");
+    expect(runtime.client.state.bots.map((each) => each.name)).toEqual(["Ada"]);
+  });
 });

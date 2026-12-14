@@ -12,7 +12,12 @@ import type {
 } from "@clawtrate/core";
 import { OTHER_WORDS, SavedWait, syncHold, WayInRow } from "./OtherComputer.tsx";
 import { confirmedNow, reconnectHold, type Confirmations } from "./reconnect-hold.ts";
-import { adoptLegacyDraft, perEngineSince, provenLegacyScope } from "./legacy-drafts.ts";
+import {
+  adoptLegacyDraft,
+  draftScopeOf,
+  perEngineSince,
+  provenLegacyScope,
+} from "./legacy-drafts.ts";
 import {
   browserUse,
   cutRow,
@@ -100,6 +105,7 @@ import {
 import { IncompleteCaption, OutgoingBubble, RunEnding, RunReply } from "./LiveTurn.tsx";
 import {
   ActionScope,
+  ReplyUpdates,
   ItemFeed,
   RunFeed,
   RunLine,
@@ -127,6 +133,7 @@ import {
 import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from "./whole-text.tsx";
 import { SentFiles } from "./SentFiles.tsx";
 import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
+import { ReplyFiles, type RequestFile } from "./ReplyFiles.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
@@ -593,6 +600,20 @@ function TranscriptView({
       ]),
     );
   }, [recorded, transcript.runs, task.key, task.botId, task.sessionId, connection]);
+  // An update someone answered or reacted to stays in view. Index these once per
+  // transcript instead of rebuilding the reply thread for each candidate message.
+  const responded = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of transcript.items) {
+      if (item.replyTo) ids.add(item.replyTo.id);
+      for (const block of item.blocks)
+        if (block.kind === "text" && block.replyToId) ids.add(block.replyToId);
+    }
+    for (const pending of transcript.outbox) if (pending.replyToId) ids.add(pending.replyToId);
+    for (const [id, reactions] of Object.entries(transcript.reactions ?? {}))
+      if (reactions.length) ids.add(id);
+    return ids;
+  }, [transcript.items, transcript.outbox, transcript.reactions]);
   // The thread open over the transcript, and what opened it, for focus to go back to.
   const [thread, setThread] = useState<{ messageId: string; from: HTMLElement | null } | null>(
     null,
@@ -779,7 +800,9 @@ function TranscriptView({
     // line, isn't kept), else the first below.
     const turns = following.current
       ? []
-      : [...element.querySelectorAll<HTMLElement>("[data-item][data-words]")];
+      : [...element.querySelectorAll<HTMLElement>("[data-item][data-words]")].filter((node) =>
+          node.checkVisibility(),
+        );
     const at = turns.findIndex((node) => node.getBoundingClientRect().bottom > line + 1);
     const turn =
       at < 0
@@ -884,6 +907,8 @@ function TranscriptView({
     const element = scroller.current;
     if (!element || opensAt === null) return;
     const turn = element.querySelector(`[data-item="${CSS.escape(opensAt.item)}"]`);
+    const fold = turn?.closest<HTMLDetailsElement>(".reply-updates");
+    if (fold) fold.open = true;
     if (turn === null) element.scrollTop = 0;
     else
       element.scrollTop += turn.getBoundingClientRect().top - readingLine(element) - opensAt.offset;
@@ -912,9 +937,23 @@ function TranscriptView({
       );
     }
   };
-  for (const item of items) {
+  // A completed run may have several progress messages before the answer. Only adjacent
+  // rows in the same time block can join. A steer, a timestamp or a model change breaks it.
+  const finished = new Set(
+    commandsShown || thinkingShown
+      ? []
+      : transcript.runs
+          .filter((run) => run.state === "completed" && run.textComplete && !run.error)
+          .map((run) => run.id),
+  );
+  let earlier: TranscriptItem[] = [];
+  for (const [index, item] of items.entries()) {
+    const start = rows.length;
     // A skill note folded into its run's line is drawn there (F-560).
-    if (live.folded.has(item.id)) continue;
+    if (live.folded.has(item.id)) {
+      earlier = [];
+      continue;
+    }
     if (item.role === "user") {
       // What ended the turn before this message sits under that turn: above the time
       // that introduces this message, which is not when that turn's work happened.
@@ -936,6 +975,33 @@ function TranscriptView({
       );
     }
     if (at !== null) previous = at;
+    if (start !== rows.length || earlier.at(-1)?.runId !== item.runId) earlier = [];
+    if (
+      item.role === "assistant" &&
+      item.runId &&
+      finished.has(item.runId) &&
+      !live.echoes.has(item.id) &&
+      !live.incomplete.has(item.id)
+    ) {
+      const next = items[index + 1];
+      if (next?.role === "assistant" && next.runId === item.runId) earlier.push(item);
+      else {
+        if (earlier.length >= 2) {
+          const messages = rows.splice(-earlier.length);
+          rows.push(
+            <ReplyUpdates
+              key={`updates-${item.id}`}
+              earlier={earlier}
+              final={item}
+              responded={responded}
+            >
+              {messages}
+            </ReplyUpdates>,
+          );
+        }
+        earlier = [];
+      }
+    } else earlier = [];
     const updateLine = updateNoticeLine(item, task.key, noticeScope);
     rows.push(
       <CardSlot key={item.id} item={item}>
@@ -1610,6 +1676,7 @@ export function Conversation({
     return host;
   });
   const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const requestFile = useRef<RequestFile>(null);
   const composerPlace = useRef<HTMLDivElement>(null);
   // After a question from the view, the composer has focus once it is back in its place here.
   const focusAfterAsk = useRef(false);
@@ -1698,15 +1765,7 @@ export function Conversation({
     !connection.error &&
     [...confirmations.values()].some((each) => each.engineId === connection.gatewayId);
   const held = task ? (syncHold(connection, task.key, transcript) ?? reconnecting) : null;
-  // Drafts belong to the engine by its verified id, never to its address alone: another engine at
-  // the same address never sees them, and the same engine on another port still does.
-  const engineId = connection.engine === true ? (connection.gatewayId ?? saved?.engineId) : null;
-  const draftScope =
-    connection.engine === true
-      ? engineId
-        ? `engine:${engineId}`
-        : null
-      : (connection.gatewayUrl ?? saved?.url ?? null);
+  const draftScope = draftScopeOf(connection);
   // An older build's draft of this chat, kept under its address, moves to the engine's own scope
   // only where a machine's kept view from before proves whose it is (`provenLegacyScope`); once a
   // chat, before its composer reads its draft.
@@ -2087,7 +2146,14 @@ export function Conversation({
         status={transcript?.status}
         wrap={setTranscriptWrap}
       >
-        {body}
+        <ReplyFiles
+          taskKey={task.key}
+          transcript={transcript}
+          connection={connection}
+          ask={interactive && online && current && !held && !info.readOnly ? requestFile : null}
+        >
+          {body}
+        </ReplyFiles>
       </TaskTranscript>
     );
   }
@@ -2235,6 +2301,7 @@ export function Conversation({
               }}
               onAnnounce={onAnnounce}
               focusRef={fieldRef}
+              requestFile={requestFile}
               holding={held}
             />,
             composerHost,
