@@ -175,7 +175,9 @@ describe("a turn on the machine a bot works on", () => {
       expect.stringContaining("Plan the launch."),
     ]);
     const item = await ask(at.me, "read", "task.item", { taskId: at.taskId, turnId: shown.turns[0]!.id, itemId: "w1" });
-    expect(item.value).toMatchObject({ item: { changes: [{ path: "notes.md", kind: "made" }] } });
+    // Named in the bot's folder there, not as a file outside it.
+    const { changes } = (item.value as { item: { changes: unknown[] } }).item;
+    expect(changes).toEqual([{ path: "notes.md", kind: "made" }]);
 
     // The machine's own folder, environment and sign-in: nothing of the home's.
     const [first] = opened;
