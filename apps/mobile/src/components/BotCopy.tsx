@@ -55,7 +55,6 @@ import {
 } from "../../../../packages/ui/src/bots/file-words.ts";
 import { JOB_PROMPT, jobGiven } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
-import { APP_VERSION } from "../host/index.ts";
 import type { ShareFile, Viewer } from "../host/share.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
@@ -79,6 +78,8 @@ const openedOn = (connection: ConnectionState): ReadStamp => ({
  * in the share sheet. Throws with the words to show.
  */
 export async function shareBot(send: Send, share: ShareFile, botId: string, viewer: Viewer) {
+  // Loaded only now: the host module starts Expo's runtime, which screens drawn alone don't have.
+  const { APP_VERSION } = await import("../host/index.ts");
   const read = await send({ type: "readBotExport", botId });
   const bytes = writeBotFile({
     writtenBy: `Clawtrate ${APP_VERSION}`,
@@ -603,7 +604,13 @@ export function ImportSheet({
     );
   }
   return (
-    <Sheet id="import" title={redact(title)} busy={busy} action={action} onCancel={() => onClose(null)}>
+    <Sheet
+      id="import"
+      title={redact(title)}
+      busy={busy}
+      action={action}
+      onCancel={() => onClose(null)}
+    >
       {body}
     </Sheet>
   );

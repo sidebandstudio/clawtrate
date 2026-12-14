@@ -6880,6 +6880,79 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: F-048 F-049 F-265: on iPhone, a held bot's Duplicate… keeps a refused name with its reason and opens the copy, Share… opens the share sheet with the bot's file, and New bot's Import a bot file… opens the import sheet",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const names = ["Comfrey", "Cicely"];
+      onTestFinished(() => engineRemoveBots(url, credential, [...names, "Comfrey two"]));
+      const [comfrey, cicely] = await engineBots(url, credential, names);
+      const row = { id: `bot-${comfrey}` };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("bot-copy-home", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor(row, 60_000),
+          waitFor({ id: `bot-${cicely}` }, 60_000),
+        ]);
+        await steps("bot-copy-menu", [
+          ...holdUntilShown(row, "Duplicate…", "Hold Comfrey"),
+          see("Share…"),
+        ]);
+        await shoot("bot-copy-menu", "dark");
+        // Another bot's name: the engine's reason under the field, and the name kept.
+        await steps("bot-copy-refused", [
+          tap("Duplicate…"),
+          waitFor({ id: "duplicate-name", text: "Comfrey copy" }, 20_000),
+          typeInto("duplicate-name", "Cicely"),
+          tap({ id: "duplicate-send" }),
+          waitFor(
+            { id: "duplicate-error", text: lit("Another bot is already called Cicely.") },
+            30_000,
+          ),
+          see({ id: "duplicate-name", text: "Cicely" }),
+        ]);
+        await shoot("bot-copy-duplicate-refused", "dark");
+        await steps("bot-copy-made", [
+          typeInto("duplicate-name", "Comfrey two"),
+          notSee({ id: "duplicate-error" }),
+          tap({ id: "duplicate-send" }),
+          waitFor({ id: "title-pill", text: "Comfrey two" }, 60_000),
+        ]);
+        await shoot("bot-copy-opened", "dark");
+        await steps("bot-copy-import", [
+          tap({ id: "back", text: "Back to bots" }),
+          waitFor({ id: "new-bot-open" }, 20_000),
+          tap({ id: "new-bot-open" }),
+          waitFor({ id: "new-bot-import" }, 20_000),
+          tap({ id: "new-bot-import" }),
+          waitFor({ id: "import-choose", text: lit("Choose file…") }, 20_000),
+          see(lit("At most 5 MB. Reading it changes nothing here.")),
+        ]);
+        await shoot("bot-copy-import", "dark");
+        await steps("bot-copy-share", [
+          tap({ id: "import-cancel" }),
+          waitGone({ id: "import-choose" }),
+          waitFor(row, 20_000),
+          ...holdUntilShown(row, "Share…", "Hold Comfrey to share"),
+          tap("Share…"),
+          waitFor("Save to Files", SHARE_SHEET_MS),
+        ]);
+        await shoot("bot-copy-share-sheet", "dark");
+        // Last: on iOS 27 the tap that closes the sheet also reaches Home under it.
+        await steps("bot-copy-share-closed", [
+          ...tapUntilGone({ point: "75%,11%" }, "Save to Files", "Tap outside the share sheet"),
+        ]);
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
     "on the engine: F-673: a bot's whole draft can be copied, discarded and brought back on iPhone",
     { tags: ["engine"] },
     async () => {

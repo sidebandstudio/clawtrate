@@ -111,14 +111,7 @@ export function placeOf(
 export type ArrangementAction = "pin" | "unpin" | "hide" | "unhide";
 export type MoveAction = "move-up" | "move-down";
 export type BotAction =
-  | "new"
-  | "profile"
-  | "copy"
-  | "duplicate"
-  | "share"
-  | ArrangementAction
-  | MoveAction
-  | "section";
+  "new" | "profile" | "copy" | "duplicate" | "share" | ArrangementAction | MoveAction | "section";
 
 /** Whether a choice changes where the bot is shown on Home, which may be this phone's alone. */
 export const arranges = (action: BotAction) =>

@@ -213,7 +213,11 @@ describe("a bot copied, shared and added from a file on iPhone", () => {
     expect(shared[0]!.name).toBe("otto.clawtrate-bot.json");
     const read = readBotFile(shared[0]!.bytes);
     if (!read.ok) throw new Error(read.reason);
-    expect(read.file).toMatchObject({ name: "Otto", writtenBy: "Clawtrate 9.9.9", instructions: {} });
+    expect(read.file).toMatchObject({
+      name: "Otto",
+      writtenBy: "Clawtrate 9.9.9",
+      instructions: {},
+    });
   });
 });
 
@@ -237,7 +241,14 @@ describe("a Clawtrate bot file added on iPhone", () => {
     const pickers = {
       files: async () => ({
         status: "picked",
-        files: [{ uri, name: "wren.clawtrate-bot.json", mimeType: "application/json", bytes: bytes.length }],
+        files: [
+          {
+            uri,
+            name: "wren.clawtrate-bot.json",
+            mimeType: "application/json",
+            bytes: bytes.length,
+          },
+        ],
       }),
       read: async () => Buffer.from(bytes).toString("base64"),
       remove: (each: string) => void removed.push(each),
@@ -245,8 +256,7 @@ describe("a Clawtrate bot file added on iPhone", () => {
     const closed: Array<string | null> = [];
     const renderer = await drawOver(
       chat,
-      (state) =>
-        createElement(ImportSheet, { state, onClose: (open) => void closed.push(open) }),
+      (state) => createElement(ImportSheet, { state, onClose: (open) => void closed.push(open) }),
       { runtime: chat.runtime({ pickers } as never) },
     );
     const before = chat.me.client.state.bots.length;
