@@ -8,6 +8,7 @@ import {
   type Message,
   type Payload,
   type StoredEvent,
+  type TaskChange,
   type TaskLink,
   type Turn,
   type WorkItem,
@@ -476,6 +477,8 @@ export const PROJECT: Record<string, Projector> = {
       title: text(payload, "title"),
       detail: payload.detail ?? null,
       ...startedTask(payload),
+      // As the projector keeps them: an event that carries none leaves the earlier ones.
+      ...(Array.isArray(payload.changes) ? { changes: payload.changes as TaskChange[] } : {}),
     };
     // The times the engine's projector keeps: a start only when first seen running, and the
     // first time it was seen not running.
