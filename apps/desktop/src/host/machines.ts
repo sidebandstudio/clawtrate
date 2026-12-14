@@ -641,16 +641,19 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       refresh();
     }
     let made: ConnectResult | undefined;
+    // A link `ssh` prints after this try settled is never this try's.
+    let trying = true;
     try {
       made = await connect(transport, name, {
         signal,
         onCheck: (page) => {
-          if (signal.aborted) return;
+          if (!trying || signal.aborted) return;
           check = { link: page };
           refresh();
         },
       });
     } finally {
+      trying = false;
       // The try's page ends with it: one left unanswered is said as ended, until the next try.
       if (check !== null) {
         check = made === undefined || made.state === "connected" || signal.aborted ? null : "ended";

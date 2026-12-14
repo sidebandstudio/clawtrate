@@ -222,11 +222,14 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
     [scriptCommand(REMOVE_SCRIPT, [])]: "remove",
   };
   const installing = scriptCommand(INSTALL_SCRIPT, []);
+  /** Each `onCheck` a call was given, as `ssh` could still call it late. */
+  const onChecks: ((link: string) => void)[] = [];
   const transport: Transport = {
     async run(_name, command, options) {
       const step = command.startsWith(installing) ? "install" : named[command];
       if (step === undefined) throw new Error(`the box has no answer for ${command}`);
       calls.push(step);
+      if (options.onCheck) onChecks.push(options.onCheck);
       if (say.down)
         return answer({ code: 255, stderr: "ssh: connect to host box.example port 22: refused\n" });
       switch (step) {
@@ -363,5 +366,5 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
     await forward.front.close();
     forward.end();
   };
-  return { transport, say, calls, codes, devicesAtRemoval, forwards, drop };
+  return { transport, say, calls, codes, devicesAtRemoval, forwards, drop, onChecks };
 }

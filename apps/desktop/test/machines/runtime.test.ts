@@ -503,6 +503,14 @@ describe("a machine reached over SSH", () => {
       await onMachine(runtime);
     });
 
+    it("takes no page `ssh` prints after its try settled", async () => {
+      const { fake, runtime } = await inUse({}, 60_000);
+      expect(fake.onChecks.length).toBeGreaterThan(0);
+      for (const late of fake.onChecks) late("https://login.tailscale.com/a/0late1");
+      expect(checkOf(runtime)).toBeUndefined();
+      expect(runtime.checkLink()).toBeNull();
+    });
+
     it("retires the check when the app switches to this Mac mid-check", async () => {
       const { runtime } = await heldForCheck();
       await answerMachineCommand(

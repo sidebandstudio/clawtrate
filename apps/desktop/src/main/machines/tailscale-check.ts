@@ -15,14 +15,16 @@ export function tailscaleCheck(stderr: string): string | null {
   const at = stderr.lastIndexOf(CHECK_ASKED);
   if (at === -1) return null;
   const rest = stderr.slice(at + CHECK_ASKED.length).replace(/^[ \t]*\r?\n/, "");
-  const link = CHECK_LINK.exec(rest.split(/\r?\n/, 1)[0] ?? "")?.[1];
+  // Only a whole line: a link cut between two reads is not read until its line ends.
+  const line = /^([^\r\n]*)\r?\n/.exec(rest)?.[1];
+  const link = line === undefined ? undefined : CHECK_LINK.exec(line)?.[1];
   return link !== undefined && isTailscaleCheckLink(link) ? link : null;
 }
 
 /**
  * A check page on Tailscale's own sign-in site, written as a URL writes itself: `https:`, the host
- * `login.tailscale.com` exactly, no user, password or port, and a path under `/a/`. The main
- * process asks this again before it opens one.
+ * `login.tailscale.com` exactly, no user, password, port, query or fragment, and a path of `/a/`
+ * and one id of letters, digits, `_` and `-`. The main process asks this again before it opens one.
  */
 export function isTailscaleCheckLink(text: string): boolean {
   if (!URL.canParse(text)) return false;
@@ -34,6 +36,8 @@ export function isTailscaleCheckLink(text: string): boolean {
     url.port === "" &&
     url.username === "" &&
     url.password === "" &&
-    url.pathname.startsWith("/a/")
+    url.search === "" &&
+    url.hash === "" &&
+    /^\/a\/[A-Za-z0-9_-]{1,128}$/.test(url.pathname)
   );
 }

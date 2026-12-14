@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  SSH_CHECK_OPTIONS,
   SSH_FORWARD_OPTIONS,
   SSH_QUIET_OPTIONS,
   SSH_RUN_OPTIONS,
@@ -28,9 +29,11 @@ describe("the options the transport gives ssh", () => {
       "remotecommand=none",
       "controlmaster=no",
       "controlpath=none",
-      "loglevel=info",
+      "loglevel=error",
     ]);
     expect(pairs(SSH_RUN_OPTIONS)).toEqual(["clearallforwardings=yes"]);
+    // Only a call that listens for Tailscale's check lets its banner through.
+    expect(pairs(SSH_CHECK_OPTIONS)).toEqual(["loglevel=info"]);
     expect(pairs(SSH_FORWARD_OPTIONS)).toEqual(["exitonforwardfailure=yes"]);
     // Each `-o` is followed by its value; nothing else stands alone but `-T` and `-N`.
     const all = [

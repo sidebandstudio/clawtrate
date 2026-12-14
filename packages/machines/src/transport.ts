@@ -24,8 +24,9 @@ export interface CallOptions {
   readonly timeoutMs: number;
   /**
    * Called with the link when `ssh` says Tailscale SSH holds the connection for a check in the
-   * browser, as the app's transport reads its banner; from then on the call's time limit is `CHECK_WAIT_MS`. The link is
-   * the caller's to hold for that call only: never logged or kept.
+   * browser, as the app's transport reads its banner. The first one moves the call's time limit to
+   * `CHECK_WAIT_MS` from then, once: a later link never moves it again. Such a call runs `ssh` with
+   * `SSH_CHECK_OPTIONS`. The link is the caller's to hold for that call only: never logged or kept.
    */
   readonly onCheck?: (link: string) => void;
 }
@@ -113,8 +114,7 @@ export const SSH_SAFE_OPTIONS = [
  * - `RemoteCommand=none`: the settings' own remote command never replaces the package's.
  * - `ControlMaster=no`, `ControlPath=none`: a connection of its own, never one shared with a
  *   session the person has open.
- * - `LogLevel=INFO`: `ssh`'s errors, and the server's sign-in banner, reach `stderr`. Tailscale SSH
- *   asks for its check in that banner, which `ssh` drops below INFO.
+ * - `LogLevel=ERROR`: only `ssh`'s errors reach `stderr`.
  */
 export const SSH_QUIET_OPTIONS = [
   "-o",
@@ -139,8 +139,16 @@ export const SSH_QUIET_OPTIONS = [
   "-o",
   "ControlPath=none",
   "-o",
-  "LogLevel=INFO",
+  "LogLevel=ERROR",
 ] as const;
+
+/**
+ * Not shown; first of all, on a call that passes `onCheck` only. `LogLevel=INFO`: the server's
+ * sign-in banner reaches `stderr` too, as Tailscale SSH asks for its check in it and `ssh` drops it
+ * below INFO. `ssh` takes the first value it is given for an option, so this comes before
+ * `SSH_QUIET_OPTIONS`.
+ */
+export const SSH_CHECK_OPTIONS = ["-o", "LogLevel=INFO"] as const;
 
 /**
  * Not shown; on `run` only. `ClearAllForwardings=yes`: no forward the settings name is opened. It

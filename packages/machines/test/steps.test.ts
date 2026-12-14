@@ -474,6 +474,24 @@ describe("connect", () => {
     }
   });
 
+  it("F-716: stops a pairing command left running when the forward ends", async () => {
+    const transport = fakeTransport(connectTable({ stdout: `${RUNNING}\n` }));
+    const run = transport.run.bind(transport);
+    let stopped = false;
+    transport.run = (name, command, options) => {
+      if (command !== PAIR) return run(name, command, options);
+      transport.ending.end({ code: 255 });
+      return new Promise((_, reject) =>
+        options.signal?.addEventListener("abort", () => {
+          stopped = true;
+          reject(options.signal?.reason);
+        }),
+      );
+    };
+    expect(await connect(transport, "box")).toEqual({ state: "connect-failed", at: "forward" });
+    expect(stopped).toBe(true);
+  });
+
   it("runs no pairing command for a forward that had already ended when it was held", async () => {
     for (const how of ["end", "fail"] as const) {
       const transport = fakeTransport(connectTable({ stdout: `${RUNNING}\n` }));

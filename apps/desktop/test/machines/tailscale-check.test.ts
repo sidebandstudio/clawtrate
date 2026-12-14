@@ -24,6 +24,11 @@ const LOOKALIKES = [
   "https://login.tailscale.com/admin/machines",
   "https://login.tailscale.com/a/../admin",
   "https://login.tailscale.com",
+  "https://login.tailscale.com/a/",
+  "https://login.tailscale.com/a/..%2fadmin",
+  "https://login.tailscale.com/a/0example1?next=https://evil.example.invalid",
+  "https://login.tailscale.com/a/0example1#evil",
+  `https://login.tailscale.com/a/${"x".repeat(129)}`,
   "javascript:alert(1)",
   "file:///etc/passwd",
   "",
@@ -56,6 +61,9 @@ describe("F-716: Tailscale SSH's check banner", () => {
       `# Tailscale SSH requires an additional check.\nMore at ${PAGE}\n`,
       `# Tailscale SSH requires an additional check.\n\n# To authenticate, visit: ${PAGE}\n`,
       `# Tailscale SSH requires an additional check.\n# To authenticate, visit: ${PAGE} now\n`,
+      // A link whose line hasn't ended yet, cut between two reads: not read until it has.
+      banner(PAGE).slice(0, -1),
+      banner(PAGE).slice(0, -6),
     ])
       expect(tailscaleCheck(stderr), stderr).toBeNull();
   });

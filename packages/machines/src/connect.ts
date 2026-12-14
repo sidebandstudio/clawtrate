@@ -89,12 +89,18 @@ export async function connect(
     await null;
     if (dropped) return { state: "connect-failed", at: "forward" };
     // Raced against the forward's end. A pairing command left running when the forward ends is
-    // still handled by the race, and its code is dropped.
-    const pair = await Promise.race([
-      box.run(scriptCommand(PAIR_SCRIPT, []), callOptions(PAIR_TIMEOUT_MS, signal, onCheck)),
-      ended,
-    ]);
-    if (pair === null || dropped) return { state: "connect-failed", at: "forward" };
+    // stopped, its code dropped and its rejection handled here.
+    const pairing = stopper(signal);
+    const running = box.run(
+      scriptCommand(PAIR_SCRIPT, []),
+      callOptions(PAIR_TIMEOUT_MS, pairing.signal, onCheck),
+    );
+    running.catch(() => {});
+    const pair = await Promise.race([running, ended]).finally(pairing.release);
+    if (pair === null || dropped) {
+      pairing.stop(new Error("The forward ended."));
+      return { state: "connect-failed", at: "forward" };
+    }
     const paired = isWhole(pair) && pair.code === 0 ? lastJsonObject(pair.stdout) : null;
     const code = typeof paired?.code === "string" ? paired.code : "";
     const expiresAt = typeof paired?.expiresAt === "string" ? paired.expiresAt : "";
@@ -205,6 +211,35 @@ export function isSocketPath(path: unknown): path is string {
       .split("/")
       .every((part) => part !== "" && part !== "." && part !== "..")
   );
+}
+
+/**
+ * A signal that stops when `outer` does or on `stop`, for a call that may be left running;
+ * `release` stops following `outer`.
+ */
+function stopper(outer: StopSignal | undefined) {
+  const listeners = new Set<() => void>();
+  const signal = {
+    aborted: false,
+    reason: undefined as unknown,
+    addEventListener: (_: "abort", listener: () => void) => void listeners.add(listener),
+    removeEventListener: (_: "abort", listener: () => void) => void listeners.delete(listener),
+  };
+  const stop = (reason: unknown) => {
+    if (signal.aborted) return;
+    signal.aborted = true;
+    signal.reason = reason;
+    for (const listener of [...listeners]) listener();
+    listeners.clear();
+  };
+  const followed = () => stop(outer?.reason);
+  outer?.addEventListener("abort", followed, { once: true });
+  if (outer?.aborted) followed();
+  return {
+    signal: signal as StopSignal,
+    stop,
+    release: () => outer?.removeEventListener("abort", followed),
+  };
 }
 
 /** Rejects as an aborted transport call does, with the signal's reason, when it has aborted. */

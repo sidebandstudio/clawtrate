@@ -11,6 +11,7 @@ import {
   ANSWER_LIMIT_BYTES,
   PEERS_LIMIT_BYTES,
   SOCKET_PATH_LIMIT,
+  SSH_CHECK_OPTIONS,
   SSH_FORWARD_OPTIONS,
   SSH_QUIET_OPTIONS,
   SSH_RUN_OPTIONS,
@@ -34,11 +35,27 @@ const CHECK_PAGE = "https://login.tailscale.com/a/0example1";
 const banner = (page: string) =>
   `# Tailscale SSH requires an additional check.\n# To authenticate, visit: ${page}\n`;
 
-function setUp(said: { ssh?: Behaviour; tailscale?: Behaviour } = {}, names?: string[]) {
+function setUp(
+  said: { ssh?: Behaviour; tailscale?: Behaviour } = {},
+  names?: string[],
+  checkWaitMs?: number,
+) {
   const fake = fakes(names);
-  const transport = machineTransport({ env: fake.env(said), home: fake.home, tailscaleApp: null });
+  const transport = machineTransport({
+    env: fake.env(said),
+    home: fake.home,
+    tailscaleApp: null,
+    ...(checkWaitMs === undefined ? {} : { checkWaitMs }),
+  });
   return { fake, transport };
 }
+
+/** Three checks, each with a page of its own, the last after a first check's wait of 2 s. */
+const CHECKS: [number, string][] = [
+  [0, banner("https://login.tailscale.com/a/0example1")],
+  [1_000, banner("https://login.tailscale.com/a/0example2")],
+  [3_500, banner("https://login.tailscale.com/a/0example3")],
+];
 
 describe("run", () => {
   it("starts ssh with the package's options, then --, the name and the command, with no shell", async () => {
@@ -95,6 +112,40 @@ describe("run", () => {
     expect(heard).toEqual([CHECK_PAGE]);
     expect(answer).toMatchObject({ code: 0, stdout: "out", timedOut: false });
     expect(fake.ended()).toEqual([]);
+    // Only a call that listens for a check lets `ssh` print the banner.
+    expect(fake.calls()[0]?.args.slice(0, 2)).toEqual([...SSH_CHECK_OPTIONS]);
+  });
+
+  it("F-716: gives a check's wait once, from the first check, however many pages follow", async () => {
+    const { transport } = setUp({ ssh: { drip: CHECKS, hang: true } }, undefined, 2_000);
+    const heard: string[] = [];
+    const answer = await transport.run("box", "true", {
+      timeoutMs: 500,
+      onCheck: (page) => heard.push(page),
+    });
+    expect(answer).toMatchObject({ code: null, timedOut: true });
+    // The second page is still held for the person; the third came after the wait ended.
+    expect(heard).toEqual([
+      "https://login.tailscale.com/a/0example1",
+      "https://login.tailscale.com/a/0example2",
+    ]);
+  });
+
+  it("F-716: hears a page cut between two reads only once its line has ended", async () => {
+    const whole = banner(CHECK_PAGE);
+    const at = whole.indexOf("0example1") + 3;
+    const { transport } = setUp({
+      ssh: {
+        drip: [
+          [0, whole.slice(0, at)],
+          [400, whole.slice(at)],
+        ],
+        afterMs: 1_000,
+      },
+    });
+    const heard: string[] = [];
+    await transport.run("box", "true", { timeoutMs: 5_000, onCheck: (page) => heard.push(page) });
+    expect(heard).toEqual([CHECK_PAGE]);
   });
 
   it("F-716: hears no lookalike page, and the call's own limit stands", async () => {
@@ -264,6 +315,51 @@ describe("forward", () => {
     });
     expect(heard).toEqual([CHECK_PAGE]);
     if (held.state !== "forwarded") throw new Error(`not forwarded: ${JSON.stringify(held)}`);
+    await held.close();
+  });
+
+  it("F-716: gives a held forward a check's wait once, from the first check", async () => {
+    const { transport } = setUp({ ssh: { drip: CHECKS, hang: true } }, undefined, 2_000);
+    const heard: string[] = [];
+    const held = await transport.forward("box", 18789, {
+      timeoutMs: 500,
+      onCheck: (page) => heard.push(page),
+    });
+    expect(held).toMatchObject({ state: "forward-failed", answer: { timedOut: true } });
+    expect(heard).toEqual([
+      "https://login.tailscale.com/a/0example1",
+      "https://login.tailscale.com/a/0example2",
+    ]);
+  });
+
+  it("F-716: hears no check once the forward is held", async () => {
+    const { fake, transport } = setUp({
+      ssh: { listen: true, drip: [[600, banner(CHECK_PAGE)]] },
+    });
+    const heard: string[] = [];
+    const held = await transport.forward("box", 18789, {
+      timeoutMs: 10_000,
+      onCheck: (page) => heard.push(page),
+    });
+    if (held.state !== "forwarded") throw new Error(`not forwarded: ${JSON.stringify(held)}`);
+    expect(fake.calls()[0]?.args.slice(0, 2)).toEqual([...SSH_CHECK_OPTIONS]);
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    expect(heard).toEqual([]);
+    await held.close();
+  });
+
+  it("F-716: keeps a held forward up however much ssh prints after it", async () => {
+    const { fake, transport } = setUp({
+      ssh: { listen: true, drip: [[400, "x".repeat(ANSWER_LIMIT_BYTES + 4096)]] },
+    });
+    const held = await transport.forward("box", 18789, call);
+    if (held.state !== "forwarded") throw new Error(`not forwarded: ${JSON.stringify(held)}`);
+    let ended = false;
+    void held.ended.then(() => (ended = true));
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    expect(ended).toBe(false);
+    expect(fake.ended()).toEqual([]);
+    await expect(connects(held.socketPath)).resolves.toBe(true);
     await held.close();
   });
 

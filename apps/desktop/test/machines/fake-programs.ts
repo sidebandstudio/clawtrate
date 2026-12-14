@@ -30,6 +30,8 @@ export interface Behaviour {
    * while a server's banner holds the sign-in; with `listen`, listens then.
    */
   afterMs?: number;
+  /** Writes each text to its standard error that many milliseconds after it starts. */
+  drip?: [number, string][];
 }
 
 const SCRIPT = String.raw`
@@ -48,6 +50,7 @@ let input = "";
 process.stdin.on("data", (chunk) => (input += chunk));
 process.stdin.on("end", () => {
   appendFileSync(join(dir, "calls.jsonl"), JSON.stringify({ program, args, input }) + "\n");
+  for (const [ms, text] of said.drip || []) setTimeout(() => process.stderr.write(text), ms);
   if (program === "ssh-keygen") return keygen();
   if (args.includes("-L")) seen();
   if (said.listen) return listen();
