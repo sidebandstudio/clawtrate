@@ -143,7 +143,12 @@ function State({ tone, children }: { tone?: "ok" | "danger"; children: ReactNode
  */
 function listState(machine: Machine, waiting: string | null) {
   if (machine.state === "connected") return <State tone="ok">{W.connectedWord}</State>;
-  if (machine.state === "trying") return <State>{waiting ?? OTHER_WORDS.trying}</State>;
+  if (machine.state === "trying")
+    return waiting === W.notConnected ? (
+      <State tone="danger">{W.notConnected}</State>
+    ) : (
+      <State>{waiting ?? OTHER_WORDS.trying}</State>
+    );
   if (machine.state === "ended") return <State tone="danger">{W.notConnected}</State>;
   return null;
 }

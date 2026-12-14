@@ -23,6 +23,7 @@ import {
   machineView,
   OTHER_WORDS,
   OtherComputerCover,
+  SavedWait,
   WayInRow,
 } from "../src/OtherComputer.tsx";
 import { Settings } from "../src/Settings.tsx";
@@ -331,6 +332,50 @@ describe("Settings › Machines", () => {
       expect(view({ status: "error", error: malformed, retryAt: null }, 0, 0, null, true)).toBe(
         "waiting",
       );
+    });
+
+    it("F-150: says what to do instead when Try now cannot start a fresh connection", () => {
+      const malformed = { code: "MALFORMED", message: "", hint: null };
+      const stopped = {
+        status: "error" as const,
+        error: malformed,
+        retryAt: null,
+        wait: { since: at, failed: 0, stopped: true as const },
+      };
+      expect(view(stopped, 0, 0)).toBe("stopped");
+      expect(view(stopped, 0, 0, null, true)).toBe("stopped");
+      expect(loadingWord("stopped")).toBe("Not connected");
+
+      const connection = studio(stopped);
+      const cover = unescape(
+        renderToStaticMarkup(
+          createElement(BridgeProvider, {
+            bridge: bridgeOf({ ...initialState, connection }),
+            children: createElement(OtherComputerCover, {
+              state: { connection, discovery: initialState.discovery },
+            }),
+          }),
+        ),
+      );
+      expect(cover).toContain(">Couldn't connect to studio.<");
+      expect(cover).toContain("Remove it and add it again with a new setup code.");
+      expect(cover).not.toContain(">Try now<");
+
+      const savedWait = unescape(
+        renderToStaticMarkup(
+          createElement(BridgeProvider, {
+            bridge: bridgeOf({ ...initialState, connection }),
+            children: createElement(SavedWait, { connection }),
+          }),
+        ),
+      );
+      expect(savedWait).toContain(
+        "Couldn't connect to studio. Remove it and add it again with a new setup code.",
+      );
+      expect(savedWait).not.toContain(">Try now<");
+
+      const list = computerSection(connection);
+      expect(list).toContain(">Not connected<");
     });
 
     it("gives the rail's foot the wait's word: connecting, then reconnecting, then connected", () => {

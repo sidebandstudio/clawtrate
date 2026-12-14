@@ -203,7 +203,12 @@ export type ConnectionState = {
 };
 
 /** A wait for another machine's engine (`ConnectionState.wait`). */
-export type MachineWait = { since: number; failed: number };
+export type MachineWait = {
+  since: number;
+  failed: number;
+  /** Try now could not start a fresh connection (saved details gone, or refused for good). */
+  stopped?: true;
+};
 
 /** A kept view of another machine's engine, shown until its live one (`ConnectionState.saved`). */
 export type SavedMark = {

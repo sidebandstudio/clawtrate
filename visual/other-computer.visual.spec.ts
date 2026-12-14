@@ -198,6 +198,29 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `other-computer-loading-trying-dark-${size.name}.png`);
     });
 
+    test("F-150: when Try now cannot start a fresh connection, it says to remove and add it again", async ({
+      page,
+    }) => {
+      await open(
+        page,
+        {
+          status: "error",
+          error: { code: "MALFORMED", message: "", hint: null },
+          retryAt: null,
+          wait: { ...wait(0, 0), stopped: true },
+        },
+        false,
+      );
+      const screen = await loading(
+        page,
+        "Couldn't connect to studio.",
+        "Remove it and add it again with a new setup code.",
+        "Not connected",
+      );
+      await expect(screen.getByRole("button")).toHaveCount(0);
+      await picture(page, `other-computer-stopped-dark-${size.name}.png`);
+    });
+
     test("F-150: an open chat stays through a later reconnect: no cover over it", async ({
       page,
     }) => {
