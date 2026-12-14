@@ -37,6 +37,9 @@ export const CODE_PATTERN = /^[A-Z2-7]{20}$/;
 export const EXPIRES_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 /**
+ * `onCheck` hears each page Tailscale SSH asks the person to verify at, and null once the step
+ * that asked has come through, as its check was answered.
+ *
  * An abort, at any point, rejects with the signal's reason, as the transport's calls do; except
  * that when the forward dropped as well and that is seen first, the answer is `connect-failed` at
  * `forward`. Either way the forward is closed and no code is returned. A forward that ends before
@@ -45,7 +48,7 @@ export const EXPIRES_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 export async function connect(
   transport: Transport,
   name: string,
-  options: { signal?: StopSignal; onCheck?: (link: string) => void } = {},
+  options: { signal?: StopSignal; onCheck?: (link: string | null) => void } = {},
 ): Promise<ConnectResult> {
   const { signal, onCheck } = options;
   const box = boxNamed(transport, name);
@@ -68,9 +71,12 @@ export async function connect(
   }
   const version = typeof said.version === "string" && isVersion(said.version) ? said.version : null;
 
-  // The forward first: a code is made only for a connection that is there to use it.
+  // The forward first: a code is made only for a connection that is there to use it. A check
+  // `status` asked for was answered, as it came through.
+  onCheck?.(null);
   const forward = await box.forward(enginePort, callOptions(FORWARD_TIMEOUT_MS, signal, onCheck));
   if (forward.state !== "forwarded") return { state: "connect-failed", at: "forward" };
+  onCheck?.(null);
 
   // Set once `ended` settles, either way: a forward that ended is never handed on.
   let dropped = false;

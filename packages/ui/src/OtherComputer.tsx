@@ -253,9 +253,10 @@ const CheckPrompt = createContext<{ show: () => void; again: () => void }>({
 });
 
 /**
- * Holds Tailscale's check prompt for the window. It opens by itself the first time a wait for the
- * machine meets a check, and not again in that wait: a retry's check is in the status line, which
- * opens it. It closes once no check is there: connected, a new try, or another machine.
+ * Holds Tailscale's check prompt for the window. It opens by itself once for each of the check's
+ * keys: once in a wait for the machine, so a retry's check is only in the status line, which opens
+ * it; once for each Add or Connect again. It closes once no check is there: connected, a new try,
+ * or another machine.
  */
 export function TailscaleCheckProvider({
   connection,
@@ -266,14 +267,12 @@ export function TailscaleCheckProvider({
 }) {
   const bridge = useBridge();
   const check = connection.machine?.check;
-  const since = connection.wait?.since;
-  const name = connection.machine?.kept?.name;
   const [open, setOpen] = useState(false);
   const [opened, setOpened] = useState<number | null>(null);
   // Set while drawing, as state that follows the connection is.
   if (check === undefined && open) setOpen(false);
-  if (check === "waiting" && since !== undefined && opened !== since) {
-    setOpened(since);
+  if (check?.state === "waiting" && opened !== check.key) {
+    setOpened(check.key);
     setOpen(true);
   }
   const prompt = useMemo(
@@ -290,10 +289,10 @@ export function TailscaleCheckProvider({
   return (
     <CheckPrompt.Provider value={prompt}>
       {children}
-      {open && check !== undefined && name !== undefined && (
+      {open && check !== undefined && (
         <TailscaleCheckSheet
-          name={name}
-          check={check}
+          name={check.name}
+          check={check.state}
           onVerify={() => {
             void bridge.send({ type: "machineVerify" });
             setOpen(false);
@@ -357,14 +356,21 @@ export function TailscaleCheckSheet({
 /** The machine's status line and its button while Tailscale's check holds its try; else null. */
 type CheckLine = { line: string; label: string; press: () => void };
 
-function useCheckLine(connection: ConnectionState): CheckLine | null {
+function useCheckLine(connection: ConnectionState | undefined): CheckLine | null {
   const { show, again } = useContext(CheckPrompt);
-  const check = connection.machine?.check;
+  const check = connection?.machine?.check;
   if (check === undefined) return null;
-  const name = connection.otherComputer?.name ?? machineName(connection);
-  return check === "waiting"
-    ? { line: MACHINES_WORDS.checkWaiting(name), label: MACHINES_WORDS.verifyShow, press: show }
-    : { line: MACHINES_WORDS.checkEnded(name), label: MACHINES_WORDS.checkAgain, press: again };
+  return check.state === "waiting"
+    ? {
+        line: MACHINES_WORDS.checkWaiting(check.name),
+        label: MACHINES_WORDS.verifyShow,
+        press: show,
+      }
+    : {
+        line: MACHINES_WORDS.checkEnded(check.name),
+        label: MACHINES_WORDS.checkAgain,
+        press: again,
+      };
 }
 
 /**
@@ -838,22 +844,25 @@ function LoadingBots({
 /**
  * Panel 8: that engine let this computer go. A machine added over SSH (`ssh`) connects again by
  * itself while it is the one in use (`again`); one added with a code takes a new code. `cover` as
- * above.
+ * above. While Tailscale's check holds Connect again's try (`connection`), it says so, with Verify.
  */
 export function EndedCard({
   other,
   cover = false,
   ssh = false,
   again = true,
+  connection,
 }: {
   other: Pick<OtherComputer, "name" | "here">;
   cover?: boolean;
   ssh?: boolean;
   again?: boolean;
+  connection?: ConnectionState;
 }) {
   const main = useFocusOnShow(cover);
   const bridge = useBridge();
   const open = useOpenOtherComputer();
+  const checked = useCheckLine(connection);
   return (
     <div className="facts settings-card" data-testid="other-ended">
       <div className="settings-card-row">
@@ -861,19 +870,22 @@ export function EndedCard({
           <span className="settings-card-title other-wrap">
             {OTHER_WORDS.ended(other.here, other.name)}
           </span>
-          <small>{ssh ? MACHINES_WORDS.endedLine : OTHER_WORDS.endedLine}</small>
+          <small>{checked?.line ?? (ssh ? MACHINES_WORDS.endedLine : OTHER_WORDS.endedLine)}</small>
         </span>
       </div>
-      {again && (
+      {(again || checked !== null) && (
         <div className="settings-card-row other-actions">
           <button
             type="button"
             className="button"
             data-variant="primary"
             ref={main}
-            onClick={() => (ssh ? void bridge.send({ type: "machineConnectAgain" }) : open())}
+            onClick={
+              checked?.press ??
+              (() => (ssh ? void bridge.send({ type: "machineConnectAgain" }) : open()))
+            }
           >
-            {ssh ? MACHINES_WORDS.connectAgain : OTHER_WORDS.pasteCode}
+            {checked?.label ?? (ssh ? MACHINES_WORDS.connectAgain : OTHER_WORDS.pasteCode)}
           </button>
         </div>
       )}
@@ -982,7 +994,12 @@ export function OtherComputerCover({
     <div className="other-screen" data-testid="other-screen">
       {view === "ended" ? (
         <div className="other-screen-card">
-          <EndedCard other={other} cover ssh={connection.machine?.kept?.current === true} />
+          <EndedCard
+            other={other}
+            cover
+            ssh={connection.machine?.kept?.current === true}
+            connection={connection}
+          />
         </div>
       ) : (
         <LoadingBots

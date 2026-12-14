@@ -23,7 +23,7 @@ type Fixture = {
  */
 async function machine(page: Page, check: "waiting" | "ended" | null) {
   await page.evaluate(
-    ({ key, check, wait, at }) => {
+    ({ key, check, wait, at, since }) => {
       const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
       fixture.setState((state) => ({
         ...state,
@@ -44,7 +44,7 @@ async function machine(page: Page, check: "waiting" | "ended" | null) {
           machine: {
             kept: { name: "studio", current: true, revoked: false, removal: null },
             run: null,
-            ...(check === null ? {} : { check }),
+            ...(check === null ? {} : { check: { state: check, name: "studio", key: since } }),
           },
         },
       }));
@@ -53,6 +53,7 @@ async function machine(page: Page, check: "waiting" | "ended" | null) {
       key: KEY,
       check,
       wait: { since: NOW.getTime() - 20_000, failed: 0 },
+      since: NOW.getTime() - 20_000,
       at: NOW.getTime() - 5 * 60_000,
     },
   );
@@ -76,6 +77,35 @@ const sent = (page: Page, type: BridgeCommand["type"]) =>
     type,
   );
 
+/**
+ * This Mac's own bots while an Add of studio over SSH is at its Connect step (nothing kept yet, no
+ * wait), or while Connect again tries studio after it let this Mac go: Tailscale's check holds
+ * that try.
+ */
+async function pressed(page: Page, how: "add" | "again") {
+  await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected`);
+  await page.evaluate(
+    ({ how, key }) => {
+      const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+      fixture.setState((state) => ({
+        ...state,
+        connection: {
+          ...state.connection,
+          machine: {
+            kept:
+              how === "add"
+                ? null
+                : { name: "studio", current: false, revoked: true, removal: null },
+            run: { name: "studio", step: "connect", status: "running", results: {} },
+            check: { state: "waiting", name: "studio", key },
+          },
+        },
+      }));
+    },
+    { how, key: NOW.getTime() },
+  );
+}
+
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`Tailscale's check at ${size.name}`, () => {
     test.use(contextFor(size));
@@ -92,6 +122,24 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(dialog.getByRole("button")).toHaveText(["Later", "Verify with Tailscale"]);
       await expect(page.getByTestId("tailscale-check")).toHaveCount(1);
       await picture(page, `tailscale-check-dark-${size.name}.png`);
+    });
+
+    test("F-716: a check at Add's Connect step opens the prompt, naming the machine", async ({
+      page,
+    }) => {
+      await pressed(page, "add");
+      const dialog = prompt(page);
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole("heading")).toHaveText(TITLE);
+      await expect(dialog.getByRole("button")).toHaveText(["Later", "Verify with Tailscale"]);
+      await picture(page, `tailscale-check-add-dark-${size.name}.png`);
+      await dialog.getByRole("button", { name: "Verify with Tailscale" }).click();
+      expect(await sent(page, "machineVerify")).toBe(1);
+    });
+
+    test("F-716: a check during Connect again opens the prompt, with no wait", async ({ page }) => {
+      await pressed(page, "again");
+      await expect(prompt(page).getByRole("heading")).toHaveText(TITLE);
     });
 
     test("F-716: Later closes it, a retry's check never opens it again, and the status line does", async ({

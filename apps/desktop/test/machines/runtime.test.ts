@@ -431,12 +431,12 @@ describe("a machine reached over SSH", () => {
       await session.apply({ type: "retry" });
       await until(
         made.runtime.client.store,
-        (state) => state.connection.machine?.check === "waiting",
+        (state) => state.connection.machine?.check?.state === "waiting",
       );
       return { ...made, session, answered };
     }
     const checkOf = (runtime: Awaited<ReturnType<typeof app>>) =>
-      runtime.client.state.connection.machine?.check;
+      runtime.client.state.connection.machine?.check?.state;
     const statusCalls = (fake: ReturnType<typeof boxTransport>) =>
       fake.calls.filter((call) => call === "status").length;
 
@@ -475,7 +475,7 @@ describe("a machine reached over SSH", () => {
         runtime.client.store,
         (state) => state.connection.wait?.failed === 1 && state.connection,
       );
-      expect(failed.machine?.check).toBe("ended");
+      expect(failed.machine?.check?.state).toBe("ended");
       expect(runtime.checkLink()).toBeNull();
       const opened: string[] = [];
       await answerMachineCommand(
@@ -495,12 +495,73 @@ describe("a machine reached over SSH", () => {
       const stop = runtime.client.store.subscribe(() => seen.push(checkOf(runtime)));
       onTestFinished(stop);
       await session.apply({ type: "retry" });
-      await until(runtime.client.store, (state) => state.connection.machine?.check === "waiting");
+      await until(
+        runtime.client.store,
+        (state) => state.connection.machine?.check?.state === "waiting",
+      );
       expect(seen.indexOf(undefined)).toBeGreaterThan(-1);
       expect(seen.indexOf(undefined)).toBeLessThan(seen.lastIndexOf("waiting"));
       expect(runtime.checkLink()).toBe(next);
       again.resolve("approved");
       await onMachine(runtime);
+    });
+
+    it("names the machine during its first Add, and keys the prompt on that try", async () => {
+      const { fake, runtime } = await added();
+      const answered = Promise.withResolvers<"approved" | "expired">();
+      fake.say.check = { link: PAGE, answered: answered.promise };
+      runtime.add("box");
+      const asked = await until(
+        runtime.client.store,
+        (state) => state.connection.machine?.check?.state === "waiting" && state.connection,
+      );
+      // Nothing is kept yet and there is no wait: the check itself names the machine.
+      expect(asked.machine?.kept).toBeNull();
+      expect(asked.wait).toBeUndefined();
+      expect(asked.machine?.check).toMatchObject({ name: "box", key: expect.any(Number) });
+      expect(runtime.checkLink()).toBe(PAGE);
+      answered.resolve("approved");
+      expect((await ended(runtime)).status).toBe("done");
+      expect(checkOf(runtime)).toBeUndefined();
+    });
+
+    it("gives Connect again on a revoked machine a prompt of its own, beside the wait's", async () => {
+      const { box, fake, runtime } = await inUse({}, 50);
+      const [device] = await box.devices();
+      await fake.drop();
+      await box.owner.call("device.revoke", { deviceId: device!.id });
+      await until(
+        runtime.client.store,
+        (state) => state.connection.machine?.kept?.revoked === true,
+      );
+      const answered = Promise.withResolvers<"approved" | "expired">();
+      fake.say.check = { link: PAGE, answered: answered.promise };
+      runtime.connectAgain();
+      const asked = await until(
+        runtime.client.store,
+        (state) => state.connection.machine?.check?.state === "waiting" && state.connection,
+      );
+      expect(asked.wait).toBeUndefined();
+      expect(asked.machine?.check?.name).toBe("box");
+      answered.resolve("approved");
+      await onMachine(runtime);
+      expect(checkOf(runtime)).toBeUndefined();
+    });
+
+    it("clears a check once its step came through, and never says a later failure ended it", async () => {
+      const { fake, runtime, answered } = await heldForCheck();
+      const atForward: unknown[] = [];
+      fake.transport.forward = async () => {
+        atForward.push(checkOf(runtime), runtime.checkLink());
+        return {
+          state: "forward-failed",
+          answer: { code: 255, stdout: "", stderr: "", timedOut: false, cut: false },
+        };
+      };
+      answered.resolve("approved");
+      await until(runtime.client.store, (state) => state.connection.wait?.failed === 1);
+      expect(atForward).toEqual([undefined, null]);
+      expect(checkOf(runtime)).toBeUndefined();
     });
 
     it("takes no page `ssh` prints after its try settled", async () => {

@@ -11,6 +11,7 @@ import type { LanState, PhoneJoined } from "./phone-wifi.ts";
 import {
   MAX_MACHINE_RESULTS_CHARS,
   type KeptMachineState,
+  type MachineCheck,
   type MachineRun,
   type MachineState,
 } from "./ssh-machines.ts";
@@ -1065,7 +1066,7 @@ const connection = object<ConnectionState>()({
       status: ENUM,
       results: json(MAX_MACHINE_RESULTS_CHARS),
     }),
-    check: ENUM,
+    check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER }),
   }),
   sendLimits: object<SendLimits>()({
     imageBytes: NUMBER,

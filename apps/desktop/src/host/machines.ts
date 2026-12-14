@@ -315,10 +315,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /** Counts each stop of the reconnect, so a try waiting for the fence knows it was stopped. */
   let retryStops = 0;
   /**
-   * Tailscale holds the try under way for a check in the browser (its page, held here only for that
-   * try), or the last try ended with one unanswered. The next try, a switch or a quit retires it.
+   * Tailscale holds the try under way, on the machine `name`, for a check in the browser: its page,
+   * held here only for that try; or null once the try ended with it unanswered. `key` is when the
+   * windows' prompt opens by itself again. The next try, a switch or a quit retires it.
    */
-  let check: { link: string } | "ended" | null = null;
+  let check: { name: string; key: number; link: string | null } | null = null;
   /** The ids of the codes made here for a phone, and of the phones that joined with them. */
   const phoneCodes = new Set<string>();
   const phonesJoined = new Set<string>();
@@ -346,7 +347,15 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         : {
             kept: kept && { name: kept.name, current: kept.current, revoked, removal },
             run,
-            ...(check === null ? {} : { check: check === "ended" ? check : ("waiting" as const) }),
+            ...(check === null
+              ? {}
+              : {
+                  check: {
+                    state: check.link === null ? ("ended" as const) : ("waiting" as const),
+                    name: check.name,
+                    key: check.key,
+                  },
+                }),
           };
     if (!using()) {
       const state = savedOver(computers.client.state, false);
@@ -641,22 +650,29 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       refresh();
     }
     let made: ConnectResult | undefined;
+    // The prompt opens by itself once a key: tries by themselves share their wait's, a press (Add,
+    // Connect again) has its own.
+    const key = why === "auto" ? waitSince : Date.now();
     // A link `ssh` prints after this try settled is never this try's.
     let trying = true;
     try {
       made = await connect(transport, name, {
         signal,
+        // null: the step that asked came through, so its check was answered.
         onCheck: (page) => {
-          if (!trying || signal.aborted) return;
-          check = { link: page };
+          if (!trying || signal.aborted || (page === null && check === null)) return;
+          check = page === null ? null : { name, key, link: page };
           refresh();
         },
       });
     } finally {
       trying = false;
-      // The try's page ends with it: one left unanswered is said as ended, until the next try.
+      // The try's page ends with it: one still unanswered is said as ended, until the next try.
       if (check !== null) {
-        check = made === undefined || made.state === "connected" || signal.aborted ? null : "ended";
+        check =
+          made === undefined || made.state === "connected" || signal.aborted
+            ? null
+            : { name, key, link: null };
         refresh();
       }
     }
@@ -1152,7 +1168,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       return closed;
     },
     paired: () => computers.paired(),
-    checkLink: () => (check === null || check === "ended" ? null : check.link),
+    checkLink: () => check?.link ?? null,
     devicesOn: () => (using() ? { client: client!, self: kept!.device.id } : computers.devicesOn()),
     async close() {
       closed = true;

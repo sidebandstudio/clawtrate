@@ -277,7 +277,7 @@ describe("Settings › Machines", () => {
     const machine = (check: "waiting" | "ended") => ({
       kept: { name: "studio", current: true, revoked: false, removal: null },
       run: null,
-      check,
+      check: { state: check, name: "studio", key: 1 },
     });
     const drawn = (connection: ConnectionState) =>
       [
@@ -301,6 +301,17 @@ describe("Settings › Machines", () => {
       expect(html).toContain(">Verify<");
       expect(html).not.toContain("login.tailscale.com");
     }
+    // Connect again on a machine that let this one go: the ended card says the check, with Verify.
+    const revoked = drawn(
+      studio({
+        status: "error",
+        error: { code: "DEVICE_SESSION_ENDED", message: "", hint: null },
+        machine: machine("waiting"),
+      }),
+    )[0]!;
+    expect(revoked).toContain("Tailscale needs you to verify access to studio.");
+    expect(revoked).toContain(">Verify<");
+    expect(revoked).not.toContain(">Connect again<");
     for (const html of drawn(studio({ status: "connecting", wait, machine: machine("ended") }))) {
       expect(html).toContain("Tailscale's check for studio ended");
       expect(html).toContain(">Try again<");
