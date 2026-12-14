@@ -134,10 +134,11 @@
   const measure = () => {
     if (!worker || !nodes.size) return;
     const rect = body.getBoundingClientRect();
-    const height = Math.min(
-      16000,
-      Math.max(80, Math.ceil(rect.bottom + parseFloat(getComputedStyle(body).marginBottom || "0"))),
-    );
+    const full = Math.ceil(rect.bottom + parseFloat(getComputedStyle(body).marginBottom || "0"));
+    // The frame is made as tall as its page, so it scrolls only past the limit. A scrollbar
+    // that takes room would narrow the page and change the height being measured.
+    document.documentElement.style.overflowY = full > 16000 ? "auto" : "";
+    const height = Math.min(16000, Math.max(80, full));
     const wide = document.documentElement.scrollWidth > innerWidth + 1;
     if (height !== lastHeight || lastWide !== wide || !ready) {
       if (++resizes > 45) return stop("Avoid viewport-relative or animated page heights.");

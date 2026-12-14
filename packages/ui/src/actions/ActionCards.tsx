@@ -153,6 +153,7 @@ function Detail({
   return (
     <span className="action-detail" data-tone={tone ?? undefined}>
       {text ? <span className={mono ? "mono" : undefined}>{text}</span> : null}
+      {text && exit ? " " : null}
       {exit ? <span className="action-exit">{exit}</span> : null}
     </span>
   );
@@ -192,14 +193,17 @@ function LineSummary({
 }) {
   return (
     <summary aria-label={spoken} title={title} onClick={keepWhenSelecting}>
-      <span className="action-sentence">
-        <span className="action-verb">{verb}</span>{" "}
-        <span className="action-what">
-          {working ? <Glyph state="working" /> : <KindIcon icon={icon} />}
-          {object ? <span className="action-object">{object}</span> : null}
-        </span>
+      {/* One run of text in a narrow command card, "Ran cat AGENTS.md"; elsewhere two cells. */}
+      <span className="action-line">
+        <span className="action-sentence">
+          <span className="action-verb">{verb}</span>{" "}
+          <span className="action-what">
+            {working ? <Glyph state="working" /> : <KindIcon icon={icon} />}
+            {object ? <span className="action-object">{object}</span> : null}
+          </span>
+        </span>{" "}
+        <Detail text={detail} mono={mono} {...(exit ? { exit } : {})} tone={detailTone ?? null} />
       </span>
-      <Detail text={detail} mono={mono} {...(exit ? { exit } : {})} tone={detailTone ?? null} />
       <span className="action-state" data-tone={stateTone}>
         {state}
       </span>
@@ -618,6 +622,7 @@ export function ActionGroup({ members, revision }: { members: FeedMember[]; revi
         data-status={line.outcome}
         data-problem={line.problem ?? undefined}
         data-call={first}
+        data-command={line.command !== undefined ? "" : undefined}
         id={actionDomId(first)}
         data-testid="tool-call"
       >

@@ -74,8 +74,6 @@ export type ComputerTabProps = {
   onShowQuestion: (questionId?: string) => void;
   /** Absent on a host pinned to the read tier: it never asks for more access. */
   onRequestAccess: (() => void) | null;
-  /** Settings, on Machines, where a node's settings are; absent where there is no Settings. */
-  onOpenMachines?: (() => void) | undefined;
 };
 
 export function ComputerTab(props: ComputerTabProps) {
