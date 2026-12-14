@@ -29,7 +29,7 @@
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
@@ -99,8 +99,7 @@
     - button "Back to this task's files"
     - heading "lake-and-ridge-field-guide.pdf" [level=3]
     - button "About lake-and-ridge-field-guide.pdf"
-    - text: Page
-    - textbox "Page of 40": "20"
+    - textbox "Go to page": "20"
     - text: of 40
     - button "Find in this file"
     - button "Download lake-and-ridge-field-guide.pdf"

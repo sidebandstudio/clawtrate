@@ -39,14 +39,16 @@ describe("the e2e shard lists", () => {
       console.log(`In no list yet, so on the last e2e runner: ${left.join(", ")}`);
   });
 
-  it.each([
-    ["ci.yml", "macos"],
-    ["openclaw-latest.yml", "report"],
-  ])("are the ones %s's e2e job runs, one runner each", (workflow, next) => {
+  it("are the ones e2e-gateway.yml's e2e job runs, one runner each", () => {
     const lists = shardLists(E2E);
     expect(lists.map((list) => list.name)).toEqual(lists.map((_, i) => `${i + 1}.txt`));
-    const yml = readFileSync(new URL(`../.github/workflows/${workflow}`, import.meta.url), "utf8");
-    const job = yml.slice(yml.indexOf("\n  e2e:\n"), yml.indexOf(`\n  ${next}:\n`));
+    const yml = readFileSync(
+      new URL("../.github/workflows/e2e-gateway.yml", import.meta.url),
+      "utf8",
+    );
+    const start = yml.indexOf("\n  e2e:\n");
+    expect(start).toBeGreaterThan(-1);
+    const job = yml.slice(start);
     expect(job).toContain(`shard: [${lists.map((_, i) => i + 1).join(", ")}]`);
     expect(job).toContain(
       'node e2e/shards.ts ${{ matrix.shard }} | tee "$RUNNER_TEMP/e2e-shard.txt"',

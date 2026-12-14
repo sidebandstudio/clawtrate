@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
+import type { UpdateTrack } from "@clawtrate/core";
 import { buildAddressProblem } from "../src/main/update/address.ts";
+import { versionTrack, type Version } from "../src/main/update/version.ts";
 import { updateDefines, type Env } from "./update-defines.ts";
 
 export function localFeedAddress(text: string) {
@@ -42,4 +44,18 @@ export function compiledAddresses(track: string, env: Env) {
   const pair = selected && feedAddresses(track, selected, other ?? undefined);
   if (!pair) throw new Error("Expected canonical, distinct track feed addresses.");
   return pair;
+}
+
+/**
+ * The track a build of `version` is for, by the app's own rule for the track it
+ * runs on (DesktopUpdateService.start): three numbers with only the Beta feed
+ * are a Beta build, as every beta from `0.2.0` on is; otherwise the version's
+ * shape names it.
+ */
+export function buildTrack(version: Version, env: Env): UpdateTrack {
+  const defs = updateDefines(env, new Date());
+  const onlyBeta =
+    JSON.parse(defs.__CLAWTRATE_UPDATE_FEED__!) === null &&
+    JSON.parse(defs.__CLAWTRATE_NIGHTLY_UPDATE_FEED__!) !== null;
+  return version.length === 3 && onlyBeta ? "nightly" : versionTrack(version);
 }

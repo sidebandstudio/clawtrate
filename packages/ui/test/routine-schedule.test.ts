@@ -7,7 +7,6 @@ import {
   occurrences,
   runOutcome,
   scheduleWords,
-  triggerWords,
   wallMinutes,
   when,
   zonedTime,
@@ -214,22 +213,6 @@ describe("F-197: occurrences", () => {
     expect(occurrences(zoneless, ...week)).toEqual([zoneless.nextRunAt]);
     const gated = routine({ gated: true });
     expect(occurrences(gated, ...week)).toEqual([gated.nextRunAt]);
-  });
-});
-
-describe("F-188: what starts a routine", () => {
-  it("is its schedule, its schedule then a check, or another kind of trigger, by what the gateway says", () => {
-    expect(triggerWords(routine())).toBe("Its schedule only.");
-    expect(triggerWords(routine({ schedule: schedule({ kind: "every", everyMs: 60_000 }) }))).toBe(
-      "Its schedule only.",
-    );
-    expect(triggerWords(routine({ gated: true }))).toBe(
-      "Its schedule, then a check or spacing set on it.",
-    );
-    for (const name of ["on-exit", "stream"])
-      expect(triggerWords(routine({ schedule: schedule({ kind: "other", name }) }))).toBe(
-        `The gateway's "${name}" trigger, not a clock schedule.`,
-      );
   });
 });
 

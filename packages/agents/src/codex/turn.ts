@@ -1,0 +1,54 @@
+// What the session knows about its running turn.
+
+import type { TurnError } from "./protocol/v2/TurnError.ts";
+
+export interface Turn {
+  /** Ours, from the turn's input. */
+  readonly id: string;
+  codexId: string | null;
+  /** Codex has said `turn/started`; a stop sent before that can be ignored. */
+  started: boolean;
+  /** The session said the turn started: once Codex answered `turn/start` or said `turn/started`. */
+  announced: boolean;
+  stopWanted: boolean;
+  /** Each streaming message's text so far, by Codex's item id. */
+  readonly messages: Map<string, string>;
+  /** The paths each file change names, moves' new paths included, by Codex's item id. */
+  readonly changes: Map<string, readonly string[]>;
+  /** The engine's `start_task` calls this turn made, let through or asked. */
+  startedTasks: number;
+  /** The last error Codex said it will not retry. */
+  lastError: TurnError | null;
+  /** Codex's id for the turn, once known; fails when the turn ends first. */
+  readonly known: Promise<string>;
+  learn(codexId: string): void;
+  forget(): void;
+}
+
+export function newTurn(id: string): Turn {
+  let learn = (_codexId: string) => {};
+  let forget = () => {};
+  const known = new Promise<string>((resolve, reject) => {
+    learn = resolve;
+    forget = () => reject(new Error("the turn has ended"));
+  });
+  known.catch(() => {});
+  const turn: Turn = {
+    id,
+    codexId: null,
+    started: false,
+    announced: false,
+    stopWanted: false,
+    messages: new Map(),
+    changes: new Map(),
+    startedTasks: 0,
+    lastError: null,
+    known,
+    learn(codexId) {
+      turn.codexId ??= codexId;
+      learn(turn.codexId);
+    },
+    forget,
+  };
+  return turn;
+}

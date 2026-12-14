@@ -1,0 +1,16 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Routines"
+  - 'button "Sort bots: Recent activity"'
+  - button "Search"
+  - button "New"
+  - list
+  - status
+  - button "studio, connected."
+  - button "Settings"
+- separator "Sidebar width"
+- status:
+  - heading "Loading your bots" [level=2]
+  - paragraph: Connected to studio
+- status

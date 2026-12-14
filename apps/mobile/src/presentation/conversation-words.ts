@@ -34,12 +34,12 @@ export const CONVERSATION_WORDS = {
   truncated: "Truncated by the gateway. The rest was not sent.",
   /** A message this client cut to its bound: the gateway sent it whole. */
   shortened: "Shortened here. Some of this message is missing from this view.",
-  /** The task has older messages than were loaded: the desktop's words for a partial history. */
+  /** The task has older messages than this chat keeps or could read. */
   earlier: "Only part of this task's history is loaded here, so earlier messages may be missing.",
+  /** At the top while the page before what is shown is read: the desktop's words. */
+  loadingEarlier: "Loading earlier messages…",
   jumpToLatest: "Jump to latest",
-  /** The chat pane beside the list, with no task open (iPhone Duo unfolded). */
-  noChatTitle: "No chat open",
-  noChatBody: "Choose a task to read its chat here.",
+  noChat: "Pick a task or start one",
 } as const;
 
 /** A task with no messages yet, on a connection that reads. */
@@ -48,7 +48,7 @@ export function emptyBody(botName: string, main = false): string {
   return `Messages between you and ${botName} in this task will appear here.`;
 }
 
-/** An explicit search result or card takes precedence over the usual opening position. */
-export function opensAtLatest(main: boolean | undefined, at: unknown, arrive: unknown): boolean {
-  return main === true && !at && !arrive;
+/** A task opens at its latest message, unless a search result or card it was opened from points elsewhere. */
+export function opensAtLatest(at: unknown, arrive: unknown): boolean {
+  return !at && !arrive;
 }

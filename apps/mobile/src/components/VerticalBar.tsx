@@ -2,15 +2,24 @@ import { createContext, useContext, type ComponentType, type ReactNode } from "r
 import type { ViewProps } from "react-native";
 import type { WindowShape } from "../presentation/panes.ts";
 import { barHoldsItems, type BarAction, type BarItem } from "../presentation/vertical-bar.ts";
+import type { ChatMenuChoice } from "../presentation/chat-menu.ts";
 
 export type BarProps = ViewProps & {
   items: BarItem[];
-  onItemPress: (event: { nativeEvent: { id: string } }) => void;
+  focusItem?: string | undefined;
+  onItemPress: (event: { nativeEvent: { id: string; choice?: ChatMenuChoice } }) => void;
+};
+
+export type ScrollHeaderGuideProps = ViewProps & {
+  bodyID: string;
+  onClearanceChange: (event: { nativeEvent: { height: number } }) => void;
 };
 
 export const VerticalBarHost = createContext<{
   shape: WindowShape | null;
+  insets?: WindowShape["safeArea"];
   BarView: ComponentType<BarProps>;
+  ScrollHeaderGuide?: ComponentType<ScrollHeaderGuideProps>;
 } | null>(null);
 
 const BarScope = createContext(true);
@@ -26,7 +35,18 @@ export function useVerticalBar(active = true): boolean {
   return barHoldsItems(host?.shape ?? null, inScope && active);
 }
 
-export function VerticalBar({ actions }: { actions: BarAction[] }) {
+export function useFoldedVerticalBar(active = true): boolean {
+  const shape = useContext(VerticalBarHost)?.shape;
+  return useVerticalBar(active && shape?.hasHinge === true && shape.sizeClass === "compact");
+}
+
+export function VerticalBar({
+  actions,
+  focusItem,
+}: {
+  actions: BarAction[];
+  focusItem?: string | undefined;
+}) {
   const host = useContext(VerticalBarHost);
   if (!host) return null;
   return (
@@ -35,10 +55,20 @@ export function VerticalBar({ actions }: { actions: BarAction[] }) {
       pointerEvents="none"
       collapsable={false}
       accessibilityElementsHidden
-      items={actions.map(({ press: _press, ...item }) => item)}
+      focusItem={focusItem}
+      items={actions.map((action) => {
+        const { choose: _choose, ...rest } = action;
+        if (!("press" in rest)) return rest;
+        const { press: _press, ...item } = rest;
+        return item;
+      })}
       onItemPress={({ nativeEvent }) => {
         const action = actions.find((item) => item.id === nativeEvent.id);
-        if (action?.enabled) action.press();
+        if (!action) return;
+        if (nativeEvent.choice) action.choose?.(nativeEvent.choice);
+        else if ("press" in action && action.enabled) {
+          action.press();
+        }
       }}
     />
   );

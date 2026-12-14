@@ -13,6 +13,8 @@
 //   &budget=elsewhere                                         Otto's budget was saved in another time zone
 //   &budget=recountfailed                                     Otto's budget's recount failed; its earlier count is kept
 //   &plimit=near|reached                                      a provider's reported limit
+//   &plimit=words                                             windows the gateway names "168h",
+//                                                             "5h", "Week" and "Opus", near
 //   &uview=usage                                              open Otto's Usage page
 
 import {
@@ -45,7 +47,7 @@ export type UsageParams = {
     | "routinesfail"
     | null;
   budget: "none" | "warn" | "reached" | "daily" | "invalid" | "elsewhere" | "recountfailed" | null;
-  plimit: "near" | "reached" | null;
+  plimit: "near" | "reached" | "words" | null;
 };
 
 export const NO_USAGE_PARAMS: UsageParams = { usage: null, budget: null, plimit: null };
@@ -79,7 +81,7 @@ export function usageParams(params: URLSearchParams): UsageParams {
       "elsewhere",
       "recountfailed",
     ]),
-    plimit: pick("plimit", ["near", "reached"]),
+    plimit: pick("plimit", ["near", "reached", "words"]),
   };
 }
 
@@ -212,15 +214,21 @@ export function fixtureUsage(now: number, params: UsageParams): UsageState {
               : null,
         },
   );
-  const windows = params.plimit
-    ? [
-        {
-          label: "Weekly",
-          usedPercent: params.plimit === "reached" ? 100 : 92,
-          resetAt: now + 86_400_000,
-        },
-      ]
-    : [{ label: "Weekly", usedPercent: 62, resetAt: now + 86_400_000 }];
+  const windows =
+    params.plimit === "words"
+      ? [
+          { label: "168h", usedPercent: 92, resetAt: now + 3 * 86_400_000 },
+          { label: "5h", usedPercent: 91, resetAt: now + 3_600_000 },
+        ]
+      : params.plimit
+        ? [
+            {
+              label: "Weekly",
+              usedPercent: params.plimit === "reached" ? 100 : 92,
+              resetAt: now + 86_400_000,
+            },
+          ]
+        : [{ label: "Weekly", usedPercent: 62, resetAt: now + 86_400_000 }];
   return {
     ...initialUsage,
     budgetsStatus: "ok",
@@ -236,6 +244,19 @@ export function fixtureUsage(now: number, params: UsageParams): UsageState {
           ? []
           : [
               { provider: "openai", displayName: "OpenAI", windows, error: null },
+              ...(params.plimit === "words"
+                ? [
+                    {
+                      provider: "anthropic",
+                      displayName: "Claude",
+                      windows: [
+                        { label: "Week", usedPercent: 40, resetAt: now + 5 * 86_400_000 },
+                        { label: "Opus", usedPercent: 93, resetAt: now + 5 * 86_400_000 },
+                      ],
+                      error: null,
+                    },
+                  ]
+                : []),
               { provider: "xai", displayName: "xAI", windows: [], error: null },
             ],
     },

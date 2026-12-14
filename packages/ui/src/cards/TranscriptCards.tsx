@@ -6,8 +6,10 @@
 
 import {
   MAX_INTER_SESSION,
+  selectLateQuestions,
   selectStartedTasks,
   tasksShownHere,
+  type LateQuestion,
   type Run,
   type StartedTaskCard,
   type Task,
@@ -44,9 +46,17 @@ import {
   takeArrival,
   takeReturnPoint,
 } from "./MessagedCard.tsx";
-import { botMessageKey, mayDispatch, nameOf, sentToTask, sentVerb } from "./model.ts";
+import {
+  botMessageKey,
+  mayDispatch,
+  nameOf,
+  routineMessage,
+  sentToTask,
+  sentVerb,
+} from "./model.ts";
 import { Announcer } from "./parts.tsx";
 import { cardDomId, codingCalls, placeCards, type CardRef } from "./placement.ts";
+import { LateQuestionCard } from "./LateQuestionCard.tsx";
 import { QuestionCardView } from "./QuestionCard.tsx";
 import { StartedTaskCardView } from "./StartedTaskCard.tsx";
 import { useCards } from "./useCards.ts";
@@ -57,6 +67,10 @@ type Scope = {
   cards: ReturnType<typeof useCards>;
   /** The tasks the bot started from this conversation (F-587), against this connection's list. */
   startedTasks: StartedTaskCard[];
+  /** Questions past the gateway's wait, drawn from the conversation's record (`late-questions.ts`). */
+  lateQuestions: LateQuestion[];
+  /** The session the conversation's record is of: what a late card's press names. */
+  sessionId: string | null;
   /** The task list of the connection this conversation is shown from (`tasksShownHere`). */
   listed: Record<string, Task[]>;
 };
@@ -95,6 +109,25 @@ export function CardScope({
       ),
     [transcript.runs, transcript.items, taskKey, listed, cards.rawOf],
   );
+  const lateQuestions = useMemo(
+    () =>
+      selectLateQuestions({
+        sessionKey: transcript.sessionKey,
+        runs: transcript.runs,
+        items: transcript.items,
+        interSession: transcript.interSession,
+        outbox: transcript.outbox,
+        questions: transcript.questions,
+      }),
+    [
+      transcript.sessionKey,
+      transcript.runs,
+      transcript.items,
+      transcript.interSession,
+      transcript.outbox,
+      transcript.questions,
+    ],
+  );
   const placement = useMemo(
     () =>
       placeCards(
@@ -107,8 +140,9 @@ export function CardScope({
         },
         cards.selected,
         startedTasks,
+        lateQuestions,
       ),
-    [transcript, cards.selected, startedTasks],
+    [transcript, cards.selected, startedTasks, lateQuestions],
   );
   // Ordinary steps' states, for the card a step becomes; the newest `MAX_STEP_STATES` kept.
   const stepStates = useRef(new Map<string, StepState>());
@@ -243,7 +277,16 @@ export function CardScope({
   }, [taskKey, openTask]);
 
   return (
-    <ScopeContext.Provider value={{ placement, cards, startedTasks, listed }}>
+    <ScopeContext.Provider
+      value={{
+        placement,
+        cards,
+        startedTasks,
+        lateQuestions,
+        sessionId: transcript.sessionId ?? null,
+        listed,
+      }}
+    >
       <CardEnvContext.Provider value={env}>
         <StepHandoverContext.Provider value={handover}>
           <Announcer>{children}</Announcer>
@@ -283,7 +326,7 @@ export const PlacedCardsContext = createContext<ReadonlySet<string>>(new Set());
 export const refKey = (ref: CardRef) => `${ref.kind}:${ref.id}`;
 
 export function CardFor({ cardRef }: { cardRef: CardRef }) {
-  const { cards, startedTasks, listed } = useScope();
+  const { cards, startedTasks, lateQuestions, sessionId, listed } = useScope();
   const env = useCardEnv();
   const domId = cardDomId(cardRef);
   switch (cardRef.kind) {
@@ -312,6 +355,10 @@ export function CardFor({ cardRef }: { cardRef: CardRef }) {
       const card = codingCalls(cards.selected).find((each) => each.id === cardRef.id);
       if (!card || !cards.settledRaw(card.stepId)) return null;
       return <T3CodeCardView card={card} read={cards.rawState(card.stepId)} />;
+    }
+    case "late-question": {
+      const card = lateQuestions.find((each) => each.id === cardRef.id);
+      return card ? <LateQuestionCard card={card} sessionId={sessionId} domId={domId} /> : null;
     }
     case "started-task": {
       // Drawn from what the step keeps of the call and its result, so it never waits on a read of
@@ -404,7 +451,8 @@ function recipientBot(env: CardEnv, id: string | null) {
 /**
  * One transcript item and the cards that follow it. An inter-session message
  * that started a run here becomes a "Message from <bot>" card; one that did
- * not becomes a "Message from" line.
+ * not becomes a "Message from" line. A routine's message on the engine becomes
+ * the same card, as "Routine".
  */
 export function CardSlot({ item, children }: { item: TranscriptItem; children: ReactNode }) {
   const { placement } = useScope();
@@ -413,7 +461,10 @@ export function CardSlot({ item, children }: { item: TranscriptItem; children: R
   const incoming = placement.incoming.get(item.id);
   const refs = (placement.afterItem.get(item.id) ?? []).filter((ref) => !placed.has(refKey(ref)));
   let own: ReactNode = children;
-  if (incoming) {
+  if (item.sender === "check-in") {
+    const run = env.transcript.runs.find((each) => each.anchorItemId === item.id);
+    own = <ReceivedCardView message={routineMessage(item)} run={run} routine />;
+  } else if (incoming) {
     const run = env.transcript.runs.find((each) => each.anchorItemId === item.id);
     own = run ? (
       <ReceivedCardView message={incoming} run={run} />

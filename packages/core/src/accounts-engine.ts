@@ -7,6 +7,18 @@
 // in an error. `withoutSecret` takes it out of anything the gateway answers.
 
 import { cleanJob, NEEDS_A_JOB, writeJob } from "./bot-job.ts";
+import {
+  CLAUDE_CODE_SOURCE_REFUSED,
+  CLAUDE_PROVIDER,
+  claudeCodeRoute,
+  pickClaudeModel,
+  restoredAsBefore,
+  routedAsWritten,
+  routedThroughProgram,
+  undoClaudeCodeRoute,
+  type ClaudeCodeUndo,
+  type ClaudeCodeChange,
+} from "./claude-code.ts";
 import { openClawAtLeast } from "./gateway-version.ts";
 import {
   ACCOUNT_READ_CONCURRENCY,
@@ -28,6 +40,7 @@ import {
   MAX_ACCOUNTS,
   MAX_ALLOWLIST_ENTRIES,
   MAX_LOCK_CHECKS,
+  MAX_PREF_ID_CHARS,
   MAX_SECRET_CHARS,
   MAX_SECRET_JSON_CHARS,
   modelIdProblem,
@@ -37,11 +50,9 @@ import {
   parseModelRef,
   prefBotId,
   prefProfileId,
-  providerNotListed,
   readBotView,
   readAccountProbe,
   unavailableReason,
-  unconfirmedOrder,
   readCatalog,
   readFirstBotModels,
   readPickerCuts,
@@ -99,24 +110,43 @@ import {
   type AccountWrite,
   type BindingIntent,
   type BotBinding,
+  type BotCreationState,
   type ModelAllowed,
   type RefusedBotModel,
   type BotView,
   type LockCheck,
   type ModelRef,
   MAX_PUT_BACK_MODEL_CHARS,
-  ORDER_CLEAR_WAIT_MS,
-  UNLOCK_NEWER_READ_WAIT_MS,
-  type OrderClear,
   type SignInResult,
   type SignInState,
   type StoredOrder,
 } from "./accounts.ts";
 import {
+  ACTIVATE_MS,
+  claudeCodeOn,
+  type ClaudeCodeSwitch,
+  FIND_MS,
+  readClaudeCode,
+  readFound,
+  SETUP_ACTIVATE,
+  SETUP_DETECT,
+} from "./found-accounts.ts";
+import {
   GatewayProtocolRequestError,
   GatewayProtocolRequestTimeoutError,
 } from "@openclaw/gateway-client/browser";
 import { isKeepablePicture } from "./avatar.ts";
+import {
+  PICTURE_METHOD,
+  PICTURE_READ_MS,
+  PICTURE_READS,
+  PICTURE_REFUSED,
+  pictureRead,
+  pictureRefusal,
+  type PictureSettingsRead,
+} from "./bot-picture.ts";
+import { entryPatch, settingsChanged } from "./bot-name-write.ts";
+import { answerLost } from "./task-actions.ts";
 import {
   allowAddition,
   allowRemoval,
@@ -129,6 +159,7 @@ import {
   type NoAllow,
 } from "./model-allow.ts";
 import { cleanLine } from "./gateway-names.ts";
+import { readFastMode } from "./fast-mode.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
 import type { ReadAgainOptions } from "./read-again.ts";
 import { sameStamp, type GatewayStamp, type ReadStamp } from "./types.ts";
@@ -154,6 +185,18 @@ export type AccountsContext = {
     current: () => boolean,
     options?: ReadAgainOptions<T>,
   ): Promise<T>;
+  /**
+   * Read, and ask again only while the gateway refuses it as superseded and `current()` holds
+   * (`askedAgainWhenSuperseded`, with the client's wait).
+   */
+  supersededAgain<T>(read: () => Promise<T>, current: () => boolean): Promise<T>;
+  /**
+   * Run a change of a bot's instructions in the client's one line of such changes
+   * (`oneGuidesChangeAtATime`). A new bot's job is then never read or written while another of
+   * this client's own saves of a bot's instructions is under way, which the gateway can refuse as
+   * an unsafe workspace file (#1741). Absent, the change runs at once.
+   */
+  guideTurn?<T>(run: () => Promise<T>): Promise<T>;
   /** How long a Refresh may take from the press, whole: `REFRESH_MODELS_MS` unless a test sets it. */
   refreshMs?: number;
   /** The monotonic clock a Refresh's deadline is measured on: `performance.now()` unless a test sets it. */
@@ -284,9 +327,6 @@ const noAnswerInTime = () => ({
   },
 });
 
-/** How often Unlock looks again for a newer read's answer while it waits (`newerRead`). */
-const NEWER_READ_POLL_MS = 20;
-
 /** The reads that confirm a sign-in, and what ends them (`beginConfirmation`). */
 type Confirmation = {
   /** Stopped by the person's Cancel: it ends as not confirmed. */
@@ -311,6 +351,14 @@ export class AdminNeededError extends Error {
   }
 }
 
+/** The picture write never went out, or the gateway denied it before publication. */
+export class PictureSaveRefused extends Error {
+  constructor(reason: unknown) {
+    super(errorText(reason), { cause: reason });
+    this.name = "PictureSaveRefused";
+  }
+}
+
 export type CreateBotInput = {
   name: string;
   /** A `data:image/png` picture: the chosen creature with its choice inside (`avatar.ts`), or an uploaded one. */
@@ -324,12 +372,67 @@ export type CreateBotInput = {
   verifyAccountModel?: boolean;
   /** What the person said the bot is for (New bot): written into its instructions (`bot-job.ts`). */
   job?: string;
+  /** Made on the person's Claude plan (#1657): a retry adopts only a creation made the same way. */
+  onPlan?: true;
 };
+
+/** What a creation was asked to make, and how: a retry in doubt adopts only the same draft. */
+const draftOf = (input: CreateBotInput, name: string) =>
+  JSON.stringify([
+    name,
+    input.onPlan === true,
+    input.provider,
+    input.model,
+    input.account,
+    input.effort,
+    input.job === undefined ? null : cleanJob(input.job),
+    input.avatar,
+  ]);
+
+/** A creation of that name is in doubt, and this press isn't its very draft: nothing is sent. */
+/**
+ * The caller's last word before one write (#1657): awaited right before each request of `method`,
+ * after every other wait. A throw there is a request not sent.
+ */
+type LastWord = { method: string; ready: () => Promise<void> };
+
+async function lastWord(last: LastWord): Promise<void> {
+  try {
+    await last.ready();
+  } catch (error) {
+    if (error instanceof Error) Object.defineProperty(error, NOT_SENT, { value: true });
+    throw error;
+  }
+}
+
+export const mayExistAlready = (name: string) =>
+  `A bot named ${name} may already have been made. Check your bots, then try again.`;
 
 /** Why a Refresh's answer is not given: it would be another gateway's, or another connection's. */
 const MODELS_GATEWAY_CHANGED = "The gateway changed while its models were looked for.";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/**
+ * Why the gateway's activation of Claude Code didn't switch the bot, from its `status`
+ * (`SetupInferenceFailureStatus`), never its own words, which tell the person to run a command.
+ */
+function activationProblem(status: unknown): string {
+  switch (status) {
+    case "auth":
+      return "Claude Code on the gateway's computer isn't signed in, or its sign-in has expired.";
+    case "rate_limit":
+    case "billing":
+      return "Claude Code's plan is at its limit for now.";
+    case "timeout":
+      return "Claude Code on the gateway's computer didn't answer in time.";
+    default:
+      return "Claude Code on the gateway's computer didn't answer the gateway's test.";
+  }
+}
+/** Where a bot's Edit picture read is kept: the gateway its stamp names, and the bot. */
+const pictureSlot = (binding: WriteBinding | undefined, botId: string) =>
+  `${binding?.gatewayId ?? ""}\u0000${botId.toLowerCase()}`;
 const entryOf = (config: RawRecord | null, botId: string) =>
   asRecord(asRecord(asRecord(asRecord(config?.config)?.agents)?.entries)?.[botId]);
 const providerOf = (entry: RawRecord | null) =>
@@ -372,10 +475,17 @@ export const DEFAULTS_NOT_SENT = "Nothing reached OpenClaw, so nothing changed. 
 export class AccountsEngine {
   /** How each account was made, from Clawtrate's own record of the sign-ins it started. */
   private readonly kinds = new Map<string, KindRecord>();
+  /** Each bot's settings as its Edit picture opened on them, on a gateway without the plugin. */
+  private readonly pictureReads = new Map<string, PictureSettingsRead>();
   /** What Clawtrate set for each bot it created or changed. */
   private readonly intents = new Map<string, BindingIntent>();
   /** Bots created here whose empty fallback list did not land. */
   private readonly unwritten = new Set<string>();
+  /**
+   * The applied `config.get` revision (`appliedConfigHash`) each bot's current binding was read
+   * from, so an unapplied removal keeps that binding only while the gateway still runs it (#1279).
+   */
+  private readonly bindingRevisions = new Map<string, string>();
   /**
    * The bots there before the first Create of the bot being made: kept while
    * that Create's answer is in doubt, so a retry adopts only a bot that was not.
@@ -390,11 +500,17 @@ export class AccountsEngine {
     /** Finish moved the bot to another account: an effort set for the old one is removed. */
     clearEffort?: boolean;
     verifyAccountModel?: boolean;
+    /** The first bot's account check was asked: its result names what the check left it on. */
+    checked?: true;
     intent: BindingIntent;
     /** A picture was chosen in New bot, and the gateway keeps it with the bot. */
     picture: boolean;
     /** The job New bot was given, cleaned: written into the bot's instructions. */
     job?: string;
+    /** Made on the person's Claude plan: a retry in doubt must be too. */
+    onPlan?: true;
+    /** The draft and the way it was made (`draftOf`): what a retry on the plan must be. */
+    draft?: string;
   } | null = null;
   private readonly ctx: AccountsContext;
   /**
@@ -436,14 +552,16 @@ export class AccountsEngine {
   /** The partial creation a Finish has claimed while its gateway may still be identifying itself. */
   private finishing: AccountsState["creation"] = null;
   private loading: Promise<void> | null = null;
+  /** The connection the gateway's finder was last asked on: it is asked once a connection. */
+  private findAsked: string | null = null;
   /**
-   * The engine's reads of an order and its sends of a clear, numbered as each begins: what orders
-   * them (`LockEvidence.readSeq`, `OrderClear.sentSeq`), since the clock can give two the same
-   * millisecond. A number, not a collection.
+   * The engine's reads of an order, numbered as each begins: what orders them
+   * (`LockEvidence.readSeq`), since the clock can give two the same millisecond. A number, not a
+   * collection.
    */
   private seq = 0;
-  /** The one Unlock or Clear under way: its bot and provider. */
-  private clearing: { botId: string; provider: string } | null = null;
+  /** The settings in the newest account read published: where that read began (`seq`), and on what. */
+  private settingsRead: { seq: number; on: ReadStamp; answer: RawRecord } | null = null;
   private loadAgain = false;
   /** The Refresh under way (#565), which a second press of the same provider shares. */
   private refreshing: {
@@ -514,6 +632,149 @@ export class AccountsEngine {
     return this.loading;
   }
 
+  /**
+   * Ask the gateway's finder what model accounts its computer already has (`found-accounts.ts`):
+   * only with admin, only when the hello lists the method, and once a connection. A finder that
+   * fails or doesn't answer in time leaves nothing found and says nothing.
+   */
+  async findAccounts(): Promise<void> {
+    const { ctx } = this;
+    if (!ctx.connected() || !ctx.admin() || !ctx.offers(SETUP_DETECT)) return;
+    const resets = this.resets;
+    const asked = ctx.readStamp();
+    const key = `${asked.target} ${asked.connectedAt}`;
+    if (this.findAsked === key) return;
+    this.findAsked = key;
+    try {
+      const answer = await ctx.request(SETUP_DETECT, {}, { timeoutMs: FIND_MS });
+      // Rows are kept for the gateway that found them, by its identity, on this connection only.
+      const gatewayId = ctx.gatewayNow() ?? (await ctx.gateway());
+      const now = ctx.readStamp();
+      if (
+        resets !== this.resets ||
+        gatewayId === null ||
+        now.target !== asked.target ||
+        now.connectedAt !== asked.connectedAt ||
+        (asked.gatewayId !== null && asked.gatewayId !== gatewayId)
+      )
+        return;
+      const rows = readFound(answer);
+      const claudeCode = ctx.offers(SETUP_ACTIVATE) ? readClaudeCode(answer) : null;
+      ctx.update((a) => ({ ...a, found: { on: { ...now, gatewayId }, rows, claudeCode } }));
+    } catch {
+      // Slow, refused or failed: nothing found, nothing said.
+    }
+  }
+
+  /**
+   * Switch `botId` to Claude Code's sign-in on the gateway's computer (#934), through the gateway's
+   * own activation: it runs one test turn through Claude Code and sets the bot's model only when
+   * that answers. The bot's model is read before and after, so the screen says what changed.
+   * Nothing is kept to undo it: activation takes no config revision and its answer doesn't say what
+   * it replaced, so a model someone saved just before it can't be told from the one read here
+   * (docs/research/claude-code-sign-in.md). `shownOn`: the hello of the connection the offer was
+   * shown on.
+   */
+  async switchToClaudeCode(
+    botId: string,
+    shownOn: number | null,
+    beforeSend: (sent: boolean) => void,
+  ): Promise<ClaudeCodeSwitch> {
+    this.requireAdmin("Connecting an account");
+    const stamp = this.ctx.readStamp();
+    // Only on the connection whose find showed the offer: after a reconnect, the press sends nothing.
+    if (stamp.connectedAt !== shownOn)
+      throw new Error(
+        "The connection changed since the gateway found Claude Code. Nothing was sent.",
+      );
+    const model = claudeCodeOn(this.ctx.get().found, stamp);
+    if (!model || !this.ctx.offers(SETUP_ACTIVATE))
+      throw new Error("The gateway didn't find Claude Code on its computer.");
+    const { ctx, check } = this.checked(beforeSend);
+    const read = async () => asRecord(await ctx.request("config.get", {}));
+    const primaryIn = (answer: RawRecord | null) =>
+      readModelConfig(
+        asRecord(asRecord(asRecord(asRecord(answer?.config)?.agents)?.entries)?.[botId])?.model,
+      ).primary;
+    const was = primaryIn(await read());
+    let problem: string | null = null;
+    let switched: boolean | null = false;
+    // What activation sets unless its answer names another: the finder's model, on Anthropic.
+    let key = `${CLAUDE_PROVIDER}/${model.slice(model.indexOf("/") + 1)}`;
+    try {
+      const answer = asRecord(
+        await ctx.request(
+          SETUP_ACTIVATE,
+          { kind: "claude-cli", agentId: botId, modelRef: model },
+          { timeoutMs: ACTIVATE_MS },
+        ),
+      );
+      switched = answer?.ok === true;
+      if (switched && typeof answer?.modelRef === "string") key = answer.modelRef;
+      if (!switched) problem = activationProblem(answer?.status);
+    } catch (error) {
+      // Stopped before it went: a result, not a rejection, so no host's wording of it matters.
+      if (
+        error instanceof Error &&
+        (error.name === "NotSentError" || Object.hasOwn(error, NOT_SENT))
+      )
+        return {
+          switched: false,
+          problem: "Nothing reached the gateway, so nothing changed.",
+          modelChange: null,
+        };
+      if (isRefusal(error))
+        problem = isBusy(errorText(error))
+          ? "The gateway is busy with another setup. Try again when it finishes."
+          : "The gateway didn't finish switching the bot over.";
+      else {
+        switched = null;
+        problem = "The gateway didn't answer.";
+      }
+    }
+    // A refusal changed nothing: what the settings show now is someone else's doing.
+    if (switched === false) return { switched, problem, modelChange: null };
+    // Said only within the bound a model change on the screen has.
+    const change = (after: string | null) =>
+      [was, after].every((each) => (each?.length ?? 0) <= MAX_PUT_BACK_MODEL_CHARS)
+        ? { before: was, after }
+        : null;
+    try {
+      check();
+    } catch (error) {
+      // The gateway's own yes stands without the read after; without it, the switch is unknown.
+      return switched
+        ? { switched, problem, modelChange: change(key) }
+        : { switched, problem: errorText(error), modelChange: null };
+    }
+    const answered = this.seq;
+    await this.load();
+    // Read after the refresh, so an activation that lands while it runs still shows. Unread, the
+    // refresh's own settings stand, when it began after the answer on this connection.
+    const refreshed = this.settingsRead;
+    const after =
+      (await read().catch(() => null)) ??
+      (refreshed &&
+      refreshed.seq > answered &&
+      refreshed.on.target === stamp.target &&
+      refreshed.on.connectedAt === stamp.connectedAt
+        ? refreshed.answer
+        : null);
+    // Unread after, only the gateway's own yes says the bot has the model activation sets.
+    if (!after) return { switched, problem, modelChange: switched ? change(key) : null };
+    const now = primaryIn(after);
+    // The bot runs on Claude Code's sign-in only while its model is activation's, run by Claude Code.
+    const landed = now === key && routedThroughProgram(after, botId);
+    if (switched === true && !landed)
+      return {
+        switched,
+        problem:
+          "Claude Code answered the gateway's test, but the bot's settings have changed since.",
+        modelChange: change(now),
+      };
+    return { switched, problem, modelChange: landed ? change(key) : null };
+  }
+
   private async readAll(): Promise<void> {
     const { ctx } = this;
     if (!ctx.connected()) return;
@@ -570,16 +831,21 @@ export class AccountsEngine {
       };
       // Each bot's reading is shown as it arrives, whatever becomes of the others': a press on the
       // bot is held back only by a read of its own still out or failed.
-      const arrived = (botId: string, view: BotView, own: number, entry: RawRecord | null) => {
+      const arrived = (
+        botId: string,
+        view: BotView,
+        own: number,
+        entry: RawRecord | null,
+        applied: boolean,
+        appliedHash: string | null,
+      ) => {
         if (resets !== this.resets) return;
         const gateway = answeredBy(readOn, ctx.readStamp());
         ctx.update((a) =>
-          settleClear(
-            this.patchBinding(a, botId, (b) =>
-              b.evidence.attemptSeq !== null && b.evidence.attemptSeq > own
-                ? b
-                : this.binding(botId, entry, view, b, startedAt, own, gateway),
-            ),
+          this.patchBinding(a, botId, (b) =>
+            b.evidence.attemptSeq !== null && b.evidence.attemptSeq > own
+              ? b
+              : this.binding(botId, entry, view, b, startedAt, own, gateway, applied, appliedHash),
           ),
         );
       };
@@ -602,6 +868,7 @@ export class AccountsEngine {
       // Checked before the preferences are read: another gateway's must never refill the maps
       // the reset cleared.
       if (resets !== this.resets) return;
+      if (config) this.settingsRead = { seq, on: readOn, answer: config };
       this.readPrefs(prefs);
       const at = ctx.now();
       // Read before the gateway named itself on this connection, and named since: the read is its.
@@ -640,7 +907,7 @@ export class AccountsEngine {
         // A read sent after this one is shown: its defaults are newer.
         const defaults = showDefaults ? {} : { defaults: a.defaults, defaultModel: a.defaultModel };
         const shown = showDefaults ? endHeldBackups(composed) : composed;
-        return settleClear({
+        return {
           ...shown,
           ...defaults,
           // Otherwise the refusals read before stay (for the bots still listed).
@@ -654,7 +921,7 @@ export class AccountsEngine {
             seq > this.allowedSeq ? settledAllowed(a.allowed, config, read.gatewayId) : a.allowed,
           ...(same ? {} : { modelsCut: initialAccountsState.modelsCut }),
           readOn: read,
-        });
+        };
       });
       // The default bot's picker, the Model menu's rows (section 9), asked once the accounts are
       // published and in the same read, so it never overlaps another account read or what a
@@ -924,7 +1191,14 @@ export class AccountsEngine {
     sent: Map<string, number>,
     readConfig: () => Promise<RawRecord | null>,
     current: () => boolean,
-    arrived: (botId: string, view: BotView, seq: number, entry: RawRecord | null) => void,
+    arrived: (
+      botId: string,
+      view: BotView,
+      seq: number,
+      entry: RawRecord | null,
+      applied: boolean,
+      appliedHash: string | null,
+    ) => void,
   ): Promise<{ views: Map<string, BotView>; config: RawRecord | null }> {
     const views = new Map<string, BotView>();
     let config: RawRecord | null = null;
@@ -943,15 +1217,30 @@ export class AccountsEngine {
           settings.catch(() => {});
           return Promise.allSettled(
             chunk.map((agentId) =>
+              // A read refused while the gateway rebuilds its catalogue is asked again (2026.12.1).
               this.ctx
-                .request("models.authStatus", { ...(agentId ? { agentId } : {}), refresh: true })
+                .supersededAgain(
+                  () =>
+                    this.ctx.request("models.authStatus", {
+                      ...(agentId ? { agentId } : {}),
+                      refresh: true,
+                    }),
+                  current,
+                )
                 .then(async (answer) => {
                   const read = await settings;
                   const entry = entryOf(read, agentId);
                   // The bot's own provider first, so its account stays within the caps (#823).
-                  const view = readBotView(answer, providerOf(entry));
+                  const view = readBotView(answer, this.providerFor(agentId, entry, read));
                   if (read !== null && agentId && !view.unavailable)
-                    arrived(agentId, view, seq, entry);
+                    arrived(
+                      agentId,
+                      view,
+                      seq,
+                      entry,
+                      appliedConfig(read),
+                      appliedConfigHashOf(read),
+                    );
                   return view;
                 }),
             ),
@@ -1086,6 +1375,8 @@ export class AccountsEngine {
         startedAt,
         own,
         gateway,
+        appliedConfig(config),
+        appliedConfigHashOf(config),
       );
     });
     return {
@@ -1123,6 +1414,22 @@ export class AccountsEngine {
     });
   }
 
+  /**
+   * The provider to keep ahead of the view cap for `botId`: its saved entry's provider, or the
+   * retained binding's when an unapplied removal still matches the running gateway's revision.
+   */
+  private providerFor(
+    botId: string,
+    entry: RawRecord | null,
+    config: RawRecord | null,
+  ): string | null {
+    const own = providerOf(entry);
+    if (own || appliedConfig(config)) return own;
+    const hash = appliedConfigHashOf(config);
+    if (hash === null || this.bindingRevisions.get(botId) !== hash) return null;
+    return this.ctx.get().bindings.find((each) => each.botId === botId)?.provider ?? null;
+  }
+
   private binding(
     botId: string,
     entry: RawRecord | null,
@@ -1131,13 +1438,49 @@ export class AccountsEngine {
     at: number,
     seq: number | null = null,
     gateway: string | null = null,
+    applied = true,
+    appliedHash: string | null = null,
   ): BotBinding {
     // An account counts for a bot only if that bot's own view lists it: one another bot keeps is not its.
     const listed = new Set(view.profiles.map((profile) => profile.id));
-    const { primary, fallbacks } = readModelConfig(entry?.model);
-    const ref = parseModelRef(primary);
+    const saved = readModelConfig(entry?.model);
+    // A saved file the running gateway hasn't applied (`appliedConfigHash`) may lack a model the
+    // gateway still runs. Keep an earlier binding only when it was read from that same applied
+    // revision; otherwise say the change is waiting instead of naming a model (#1279).
+    let primary = saved.primary;
+    let fallbacks = saved.fallbacks;
+    let waiting = false;
+    if (applied) {
+      if (appliedHash !== null)
+        this.remember(this.bindingRevisions, botId, appliedHash, MAX_ACCOUNTS);
+      else this.bindingRevisions.delete(botId);
+    } else if (saved.primary === null) {
+      if (
+        before &&
+        before.mode !== "waiting" &&
+        appliedHash !== null &&
+        this.bindingRevisions.get(botId) === appliedHash
+      ) {
+        primary = before.primary;
+        fallbacks = before.fallbacks;
+      } else {
+        this.bindingRevisions.delete(botId);
+        primary = null;
+        fallbacks = null;
+        waiting = true;
+      }
+    } else {
+      this.bindingRevisions.delete(botId);
+    }
+    const ref = waiting ? null : parseModelRef(primary);
     const intent = this.intents.get(botId) ?? null;
-    const mode: BotBinding["mode"] = !ref ? "default-model" : ref.account ? "account" : "gateway";
+    const mode: BotBinding["mode"] = waiting
+      ? "waiting"
+      : !ref
+        ? "default-model"
+        : ref.account
+          ? "account"
+          : "gateway";
     const order: StoredOrder | null = ref ? (view.orders[ref.provider] ?? null) : null;
     const base = {
       account: ref?.account ?? null,
@@ -1155,6 +1498,7 @@ export class AccountsEngine {
       suffixLost: mode === "gateway" && intent?.mode === "account",
       accountMissing: mode === "account" && !listed.has(base.account!),
       effort: typeof entry?.thinkingDefault === "string" ? entry.thinkingDefault : null,
+      fast: readFastMode(entry?.fastModeDefault),
       order,
       evidence: evaluateOrder(
         before?.evidence ?? unreadEvidence,
@@ -1275,16 +1619,22 @@ export class AccountsEngine {
     const on = ctx.readStamp();
     const { seq, out } = this.statusRead(ctx, [botId], () =>
       Promise.all([
-        ctx.request("models.authStatus", { agentId: botId, refresh: true }),
+        // Asked again while the gateway refuses it as superseded (2026.12.1), on this connection.
+        ctx.supersededAgain(
+          () => ctx.request("models.authStatus", { agentId: botId, refresh: true }),
+          () => ctx.connected(),
+        ),
         ctx.request("config.get", {}).then(asRecord),
       ]),
     );
     let view: BotView;
     let config: RawRecord | null;
+    let entry: RawRecord | null;
     try {
       let answer: unknown;
       [answer, config] = await out;
-      view = readBotView(answer, providerOf(entryOf(config, botId)));
+      entry = entryOf(config, botId);
+      view = readBotView(answer, this.providerFor(botId, entry, config));
     } catch (error) {
       this.readFailed(ctx, botId, seq, "failed", this.scrub(errorText(error)));
       throw error;
@@ -1293,322 +1643,32 @@ export class AccountsEngine {
       this.readFailed(ctx, botId, seq, "unavailable", view.unavailable);
       return null;
     }
-    const entry = entryOf(config, botId);
     const gateway = answeredBy(on, ctx.readStamp());
     let applied = false;
     ctx.update((a) => {
       const current = a.bindings.find((each) => each.botId === botId) ?? before;
       if (current.evidence.attemptSeq !== null && current.evidence.attemptSeq > seq) return a;
       applied = true;
-      const next = this.binding(botId, entry, view, current, at, seq, gateway);
-      return settleClear({
+      const next = this.binding(
+        botId,
+        entry,
+        view,
+        current,
+        at,
+        seq,
+        gateway,
+        appliedConfig(config),
+        appliedConfigHashOf(config),
+      );
+      return {
         ...a,
         bindings: a.bindings.map((each) => (each.botId === botId ? next : each)),
-      });
+      };
     });
     return { view, applied, gateway, seq };
   }
 
-  /**
-   * Unlock, or Clear a kept order (#660): the person's press, after its confirmation, with the id
-   * its screen chose. The order is read first, and the press goes on only while the bot's own
-   * stored order for `provider` still names `account` alone, the order the confirmation showed.
-   * Then `models.authOrderSet {provider, agentId}` with no account ids (`operator.admin`), which
-   * clears it on the running gateway on OpenClaw 2026.10.6 and 2026.11.10 alike, and the order
-   * read again: the outcome is `cleared` only when that read finds no stored order. One press at a
-   * time: another while one is under way sends nothing (for the same bot and provider it leaves
-   * the first's line; for another it is refused). `beforeSend` as for `changeAccount`; after
-   * another gateway (`reset`) nothing more is sent or published.
-   */
-  async clearOrder(
-    id: string,
-    botId: string,
-    provider: string,
-    account: string,
-    kind: OrderClear["kind"],
-    beforeSend?: (sent: boolean) => void,
-  ): Promise<void> {
-    this.requireAdmin(kind === "unlock" ? "Unlocking a bot" : "Clearing a bot's order");
-    const under = this.clearing;
-    if (under) {
-      if (under.botId === botId && under.provider === provider) return;
-      throw new Error("Another Unlock or Clear order is under way. Try again when it has ended.");
-    }
-    const mine = { botId, provider };
-    this.clearing = mine;
-    try {
-      await this.pressClear(id, botId, provider, account, kind, beforeSend);
-    } finally {
-      if (this.clearing === mine) this.clearing = null;
-    }
-  }
-
-  /**
-   * Until the newest read of `botId` sent after read `after` has answered or failed, at most
-   * `UNLOCK_NEWER_READ_WAIT_MS`, or `ended()` says the press no longer belongs here (#1234). A read
-   * sent before `after` never delays it. The bound is its own timer, not the clock, so a clock set
-   * back can't lengthen it; it looks again every `NEWER_READ_POLL_MS` and leaves no timer behind.
-   * "none": no newer read was out. "answered": the one waited on ended, on a binding still here.
-   * Anything else (the bound passed, the binding or its stamp gone, `ended()`) confirms nothing.
-   */
-  private async newerRead(
-    botId: string,
-    after: number,
-    ended: () => boolean,
-  ): Promise<"none" | "answered" | "expired" | "gone" | "ended"> {
-    const { ctx } = this;
-    const evidence = () => ctx.get().bindings.find((each) => each.botId === botId)?.evidence;
-    const waitedOn = evidence()?.startedSeq ?? null;
-    if (waitedOn === null || waitedOn <= after || (evidence()!.attemptSeq ?? 0) >= waitedOn)
-      return "none";
-    if (ended()) return "ended";
-    let expired = false;
-    const bound = setTimeout(() => (expired = true), UNLOCK_NEWER_READ_WAIT_MS);
-    try {
-      for (;;) {
-        // The bound first: an answer applied after it passed, before this look, is too late.
-        if (expired) return "expired";
-        if (ended()) return "ended";
-        const now = evidence();
-        // The bot dropped from the list, the accounts read again without it: no answer to wait on.
-        if (now?.startedSeq == null || now.startedSeq < waitedOn) return "gone";
-        if ((now.attemptSeq ?? 0) >= now.startedSeq) return "answered";
-        await new Promise<void>((resolve) => setTimeout(resolve, NEWER_READ_POLL_MS));
-      }
-    } finally {
-      clearTimeout(bound);
-    }
-  }
-
-  private async pressClear(
-    id: string,
-    botId: string,
-    provider: string,
-    account: string,
-    kind: OrderClear["kind"],
-    beforeSend?: (sent: boolean) => void,
-  ): Promise<void> {
-    const resets = this.resets;
-    const base = this.ctx;
-    const live = () => this.resets === resets;
-    const gatewayId = base.gatewayNow();
-    let sentSeq: number | null = null;
-    let checkedSeq: number | null = null;
-    let checkedAt: number | null = null;
-    const publish = (patch: Pick<OrderClear, "status" | "error">) => {
-      if (!live()) return;
-      const error = patch.error === null ? null : this.scrub(patch.error).slice(0, 400);
-      // An unsure ending meets the newest read the page shows in the same update: one begun since
-      // the send that finds the order gone settles it, and the bot's evidence with it.
-      base.update((a) =>
-        settleClear({
-          ...a,
-          clear: {
-            id,
-            gatewayId,
-            botId,
-            provider,
-            kind,
-            account,
-            ...patch,
-            error,
-            at: base.now(),
-            sentSeq,
-            checkedSeq,
-            checkedAt,
-          },
-        }),
-      );
-    };
-    const { ctx: checked, check } = this.checked(beforeSend);
-    const ctx: AccountsContext = {
-      ...checked,
-      update: (change) => {
-        if (live()) base.update(change);
-      },
-    };
-    const holds = (view: BotView) => {
-      const order = view.orders[provider];
-      return order?.stored === true && order.ids.length === 1 && order.ids[0] === account;
-    };
-    publish({ status: "sending", error: null });
-    const before = base.get().bindings.find((each) => each.botId === botId);
-    if (!before) {
-      publish({ status: "unsent", error: "The bot is no longer listed." });
-      return;
-    }
-    let first: Awaited<ReturnType<AccountsEngine["readOrder"]>>;
-    try {
-      // A failure is said on the bot's page by the read itself, as Check now says it.
-      first = await this.readOrder(botId, before, ctx);
-    } catch (error) {
-      publish({ status: "unsent", error: errorText(error) });
-      return;
-    }
-    if (first === null) {
-      publish({ status: "unsent", error: "The gateway says its account status is unavailable." });
-      return;
-    }
-    const firstSeq = first.seq;
-    // An answer that doesn't list the provider says nothing of its order: nothing is sent.
-    if (!first.view.providers.includes(provider)) {
-      publish({ status: "unsent", error: providerNotListed(provider) });
-      return;
-    }
-    // A read of the bot sent after this one and still out: the press waits for it, at most
-    // `UNLOCK_NEWER_READ_WAIT_MS`, and then decides on what it answered (#1234). Another gateway
-    // since, or the connection's check failing, ends the wait at once. Only a newer read that
-    // answered lets the press go on: any other ending sends nothing.
-    let refusedBy: unknown = null;
-    const waited = await this.newerRead(botId, firstSeq, () => {
-      if (!live()) return true;
-      try {
-        check();
-        return false;
-      } catch (error) {
-        refusedBy = error;
-        return true;
-      }
-    });
-    if (waited !== "none" && waited !== "answered") {
-      publish({
-        status: "unsent",
-        error: refusedBy === null ? unconfirmedOrder(kind) : errorText(refusedBy),
-      });
-      return;
-    }
-    // A read begun after this one may have been shown meanwhile (Check now, a load, another
-    // device's change): the press acts on the newest the page has, never on one it superseded.
-    const latest = base.get().bindings.find((each) => each.botId === botId);
-    if (
-      latest?.evidence.attemptSeq != null &&
-      latest.evidence.attemptSeq > firstSeq &&
-      latest.evidence.startedSeq === latest.evidence.attemptSeq &&
-      latest.provider === provider &&
-      !latest.evidence.providerRead
-    ) {
-      publish({ status: "unsent", error: providerNotListed(provider) });
-      return;
-    }
-    // Any read of the bot sent after this one (a load, Check now, a sign-in's read): only once the
-    // newest of them has been applied here as a reading may the press go on. Still out or failed,
-    // it confirmed nothing, so nothing is sent: what this rests on is when each read was sent,
-    // never whether a failure was recorded.
-    const started = latest?.evidence.startedSeq ?? null;
-    if (started !== null && started > firstSeq && latest!.evidence.readSeq !== started) {
-      publish({ status: "unsent", error: unconfirmedOrder(kind) });
-      return;
-    }
-    // Any attempt begun after it, shown or failed, for any provider: the press goes on only while
-    // what the page took last still shows the bot's own stored order for `provider` naming
-    // `account` alone. A failed read may have moved the bot without a reading of that order.
-    const newer =
-      latest !== undefined &&
-      Math.max(latest.evidence.attemptSeq ?? 0, latest.evidence.readSeq ?? 0) > firstSeq;
-    const superseded =
-      newer &&
-      !(
-        latest.provider === provider &&
-        latest.evidence.providerRead &&
-        latest.order?.stored === true &&
-        latest.order.ids.length === 1 &&
-        latest.order.ids[0] === account
-      );
-    if (!holds(first.view) || superseded) {
-      publish({ status: "moved", error: null });
-      return;
-    }
-    // Another gateway since (`reset`): nothing is sent, whatever the caller checks.
-    if (!live()) return;
-    try {
-      // The host's check, at once before the send: a connection changed since is said as unsent.
-      check();
-    } catch (error) {
-      publish({ status: "unsent", error: errorText(error) });
-      return;
-    }
-    let refused: string | null = null;
-    let lost: string | null = null;
-    sentSeq = this.nextSeq();
-    try {
-      await ctx.request(
-        "models.authOrderSet",
-        { provider, agentId: botId },
-        { timeoutMs: ORDER_CLEAR_WAIT_MS },
-      );
-    } catch (error) {
-      if (isRefusal(error)) refused = errorText(error);
-      else lost = errorText(error);
-    }
-    // Null when the read after failed, or the gateway said its status is unavailable.
-    let after: Awaited<ReturnType<AccountsEngine["readOrder"]>> = null;
-    const afterAt = base.now();
-    let onConnection = true;
-    try {
-      // The connection the press was sent on, still: a read on another says nothing of this one.
-      check();
-    } catch (error) {
-      // Nothing read: as Check now says a failed read.
-      onConnection = false;
-      this.readFailed(ctx, botId, this.nextSeq(), "failed", this.scrub(errorText(error)));
-    }
-    // Its number and time are the ones the line and the announcement name, one each. A failure is
-    // said on the bot's page by the read itself.
-    if (onConnection) after = await this.readOrder(botId, before, ctx, afterAt).catch(() => null);
-    const afterSeq = after?.seq ?? null;
-    // What the gateway's reads say of the order since the send: the read after it while the page
-    // still shows it as its newest, answered by the gateway the press was sent to and listing the
-    // provider; when the page took a newer one instead (before the read after, or between its
-    // publishing and now), or the read after failed, the newest read the page shows, only when it
-    // began after the send, is the newest attempt (none failed since) and is as good. Anything
-    // else is no reading: the press can't say the order is gone.
-    const now = base.get().bindings.find((each) => each.botId === botId)?.evidence;
-    const newest = afterSeq !== null && now?.readSeq === afterSeq && now.attemptSeq === afterSeq;
-    const decided = ((): { gone: boolean; seq: number; at: number | null } | null => {
-      if (after?.applied && newest) {
-        const { view, gateway } = after;
-        if (gatewayId === null || gateway !== gatewayId || !view.providers.includes(provider))
-          return null;
-        return { gone: view.orders[provider]?.stored !== true, seq: after.seq, at: afterAt };
-      }
-      const b = base.get().bindings.find((each) => each.botId === botId);
-      const e = b?.evidence;
-      if (
-        !b ||
-        !e ||
-        e.readSeq === null ||
-        e.readSeq <= (sentSeq ?? Infinity) ||
-        e.attemptSeq !== e.readSeq ||
-        gatewayId === null ||
-        e.readGateway !== gatewayId ||
-        !e.providerRead ||
-        b.provider !== provider
-      )
-        return null;
-      return { gone: b.order?.stored !== true, seq: e.readSeq, at: e.checkedAt };
-    })();
-    // The gateway's read decides before its answer does: a refusal whose order is gone is cleared.
-    if (decided?.gone) {
-      checkedSeq = decided.seq;
-      checkedAt = decided.at;
-      // The person's own unlock: not a lock lost, so no "The lock is gone" for it, and no lock to
-      // remember either, so a later read that fails doesn't bring "Locked, as of …" back.
-      // Only while the page still shows that read: a newer one that confirmed a lock keeps it.
-      ctx.update((a) =>
-        this.patchBinding(a, botId, (b) =>
-          b.evidence.readSeq === decided.seq && b.provider === provider
-            ? { ...b, evidence: { ...b.evidence, lostAt: null, lastMatchAt: null } }
-            : b,
-        ),
-      );
-      publish({ status: "cleared", error: null });
-    } else if (refused !== null) publish({ status: "refused", error: refused });
-    else if (lost !== null) publish({ status: "unanswered", error: lost });
-    else if (decided === null) publish({ status: "unread", error: null });
-    else publish({ status: "kept", error: null });
-  }
-
-  /** The next number in the order reads and sends began (`seq`). */
+  /** The next number in the order reads began (`seq`). */
   private nextSeq(): number {
     this.seq += 1;
     return this.seq;
@@ -2988,6 +3048,9 @@ export class AccountsEngine {
   private async boundTo<T>(
     binding: WriteBinding | undefined,
     run: (ctx: AccountsContext, mark: WriteMark) => Promise<T>,
+    dispatching?: () => void,
+    guard?: () => void,
+    last?: LastWord,
   ): Promise<T> {
     const base = this.ctx;
     // This write's own mark and context: another write, refused or not, never touches them.
@@ -3016,18 +3079,33 @@ export class AccountsEngine {
         throw new WriteRetired(unknown);
       }
     };
+    // The caller's guard, right before each request goes out: its refusal is a request not sent.
+    const guarded = () => {
+      try {
+        guard?.();
+      } catch (error) {
+        if (error instanceof Error) Object.defineProperty(error, NOT_SENT, { value: true });
+        throw error;
+      }
+    };
     const ctx: AccountsContext = {
       ...base,
       request: async (method, params, options) => {
         await check();
+        // The caller's last word, the last thing awaited before this write: then the guard.
+        if (last?.method === method) await lastWord(last);
+        guarded();
+        dispatching?.();
         return base.request(method, params, options);
       },
       refreshBots: async () => {
         await check();
+        guarded();
         return base.refreshBots();
       },
       createMainTask: async (botId) => {
         await check();
+        guarded();
         return base.createMainTask(botId);
       },
       update: (change) => {
@@ -3074,6 +3152,7 @@ export class AccountsEngine {
                     : left
                       ? {
                           name: left.name,
+                          ...(a.creation.job ? { job: a.creation.job } : {}),
                           status: "partial",
                           slow: false,
                           botId: left.botId,
@@ -3097,7 +3176,17 @@ export class AccountsEngine {
     }
   }
 
-  async createBot(input: CreateBotInput, binding?: WriteBinding): Promise<CreatedBot> {
+  /**
+   * `guard`, when given, is asked right before each request goes out: a throw stops it there.
+   * `ready`, when given, is awaited right before `agents.create` and before the guard: a throw is
+   * a creation refused, with nothing sent.
+   */
+  async createBot(
+    input: CreateBotInput,
+    binding?: WriteBinding,
+    guard?: () => void,
+    ready?: () => Promise<void>,
+  ): Promise<CreatedBot> {
     requireModelId(input.model);
     // The picker read already under way is answered before anything is written: a new bot's
     // writes and first task never overlap it (the gateway refuses them alongside each other).
@@ -3105,7 +3194,13 @@ export class AccountsEngine {
     // And a Refresh under way, whole: an account read can take the picker's place in the wait
     // while the refresh it held back is still to ask (#565).
     await this.refreshing?.promise.catch(() => {});
-    return this.boundTo(binding, (ctx, mark) => this.create(ctx, input, mark));
+    return this.boundTo(
+      binding,
+      (ctx, mark) => this.create(ctx, input, mark),
+      undefined,
+      guard,
+      ready ? { method: "agents.create", ready } : undefined,
+    );
   }
 
   private async create(
@@ -3129,6 +3224,16 @@ export class AccountsEngine {
       (previous.name !== name || this.planned?.name !== name)
     )
       throw new Error(`Check whether ${previous.name} was created before making another bot.`);
+    const draft = draftOf(input, name);
+    // In doubt, a creation is looked for and adopted only by a press made the same way; on the
+    // plan, only by its very draft. An ordinary retry sends the first attempt's plan, as before.
+    const doubted = previous?.status === "failed" && previous.uncertain ? this.planned : null;
+    if (
+      doubted &&
+      ((doubted.onPlan === true) !== (input.onPlan === true) ||
+        (input.onPlan === true && doubted.draft !== draft))
+    )
+      throw new Error(mayExistAlready(name));
     const retryPlan = previous?.status === "failed" && previous.uncertain ? this.planned : null;
     let ref: ModelRef = retryPlan?.ref ?? {
       provider: input.provider,
@@ -3151,11 +3256,15 @@ export class AccountsEngine {
       botId: null,
       ref,
       effort: input.effort,
-      ...(input.verifyAccountModel ? { verifyAccountModel: true } : {}),
+      ...(input.verifyAccountModel ? { verifyAccountModel: true, checked: true as const } : {}),
       intent: input.account ? { mode: "account", account: input.account } : { mode: "gateway" },
       picture: avatar !== null,
       ...(job ? { job } : {}),
+      ...(input.onPlan ? { onPlan: true as const } : {}),
+      draft,
     };
+    // What was sent: a retry while an answer is in doubt sends the first attempt's plan.
+    const sentJob = this.planned.job;
     this.creating = mark;
     this.creationGateway = mark.gatewayId;
     this.creationTarget = mark.target;
@@ -3163,6 +3272,7 @@ export class AccountsEngine {
       ...a,
       creation: {
         name,
+        ...(sentJob ? { job: sentJob } : {}),
         status: "creating",
         slow: false,
         botId: null,
@@ -3173,6 +3283,7 @@ export class AccountsEngine {
         ...(input.verifyAccountModel && ref.account ? { accountChecked: ref.account } : {}),
         missing: [],
         uncertain: false,
+        ...(input.onPlan ? { onPlan: true as const } : {}),
       },
     }));
     if (this.slowTimer) clearTimeout(this.slowTimer);
@@ -3246,6 +3357,8 @@ export class AccountsEngine {
         // Only a refusal that establishes nothing was written ends here. Anything else (no
         // answer, a dropped connection, "saved but not applied") may have made the bot.
         if (isCertainRefusal(error)) return failed(error, false);
+        // Stopped by the caller's guard before it went out: nothing was asked, nothing made.
+        if (error instanceof Error && Object.hasOwn(error, NOT_SENT)) return failed(error, false);
         botId = await this.findMade(ctx, name, mark);
         if (!botId) return failed(error, true);
       }
@@ -3253,21 +3366,35 @@ export class AccountsEngine {
     if (!botId) return failed(new Error("The gateway did not say which bot it made."), true);
     assertCreating();
     this.planned = { ...this.planned, botId };
-    return this.complete(
-      ctx,
-      name,
-      botId,
-      [
-        "identity",
-        ...(this.planned.job ? ["job" as const] : []),
-        "preference",
-        "fallbacks",
-        "listed",
-        "task",
-        ...(this.planned.verifyAccountModel ? ["account-model" as const] : []),
-      ],
-      mark,
+    return this.withConfirmed(
+      await this.complete(
+        ctx,
+        name,
+        botId,
+        [
+          "identity",
+          ...(this.planned.job ? ["job" as const] : []),
+          "preference",
+          "fallbacks",
+          "listed",
+          "task",
+          ...(this.planned.verifyAccountModel ? ["account-model" as const] : []),
+        ],
+        mark,
+      ),
     );
+  }
+
+  /**
+   * `made`, naming what the first bot's account check left it on once that check has passed. The
+   * check (before the bot was made or after) and a Finish on another account correct the plan.
+   */
+  private withConfirmed(made: CreatedBot): CreatedBot {
+    const plan = this.planned;
+    if (!plan?.checked || plan.botId !== made.botId || made.missing.includes("account-model"))
+      return made;
+    const { account, provider, model } = plan.ref;
+    return { ...made, confirmed: { account, provider, model, effort: plan.effort } };
   }
 
   /** Check the chosen account once, before making a bot or conversation. */
@@ -3317,33 +3444,124 @@ export class AccountsEngine {
   }
 
   /**
-   * Change a bot's picture (bots.md section 8), in this order: check access
-   * and the picture, `agents.update` with it, the bot list read again, and a
-   * comparison. `confirmed` is whether that list shows the picture sent.
+   * Change a bot's picture (bots.md section 8; `bot-picture.ts`), in this order: check access
+   * and the picture, `clawtrate-bots.picture.set` with it and `expected`, the digest of the
+   * picture Edit picture showed, the bot list read again, and a comparison. `confirmed` is
+   * whether that list shows the picture sent. A refusal is said in the person's words.
    */
   async setBotPicture(
     botId: string,
     avatar: string,
+    expected: string | null,
     binding?: WriteBinding,
+    read?: string | null,
   ): Promise<{ confirmed: boolean }> {
-    return this.boundTo(binding, (ctx) => this.writePicture(ctx, botId, avatar));
+    let dispatched = false;
+    try {
+      return await this.boundTo(
+        binding,
+        (ctx) => this.writePicture(ctx, botId, avatar, expected, pictureSlot(binding, botId), read),
+        () => {
+          dispatched = true;
+        },
+      );
+    } catch (error) {
+      if (!dispatched && !(error instanceof AdminNeededError)) throw new PictureSaveRefused(error);
+      throw error;
+    }
+  }
+
+  /**
+   * Read the settings for Edit picture as it opens, on a gateway whose hello doesn't list the
+   * plugin's method: `read` is their hash, which its Save sends back to be written under. Null
+   * where the plugin saves, or without admin, where nothing is saved.
+   */
+  async readBotPicture(botId: string, binding?: WriteBinding): Promise<{ read: string | null }> {
+    const slot = pictureSlot(binding, botId);
+    this.pictureReads.delete(slot);
+    if (this.ctx.offers(PICTURE_METHOD) || !this.ctx.admin()) return { read: null };
+    return this.boundTo(binding, async (ctx) => {
+      const read = pictureRead(await ctx.request("config.get", {}), botId);
+      if (read === null) return { read: null };
+      this.remember(this.pictureReads, slot, read, MAX_ACCOUNTS);
+      return { read: read.hash };
+    });
   }
 
   private async writePicture(
     ctx: AccountsContext,
     botId: string,
     avatar: string,
+    expected: string | null,
+    slot: string,
+    read: string | null | undefined,
   ): Promise<{ confirmed: boolean }> {
     this.requireAdmin("Changing a bot's picture");
     if (!isKeepablePicture(avatar)) throw new Error("That picture can't be kept.");
-    await ctx.request("agents.update", { agentId: botId, avatar });
-    // The gateway took the picture. A list that can't be read now leaves it unconfirmed, not unsaved.
-    try {
-      await ctx.refreshBots();
-    } catch {
-      return { confirmed: false };
+    const refused = (reason: keyof typeof PICTURE_REFUSED, cause?: unknown) =>
+      new PictureSaveRefused(new Error(PICTURE_REFUSED[reason], { cause }));
+    // No plugin: the settings write, held to the read Edit picture opened on (`readBotPicture`).
+    const held = ctx.offers(PICTURE_METHOD) ? undefined : this.pictureReads.get(slot);
+    if (!ctx.offers(PICTURE_METHOD)) {
+      // A caller that opens on no settings read (the iPhone) is told, as before, and sends nothing.
+      if (read === undefined) throw refused("missing");
+      if (held === undefined || read === null || held.hash !== read)
+        throw refused("config-changed");
+      if (held.key === null) throw refused("bot");
+      if (!held.uploads) throw refused("uploads-disabled");
+      if (held.elsewhere) throw refused("picture-elsewhere");
+      if (held.picture !== expected) {
+        // The list read again, so the pane shows the picture it was changed to.
+        await ctx.refreshBots().catch(() => null);
+        throw refused("picture-changed");
+      }
     }
-    return { confirmed: ctx.bots().find((bot) => bot.id === botId)?.avatarUrl === avatar };
+    try {
+      if (held === undefined) await ctx.request(PICTURE_METHOD, { bot: botId, expected, avatar });
+      else
+        await ctx.request("config.patch", {
+          raw: entryPatch(held.key!, { identity: { avatar } }),
+          baseHash: held.hash,
+        });
+    } catch (error) {
+      if (held !== undefined && settingsChanged(error)) {
+        this.pictureReads.delete(slot);
+        throw refused("config-changed", error);
+      }
+      // Each of these is a refusal before anything is written: the plugin's own (its reason said
+      // in the person's words), a gateway without the method, a missing scope, or never sent.
+      const said = pictureRefusal(error);
+      if (said !== null) {
+        // The list read again, so the pane shows the picture it was changed to.
+        if (said === PICTURE_REFUSED["picture-changed"]) await ctx.refreshBots().catch(() => null);
+        throw new PictureSaveRefused(new Error(said, { cause: error }));
+      }
+      if (
+        (error instanceof GatewayProtocolRequestError &&
+          error.gatewayCode === "FORBIDDEN" &&
+          asRecord(error.details)?.code === "MISSING_SCOPE") ||
+        (error instanceof Error && error.name === "NotSentError")
+      )
+        throw new PictureSaveRefused(error);
+      // Sent and unanswered: it may be saved, so the list read below says whether it shows it.
+      if (error instanceof WriteRetired || !answerLost(error)) throw error;
+    }
+    // Written under that hash: the read is spent, and the next Edit picture reads again.
+    this.pictureReads.delete(slot);
+    // The gateway took the picture. A list that can't be read now leaves it unconfirmed, not unsaved.
+    // Each OpenClaw after 2026.10.6 applies its written settings up to a second or two later, so
+    // a list that doesn't show the picture yet is read again a few times before it is unconfirmed.
+    for (let read = 1; ; read += 1) {
+      try {
+        await ctx.refreshBots();
+      } catch {
+        return { confirmed: false };
+      }
+      if (ctx.bots().find((bot) => bot.id === botId)?.avatarUrl === avatar)
+        return { confirmed: true };
+      if (read >= PICTURE_READS) return { confirmed: false };
+      await new Promise<void>((resolve) => setTimeout(resolve, PICTURE_READ_MS * 2 ** (read - 1)));
+    }
   }
 
   /**
@@ -3396,7 +3614,9 @@ export class AccountsEngine {
     }
     if (steps.includes("job") && plan?.job) {
       try {
-        await writeJob((method, params) => ctx.request(method, params), botId, plan.job);
+        const job = plan.job;
+        const write = () => writeJob((method, params) => ctx.request(method, params), botId, job);
+        await (ctx.guideTurn ? ctx.guideTurn(write) : write());
       } catch (error) {
         if (error instanceof WriteRetired) throw cut(error, "job");
         failed("job", "its job was not saved", error);
@@ -3612,6 +3832,7 @@ export class AccountsEngine {
       ...a,
       creation: {
         name,
+        ...(a.creation?.job ? { job: a.creation.job } : {}),
         status: missing.length > 0 ? "partial" : "created",
         slow: false,
         botId,
@@ -3626,6 +3847,8 @@ export class AccountsEngine {
           ? { accountChecked: account }
           : {}),
         uncertain: false,
+        // Made on the plan, by this creation's own record: kept through a Finish.
+        ...(this.planned?.onPlan || a.creation?.onPlan ? { onPlan: true as const } : {}),
       },
     }));
     await this.load();
@@ -3727,7 +3950,7 @@ export class AccountsEngine {
       ctx.update((a) =>
         a.creation ? { ...a, creation: { ...a.creation, status: "creating", error: null } } : a,
       );
-      return await this.complete(ctx, creation.name, botId, steps, mark);
+      return this.withConfirmed(await this.complete(ctx, creation.name, botId, steps, mark));
     } finally {
       if (this.finishing === creation) this.finishing = null;
     }
@@ -3738,10 +3961,7 @@ export class AccountsEngine {
    * gateway's alone: it is not shown, kept or finished here. The same gateway back keeps it.
    */
   onGateway(gatewayId: string): void {
-    // An Unlock's line is about the gateway it was pressed for, even one at the same address.
-    const clear = this.ctx.get().clear;
-    if (clear && clear.gatewayId !== gatewayId) this.ctx.update((a) => ({ ...a, clear: null }));
-    // So is a Models change's line, kept unconfirmed when its gateway was slow to come back.
+    // A Models change's line, kept unconfirmed when its gateway was slow to come back.
     const change = this.ctx.get().defaultsChange;
     if (change && change.gatewayId !== null && change.gatewayId !== gatewayId)
       this.ctx.update((a) => ({ ...a, defaultsChange: null }));
@@ -3771,15 +3991,17 @@ export class AccountsEngine {
     if (this.slowTimer) clearTimeout(this.slowTimer);
     this.slowTimer = null;
     const name = ctx.get().creation?.name ?? "the bot";
+    const pendingRemoval = uncertain ? null : deletionPendingOf(error);
     ctx.update((a) => ({
       ...a,
       creation: a.creation
         ? {
-            ...a.creation,
+            ...withoutPendingRemoval(a.creation),
             status: "failed",
             slow: false,
             uncertain,
             ...(accountCheck ? { accountCheck } : {}),
+            ...(pendingRemoval !== null ? { pendingRemoval } : {}),
             error: uncertain
               ? `The gateway's answer did not say whether ${name} was made (${errorText(error)}). Create again looks for it first.`
               : errorText(error),
@@ -3790,13 +4012,14 @@ export class AccountsEngine {
   }
 
   /** Forget a creation that has settled. */
-  dismissCreation(): void {
+  dismissCreation(failedOnly = false): void {
     this.ctx.update((a) =>
       a.creation &&
       ((a.creation.status === "failed" && !a.creation.uncertain) ||
-        a.creation.status === "created" ||
-        // The person chose to open the bot as it is; its Account page still says what is missing.
-        a.creation.status === "partial")
+        (!failedOnly &&
+          (a.creation.status === "created" ||
+            // The person chose to open the bot as it is; its Account page still says what is missing.
+            a.creation.status === "partial")))
         ? { ...a, creation: null }
         : a,
     );
@@ -3875,19 +4098,24 @@ export class AccountsEngine {
    * The context a bot setting writes through: `beforeSend` runs before each request, told
    * whether this setting has sent a write yet, and `check` runs it between steps.
    */
-  private checked(beforeSend?: (sent: boolean) => void): {
+  private checked(
+    beforeSend?: (sent: boolean) => void,
+    last?: LastWord,
+  ): {
     ctx: AccountsContext;
     check: () => void;
   } {
-    if (!beforeSend) return { ctx: this.ctx, check: () => {} };
+    if (!beforeSend && !last) return { ctx: this.ctx, check: () => {} };
     const base = this.ctx;
     let wrote = false;
-    const check = () => beforeSend(wrote);
+    const check = () => beforeSend?.(wrote);
     return {
       check,
       ctx: {
         ...base,
         request: async (method, params, options) => {
+          // The caller's last word, the last thing awaited before this write: then the check.
+          if (last?.method === method) await lastWord(last);
           try {
             check();
           } catch (error) {
@@ -3958,6 +4186,120 @@ export class AccountsEngine {
   }
 
   /** The bot's model and effort, keeping its account. `beforeSend` as for `changeAccount`. */
+  // Claude Code (#1657) ------------------------------------------------------------------
+
+  /**
+   * The model a bot made on the plan is made with: a Claude model the gateway lists, as
+   * `useClaudeCode` chooses one for a bot with none of its own. Throws when there is none.
+   */
+  async claudeModelForNewBot(): Promise<string> {
+    const model = pickClaudeModel(
+      await this.ctx.request("models.list", { view: "all", provider: CLAUDE_PROVIDER }),
+      null,
+    );
+    if (!model) throw new Error("The gateway lists no Claude models for a bot.");
+    return model;
+  }
+
+  /**
+   * Point one bot at Claude Code on the gateway's Mac: an Anthropic model the gateway lists for it
+   * (`pickClaudeModel`), with no fallbacks and the `claude-cli` runtime, in one write held to the
+   * config it was made from (`claudeCodeRoute`). Once the gateway has taken the write, the change
+   * comes back whatever happens after, for Undo: `applied` is `yes` when a read of the config the
+   * running gateway applied runs the bot as written, `no` when the read shows it not applied yet,
+   * and `unknown` when the read after it failed. A write the gateway refused throws, with nothing
+   * to undo.
+   */
+  async useClaudeCode(
+    botId: string,
+    beforeSend?: (sent: boolean) => void,
+    ready?: () => Promise<void>,
+  ): Promise<{ change: ClaudeCodeChange; applied: "yes" | "no" | "unknown" }> {
+    this.requireAdmin("Changing a bot's settings");
+    // The caller's last word right before the write, after the catalog and the config reads.
+    const { ctx, check } = this.checked(
+      beforeSend,
+      ready ? { method: "config.patch", ready } : undefined,
+    );
+    const binding = this.ctx.get().bindings.find((b) => b.botId === botId);
+    const current =
+      binding?.provider && binding.model ? `${binding.provider}/${binding.model}` : null;
+    const model = pickClaudeModel(
+      await ctx.request("models.list", { agentId: botId, view: "all", provider: CLAUDE_PROVIDER }),
+      current,
+    );
+    if (!model) throw new Error("The gateway lists no Claude models for this bot.");
+    let refused: "bot" | "name" | "size" | "source" | null = null;
+    // Kept from the moment the gateway took the write (or may have), so it outlives a failed read.
+    let taken: ClaudeCodeChange | null = null;
+    let result: { config: RawRecord | null; applied: boolean } | null = null;
+    try {
+      result = await this.patchFrom(
+        (read) => {
+          const route = claudeCodeRoute(read, botId, model);
+          if ("refused" in route) {
+            refused = route.refused;
+            return null;
+          }
+          return route;
+        },
+        ctx,
+        (sent) => void (taken = sent.change),
+        (sent) => void (taken = sent.change),
+      );
+    } catch (error) {
+      if (taken === null) throw error;
+    }
+    if (refused === "bot") throw new Error("The gateway's settings don't have this bot.");
+    if (refused === "size") throw new Error("This bot's model setting is too large to undo.");
+    if (refused === "source") throw new Error(CLAUDE_CODE_SOURCE_REFUSED);
+    const change = taken as ClaudeCodeChange | null;
+    if (refused || !change) throw new Error("This bot or its model can't be written as a setting.");
+    this.rereadSoon(this.resets);
+    const read = result as { config: RawRecord | null; applied: boolean } | null;
+    // A gateway that went away after taking it: the change stands, and whether it applied isn't known.
+    let gone = false;
+    try {
+      check();
+    } catch {
+      gone = true;
+    }
+    if (!read || gone || !read.config) return { change, applied: "unknown" };
+    return {
+      change,
+      applied: read.applied && routedAsWritten(read.config, change) ? "yes" : "no",
+    };
+  }
+
+  /**
+   * Undo of `useClaudeCode`: each setting the write made goes back only while it is still what the
+   * write put there (`undoClaudeCodeRoute`); `kept` names those changed since, left as they are.
+   * `restored` only when a read of the config the running gateway applied after it has the bot's
+   * settings as they were before the write.
+   */
+  async undoClaudeCode(
+    change: ClaudeCodeChange,
+    beforeSend?: (sent: boolean) => void,
+  ): Promise<ClaudeCodeUndo> {
+    this.requireAdmin("Changing a bot's settings");
+    const { ctx, check } = this.checked(beforeSend);
+    let undo: ReturnType<typeof undoClaudeCodeRoute> | null = null;
+    const { config, applied } = await this.patchFrom((read) => {
+      undo = undoClaudeCodeRoute(read, change);
+      return undo.patch ? { patch: undo.patch, replacePaths: undo.replacePaths } : null;
+    }, ctx);
+    check();
+    this.rereadSoon(this.resets);
+    const made = undo as ReturnType<typeof undoClaudeCodeRoute> | null;
+    const kept = made?.kept ?? [];
+    return {
+      kept,
+      restored: kept.length === 0 && applied && restoredAsBefore(config, change),
+      // Read from the config as it resolves now: a gateway default may still route the model.
+      throughProgram: routedThroughProgram(config, change.botId),
+    };
+  }
+
   async setModel(
     botId: string,
     model: string,
@@ -4047,6 +4389,62 @@ export class AccountsEngine {
         throw new Error(
           "The bot's model has changed since this was shown, so nothing was changed.",
         );
+      this.setWrite({
+        what: "model",
+        target: botId,
+        status: "saved",
+        error: null,
+        at: this.ctx.now(),
+      });
+    } catch (error) {
+      this.setWrite({
+        what: "model",
+        target: botId,
+        status: "failed",
+        error: errorText(error),
+        at: this.ctx.now(),
+      });
+      throw error;
+    }
+    await this.checkLock(botId);
+  }
+
+  /**
+   * The bot's fast mode alone (`fast-mode.ts`): `agents.entries.<bot>.fastModeDefault`, never
+   * `agents.defaults` and never a model's `params`. Writes what was pressed, `true` or `false`,
+   * once; nothing when the bot's own value already is that. The bot's shown value is taken from
+   * the config read that confirmed the write. `beforeSend` as for `changeAccount`.
+   */
+  async setFastMode(
+    botId: string,
+    on: boolean,
+    beforeSend?: (sent: boolean) => void,
+  ): Promise<void> {
+    this.requireAdmin("Changing a bot's settings");
+    this.setWrite({
+      what: "model",
+      target: botId,
+      status: "saving",
+      error: null,
+      at: this.ctx.now(),
+    });
+    try {
+      const { ctx, check } = this.checked(beforeSend);
+      const own = (read: RawRecord | null) => entryOf(read, botId)?.fastModeDefault;
+      const { config } = await this.patchFrom(
+        (read) =>
+          own(read) === on
+            ? null
+            : {
+                patch: { agents: { entries: { [botId]: { fastModeDefault: on } } } },
+                replacePaths: [],
+              },
+        ctx,
+      );
+      check();
+      // A later read that fails leaves the binding as it was: what was saved shows now.
+      if (own(config) === on)
+        ctx.update((a) => this.patchBinding(a, botId, (b) => ({ ...b, fast: on })));
       this.setWrite({
         what: "model",
         target: botId,
@@ -4865,8 +5263,12 @@ export class AccountsEngine {
 
   // The connection -------------------------------------------------------------------------
 
-  /** After a hello: a sign-in from the last connection has ended with it; read again. */
-  onHello(): void {
+  /**
+   * After a hello: a sign-in from the last connection has ended with it; read again.
+   * `reload: false`: a reconnect made only to check again (Get help's repair) ends any active
+   * sign-in locally and sends nothing. The repair calls `confirmEnded` once its checks are done.
+   */
+  onHello({ reload = true }: { reload?: boolean } = {}): void {
     const signIn = this.ctx.get().signIn;
     if (signIn?.flow === "token" && !this.setupTokenEnabled()) {
       this.modelBefore = null;
@@ -4877,29 +5279,36 @@ export class AccountsEngine {
     } else if (signIn && isActive(signIn)) {
       this.setSignIn(signIn.id, { stage: "ended", step: null, cancelling: false, saving: false });
     }
-    // So is one that ended unsure (it stays failed) whose read the closed connection dropped.
+    if (!reload) return;
+    // Only once a screen has asked: the accounts are read for the screens that show them.
+    if (!this.confirmEnded() && this.ctx.get().status !== "idle") void this.load();
+  }
+
+  /**
+   * Confirm a sign-in that ended with the last connection, or one that ended unsure (it stays
+   * failed) whose read the closed connection dropped. False when there is none.
+   */
+  confirmEnded(): boolean {
     const ended = this.ctx.get().signIn;
     if (
-      (ended?.stage === "ended" || (ended?.stage === "failed" && ended.unsure)) &&
-      (ended.result === null || ended.result.readFailed)
-    ) {
-      // The gateway's setup session isn't bound to a connection (#932): it is ended here, then
-      // what it may have saved is removed; never on another gateway answering at the address.
-      const cancelled =
-        ended.result === null &&
-        this.setupTokenEnabled() &&
-        ended.flow === "token" &&
-        this.onSetupGateway(ended.id)
-          ? this.ctx
-              .request("wizard.cancel", { sessionId: ended.id })
-              .then(() => undefined)
-              .catch(() => undefined)
-          : Promise.resolve();
-      void cancelled.then(() => this.afterSignIn(ended.id, ended.known));
-    } else if (this.ctx.get().status !== "idle") {
-      // Only once a screen has asked: the accounts are read for the screens that show them.
-      void this.load();
-    }
+      !(ended?.stage === "ended" || (ended?.stage === "failed" && ended.unsure)) ||
+      (ended.result !== null && !ended.result.readFailed)
+    )
+      return false;
+    // The gateway's setup session isn't bound to a connection (#932): it is ended here, then
+    // what it may have saved is removed; never on another gateway answering at the address.
+    const cancelled =
+      ended.result === null &&
+      this.setupTokenEnabled() &&
+      ended.flow === "token" &&
+      this.onSetupGateway(ended.id)
+        ? this.ctx
+            .request("wizard.cancel", { sessionId: ended.id })
+            .then(() => undefined)
+            .catch(() => undefined)
+        : Promise.resolve();
+    void cancelled.then(() => this.afterSignIn(ended.id, ended.known));
+    return true;
   }
 
   /** The connection went: what waits on it is let go. */
@@ -4921,13 +5330,11 @@ export class AccountsEngine {
     this.signInCancel = null;
     // A write under way belongs to the gateway it was asked of: retired, it sends nothing more.
     this.resets += 1;
-    // An Unlock's line is about the gateway it was pressed for.
-    if (this.ctx.get().clear) this.ctx.update((a) => ({ ...a, clear: null }));
+    this.findAsked = null;
     // A model list's line and its refusals are the gateway's they were read from (#799).
     if (this.ctx.get().allowed || this.ctx.get().modelsRefused.length > 0)
       this.ctx.update((a) => ({ ...a, allowed: null, modelsRefused: [] }));
     this.refusedOn = null;
-    this.clearing = null;
     this.creating = null;
     this.creationGateway = null;
     this.creationTarget = null;
@@ -4937,6 +5344,8 @@ export class AccountsEngine {
     this.intents.clear();
     this.pickerRead = null;
     this.unwritten.clear();
+    this.bindingRevisions.clear();
+    this.pictureReads.clear();
     if (this.slowTimer) clearTimeout(this.slowTimer);
     this.slowTimer = null;
   }
@@ -4998,6 +5407,14 @@ function appliedConfig(config: RawRecord | null): boolean {
   );
 }
 
+/** The revision hash the running gateway has applied, when `config.get` names one within bounds. */
+function appliedConfigHashOf(config: RawRecord | null): string | null {
+  const hash = config?.appliedConfigHash;
+  return typeof hash === "string" && hash.length > 0 && hash.length <= MAX_PREF_ID_CHARS
+    ? hash
+    : null;
+}
+
 /** One JSON merge patch made of two: objects merged key by key, anything else from `b`. */
 function mergePatch(a: RawRecord, b: RawRecord): RawRecord {
   const out: RawRecord = { ...a };
@@ -5020,55 +5437,6 @@ function answeredBy(began: ReadStamp, ended: ReadStamp): string | null {
   if (ended.target !== began.target || ended.connectedAt !== began.connectedAt) return null;
   if (began.gatewayId !== null && ended.gatewayId !== began.gatewayId) return null;
   return ended.gatewayId;
-}
-
-/**
- * An Unlock or Clear that ended unsure (`unanswered`, `unread`, `kept`), settled by the read the
- * page shows when that read began after its send, was answered by the gateway the press was sent
- * to, and finds no stored order for its provider: the press becomes `cleared` with that read's
- * number and time, and the bot's evidence forgets the lock at once, so the page never shows
- * "Unlocked" beside "The lock is gone". A change with no press behind it keeps its warning, and a
- * read of a gateway not yet named, or of another, settles nothing, nor does one a newer attempt
- * has failed after.
- */
-function settleClear(a: AccountsState): AccountsState {
-  const clear = a.clear;
-  if (
-    !clear ||
-    clear.sentSeq === null ||
-    (clear.status !== "unanswered" && clear.status !== "unread" && clear.status !== "kept")
-  )
-    return a;
-  const binding = a.bindings.find((each) => each.botId === clear.botId);
-  const seq = binding?.evidence.readSeq ?? null;
-  if (
-    !binding ||
-    seq === null ||
-    seq <= clear.sentSeq ||
-    // The newest attempt for the bot: one that failed since leaves the press as it was.
-    binding.evidence.attemptSeq !== seq ||
-    clear.gatewayId === null ||
-    binding.evidence.readGateway !== clear.gatewayId ||
-    !binding.evidence.providerRead ||
-    binding.provider !== clear.provider ||
-    binding.order?.stored === true
-  )
-    return a;
-  return {
-    ...a,
-    clear: {
-      ...clear,
-      status: "cleared",
-      error: null,
-      checkedSeq: seq,
-      checkedAt: binding.evidence.checkedAt,
-    },
-    bindings: a.bindings.map((each) =>
-      each === binding
-        ? { ...each, evidence: { ...each.evidence, lostAt: null, lastMatchAt: null } }
-        : each,
-    ),
-  };
 }
 
 /** A sign-in still under way on the gateway. */
@@ -5127,12 +5495,38 @@ const CERTAIN_REFUSALS = new Set([
   "CONFLICT",
 ]);
 
+/**
+ * A create refused because a bot of that id is still being removed (`deletion-pending`): the id,
+ * or null for any other failure. All three versions word it `agent "<id>" deletion cleanup is
+ * still pending`, as `INVALID_REQUEST`.
+ */
+export function deletionPendingOf(error: unknown): string | null {
+  if (!(error instanceof GatewayProtocolRequestError)) return null;
+  const named = /\bagent "([^"]{1,256})" deletion cleanup is still pending\b/.exec(error.message);
+  return named ? named[1]! : null;
+}
+
+/** A creation as it was, without the removal an earlier refusal named. */
+function withoutPendingRemoval(creation: BotCreationState): BotCreationState {
+  const { pendingRemoval: _gone, ...rest } = creation;
+  return rest;
+}
+
 export function isCertainRefusal(error: unknown): boolean {
   return error instanceof GatewayProtocolRequestError && CERTAIN_REFUSALS.has(error.code);
 }
 
 /** A bot the gateway made, and what of its creation did not land. */
-export type CreatedBot = { botId: string; missing: MissingStep[] };
+export type CreatedBot = {
+  botId: string;
+  missing: MissingStep[];
+  /**
+   * The account, model and effort the first bot's account check left it on, which may differ
+   * from those asked for. Given here because the bot list that shows them can reach an interface
+   * after this result.
+   */
+  confirmed?: { account: string | null; provider: string; model: string; effort: string | null };
+};
 
 /**
  * The `IDENTITY.md` of a bot Clawtrate named: its name as a `- Name:` line, which the gateway
@@ -5157,7 +5551,7 @@ export function identityFile(name: string, picture: boolean): string {
       ? "Your name and picture were chosen in Clawtrate when you were made. Keep both. Don't make or save another picture unless the person asks for one."
       : "Your name was chosen in Clawtrate when you were made. Keep it unless the person asks for another.",
     "",
-    "When the person gives you a new name, write it on the `- Name:` line above. Clawtrate shows it as your name after your turn, when it can.",
+    "When the person gives you a new name, change only the `- Name:` line above. Clawtrate shows it as your name after your turn; there is nothing for the person to confirm. Don't change the gateway's settings for it.",
     "",
   ].join("\n");
 }

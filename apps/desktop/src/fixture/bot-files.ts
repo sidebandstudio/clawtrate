@@ -30,11 +30,15 @@ import {
 } from "./bot-kinds.ts";
 import { fieldGuidePdf, sketchPdf } from "./bot-guide.ts";
 import { turnedPdf } from "./bot-turned.ts";
-import { compareAnswer, compareRows } from "./bot-compare.ts";
+import { compareAnswer, compareRows, longAnswer, longRows } from "./bot-compare.ts";
 import { outlineAnswer, outlineRows } from "./bot-outline.ts";
 import { cacheScreenshot } from "./bot-screenshot.ts";
 import { rotaAnswer, rotaRows, tableAnswer, tableRows } from "./bot-tables.ts";
-import { reportDocx, reviewedDocx } from "../../../../packages/ui/test/docx-fixtures.ts";
+import {
+  reportDocx,
+  reviewedDocx,
+  siteNotesDocx,
+} from "../../../../packages/ui/test/docx-fixtures.ts";
 import { budgetXlsx, longXlsx } from "../../../../packages/ui/test/xlsx-fixtures.ts";
 import {
   inheritedPptx,
@@ -71,7 +75,9 @@ import { chartPicture } from "./files.ts";
 // one) with dates, percentages, formulas and a chart, a log longer than a sheet draws, and one that
 // isn't a workbook (F-651).
 // `artifact-word` instead adds an answer with Word documents: a report, one with tracked changes, a
-// comment, a text box and a chart, and one that isn't a document (F-650).
+// comment, a text box and a chart, one that isn't a document (F-650), and site notes whose first
+// paragraph has no heading over it, under a long heading a table (#1370).
+// `artifact-compare-long` instead adds two one-line logs at the comparison's bound (F-638).
 // `artifact-compare` instead adds answers with the same-named notes three times, a packing list
 // and a long camp log (`bot-compare.ts`), for "Compare with…" in the reader (F-638).
 // `artifact-turned` instead adds an answer with a PDF of turned pages and a page of two-point
@@ -95,6 +101,7 @@ export const BOT_FILE_SCENES = [
   "artifact-picture",
   "artifact-turned",
   "artifact-compare",
+  "artifact-compare-long",
 ] as const;
 export type BotFileScene = (typeof BOT_FILE_SCENES)[number];
 
@@ -132,6 +139,7 @@ const RIDGE_PAGE = "artifact_managed_media_3c4d5e6f-7a8b-4c9d-e0f1-2a3b4c5d6e7f"
 const WORD_REPORT = "artifact_managed_media_d0c50a11-1b2c-4d3e-8f40-5a6b7c8d9e01";
 const WORD_ROTA = "artifact_managed_media_d0c50a12-1b2c-4d3e-8f40-5a6b7c8d9e02";
 const WORD_BROKEN = "artifact_managed_media_d0c50a13-1b2c-4d3e-8f40-5a6b7c8d9e03";
+const WORD_NOTES = "artifact_managed_media_d0c50a14-1b2c-4d3e-8f40-5a6b7c8d9e04";
 const SHEET_BUDGET = "artifact_managed_media_5eed0a21-1b2c-4d3e-8f40-5a6b7c8d9e11";
 const SHEET_LOG = "artifact_managed_media_5eed0a22-1b2c-4d3e-8f40-5a6b7c8d9e12";
 const SHEET_BROKEN = "artifact_managed_media_5eed0a23-1b2c-4d3e-8f40-5a6b7c8d9e13";
@@ -240,6 +248,28 @@ const DIAGRAM_TEXT = [
   "pie title Disk use",
   '    "Logs" : 40',
   '    "Images" : 35',
+  "```",
+  "",
+  "And by folder:",
+  "",
+  "```mermaid",
+  "pie showData",
+  "    title Where the space goes on the archive server, by folder and year",
+  '    "Photos from the family archive, sorted by year" : 212',
+  '    "Old system backups kept for a rollback" : 148',
+  '    "Downloads" : 61',
+  '    "Videos recorded on the doorbell camera" : 57.5',
+  '    "Logs" : 40',
+  '    "Music" : 23',
+  '    "Mail attachments saved over the last three years" : 9',
+  '    "Scratch" : 0.5',
+  "```",
+  "",
+  "The services it touches:",
+  "",
+  "```mermaid",
+  "classDiagram",
+  "    Registry <|-- HomeServer",
   "```",
   "",
   "A draft that was never finished:",
@@ -373,6 +403,7 @@ const wordFile = (id: string) => {
     [WORD_REPORT]: reportDocx(chartPicture()),
     [WORD_ROTA]: reviewedDocx(),
     [WORD_BROKEN]: new TextEncoder().encode("PK\u0003\u0004 these minutes were never saved whole"),
+    [WORD_NOTES]: siteNotesDocx(),
   };
   return wordFiles[id] ?? null;
 };
@@ -754,7 +785,7 @@ function wordRows(start: number) {
   return [
     {
       role: "user",
-      content: "Send the trail report, the crew rota and last month's minutes.",
+      content: "Send the trail report, the crew rota, last month's minutes and the site notes.",
       timestamp: start + 120 * SECOND,
       __openclaw: { id: "row-7", seq: 7 },
     },
@@ -765,6 +796,7 @@ function wordRows(start: number) {
         attachment(WORD_REPORT, "trail-report.docx", DOCX_TYPE, wordFile(WORD_REPORT)!.length),
         attachment(WORD_ROTA, "crew-rota.docx", DOCX_TYPE, wordFile(WORD_ROTA)!.length),
         attachment(WORD_BROKEN, "old-minutes.docx", DOCX_TYPE, wordFile(WORD_BROKEN)!.length),
+        attachment(WORD_NOTES, "site-notes.docx", DOCX_TYPE, wordFile(WORD_NOTES)!.length),
       ],
       timestamp: start + 122 * SECOND,
       model: "scripted/dev-1",
@@ -963,6 +995,7 @@ export function botFileScene(
     ...(scene === "artifact-picture" ? pictureRows(start) : []),
     ...(scene === "artifact-turned" ? turnedRows(start) : []),
     ...(scene === "artifact-compare" ? compareRows(start, attachment) : []),
+    ...(scene === "artifact-compare-long" ? longRows(start, attachment) : []),
   ];
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
   const transcript = base.transcripts[OPEN_TASK]!;
@@ -987,6 +1020,7 @@ export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
   const kind =
     kindAnswer(command.artifactId) ??
     compareAnswer(command.artifactId) ??
+    longAnswer(command.artifactId) ??
     readAnswer(command.artifactId) ??
     outlineAnswer(command.artifactId) ??
     wordAnswer(command.artifactId) ??

@@ -3,19 +3,19 @@
 // trusted, so a newer gateway adding or changing fields cannot crash the UI.
 
 import { cutText, jsonTextLength } from "./bounds.ts";
-import { utf8Length } from "./encoding.ts";
-import {
-  channelChatTitle,
-  externalChannelOf,
-  isMainSession,
-  stripChannelMetadata,
-} from "./channels.ts";
+import { channelChatTitle, externalChannelOf, isMainSession } from "./channels.ts";
 import { isOtherToolSession } from "./origins.ts";
-import { previewWithoutMarker, titleWithoutMarker } from "./send-marker.ts";
+import { titleWithoutMarker } from "./send-marker.ts";
+import { isSessionNoticeText, SESSION_NOTICE_SOURCE } from "./session-notices.ts";
 import { skillNoteOf, type SkillNote } from "./skill-notes.ts";
+import { taskFastOf } from "./fast-mode.ts";
+import { namedInAutoLabel } from "./auto-label.ts";
+import { GATEWAY_CUT_NOTE } from "./cut-note.ts";
+import { cleanFileName } from "./file-names.ts";
+import { plainPreview } from "./plain-preview.ts";
+import { listedPreviewOf, quietLinesReadFrom, tailEnd } from "./quiet-lines.ts";
 import {
   gatewayPreviewOf,
-  LIST_PREVIEW_MAX_CHARS,
   rowIdempotencyKey,
   UPDATE_NOTICE_KEY_PREFIX,
   updateNoticeLine,
@@ -25,7 +25,6 @@ import {
 } from "./update-notice.ts";
 import type {
   Bot,
-  QuietEnd,
   QuietTail,
   Task,
   TaskContext,
@@ -92,6 +91,9 @@ export function mapAgents(result: unknown): Bot[] {
       model: str(model?.primary) ?? (typeof agent.model === "string" ? agent.model : null),
       isDefault: id === defaultId,
       ...(ownerless && id === defaultId ? { ownerless: true } : {}),
+      ...(Number.isSafeInteger(agent.createdAt) && (agent.createdAt as number) >= 0
+        ? { createdAt: agent.createdAt as number }
+        : {}),
     });
   }
   return bots.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
@@ -161,32 +163,6 @@ export function isSessionRemoval(payload: unknown): boolean {
 function derivedTitle(value: unknown): string | null {
   const title = str(value);
   return title === null ? null : str(titleWithoutMarker(title));
-}
-
-/**
- * Gateway previews are the start of the last message, often markdown, and for
- * a channel turn wrapped in what the gateway wrote around it. Reduce them to
- * readable plain text for a two-line list preview.
- */
-export function plainPreview(text: string | null): string | null {
-  if (!text) return null;
-  const plain = stripChannelMetadata(text)
-    .split("\n")
-    .filter((line) => !/^\s*\|?\s*:?-{3,}/.test(line)) // table separator rows
-    .join(" ")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1") // links and images
-    .replace(/[*_~`]+/g, "") // emphasis and code marks
-    .replace(/(^|\s)(#{1,6}|>|[-+]|\d+\.)\s+/g, "$1") // headings, quotes, list markers
-    .replace(/\s*\|\s*/g, " · ") // table cells
-    .replace(/(\s*·\s*)+/g, " · ")
-    .replace(/^\s*·\s*|\s*·\s*$/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  // A person's message from Clawtrate is listed with the marker the gateway keeps after its words,
-  // and cut, as any preview, to 240 characters with "..." (`gatewayPreviewOf`).
-  const atLimit =
-    text.length >= LIST_PREVIEW_MAX_CHARS - 1 && text.length <= LIST_PREVIEW_MAX_CHARS;
-  return previewWithoutMarker(plain, atLimit) || null;
 }
 
 /**
@@ -287,7 +263,7 @@ export function titledByGateway(key: string): boolean {
 export type TaskTitleNames = {
   /** A name a model wrote for the task, when the client has one the row doesn't carry. */
   generated?: string | null;
-  /** The title the client made from the task's first message (`firstMessageTitles`). */
+  /** The floor: the name made from the task's first message (`firstMessageTitles`, `plainTaskName`). */
   firstMessage?: string | null;
 };
 
@@ -301,7 +277,9 @@ export type TaskTitleNames = {
  * 3. A real title the gateway supplied: its derived title, else its display name, each without
  *    the marker on a message from Clawtrate; never its placeholder (`isPlaceholderName`), which
  *    its derived title then repeats.
- * 4. The name made from the task's first message, on a task the gateway titles itself.
+ * 4. The floor: the name the task's first message makes with no model (`plainTaskName`), when
+ *    the client knows that message, on a task the gateway titles itself. It is made when the row
+ *    is drawn and stored nowhere.
  * 5. The key's own: Main, New task.
  */
 export function taskTitle(row: RawRecord, key: string, names: TaskTitleNames = {}): string {
@@ -314,6 +292,7 @@ export function taskTitle(row: RawRecord, key: string, names: TaskTitleNames = {
     generatedName(row, key) ??
     supplied(row.derivedTitle) ??
     supplied(row.displayName) ??
+    // Only where the key's own name would be "New task" or the gateway's: elsewhere the key names it.
     (titledByGateway(key) ? str(names.firstMessage) : null) ??
     fallbackTitle(key)
   );
@@ -349,7 +328,7 @@ export function isExcludedSessionKey(key: string): boolean {
  * which the gateway already shows below its own title.
  */
 export function generatedName(row: RawRecord, key: string): string | null {
-  return /^agent:[^:]+:dashboard:/u.test(key) ? str(row.autoLabel) : null;
+  return namedInAutoLabel(key) ? str(row.autoLabel) : null;
 }
 
 /** The bot a session row belongs to: its own `agentId`, else the one its key names. */
@@ -367,6 +346,8 @@ export function mapSessionRow(row: RawRecord, names: TaskTitleNames = {}): Task 
   const botId = rowBotOf(key, row);
   if (!botId) return null;
   const channel = externalChannelOf(row);
+  const lastInteractionAt = num(row.lastInteractionAt);
+  const runStartedAt = num(row.startedAt);
   const model = str(row.model);
   const provider = str(row.modelProvider);
   const modelRef = model && provider ? `${provider}/${model}` : null;
@@ -377,6 +358,8 @@ export function mapSessionRow(row: RawRecord, names: TaskTitleNames = {}): Task 
     title: channel ? channelChatTitle(row, channel) : taskTitle(row, key, names),
     preview: plainPreview(str(row.lastMessagePreview)),
     updatedAt: num(row.updatedAt) ?? num(row.lastActivityAt) ?? num(row.createdAt),
+    ...(lastInteractionAt !== null ? { lastInteractionAt } : {}),
+    ...(runStartedAt !== null ? { runStartedAt } : {}),
     status: taskStatus(row),
     ...settingUpOf(row),
     unread: row.unread === true,
@@ -392,6 +375,7 @@ export function mapSessionRow(row: RawRecord, names: TaskTitleNames = {}): Task 
         : { inheritedModel: modelRef }
       : {}),
     ...(str(row.thinkingLevel) ? { effort: str(row.thinkingLevel)! } : {}),
+    ...taskFastOf(row),
     ...(isOtherToolSession(row) ? { otherTool: true as const } : {}),
     ...(channel ? { channel } : {}),
     ...startedByOf(row),
@@ -503,6 +487,20 @@ function prettyArguments(value: unknown): string {
 }
 
 /**
+ * The gateway's label of a picture a bot only looked at (F-682), the one kind known: the file name
+ * OpenClaw's Codex plugin gives a picture a Codex tool returned (`codex-tool-output-image-…`,
+ * 2026.11.10 and later), which the gateway hands over as the block's `alt`. A picture Codex made
+ * (`codex-image-generation-…`), one with no label, and one with any other label are drawn as
+ * before.
+ */
+const LOOKED_AT_PREFIX = "codex-tool-output-image";
+
+/** Whether a picture's `alt` is the gateway's label of a picture the bot only looked at. */
+export function isLookedAtPicture(alt: string | null): boolean {
+  return alt !== null && alt.startsWith(LOOKED_AT_PREFIX);
+}
+
+/**
  * The pictures a bot's message hands over: its `image` blocks that the gateway
  * holds as artifacts. The address a block names is never kept, so never used.
  */
@@ -515,10 +513,12 @@ function assistantPictures(content: unknown): ChatPicture[] {
     const block = asRecord(part);
     const artifactId = block?.type === "image" ? str(block.artifactId) : null;
     if (!block || !artifactId) return [];
+    const alt = str(block.alt);
     return [
       {
         artifactId,
-        alt: str(block.alt),
+        alt,
+        ...(isLookedAtPicture(alt) ? { lookedAt: true as const } : {}),
         prompt: null,
         mimeType: str(block.mimeType),
         width: size(block.width),
@@ -527,133 +527,6 @@ function assistantPictures(content: unknown): ChatPicture[] {
       },
     ];
   });
-}
-
-/** The longest file name shown or offered for saving, in UTF-8 bytes: what macOS, Linux and Windows file systems all take. */
-export const MAX_FILE_NAME_BYTES = 255;
-
-/** As much of `text` as fits in `bytes` UTF-8 bytes, cut between characters. */
-function fitBytes(text: string, bytes: number): string {
-  let out = "";
-  let used = 0;
-  for (const char of text) {
-    const size = utf8Length(char);
-    if (used + size > bytes) break;
-    out += char;
-    used += size;
-  }
-  return out;
-}
-
-/** Control, format and separator characters and lone surrogates: never part of a name. */
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
-
-/**
- * The most characters of a name a gateway gave that are read: a longer one is cut to this many
- * first, then read, so no step runs over more.
- */
-export const MAX_RAW_FILE_NAME_CHARS = 8_192;
-
-/** Schemes read as links whatever their slashes (`https:host/…` included), as the URL standard does. */
-const RECOGNISED = "|http|https|ftp|ws|wss|file|";
-
-/** The scheme `text` starts with, lower-cased (`https`, `s3`, `c`), or null. */
-function schemeOf(text: string): string | null {
-  const colon = text.indexOf(":");
-  if (colon < 1 || colon > 32) return null;
-  const scheme = text.slice(0, colon);
-  return /^[a-z][a-z\d+.-]*$/i.test(scheme) ? scheme.toLowerCase() : null;
-}
-
-/** How a name is read: the cases of `cleanFileName`, in its order. */
-function shapeOf(text: string): "network" | "drive" | "link" | "plain" {
-  if (text.startsWith("\\\\")) return "network";
-  const scheme = schemeOf(text);
-  if (scheme?.length === 1) return "drive";
-  if (scheme && RECOGNISED.includes(`|${scheme}|`)) return "link";
-  const after = scheme ? text[scheme.length + 1] : undefined;
-  if (after === "/" || after === "\\") return "link";
-  if (text.startsWith("//")) return "link";
-  return "plain";
-}
-
-/** The last segment of a path, split on `/` and `\`. */
-const lastSegment = (path: string) => path.split(/[/\\]/).at(-1) ?? "";
-
-/**
- * A link's file name, as the URL standard parses the link: "" when it doesn't parse, names no file,
- * or names an address. An embedded link, in its path or in what its last segment decodes to,
- * gives its own file name, read once more the same way, or "".
- */
-function linkFileName(link: string, nested: boolean): string {
-  let url: URL;
-  try {
-    url = link.startsWith("//") ? new URL(link, "https://link.invalid") : new URL(link);
-  } catch {
-    return "";
-  }
-  const segments = url.pathname.split(/[/\\]/);
-  // An embedded link in the path, found while the whole path is there: its own file name, or none.
-  for (let at = 0; at < segments.length - 1; at += 1) {
-    if (!segments[at]!.endsWith(":")) continue;
-    const embedded = segments.slice(at).join("/");
-    if (shapeOf(embedded) === "link") return nested ? "" : linkFileName(embedded, true);
-  }
-  const raw = segments.at(-1) ?? "";
-  if (!raw) return "";
-  // A user part before a host (`user:pass@host`), written as it is in the path: an address.
-  const at = raw.indexOf("@");
-  const colon = raw.indexOf(":");
-  if (at > 0 && colon >= 0 && colon < at) return "";
-  let decoded = raw;
-  try {
-    decoded = decodeURIComponent(raw);
-  } catch {
-    // Kept as it came.
-  }
-  // What decoding gives, read by the same test: a link gives its own file name, or none.
-  if (decoded !== raw && shapeOf(decoded) === "link")
-    return nested ? "" : linkFileName(decoded, true);
-  return /[/\\]/.test(decoded) ? raw : decoded;
-}
-
-/**
- * A file name a gateway gave, safe to show and to offer for saving. Its first
- * `MAX_RAW_FILE_NAME_CHARS` characters are read, with control, format (zero-width,
- * direction, soft hyphen, tag) and separator characters and lone surrogates taken out,
- * and then by the first of these that fits:
- *
- * (a) A network path (`\\server\share\budget#final.pdf`): its last segment, split on `\`
- *     and `/`, as it is: `budget#final.pdf`.
- * (b) A drive path, a one-letter scheme (`C:\notes\plan.txt`, `C:/notes/plan.txt`,
- *     `C:plan.txt`): its last segment the same way: `plan.txt`, `plan.txt`, `C:plan.txt`.
- * (c) A link with a recognised scheme (`http`, `https`, `ftp`, `ws`, `wss`, `file`, any
- *     letter case), with any slashes or none (`https:host/a.pdf?t=x`): parsed.
- * (d) Another scheme of two or more characters, `:` and a `/` or `\` (`s3://bucket/a.txt`):
- *     parsed.
- * (e) A leading `//` (`//host/a.txt`): parsed.
- * (f) Any other name: its last segment, split on `/` and `\`, as it is (`what? notes.txt`,
- *     `notes: draft.txt`, a name with an at sign, `trail%20report.pdf` keep every character).
- *
- * Parsed, (c) to (e) give an embedded link's own file name, or "File" when it has none;
- * else the path's last segment, decoded unless that makes a `/` or `\` (`Report%3A%20drafts.pdf`
- * gives `Report: drafts.pdf`); "File" when the link doesn't parse, its last segment is
- * empty, or that segment is a user part before a host. Never the host, a user part, a query
- * or a fragment. At most `MAX_FILE_NAME_BYTES` UTF-8 bytes, cut between characters with its
- * extension kept, so the name shown is the name saved; "File" when nothing is left.
- */
-export function cleanFileName(raw: unknown): string {
-  const text = (typeof raw === "string" ? raw.slice(0, MAX_RAW_FILE_NAME_CHARS) : "")
-    .replace(HIDDEN, "")
-    .trim();
-  const last = shapeOf(text) === "link" ? linkFileName(text, false) : lastSegment(text);
-  const name = last.replace(HIDDEN, "").trim().replace(/^\.+$/, "");
-  if (!name) return "File";
-  if (utf8Length(name) <= MAX_FILE_NAME_BYTES) return name;
-  const dot = name.lastIndexOf(".");
-  const extension = dot > 0 && name.length - dot <= 16 ? name.slice(dot) : "";
-  const room = MAX_FILE_NAME_BYTES - utf8Length("…") - utf8Length(extension);
-  return `${fitBytes(name.slice(0, name.length - extension.length), room)}…${extension}`;
 }
 
 /** A media type as the gateway names it, lower-cased, or null for anything else. */
@@ -785,12 +658,6 @@ export function sentSources(messages: unknown): Map<string, string> {
 }
 
 /**
- * What the gateway puts after a text it cut to `maxChars` (OpenClaw 2026.10.6 and 2026.11.10,
- * `truncateChatHistoryText`), on a row it flags `truncated`.
- */
-export const GATEWAY_CUT_NOTE = "\n...(truncated)...";
-
-/**
  * Mark the text blocks of a row the gateway cut that are the cut ones (#1257): those that end
  * with its note, or every one when it left the row out as too large (`reason: "oversized"`).
  */
@@ -883,6 +750,55 @@ function meta(message: RawRecord): RawRecord {
   return asRecord(message.__openclaw) ?? {};
 }
 
+/** OpenClaw stores a turn's terminal error under its own key, even without `errorMessage`. */
+export function storedTerminalError(message: RawRecord, runId: string | null): boolean {
+  return (
+    runId !== null &&
+    message.role === "assistant" &&
+    message.stopReason === "error" &&
+    rowIdempotencyKey(message) === `${runId}:terminal-error`
+  );
+}
+
+/**
+ * The run a message from another session started, when the row is that message: `provenance.kind:
+ * "inter_session"` on a row that isn't a user row and, like a user row, the key `${runId}:user` of
+ * the run it started. OpenClaw 2026.10.6 names no run on that row. 2026.11.10 names the run it
+ * started there too when the bot's runtime mirrors its rows (`mirrorOrigin: "codex-app-server"`),
+ * so the row is told by its key, never by naming no run: read as a row of that run, the run's
+ * whole turn, its reply too, joins the message's own item, where the "Message from" card is drawn
+ * in its place and the reply is never shown. Null for any other row, and for a row that names
+ * another run than its key does.
+ */
+export function interSessionStart(message: RawRecord): string | null {
+  if (message.role === "user") return null;
+  const info = meta(message);
+  const provenance = asRecord(message.provenance) ?? asRecord(info.provenance);
+  if (provenance?.kind !== "inter_session") return null;
+  const key = rowIdempotencyKey(message);
+  if (!key?.endsWith(":user")) return null;
+  const started = key.slice(0, -":user".length);
+  const named = str(info.runId);
+  return started && (named === null || named === started) ? started : null;
+}
+
+/**
+ * Whether an item in the person's place is the person's own message: not one a routine or another
+ * bot sent, which the engine marks (`TranscriptItem.sender`), and not one from another session,
+ * which `interSession` lists by the item's id (the gateway's mark). Every lookup of the person's
+ * own message reads it from here, so none takes those words as theirs.
+ */
+export function isPersonsOwn(
+  item: Pick<TranscriptItem, "id" | "role" | "sender">,
+  interSession: Transcript["interSession"],
+): boolean {
+  return (
+    item.role === "user" &&
+    item.sender === undefined &&
+    !interSession.some((message) => message.itemId === item.id)
+  );
+}
+
 const SYSTEM_ROW_TEXT: Record<string, string> = {
   compaction: "Earlier messages were compacted",
   reset: "Session was reset",
@@ -914,6 +830,8 @@ export const GATEWAY_EVENT_WORDS = {
   label: "Text that came with it",
   attribution:
     "Written by whatever started this turn (a command, a bot or another app), not by the gateway or Clawtrate.",
+  /** The note over the text of the gateway's own notice that a task changed (`sessionNotice`). */
+  notice: "OpenClaw's own notice to the bot that another task changed.",
 } as const;
 
 /**
@@ -930,16 +848,44 @@ export const GATEWAY_EVENT_WORDS = {
 function gatewayTurn(
   message: RawRecord,
   events: boolean,
-): { line: string; event: string | null } | null {
+): { line: string; event: string | null; notice: boolean } | null {
   const provenance = asRecord(message.provenance) ?? asRecord(meta(message).provenance);
   if (provenance?.kind !== "internal_system") return null;
   const source = str(provenance.sourceTool)?.toLowerCase();
   if (source === "main_session_restart_recovery" || (events && source === "restart"))
-    return { line: GATEWAY_EVENT_WORDS.resumed, event: null };
+    return { line: GATEWAY_EVENT_WORDS.resumed, event: null, notice: false };
+  const notice = events ? null : sessionNoticeOf(message, provenance);
   return {
     line: GATEWAY_EVENT_WORDS.started,
-    event: events && isSessionEventRow(message) ? eventText(textOf(message.content)) : null,
+    event:
+      notice ?? (events && isSessionEventRow(message) ? eventText(textOf(message.content)) : null),
+    notice: notice !== null,
   };
+}
+
+/**
+ * On OpenClaw 2026.10.6, the gateway's notice that a task the bot watches changed
+ * (`session-notices.ts`), when the row is that notice: its text. Every one of these holds: the
+ * gateway ran it from a session event of the source only that notice uses
+ * (`provenance.sourceTool: "session"`, the `InputProvenance` its session event handoff gives the
+ * turn), it names the event's occurrence as its delivery (`__openclaw.transport.messageId`) and no
+ * person as its sender (no `__openclaw.senderId`), and its text is the notice's exact form,
+ * unchanged by the clean-up an event's text gets (`eventText`). A person's message in the same
+ * words has none of the fields, and a row a client marks through `agent` has a sender and no
+ * delivery. 2026.11.10 also gives a client's `wake` that source, so a client with write access can
+ * write the same row there: on a gateway that writes its events (`gatewayEvents`) it stays the
+ * event line it is.
+ */
+function sessionNoticeOf(message: RawRecord, provenance: RawRecord): string | null {
+  const info = meta(message);
+  if (
+    provenance.sourceTool !== SESSION_NOTICE_SOURCE ||
+    !str(asRecord(info.transport)?.messageId) ||
+    (info.senderId !== undefined && info.senderId !== null)
+  )
+    return null;
+  const text = textOf(message.content);
+  return isSessionNoticeText(text) && eventText(text) === text ? text : null;
 }
 
 /**
@@ -1106,6 +1052,8 @@ export function mapHistory(
             ],
             model: null,
             ...(turn.event ? { gatewayEvent: true as const } : {}),
+            ...(turn.notice ? { sessionNotice: true as const } : {}),
+            ...(turn.notice && before !== null ? { sessionNoticeAfter: before } : {}),
           });
           return;
         }
@@ -1145,7 +1093,9 @@ export function mapHistory(
         for (const block of blocks) {
           if (block.kind === "tool-call" && block.callId) pendingCalls.set(block.callId, block);
         }
-        const runId = str(info.runId);
+        // A message from another session that started a run is that run's start, never one of
+        // its rows, whether or not the gateway names the run on it (`interSessionStart`).
+        const runId = interSessionStart(message) === null ? str(info.runId) : null;
         const pictures = assistantPictures(message.content);
         const files = assistantFiles(message.content);
         const prompt =
@@ -1158,7 +1108,12 @@ export function mapHistory(
         precedingRun = runId;
         const previous = items.at(-1);
         let item: TranscriptItem;
-        if (previous?.role === "assistant" && runId !== null && runId === currentRun) {
+        if (
+          previous?.role === "assistant" &&
+          runId !== null &&
+          runId === currentRun &&
+          !storedTerminalError(message, runId)
+        ) {
           previous.blocks.push(...blocks);
           item = previous;
         } else {
@@ -1166,6 +1121,7 @@ export function mapHistory(
           if (blocks.length === 0 && pictures.length === 0 && files.length === 0) return;
           currentRun = runId;
           item = { id, role: "assistant", timestamp, blocks, model: str(message.model) };
+          if (runId !== null) item.runId = runId;
           if (runId?.startsWith(REPORT_RUN_PREFIX)) item.reportRunId = runId;
           // A row that names no run, not even as a reply kept after an abort, is no run's reply.
           if (runId === null && str(asRecord(message.openclawAbort)?.runId) === null) {
@@ -1423,134 +1379,6 @@ function readThroughQuietLines(
 }
 
 /**
- * The time a viewer must have read a task at to have read it through, past the quiet lines its
- * history ends with (`readThroughQuietLines`): the latest row before the first of them; 0, so any
- * read, when the whole conversation has nothing else; null when no read is enough: the history
- * doesn't end with a quiet line, or what came before them has no time or isn't loaded.
- */
-function quietLinesReadFrom(
-  taskKey: string,
-  history: Pick<Transcript, "items" | "hasMore">,
-  scope: UpdateNoticeScope,
-): number | null {
-  const items = history.items;
-  const quiet = (item: TranscriptItem | undefined) => quietLine(item, taskKey, scope);
-  if (!quiet(items.at(-1))) return null;
-  let first = items.length - 1;
-  while (first > 0 && quiet(items[first - 1])) first -= 1;
-  // Nothing loaded before the lines: the conversation had nothing else only if it is all loaded.
-  if (first === 0) return history.hasMore ? null : 0;
-  const head = items[first]!;
-  return (head.skillNote ? head.skillNote.after : head.updateNoticeAfter) ?? null;
-}
-
-/**
- * Whether an item of task `taskKey` is a quiet line (`readThroughQuietLines`): a skill note the
- * gateway marks, or an update line this device followed. A row the gateway cut is still to read: a
- * real notice is never that long (the gateway cuts at 8,000 characters; a note folds only up to
- * `MAX_SKILL_NOTE_CHARS`).
- */
-function quietLine(
-  item: TranscriptItem | undefined,
-  taskKey: string,
-  scope: UpdateNoticeScope,
-): boolean {
-  return (
-    item?.truncated !== true &&
-    ((item?.skillNote !== undefined && item.skillNote.agentId !== null) ||
-      updateNoticeLine(item, taskKey, scope) !== null)
-  );
-}
-
-/** The most of a message's words kept for a preview in place of the gateway's: more than two lines show. */
-const MAX_PREVIEW_CHARS = 400;
-
-/**
- * Whether a task's loaded history was asked for while the list held the row it lists now
- * (`Transcript.listedAs`). Only then does it hold whatever made that row: the gateway stamps a
- * row's `updatedAt` after writing what moved it, and this client held that row before it asked.
- * A row moved since, by a newer reply or a change without a preview, is not yet in it.
- */
-export function historyHoldsRow(
-  task: Task,
-  transcript: Transcript | undefined,
-): transcript is Transcript {
-  const row = transcript?.listedAs;
-  return row !== undefined && row.updatedAt === task.updatedAt && row.preview === task.preview;
-}
-
-/**
- * The quiet lines a task's history ends with, read after the list held its row (F-560, F-590):
- * null unless the last row is a quiet line (`quietLine`) and the listed preview is the one the
- * gateway makes of it (`gatewayPreviewOf`). Then the time a viewer must have read at to have read
- * them through (`quietLinesReadFrom`), and the latest text before them that isn't a quiet line too,
- * null when nothing loaded has any, so the title shows. A quiet line is not what the bot said.
- */
-export function quietEnd(
-  task: Task,
-  history: Pick<Transcript, "items" | "hasMore">,
-  scope: UpdateNoticeScope,
-): QuietEnd | null {
-  const items = history.items;
-  const quiet = (item: TranscriptItem | undefined) => quietLine(item, task.key, scope);
-  const last = items.at(-1);
-  if (task.preview === null || !last || !quiet(last)) return null;
-  const listed = gatewayPreviewOf(updateNoticeText(last));
-  if (listed === null || plainPreview(listed) !== task.preview) return null;
-  let shown: string | null = null;
-  for (let index = items.length - 2; index >= 0 && shown === null; index -= 1) {
-    const item = items[index]!;
-    if (item.role === "system" || quiet(item)) continue;
-    const text = item.blocks.findLast((block) => block.kind === "text" && block.text.trim());
-    // Cut after its Markdown is read, so a long link isn't cut inside its address.
-    if (text?.kind === "text") shown = plainPreview(text.text)?.slice(0, MAX_PREVIEW_CHARS) ?? null;
-  }
-  return { readFrom: quietLinesReadFrom(task.key, history, scope), shown };
-}
-
-/** Whether a read of a task's last rows was for the row it lists now, on this gateway. */
-export function tailHoldsRow(
-  task: Task | undefined,
-  tail: QuietTail | undefined,
-  gatewayId: string | null,
-): tail is QuietTail {
-  return (
-    task !== undefined &&
-    gatewayId !== null &&
-    tail?.gatewayId === gatewayId &&
-    tail.updatedAt === task.updatedAt &&
-    tail.preview === task.preview
-  );
-}
-
-/** The quiet end a read of a task's last rows found, while it holds the row the task lists. */
-function tailEnd(
-  task: Task,
-  tail: QuietTail | undefined,
-  gatewayId: string | null,
-): QuietEnd | null {
-  return tailHoldsRow(task, tail, gatewayId) ? tail.end : null;
-}
-
-/**
- * A task as a list shows it (the iPhone's Home): while its newest rows are quiet lines, as its
- * loaded history read after the list held its row says (`historyHoldsRow`), or else a read of its
- * last rows for that row (`tail`), its preview is the text before them (`quietEnd`). No time is
- * changed, so the order stays the gateway's. Otherwise the task as listed.
- */
-export function taskWithoutQuietLines(
-  task: Task,
-  transcript: Transcript | undefined,
-  scope: UpdateNoticeScope,
-  tail?: QuietTail,
-): Task {
-  const end = historyHoldsRow(task, transcript)
-    ? quietEnd(task, transcript, scope)
-    : tailEnd(task, tail, scope.gatewayId);
-  return !end || end.shown === task.preview ? task : { ...task, preview: end.shown };
-}
-
-/**
  * For a viewer that keeps its own memory of what it read (a read-only connection), when it read a
  * task through, past the quiet lines a read of its last rows found for the row the task lists now
  * (`QuietTail`) on the gateway `gatewayId`: the task's own time when the viewer read at or after
@@ -1600,5 +1428,26 @@ export function seenThroughSkillNote(
 ): number | undefined {
   if (seenAt === undefined || task.updatedAt === null || task.updatedAt <= seenAt) return seenAt;
   if (trailingSkillNotes(task, transcript) === undefined) return seenAt;
+  return readThroughQuietLines({ ...task, updatedAt: task.updatedAt }, seenAt, transcript!, scope);
+}
+
+/**
+ * For a viewer that keeps its own memory of what it read (a read-only connection), when it read a
+ * task through, past the gateway's notice that a task changed: when the task's listed preview is
+ * the notice its loaded history ends with, and the viewer read the task at or after the latest row
+ * before the first of the quiet lines there (`readThroughQuietLines`), the task's own time.
+ * Otherwise `seenAt`.
+ */
+export function seenThroughSessionNotice(
+  task: Task,
+  seenAt: number | undefined,
+  transcript: Transcript | undefined,
+  scope: UpdateNoticeScope,
+): number | undefined {
+  if (seenAt === undefined || task.updatedAt === null || task.updatedAt <= seenAt) return seenAt;
+  const last = transcript?.items.at(-1);
+  if (!last?.sessionNotice || task.preview === null) return seenAt;
+  const listed = listedPreviewOf(last);
+  if (listed === null || plainPreview(listed) !== task.preview) return seenAt;
   return readThroughQuietLines({ ...task, updatedAt: task.updatedAt }, seenAt, transcript!, scope);
 }

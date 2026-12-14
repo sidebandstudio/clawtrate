@@ -1,0 +1,67 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
+    - status: The gateway didn't hand this file over, so it can't be saved.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - group: Worked 1 action
+    - paragraph: And the route as a spreadsheet?
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+    - button "Save route.csv": Save
+    - status
+    - paragraph: Send the leg log as a table.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - paragraph: Here it is.
+    - button "trail-log.csv, CSV, 507 B. Open in the Work pane.": trail-log.csv CSV · 507 B
+    - button "Save trail-log.csv": Save
+    - status
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - status
+  - list "Quoted":
+    - listitem:
+      - text: trail-log.csv rows 3–4 stop km Fern gully 3.1 Old road 21.4
+      - button "Remove the quote of rows 3–4 from trail-log.csv"
+    - listitem:
+      - text: trail-log.csv row 9 stop Long descent
+      - button "Remove the quote of row 9 from trail-log.csv"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send"
+  - status
+- status

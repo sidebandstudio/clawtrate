@@ -11,7 +11,7 @@
 // action.
 
 import type { MenuRow } from "@clawtrate/core";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from "react";
 import {
   AccessibilityInfo,
   Keyboard,
@@ -20,7 +20,9 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import { MENU_WORDS, shown, TAG } from "../../../../packages/ui/src/menu-rows.ts";
+import { chipTag, MENU_WORDS, shown } from "../../../../packages/ui/src/menu-rows.ts";
+import type { SkillSelection } from "./useComposerSkill.ts";
+import { scrubText } from "../presentation/action-details.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import {
   chipLabel,
@@ -28,27 +30,42 @@ import {
   MENU_PHONE_WORDS as W,
   menuMaxHeight,
   rowLabel,
+  rowTag,
   shownRows,
 } from "../presentation/composer-menus.ts";
+import { keyboardNow } from "../keyboard-now.ts";
 import { useRuntime } from "../runtime.ts";
-import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { CloseIcon } from "./icons.tsx";
 import { Button, Txt } from "./ui.tsx";
 
 /** How tall the screen's keyboard is now: 0 while it is down, or a hardware keyboard is used. */
-function useKeyboardHeight(): number {
-  const [height, setHeight] = useState(() => Keyboard.metrics()?.height ?? 0);
+export function useKeyboardHeight(enabled = true): number {
+  const [height, setHeight] = useState<number | null>(null);
+  // Off, it hears nothing: on again, it starts from the keyboard as it is, not as it last heard.
+  const [was, setWas] = useState(enabled);
+  if (was !== enabled) {
+    setWas(enabled);
+    setHeight(null);
+  }
   useEffect(() => {
+    if (!enabled) return;
     const shown = Keyboard.addListener("keyboardWillShow", ({ endCoordinates }) =>
       setHeight(endCoordinates.height),
+    );
+    // A keyboard that stays up can change size with no show: an iPhone Duo unfolding, or a
+    // hardware keyboard leaving only the bar above it (#2265).
+    const changed = Keyboard.addListener("keyboardWillChangeFrame", ({ endCoordinates }) =>
+      setHeight((now) => ((now ?? keyboardNow()?.height) ? endCoordinates.height : now)),
     );
     const hidden = Keyboard.addListener("keyboardWillHide", () => setHeight(0));
     return () => {
       shown.remove();
+      changed.remove();
       hidden.remove();
     };
-  }, []);
-  return height;
+  }, [enabled]);
+  return enabled ? (height ?? keyboardNow()?.height ?? 0) : 0;
 }
 
 /** Taps on the screen outside the composer: an open menu closes on one. */
@@ -77,13 +94,25 @@ type Read = { draft: string; trigger: "/" | "@"; rows: MenuRow[] | null; error: 
  * (`taskKey`, null for a new task) and the draft's gateway (`draft`): an answer for an earlier
  * read, a menu since closed, another task or another gateway is dropped.
  */
-export function useMenuRead(taskKey: string | null, draft: string, trigger: "/" | "@" | null) {
+export function useMenuRead(
+  taskKey: string | null,
+  draft: string,
+  trigger: "/" | "@" | null,
+  hello: number | null,
+  skillWrites: readonly MenuRow[],
+) {
   const { send, redact } = useRuntime();
   const [read, setRead] = useState<Read | null>(null);
   // Each opening, trigger and draft reads anew, shown loading until it answers; so does Try again.
-  const [asked, setAsked] = useState({ trigger, draft });
-  if (asked.trigger !== trigger || asked.draft !== draft) {
-    setAsked({ trigger, draft });
+  const changing = trigger === "/" ? skillWrites : null;
+  const [asked, setAsked] = useState({ trigger, draft, hello, changing });
+  if (
+    asked.trigger !== trigger ||
+    asked.draft !== draft ||
+    asked.hello !== hello ||
+    asked.changing !== changing
+  ) {
+    setAsked({ trigger, draft, hello, changing });
     setRead(null);
   }
   const [attempt, setAttempt] = useState(0);
@@ -93,7 +122,13 @@ export function useMenuRead(taskKey: string | null, draft: string, trigger: "/" 
     let waited = true;
     send({ type: "readComposerMenu", key: taskKey, trigger }).then(
       (rows) => {
-        if (waited) setRead({ draft, trigger, rows, error: null });
+        if (waited)
+          setRead({
+            draft,
+            trigger,
+            rows,
+            error: null,
+          });
       },
       (error: unknown) => {
         if (waited) setRead({ draft, trigger, rows: null, error: refusalWords(error, redact) });
@@ -102,7 +137,7 @@ export function useMenuRead(taskKey: string | null, draft: string, trigger: "/" 
     return () => {
       waited = false;
     };
-  }, [send, redact, taskKey, draft, trigger, attempt]);
+  }, [send, redact, taskKey, draft, trigger, attempt, hello, changing]);
   const current = read && read.draft === draft && read.trigger === trigger ? read : null;
   return {
     rows: current?.rows ?? null,
@@ -114,8 +149,40 @@ export function useMenuRead(taskKey: string | null, draft: string, trigger: "/" 
   };
 }
 
+/**
+ * A row's grey detail (`rowTag`): its tag, or "<Bot>'s own" on one line, cut in the middle so
+ * "'s own" stays attached to the name's end (the desk, 12-09).
+ */
+function RowTag({ row, bot }: { row: MenuRow; bot: string }) {
+  const tag = rowTag(row, bot);
+  if (tag === null) return null;
+  if (tag.bot === null)
+    return (
+      <Txt size={S["text-sm"]} color="text-faint" style={{ alignSelf: "center" }}>
+        {tag.words}
+      </Txt>
+    );
+  return (
+    <View
+      testID="composer-menu-own"
+      style={{ flexDirection: "row", flexShrink: 1, maxWidth: "100%", alignSelf: "center" }}
+    >
+      <Txt
+        size={S["text-sm"]}
+        color="text-faint"
+        numberOfLines={1}
+        ellipsizeMode="middle"
+        style={{ flexShrink: 1 }}
+      >
+        {tag.bot + tag.words}
+      </Txt>
+    </View>
+  );
+}
+
 /** The open menu: loading, why it couldn't load with Try again, no matches, or the rows. */
 export function ComposerMenu({
+  bot,
   trigger,
   query,
   rows,
@@ -124,6 +191,8 @@ export function ComposerMenu({
   onRetry,
   taken,
 }: {
+  /** The task's bot's name, for the mark on its own skills. */
+  bot: string;
   trigger: "/" | "@";
   query: string;
   rows: MenuRow[] | null;
@@ -135,9 +204,19 @@ export function ComposerMenu({
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
-  const { height } = useWindowDimensions();
+  const { height, fontScale } = useWindowDimensions();
   const keyboard = useKeyboardHeight();
   const listed = rows === null ? null : shownRows(rows, query, redact);
+  const botName = scrubText(bot, redact);
+  const list = useRef<ComponentRef<typeof ScrollView>>(null);
+  const [labelHeight, setLabelHeight] = useState(0);
+  // At accessibility sizes the wrapping heading can fill the list. Bring matches into view
+  // as the person types, and keep the full heading at the top of the scroll area.
+  const largeMention = trigger === "@" && stacked(fontScale);
+  const scrollStart = query ? labelHeight : 0;
+  useLayoutEffect(() => {
+    if (largeMention) list.current?.scrollTo({ y: scrollStart, animated: false });
+  }, [largeMention, query, scrollStart]);
   const count = error === null && listed !== null ? listed.length : null;
   // VoiceOver hears how many match each time that changes, the field keeping the focus.
   useEffect(() => {
@@ -177,8 +256,14 @@ export function ComposerMenu({
         </View>
       ) : (
         <ScrollView
+          ref={list}
           testID="composer-menu-list"
           style={{ maxHeight: menuMaxHeight(height, keyboard + taken) }}
+          onContentSizeChange={
+            largeMention
+              ? () => list.current?.scrollTo({ y: scrollStart, animated: false })
+              : undefined
+          }
           // A tap on a row chooses it; the field keeps the keyboard.
           keyboardShouldPersistTaps="always"
         >
@@ -188,6 +273,11 @@ export function ComposerMenu({
             accessibilityLabel={`${MENU_WORDS.label[trigger]}, ${countWords(listed.length)}`}
             size={S["text-sm"]}
             color="text-faint"
+            onLayout={
+              largeMention
+                ? ({ nativeEvent }) => setLabelHeight(nativeEvent.layout.height)
+                : undefined
+            }
             style={{ paddingHorizontal: S["space-3"], paddingTop: S["space-2"] }}
           >
             {MENU_WORDS.label[trigger]}
@@ -197,7 +287,7 @@ export function ComposerMenu({
               key={`${row.kind}:${row.insert}`}
               testID="composer-menu-row"
               accessibilityRole="button"
-              accessibilityLabel={rowLabel(row)}
+              accessibilityLabel={rowLabel(row, botName)}
               onPress={() => onChoose(row)}
               style={({ pressed }) => ({
                 minHeight: TOUCH.taskRow,
@@ -211,9 +301,7 @@ export function ComposerMenu({
                 <Txt weight="medium" style={{ flexShrink: 1 }}>
                   {shown(row)}
                 </Txt>
-                <Txt size={S["text-sm"]} color="text-faint" style={{ alignSelf: "center" }}>
-                  {TAG[row.kind]}
-                </Txt>
+                <RowTag row={row} bot={botName} />
               </View>
               {row.description && (
                 <Txt size={S["text-sm"]} color="text-muted">
@@ -228,17 +316,73 @@ export function ComposerMenu({
   );
 }
 
+/** A task attachment is undone only from its confirmation. Removing the chip just edits the draft. */
+export function SkillLine({
+  state,
+  undo,
+  undoDisabled,
+  dismiss,
+}: {
+  state: SkillSelection;
+  undo: () => void;
+  undoDisabled: boolean;
+  dismiss: () => void;
+}) {
+  const { redact } = useRuntime();
+  const name = scrubText(state.row.name, redact);
+  const lines = {
+    attaching: `Attaching ${name} to this task…`,
+    attached: `Attached ${name} to this task.`,
+    detaching: `Detaching ${name} from this task…`,
+    detached: `Detached ${name} from this task.`,
+    failed: "",
+  };
+  const line = state.error ? scrubText(state.error, redact) : lines[state.phase];
+  const busy = state.phase === "attaching" || state.phase === "detaching";
+  useEffect(() => {
+    AccessibilityInfo.announceForAccessibilityWithOptions(line, { queue: true });
+  }, [line]);
+  return (
+    <View
+      style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: S["space-1"] }}
+    >
+      <Txt testID="skill-line" size={S["text-sm"]} style={{ flexGrow: 1, flexShrink: 1 }}>
+        {line}
+      </Txt>
+      {state.phase === "attached" && (
+        <Button
+          testID="skill-undo"
+          label="Undo"
+          spoken={`Undo: attached ${name} to this task`}
+          onPress={undo}
+          disabled={undoDisabled}
+        />
+      )}
+      {!busy && (
+        <Button
+          testID="skill-dismiss"
+          label="Dismiss"
+          spoken="Dismiss skill notice"
+          variant="quiet"
+          onPress={dismiss}
+        />
+      )}
+    </View>
+  );
+}
+
 /**
  * The skill or command chosen from "/": sent in front of the words, one element for VoiceOver.
  * `chip` is as shown, scrubbed (`scrubbedRow`).
  */
 export function TokenChip({ chip, onRemove }: { chip: MenuRow; onRemove: () => void }) {
   const { c } = useTheme();
+  const engine = useRuntime().engine === true;
   return (
     <View
       testID="token-chip"
       accessible
-      accessibilityLabel={chipLabel(chip)}
+      accessibilityLabel={chipLabel(chip, engine)}
       accessibilityActions={[{ name: "remove", label: MENU_WORDS.remove(chip) }]}
       onAccessibilityAction={({ nativeEvent }) => {
         if (nativeEvent.actionName === "remove") onRemove();
@@ -265,7 +409,7 @@ export function TokenChip({ chip, onRemove }: { chip: MenuRow; onRemove: () => v
         }}
       >
         <Txt size={S["text-sm"]} color="text-muted">
-          {TAG[chip.kind]}
+          {chipTag(chip.kind, engine)}
         </Txt>
         <Txt size={S["text-sm"]} weight="medium" style={{ flexShrink: 1 }}>
           {shown(chip)}

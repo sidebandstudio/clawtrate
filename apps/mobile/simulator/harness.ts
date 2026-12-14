@@ -31,25 +31,20 @@ import {
 import { createServer as createHttpsServer } from "node:https";
 import { createServer, Socket, type Server } from "node:net";
 import { homedir, networkInterfaces, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { promisify } from "node:util";
 import { WebSocket, WebSocketServer } from "ws";
-import { INBOUND_MEDIA_ROUTE, PICTURE_FETCH_MS } from "@clawtrate/core";
+import { DESKTOP_OBSERVE_PATH, INBOUND_MEDIA_ROUTE } from "@clawtrate/core";
 import {
   callGateway,
   openInstance,
   openOperator,
   readDevConnection,
 } from "../../../tools/dev-gateway/src/cli.ts";
-import { IOS_STREAM_HOLD_FILE, parseJsonOutput } from "../../../tools/dev-gateway/src/env.ts";
+import { parseJsonOutput } from "../../../tools/dev-gateway/src/env.ts";
 import type { OperatorSession } from "../../../tools/dev-gateway/src/operator.ts";
 import { decodePng } from "../../../tools/brand/src/png.ts";
 import { clockTime } from "../../../packages/ui/src/format.ts";
-import {
-  PICTURE_REASONS,
-  pictureLogLine,
-  SENT_PICTURE_LINES,
-} from "../src/presentation/sent-files.ts";
 
 const run = promisify(execFile);
 const REPO = join(import.meta.dirname, "../../..");
@@ -76,6 +71,11 @@ export const env = {
   },
   get token() {
     return need("CLAWTRATE_IOS_TOKEN");
+  },
+  /** The engine `pnpm mobile:check` started instead of a gateway, for the "on the engine:" checks. */
+  get engine() {
+    const url = process.env.CLAWTRATE_IOS_ENGINE;
+    return url ? { url, credential: need("CLAWTRATE_IOS_ENGINE_CREDENTIAL") } : null;
   },
 };
 
@@ -116,51 +116,73 @@ export async function steps(
     appId?: string;
     /** The whole run's bound, past which the driver is stopped and the steps fail. */
     timeoutMs?: number;
+    /** A screen with a filled sign-in form stays out of uploaded artifacts and failure output. */
+    discardArtifacts?: boolean;
   } = {},
 ): Promise<string> {
-  const dir = join(OUTPUT, name);
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir, "flow.yaml");
-  writeFileSync(
-    file,
-    `appId: ${options.appId ?? env.bundle}\n---\n${withStill(commands)
-      .map((c) => `- ${JSON.stringify(c)}`)
-      .join("\n")}\n`,
-    { mode: 0o600 },
-  );
-  // The driver's runner is installed once and kept between flows. When it
-  // does not start (a loaded machine), that is no result of the app's: the
-  // flow is run once more, with the runner installed afresh.
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      const { stdout } = await run(
-        need("CLAWTRATE_IOS_MAESTRO"),
-        [
-          "--device",
-          env.device,
-          "test",
-          attempt === 1 ? "--no-reinstall-driver" : "--reinstall-driver",
-          "--debug-output",
-          dir,
-          file,
-        ],
-        {
-          maxBuffer: 16 * 1024 * 1024,
-          // Ten minutes for the driver to start on a loaded machine, and the steps themselves.
-          timeout: options.timeoutMs ?? 25 * 60_000,
-          killSignal: "SIGKILL",
-        },
-      );
-      return stdout;
-    } catch (error) {
-      const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
-      const output = `${stdout}${stderr}`;
-      if (attempt === 1 && DRIVER_DID_NOT_START.test(output)) continue;
-      throw new Error(`Steps "${name}" failed:\n${output}${await mistyped(commands, output)}`, {
-        cause: error,
-      });
+  const started = performance.now();
+  const dir = options.discardArtifacts
+    ? mkdtempSync(join(tmpdir(), "maestro-private-"))
+    : join(OUTPUT, name);
+  try {
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, "flow.yaml");
+    writeFileSync(
+      file,
+      `appId: ${options.appId ?? env.bundle}\n---\n${withStill(commands)
+        .map((c) => `- ${JSON.stringify(c)}`)
+        .join("\n")}\n`,
+      { mode: 0o600 },
+    );
+    // The driver's runner is installed once and kept between flows. When it
+    // does not start (a loaded machine), that is no result of the app's: the
+    // flow is run once more, with the runner installed afresh.
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        const { stdout } = await run(
+          need("CLAWTRATE_IOS_MAESTRO"),
+          [
+            "--device",
+            env.device,
+            "test",
+            attempt === 1 ? "--no-reinstall-driver" : "--reinstall-driver",
+            "--debug-output",
+            dir,
+            file,
+          ],
+          {
+            maxBuffer: 16 * 1024 * 1024,
+            // Ten minutes for the driver to start on a loaded machine, and the steps themselves.
+            timeout: options.timeoutMs ?? 25 * 60_000,
+            killSignal: "SIGKILL",
+          },
+        );
+        return stdout;
+      } catch (error) {
+        const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
+        const output = `${stdout}${stderr}`;
+        if (attempt === 1 && DRIVER_DID_NOT_START.test(output)) continue;
+        if (options.discardArtifacts) break;
+        throw new Error(
+          `Steps "${name}" failed:\n${output}${await mistyped(commands, output)}${await crashedWords(output)}`,
+          { cause: error },
+        );
+      }
     }
+    throw new Error(`Steps "${name}" failed during sign-in.`);
+  } finally {
+    if (options.discardArtifacts) rmSync(dir, { recursive: true, force: true });
+    timed(`Maestro flow "${name}"`, started);
   }
+}
+
+/**
+ * One line in the check's log for a step it took, whether or not the step went through: the clock
+ * time it ended, what it was and how long it took, so a check's minutes can be read from its log.
+ */
+function timed(step: string, started: number) {
+  const at = new Date().toISOString().slice(11, 19);
+  console.log(`${at} ${step}: ${Math.round((performance.now() - started) / 1000)} s`);
 }
 
 /** What Maestro says when its runner on the device did not start, before any step ran. */
@@ -198,21 +220,31 @@ export const lit = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
  */
 export const stampPattern = (at: number) =>
   `(?:Today|Yesterday) ${lit(clockTime(at))}`.replace(/\s/g, ".");
+/** The time that ends a task row's accessible name: "now", a clock time, a day or a date, none with a comma. */
+export const ROW_TIME = ", [^,]+";
 
 export const see = (selector: Selector | string): Step => ({ assertVisible: selector });
 export const notSee = (selector: Selector | string): Step => ({ assertNotVisible: selector });
 export const tap = (selector: Selector | string): Step => ({ tapOn: selector });
 
+/** Open a secondary action from the chat's menu. */
+export const chatAction = (action: Selector | string): Step[] => [
+  tap({ id: "chat-more" }),
+  tap(action),
+];
+
+export const chatTasks = (): Step[] => chatAction("Tasks \\(\\d+\\)");
+
 /** Open the bot's task list through its conversation. */
 export const openBotTasks = (botId: string): Step[] => [
   tap({ id: `bot-${botId}` }),
-  tap({ id: "conversation-tasks" }),
+  ...chatTasks(),
 ];
 
 /** Back from the list, through the bot's conversation, to Home. */
 export const backToBots = (): Step[] => [
   tap({ id: "back" }),
-  waitFor({ id: "conversation-tasks" }),
+  waitFor({ id: "chat-more" }),
   tap({ id: "back", text: "Back to bots" }),
 ];
 
@@ -222,8 +254,11 @@ export const waitFor = (selector: Selector | string, ms = 60_000): Step => ({
 export const waitGone = (selector: Selector | string, ms = 60_000): Step => ({
   extendedWaitUntil: { notVisible: selector, timeout: ms },
 });
-/** The label of each tap a `tapUntilGone` makes, in order, as Maestro's output names it. */
-const tapLabels = new WeakMap<Step[], string[]>();
+/**
+ * The label of each press a `tapUntilGone`, `tapUntilShown` or `holdUntilShown` makes, in order,
+ * as Maestro's output names it, and whether it taps or holds.
+ */
+const tapLabels = new WeakMap<Step[], { labels: string[]; word: "tap" | "hold" }>();
 
 /**
  * Tap `target` until `gone` has gone, as a person taps again when a tap doesn't take: the tap,
@@ -256,8 +291,22 @@ export function tapUntilShown(
 }
 
 /**
- * The taps and waits of `tapUntilGone` and `tapUntilShown`: each tap after the first only while
- * `what` isn't yet `until`.
+ * Hold `target` until `shown` shows, as `tapUntilShown` taps until something shows: a long press,
+ * then a wait of up to `ms` for it, at most `tries` times, and only while it isn't there. The last
+ * wait is the check's: not there then, the steps fail. `tapsTaken` tells which hold took.
+ */
+export function holdUntilShown(
+  target: Selector,
+  shown: Selector | string,
+  label: string,
+  { tries = 3, ms = 10_000 }: { tries?: number; ms?: number } = {},
+): Step[] {
+  return tapUntil(target, "visible", shown, label, tries, ms, "longPressOn");
+}
+
+/**
+ * The presses and waits of `tapUntilGone`, `tapUntilShown` and `holdUntilShown`: each press after
+ * the first only while `what` isn't yet `until`.
  */
 function tapUntil(
   target: Selector,
@@ -266,29 +315,32 @@ function tapUntil(
   label: string,
   tries: number,
   ms: number,
+  command: "tapOn" | "longPressOn" = "tapOn",
 ): Step[] {
   const labels = Array.from({ length: tries }, (_, at) => `${label} (${at + 1} of ${tries})`);
-  const tapAt = (each: number): Step => ({ tapOn: { ...target, label: labels[each - 1] } });
+  const pressAt = (each: number): Step => ({ [command]: { ...target, label: labels[each - 1] } });
   const wait = (last: boolean): Step => ({
     extendedWaitUntil: { [until]: what, timeout: ms, ...(last ? {} : { optional: true }) },
   });
   const yet = until === "visible" ? "notVisible" : "visible";
-  const commands: Step[] = [tapAt(1), wait(tries === 1)];
+  const commands: Step[] = [pressAt(1), wait(tries === 1)];
   for (let each = 2; each <= tries; each += 1)
     commands.push({
-      runFlow: { when: { [yet]: what }, commands: [tapAt(each), wait(each === tries)] },
+      runFlow: { when: { [yet]: what }, commands: [pressAt(each), wait(each === tries)] },
     });
-  tapLabels.set(commands, labels);
+  tapLabels.set(commands, { labels, word: command === "longPressOn" ? "hold" : "tap" });
   return commands;
 }
 
 /**
- * How many of a `tapUntilGone`'s or `tapUntilShown`'s taps ran, read from Maestro's output, which
- * names each tap that ran as "<label>... COMPLETED". Null when the output doesn't tell, because it
- * names a tap without the tap before it.
+ * How many of a `tapUntilGone`'s, `tapUntilShown`'s or `holdUntilShown`'s presses ran, read from
+ * Maestro's output, which names each press that ran as "<label>... COMPLETED". Null when the
+ * output doesn't tell, because it names a press without the one before it.
  */
 function tapsRan(taps: Step[], output: string): number | null {
-  const ran = (tapLabels.get(taps) ?? []).map((label) => output.includes(`${label}... COMPLETED`));
+  const ran = (tapLabels.get(taps)?.labels ?? []).map((label) =>
+    output.includes(`${label}... COMPLETED`),
+  );
   const count = ran.includes(false) ? ran.indexOf(false) : ran.length;
   return ran.slice(count).includes(true) ? null : count;
 }
@@ -297,10 +349,10 @@ function tapsRan(taps: Step[], output: string): number | null {
 export type ReportLine = { message: string; type: "notice" | "warning" };
 
 /**
- * Which of a `tapUntilGone`'s taps closed `what` (or a `tapUntilShown`'s opened it, as `done`
- * says), for the run's report, read from Maestro's output of steps that passed with them. Steps
- * that passed ended on the last tap that ran. When the output doesn't tell, because it names no
- * tap, or names one without the tap before it, a warning says so.
+ * Which of a `tapUntilGone`'s taps closed `what` (or a `tapUntilShown`'s or `holdUntilShown`'s
+ * opened it, as `done` says), for the run's report, read from Maestro's output of steps that
+ * passed with them. Steps that passed ended on the last press that ran. When the output doesn't
+ * tell, because it names no press, or names one without the one before it, a warning says so.
  */
 export function tapsTaken(
   taps: Step[],
@@ -308,71 +360,18 @@ export function tapsTaken(
   what: string,
   done: "closed" | "opened" = "closed",
 ): ReportLine {
+  const entry = tapLabels.get(taps);
+  const word = entry?.word ?? "tap";
   const count = tapsRan(taps, output);
   if (!count)
-    return { message: `Maestro's output didn't say which tap ${done} ${what}`, type: "warning" };
-  const of = count === 1 ? "" : ` of ${tapLabels.get(taps)!.length}`;
-  return { message: `${what} ${done} on tap ${count}${of}`, type: "notice" };
+    return {
+      message: `Maestro's output didn't say which ${word} ${done} ${what}`,
+      type: "warning",
+    };
+  const of = count === 1 ? "" : ` of ${entry!.labels.length}`;
+  return { message: `${what} ${done} on ${word} ${count}${of}`, type: "notice" };
 }
 
-/** A view controller as UIKit's log names one: its class and address, or `<private>`. */
-const CONTROLLER = /<(?:[A-Za-z_][\w.]*: 0x[\da-f]+|private)>/g;
-/** UIKit's line about a screen it didn't present or dismiss, captured from its first word. */
-const PRESENTATION_LINE =
-  /(?:^|\s)((?:Warning: )?(?:Attempt to (?:present|dismiss)|Presenting view controllers) .*)$/;
-/** The most of the app's lines about presentation a failure's message holds. */
-const PRESENTATION_LINES_SHOWN = 10;
-
-/**
- * UIKit's lines about presenting a screen, from the app's log: each line that ends with a record
- * that starts "Attempt to present", "Attempt to dismiss" or "Presenting view controllers", and
- * only that record. The record is kept only when, past its first word and the view controllers it
- * names (`CONTROLLER`), it holds nothing but lowercase words and plain punctuation, so no path,
- * URL, token or session key can be in it. Any other line is dropped.
- */
-export function presentationLines(log: string): string[] {
-  return log.split(/\r?\n/).flatMap((line) => {
-    const record = PRESENTATION_LINE.exec(line)?.[1];
-    if (!record || record.length > 400) return [];
-    const rest = record.replace(/^(?:Warning: )?\w+/, "").replace(CONTROLLER, "");
-    return /^[a-z ().,!]*$/.test(rest) ? [record] : [];
-  });
-}
-
-/**
- * What F-557's check throws when its steps that open the picture viewer failed with `error`,
- * Maestro's failure: its message, how many of `taps` ran, and the app's lines about presentation
- * (`presentationLines`, the first `PRESENTATION_LINES_SHOWN` of them) from `log`, which is given
- * `ms` and noted in a fixed line when it throws or runs past that. `error` is the cause.
- */
-export async function viewerFailure(
-  error: unknown,
-  taps: Step[],
-  log: () => string | Promise<string>,
-  ms = 60_000,
-): Promise<Error> {
-  const maestro = error instanceof Error ? error.message : String(error);
-  const count = tapsRan(taps, maestro);
-  const tapped = count
-    ? `${count} of ${tapLabels.get(taps)!.length}`
-    : "Maestro's output didn't say";
-  const read = await within(log, ms);
-  const lines = read.ok ? presentationLines(read.value) : [];
-  const more = lines.length - PRESENTATION_LINES_SHOWN;
-  const why = [
-    `Taps on the picture: ${tapped}`,
-    "The app's lines about presentation since the first tap:",
-    ...(!read.ok
-      ? [`(the app's log couldn't be read: it ${read.why})`]
-      : lines.length === 0
-        ? ["(no presentation lines)"]
-        : [
-            ...lines.slice(0, PRESENTATION_LINES_SHOWN),
-            ...(more > 0 ? [`(and ${more} more)`] : []),
-          ]),
-  ];
-  return new Error(`${maestro}\n${why.join("\n")}`, { cause: error });
-}
 /**
  * Swipe until the element is wholly on screen. Maestro looks before each swipe
  * and stops once `ms` has passed, so a long scroll needs time for every swipe
@@ -550,28 +549,44 @@ async function hierarchy(
     } catch (error) {
       // Stopped: no second try, whatever the first one said.
       if (signal?.aborted) throw error;
-      const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
-      if (attempt === 1 && DRIVER_DID_NOT_START.test(`${stdout}${stderr}`)) continue;
+      const {
+        stdout = "",
+        stderr = "",
+        signal: killedBy,
+      } = error as { stdout?: string; stderr?: string; signal?: string | null };
+      if (
+        attempt === 1 &&
+        (DRIVER_DID_NOT_START.test(`${stdout}${stderr}`) || killedBy === "SIGKILL")
+      )
+        continue;
       throw error;
     }
   }
 }
 
-/** Where each element with an id is on screen now, in points, from Maestro's view of the app. */
-export async function layout(): Promise<
-  Map<string, Array<{ x1: number; y1: number; x2: number; y2: number; text: string }>>
-> {
-  const stdout = await hierarchy();
-  const tree = JSON.parse(stdout.slice(stdout.indexOf("{"))) as Node;
-  const found = new Map<
-    string,
-    Array<{ x1: number; y1: number; x2: number; y2: number; text: string }>
-  >();
+export type LayoutBox = { x1: number; y1: number; x2: number; y2: number; text: string };
+export type LayoutMap = Map<string, LayoutBox[]>;
+
+/** Parse Maestro's `hierarchy` output into element bounds plus its raw JSON text. */
+export function parseLayout(
+  stdout: string,
+  accessibleText?: string,
+): { boxes: LayoutMap; raw: string } {
+  const start = stdout.indexOf("{");
+  if (start === -1) {
+    const snippet = stdout.trim().slice(0, 200);
+    throw new Error(`Maestro hierarchy returned no JSON: ${snippet || "(empty)"}`);
+  }
+  const raw = stdout.slice(start);
+  const tree = JSON.parse(raw) as Node;
+  const found: LayoutMap = new Map();
   const walk = (node: Node) => {
     const a = node.attributes ?? {};
     const m = BOUNDS.exec(a.bounds ?? "");
-    if (a["resource-id"] && m) {
-      const list = found.get(a["resource-id"]) ?? [];
+    const key =
+      accessibleText && a.accessibilityText === accessibleText ? accessibleText : a["resource-id"];
+    if (key && m) {
+      const list = found.get(key) ?? [];
       list.push({
         x1: +m[1]!,
         y1: +m[2]!,
@@ -579,12 +594,107 @@ export async function layout(): Promise<
         y2: +m[4]!,
         text: a.accessibilityText ?? "",
       });
-      found.set(a["resource-id"], list);
+      found.set(key, list);
     }
     for (const child of node.children ?? []) walk(child);
   };
   walk(tree);
-  return found;
+  return { boxes: found, raw };
+}
+
+/** Bounds in points, keyed by element id, or by the requested accessible text for system views. */
+export async function layout(accessibleText?: string): Promise<LayoutMap> {
+  return parseLayout(await hierarchy(), accessibleText).boxes;
+}
+
+/**
+ * Save a screenshot and raw screen hierarchy where `.github/workflows/ios.yml` uploads failure
+ * artifacts (`build/maestro/screen-reads/screenshots/*.png` and `screen-hierarchy/*.json`).
+ */
+export function saveScreen(
+  name: string,
+  rawHierarchy: string | null,
+  options: { output?: string; takeScreenshot?: (file: string) => void } = {},
+): { png: string | null; json: string | null } {
+  const output = options.output ?? OUTPUT;
+  const takeScreenshot = options.takeScreenshot ?? screenshot;
+  const slug =
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "screen";
+  const dir = join(output, "screen-reads");
+  let png: string | null = null;
+  let json: string | null = null;
+  try {
+    const shotsDir = join(dir, "screenshots");
+    mkdirSync(shotsDir, { recursive: true });
+    const file = join(shotsDir, `${slug}.png`);
+    takeScreenshot(file);
+    png = relative(output, file);
+  } catch {
+    // Keeping the original screen-read error matters more than a secondary screenshot failure.
+  }
+  if (rawHierarchy !== null) {
+    try {
+      const treeDir = join(dir, "screen-hierarchy");
+      mkdirSync(treeDir, { recursive: true });
+      const file = join(treeDir, `${slug}.json`);
+      writeFileSync(file, rawHierarchy);
+      json = relative(output, file);
+    } catch {
+      // Never mask the original screen-read failure.
+    }
+  }
+  return { png, json };
+}
+
+/**
+ * Wait for `pick` to find what it needs in Maestro's layout, retrying with `until`.
+ * If the wait times out or a read throws, save a screenshot and the last raw hierarchy so CI
+ * keeps what was on screen (#2015).
+ */
+export async function waitForLayout<T>(
+  name: string,
+  pick: (at: LayoutMap) => T | null | undefined,
+  options: {
+    describe?: (at: LayoutMap) => string;
+    accessibleText?: string;
+    ms?: number;
+    read?: () => Promise<{ boxes: LayoutMap; raw: string }>;
+    save?: (name: string, raw: string | null) => { png: string | null; json: string | null };
+  } = {},
+): Promise<T> {
+  const read = options.read ?? (async () => parseLayout(await hierarchy(), options.accessibleText));
+  const save = options.save ?? ((label, raw) => saveScreen(label, raw));
+  let lastBoxes: LayoutMap | null = null;
+  let lastRaw: string | null = null;
+  const seen = () => {
+    if (!lastBoxes) return "no layout read";
+    if (options.describe) return options.describe(lastBoxes);
+    return lastBoxes.size === 0 ? "empty screen hierarchy" : `saw ${lastBoxes.size} ids`;
+  };
+  try {
+    return await until(
+      () => `${name}: ${seen()}`,
+      async () => {
+        const result = await read();
+        lastBoxes = result.boxes;
+        lastRaw = result.raw;
+        return pick(result.boxes);
+      },
+      options.ms,
+    );
+  } catch (error) {
+    const saved = save(name, lastRaw);
+    const files = [
+      saved.png ? `screenshot ${saved.png}` : null,
+      saved.json ? `hierarchy ${saved.json}` : null,
+    ].filter(Boolean);
+    if (files.length === 0) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`${message} (saved ${files.join(", ")})`, { cause: error });
+  }
 }
 
 /** Where `at` has two elements, for a failure's message (#1218, #1238). */
@@ -733,7 +843,10 @@ export type SimctlResult = {
 };
 
 /** Runs `xcrun simctl` with these arguments, stopped once it has taken `limitMs`. */
-export type SimctlRunner = (args: string[], limitMs: number) => SimctlResult;
+export type SimctlRunner = (args: string[], limitMs: number, input?: string) => SimctlResult;
+
+/** The most a run may print, the app's log included (`runWithin`). */
+const RUN_OUTPUT_LIMIT = 64 * 1024 * 1024;
 
 /**
  * Run a program to its end, or stop it at `limitMs` with `ETIMEDOUT`. It is
@@ -745,15 +858,17 @@ export function runWithin(
   args: string[],
   limitMs: number,
   input?: string,
+  environment?: NodeJS.ProcessEnv,
 ): SimctlResult {
   // The device's unified log (`appLog`) can run past spawnSync's 1 MB default. A run that prints
   // past this ends with ENOBUFS, and `simctlOutput` fails it rather than return part of its output.
   const result = spawnSync(command, args, {
     encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
+    maxBuffer: RUN_OUTPUT_LIMIT,
     timeout: limitMs,
     killSignal: "SIGKILL",
     input,
+    env: environment,
   });
   // A run that couldn't start has no output at all, where an error's message expects text.
   return { ...result, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
@@ -800,21 +915,27 @@ function exited(result: SimctlResult): boolean {
 }
 
 /** A run's output, or an error that names the command and holds what simctl said. */
+/** A message with the test engine's credential taken out, as the gateway's token is from its logs. */
+function scrubbed(message: string): Error {
+  const credential = process.env.CLAWTRATE_IOS_ENGINE_CREDENTIAL;
+  return new Error(credential ? message.replaceAll(credential, "[redacted]") : message);
+}
+
 function simctlOutput(args: string[], result: SimctlResult, limitMs: number): string {
   if (stoppedAtLimit(result))
-    throw new Error(
+    throw scrubbed(
       `simctl ${args.join(" ")}: stopped after ${limitMs / 1000} s with no answer\n${result.stderr}`,
     );
   // Any other error of the run's own, even at exit 0, leaves its output untrusted: with ENOBUFS,
   // all it printed past the buffer was dropped, and a token there would go unseen.
   if (result.error) {
     const code = (result.error as NodeJS.ErrnoException).code ?? result.error.message;
-    throw new Error(`simctl ${args.join(" ")}: the run failed with ${code}\n${result.stderr}`);
+    throw scrubbed(`simctl ${args.join(" ")}: the run failed with ${code}\n${result.stderr}`);
   }
   // A run a signal ended said what it had up to then, which is no answer.
   if (result.signal)
-    throw new Error(`simctl ${args.join(" ")}: ended by ${result.signal}\n${result.stderr}`);
-  if (result.status !== 0) throw new Error(`simctl ${args.join(" ")}: ${result.stderr}`);
+    throw scrubbed(`simctl ${args.join(" ")}: ended by ${result.signal}\n${result.stderr}`);
+  if (result.status !== 0) throw scrubbed(`simctl ${args.join(" ")}: ${result.stderr}`);
   return result.stdout;
 }
 
@@ -825,7 +946,14 @@ function simctlOutput(args: string[], result: SimctlResult, limitMs: number): st
  */
 export function simctlOnce(args: string[], run: SimctlRunner = xcrunSimctl): string {
   const limit = simctlLimit(args);
-  return simctlOutput(args, run(args, limit), limit);
+  const started = performance.now();
+  try {
+    return simctlOutput(args, run(args, limit), limit);
+  } finally {
+    // An appearance or text-size change: `ui <device> appearance dark`, `ui <device> content_size …`.
+    if (args[0] === "ui" && (args[2] === "appearance" || args[2] === "content_size"))
+      timed(`simctl ui ${args.slice(2).join(" ")}`, started);
+  }
 }
 
 function simctl(...args: string[]) {
@@ -877,7 +1005,7 @@ export function simctlRead(
   const limit = simctlLimit(args);
   const clock = total?.now ?? (() => 0);
   const end = total ? clock() + total.ms : Infinity;
-  const ranOut = () => new Error(`simctl ${args.join(" ")}: ran out of its ${total?.ms} ms`);
+  const ranOut = () => scrubbed(`simctl ${args.join(" ")}: ran out of its ${total?.ms} ms`);
   for (let attempt = 1; ; attempt += 1) {
     const left = end - clock();
     if (left <= 0) throw ranOut();
@@ -911,31 +1039,58 @@ function screenshot(file: string): Display | null {
   return active;
 }
 
-/** What `launch` last started the app with. */
+/** What `launch` last started the app with: its arguments, and its environment on an engine. */
 let launchArgs: string[] = [];
+let launchEnv: NodeJS.ProcessEnv | undefined;
+
+/** simctl with the environment `launch` gives the app, which `simctl launch` passes on to it. */
+const appSimctl: SimctlRunner = (args, limitMs, input) =>
+  runWithin("xcrun", ["simctl", ...args], limitMs, input, launchEnv);
+/** When `launch` or `activate` last started the app: a crash report since then is its own (#1957). */
+let launchedAt = Date.now();
 
 /**
  * Start the app, naming the gateway the check runs as the development gateway
- * (so the pairing screen shows the dev tool's approve command). `fresh` first
- * resets the device's Keychain: the app starts with no gateway and a new key.
+ * (so the pairing screen shows the dev tool's approve command), or on the engine
+ * `pnpm mobile:check` started instead: its address and credential go in the app's
+ * environment (`SIMCTL_CHILD_`), never in its arguments, which any process can
+ * read. With `engine: "joined"` the app gets neither: it is on the engine only by the
+ * session it joined with a code. `fresh` first resets the device's Keychain: the
+ * app starts with no gateway and a new key.
  */
-export function launch(options: {
-  fresh?: boolean;
-  devGateway: string;
-  switcherProbePort?: number;
-}) {
+export function launch(
+  options: {
+    fresh?: boolean;
+    args?: string[];
+  } & ({ devGateway: string } | { engine: true | "joined"; push?: string }),
+) {
   quit();
   if (options.fresh) simctl("keychain", env.device, "reset");
+  launchedAt = Date.now();
+  const owner = "engine" in options && options.engine === true;
+  const engine = owner ? env.engine : null;
+  if (owner && !engine) throw new Error("No engine was started for this check.");
+  launchEnv = engine
+    ? {
+        ...process.env,
+        SIMCTL_CHILD_CLAWTRATE_ENGINE_URL: engine.url,
+        SIMCTL_CHILD_CLAWTRATE_ENGINE_CREDENTIAL: engine.credential,
+        // A stand-in for the notifications' sender, on loopback (`src/host/push.ts`).
+        ...("push" in options && options.push && { SIMCTL_CHILD_CLAWTRATE_PUSH_URL: options.push }),
+      }
+    : undefined;
   launchArgs = [
-    "-ClawtrateDevGatewayURL",
-    options.devGateway,
-    "-ClawtrateDevGatewayInstance",
-    env.instance,
-    ...(options.switcherProbePort === undefined
-      ? []
-      : ["-ClawtrateSwitcherProbePort", String(options.switcherProbePort)]),
+    ...("devGateway" in options
+      ? [
+          "-ClawtrateDevGatewayURL",
+          options.devGateway,
+          "-ClawtrateDevGatewayInstance",
+          env.instance,
+        ]
+      : []),
+    ...(options.args ?? []),
   ];
-  simctl("launch", env.device, env.bundle, ...launchArgs);
+  simctlOnce(["launch", env.device, env.bundle, ...launchArgs], appSimctl);
 }
 
 /**
@@ -953,26 +1108,22 @@ function foundNoProcess(result: SimctlResult): boolean {
 /**
  * Bring the app back to the front, as tapping it again would. A running app
  * only comes forward. One that is no longer running starts with what `launch`
- * gave it, so it can still reach the Simulator probe. A launch that fails
- * fails at once, except one that found no process when a return check follows
+ * gave it. A launch that fails fails at once, except one that found no process when a return check follows
  * (`checked`): true is returned, for `backInFront` or `backWhereItWas` to ask
  * the device where the app is, and to say it.
  */
 export function activate({
   checked = false,
-  run = xcrunSimctl,
+  run = appSimctl,
 }: { checked?: boolean; run?: SimctlRunner } = {}): boolean {
   const args = ["launch", env.device, env.bundle, ...launchArgs];
   const limit = simctlLimit(args);
+  // A launch here can start a new process, so a report from before it is an earlier death's.
+  launchedAt = Date.now();
   const result = run(args, limit);
   if (checked && foundNoProcess(result)) return true;
   simctlOutput(args, result, limit);
   return false;
-}
-
-/** Put the app in the background without starting a Maestro flow. */
-export function openSystemSettings() {
-  simctl("launch", env.device, "com.apple.Preferences");
 }
 
 /** Whether an app runs on the device now, from the system's own list of the apps it launched. */
@@ -1111,6 +1262,27 @@ function crashReport(
 /** A crash as a summary says it: its exception type, then its top frames' names. */
 const crashWords = (crash: CrashSummary) =>
   `${crash.exception}, top frames ${crash.frames.join(" | ")}`;
+
+/**
+ * For steps Maestro says the app crashed in, a line naming its crash report written since `since`
+ * (#1957), or saying there was none; for any other output, nothing. A report can be written a
+ * moment after the crash, so it is looked for once a second for up to `waitMs`.
+ */
+export async function crashedWords(
+  output: string,
+  { since = launchedAt, reports = CRASH_REPORTS, waitMs = 5_000 } = {},
+): Promise<string> {
+  if (!/\bApp crashed\b/.test(output)) return "";
+  const deadline = Date.now() + waitMs;
+  let { crash, note } = crashState(reports, since);
+  while (!crash && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    ({ crash, note } = crashState(reports, since));
+  }
+  return crash
+    ? `\nIts crash report since it was launched: ${crashWords(crash)}${note}.`
+    : `\nNo crash report for it was found since it was launched${note}.`;
+}
 
 /** What a search of the crash reports found, and what it couldn't search, as `note` says. */
 type CrashState = { crash: CrashSummary | null; note: string; said: string };
@@ -1505,11 +1677,48 @@ export function pasteboard(): string {
   return simctlRead(["pbpaste", env.device]);
 }
 
-/** Put text on the device's pasteboard. simctl reads it from stdin. */
-export function setPasteboard(text: string) {
-  const args = ["pbcopy", env.device];
-  const limit = simctlLimit(args);
-  simctlOutput(args, xcrunSimctl(args, limit, text), limit);
+/** Put text on the pasteboard and verify it before the named step uses it. */
+export function setPasteboard(
+  step: string,
+  text: string,
+  run: SimctlRunner = xcrunSimctl,
+  pause: (ms: number) => void = sleepSync,
+) {
+  const device = env.device;
+  const attempts = 3;
+  const limit = 15_000;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    // A timed-out write may have taken effect. The read-back decides whether to try again.
+    run(["pbcopy", device], limit, text);
+    const read = run(["pbpaste", device], limit);
+    if (exited(read) && read.status === 0 && read.stdout === text) return;
+    if (attempt < attempts) pause(1_000);
+  }
+  // The command output can hold a setup token.
+  throw new Error(
+    `Clipboard step "${step}": simctl pbpaste could not confirm the write after ${attempts} attempts.`,
+  );
+}
+
+/** Clear setup codes even if the write landed but its read-back failed. */
+export async function withSetupCode(
+  step: string,
+  code: string,
+  use: () => Promise<unknown>,
+  write: (step: string, text: string) => void = setPasteboard,
+): Promise<void> {
+  let cleanupFailure: { error: unknown } | undefined;
+  try {
+    write(step, code);
+    await use();
+  } finally {
+    try {
+      write(`clear ${step}`, "");
+    } catch (error) {
+      cleanupFailure = { error };
+    }
+  }
+  if (cleanupFailure) throw cleanupFailure.error;
 }
 
 /** The system's text size, as Settings, Accessibility, Larger Text sets it. */
@@ -1590,7 +1799,7 @@ export async function switcherSnapshot(after: number, ms = 60_000) {
     },
     ms,
   );
-  return { ...decodePng(readFileSync(png)), savedAt: snapshot.time };
+  return { ...decodePng(readFileSync(png)), savedAt: snapshot.time, path: png };
 }
 
 /**
@@ -1831,13 +2040,6 @@ export function saveDevLogs(
   } catch {
     console.warn("Could not prepare the development gateway's logs for upload.");
   }
-}
-
-/** Keep this task's scripted reply open until the check has observed the live run. */
-export function holdStreamCompletion(key: string): () => void {
-  const path = join(openInstance(env.instance).runDir, IOS_STREAM_HOLD_FILE);
-  writeFileSync(path, key, { flag: "wx", mode: 0o600 });
-  return () => rmSync(path, { force: true });
 }
 
 export type Device = {
@@ -2901,23 +3103,6 @@ export function describeFrontRequests(
     .join("\n");
 }
 
-/** A line of the app's log that ends with exactly `pictureLogLine`'s record, which it captures. */
-const PICTURE_LINE = new RegExp(
-  `(?:^|\\s)(\\[picture\\] reason=(?:${PICTURE_REASONS.join("|")})(?: status=[1-5]\\d\\d)?)$`,
-);
-
-/**
- * The app's reasons a picture didn't load, from its log: each line that ends with exactly the
- * app's record (`[picture] reason=<one of PICTURE_REASONS>`, and ` status=<three digits>`), and
- * only that record. Any other line holding `[picture]` is dropped, whatever else it says.
- */
-export function pictureReasons(log: string): string[] {
-  return log.split(/\r?\n/).flatMap((line) => {
-    const record = PICTURE_LINE.exec(line)?.[1];
-    return record ? [record] : [];
-  });
-}
-
 /**
  * A read for a failure's message, given `ms`: what it gave, or that it threw or ran past `ms`.
  * The read is also given its `deadline`, `ms` from now by `performance.now()`, the clock timers
@@ -2964,273 +3149,6 @@ export async function within<T>(
   }
 }
 
-/** What F-557's check reads to explain a failure at the protected address. */
-export type PictureFailureReads = {
-  /**
-   * Maestro's view of the screen, as text, read until `signal` is aborted, and by `deadline`
-   * (`screenText`): once it is aborted, the read ends, or fails with `NotStopped`.
-   */
-  screen: (signal: AbortSignal, deadline: number) => Promise<string>;
-  /** The front's requests, described (`describeFrontRequests`). */
-  front: () => string;
-  /** The app's log since the steps began. */
-  log: () => string | Promise<string>;
-};
-
-/**
- * What F-557's check throws when its steps at the protected address failed with `error`,
- * Maestro's failure. When the screen says the picture didn't load, the front's requests and the
- * app's reasons are printed and added to `error`'s message, with `error` as the cause. When the
- * screen can't be read, they are printed and `error` is thrown as it was, as it is when the screen
- * shows another failure. Each read is given `ms`: one that throws or runs past it is noted in a
- * fixed line, and a read past it is stopped by its signal (`within`). The screen's read is waited
- * for until it has ended, or noted as not stopped. Anything else that fails here leaves `error`
- * as it was.
- */
-export async function pictureFailure(
-  error: unknown,
-  reads: PictureFailureReads,
-  ms = 60_000,
-): Promise<unknown> {
-  try {
-    const screen = await within(reads.screen, ms, true);
-    if (screen.ok && !screen.value.includes(SENT_PICTURE_LINES.failed)) return error;
-    const front = await within(reads.front, ms);
-    const log = await within(reads.log, ms);
-    const reasons = log.ok ? pictureReasons(log.value) : [];
-    const why = [
-      "The protected front's requests:",
-      front.ok ? front.value : `(they couldn't be described: it ${front.why})`,
-      "The app's reason:",
-      ...(!log.ok
-        ? [`(the app's log couldn't be read: it ${log.why})`]
-        : reasons.length > 0
-          ? reasons
-          : ["(none in the app's log)"]),
-    ].join("\n");
-    if (!screen.ok) {
-      console.log(`F-557: the screen couldn't be read (it ${screen.why}).\n${why}`);
-      return error;
-    }
-    console.log(`F-557: the picture didn't load.\n${why}`);
-    return new Error(`${error instanceof Error ? error.message : String(error)}\n${why}`, {
-      cause: error,
-    });
-  } catch {
-    console.log("F-557: what explains the failure couldn't be gathered; Maestro's failure stands.");
-    return error;
-  }
-}
-
-/**
- * How long F-557 waits for its picture at the protected address, or for its line saying it didn't
- * load: the app's own limit for the read (`PICTURE_FETCH_MS`), and as long again for a loaded
- * runner's pace (#878).
- */
-export const PICTURE_WAIT_MS = 2 * PICTURE_FETCH_MS;
-/** F-557's tap on Try again under its picture that didn't load, as Maestro's output names it. */
-export const PICTURE_TRY_AGAIN = "Tap Try again under the picture, once";
-/** The wait after it, where a second failure fails F-557. */
-export const PICTURE_AGAIN = "The picture loads after Try again; a second failure ends here";
-
-/**
- * F-557's steps for its picture at the protected address once the task is open, by patterns of
- * the rows' text: `shown`, the picture's; `failed`, its line saying it didn't load; `moved`, the
- * redirected picture's line. `first` waits for the picture or its line, then needs the picture
- * and moved's line. `again` is a person's next try: one tap on the Try again that only a picture
- * that didn't load shows, as long a wait again, and moved's line, which `first` didn't reach.
- */
-export function farPictureSteps(shown: string, failed: string, moved: string) {
-  const row = (text: string) => ({ id: "sent-picture", text });
-  return {
-    first: [
-      waitFor(row(`(?:${shown}|${failed})`), PICTURE_WAIT_MS),
-      see(row(shown)),
-      see(row(moved)),
-    ],
-    again: [
-      { tapOn: { id: "sent-picture-retry", label: PICTURE_TRY_AGAIN } },
-      {
-        extendedWaitUntil: { visible: row(shown), timeout: PICTURE_WAIT_MS, label: PICTURE_AGAIN },
-      },
-      see(row(moved)),
-    ],
-  };
-}
-
-/**
- * Each way the front's `asked` requests break F-557's rules, in fixed words: they are exactly
- * `routes` (`frontRoute`), in any order, each a GET with no cookie, though each answer set one.
- * Each ticket request carries `issued`, the token the gateway gave this device, in its one
- * Authorization field, each bytes request none, and no address holds the token.
- */
-function readProblems(
-  asked: readonly FrontRequest[],
-  issued: string | null,
-  routes: readonly string[],
-): string[] {
-  const got = asked.map((request) => frontRoute(request.url)).sort();
-  const want = [...routes].sort();
-  const token = issued !== null && issued.length > 8 ? issued : null;
-  const holds = (request: FrontRequest) =>
-    request.url.includes(token!) ||
-    [...new URL(request.url, "https://front").searchParams].some(
-      ([name, value]) => name.includes(token!) || value.includes(token!),
-    );
-  const is = (request: FrontRequest, kind: string) => frontRoute(request.url).startsWith(kind);
-  return [
-    got.join() !== want.join() && `it was asked for ${got.join(", ") || "nothing"}`,
-    asked.some((request) => request.method !== "GET") && "a request wasn't a GET",
-    asked.some((request) => request.cookie !== undefined) && "a request carried a cookie",
-    token === null && "the gateway gave this device no token there",
-    asked.some(
-      (request) =>
-        is(request, "ticket") &&
-        (request.authorizations !== 1 || request.authorization !== `Bearer ${token}`),
-    ) && "a ticket request didn't carry the device's token in its one Authorization field",
-    asked.some((request) => is(request, "media") && request.authorizations !== 0) &&
-      "a bytes request carried an Authorization field",
-    token !== null && asked.some(holds) && "an address held the token",
-  ].filter((problem): problem is string => typeof problem === "string");
-}
-
-/**
- * Whether the gateway was only slow to answer `request`: its connection to the app closed with no
- * answer (the app gave up at `PICTURE_FETCH_MS`; an answer of the front's own always has one), the
- * connection to the gateway not failed, and the gateway's answer, if it has come since, a 200.
- */
-const gatewaySlow = (request: FrontRequest) =>
-  request.ended === "closed" &&
-  request.status === undefined &&
-  !request.gateway?.failed &&
-  (request.gateway?.status ?? 200) === 200;
-
-/**
- * How much of the app's limit (`PICTURE_FETCH_MS`) a read whose ticket the gateway answered with a
- * 200 may leave unused, by the front's clock, and still earn F-557 a tap on Try again: a tenth,
- * 3 s. The front sees less than the limit: the app's time starts before its ticket request
- * reaches the front, and its abort can stop a bytes request before the front sees it. In the one
- * CI capture of that shape, 29.3 s passed from the ticket to the bytes' close (#878). More would
- * let in a read the app gave up on for another reason, with time it didn't use.
- */
-export const PICTURE_LEFT_MS = PICTURE_FETCH_MS / 10;
-
-/**
- * Whether shot's first read, `read` (its requests in order), failed for a slow gateway alone, in
- * the shapes CI has shown, where `PICTURE_FETCH_MS` covers the ticket and the bytes together:
- * - its ticket alone, which the gateway was only slow to answer (`gatewaySlow`);
- * - its ticket, which the gateway answered with a 200, then no request for the bytes, or one the
- *   gateway was only slow to answer, the two using up all but `PICTURE_LEFT_MS` of the limit
- *   from the ticket's arrival to the end: the bytes request's close, or the ticket's answer.
- */
-function slowGateway(read: readonly FrontRequest[]): boolean {
-  const [ticket, bytes, ...more] = read;
-  if (!ticket || more.length > 0 || frontRoute(ticket.url) !== "ticket for shot") return false;
-  if (!bytes && gatewaySlow(ticket)) return true;
-  const end = bytes ? bytes.at + (bytes.ms ?? 0) : ticket.at + (ticket.ms ?? 0);
-  return (
-    ticket.ended === "sent" &&
-    ticket.gateway?.status === 200 &&
-    (!bytes || (frontRoute(bytes.url) === "media for shot" && gatewaySlow(bytes))) &&
-    end - ticket.at >= PICTURE_FETCH_MS - PICTURE_LEFT_MS
-  );
-}
-
-/**
- * The requests of shot's first read that earn F-557 one tap on Try again (#878), from the front's
- * `asked` requests once its first steps at the protected address failed, or null: a read the
- * gateway was only slow to answer (`slowGateway`), with moved's ticket the only other request,
- * and the rules for the token and cookies kept (`readProblems`). So a ticket or bytes request the
- * front answered itself, an answer the gateway gave other than a 200, a connection to it that
- * failed, a read that ended with time left, a second bytes request, and a cookie or token where
- * none may be fail at once. The app's reason is checked once the picture shows
- * (`triedPictureAgain`): its log is slow to read.
- */
-export function slowRead(
-  asked: readonly FrontRequest[],
-  issued: string | null,
-): FrontRequest[] | null {
-  const read = asked.filter((request) => frontRoute(request.url).endsWith(" for shot"));
-  const routes = ["ticket for moved", ...read.map((request) => frontRoute(request.url))];
-  return slowGateway(read) && readProblems(asked, issued, routes).length === 0 ? read : null;
-}
-
-/**
- * Each way the front's `asked` requests break F-557's rules once its picture showed, in fixed
- * words (`readProblems`): moved's ticket, shot's ticket and shot's bytes, each asked once. After
- * a tap on Try again for `slow` (`slowRead`), also each request of `slow`: one more ticket, and
- * the closed bytes request when there was one. `slow` must be shot's first requests, and still a
- * read the gateway was only slow to answer. The read that showed the picture asked for its ticket
- * and then its bytes.
- */
-export function farReadProblems(
-  asked: readonly FrontRequest[],
-  issued: string | null,
-  slow: readonly FrontRequest[] | null,
-): string[] {
-  const problems = readProblems(asked, issued, [
-    "ticket for moved",
-    "ticket for shot",
-    "media for shot",
-    ...(slow ?? []).map((request) => frontRoute(request.url)),
-  ]);
-  const shot = asked.filter((request) => frontRoute(request.url).endsWith(" for shot"));
-  if (slow && (slow.some((request, index) => shot[index] !== request) || !slowGateway(slow)))
-    problems.push("shot's first read isn't one the gateway was only slow to answer");
-  const shown = shot.slice(slow?.length ?? 0).map((request) => frontRoute(request.url));
-  if (problems.length === 0 && shown.join() !== "ticket for shot,media for shot")
-    problems.push("shot's ticket wasn't asked for before its bytes");
-  return problems;
-}
-
-/**
- * F-557's read of its picture at the protected address, by `run` (`steps`): `first`, from the
- * open task to the picture. When those steps fail and the front's requests say the gateway was
- * only slow to answer the picture's read (`slowRead`), `again`, one tap on Try again as a person
- * takes it (`farPictureSteps`), where a second failure fails. Resolves with that read's requests
- * when it tapped, or null. Any other failure is thrown as it was, with no tap.
- */
-export async function readPictureFar(
-  run: (name: string, commands: Step[]) => Promise<string>,
-  front: Pick<Front, "requests" | "issued">,
-  first: Step[],
-  again: Step[],
-): Promise<FrontRequest[] | null> {
-  try {
-    await run("picture-far", first);
-    return null;
-  } catch (error) {
-    const slow = slowRead(front.requests, front.issued());
-    if (!slow) throw error;
-    await run("picture-far-again", again);
-    return slow;
-  }
-}
-
-/** The app's record for a picture whose read ran past `PICTURE_FETCH_MS`. */
-const TOO_SLOW = pictureLogLine({ status: "failed", reason: "too-slow" });
-
-/**
- * The run's notice for F-557's picture at the protected address, loaded after one tap on Try
- * again for `slow` (`readPictureFar`): that it tapped, and the front's line for each request of
- * that read, its time and the gateway's (`describeFrontRequests`), which names no address, path
- * or token. `reasons` are the app's since the steps began (`pictureReasons`): the tap was earned
- * only if the app gave up for the time alone, so none, or any other, is thrown.
- */
-export function triedPictureAgain(
-  slow: readonly FrontRequest[],
-  reasons: readonly string[],
-): ReportLine {
-  if (reasons.length === 0 || reasons.some((reason) => reason !== TOO_SLOW))
-    throw new Error(
-      `F-557: the picture loaded after one tap on Try again, but the app's reason for its first failure wasn't ${TOO_SLOW}: ${reasons.join(", ") || "(none in the app's log)"}`,
-    );
-  return {
-    message: `F-557: the picture at the protected address didn't load in time, and one tap on Try again loaded it. The slow ${slow.length === 1 ? "request" : "requests"}: ${describeFrontRequests(slow).split("\n").join("; then ")}`,
-    type: "notice",
-  };
-}
-
 /** This Mac's own address on its network, never loopback: en0's, or the first there is. */
 function ownAddress(): string {
   const found = Object.entries(networkInterfaces()).flatMap(([name, list]) =>
@@ -3246,21 +3164,8 @@ function ownAddress(): string {
   return chosen.address;
 }
 
-/**
- * A protected address for the checks' gateway (F-557): `wss://<this Mac's network address>:<port>`,
- * which is `wss://` and not loopback, as the product's rule reads an address. It is a TLS front of
- * the check's own, listening on that address alone and taking connections from this Mac alone.
- * Its certificate comes from a throwaway authority that `openssl` makes in a temporary folder, and
- * only the check's own device trusts it (`simctl keychain add-root-cert`); the device goes with the
- * run. A WebSocket is relayed to the gateway. Each other request is recorded and served by the
- * gateway, with a cookie added to the answer, unless `answer` gives one of its own.
- */
-export async function protectedFront(
-  gatewayPort: number,
-  answer: FrontAnswer = () => null,
-  readGatewayLog: () => string | null = gatewayLog,
-  { trust = true, redirectUpgrade }: { trust?: boolean; redirectUpgrade?: string } = {},
-): Promise<Omit<Front, "port"> & { url: string }> {
+/** A throwaway CA and a leaf certificate for this Mac's non-loopback address. */
+export function protectedCertificate() {
   const address = ownAddress();
   const dir = mkdtempSync(join(tmpdir(), "clawtrate-front-"));
   const file = (name: string) => join(dir, name);
@@ -3304,21 +3209,58 @@ export async function protectedFront(
     ...["-set_serial", String(Date.now()), "-days", "1", "-sha256", "-extfile", file("leaf.cnf")],
     ...["-out", file("cert.pem")],
   ]);
-  if (trust) simctl("keychain", env.device, "add-root-cert", file("ca.pem"));
+  return {
+    address,
+    ca: file("ca.pem"),
+    server: { key: readFileSync(file("key.pem")), cert: readFileSync(file("cert.pem")) },
+    close: () => rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
+/**
+ * A protected address for the checks' gateway (F-557): `wss://<this Mac's network address>:<port>`,
+ * which is `wss://` and not loopback, as the product's rule reads an address. It is a TLS front of
+ * the check's own, listening on that address alone and taking connections from this Mac alone.
+ * Its certificate comes from a throwaway authority that `openssl` makes in a temporary folder, and
+ * only the check's own device trusts it (`simctl keychain add-root-cert`); the device goes with the
+ * run. A WebSocket is relayed to the gateway. Each other request is recorded and served by the
+ * gateway, with a cookie added to the answer, unless `answer` gives one of its own.
+ */
+export async function protectedFront(
+  gatewayPort: number,
+  answer: FrontAnswer = () => null,
+  readGatewayLog: () => string | null = gatewayLog,
+  {
+    trust = true,
+    redirectUpgrade,
+    fromPhone,
+    fromGateway,
+  }: {
+    trust?: boolean;
+    redirectUpgrade?: string;
+    fromPhone?: (frame: RelayFrame) => RelayFrame | null | Promise<RelayFrame | null>;
+    fromGateway?: (frame: RelayFrame) => void;
+  } = {},
+): Promise<Omit<Front, "port"> & { url: string }> {
+  const tls = protectedCertificate();
+  const { address } = tls;
+  if (trust) simctl("keychain", env.device, "add-root-cert", tls.ca);
   const front = await serveFront(
-    createHttpsServer({ key: readFileSync(file("key.pem")), cert: readFileSync(file("cert.pem")) }),
+    createHttpsServer(tls.server),
     address,
     gatewayPort,
     answer,
     readGatewayLog,
     redirectUpgrade,
+    fromPhone,
+    fromGateway,
   );
   return {
     ...front,
     url: `wss://${address}:${front.port}`,
     close: async () => {
       await front.close();
-      rmSync(dir, { recursive: true, force: true });
+      tls.close();
     },
   };
 }
@@ -3330,8 +3272,17 @@ export type FrontAnswer = (url: URL) => { status: number; headers: Record<string
 export type Front = {
   port: number;
   requests: FrontRequest[];
-  /** Counts for the setup check. The payload of a credential is never recorded here. */
-  setupTraffic(): { upgrades: number; bootstrapFrames: number };
+  /** Counts and last socket's first closer for the setup check. The payload of a credential is never recorded here. */
+  setupTraffic(): {
+    upgrades: number;
+    bootstrapFrames: number;
+    firstCloser: { side: "phone" | "gateway"; code: number } | null;
+  };
+  desktopObservers(): number;
+  /** Drops the picture streams while the phone stays connected to the gateway. */
+  closeDesktopObservers(): number;
+  /** Drops the connected phones and leaves the front listening for their reconnect. */
+  dropPhones(): number;
   /** Which requests and replies crossed the most recent WebSockets. */
   rpcReport(from: number): string;
   /** The device token the gateway last issued over this address, or null. */
@@ -3366,6 +3317,8 @@ export async function serveFront(
   answer: FrontAnswer = () => null,
   readGatewayLog: () => string | null = () => "",
   redirectUpgrade?: string,
+  fromPhone?: (frame: RelayFrame) => RelayFrame | null | Promise<RelayFrame | null>,
+  fromGateway?: (frame: RelayFrame) => void,
 ): Promise<Front> {
   const requests: FrontRequest[] = [];
   const sockets = new Set<Socket>();
@@ -3394,9 +3347,11 @@ export async function serveFront(
   let bootstrapFrames = 0;
   const issued: string[] = [];
   const relays = new Set<WebSocket>();
+  const desktop = new Set<WebSocket>();
   const rpcSockets: {
     openedAt: number;
     closedAt: number | null;
+    firstCloser: { side: "phone" | "gateway"; code: number } | null;
     trace: ReturnType<typeof gatewayRpcTrace>;
   }[] = [];
   const phones = new WebSocketServer({ noServer: true });
@@ -3408,9 +3363,31 @@ export async function serveFront(
     }
     phones.handleUpgrade(req, socket, head, (phone) => {
       const gateway = new WebSocket(`ws://127.0.0.1:${gatewayPort}${req.url ?? "/"}`);
+      if (req.url?.startsWith(`${DESKTOP_OBSERVE_PATH}?`)) {
+        // No RPC tracing on the binary stream. Its ticket and bytes stay between the sockets.
+        desktop.add(phone);
+        for (const [source, target] of [
+          [phone, gateway],
+          [gateway, phone],
+        ] as const) {
+          relays.add(source);
+          source.on("message", (data, binary) => {
+            if (target.readyState === WebSocket.OPEN) target.send(data, { binary });
+          });
+          source.once("close", (code, reason) => {
+            relays.delete(source);
+            desktop.delete(source);
+            if (code === 1006 || target.readyState === WebSocket.CONNECTING) target.terminate();
+            else target.close(code === 1005 ? undefined : code, reason);
+          });
+          source.on("error", () => target.terminate());
+        }
+        return;
+      }
       const record: (typeof rpcSockets)[number] = {
         openedAt: Date.now(),
         closedAt: null,
+        firstCloser: null,
         trace: gatewayRpcTrace(),
       };
       rpcSockets.push(record);
@@ -3424,7 +3401,8 @@ export async function serveFront(
       gateway.on("open", () => {
         for (const data of waiting.splice(0)) gateway.send(data);
       });
-      phone.on("message", (data) => {
+      // A frame `fromPhone` holds passes on when its promise settles; later frames don't wait.
+      phone.on("message", async (data) => {
         const text = String(data);
         record.trace.request(text);
         try {
@@ -3432,6 +3410,13 @@ export async function serveFront(
             params?: { auth?: { bootstrapToken?: unknown } };
           };
           if (typeof frame.params?.auth?.bootstrapToken === "string") bootstrapFrames += 1;
+          const reply = await fromPhone?.(frame as RelayFrame);
+          if (reply) {
+            const response = JSON.stringify(reply);
+            record.trace.reply(response);
+            phone.send(response);
+            return;
+          }
         } catch {
           // The relay passes through non-JSON messages as before.
         }
@@ -3442,18 +3427,34 @@ export async function serveFront(
         const text = String(data);
         record.trace.reply(text);
         try {
-          const frame = JSON.parse(text) as { payload?: { auth?: { deviceToken?: unknown } } };
-          const token = frame.payload?.auth?.deviceToken;
+          const frame = JSON.parse(text) as RelayFrame;
+          fromGateway?.(frame);
+          const token = (frame.payload?.auth as { deviceToken?: unknown } | undefined)?.deviceToken;
           if (typeof token === "string") issued.push(token);
         } catch {
           // Not a frame of the gateway's protocol: passed on as it is.
         }
         if (phone.readyState === WebSocket.OPEN) phone.send(text);
       });
-      gateway.on("close", () => phone.close());
-      gateway.on("error", () => phone.terminate());
-      phone.on("close", () => gateway.terminate());
-      phone.on("error", () => gateway.terminate());
+      const closedBy = (side: "phone" | "gateway", code: number) => {
+        record.firstCloser ??= { side, code };
+      };
+      gateway.on("close", (code) => {
+        closedBy("gateway", code);
+        phone.close();
+      });
+      gateway.on("error", () => {
+        closedBy("gateway", 1006);
+        phone.terminate();
+      });
+      phone.on("close", (code) => {
+        closedBy("phone", code);
+        gateway.terminate();
+      });
+      phone.on("error", () => {
+        closedBy("phone", 1006);
+        gateway.terminate();
+      });
     });
   });
   server.on("connection", (socket: Socket) => {
@@ -3474,7 +3475,23 @@ export async function serveFront(
   return {
     port,
     requests,
-    setupTraffic: () => ({ upgrades, bootstrapFrames }),
+    setupTraffic: () => ({
+      upgrades,
+      bootstrapFrames,
+      firstCloser: rpcSockets.at(-1)?.firstCloser ?? null,
+    }),
+    desktopObservers: () => desktop.size,
+    closeDesktopObservers: () => {
+      const observers = [...desktop];
+      // Give the simulator a WebSocket close event over the protected connection.
+      for (const phone of observers) phone.close(1011, "Desktop fixture stopped");
+      return observers.length;
+    },
+    dropPhones: () => {
+      const connected = [...phones.clients].filter((phone) => phone.readyState === WebSocket.OPEN);
+      for (const phone of connected) phone.terminate();
+      return connected.length;
+    },
     rpcReport: (from) =>
       rpcSockets
         .flatMap(({ openedAt, closedAt, trace }, index) => [
@@ -3500,130 +3517,12 @@ export async function serveFront(
   };
 }
 
-/**
- * What a gateway answers a client offering protocols it does not speak, read
- * from the checks' real gateway: offered protocol 99, it names its own (4).
- */
-export async function realMismatchReply(): Promise<{
-  challenge: unknown;
-  reply: { error?: { details?: Record<string, unknown> } };
-}> {
-  const socket = new WebSocket(env.gateway);
-  return new Promise((resolve, reject) => {
-    let challenge: unknown = null;
-    socket.onerror = () => reject(new Error("socket error"));
-    socket.onmessage = (event) => {
-      const frame = JSON.parse(String(event.data)) as { type: string; event?: string; id?: string };
-      if (frame.type === "event" && frame.event === "connect.challenge") {
-        challenge = frame;
-        socket.send(
-          JSON.stringify({
-            type: "req",
-            id: "probe",
-            method: "connect",
-            params: {
-              minProtocol: 99,
-              maxProtocol: 99,
-              client: { id: "gateway-client", version: "0.0.0", platform: "test", mode: "ui" },
-              role: "operator",
-              scopes: ["operator.read"],
-              caps: [],
-            },
-          }),
-        );
-      } else if (frame.type === "res" && frame.id === "probe") {
-        socket.close();
-        resolve({ challenge, reply: frame as never });
-      }
-    };
-  });
-}
-
-/**
- * A gateway on protocol 5: it challenges like the real one and answers every
- * connect with the real gateway's mismatch reply, naming protocol 5, then
- * closes the socket as the real one does (1002).
- */
-export async function protocolFiveGateway(): Promise<{
-  url: string;
-  /** Every request method the app sent, in order: only connects may come. */
-  methods: string[];
-  close: () => Promise<void>;
-}> {
-  const methods: string[] = [];
-  const { challenge, reply } = await realMismatchReply();
-  const details = {
-    ...reply.error?.details,
-    expectedProtocol: 5,
-    clientMinProtocol: 4,
-    clientMaxProtocol: 4,
-  };
-  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
-  await new Promise((resolve) => server.once("listening", resolve));
-  server.on("connection", (socket) => {
-    socket.send(JSON.stringify(challenge));
-    socket.on("message", (data) => {
-      const frame = JSON.parse(String(data)) as { id?: string; method?: string; type?: string };
-      if (frame.type === "req" && frame.method) methods.push(frame.method);
-      if (frame.method !== "connect") return;
-      socket.send(JSON.stringify({ ...reply, id: frame.id, error: { ...reply.error, details } }));
-      socket.close(1002);
-    });
-  });
-  const port = (server.address() as { port: number }).port;
-  return {
-    url: `ws://127.0.0.1:${port}`,
-    methods,
-    close: () => {
-      for (const client of server.clients) client.terminate();
-      return closeWithin(new Promise<void>((resolve) => server.close(() => resolve())));
-    },
-  };
-}
-
-/**
- * A gateway that refuses every connect with an error whose message repeats
- * everything the app sent, its credential included, as a hostile or broken
- * gateway could.
- */
-export async function echoingGateway(): Promise<{ url: string; close: () => Promise<void> }> {
-  const { challenge } = await realMismatchReply();
-  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
-  await new Promise((resolve) => server.once("listening", resolve));
-  server.on("connection", (socket) => {
-    socket.send(JSON.stringify(challenge));
-    socket.on("message", (data) => {
-      const frame = JSON.parse(String(data)) as { id?: string; method?: string; params?: unknown };
-      if (frame.method !== "connect") return;
-      socket.send(
-        JSON.stringify({
-          type: "res",
-          id: frame.id,
-          ok: false,
-          error: {
-            code: "INVALID_REQUEST",
-            message: `Refused connect ${JSON.stringify(frame.params)}`,
-          },
-        }),
-      );
-      socket.close(1008);
-    });
-  });
-  const port = (server.address() as { port: number }).port;
-  return {
-    url: `ws://127.0.0.1:${port}`,
-    close: () => {
-      for (const client of server.clients) client.terminate();
-      return closeWithin(new Promise<void>((resolve) => server.close(() => resolve())));
-    },
-  };
-}
-
 /** A gateway frame, as far as a relay reads and changes it. */
 export type RelayFrame = {
   type?: string;
   id?: string;
   method?: string;
+  params?: Record<string, unknown>;
   ok?: boolean;
   payload?: Record<string, unknown>;
   error?: unknown;
@@ -3638,8 +3537,13 @@ export type RelayFrame = {
 export async function relay(
   upstream: string,
   hooks: {
-    fromPhone?: (frame: RelayFrame) => RelayFrame | null;
-    fromGateway?: (frame: RelayFrame, method: string | undefined) => void;
+    fromPhone?: (frame: RelayFrame) => RelayFrame | null | Promise<RelayFrame | null>;
+    /** Return false to hold this frame and forward it later, in wire order. */
+    fromGateway?: (
+      frame: RelayFrame,
+      method: string | undefined,
+      forward: () => void,
+    ) => void | false | Promise<void | false>;
   },
 ): Promise<{ url: string; drop: () => void; close: () => Promise<void> }> {
   const sockets = new Set<WebSocket>();
@@ -3656,18 +3560,25 @@ export async function relay(
     gateway.on("error", () => phone.close());
     phone.on("close", () => gateway.terminate());
     phone.on("error", () => gateway.terminate());
-    phone.on("message", (data) => {
+    phone.on("message", async (data) => {
       const frame = JSON.parse(String(data)) as RelayFrame;
-      const answer = hooks.fromPhone?.(frame) ?? null;
-      if (answer) return phone.send(JSON.stringify(answer));
+      const answer = await hooks.fromPhone?.(frame);
+      if (answer) {
+        if (phone.readyState === WebSocket.OPEN) phone.send(JSON.stringify(answer));
+        return;
+      }
       if (frame.type === "req" && frame.id && frame.method) methods.set(frame.id, frame.method);
       if (gateway.readyState === WebSocket.OPEN) gateway.send(String(data));
-      else gateway.once("open", () => gateway.send(String(data)));
+      else if (gateway.readyState === WebSocket.CONNECTING)
+        gateway.once("open", () => gateway.send(String(data)));
     });
-    gateway.on("message", (data) => {
+    gateway.on("message", async (data) => {
       const frame = JSON.parse(String(data)) as RelayFrame;
-      hooks.fromGateway?.(frame, frame.id === undefined ? undefined : methods.get(frame.id));
-      if (phone.readyState === WebSocket.OPEN) phone.send(JSON.stringify(frame));
+      const forward = () => {
+        if (phone.readyState === WebSocket.OPEN) phone.send(JSON.stringify(frame));
+      };
+      const method = frame.id === undefined ? undefined : methods.get(frame.id);
+      if ((await hooks.fromGateway?.(frame, method, forward)) !== false) forward();
     });
   });
   const port = (server.address() as { port: number }).port;
@@ -3734,13 +3645,36 @@ export function sharedFolders(): string[] {
   }
 }
 
+/** Keep React Native's JavaScript warnings on this run's Simulator until the token checks read them. */
+export function keepAppWarnings(run: SimctlRunner = xcrunSimctl): void {
+  simctlOnce(
+    [
+      "spawn",
+      env.device,
+      "log",
+      "config",
+      "--subsystem",
+      "com.facebook.react.log",
+      "--category",
+      "javascript",
+      "--mode",
+      "level:info,persist:info",
+    ],
+    run,
+  );
+}
+
 /**
  * The app's own log lines from the last `sinceSeconds`, from the device's
  * unified log. The start is fixed once, as a date `log show` takes, so a read
  * that is asked again still begins where the first one did. With `timeoutMs`,
  * the read has that long in all, across its attempts and pauses (`simctlRead`). `style`
- * is the form `log show` gives it in. The JSON one also has the Info records, where
- * React Native writes the app's warnings, core's records about connecting among them.
+ * is the form `log show` gives it in. Either has the Info records, which `log show`
+ * leaves out unless asked: React Native writes the app's warnings there
+ * (`RCTLogTypeForLogLevel` in React/Base/RCTLog.mm), core's among them. Not the Debug
+ * records: of the app's JavaScript, React Native writes only `console.debug` and
+ * `console.trace` there, which the app never calls, and the device keeps none unless
+ * its log is set to.
  */
 export function appLog(
   sinceSeconds: number,
@@ -3763,7 +3697,7 @@ export function appLog(
       start,
       "--style",
       style,
-      ...(style === "ndjson" ? ["--info"] : []),
+      "--info",
       "--predicate",
       'process == "Clawtrate"',
     ],
@@ -3786,8 +3720,8 @@ export const APP_LOG_TOTAL_MS = 5 * 60_000;
 
 /**
  * `appLog` with `timeoutMs` in all, handing `note` a line on how long the read took and how many
- * attempts it made, whether it gave the log or failed. The token checks add the line to their
- * result, as the evidence for APP_LOG_TOTAL_MS.
+ * attempts it made, whether it gave the log or failed, and how much it gave. The token checks add
+ * the line to their result, as the evidence for APP_LOG_TOTAL_MS and the 64 MB a run may print.
  */
 export function timedAppLog(
   sinceSeconds: number,
@@ -3799,7 +3733,7 @@ export function timedAppLog(
 ): string {
   const begun = now();
   let attempts = 0;
-  let read = false;
+  let bytes: number | null = null;
   try {
     const log = appLog(
       sinceSeconds,
@@ -3811,13 +3745,46 @@ export function timedAppLog(
       pause,
       now,
     );
-    read = true;
+    bytes = Buffer.byteLength(log);
     return log;
   } finally {
     const took = `${((now() - begun) / 1000).toFixed(1)} s of its ${timeoutMs / 1000} s`;
     const tries = `${attempts} ${attempts === 1 ? "attempt" : "attempts"}`;
-    note(`The app's log ${read ? "was read in" : "failed after"} ${took}, in ${tries}.`);
+    const mb = 1024 * 1024;
+    const size =
+      bytes === null ? "" : `: ${(bytes / mb).toFixed(1)} MB of its ${RUN_OUTPUT_LIMIT / mb} MB`;
+    note(
+      `The app's log ${bytes === null ? "failed after" : "was read in"} ${took}, in ${tries}${size}.`,
+    );
   }
+}
+
+/**
+ * Core's warning when a socket to the gateway fails before its handshake (`onConnectError`), as
+ * the app logs it, at Info as React Native writes every warning. F-001's check causes it at the
+ * address nothing listens on: refused, React Native's socket gives its error before its close.
+ */
+export const CONNECT_FAILED_WARNING = "[core] connection attempt failed: WebSocket error";
+
+/**
+ * Fails unless `log`, a read of the app's log for a token, holds `warning`, which `cause` is
+ * expected to have made the app write.
+ */
+export function expectWarning(log: string, warning: string, cause: string): void {
+  const message = `[com.facebook.react.log:javascript] ${warning}`;
+  if (
+    log
+      .split("\n")
+      .some((line) => /^\S+ \S+\s+I\s+Clawtrate\[/.test(line) && line.endsWith(message))
+  )
+    return;
+  throw new Error(`The app log is missing the expected Info warning from ${cause}: "${warning}".`);
+}
+
+/** Check the whole log without putting its contents or the token in a failing test report. */
+export function expectNoLogTokens(log: string, ...tokens: string[]): void {
+  if (tokens.some((token) => log.includes(token)))
+    throw new Error("The app logged a gateway token.");
 }
 
 /** One of the device's built-in displays, as CoreDevice reports it, in points. */
@@ -3828,6 +3795,7 @@ export type Display = {
   on: boolean;
   width: number;
   height: number;
+  rotation: string;
 };
 
 /**
@@ -3864,6 +3832,7 @@ export function displays(limitMs?: number): Display[] {
         backlightState: string;
         nativeSize: [number, number];
         pointScale: number;
+        currentOrientation: string;
         type: Record<string, unknown>;
       }>;
     };
@@ -3877,6 +3846,7 @@ export function displays(limitMs?: number): Display[] {
       on: d.backlightState !== "off",
       width: d.nativeSize[0] / d.pointScale,
       height: d.nativeSize[1] / d.pointScale,
+      rotation: d.currentOrientation,
     }));
 }
 
@@ -3917,17 +3887,26 @@ export async function deadPort(): Promise<number> {
 /**
  * With CLAWTRATE_IOS_SHOTS set, the screen as it is now, in light and in dark.
  * A screenshot is evidence for the report, never an assertion; the wait after
- * changing the appearance only lets the screen redraw.
+ * changing the appearance only lets the screen redraw. Pass a drawn appearance
+ * when the caller already checked the rendered pixels in that mode, and a `picture` it read to keep
+ * that instead of the screen. Without a name, only report whether screenshots were requested.
  */
-export async function shoot(name: string) {
+export async function shoot(name?: string, drawn?: "light" | "dark", picture?: string) {
   const dir = process.env.CLAWTRATE_IOS_SHOTS;
   if (!dir) return;
+  if (name === undefined) return true;
   mkdirSync(dir, { recursive: true });
-  for (const appearance of ["light", "dark"]) {
-    simctl("ui", env.device, "appearance", appearance);
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    screenshot(join(dir, `${name}-${appearance}.png`));
+  for (const appearance of drawn ? [drawn] : ["light", "dark"]) {
+    if (!drawn) {
+      simctl("ui", env.device, "appearance", appearance);
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+    const file = join(dir, `${name}-${appearance}.png`);
+    if (picture) copyFileSync(picture, file);
+    else screenshot(file);
   }
+  if (drawn) return true;
   simctl("ui", env.device, "appearance", "light");
   await new Promise((resolve) => setTimeout(resolve, 1000));
+  return true;
 }

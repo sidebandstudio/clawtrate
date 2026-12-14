@@ -11,29 +11,61 @@ import {
   stepPatch,
   type CheckoutDiff,
   type ClawtrateBridge,
+  type ConnectionState,
   type FileRead,
   type FileSource,
+  type StepRead,
   type TaskFileList,
   type Transcript,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { copyText, selectContents } from "../clipboard.ts";
-import { clockTime, stampTime } from "../format.ts";
+import { selectContents } from "../clipboard.ts";
+import { CopyFace, useCopied } from "../copied.tsx";
+import { clockTime, machineName, stampTime } from "../format.ts";
 import { BackIcon, CopyIcon, DownloadIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
+import { ARTIFACT_WORDS } from "./artifact.ts";
 import { collect, isShown, type Shown } from "./content.ts";
+import { useCopyForm } from "./copy-form.ts";
+import { readMarkdownPreview, type MarkdownPreview } from "./markdown-preview.ts";
 import { downloadBytes } from "./download.ts";
 import type { Line } from "./highlight.ts";
-import { formatSize, limitSentence, shownFolder } from "./files-format.ts";
+import {
+  engineLimitSentence,
+  folderOf,
+  formatSize,
+  limitSentence,
+  outsideSentence,
+  shownFolder,
+} from "./files-format.ts";
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
 import { useReaderTools } from "./ReaderFind.tsx";
 import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
 import { drawnKind, hasPreview, kindScope, WorkspaceKind } from "./WorkspaceKind.tsx";
 
 /** Where the file is read from. */
+/**
+ * On the engine, `name` and `folder` are the file's name and its folder as the engine's names give
+ * them, from the row that opened it; its path is never shown. A `folder` of null is outside the
+ * bot's folder.
+ */
 export type ReaderSource =
-  | { kind: "task"; key: string; path: string }
-  | { kind: "workspace"; botId: string; path: string; size: number | null; key: string | null };
+  | {
+      kind: "task";
+      key: string;
+      path: string;
+      name?: string | undefined;
+      folder?: string | null | undefined;
+    }
+  | {
+      kind: "workspace";
+      botId: string;
+      path: string;
+      name?: string | undefined;
+      folder?: string | null | undefined;
+      size: number | null;
+      key: string | null;
+    };
 
 export type View = "preview" | "source" | "changes";
 
@@ -44,6 +76,18 @@ const isMarkdown = (name: string) => /\.(md|markdown|mdx)$/i.test(name);
 const NOTE_MS = 4000;
 
 type Note = { text: string; tone: "quiet" | "working" } | null;
+
+/**
+ * Whether a task file's Changes compare it in the task's checkout. Never on the engine: its
+ * comparison is a gateway's read (`readCheckoutDiff`).
+ */
+export function checkoutCompared(
+  source: Pick<ReaderSource, "kind">,
+  list: Pick<TaskFileList, "gitCheckout"> | null,
+  connection: Pick<ConnectionState, "engine">,
+): boolean {
+  return source.kind === "task" && list?.gitCheckout === true && !connection.engine;
+}
 
 export function Reader({
   bridge,
@@ -76,10 +120,15 @@ export function Reader({
 }) {
   // While it is open, the docked pane is at its reading width (#1370).
   useReading();
-  const name = nameOf(source.path);
+  const engine = bridge.getState().connection.engine === true;
+  const listed = list?.files.find((file) => file.path === source.path);
+  const name = source.name ?? (engine ? listed?.name : undefined) ?? nameOf(source.path);
+  // On the engine a changed file outside the bot's folder is never read.
+  const outside = engine && source.kind === "task" && source.folder === null;
   const [shown, setShown] = useState<Shown | null>(null);
+  const [markdown, setMarkdown] = useState<MarkdownPreview | null>(null);
   const [outcome, setOutcome] = useState<FileRead | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!outside);
   const [loadedAt, setLoadedAt] = useState<number | null>(null);
   const [note, setNote] = useState<Note>(null);
   const [actionNote, setActionNote] = useState<string | null>(null);
@@ -116,15 +165,24 @@ export function Reader({
           status: "failed",
           message: error instanceof Error ? error.message : String(error),
         }))
-        .then((result) => {
-          if (mine !== generation.current) {
-            return;
-          }
+        .then(async (result) => {
+          if (mine !== generation.current) return;
+          const before = shownRef.current;
+          const fresh = isShown(result) && (!before || before.hash !== result.hash);
+          // A Markdown file's Preview is parsed off the page's thread before the file shows; while
+          // it is, the reader shows what it shows while the file loads.
+          const preview =
+            fresh && result.kind === "text" && isMarkdown(source.name ?? nameOf(source.path))
+              ? await readMarkdownPreview(result.text ?? "", () => mine === generation.current)
+              : null;
+          if (mine !== generation.current) return;
           setLoading(false);
           if (isShown(result)) {
-            const before = shownRef.current;
             const changed = before ? before.hash !== result.hash : null;
-            if (!before || changed) setShown(result);
+            if (!before || changed) {
+              setShown(result);
+              setMarkdown(preview);
+            }
             setOutcome(null);
             setLoadedAt(Date.now());
             then?.(changed);
@@ -143,13 +201,13 @@ export function Reader({
   useEffect(() => {
     let live = true;
     queueMicrotask(() => {
-      if (live) load();
+      if (live && !outside) load();
     });
     return () => {
       live = false;
       generation.current += 1;
     };
-  }, [load]);
+  }, [load, outside]);
 
   // While a file tool writes this path: say so; when its result lands, read it again.
   const path = source.path;
@@ -180,10 +238,18 @@ export function Reader({
     return () => clearTimeout(timer);
   }, [note]);
 
+  // Where it sits in the bot's workspace; never an absolute path (#1442). On the engine, only
+  // from the engine's names: the row that opened it, or the task's list.
+  const folder = !engine
+    ? shownFolder(path, listed?.workspacePath ?? null)
+    : source.folder !== undefined
+      ? source.folder
+      : listed
+        ? listed.workspacePath === null
+          ? null
+          : folderOf(listed.workspacePath)
+        : "";
   // A newer modified time in the list (a command changed it): read it again.
-  const listed = list?.files.find((file) => file.path === path);
-  // Where it sits in the bot's workspace; never an absolute path (#1442).
-  const folder = shownFolder(path, listed?.workspacePath ?? null);
   const listedAt = listed?.updatedAt ?? null;
   const loadedFor = shown?.facts.updatedAt ?? null;
   useEffect(() => {
@@ -204,14 +270,16 @@ export function Reader({
     () => (transcript && source.kind === "task" ? fileChanges(transcript, path) : []),
     [transcript, source.kind, path],
   );
-  const checkout = source.kind === "task" && list?.gitCheckout === true;
+  const checkout = checkoutCompared(source, list, bridge.getState().connection);
   const sourceStep = transcript && source.kind === "task" ? fileSource(transcript, path) : null;
 
   const kind = shown?.kind ?? null;
   const drawn = useMemo(() => drawnKind(name, shown), [name, shown]);
+  // Why a Markdown file shows only its source: nested past the bound, or not parsed.
+  const markdownWhy = markdown && "why" in markdown ? markdown.why : null;
   const views: View[] = [];
   if (kind === "text") {
-    if (isMarkdown(name) || hasPreview(drawn)) views.push("preview");
+    if ((isMarkdown(name) && !markdownWhy) || hasPreview(drawn)) views.push("preview");
     views.push("source");
     if (changes.length > 0 || checkout) views.push("changes");
   }
@@ -233,10 +301,16 @@ export function Reader({
   });
 
   const facts = shown?.facts ?? (outcome && "facts" in outcome ? outcome.facts : null);
+  // A Markdown file's clean form for Copy, built off the page's thread once it is open.
+  const copyForm = useCopyForm(isMarkdown(name) ? (shown?.text ?? null) : null);
 
+  const { copied, copy: copyNow } = useCopied();
   const copy = async () => {
     if (!shown?.text) return;
-    const result = await copyText(shown.text);
+    // A Markdown file in Preview: its clean form beside its text, so a paste keeps its form, when
+    // it is ready; the press never waits for it.
+    const html = isMarkdown(name) && current === "preview" ? copyForm(shown.text) : null;
+    const result = await copyNow(shown.text, html);
     if (result === "copied") {
       setActionNote(null);
       announce(`Copied ${name}`);
@@ -297,7 +371,9 @@ export function Reader({
             title="Copy"
             onClick={() => void copy()}
           >
-            <CopyIcon />
+            <CopyFace copied={copied}>
+              <CopyIcon />
+            </CopyFace>
           </button>
         )}
       </div>
@@ -375,7 +451,23 @@ export function Reader({
         onShowInChat={onShowInChat}
         facts={facts}
         folder={folder}
+        engine={engine}
       />
+      {outside && (
+        <div className="reader-cannot" data-testid="reader-cannot">
+          <FactsBlock
+            facts={{
+              name,
+              path,
+              size: null,
+              updatedAt: listed?.updatedAt ?? null,
+              mimeType: null,
+            }}
+            folder={null}
+          />
+          <p className="reader-why">{outsideSentence(name, bot)}</p>
+        </div>
+      )}
       {loading && !shown && !outcome && (
         <div className="files-loading" aria-busy="true" aria-label={`Opening ${name}`}>
           <div className="skeleton-row" />
@@ -393,6 +485,7 @@ export function Reader({
             <ChangesView
               key={changes.map((change) => change.stepId).join(" ")}
               bridge={bridge}
+              engine={engine}
               taskKey={source.key}
               path={path}
               name={name}
@@ -404,14 +497,30 @@ export function Reader({
             />
           ) : drawn && (current === "preview" || drawn.sourceOnly) ? (
             <WorkspaceKind phase={drawn} name={name} view={current} wrap={tools.wrap} />
+          ) : kind === "text" && markdownWhy ? (
+            <>
+              <p className="reader-why artifact-cut" data-testid="artifact-source-only">
+                {markdownWhy === "too-deep"
+                  ? ARTIFACT_WORDS.markdownNesting
+                  : ARTIFACT_WORDS.markdownFailed}
+              </p>
+              <CodeView text={shown.text ?? ""} wrap={tools.wrap} />
+            </>
           ) : kind === "text" && current === "preview" ? (
             <div className="reader-preview">
-              <Markdown text={shown.text ?? ""} />
+              <Markdown
+                text={shown.text ?? ""}
+                tree={markdown && "tree" in markdown ? markdown.tree : undefined}
+              />
             </div>
           ) : kind === "text" ? (
             <CodeView text={shown.text ?? ""} wrap={tools.wrap} />
           ) : (
-            <MediaView shown={shown} name={name} />
+            <MediaView
+              shown={shown}
+              name={name}
+              from={engine ? machineName(bridge.getState().connection) : "the gateway"}
+            />
           )}
         </div>
       )}
@@ -448,7 +557,12 @@ function SourceLine({
         {verb} by {bot}
         {step.at ? ` at ${clockTime(step.at)}` : ""}
       </span>
-      <button type="button" className="link-button" onClick={() => onShowInChat(step.stepId)}>
+      <button
+        type="button"
+        className="button"
+        data-size="sm"
+        onClick={() => onShowInChat(step.stepId)}
+      >
         Show in chat
       </button>
     </p>
@@ -466,6 +580,7 @@ function Outcome({
   onShowInChat,
   facts,
   folder,
+  engine,
 }: {
   outcome: FileRead | null;
   name: string;
@@ -484,6 +599,8 @@ function Outcome({
   } | null;
   /** Its folder in the workspace (`shownFolder`): "" at the root, null outside it. */
   folder: string | null;
+  /** The limits' sentences name a gateway's readers: the engine has its own. */
+  engine: boolean;
 }) {
   if (!outcome) return null;
   if (outcome.status === "failed") {
@@ -512,12 +629,17 @@ function Outcome({
   return (
     <div className="reader-cannot" data-testid="reader-cannot">
       <FactsBlock facts={facts ?? outcome.facts} folder={folder} />
-      <p className="reader-why">{limitSentence(name, outcome.limit, bot)}</p>
+      <p className="reader-why">
+        {engine
+          ? engineLimitSentence(name, outcome.limit)
+          : limitSentence(name, outcome.limit, bot)}
+      </p>
       {sourceStep && (
         <p className="reader-why">
           <button
             type="button"
-            className="link-button"
+            className="button"
+            data-size="sm"
             onClick={() => onShowInChat(sourceStep.stepId)}
           >
             Show in chat
@@ -601,7 +723,7 @@ export function CodeView({
   );
 }
 
-function MediaView({ shown, name }: { shown: Shown; name: string }) {
+function MediaView({ shown, name, from }: { shown: Shown; name: string; from: string }) {
   // A data: address: the pages' policies admit it for pictures and media, and it needs no revoking.
   const url = useMemo(() => `data:${shown.mimeType};base64,${toBase64(shown.data)}`, [shown]);
   // The reader sent it; this device could not draw or play it. Download still saves it.
@@ -609,7 +731,7 @@ function MediaView({ shown, name }: { shown: Shown; name: string }) {
   if (broken)
     return (
       <p className="reader-why" data-testid="reader-unrendered">
-        {`${name} arrived from the gateway, but this device can't ${
+        {`${name} arrived from ${from}, but this device can't ${
           shown.kind === "image"
             ? "display this picture"
             : `play this ${shown.kind === "audio" ? "recording" : "video"}`
@@ -669,6 +791,33 @@ type StepChange = {
   reason?: string;
 };
 
+/**
+ * A change of the file as its step's raw record shows it. The engine keeps no patch for a file
+ * change, so there one with none is its row alone; a gateway tool's result carries one, so there
+ * its absence is said.
+ */
+export function stepChange(source: FileSource, read: StepRead | null, engine: boolean): StepChange {
+  if (!read || (read.status !== "available" && read.status !== "cut-by-gateway"))
+    return {
+      source,
+      hunks: null,
+      state: "unavailable",
+      reason: read && "reason" in read ? read.reason : "This step is not in this task any more.",
+    };
+  const { patch, diff, tooLarge } = stepPatch(read.raw);
+  // The live result's patch, or the numbered diff the gateway's history keeps.
+  const hunks = patch ? parsePatch(patch) : diff ? parseNumberedDiff(diff) : null;
+  if (hunks) return { source, hunks, state: "ready" };
+  if (engine && read.status === "available" && !tooLarge)
+    return { source, hunks: null, state: "ready" };
+  return {
+    source,
+    hunks: null,
+    state: tooLarge ? "too-large" : "unavailable",
+    reason: "The tool's result carries no patch.",
+  };
+}
+
 const actionTitle = (source: FileSource, name: string) =>
   source.action === "write"
     ? `Wrote ${name}`
@@ -678,6 +827,7 @@ const actionTitle = (source: FileSource, name: string) =>
 
 function ChangesView({
   bridge,
+  engine,
   taskKey,
   path,
   name,
@@ -688,6 +838,7 @@ function ChangesView({
   now,
 }: {
   bridge: ClawtrateBridge;
+  engine: boolean;
   taskKey: string;
   path: string;
   name: string;
@@ -712,27 +863,7 @@ function ChangesView({
             key: taskKey,
             stepId: source.stepId,
           });
-          if (read && (read.status === "available" || read.status === "cut-by-gateway")) {
-            const { patch, diff, tooLarge } = stepPatch(read.raw);
-            // The live result's patch, or the numbered diff the gateway's history keeps.
-            const hunks = patch ? parsePatch(patch) : diff ? parseNumberedDiff(diff) : null;
-            next = hunks
-              ? { source, hunks, state: "ready" }
-              : {
-                  source,
-                  hunks: null,
-                  state: tooLarge ? "too-large" : "unavailable",
-                  reason: "The tool's result carries no patch.",
-                };
-          } else {
-            next = {
-              source,
-              hunks: null,
-              state: "unavailable",
-              reason:
-                read && "reason" in read ? read.reason : "This step is not in this task any more.",
-            };
-          }
+          next = stepChange(source, read, engine);
         } catch (error) {
           next = {
             source,
@@ -751,7 +882,7 @@ function ChangesView({
       live = false;
     };
     // The step ids say when the list of changes is a different one.
-  }, [bridge, taskKey, ids]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bridge, engine, taskKey, ids]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [diff, setDiff] = useState<
     CheckoutDiff | { status: "loading" } | { status: "failed"; message: string } | null
@@ -815,7 +946,8 @@ function ChangesView({
                   )}
                   <button
                     type="button"
-                    className="link-button"
+                    className="button"
+                    data-size="sm"
                     onClick={() => onShowInChat(change.source.stepId)}
                   >
                     Show in chat

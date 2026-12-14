@@ -1,25 +1,71 @@
 import {
-  AVATAR_COLOR_NAMES,
+  AVATAR_ALL_COLOR_NAMES,
   AVATAR_COLORS,
+  AVATAR_EDGE,
   AVATAR_FAMILIES,
   AVATAR_PARTS,
   avatarVariation,
   firstChoice,
   type AvatarChoice,
 } from "@clawtrate/core";
-import type { ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import type { ReactNode, Ref } from "react";
+import { Pressable, useWindowDimensions, View } from "react-native";
 import {
   COLOR_WORDS,
   FAMILY_WORDS,
   PART_WORDS,
   VALUE_WORDS,
 } from "../../../../packages/ui/src/bots/avatar-words.ts";
+import type Svg from "react-native-svg";
+import { PICTURE_FAILED } from "../presentation/new-bot.ts";
 import { useTheme } from "../theme/index.ts";
 import { Creature } from "./Creature.tsx";
 import { Txt } from "./ui.tsx";
 
 export const PICKER_VARIATION = avatarVariation("preview");
+
+/** The native SVG stays near 128 pixels at every display scale. */
+export function PictureForCapture({
+  choice,
+  size,
+  svg,
+}: {
+  choice: AvatarChoice;
+  size: number;
+  svg: Ref<Svg>;
+}) {
+  const points = 128 / useWindowDimensions().scale;
+  return (
+    <View style={{ height: size, justifyContent: "center", alignItems: "center" }}>
+      <View style={{ transform: [{ scale: size / points }] }}>
+        <Creature
+          choice={choice}
+          variation={PICKER_VARIATION}
+          size={points}
+          animate={false}
+          svgRef={svg}
+        />
+      </View>
+    </View>
+  );
+}
+
+export function capturePicture(svg: Svg | null): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!svg) return reject(new Error(PICTURE_FAILED));
+    // The native module may return without a callback if the view goes away.
+    const timer = setTimeout(() => reject(new Error(PICTURE_FAILED)), 2500);
+    try {
+      svg.toDataURL((base64) => {
+        clearTimeout(timer);
+        resolve(base64 ?? "");
+      });
+    } catch (error) {
+      clearTimeout(timer);
+      reject(error);
+    }
+  });
+}
 
 export function CreaturePicker({
   choice,
@@ -64,7 +110,10 @@ export function CreaturePicker({
         {label}
       </Txt>
       {rows.map((row, index) => (
-        <View key={index} style={{ flexDirection: "row", justifyContent: "center", gap: 8 }}>
+        <View
+          key={index}
+          style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: 8 }}
+        >
           {row}
         </View>
       ))}
@@ -78,7 +127,17 @@ export function CreaturePicker({
       {group("Creature", [
         AVATAR_FAMILIES.map((family) => {
           const selected = choice.family === family;
-          const next = selected ? choice : firstChoice(family, choice.color);
+          // Keep what this bot already wears when choosing another family.
+          const { head, face, neck, trim } = choice;
+          const next = selected
+            ? choice
+            : {
+                ...firstChoice(family, choice.color),
+                ...(head && { head }),
+                ...(face && { face }),
+                ...(neck && { neck }),
+                ...(trim && { trim }),
+              };
           return radio(
             family,
             FAMILY_WORDS[family],
@@ -108,27 +167,26 @@ export function CreaturePicker({
           }),
         ]),
       )}
-      {group(
-        "Colour",
-        [AVATAR_COLOR_NAMES.slice(0, 4), AVATAR_COLOR_NAMES.slice(4)].map((row) =>
-          row.map((color) =>
-            radio(
-              color,
-              COLOR_WORDS[color]!,
-              color === choice.color,
-              () => onChoose({ ...choice, color }),
-              <View
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 16,
-                  backgroundColor: AVATAR_COLORS[color],
-                }}
-              />,
-            ),
+      {group("Colour", [
+        AVATAR_ALL_COLOR_NAMES.map((color) =>
+          radio(
+            color,
+            COLOR_WORDS[color]!,
+            color === choice.color,
+            () => onChoose({ ...choice, color }),
+            <View
+              style={{
+                width: 32,
+                height: 32,
+                borderRadius: 16,
+                backgroundColor: AVATAR_COLORS[color],
+                borderColor: AVATAR_EDGE[color],
+                borderWidth: AVATAR_EDGE[color] ? 1 : 0,
+              }}
+            />,
           ),
         ),
-      )}
+      ])}
     </>
   );
 }

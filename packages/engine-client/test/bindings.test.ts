@@ -1,0 +1,277 @@
+// Each bot's account binding on the engine: the account of its subscription and its model, as Settings
+// reads them, against a real engine in this process.
+import { realpathSync } from "node:fs";
+import { CHANGED_WHILE_CHOOSING, type BotBinding, type ClawtrateState } from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { accountIdOf, DEFAULT_MODEL } from "../src/index.ts";
+import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
+
+const bindingOf = (state: ClawtrateState, botId: string) =>
+  state.accounts.bindings.find((each) => each.botId === botId);
+
+/** Resolves with the bot's binding once `done` holds of it. */
+const bindingWhen = (me: Peer, botId: string, done: (binding: BotBinding) => boolean) =>
+  until(me.client, (state) => {
+    const binding = bindingOf(state, botId);
+    return binding !== undefined && done(binding) && binding;
+  });
+
+/** A subscription on `codex` added to the engine, as its account id. */
+async function workAccount(me: Peer): Promise<string> {
+  // A write goes only on a connection the engine has let in.
+  await connected(me.client);
+  const { made } = await me.client.command("subscription.add", {
+    agent: "codex",
+    name: "Work",
+    home: realpathSync(tempDir("engine-client-codex-")),
+  });
+  const id = accountIdOf({ agent: "codex", id: made[0]! });
+  await until(me.client, (state) => state.accounts.accounts.some((each) => each.id === id));
+  return id;
+}
+
+describe("bots' account bindings on the engine", () => {
+  it("binds a new bot to its agent's default account with the default model", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const binding = await bindingWhen(me, botId, () => true);
+    expect(binding).toMatchObject({
+      botId,
+      provider: "codex",
+      account: "codex:codex",
+      model: DEFAULT_MODEL,
+      mode: "account",
+      accountMissing: false,
+      effort: null,
+      order: null,
+    });
+  });
+
+  it("binds a bot made on an added subscription to that account", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const work = await workAccount(me);
+    const { botId } = await me.apply({
+      type: "createBot",
+      name: "Ada",
+      avatar: null,
+      account: work,
+      provider: "codex",
+      model: DEFAULT_MODEL,
+      effort: null,
+      job: "Helps with the garden.",
+      stamp: stamp(me.client),
+    });
+    const binding = await bindingWhen(me, botId, () => true);
+    expect(binding).toMatchObject({ account: work, model: DEFAULT_MODEL, accountMissing: false });
+  });
+
+  it("moves the binding to the account Change account chose once the shell has it", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const work = await workAccount(me);
+    const botId = await bot(me);
+    await bindingWhen(me, botId, (binding) => binding.account === "codex:codex");
+    await me.apply({
+      type: "changeBotAccount",
+      botId,
+      account: work,
+      provider: "codex",
+      model: DEFAULT_MODEL,
+      effort: null,
+      stamp: stamp(me.client),
+    });
+    const moved = await bindingWhen(me, botId, (binding) => binding.account === work);
+    expect(moved).toMatchObject({ provider: "codex", model: DEFAULT_MODEL, mode: "account" });
+  });
+
+  it("gives the binding the model set for the bot", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    await me.apply({
+      type: "setBotModel",
+      botId,
+      model: "gpt-5.5",
+      effort: "high",
+      stamp: stamp(me.client),
+    });
+    const binding = await bindingWhen(me, botId, (each) => each.model === "gpt-5.5");
+    expect(binding).toMatchObject({ account: "codex:codex", effort: "high" });
+  });
+
+  it("keeps the bindings the same object through a shell that changes no bot", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    await bindingWhen(me, botId, () => true);
+    const held = me.client.state.accounts.bindings;
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: "Garden" });
+    await until(me.client, (state) => state.tasksByBot[botId]?.some((task) => task.key === key));
+    expect(me.client.state.accounts.bindings).toBe(held);
+  });
+});
+
+describe("a subscription renamed and removed from Settings › Providers", () => {
+  it("renames an added one, and refuses the agent's own", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const work = await workAccount(me);
+    await me.apply({ type: "setAccountLabel", profileId: work, label: "Garden" });
+    const renamed = await until(me.client, (state) =>
+      state.accounts.accounts.find((each) => each.id === work && each.label === "Garden"),
+    );
+    expect(renamed).toMatchObject({ provider: "codex", label: "Garden" });
+    await expect(
+      me.apply({ type: "setAccountLabel", profileId: "codex:codex", label: "Mine" }),
+    ).rejects.toThrow("The default subscription cannot be changed.");
+  });
+
+  it("refuses a rename from a page read before another device renamed it", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const other = await peer(address);
+    const work = await workAccount(me);
+    await until(other.client, (state) => state.accounts.accounts.some((each) => each.id === work));
+    const rename = (who: Peer, label: string, was: string) =>
+      who.apply({ type: "setAccountLabel", profileId: work, label, stamp: stamp(who.client), was });
+    await rename(other, "Garden", "Work");
+    await until(me.client, (state) =>
+      state.accounts.accounts.some((each) => each.id === work && each.label === "Garden"),
+    );
+    await expect(rename(me, "Attic", "Work")).rejects.toThrow(
+      "It was renamed to Garden in the meantime.",
+    );
+    await expect(
+      me.apply({
+        type: "setAccountLabel",
+        profileId: work,
+        label: "Attic",
+        stamp: { gatewayId: "another-engine", target: 0 },
+        was: "Garden",
+      }),
+    ).rejects.toThrow(CHANGED_WHILE_CHOOSING);
+    expect(me.client.state.accounts.accounts.find((each) => each.id === work)?.label).toBe(
+      "Garden",
+    );
+  });
+
+  it("removes one with no bot on it, and refuses while a bot runs on it", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const work = await workAccount(me);
+    const botId = await bot(me);
+    await me.apply({
+      type: "changeBotAccount",
+      botId,
+      account: work,
+      provider: "codex",
+      model: DEFAULT_MODEL,
+      effort: null,
+      stamp: stamp(me.client),
+    });
+    await bindingWhen(me, botId, (binding) => binding.account === work);
+    const remove = () =>
+      me.apply({ type: "disconnectAccount", profileId: work, stamp: stamp(me.client) });
+    await expect(remove()).rejects.toThrow("Move them first.");
+    await me.apply({
+      type: "changeBotAccount",
+      botId,
+      account: "codex:codex",
+      provider: "codex",
+      model: DEFAULT_MODEL,
+      effort: null,
+      stamp: stamp(me.client),
+    });
+    await bindingWhen(me, botId, (binding) => binding.account === "codex:codex");
+    await remove();
+    await until(me.client, (state) => !state.accounts.accounts.some((each) => each.id === work));
+    expect(me.client.state.accounts.accounts.map((each) => each.id)).not.toContain(work);
+  });
+});
+
+describe("where new bots start, and a removal that moves its bots", () => {
+  const kinds = (me: Peer, kind: string) =>
+    me.sockets.flatMap((socket) => socket.sent.filter((frame) => frame.kind === kind));
+  const startsHere = (state: ClawtrateState) =>
+    state.accounts.accounts.filter((each) => each.startsHere).map((each) => each.id);
+
+  it("marks the agent's own until another is chosen, chosen in one write", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const work = await workAccount(me);
+    expect(startsHere(me.client.state)).toEqual(["codex:codex", "claude:claude"]);
+    await me.apply({ type: "setNewBotsStart", profileId: work });
+    await until(me.client, (state) => startsHere(state).includes(work));
+    expect(startsHere(me.client.state)).toEqual(["claude:claude", work]);
+    expect(kinds(me, "subscription.default.set")).toEqual([
+      expect.objectContaining({ payload: { agent: "codex", subscription: work.slice(6) } }),
+    ]);
+  });
+
+  it("moves its bots and removes it in one write, new bots back on the agent's own", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const work = await workAccount(me);
+    await me.apply({ type: "setNewBotsStart", profileId: work });
+    const botId = await bot(me);
+    await bindingWhen(me, botId, (binding) => binding.account === work);
+    await me.apply({
+      type: "disconnectAccount",
+      profileId: work,
+      stamp: stamp(me.client),
+      moveBotsTo: "codex:codex",
+    });
+    await bindingWhen(me, botId, (binding) => binding.account === "codex:codex");
+    await until(me.client, (state) => !state.accounts.accounts.some((each) => each.id === work));
+    expect(startsHere(me.client.state)).toEqual(["codex:codex", "claude:claude"]);
+    expect(kinds(me, "subscription.remove")).toEqual([
+      expect.objectContaining({
+        payload: { subscriptionId: work.slice(6), moveBotsTo: "codex" },
+      }),
+    ]);
+    expect(kinds(me, "bot.update")).toEqual([]);
+  });
+
+  it("passes on the engine's refusal", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const work = await workAccount(me);
+    await expect(
+      me.apply({
+        type: "disconnectAccount",
+        profileId: work,
+        stamp: stamp(me.client),
+        moveBotsTo: "claude:claude",
+      }),
+    ).rejects.toThrow("Its bots can move only to another subscription of the same agent.");
+    await expect(
+      me.apply({
+        type: "disconnectAccount",
+        profileId: work,
+        stamp: stamp(me.client),
+        moveBotsTo: work,
+      }),
+    ).rejects.toThrow("Its bots can't move to the subscription being removed.");
+  });
+});
+
+describe("a subscription's folder confirmed from Settings › Providers", () => {
+  const kinds = (me: Peer, kind: string) =>
+    me.sockets.flatMap((socket) => socket.sent.filter((frame) => frame.kind === kind));
+
+  it("sends one subscription.home.confirm, and passes on the engine's refusal", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const work = await workAccount(me);
+    await me.apply({ type: "confirmAccountHome", profileId: work });
+    expect(kinds(me, "subscription.home.confirm")).toEqual([
+      expect.objectContaining({ payload: { subscriptionId: work.slice(6) } }),
+    ]);
+    await expect(
+      me.apply({ type: "confirmAccountHome", profileId: "codex:codex" }),
+    ).rejects.toThrow("The default subscription cannot be changed.");
+  });
+});

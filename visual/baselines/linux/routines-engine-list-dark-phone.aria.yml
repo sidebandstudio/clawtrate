@@ -1,0 +1,32 @@
+- status
+- main "Routines":
+  - button "Back to bots"
+  - heading "Routines" [level=1]
+  - radiogroup "Show":
+    - radio "List" [checked]
+    - radio "Day"
+  - button "New routine"
+  - combobox "Bots":
+    - option "All bots" [selected]
+    - option "main"
+    - option "Juniper"
+    - option "Marlow"
+    - option "Otto"
+    - option "Pip"
+    - option "Quartermaster of the Family Calendar and Errands"
+  - text: 2 routines
+  - region "Marlow":
+    - heading "Marlow" [level=2]
+    - list "Marlow":
+      - listitem:
+        - button "Morning digest, Marlow, Weekdays at 8:00 AM, New York, next run tomorrow 8:00 AM, last today, started": Morning digest Weekdays at 8:00 AM, New York · Next tomorrow 8:00 AM · Last today, started
+        - switch "Morning digest runs on schedule" [checked]
+  - region "Pip":
+    - heading "Pip" [level=2]
+    - list "Pip":
+      - listitem:
+        - button "Plan the week, Pip, paused, Sundays at 5:00 PM, London": Plan the week Paused · Sundays at 5:00 PM, London
+        - switch "Plan the week runs on schedule"
+  - paragraph: Routines on this Mac run only while Clawtrate is open.
+  - status
+- status

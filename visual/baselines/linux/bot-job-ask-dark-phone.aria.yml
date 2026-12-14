@@ -9,6 +9,10 @@
     - paragraph: Can you tighten the intro of the newsletter draft?
     - paragraph: Tightened the intro and cut about 80 words.
     - status
+  - region "Setting Marlow up":
+    - paragraph: Marlow hasn't been asked to set itself up yet.
+    - button "Ask Marlow to set up"
+    - button "Not now"
   - button "Attach files"
   - textbox "Message Marlow"
   - button "Send" [disabled]
@@ -23,7 +27,6 @@
   - tablist "Work":
     - tab "Details"
     - tab "Files"
-    - tab "Computer"
     - tab "Settings" [selected]
   - tabpanel "Settings":
     - heading "About" [level=3]
@@ -31,18 +34,15 @@
     - term: What it's for
     - definition:
       - 'button "What it''s for: Keeps my reading list and tells me what to read next.. Change"': Keeps my reading list and tells me what to read next.
+    - definition:
       - button "Ask Marlow to set up"
+      - button "Not now"
     - heading "Model" [level=3]
-    - 'button "Account: OpenAI · Work, Bound. Open."': Account OpenAI · Work Bound
-    - 'button "Model: gpt-5.5"': Model gpt-5.5
-    - 'button "Effort: Low"': Effort Low
-    - paragraph: OpenAI's models, as the gateway lists them. Which ones this account may use is OpenAI's decision.
-    - heading "Memory" [level=3]
+    - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
+    - 'button "Model: Codex''s default"': Model Codex's default
+    - text: Ask before changes Marlow asks you before it changes anything or runs a command that changes something.
+    - switch "Ask before changes"
     - button "Memory"
-    - heading "Usage" [level=3]
-    - 'button "Usage: This week: 562,000 tokens · about $1.10, as of 5:39 PM. Open."': "Usage This week: 562,000 tokens · about $1.10, as of 5:39 PM"
-    - heading "Runs on" [level=3]
-    - 'button "Where Marlow runs: Command setting: not set. Open."': "Where Marlow runs Command setting: not set"
     - heading "Manage" [level=3]
     - button "Duplicate…"
     - button "Export…"

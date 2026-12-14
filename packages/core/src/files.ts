@@ -349,6 +349,8 @@ export type TaskFileList = {
   files: TaskFile[];
   /** Files the gateway listed that did not fit this answer. */
   omitted: number;
+  /** On the engine: the task changed more files than its list holds, so their count is unknown. */
+  incomplete?: true;
   /** When the gateway answered. */
   checkedAt: number;
 };
@@ -535,7 +537,7 @@ export const MAX_PDF_PAGES = 100;
 export const MAX_CANVAS_SIDE = 4_096;
 /** The most pixels of a drawn PDF page: a larger page is drawn smaller. */
 export const MAX_CANVAS_PIXELS = 8_388_608;
-/** The deepest nesting of a handed-over Markdown file the pane renders; deeper, it shows the source. */
+/** The deepest nesting of a Markdown file the pane renders; deeper, it shows the source. */
 export const MAX_MARKDOWN_NESTING = 32;
 /** The most pixels of one picture inside a PDF that pdf.js decodes: a larger one is left out. */
 export const MAX_PDF_IMAGE_PIXELS = 4_194_304;
@@ -599,6 +601,23 @@ export const MAX_TABLE_ROWS = 500;
 export const MAX_TABLE_COLUMNS = 50;
 /** The most cells one copy from a table takes, a range or the rows shown: past them nothing is copied. */
 export const MAX_COPY_CELLS = 50_000;
+/**
+ * The longest clean HTML form one copy from rendered Markdown or a table carries beside its text,
+ * in characters: past it, the copy is its plain text alone.
+ */
+export const MAX_COPY_HTML_CHARS = 1_048_576;
+/**
+ * How long the worker that builds a Markdown file's clean form for the head's Copy may take, in
+ * milliseconds: past it, the file copies as its text alone.
+ */
+export const MAX_COPY_FORM_MS = 5_000;
+/**
+ * How long building a selection's or a table's cells' clean form may take on the page's thread, in
+ * milliseconds: past it, the copy is its text alone.
+ */
+export const MAX_COPY_BUILD_MS = 25;
+/** The most nodes a selection's clean form is built from, counted before it is copied. */
+export const MAX_COPY_FORM_NODES = 10_000;
 /** The deepest nesting of a handed-over JSON file the pane formats; deeper, it shows its source. */
 export const MAX_JSON_NESTING = 64;
 /** The most of a task's handed-over files the Files tab lists ("Sent in chat"), newest first. */
@@ -676,6 +695,10 @@ export const MAX_MERMAID_MESSAGES = 300;
 export const MAX_MERMAID_NODES = 100;
 /** The most edges a flowchart may have, each edge of a chain or a fan (`A --> B & C`) one. */
 export const MAX_MERMAID_EDGES = 200;
+/** The most slices a pie chart may have: as many as its colours tell apart. */
+export const MAX_MERMAID_SLICES = 8;
+/** The longest label a pie chart's slice may have, in characters. */
+export const MAX_MERMAID_LABEL_CHARS = 80;
 /** The deepest a diagram's blocks may nest (`loop` inside `alt` inside `par`…). */
 export const MAX_MERMAID_NESTING = 8;
 /** The longest picture a diagram's worker may hand the page, in characters of SVG. */
@@ -1432,25 +1455,28 @@ export function fileMarks(transcript: Pick<Transcript, "runs">): Map<string, Fil
   return marks;
 }
 
-/** The latest time a command started in the task, or null when none has. */
-export function lastCommandAt(transcript: Pick<Transcript, "runs">): number | null {
-  let latest: number | null = null;
+/**
+ * Whether the task ran a command after `checkedAt` (section 9, F-448): one still running, or one
+ * that ended after it. Null when a command carries no time and none is known to be later: a step
+ * an engine kept before it timed its work items has none.
+ */
+export function commandsSince(
+  transcript: Pick<Transcript, "runs">,
+  checkedAt: number,
+): boolean | null {
+  let unknown = false;
   for (const run of transcript.runs) {
     for (const step of run.steps) {
       // The gateway's mark on a command, as the cards read it; history keeps no mark, so the name too.
       if (step.kind !== "tool" || !(step.commandBearing === true || isCommandTool(step.toolName)))
         continue;
-      const at = step.startedAt ?? step.endedAt;
-      if (at !== null && (latest === null || at > latest)) latest = at;
+      if (step.status === "running") return true;
+      const at = step.endedAt ?? step.startedAt;
+      if (at === null) unknown = true;
+      else if (at > checkedAt) return true;
     }
   }
-  return latest;
-}
-
-/** Whether the task ran a command after `checkedAt` (section 9, F-448). */
-export function commandsSince(transcript: Pick<Transcript, "runs">, checkedAt: number): boolean {
-  const at = lastCommandAt(transcript);
-  return at !== null && at > checkedAt;
+  return unknown ? null : false;
 }
 
 /**

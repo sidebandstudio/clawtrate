@@ -5,9 +5,8 @@
 // waits shows as waiting, one the gateway grants at once ends connected with nothing said of an
 // approval; a Cancel past the point of no return (the grant being saved) is answered as connected,
 // with both records kept; the code held is gone after Connect, Cancel, a new read or its own expiry; every answer
-// is a value with a kind and none of the gateway's words; and the three commands are the app's own
-// page's alone, checked as each socket opens. The gateway is the core tests' fake. Every made-up
-// code is compared as a boolean, never as a matcher's argument.
+// is a value with a kind and none of the gateway's words. The gateway is the core tests' fake. Every
+// made-up code is compared as a boolean, never as a matcher's argument.
 import {
   ClawtrateClient,
   INTERACTIVE_SCOPES,
@@ -16,8 +15,7 @@ import {
   utf8Bytes,
   type SetupCodeUse,
 } from "@clawtrate/core";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { answerSetupCodeCommand, type SetupCodeCommand } from "../src/main/setup-code-commands.ts";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { SetupController } from "../src/setup/controller.ts";
 import {
   deferred,
@@ -343,53 +341,6 @@ describe("F-508: connecting with a pasted code", () => {
 });
 
 describe("F-508: only kinds cross from the host, none of the gateway's words", () => {
-  it("a refusal carrying the gateway's words ends as a kind, in no answer, state or log", async () => {
-    const { setup, gateway, logs } = harness();
-    gateway.connectReply = () => refusal("AUTH_BOOTSTRAP_TOKEN_INVALID");
-    const printed: string[] = [];
-    const spies = (["error", "warn", "log", "info"] as const).map((level) =>
-      vi.spyOn(console, level).mockImplementation((...args) => void printed.push(args.join(" "))),
-    );
-    // Each made as it is sent: Connect names the read before it.
-    const commands: Array<() => SetupCodeCommand> = [
-      () => ({ type: "setupReadCode", text: madeUp().value }),
-      () => ({ type: "setupConnectCode", readId: last(setup) }),
-      () => ({ type: "setupCancelCode" }),
-    ];
-    const settled = [];
-    for (const make of commands) {
-      const command = make();
-      settled.push(
-        await answerSetupCodeCommand(command, setup, () => true).then(
-          (value) => ({ ok: true, value }),
-          () => ({ ok: false, value: null }),
-        ),
-      );
-    }
-    for (const spy of spies) spy.mockRestore();
-    expect(settled.map((each) => each.ok)).toEqual([true, true, true]);
-    expect(settled.map((each) => each.value?.kind)).toEqual(["ready", "ended", "cancelled"]);
-    expect(JSON.stringify(settled).includes(MARKER)).toBe(false);
-    expect(JSON.stringify(setup.current).includes(MARKER)).toBe(false);
-    expect([...printed, ...logs].join("\n").includes(MARKER)).toBe(false);
-  });
-
-  it("whatever throws inside comes back as failed, with none of its words", async () => {
-    const throwing = {
-      readCode: () => Promise.reject(new Error(MARKER)),
-      connectCode: () => Promise.reject(new Error(MARKER)),
-      cancelCode: () => Promise.reject(new Error(MARKER)),
-    };
-    for (const command of [
-      { type: "setupReadCode", text: "x" },
-      { type: "setupConnectCode", readId: "read-1" },
-      { type: "setupCancelCode" },
-    ] as SetupCodeCommand[])
-      expect(await answerSetupCodeCommand(command, throwing, () => true)).toEqual({
-        kind: "failed",
-      });
-  });
-
   it("a socket factory that throws the engine's words ends the connect as a kind", async () => {
     const gateway = new FakeGateway();
     const client = new ClawtrateClient(
@@ -414,97 +365,6 @@ describe("F-508: only kinds cross from the host, none of the gateway's words", (
   });
 });
 
-describe("F-508: only the app's own page, and only while it is still that page", () => {
-  it("a page that isn't the app's own gets a kind, and nothing is read or sent", async () => {
-    const { setup, sockets } = harness();
-    const made = madeUp();
-    expect(
-      await answerSetupCodeCommand({ type: "setupReadCode", text: made.value }, setup, () => false),
-    ).toEqual({ kind: "elsewhere" });
-    expect(await setup.connectCode(last(setup))).toEqual({ kind: "no-code" });
-    await setup.readCode(made.value);
-    expect(
-      await answerSetupCodeCommand(
-        { type: "setupConnectCode", readId: last(setup) },
-        setup,
-        () => false,
-      ),
-    ).toEqual({
-      kind: "elsewhere",
-    });
-    expect(sockets).toEqual([]);
-  });
-
-  /** A page that stops being the app's own at its `leaveAt`-th check. */
-  const leaving = (leaveAt: number) => {
-    let checks = 0;
-    return () => ++checks < leaveAt;
-  };
-
-  for (const [when, leaveAt] of [
-    ["once Connect has arrived, before the code is claimed", 3],
-    ["at the moment the socket would open", 4],
-  ] as const)
-    it(`a page that leaves ${when} gets gone, no socket opens and nothing is kept`, async () => {
-      const { setup, gateway, sockets, storage } = harness();
-      const { value } = madeUp();
-      await setup.readCode(value);
-      // Checks: the command's arrival, Connect's own, the claim, then the socket.
-      const answer = await answerSetupCodeCommand(
-        { type: "setupConnectCode", readId: last(setup) },
-        setup,
-        leaving(leaveAt),
-      );
-      expect(answer).toEqual({ kind: "gone" });
-      expect(sockets).toEqual([]);
-      expect(gateway.connects).toHaveLength(0);
-      expect(setup.current.code).toBeNull();
-      expect(storage.data.size).toBe(0);
-      if (leaveAt === 3) {
-        // Not claimed: pasted again by a page that stays, it is sent.
-        gateway.connectReply = () => refusal("AUTH_BOOTSTRAP_TOKEN_INVALID");
-        await setup.readCode(value);
-        expect(await setup.connectCode(last(setup))).toEqual({ kind: "ended" });
-        expect(setup.current.code?.failure).toBe("code-refused");
-        expect(sockets).toHaveLength(1);
-      }
-    });
-
-  it("a page that leaves while the request waits: the next socket isn't opened and nothing is kept", async () => {
-    const { setup, gateway, client, sockets, storage } = harness();
-    gateway.connectReply = () => refusal("PAIRING_REQUIRED", { requestId: "request-example" });
-    let here = true;
-    await setup.readCode(madeUp().value);
-    const connecting = answerSetupCodeCommand(
-      { type: "setupConnectCode", readId: last(setup) },
-      setup,
-      () => here,
-    );
-    await until(() => setup.current.code?.phase === "waiting");
-    const opened = sockets.length;
-    here = false;
-    await client.retryNow();
-    expect(await connecting).toEqual({ kind: "gone" });
-    expect(sockets.length).toBe(opened);
-    expect(setup.current.code).toBeNull();
-    expect(storage.data.has(tokenKey(ADDRESS))).toBe(false);
-    expect(storage.data.has("connection")).toBe(false);
-  });
-
-  it("a page that leaves before the answer goes back gets gone, and the read's code is dropped at once", async () => {
-    const { setup, sockets } = harness();
-    // Checks: the arrival, the read's own, then the one before the answer.
-    const leaves = leaving(3);
-    expect(
-      await answerSetupCodeCommand({ type: "setupReadCode", text: madeUp().value }, setup, leaves),
-    ).toEqual({ kind: "gone" });
-    // The host read it (its id is known here), and holds it no longer.
-    expect(last(setup) === "no-read").toBe(false);
-    expect(await setup.connectCode(last(setup))).toEqual({ kind: "no-code" });
-    expect(sockets).toEqual([]);
-  });
-});
-
 describe("F-508: the code goes only to the one address the screen named", () => {
   it("a code naming a.example then b.example shows a.example and dials only it", async () => {
     const { setup, sockets, gateway } = harness();
@@ -519,6 +379,18 @@ describe("F-508: the code goes only to the one address the screen named", () => 
     expect(setup.current.code?.failure).toBe("unreachable");
     expect(sockets.length).toBeGreaterThan(0);
     expect(sockets.every((url) => url === "wss://a.example")).toBe(true);
+  });
+
+  it("a gateway that closes before it answers the code was reached, and says so (#2027)", async () => {
+    const { setup, gateway } = harness();
+    // As a busy gateway does on its own time limit while it checks the code.
+    gateway.connectReply = () => {
+      gateway.dropAll();
+      return refusal("unused");
+    };
+    await setup.readCode(madeUp({ url: "wss://a.example" }).value);
+    expect(await setup.connectCode(last(setup))).toEqual({ kind: "ended" });
+    expect(setup.current.code?.failure).toBe("unfinished");
   });
 
   it("the line names the port when it isn't 443, and that address is the one dialled", async () => {
@@ -557,54 +429,5 @@ describe("F-508: Connect uses the code the person was shown, or nothing", () => 
     expect(await setup.connectCode(shown)).toEqual({ kind: "no-code" });
     await reading;
     expect(sockets).toEqual([]);
-  });
-});
-
-describe("F-508: the page is checked as the code leaves and before anything is stored", () => {
-  it("a page that leaves once the socket is open: no frame carries the code, nothing is kept", async () => {
-    const { setup, gateway, sockets, storage } = harness();
-    gateway.connectReply = () => ({
-      ok: true,
-      payload: helloOk([...INTERACTIVE_SCOPES], "paired-device-token"),
-    });
-    await setup.readCode(madeUp().value);
-    // The app's own page until the socket opens.
-    const answer = await answerSetupCodeCommand(
-      { type: "setupConnectCode", readId: last(setup) },
-      setup,
-      () => sockets.length === 0,
-    );
-    expect(answer).toEqual({ kind: "gone" });
-    expect(sockets).toHaveLength(1);
-    expect(gateway.connects).toHaveLength(0);
-    expect(storage.data.has(tokenKey(ADDRESS))).toBe(false);
-    expect(storage.data.has("connection")).toBe(false);
-  });
-
-  it("a page that leaves once the pairing is being written: both records are kept, and the connection is an ordinary one", async () => {
-    const storage = memoryStorage();
-    let here = true;
-    const set = storage.set;
-    storage.set = async (key, value) => {
-      await set(key, value);
-      // The page goes after the device token's write, before the gateway's.
-      if (key === tokenKey(ADDRESS)) here = false;
-    };
-    const { setup, gateway, client } = harness(storage);
-    gateway.connectReply = () => ({
-      ok: true,
-      payload: helloOk([...INTERACTIVE_SCOPES], "paired-device-token"),
-    });
-    await setup.readCode(madeUp().value);
-    const answer = await answerSetupCodeCommand(
-      { type: "setupConnectCode", readId: last(setup) },
-      setup,
-      () => here,
-    );
-    // The page that asked has gone, so its answer says so; the pairing is saved as any is.
-    expect(answer).toEqual({ kind: "gone" });
-    expect(storage.data.has(tokenKey(ADDRESS))).toBe(true);
-    expect(JSON.parse(storage.data.get("connection")!).url).toBe(ADDRESS);
-    await until(() => client.state.connection.status === "connected");
   });
 });

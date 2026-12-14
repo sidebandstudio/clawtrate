@@ -34,7 +34,7 @@
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
@@ -107,7 +107,7 @@
   - list "Quoted":
     - listitem:
       - text: "disk-report.md The volume is 82% full. The largest folders:"
-      - button "Remove the quote from disk-report.md"
+      - button "Remove the quote “The volume is 82% full. The largest folders:” from disk-report.md"
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send"

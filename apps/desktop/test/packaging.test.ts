@@ -14,7 +14,7 @@ const APP = join(import.meta.dirname, "..");
 const FUSE_SENTINEL = "dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX";
 
 describe("packaging configuration", () => {
-  it("names the app and ships only the bundled main, preload, renderer and carried plugins", () => {
+  it("names the app and ships only the bundled main, preload and renderer", () => {
     const config = builderConfig({}, "45.3.2");
     expect(config.appId).toBe(APP_ID);
     expect(APP_ID).toBe("dev.clawtrate.desktop");
@@ -25,12 +25,9 @@ describe("packaging configuration", () => {
       "out/preload/**",
       "out/renderer/**",
       "resources/icon.png",
-      "out/plugins/plugins.json",
       "!**/node_modules/**",
     ]);
-    expect(config.extraResources).toEqual([
-      { from: "out/plugins", to: "plugins", filter: ["*.tgz"] },
-    ]);
+    expect(config.extraResources).toBeUndefined();
     expect(JSON.stringify(config)).not.toMatch(/fixture|out\/web/);
   });
 
@@ -121,6 +118,19 @@ describe("packaging configuration", () => {
       { target: "zip", arch: ["arm64", "x64"] },
     ]);
     expect(config.win?.target).toEqual([{ target: "nsis", arch: ["x64"] }]);
+    const hostArch = process.arch === "arm64" ? "arm64" : "x64";
+    expect(builderConfig({ CLAWTRATE_PACKAGE_HOST_ONLY: "1" }, "45.3.2").mac?.target).toEqual([
+      { target: "dmg", arch: [hostArch] },
+      { target: "zip", arch: [hostArch] },
+    ]);
+    // Signed builds always package both Mac architectures.
+    expect(
+      builderConfig({ CLAWTRATE_PACKAGE_HOST_ONLY: "1", CSC_LINK: "cert.p12" }, "45.3.2").mac
+        ?.target,
+    ).toEqual([
+      { target: "dmg", arch: ["arm64", "x64"] },
+      { target: "zip", arch: ["arm64", "x64"] },
+    ]);
   });
 
   it("without signing variables, never looks for an identity and never notarizes", () => {

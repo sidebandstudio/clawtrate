@@ -58,6 +58,7 @@
       - code: transcode-cache.old
       - text: "instead of deleting it. To undo:"
     - code: mv /var/lib/transcode-cache.old /var/lib/transcode-cache
+    - button "Copy the text"
     - paragraph:
       - text: I will remove it in a week unless you say otherwise. The size check (
       - code: du
@@ -112,6 +113,12 @@
       - radio "Pink"
       - radio "Sky"
       - radio "Lime"
+      - radio "Black"
+      - radio "White"
+      - radio "Grey"
+      - radio "Teal"
+      - radio "Navy"
+      - radio "Magenta"
     - button "Use your own picture"
   - contentinfo:
     - button "Next"

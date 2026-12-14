@@ -1,0 +1,46 @@
+// Text that comes from an agent's program, made fit to keep and show: it is data, never
+// instructions, so each text is made one line and cut. This file imports nothing: the engine's
+// wire takes its pattern for what is not one line from here.
+
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** The characters of `text` as a person sees them: an accented letter or a joined emoji is one. */
+export const graphemes = (text: string): string[] =>
+  Array.from(GRAPHEMES.segment(text), (part) => part.segment);
+
+/**
+ * What breaks a line or hides itself: control and format characters (the joiner inside an emoji
+ * aside) and line and paragraph separators. A name a bot or a source gives that goes into a line
+ * holds none. The wire takes it from here.
+ */
+export const NOT_ONE_LINE = /[\p{Cc}\p{Zl}\p{Zp}]|(?!\u200d)\p{Cf}/u;
+
+const BREAKS = new RegExp(NOT_ONE_LINE.source, "gu");
+
+/**
+ * Every text taken from a program, made one line and cut: to `max` characters as a person sees
+ * them, then to as many code points, since one character can hold any number of marks. Empty when
+ * nothing of it is left.
+ */
+export function cleanText(value: string, max: number): string {
+  const line = value.replace(BREAKS, " ").replace(/\s+/gu, " ").trim();
+  const seen = graphemes(line).slice(0, max).join("");
+  return [...seen].slice(0, max).join("").trim();
+}
+
+/** The longest file path an approval names; a longer one is cut in the middle. */
+export const APPROVAL_PATH_MAX_CHARS = 1024;
+
+/**
+ * A file's path as an approval names it: as given, or with its middle cut to "…" when it is
+ * longer than `APPROVAL_PATH_MAX_CHARS`, so its start and its file's name both show. None for a
+ * path that is blank or holds a control character or a line break: it cannot be shown as it is.
+ */
+export function shownPath(path: unknown): string | undefined {
+  if (typeof path !== "string" || path.trim() === "" || NOT_ONE_LINE.test(path)) return undefined;
+  const chars = graphemes(path);
+  if (chars.length <= APPROVAL_PATH_MAX_CHARS) return path;
+  const head = Math.ceil((APPROVAL_PATH_MAX_CHARS - 1) / 2);
+  const tail = APPROVAL_PATH_MAX_CHARS - 1 - head;
+  return `${chars.slice(0, head).join("")}…${chars.slice(-tail).join("")}`;
+}

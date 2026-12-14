@@ -1,0 +1,79 @@
+// The words of a bot's own lines on the engine (one it made, its own rename) and when each of their
+// parts shows, for any screen: plain text and rules, no React and no DOM, so the phone takes them
+// too. The sentences themselves are `engineLineWords`'s; the desktop's lines are `MadeLine` and
+// `OwnRenameLine`.
+import type { Bot, ConnectionState, EngineLine } from "@clawtrate/core";
+
+export const OPEN = "Open";
+export const UNDO = "Undo";
+/** The rename line's Undo, before the name it puts back. */
+export const UNDO_BACK_TO = "Undo: back to ";
+/** A refused Undo's words, before the engine's reason. */
+export const UNDO_REFUSED = "Undo didn't go through:";
+
+/** The rename line's Undo, whole: "Undo: back to ‹from›". */
+export const undoBackWords = (from: string) => `${UNDO_BACK_TO}${from}`;
+/** A refused Undo, whole: "Undo didn't go through: ‹reason›". */
+export const undoRefusedWords = (reason: string) => `${UNDO_REFUSED} ${reason}`;
+
+/** Whether this connection may change bots: Undo is offered only where it can work. */
+export const canChangeBots = (
+  connection: Pick<ConnectionState, "status" | "canAdmin">,
+  readOnly: boolean | undefined,
+): boolean => connection.status === "connected" && connection.canAdmin && !readOnly;
+
+/** What this view's Undo of a line came to: running (`refused` null), or refused in these words. */
+export type LineUndo = { refused: string | null };
+
+type Made = Extract<EngineLine, { kind: "bot-made" }>;
+type Renamed = Extract<EngineLine, { kind: "bot-renamed" }>;
+
+/**
+ * What the made line shows. `pressed` is this view's Undo of this line (its `makeId`'s), or null;
+ * `bots` the bot list; `canChange` `canChangeBots`. Undo goes while it runs (`removing`); the
+ * record's `undone` says the bot was removed, on every device. A refusal is said after the line,
+ * and Undo goes; a removal that failed keeps it. Once settled, neither the job nor a button shows.
+ */
+export function madeLineShows(
+  line: Made,
+  pressed: LineUndo | null,
+  bots: readonly Pick<Bot, "id">[],
+  canChange: boolean,
+) {
+  const removing = !line.undone && pressed !== null && pressed.refused === null;
+  const refused = line.undone ? null : (pressed?.refused ?? null);
+  const settled = line.undone || removing;
+  const listed = bots.some((bot) => bot.id === line.botId);
+  return {
+    removing,
+    refused,
+    /** The job it was given, in grey under the line, with "…" when it was cut. */
+    job: !settled,
+    open: !settled && listed,
+    undo: !settled && refused === null && canChange,
+  };
+}
+
+/** The made line's job as it shows: its words, then "…" when they were cut. */
+export const madeJobWords = (line: Made) => `${line.job}${line.jobCut ? "…" : ""}`;
+
+/**
+ * What the rename line shows. `pressed` is this view's Undo of this line (its `renameId`'s), or
+ * null; `bots` the bot list, whose bot's latest rename must be this line's; `canChange`
+ * `canChangeBots`.
+ */
+export function renameLineShows(
+  line: Renamed,
+  pressed: LineUndo | null,
+  bots: readonly Pick<Bot, "id" | "renameId">[],
+  canChange: boolean,
+) {
+  const undoing = !line.undone && pressed !== null && pressed.refused === null;
+  const refused = line.undone ? null : (pressed?.refused ?? null);
+  const latest = bots.find((bot) => bot.id === line.botId)?.renameId === line.renameId;
+  return {
+    undoing,
+    refused,
+    undo: canChange && latest && !line.undone && !undoing && refused === null,
+  };
+}

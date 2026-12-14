@@ -3,6 +3,7 @@
 // a change the gateway refused, and the facts a read-only connection sees. Dark, at desktop and
 // phone width. Every name is invented.
 import { test, type Page } from "@playwright/test";
+import { onEngine } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const DETAILS = `scene=main&${OTTO_DISK}&panel=open&tab=details&access=write`;
@@ -67,7 +68,25 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
       // What was chosen shows while it waits; the gateway still has Medium.
       await expect(page.getByTestId("task-effort-select")).toHaveAccessibleName("Effort: High");
       await settle(page);
+      // The Work pane's live region, where the control speaks on the next frame.
+      await expect(page.getByTestId("work-announcer")).toBeAttached();
+      await expect(page.getByTestId("work-announcer")).toHaveText("Held until Otto's turn ends");
       await expect(page).toHaveScreenshot(`task-model-held-dark-${size.name}.png`);
+    });
+
+    test(`F-045: on the engine a change during a turn is saved at once, ${size.name}`, async ({
+      page,
+    }) => {
+      await openFixture(page, `${RUNNING}&taskmodel=held`);
+      await onEngine(page);
+      await chooseEffort(page, "High");
+      // The running turn keeps the model it started on; nothing waits for it to end.
+      await expect(page.getByTestId("task-model-line")).toHaveText("Saving…");
+      await settle(page);
+      // The same live region the gateway's "Held until" is spoken in.
+      await expect(page.getByTestId("work-announcer")).toBeAttached();
+      await expect(page.getByTestId("work-announcer")).not.toContainText("Held until");
+      await expect(page).toHaveScreenshot(`task-model-engine-saving-dark-${size.name}.png`);
     });
 
     test(`F-045: a change the gateway refused says why, ${size.name}`, async ({ page }) => {
@@ -91,7 +110,8 @@ for (const size of [SIZES[0]!, SIZES.at(-1)!]) {
         `scene=main&${OTTO_DISK}&panel=open&tab=details&taskmodel=set&access=read`,
       );
       const facts = page.getByTestId("task-model");
-      await expect(facts).toContainText("scripted/dev-1");
+      // The model's short name, as the menu shows it where it can be changed: no provider prefix.
+      await expect(facts.getByRole("definition").first()).toHaveText("dev-1");
       await expect(facts).toContainText("Medium");
       await expect(page.getByTestId("task-model-select")).toHaveCount(0);
       await settle(page);
@@ -151,8 +171,11 @@ test.describe("task model keyboard", () => {
     expect(info).toBeGreaterThan(tab);
     expect(pick).toBeGreaterThan(info);
     expect(effort).toBe(pick + 1);
-    // From the last of them, Tab goes back to Close: the drawer keeps focus inside itself.
+    // Then the task's fast mode switch; from it, the last, Tab goes back to Close: the drawer
+    // keeps focus inside itself.
     await page.getByTestId("task-effort-select").focus();
+    await page.keyboard.press("Tab");
+    await expect(page.getByTestId("task-fast-mode-switch")).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(close).toBeFocused();
   });

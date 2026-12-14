@@ -1,0 +1,10 @@
+- list:
+  - listitem:
+    - text: notes.txt 2 KB
+    - button "Remove notes.txt"
+  - listitem:
+    - text: logs.txt 33.0 MB. Files can be up to 32 MB.
+    - button "Remove logs.txt"
+- button "Attach files"
+- textbox "Message Otto"
+- button "Send" [disabled]

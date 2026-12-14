@@ -2,7 +2,7 @@
 // choices and their order, what a reply names, a reaction on its way, and your ">" lines as block
 // quotes. held-messages.test.ts draws them in the real chat.
 
-import { emptyActivity, mapHistory, type Transcript } from "@clawtrate/core";
+import type { Transcript } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { REDACTED } from "../src/host/secrets.ts";
 import { shownSource } from "../src/markdown.ts";
@@ -21,39 +21,18 @@ import {
   shownReactions,
   withQuote,
 } from "../src/presentation/message-actions.ts";
+import { said, transcript } from "./fixtures/run-model.ts";
 
 const AT = 1_800_000_000_000;
-const HISTORY = mapHistory([
-  {
-    role: "user",
-    content: [
-      { type: "text", text: "Is the disk full?" },
-      { type: "text", text: "And the backups?" },
-    ],
-    timestamp: AT,
-    __openclaw: { id: "u1", seq: 1 },
-  },
-  {
-    role: "assistant",
-    content: "It is 91% full.",
+const HISTORY = [
+  said("user", "u1:0", "Is the disk full? And the backups?", { timestamp: AT, messageId: "u1" }),
+  said("assistant", "b1:1", [{ kind: "text", text: "It is 91% full.", messageId: "b1" }], {
     timestamp: AT + 60_000,
-    __openclaw: { id: "b1", seq: 2 },
-  },
-]);
-const shown = (more: Partial<Transcript> = {}): Transcript => ({
-  ...emptyActivity,
-  linkedRuns: {},
-  interSession: [],
-  mcpTools: {},
-  sessionKey: "agent:otto:disk",
-  status: "ready",
-  items: HISTORY,
-  error: null,
-  hasMore: false,
-  live: null,
-  loadedAt: 1,
-  ...more,
-});
+    messageId: "b1",
+  }),
+];
+const shown = (more: Partial<Transcript> = {}): Transcript =>
+  transcript("agent:otto:disk", HISTORY, { loadedAt: 1, ...more });
 
 describe("a held message's menu on iPhone", () => {
   it("offers Reply, React, Copy and Select Text in that order, Reply and React only where the connection writes, React only where the gateway has reactions", () => {

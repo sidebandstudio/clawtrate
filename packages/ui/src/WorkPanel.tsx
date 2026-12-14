@@ -1,5 +1,7 @@
 import {
+  LabelChangedError,
   browserUse,
+  computerWorking,
   gatewayStamp,
   type AccountsState,
   type Bot,
@@ -11,14 +13,16 @@ import {
 } from "@clawtrate/core";
 import { TaskModel, taskModelRef } from "./TaskModel.tsx";
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useMachineChange } from "./machine-change.ts";
 import { Avatar } from "./Avatar.tsx";
 import { EditPicture } from "./bots/EditPicture.tsx";
 import { HeroText } from "./bots/InPlace.tsx";
 import { TaskNotificationsRow } from "./bots/NotificationsRow.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { botListStamp, editStamp, type ShownStamp } from "./stamp.ts";
-import { stampTime } from "./format.ts";
+import { engineMachine, stampTime } from "./format.ts";
 import { CloseIcon } from "./icons.tsx";
+import { taskIdentity, taskNotifyTarget } from "./notify.ts";
 import { BotSettingsWithUsage } from "./usage/BotUsage.tsx";
 import { ComputerTab } from "./work/ComputerTab.tsx";
 import type { ArtifactRequest } from "./work/ArtifactReader.tsx";
@@ -96,15 +100,19 @@ export function WorkPanel({
   onDeleteBot,
   onDuplicateBot,
   onExportBot,
+  onMessageBot,
   accounts,
   bots,
   tasks,
   transcripts,
   info,
   edge = null,
+  machine = null,
 }: {
   /** The pane's inner edge, to drag its width (`PanelEdge`); null where it has no width of its own. */
   edge?: ReactNode;
+  /** The engine or gateway last verified, by its id (the shell's): another is another machine. */
+  machine?: string | null;
   bot: Bot | undefined;
   task: Task | null;
   transcript: Transcript | undefined;
@@ -125,9 +133,12 @@ export function WorkPanel({
   /** "Show in chat" on a handed-over file: its row in the conversation. */
   onShowArtifact?: (rowId: string) => void;
   onFilePath: (path: string | null) => void;
-  /** The pane has the whole window, and the way to give it back. */
+  /**
+   * The pane has the whole window, and the way to give it back; `asked` when a question about
+   * the file was just sent from it.
+   */
   wide?: boolean;
-  onWide?: (wide: boolean) => void;
+  onWide?: (wide: boolean, asked?: boolean) => void;
   computer: ComputerState | undefined;
   connection: ConnectionState;
   interactive: boolean;
@@ -142,6 +153,8 @@ export function WorkPanel({
   onDuplicateBot?: ((bot: Bot) => void) | undefined;
   /** Export…, from the bot's settings. */
   onExportBot?: ((bot: Bot) => void) | undefined;
+  /** Puts the cursor in the conversation's message field, from the bot's settings. */
+  onMessageBot?: (() => void) | undefined;
   accounts: AccountsState;
   bots: readonly Bot[];
   /** The bot's tasks, for a run in progress when its account changes. */
@@ -154,7 +167,9 @@ export function WorkPanel({
   const [now] = useState(() => Date.now());
   const name = bot?.name ?? "This bot";
   // The pane's announcements, polite, as the conversation's live region speaks.
-  const [announcement, setAnnouncement] = useState("");
+  const [announcement, setAnnouncement] = useState<{ text: string; task: string | null } | null>(
+    null,
+  );
   // Each opening of Edit picture is a session with its own token, bound to the bot, the gateway
   // and the connection it was opened on. It ends when any of them, or admin access, changes.
   const [pictureSession, setPictureSession] = useState<PictureSession | null>(null);
@@ -166,6 +181,11 @@ export function WorkPanel({
   // that writes, and only on the bot list's own read of that connection (`botListStamp`). Below
   // admin, they are text with the reason behind an "i"; with no such read, text alone.
   const { discovery } = useClawtrateState();
+  const notifyTarget = task ? taskNotifyTarget(task, discovery.tasksRead, connection) : null;
+  const notifyScope = notifyTarget && taskIdentity(notifyTarget);
+  if (announcement?.task && announcement.task !== notifyScope) setAnnouncement(null);
+  // Nothing the pane said on another machine is left to be read, or said late (#2652).
+  const stillOn = useMachineChange(machine, () => setAnnouncement(null));
   const botsShown = botListStamp(connection, discovery);
   const mayEditHero = connection.canAdmin && online && !info.readOnly;
   const canEditHero = mayEditHero && botsShown !== null;
@@ -214,21 +234,30 @@ export function WorkPanel({
       }
     } catch (failure) {
       const now = bridge.getState().bots.find((each) => each.id === open.botId);
+      // Only the edit that failed moves on: an earlier one's refusal landing late leaves a newer
+      // edit as it is.
       if (now)
         setHeroEdit((current) =>
-          current?.botId === open.botId && current.field === open.field
+          current === open
             ? { ...current, seen: open.field === "name" ? now.name : now.theme }
             : current,
         );
       if (open.field === "name") announce("Couldn't rename");
+      // A label the list, read again, shows changed since the field opened was changed elsewhere:
+      // the field says so in its own colour, not as a refusal. Known by the record, not the words.
+      if (open.field === "label" && now && (now.theme ?? null) !== (open.seen ?? null))
+        throw new LabelChangedError(now.theme ?? null);
       throw failure;
     }
   };
-  const endHeroEdit = (field: HeroEdit["field"]) => {
+  const endHeroEdit = (ended: HeroEdit) => {
     setHeroEdit(null);
-    requestAnimationFrame(() =>
-      heroRef.current?.querySelector<HTMLElement>(`[data-hero="${field}"]`)?.focus(),
-    );
+    requestAnimationFrame(() => {
+      // Focus taken since, by a newer field or any other control, stays where it is.
+      const at = document.activeElement;
+      if (at !== null && at !== document.body) return;
+      heroRef.current?.querySelector<HTMLElement>(`[data-hero="${ended.field}"]`)?.focus();
+    });
   };
   const editing =
     pictureSession !== null &&
@@ -242,12 +271,20 @@ export function WorkPanel({
   useEffect(() => {
     current.current = liveToken;
   }, [liveToken]);
-  const announce = useCallback((text: string) => {
-    setAnnouncement("");
-    requestAnimationFrame(() => setAnnouncement(text));
-  }, []);
+  const announce = useCallback(
+    (text: string, taskScope: string | null = null) => {
+      if (!stillOn()) return;
+      setAnnouncement(null);
+      requestAnimationFrame(() => {
+        if (stillOn()) setAnnouncement({ text, task: taskScope });
+      });
+    },
+    [stillOn],
+  );
   // The Computer tab's mark: a browser call is running in the task (F-139).
   const active = browserUse(transcript).active;
+  // The engine has no Computer tab: it shows the gateway's computer.
+  const engine = connection.engine === true;
 
   return (
     <aside
@@ -261,74 +298,78 @@ export function WorkPanel({
       aria-modal={drawer ? true : undefined}
     >
       {edge}
-      <button
-        type="button"
-        className="icon-button work-close"
-        ref={closeRef}
-        onClick={onClose}
-        aria-label="Close work panel"
-        title="Close (Esc)"
-      >
-        <CloseIcon />
-      </button>
-      {bot && (
-        <div className="work-hero" ref={heroRef}>
-          {canEditPicture ? (
-            <button
-              type="button"
-              className="work-picture"
-              aria-label={`Change ${bot.name}'s picture`}
-              title="Change picture"
-              onClick={() =>
-                setPictureSession({
-                  token: ++tokens.current,
-                  botId: bot.id,
-                  gateway: gatewayKey,
-                  connectedAt,
-                })
-              }
-            >
+      {/* The reading view is the file alone: the pane's own chrome is put away while it shows. */}
+      <div className="work-chrome" hidden={wide} data-testid="work-chrome">
+        <button
+          type="button"
+          className="icon-button work-close"
+          ref={closeRef}
+          onClick={onClose}
+          aria-label="Close work panel"
+          title="Close (Esc)"
+        >
+          <CloseIcon />
+        </button>
+        {bot && (
+          <div className="work-hero" ref={heroRef}>
+            {canEditPicture ? (
+              <button
+                type="button"
+                className="work-picture"
+                aria-label={`Change ${bot.name}'s picture`}
+                title="Change picture"
+                onClick={() =>
+                  setPictureSession({
+                    token: ++tokens.current,
+                    botId: bot.id,
+                    gateway: gatewayKey,
+                    connectedAt,
+                  })
+                }
+              >
+                <Avatar bot={bot} />
+              </button>
+            ) : (
               <Avatar bot={bot} />
-            </button>
-          ) : (
-            <Avatar bot={bot} />
-          )}
-          {editing && (
-            <EditPicture
-              key={pictureSession.token}
+            )}
+            {editing && (
+              <EditPicture
+                key={pictureSession.token}
+                bot={bot}
+                stamp={gatewayStamp(connection)}
+                canSave={canEditPicture}
+                on={engineMachine(connection)}
+                onClose={() => {
+                  const token = pictureSession.token;
+                  setPictureSession((open) => (open?.token === token ? null : open));
+                }}
+                onSaved={() => {
+                  if (current.current === pictureSession.token) announce("Picture saved");
+                }}
+              />
+            )}
+            <HeroText
               bot={bot}
-              stamp={gatewayStamp(connection)}
-              canSave={canEditPicture}
-              onClose={() => {
-                const token = pictureSession.token;
-                setPictureSession((open) => (open?.token === token ? null : open));
-              }}
-              onSaved={() => {
-                if (current.current === pictureSession.token) announce("Picture saved");
-              }}
+              canEdit={canEditHero}
+              explain={online && botsShown !== null && !canEditHero}
+              editing={heroEditing ? heroEdit.field : null}
+              seen={heroEditing ? heroEdit.seen : null}
+              onOpen={openHeroEdit}
+              onSave={(text) => (heroEditing ? saveHero(heroEdit, text) : Promise.resolve())}
+              onDone={() => heroEditing && endHeroEdit(heroEdit)}
             />
-          )}
-          <HeroText
-            bot={bot}
-            canEdit={canEditHero}
-            explain={online && botsShown !== null && !canEditHero}
-            editing={heroEditing ? heroEdit.field : null}
-            seen={heroEditing ? heroEdit.seen : null}
-            onOpen={openHeroEdit}
-            onSave={(text) => (heroEditing ? saveHero(heroEdit, text) : Promise.resolve())}
-            onDone={endHeroEdit}
-          />
-        </div>
-      )}
-      <TabBar
-        tabs={WORK_TABS.map((each) =>
-          each.id === "computer" && active ? { ...each, mark: "Computer, in use" } : each,
+          </div>
         )}
-        selected={tab}
-        onSelect={onTab}
-        idPrefix="work-tab"
-        label="Work"
-      />
+        <TabBar
+          tabs={WORK_TABS.filter((each) => !(engine && each.id === "computer")).map((each) =>
+            each.id === "computer" && active ? { ...each, mark: "Computer, in use" } : each,
+          )}
+          selected={tab}
+          onSelect={onTab}
+          idPrefix="work-tab"
+          label="Work"
+        />
+      </div>
       <div className="work-sections">
         <div
           role="tabpanel"
@@ -365,14 +406,7 @@ export function WorkPanel({
                   <dd>{task.updatedAt === null ? "Unknown" : stampTime(task.updatedAt)}</dd>
                 </div>
               </dl>
-              {bot && (
-                <TaskNotificationsRow
-                  bot={bot}
-                  task={task}
-                  connection={connection}
-                  announce={announce}
-                />
-              )}
+              {bot && <TaskNotificationsRow bot={bot} target={notifyTarget} announce={announce} />}
             </div>
           ) : (
             <p className="work-note">
@@ -408,40 +442,44 @@ export function WorkPanel({
               onPathChange={onFilePath}
               wide={wide}
               onWide={onWide}
+              creature={<Avatar bot={bot} />}
             />
           ) : (
             <p className="work-note">Pick one of {name}'s tasks to see its files.</p>
           )}
         </div>
-        <div
-          role="tabpanel"
-          id="work-tabpanel-computer"
-          aria-labelledby="work-tab-computer"
-          tabIndex={0}
-          hidden={tab !== "computer"}
-        >
-          {task && bot ? (
-            <ComputerTab
-              key={task.key}
-              bridge={bridge}
-              bot={bot}
-              bots={bots}
-              taskKey={task.key}
-              transcript={transcript}
-              computer={computer}
-              connection={connection}
-              interactive={interactive}
-              visible={tab === "computer"}
-              announce={announce}
-              onShowInChat={onShowStep}
-              onShowQuestion={onShowQuestion}
-              onRequestAccess={onRequestAccess}
-              onOpenMachines={onOpenMachines}
-            />
-          ) : (
-            <p className="work-note">Pick one of {name}'s tasks to see its computer.</p>
-          )}
-        </div>
+        {!engine && (
+          <div
+            role="tabpanel"
+            id="work-tabpanel-computer"
+            aria-labelledby="work-tab-computer"
+            tabIndex={0}
+            hidden={tab !== "computer"}
+          >
+            {task && bot ? (
+              <ComputerTab
+                key={task.key}
+                bridge={bridge}
+                bot={bot}
+                bots={bots}
+                taskKey={task.key}
+                transcript={transcript}
+                computer={computer}
+                connection={connection}
+                working={computerWorking(transcripts)}
+                interactive={interactive}
+                visible={tab === "computer"}
+                announce={announce}
+                onShowInChat={onShowStep}
+                onShowQuestion={onShowQuestion}
+                onRequestAccess={onRequestAccess}
+                onOpenMachines={onOpenMachines}
+              />
+            ) : (
+              <p className="work-note">Pick one of {name}'s tasks to see its computer.</p>
+            )}
+          </div>
+        )}
         <div
           role="tabpanel"
           id="work-tabpanel-settings"
@@ -464,6 +502,7 @@ export function WorkPanel({
               onDeleteBot={onDeleteBot ? () => onDeleteBot(bot) : null}
               onDuplicateBot={onDuplicateBot ? () => onDuplicateBot(bot) : null}
               onExportBot={onExportBot ? () => onExportBot(bot) : null}
+              onMessage={onMessageBot ?? null}
             />
           ) : (
             <p className="work-note">Pick a bot to see its settings.</p>
@@ -471,7 +510,7 @@ export function WorkPanel({
         </div>
       </div>
       <p className="visually-hidden" role="status" aria-live="polite" data-testid="work-announcer">
-        {announcement}
+        {announcement?.text}
       </p>
     </aside>
   );

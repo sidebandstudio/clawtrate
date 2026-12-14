@@ -1,8 +1,8 @@
 // Keeping the Files tab's lists (work-pane.md, section 9): fetched when Files
 // is shown, 600 ms after the last of a burst of file-tool results, after a
 // history read while a finished change is not in the list yet or the list
-// could not be read, on Refresh and
-// when the connection returns. Never on a timer, and never while nobody is
+// could not be read, when the engine's list of the task's files moves, on
+// Refresh and when the connection returns. Never on a timer, and never while nobody is
 // looking at the list.
 
 import {
@@ -36,6 +36,7 @@ export function useTaskFiles({
   visible,
   online,
   connectedAt,
+  filesRev,
 }: {
   bridge: ClawtrateBridge;
   taskKey: string | null;
@@ -43,6 +44,8 @@ export function useTaskFiles({
   visible: boolean;
   online: boolean;
   connectedAt: number | null;
+  /** On the engine, the task row's `filesRev`: it moves whenever the task's list does. */
+  filesRev?: number | undefined;
 }): ListState & { refresh: () => void } {
   const [state, setState] = useState<ListState & { key: string | null }>({
     key: null,
@@ -77,10 +80,10 @@ export function useTaskFiles({
     );
   }, [bridge, taskKey]);
 
-  // Shown, a different task, or the connection back: fetch.
+  // Shown, a different task, the connection back, or the engine's list moved: fetch.
   useEffect(() => {
     if (visible && online && taskKey) queueMicrotask(fetchList);
-  }, [visible, online, taskKey, connectedAt, fetchList]);
+  }, [visible, online, taskKey, connectedAt, filesRev, fetchList]);
 
   // A file tool's result landed: once, 600 ms after the last of a burst.
   const changes = transcript ? finishedChanges(transcript) : 0;
@@ -93,7 +96,8 @@ export function useTaskFiles({
     return () => clearTimeout(timer);
   }, [changes, visible, online, fetchList]);
 
-  const current = state.key === taskKey ? state : { list: null, loading: false, error: null };
+  const current: ListState =
+    state.key === taskKey ? state : { list: null, loading: false, error: null };
 
   // The gateway lists a file from its stored transcript, so a list read before it stored the
   // tool's result, or one that failed, does not show the change. While a finished change is
@@ -113,7 +117,12 @@ export function useTaskFiles({
     return () => clearTimeout(timer);
   }, [loadedAt, unlisted, visible, online, fetchList]);
 
-  return { list: current.list, loading: current.loading, error: current.error, refresh: fetchList };
+  return {
+    list: current.list,
+    loading: current.loading,
+    error: current.error,
+    refresh: fetchList,
+  };
 }
 
 export type FolderState = {
@@ -165,7 +174,11 @@ export function useWorkspaceFolder(
         },
         (error: unknown) => {
           if (mine === generation.current)
-            setState((previous) => ({ ...previous, loading: false, error: message(error) }));
+            setState((previous) => ({
+              ...previous,
+              loading: false,
+              error: message(error),
+            }));
         },
       );
     },

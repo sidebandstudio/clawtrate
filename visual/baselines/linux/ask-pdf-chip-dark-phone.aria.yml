@@ -59,7 +59,7 @@
   - list "Quoted":
     - listitem:
       - text: lake-and-ridge-field-guide.pdf page 2 Blazes are painted at eye height on the uphill…
-      - button "Remove the quote from lake-and-ridge-field-guide.pdf"
+      - button "Remove the quote of page 2 from lake-and-ridge-field-guide.pdf"
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send"

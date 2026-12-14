@@ -148,6 +148,20 @@ describe("#1292: the note above the account list says whose reads failed", () =>
     nothingRaw(html);
   });
 
+  it("a failed read is one line with Try again, and Connect an account stays below it", () => {
+    const html = render(
+      "accounts",
+      state(
+        bots.map((bot) => bot.id),
+        { noAccounts: true },
+      ),
+    );
+    expect(html).toContain('data-testid="accounts-failed"');
+    expect(text(html)).toContain("Connect an account");
+    // The failure doesn't replace the section with an empty state.
+    expect(text(html)).not.toContain("No accounts yet");
+  });
+
   it("nothing refused: no note, as today", () => {
     const html = render("accounts", state([]));
     expect(html).not.toContain('data-testid="accounts-partial"');

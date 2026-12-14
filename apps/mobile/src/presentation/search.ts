@@ -9,6 +9,7 @@
 // gateway answered on another is never in it, and another gateway's view is empty until Search
 // has started again for it.
 
+import type { DraftPreview } from "../drafts.ts";
 import {
   botMainConversationKey,
   listedBots,
@@ -18,7 +19,7 @@ import {
   type ConnectionState,
   type Task,
 } from "@clawtrate/core";
-import { gatewayLabel, rowTime } from "../../../../packages/ui/src/format.ts";
+import { gatewayLabel, engineMachine, rowTime } from "../../../../packages/ui/src/format.ts";
 import { findIn, indexLinks } from "../../../../packages/ui/src/search/match.ts";
 import {
   announcement,
@@ -129,8 +130,12 @@ export type SearchRow = {
   /** The avatar's bot, for a bot, task or message row. */
   botId: string | null;
   first: string;
-  /** Where the phone itself found the query in `first`, drawn in medium weight. */
+  /** Where the phone itself found the query in `first`. */
   mark: [number, number] | null;
+  /** A message's sender, beside its task title. */
+  sender?: string;
+  /** A message's or task's time, after its sender or bot name. */
+  time?: string;
   /** A link's whole address, under its host. */
   address: string | null;
   second: string | null;
@@ -164,6 +169,7 @@ export type SearchView = {
 };
 
 export type SearchInput = {
+  drafts?: ReadonlyMap<string, DraftPreview>;
   query: string;
   scope: Scope;
   state: ClawtrateState;
@@ -195,6 +201,8 @@ const action = (key: string, label: string, open: SearchOpen): SearchRow => ({
 });
 
 export function searchView(input: SearchInput): SearchView {
+  // On the engine, the machine searched.
+  const engine = engineMachine(input.state.connection);
   const { query, scope, state, kept, on, redact, redactExcerpt, now } = input;
   const from = state.connection;
   // Another gateway's search starts empty, from the moment core's connection names it.
@@ -257,7 +265,9 @@ export function searchView(input: SearchInput): SearchView {
     });
     facts("bots", {
       count: rows.length,
-      lines: discoveryFailed ? [SEARCH_WORDS.botsStale] : [],
+      lines: discoveryFailed
+        ? [engine === undefined ? SEARCH_WORDS.botsStale : SEARCH_WORDS.botsStaleOn(engine)]
+        : [],
       sections: [{ line: null, rows }],
       actions: [],
     });
@@ -273,6 +283,8 @@ export function searchView(input: SearchInput): SearchView {
         if (!mark) return [];
         const when = rowTime(task.updatedAt, now);
         const bot = botName(task.botId);
+        const draft = input.drafts?.get(task.key);
+        const second = draft ? `${bot} · Draft ${redactExcerpt(draft.text)}` : bot;
         return [
           {
             key: `task:${task.key}`,
@@ -281,8 +293,9 @@ export function searchView(input: SearchInput): SearchView {
             first: title,
             mark,
             address: null,
-            second: `${bot}${when ? ` · ${when}` : ""}`,
-            spoken: taskRowName(title, bot, when),
+            second,
+            time: when,
+            spoken: taskRowName(title, second, when),
             note: null,
             open: { kind: "task", botId: task.botId, key: task.key },
           },
@@ -328,8 +341,10 @@ export function searchView(input: SearchInput): SearchView {
               key: `message:${hit.sessionKey}:${hit.messageId}`,
               kind: "message",
               botId: hit.botId,
-              first: `${title} · ${hit.role === "user" ? "User" : bot}${when ? ` · ${when}` : ""}`,
+              first: title,
               mark: null,
+              sender: hit.role === "user" ? "User" : bot,
+              time: when,
               address: null,
               second: snippet,
               spoken: messageRowName(title, hit.role, bot, hit.timestamp, snippet),

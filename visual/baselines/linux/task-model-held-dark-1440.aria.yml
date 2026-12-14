@@ -34,7 +34,7 @@
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
@@ -48,7 +48,6 @@
     - text: Today 5:37 PM
     - paragraph: Rotate the logs on every machine in the rack before the disks fill up again.
     - paragraph: Rotating logs on rack-2
-    - paragraph: Rack-1 is done. Rotating logs on rack-2 now.
     - group "Otto, thinking.": Thinking
     - status
   - button "Attach files"
@@ -74,6 +73,8 @@
       - button "About this task's model"
     - 'button "Model: dev-1" [disabled]': Model dev-1
     - 'button "Effort: High" [disabled]': Effort High
+    - text: "Fast mode Quicker and costs more: it uses your limit faster, or you pay extra."
+    - switch "Fast mode" [disabled]
     - paragraph: Held until Otto's turn ends.
     - term: Last activity
     - definition: Today 5:39 PM

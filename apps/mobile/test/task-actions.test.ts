@@ -5,7 +5,7 @@
 
 import type { ArchivedTask, Task } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { memoryStorage } from "../../../packages/core/test/fake-gateway.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
 import {
   archivedMenuItems,
   deleteQuestion,
@@ -45,9 +45,14 @@ const task = (change: Partial<Task> = {}): Task => ({
   unread: false,
   ...change,
 });
+const dashboard = (change: Partial<Task> = {}) =>
+  task({ key: "agent:otto:dashboard:disk", ...change });
 
 describe("a held task's choices, as the desktop's menu decides them", () => {
-  it("F-056 F-022 F-277 F-278: where the connection writes, Rename, Mark as unread, Archive and Delete, in the desktop's order; pins and the conversation ID stay the desktop's", () => {
+  const listed = (task: Task, writes: boolean, liveWrite: boolean) =>
+    heldTaskActions(task, writes, liveWrite, [task]);
+
+  it("F-056 F-022 F-277 F-278: the phone adds Regenerate name after Rename and offers Copy link", () => {
     expect(taskMenuItems(task(), true)).toEqual([
       "rename",
       "pin",
@@ -56,46 +61,118 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
       "archive",
       "delete",
     ]);
-    expect(heldTaskActions(task(), true)).toEqual(["rename", "mark", "archive", "delete"]);
+    expect(listed(dashboard(), true, true)).toEqual([
+      "rename",
+      "regenerate",
+      "mark",
+      "copy",
+      "archive",
+      "delete",
+    ]);
+    expect(listed(task(), true, true)).toEqual(["rename", "mark", "copy", "archive", "delete"]);
   });
 
-  it("on a connection that only reads, nothing: each would be refused", () => {
-    expect(heldTaskActions(task(), false)).toEqual([]);
+  it("F-670: read access offers Copy link for a listed task", () => {
+    expect(listed(dashboard(), false, false)).toEqual(["copy"]);
     expect(archivedMenuItems(false)).toEqual([]);
   });
 
-  it("F-424: a bot's main task is neither archived nor deleted, so neither is offered", () => {
-    expect(heldTaskActions(task({ key: "agent:otto:main", isMain: true }), true)).toEqual([
+  it("requires a live write grant and a held session for Regenerate name", () => {
+    expect(listed(dashboard(), true, false)).toEqual([
       "rename",
       "mark",
+      "copy",
+      "archive",
+      "delete",
+    ]);
+    expect(listed(dashboard({ sessionId: null }), true, true)).toEqual([
+      "rename",
+      "mark",
+      "copy",
+      "archive",
+      "delete",
     ]);
   });
 
+  it("F-424 F-670: a bot's main task offers Copy link once the gateway lists it", () => {
+    const main = task({ key: "agent:otto:main", isMain: true });
+    expect(listed(main, true, true)).toEqual(["copy"]);
+    expect(heldTaskActions(main, true, true, [task()])).toEqual([]);
+  });
+
+  it("F-715: Pin and Unpin are offered on the engine where the connection writes, never on a gateway, read-only or main task", () => {
+    const unpinned = task();
+    const pinned = task({ pinned: true });
+    const main = task({ key: "agent:otto:main", isMain: true });
+    expect(heldTaskActions(unpinned, true, true, [unpinned], true)).toEqual([
+      "rename",
+      "pin",
+      "mark",
+      "copy",
+      "archive",
+      "delete",
+    ]);
+    expect(heldTaskActions(unpinned, true, true, [unpinned], false)).toEqual([
+      "rename",
+      "mark",
+      "copy",
+      "archive",
+      "delete",
+    ]);
+    expect(heldTaskActions(unpinned, false, false, [unpinned], true)).toEqual(["copy"]);
+    expect(heldTaskActions(main, true, true, [main], true)).toEqual(["copy"]);
+
+    expect(
+      taskSheet(unpinned, heldTaskActions(unpinned, true, true, [unpinned], true), false).options,
+    ).toEqual(["Rename", "Pin", "Mark as unread", "Copy link", "Archive", "Delete…", "Cancel"]);
+    expect(
+      taskSheet(pinned, heldTaskActions(pinned, true, true, [pinned], true), false).options,
+    ).toEqual(["Rename", "Unpin", "Mark as unread", "Copy link", "Archive", "Delete…", "Cancel"]);
+    expect(spokenTaskWords("pin", unpinned, false)).toBe("Pin");
+    expect(spokenTaskWords("pin", pinned, false)).toBe("Unpin");
+  });
+
   it("the sheet: the whole title, the choices and Cancel, Delete in red, and what Archive does when it doesn't ask", () => {
-    const idle = task({ title: "A long title that a row cuts short at the default size" });
-    expect(taskSheet(idle, heldTaskActions(idle, true), false)).toEqual({
+    const idle = dashboard({ title: "A long title that a row cuts short at the default size" });
+    expect(taskSheet(idle, listed(idle, true, true), false)).toEqual({
       title: "A long title that a row cuts short at the default size",
       message: "Archive: ends anything running in this task.",
-      options: ["Rename", "Mark as unread", "Archive", "Delete…", "Cancel"],
-      cancelButtonIndex: 4,
-      destructiveButtonIndex: 3,
+      options: [
+        "Rename",
+        "Regenerate name",
+        "Mark as unread",
+        "Copy link",
+        "Archive",
+        "Delete…",
+        "Cancel",
+      ],
+      cancelButtonIndex: 6,
+      destructiveButtonIndex: 5,
     });
     // Unread, it is Mark as read; working, Archive asks first and its note goes.
-    const working = task({ status: "running", unread: true });
-    expect(taskSheet(working, heldTaskActions(working, true), true)).toEqual({
+    const working = dashboard({ status: "running", unread: true });
+    expect(taskSheet(working, listed(working, true, true), true)).toEqual({
       title: "Disk space",
-      options: ["Rename", "Mark as read", "Stop and archive…", "Delete…", "Cancel"],
-      cancelButtonIndex: 4,
-      destructiveButtonIndex: 3,
+      options: [
+        "Rename",
+        "Regenerate name",
+        "Mark as read",
+        "Copy link",
+        "Stop and archive…",
+        "Delete…",
+        "Cancel",
+      ],
+      cancelButtonIndex: 6,
+      destructiveButtonIndex: 5,
     });
     for (const status of ["waiting", "queued"] as const)
       expect(taskSheet(task({ status }), ["archive"], false).options[0]).toBe("Stop and archive…");
     // The main task's sheet has no Delete, so nothing in red.
     const main = task({ key: "agent:otto:main", isMain: true });
-    expect(taskSheet(main, heldTaskActions(main, true), false)).toEqual({
+    expect(taskSheet(main, listed(main, true, true), false)).toEqual({
       title: "Disk space",
-      options: ["Rename", "Mark as unread", "Cancel"],
-      cancelButtonIndex: 2,
+      options: ["Copy link", "Cancel"],
+      cancelButtonIndex: 1,
     });
   });
 

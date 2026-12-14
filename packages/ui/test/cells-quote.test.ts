@@ -58,7 +58,7 @@ describe("a passage of a table's cells", () => {
     ).toBe("row 2");
     // The chip names the item and the rows, and starts with the columns' headings.
     expect(chip(quote!)).toContain(
-      `<b>${LOG}</b><span>rows 3–4</span><q>Trail Miles Ridge 9 North pass 15</q>`,
+      `<b>${LOG}</b><span title="rows 3–4">rows 3–4</span><q>Trail Miles Ridge 9 North pass 15</q>`,
     );
     // Sent, and read back from the message, it is the same passage.
     const sent = quotedMessage([quote!], "Which was longer?");
@@ -95,7 +95,9 @@ describe("a passage of a table's cells", () => {
     })!;
     expect(quote.where).toBe("1 row as shown, filtered");
     expect(quote.text).toBe("Trail\tMiles\nNorth pass\t15");
-    expect(chip(quote)).toContain("<span>1 row as shown, filtered</span>");
+    expect(chip(quote)).toContain(
+      '<span title="1 row as shown, filtered">1 row as shown, filtered</span>',
+    );
   });
 
   it("says how many rows, as shown, when sorted, in the order shown", () => {
@@ -133,7 +135,9 @@ describe("a passage of a table's cells", () => {
       ...asShown,
     })!;
     expect(quote.where).toBe("sheet Week 2, 3 rows");
-    expect(chip(quote)).toContain(`<b>trail-log.xlsx</b><span>sheet Week 2, 3 rows</span>`);
+    expect(chip(quote)).toContain(
+      `<b>trail-log.xlsx</b><span title="sheet Week 2, 3 rows">sheet Week 2, 3 rows</span>`,
+    );
     expect(splitQuotes(quotedMessage([quote], "")).quotes).toEqual([quote]);
   });
 

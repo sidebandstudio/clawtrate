@@ -88,6 +88,43 @@ export function cellsWhere(where: {
   return sheet ? `sheet ${sheet}, ${place}` : place;
 }
 
+/** The slides of a presentation a passage spans, counted from 1; in one slide's notes, so said. */
+export const slidesWhere = (first: number, last: number, notes = false): string =>
+  first !== last ? `slides ${first}–${last}` : notes ? `notes of slide ${first}` : `slide ${first}`;
+
+/** Characters of a heading's words a passage from a Word document carries; a longer one is cut with "…". */
+export const MAX_QUOTE_HEADING_CHARS = 80;
+
+/** Characters that turn the direction text is drawn in. */
+const DIRECTION_CONTROLS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+/**
+ * Where a passage of a Word document is: under the nearest heading above it, in the document's own
+ * words on one line, cut to `MAX_QUOTE_HEADING_CHARS` ("under Costs"); in a table, so said ("in a
+ * table under Costs"). With no heading above, no heading is named, and outside a table no place at
+ * all. The words are text: a character that would turn their direction is shown as its code
+ * (`⟨U+202E⟩`), and a double quote as ”, so the line reads back as it was written.
+ */
+export function headingWhere(heading: string | null, inTable = false): string | null {
+  const words = (heading ?? "")
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const cut =
+    words.length > MAX_QUOTE_HEADING_CHARS
+      ? `${cutTo(words, MAX_QUOTE_HEADING_CHARS - 1).trimEnd()}…`
+      : words;
+  const name = cut
+    .replace(
+      DIRECTION_CONTROLS,
+      (control) => `⟨U+${control.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}⟩`,
+    )
+    .replace(/"/g, "”");
+  if (name) return inTable ? `in a table under ${name}` : `under ${name}`;
+  return inTable ? "in a table" : null;
+}
+
 // Control characters other than a tab and a line break, which the gateway takes out anyway.
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
@@ -139,9 +176,17 @@ export function quoteOf(selected: string, title: string, where: string | null): 
   };
 }
 
+// A heading's words can end as the note that a passage was cut does, at any count `HEAD` takes
+// ("under Appendix, cut to its first 1,000 characters"), and the first line read back would take
+// them for that note. Such a place is sent with its word "cut" in double quotes, which a heading's
+// place never holds (`headingWhere` writes ”), and read back without them. The note itself and
+// every other place are sent as they always were, so a message sent before reads as it did.
+const CUT_LIKE = /^((?:in a table )?under .+), cut( to its first [\d,]+ characters)$/;
+const CUT_LIKE_SENT = /^((?:in a table )?under .+), "cut"( to its first [\d,]+ characters)$/;
+
 /** A passage's first line as the message carries it: the item, where, and whether it was cut. */
 const headLine = (quote: Quote) =>
-  `> Quoting "${quote.title}"${quote.where ? `, ${quote.where}` : ""}${
+  `> Quoting "${quote.title}"${quote.where ? `, ${quote.where.replace(CUT_LIKE, '$1, "cut"$2')}` : ""}${
     quote.cut ? `, ${QUOTE_CUT_WORDS}` : ""
   }:`;
 
@@ -165,7 +210,7 @@ export function quotedMessage(quotes: readonly Quote[], words: string, command =
 }
 
 const HEAD =
-  /^> Quoting "(.+)"(?:, ((?:lines?|pages?) \d+(?:–\d+)?|(?:sheet [^,:]+, )?(?:rows? \d+(?:–\d+)?|\d+ rows?(?: as shown, (?:filtered and sorted|filtered|sorted))?)))?(, cut to its first [\d,]+ characters)?:$/;
+  /^> Quoting "(.+)"(?:, ((?:lines?|pages?|slides?) \d+(?:–\d+)?|notes of slide \d+|(?:in a table )?under .+?|in a table|(?:sheet [^,:]+, )?(?:rows? \d+(?:–\d+)?|\d+ rows?(?: as shown, (?:filtered and sorted|filtered|sorted))?)))?(, cut to its first [\d,]+ characters)?:$/;
 
 /**
  * A message's command, passages and the person's words, read back from its text as
@@ -194,7 +239,7 @@ export function splitQuotes(text: string): { command: string; quotes: Quote[]; w
     if (body.length === 0 || (end < lines.length && lines[end] !== "")) break;
     quotes.push({
       title: head[1]!,
-      where: head[2] ?? null,
+      where: head[2]?.replace(CUT_LIKE_SENT, "$1, cut$2") ?? null,
       text: body.join("\n"),
       cut: head[3] !== undefined,
     });

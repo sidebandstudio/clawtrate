@@ -1,6 +1,7 @@
 import {
   historyHoldsRow,
   seenThroughQuietTail,
+  seenThroughSessionNotice,
   seenThroughSkillNote,
   seenThroughUpdateNotice,
   updateNoticeScope,
@@ -46,10 +47,10 @@ const NOTHING_SEEN: SeenMap = Object.freeze({}) as SeenMap;
 /**
  * What this viewer read, for unread. On a connection that writes, nothing: the gateway's word
  * alone. On a read-only one, its own memory, past the quiet lines that are all that came since
- * (F-560, F-590): a skill note or an update line alone doesn't make a task unread. Only a history
- * read after the list held the task's row says so (`historyHoldsRow`), or a read of its last rows
- * for that row (`quietTails`). A run that failed is news whether or not it wrote a row, so a failed
- * task is passed nothing.
+ * (F-560, F-590, #1061): a skill note, an update line or the gateway's notice that a task changed
+ * alone doesn't make a task unread. Only a history read after the list held the task's row says
+ * so (`historyHoldsRow`), or a read of its last rows for that row (`quietTails`). A run that
+ * failed is news whether or not it wrote a row, so a failed task is passed nothing.
  */
 export function unreadSeenOf(
   seen: SeenMap,
@@ -65,10 +66,12 @@ export function unreadSeenOf(
   let next: SeenMap | null = null;
   for (const each of Object.values(state.tasksByBot).flat()) {
     if (each.status === "failed") continue;
-    // A skill note by itself doesn't mark a task unread (F-560), nor does an update line (F-590).
+    // A skill note by itself doesn't mark a task unread (F-560), nor does an update line (F-590),
+    // nor the gateway's notice that a task changed (#1061).
     const loaded = state.transcripts[each.key];
     const transcript = historyHoldsRow(each, loaded) ? loaded : undefined;
-    const pastNotes = seenThroughSkillNote(each, seen[each.key], transcript, scope);
+    const pastSkills = seenThroughSkillNote(each, seen[each.key], transcript, scope);
+    const pastNotes = seenThroughSessionNotice(each, pastSkills, transcript, scope);
     const pastLines = updates
       ? seenThroughUpdateNotice(each, pastNotes, transcript, scope)
       : pastNotes;

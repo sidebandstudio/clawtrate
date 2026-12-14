@@ -1,0 +1,48 @@
+// A copy of a bot reads each file whole and checks it again after: one that changes while it is
+// read fails the copy. The read is made to change the file by a stand-in for `readSync`.
+import * as fs from "node:fs";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { tempDir } from "../../../../test/temp-dir.ts";
+import { BotError, createBot } from "../../src/bots/index.ts";
+
+/** The file a read changes, by its device and inode, and its path to append to. */
+const change = vi.hoisted(() => ({ dev: -1, ino: -1, path: "", done: false }));
+vi.mock("node:fs", async (importOriginal) => {
+  const original = await importOriginal<typeof fs>();
+  const readSync = ((fd: number, ...rest: unknown[]) => {
+    const read = (original.readSync as (...args: unknown[]) => number)(fd, ...rest);
+    const seen = original.fstatSync(fd);
+    if (!change.done && seen.dev === change.dev && seen.ino === change.ino) {
+      change.done = true;
+      original.appendFileSync(change.path, " More.");
+    }
+    return read;
+  }) as typeof fs.readSync;
+  return { ...original, readSync, default: { ...original, readSync } };
+});
+
+describe("a copy of a bot", () => {
+  it("fails, leaving no folder, when a file changes while it is read", () => {
+    const root = tempDir("bots-");
+    createBot(root, { name: "Notes", job: "Keeps notes.", agent: "codex", id: "notes" });
+    const skill = join(root, "notes", "skills", "plan");
+    mkdirSync(skill, { recursive: true });
+    writeFileSync(join(skill, "SKILL.md"), "Plans.");
+    const path = join(skill, "SKILL.md");
+    const stat = fs.statSync(path);
+    Object.assign(change, { dev: stat.dev, ino: stat.ino, path, done: false });
+    const before = readdirSync(root).sort();
+    let failed: unknown;
+    try {
+      createBot(root, { name: "Copy", job: "", agent: "codex", copyOf: "notes" });
+    } catch (error) {
+      failed = error;
+    }
+    expect(change.done).toBe(true);
+    expect(failed).toBeInstanceOf(BotError);
+    expect((failed as BotError).code).toBe("changed");
+    expect(readdirSync(root).sort()).toEqual(before);
+  });
+});

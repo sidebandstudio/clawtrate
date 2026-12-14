@@ -89,7 +89,7 @@ describe("a message drawn only in part (#1257)", () => {
     const html = drawn(SHOWN, cut, undefined);
     expect(html).toContain(`<span>${CUT_WORDS.notice}</span>`);
     expect(CUT_WORDS.notice).toBe("Only the start of this message is shown.");
-    expect(html).toMatch(/<button[^>]*data-testid="show-all"[^>]*>Show all<\/button>/);
+    expect(html).toMatch(/<button[^>]*data-testid="show-all"[^>]*>Show all<svg/);
     expect(html).not.toContain("cut-failed");
   });
 
@@ -109,7 +109,7 @@ describe("a message drawn only in part (#1257)", () => {
     const html = drawn(SHOWN, cut, { status: "failed", reason });
     expect(html).toContain(`<span>${CUT_WORDS.notice}</span>`);
     expect(html).toContain(`Couldn&#x27;t read the rest: ${reason.replace("'", "&#x27;")}`);
-    expect(html).toContain(">Show all</button>");
+    expect(html).toContain(">Show all<svg");
     expect(html).not.toContain("The end.");
   });
 

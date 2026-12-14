@@ -29,7 +29,7 @@
     - listitem:
       - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
     - listitem:
-      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands household logistics
+      - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
   - button "Settings"
@@ -46,7 +46,7 @@
       - button "More"
     - group: Read backup-2026-11-15.log 6 lines
     - group:
-      - text: Ran tail tail -n 2 logs/backup-2026-11-15.log
+      - text: Ran tail -n 2 logs/backup-2026-11-15.log
       - tablist "Detail view":
         - tab "Readable"
         - tab "Raw" [selected]

@@ -1,0 +1,124 @@
+import { Cron } from "croner";
+
+export type Schedule =
+  | { kind: "once"; at: number }
+  | { kind: "every"; ms: number; anchor: number }
+  | { kind: "cron"; expression: string; timeZone: string };
+
+/** A `cron` run this late still fires; a later one is recorded as missed. */
+export const MISSED_GRACE_MS = 10 * 60_000;
+/** The shortest `every`. */
+export const MIN_EVERY_MS = 60_000;
+/** The longest `every`: a year. */
+export const MAX_EVERY_MS = 365 * 24 * 60 * 60_000;
+/** The last time a date can hold. */
+const MAX_TIME = 8.64e15;
+/** The shortest time between two runs of a check-in a bot made: checked as it is made and as it fires. */
+export const BOT_MIN_EVERY_MS = 10 * 60_000;
+/** A cron expression's fields: minute, hour, day of the month, month and day of the week. */
+export const CRON_FIELDS = 5;
+
+const isTime = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_TIME;
+
+function cronOf(expression: string, timeZone: string): Cron {
+  return new Cron(expression, { timezone: timeZone, paused: true });
+}
+
+/** The schedule a payload gives, or the reason it is not one. */
+export function parseSchedule(value: unknown): Schedule | { refused: string } {
+  const given = (typeof value === "object" && value !== null ? value : {}) as Record<
+    string,
+    unknown
+  >;
+  switch (given.kind) {
+    case "once":
+      return isTime(given.at) ? { kind: "once", at: given.at } : { refused: "A time is needed." };
+    case "every":
+      if (typeof given.ms === "number" && given.ms > MAX_EVERY_MS) {
+        return { refused: "Every is at most a year." };
+      }
+      if (!isTime(given.ms) || given.ms < MIN_EVERY_MS) {
+        return { refused: "Every needs at least a minute." };
+      }
+      if (!isTime(given.anchor)) return { refused: "A time to count from is needed." };
+      return { kind: "every", ms: given.ms, anchor: given.anchor };
+    case "cron": {
+      const { timeZone } = given;
+      if (typeof given.expression !== "string" || typeof timeZone !== "string") {
+        return { refused: "A cron schedule needs an expression and a time zone." };
+      }
+      const fields = given.expression.trim().split(/\s+/);
+      if (fields.length !== CRON_FIELDS) {
+        return {
+          refused:
+            "A cron expression has five fields: minute, hour, day of the month, month and day of the week.",
+        };
+      }
+      const expression = fields.join(" ");
+      try {
+        new Intl.DateTimeFormat("en", { timeZone });
+        cronOf(expression, timeZone);
+      } catch {
+        return { refused: "That cron schedule cannot be read." };
+      }
+      return { kind: "cron", expression, timeZone };
+    }
+    default:
+      return { refused: "A schedule is once, every or cron." };
+  }
+}
+
+/** How many times `nextRun` asks the cron library before it gives up on a `cron`. */
+const CRON_TRIES = 5000;
+
+/**
+ * The next time a `cron` runs, strictly after `after`. Each time on the clock runs once, by the
+ * schedule's time zone:
+ * - In the hour a clock goes back, a time that comes twice runs the first time only: a daily 01:30
+ *   once, before the change; a quarter-hourly schedule at 01:00 to 01:45 before it, then at 02:00.
+ * - In the hour a clock goes forward, a time that is not on the clock runs an hour later: a daily
+ *   02:30 runs at 03:30 that day. A quarter-hourly schedule has no runs in that hour.
+ * The library answers with a time before `after` when asked from the second pass of a repeated
+ * hour; such an answer is stepped over along the schedule's own runs, never kept.
+ */
+function nextCron(schedule: Schedule & { kind: "cron" }, after: number): number | null {
+  const cron = cronOf(schedule.expression, schedule.timeZone);
+  let from = after;
+  let last = Number.NEGATIVE_INFINITY;
+  for (let tries = 0; tries < CRON_TRIES; tries++) {
+    const answer = cron.nextRun(new Date(from))?.getTime() ?? null;
+    if (answer === null || answer > after) return answer;
+    // Walk on from that answer; if it did not move, a second on from where it was asked.
+    from = answer > last ? answer : last + 1000;
+    last = from;
+  }
+  return null;
+}
+
+/** The first run strictly after `after`, or null when there is none. */
+export function nextRun(schedule: Schedule, after: number): number | null {
+  switch (schedule.kind) {
+    case "once":
+      return schedule.at > after ? schedule.at : null;
+    case "every": {
+      const { ms, anchor } = schedule;
+      if (anchor > after) return anchor;
+      // The next multiple of the interval from the anchor: never a burst of the ones gone by.
+      return anchor + (Math.floor((after - anchor) / ms) + 1) * ms;
+    }
+    case "cron":
+      return nextCron(schedule, after);
+  }
+}
+
+/**
+ * The slot a run due at `due` fires as, at `now`, or null when it was missed. `once` and `every`
+ * fire once, late. A `cron` run fires late only within the grace; past it, a later slot that is
+ * itself within the grace fires instead.
+ */
+export function slotToFire(schedule: Schedule, due: number, now: number): number | null {
+  if (schedule.kind !== "cron" || now - due <= MISSED_GRACE_MS) return due;
+  const current = nextRun(schedule, now - MISSED_GRACE_MS - 1);
+  return current !== null && current <= now && now - current <= MISSED_GRACE_MS ? current : null;
+}

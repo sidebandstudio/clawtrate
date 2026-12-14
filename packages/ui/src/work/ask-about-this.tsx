@@ -19,6 +19,7 @@ import { canWrite } from "../access.ts";
 import { command } from "../Composer.tsx";
 import { addQuote, type QuotePlace } from "../quotes.ts";
 import { pdfQuote, type PagePiece } from "./pdf-quote.ts";
+import { officeWhere } from "./office-quote.ts";
 
 export const ASK_WORDS = {
   action: "Ask about this",
@@ -106,7 +107,9 @@ export function selectionQuote(body: Element, range: Range, title: string): Quot
     return quoteOf(text, title, where);
   }
   const preview = element?.closest(".reader-preview");
-  if (preview && body.contains(preview)) return quoteOf(range.toString(), title, null);
+  // A presentation names its slide and a Word document its heading; rendered Markdown, nothing.
+  if (preview && body.contains(preview))
+    return quoteOf(range.toString(), title, officeWhere(preview, range) ?? null);
   const pieces = pdfPieces(body, range);
   if (pieces) return pdfQuote(pieces, title);
   return null;
@@ -253,17 +256,21 @@ export function useAskAboutThis({
   );
 
   // ⌘L with the selection in the reader: here it quotes, before the window's ⌘L would paste it.
+  // A key in the reader's body is heard on the document, once the body's own handlers have had
+  // it: a table whose selected cells make a passage quotes them and takes the key
+  // (`TableView.tsx`).
   useEffect(() => {
     const body = bodyRef.current;
     if (!body || !shown) return;
     const onKey = (event: KeyboardEvent) => {
       if (!command(event) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "l")
         return;
+      if (event.defaultPrevented || !body.contains(event.target as Node | null)) return;
       event.preventDefault();
       ask(shown.quote);
     };
-    body.addEventListener("keydown", onKey);
-    return () => body.removeEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
   }, [bodyRef, shown, ask]);
 
   // At the bound, the sentence that says so stands where the action was.

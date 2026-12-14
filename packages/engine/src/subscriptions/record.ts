@@ -1,0 +1,837 @@
+// The person's subscriptions of each agent program: each is the program with a home folder of its
+// own, signed in by the person outside the app. The engine only starts the program with that home;
+// it never signs anything in and never reads inside one. Each agent kind also has its default
+// subscription, the program on its own default home, which is not a row and is always listed.
+import { realpathSync, statSync, type BigIntStats } from "node:fs";
+import { cancelRetriesForFolder, cancelRetriesForMove } from "../turns/retry.ts";
+import { cleanText } from "@clawtrate/agents";
+import { isAbsolute, resolve, sep } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { shownList } from "../agents/models.ts";
+import { AGENTS, type BotAgent } from "../bots/bot.ts";
+import { madeHomePath, makeHome, type MadeHomeEnd, type MadeHomeReason } from "./home.ts";
+import { readMeta, writeMeta } from "../schema.ts";
+import type { Command, Decider, Decision, Payload, Projector, Reader } from "../types.ts";
+import {
+  isKnown,
+  isOffered,
+  NOT_OFFERED_LINE,
+  renamedMeanwhile,
+  SUBSCRIPTION_NAME_MAX_CHARS,
+  type LimitWindow,
+  type ShellSubscription,
+  type SubscriptionLimits,
+} from "../wire/frames.ts";
+
+export { SUBSCRIPTION_NAME_MAX_CHARS };
+export const DEFAULT_SUBSCRIPTION_NAME = "Default";
+
+/**
+ * Why nothing started on a subscription whose home is no longer the folder it was, and what to do,
+ * naming it as kept, made one line as names in a line are: for a turn, that it did not run; for a
+ * look or a sign-in, the refusal. Shown to the person only, never given to an agent.
+ */
+export function homeChangedLine(name: string, turn = false): string {
+  const named = cleanText(name, SUBSCRIPTION_NAME_MAX_CHARS);
+  const what = turn ? ", so this didn't run" : "";
+  return `${named}'s folder has moved or changed${what}. Confirm it under Providers.`;
+}
+
+export interface Subscription {
+  /** The agent kind for a default one. */
+  id: string;
+  agent: BotAgent;
+  name: string;
+  /** Null for a default one: the program uses its own. */
+  home: string | null;
+  /** Which folder the home is beyond its path (`ownHome`); null for a default, or until kept. */
+  homeIdentity: string | null;
+  /** Its home failed the last check; cleared by one that passes or by the person's confirm. */
+  homeChanged: boolean;
+  /** Its home is the folder the engine made for it (`subscription.add` given none). */
+  homeMade: boolean;
+  /**
+   * That folder's identity as the engine made it, which a confirm never changes: only that very
+   * folder is ever removed. Null for a home the engine didn't make.
+   */
+  madeIdentity: string | null;
+  isDefault: boolean;
+}
+
+export interface SubscriptionState {
+  limits: string | null;
+  outAt: number | null;
+  /** The models its program last listed, as JSON; null when it listed none. */
+  models: string | null;
+  /** When the models were last read. */
+  modelsAt: number | null;
+  /** What the program was when they were read, as JSON; null before a read that kept it. */
+  modelsSeen: string | null;
+}
+
+export interface SubscriptionView {
+  /** A default one too. */
+  subscription(id: string): Subscription | undefined;
+  /** Defaults first, then the rest, oldest first. */
+  subscriptions(): Subscription[];
+  subscriptionState(id: string): SubscriptionState | undefined;
+  /**
+   * The subscription the person chose for the agent's new bots (`subscription.default.set`); null
+   * while they chose none, when a person's new bot starts on the agent's default.
+   */
+  newBotSubscription(agent: BotAgent): string | null;
+  /** What became of a removed subscription's folder; undefined for one never removed here. */
+  subscriptionRemoval(id: string): SubscriptionRemoval | undefined;
+}
+
+/**
+ * What became of a removed subscription's folder, kept after it is gone: `given`, the person's own
+ * folder, left as it was; `pending`, its own folder not looked at yet; else how its removal ended
+ * (`MadeHomeEnd`). `home` is where the folder is on the engine's computer.
+ */
+export interface SubscriptionRemoval {
+  subscriptionId: string;
+  agent: string;
+  name: string;
+  home: string;
+  outcome: "given" | "pending" | MadeHomeEnd;
+  /** Why its own folder was left, with `kept` and `unchecked`. */
+  reason?: MadeHomeReason;
+  removedAt: number;
+}
+
+/** The ends a cleanup reports, and why it left a folder. */
+const CLEANED = new Set<string>(["deleted", "gone", "kept", "unchecked"]);
+const REASONS = new Set<string>(["holds-files", "not-the-folder", "unreachable"]);
+
+const toRemoval = (row: Row): SubscriptionRemoval => ({
+  subscriptionId: String(row.subscription_id),
+  agent: String(row.agent),
+  name: String(row.name),
+  home: String(row.home),
+  outcome: String(row.outcome) as SubscriptionRemoval["outcome"],
+  ...(row.reason == null ? {} : { reason: String(row.reason) as MadeHomeReason }),
+  removedAt: Number(row.removed_at),
+});
+
+/**
+ * `subscription.removal`: what became of a removed subscription's folder, and where it is, so the
+ * app can say so after the subscription is gone.
+ */
+export const SUBSCRIPTION_READERS: Record<string, Reader> = {
+  "subscription.removal"(db, payload) {
+    const id = payload.subscriptionId;
+    const row =
+      typeof id === "string"
+        ? db.prepare("SELECT * FROM subscription_removals WHERE subscription_id = ?").get(id)
+        : undefined;
+    return row === undefined
+      ? { refused: "No subscription was removed under that id." }
+      : { value: toRemoval(row) };
+  },
+};
+
+type Row = Record<string, unknown>;
+
+const DEFAULTS: Subscription[] = AGENTS.map((agent) => ({
+  id: agent,
+  agent,
+  name: DEFAULT_SUBSCRIPTION_NAME,
+  home: null,
+  homeIdentity: null,
+  homeChanged: false,
+  homeMade: false,
+  madeIdentity: null,
+  isDefault: true,
+}));
+
+const toSubscription = (row: Row): Subscription => ({
+  id: String(row.id),
+  agent: String(row.agent) as BotAgent,
+  name: String(row.name),
+  home: String(row.home),
+  homeIdentity: row.home_identity == null ? null : String(row.home_identity),
+  homeChanged: Number(row.home_changed ?? 0) === 1,
+  homeMade: Number(row.home_made ?? 0) === 1,
+  madeIdentity: row.made_identity == null ? null : String(row.made_identity),
+  isDefault: false,
+});
+
+/** The meta key that keeps the subscription the agent's new bots start on, when one is chosen. */
+const startsHereKey = (agent: string): string => `subscription_default:${agent}`;
+
+const newBotSubscription = (db: DatabaseSync, agent: BotAgent): string | null =>
+  readMeta(db, startsHereKey(agent)) ?? null;
+
+function listSubscriptions(db: DatabaseSync): Subscription[] {
+  const rows = db.prepare("SELECT * FROM subscriptions ORDER BY created_at, id").all();
+  return [...DEFAULTS, ...rows.map(toSubscription)];
+}
+
+export function subscriptionView(db: DatabaseSync): SubscriptionView {
+  return {
+    subscription(id) {
+      const found = DEFAULTS.find((each) => each.id === id);
+      if (found !== undefined) return found;
+      const row = db.prepare("SELECT * FROM subscriptions WHERE id = ?").get(id);
+      return row === undefined ? undefined : toSubscription(row);
+    },
+    subscriptions: () => listSubscriptions(db),
+    subscriptionState(id) {
+      const row = db.prepare("SELECT * FROM subscription_state WHERE subscription_id = ?").get(id);
+      if (row === undefined) return undefined;
+      return {
+        limits: row.limits_json === null ? null : String(row.limits_json),
+        outAt: row.out_at === null ? null : Number(row.out_at),
+        models: row.models_json == null ? null : String(row.models_json),
+        modelsAt: row.models_at == null ? null : Number(row.models_at),
+        modelsSeen: row.models_seen_json == null ? null : String(row.models_seen_json),
+      };
+    },
+    newBotSubscription: (agent) => newBotSubscription(db, agent),
+    subscriptionRemoval(id) {
+      const row = db
+        .prepare("SELECT * FROM subscription_removals WHERE subscription_id = ?")
+        .get(id);
+      return row === undefined ? undefined : toRemoval(row);
+    },
+  };
+}
+
+/**
+ * Every subscription as the shell shows it at `at`: a usage limit whose reset has passed is not
+ * shown, and a default one's models are its agent's row's, not repeated here. The one each agent's
+ * new bots start on has `startsHere`.
+ */
+export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscription[] {
+  const states = new Map(
+    db
+      .prepare("SELECT * FROM subscription_state")
+      .all()
+      .map((row) => [String(row.subscription_id), row]),
+  );
+  const startsHere = new Set(AGENTS.map((agent) => newBotSubscription(db, agent) ?? agent));
+  return listSubscriptions(db).map(({ id, agent, name, home, homeChanged, isDefault }) => {
+    const state = states.get(id);
+    const seen =
+      state?.limits_json == null ? null : (JSON.parse(String(state.limits_json)) as Payload);
+    const until = state?.out_until == null ? null : Number(state.out_until);
+    const out = state?.out_at != null && (until === null || until > at) ? { until } : null;
+    return {
+      id,
+      agent,
+      name,
+      ...(home === null ? {} : { home }),
+      isDefault,
+      homeChanged,
+      ...(startsHere.has(id) ? { startsHere: true as const } : {}),
+      limits:
+        seen === null
+          ? null
+          : ({ ...seen, seenAt: Number(state!.limits_seen_at) } as SubscriptionLimits),
+      out,
+      ...(isDefault
+        ? shownList(null, null)
+        : shownList(state?.models_json as string | null, state?.models_at as number | null)),
+    };
+  });
+}
+
+// Control characters, line breaks included.
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
+class Refusal extends Error {}
+
+function nameOf(value: unknown): string {
+  const name = typeof value === "string" ? value.trim() : "";
+  if (name === "" || name.length > SUBSCRIPTION_NAME_MAX_CHARS || CONTROL.test(name)) {
+    throw new Refusal(
+      `A subscription's name is one line of 1 to ${SUBSCRIPTION_NAME_MAX_CHARS} characters.`,
+    );
+  }
+  return name;
+}
+
+/** Refuses a name another subscription of the agent has, whatever its case. */
+function checkFreeName(
+  all: readonly Subscription[],
+  agent: BotAgent,
+  name: string,
+  self?: string,
+): void {
+  const taken = all.some(
+    (each) =>
+      each.agent === agent && each.id !== self && each.name.toLowerCase() === name.toLowerCase(),
+  );
+  if (taken) throw new Refusal("Another subscription of that agent has that name.");
+}
+
+/** A subscription a person may change: one that exists and is not a default. */
+function ownSubscription(state: Parameters<Decider>[0], command: Command): Subscription {
+  const { subscriptionId } = command.payload;
+  const found = typeof subscriptionId === "string" ? state.subscription(subscriptionId) : undefined;
+  if (found === undefined) throw new Refusal("That subscription does not exist.");
+  if (found.isDefault) throw new Refusal("The default subscription cannot be changed.");
+  // One a newer build added for an agent this one doesn't offer is never changed here.
+  if (!isOffered(found.agent)) throw new Refusal(NOT_OFFERED_LINE);
+  return found;
+}
+
+function decide(run: () => Decision): Decision {
+  try {
+    return run();
+  } catch (error) {
+    if (error instanceof Refusal) return { refused: error.message };
+    throw error;
+  }
+}
+
+const NOTHING: Decision = { events: [], effects: [] };
+
+const isInside = (path: string, folder: string): boolean =>
+  path === folder || path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
+
+/**
+ * Which folder this is beyond its path: its inode, and its birth time, which tells apart a folder
+ * made later that the file system gave the same inode. Not its device, which a remount, a restore
+ * or a new computer changes for the person's own folder. Where the system keeps no birth time, Node
+ * gives 0 or the change time, which moves as files are made inside: a birth time equal to the
+ * change time is kept as 0, and a 0 leaves the inode.
+ */
+const identityOf = (found: BigIntStats): string =>
+  `${found.ino}:${found.birthtimeNs === found.ctimeNs ? 0n : found.birthtimeNs}`;
+
+/** The last two parts, so one kept with its device in front, as one once was, compares the same. */
+const isIdentity = (kept: string, found: BigIntStats): boolean => {
+  const [ino, birth] = kept.split(":").slice(-2);
+  return ino === String(found.ino) && (birth === "0" || birth === String(found.birthtimeNs));
+};
+
+/**
+ * The home at `path` when it is still the folder that was added: a folder the system names so,
+ * every link followed and in its true case, and, once its identity is kept, that same folder. It
+ * answers the folder's identity, to keep when none is yet; undefined when it is not the folder.
+ * One resolve and one stat.
+ */
+export function ownHome(path: string, kept: string | null): string | undefined {
+  try {
+    const real = realpathSync.native(path);
+    if (real !== path) return undefined;
+    const found = statSync(real, { bigint: true });
+    if (!found.isDirectory() || (kept !== null && !isIdentity(kept, found))) return undefined;
+    return identityOf(found);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A named subscription's home checked before the program starts on it: whether it is still the
+ * folder that was added. `report` gets the engine's `subscription.home` payload when the check
+ * changes what is kept: an identity not yet kept, or the flag that the last check failed, set or
+ * cleared. A default one always passes.
+ */
+export function checkHome(subscription: Subscription, report: (payload: Payload) => void): boolean {
+  if (subscription.home === null) return true;
+  const subscriptionId = subscription.id;
+  const identity = ownHome(subscription.home, subscription.homeIdentity);
+  if (identity === undefined) {
+    if (!subscription.homeChanged) report({ subscriptionId, changed: true });
+    return false;
+  }
+  if (subscription.homeIdentity === null || subscription.homeChanged) {
+    report({ subscriptionId, identity });
+  }
+  return true;
+}
+
+/** The folder a home names, as the system resolves it, and its identity; or why it cannot be one. */
+function resolvedFolder(home: string): { folder: string; identity: string } {
+  let real: string;
+  let found: BigIntStats;
+  try {
+    real = realpathSync.native(home);
+    found = statSync(real, { bigint: true });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    const missing = code === "ENOENT" || code === "ENOTDIR";
+    throw new Refusal(missing ? "That folder does not exist." : "That folder cannot be opened.");
+  }
+  if (!found.isDirectory()) throw new Refusal("That is not a folder.");
+  return { folder: real, identity: identityOf(found) };
+}
+
+/** The engine's own home as the system names it; as given when it cannot be resolved. */
+function realOrGiven(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+type StoredLimits = Omit<SubscriptionLimits, "seenAt">;
+
+const finite = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+/** A window as reported, with only the fields a window has, in one order; undefined if it is none. */
+function windowOf(value: unknown): LimitWindow | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { id, usedPercent, resetsAt, windowMinutes } = value as Payload;
+  if (typeof id !== "string" || id === "") return undefined;
+  return {
+    id,
+    ...(finite(usedPercent) ? { usedPercent } : {}),
+    ...(typeof resetsAt === "string" ? { resetsAt } : {}),
+    ...(finite(windowMinutes) ? { windowMinutes } : {}),
+  };
+}
+
+/**
+ * The stored limits with a report folded in: a window reported replaces the stored one of its id,
+ * one not reported stays, and the plan stays unless reported. Windows are kept in order of id.
+ */
+function mergeLimits(stored: StoredLimits | null, reported: Payload): StoredLimits {
+  const windows = new Map((stored?.windows ?? []).map((each) => [each.id, each]));
+  const listed = Array.isArray(reported.windows) ? reported.windows : [];
+  for (const each of listed.map(windowOf)) if (each !== undefined) windows.set(each.id, each);
+  const plan = typeof reported.plan === "string" ? reported.plan : stored?.plan;
+  const sorted = [...windows.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return { windows: sorted, ...(plan === undefined ? {} : { plan }) };
+}
+
+export interface SubscriptionOptions {
+  /** The engine's own home: no subscription's home may be it or inside it. */
+  engineHome?: string;
+}
+
+/** Refuses an agent this engine doesn't offer; one it knows and doesn't offer yet says so. */
+function checkAgent(agent: unknown): asserts agent is BotAgent {
+  if (AGENTS.includes(agent as BotAgent)) return;
+  throw new Refusal(
+    isKnown(agent) ? NOT_OFFERED_LINE : `The agent is one of ${AGENTS.join(", ")}.`,
+  );
+}
+
+/**
+ * The subscription commands. `subscription.add` resolves the home as the system does and looks at
+ * what it names, the one thing here that reads outside the record; it opens nothing inside the
+ * folder. Every check is on that resolved folder, which is what is stored.
+ */
+export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<string, Decider> {
+  const { engineHome } = options;
+  return {
+    "subscription.add": (state, command, newId) =>
+      decide(() => {
+        const { agent, home } = command.payload;
+        checkAgent(agent);
+        const name = nameOf(command.payload.name);
+        const all = state.subscriptions();
+        checkFreeName(all, agent as BotAgent, name);
+        const id = newId();
+        // Given no home, it gets a folder of its own, new, in the engine's home.
+        if (home == null && engineHome !== undefined) {
+          let made: string;
+          try {
+            made = makeHome(engineHome, id);
+          } catch {
+            throw new Refusal("Its folder couldn't be made.");
+          }
+          const { folder, identity } = resolvedFolder(made);
+          if (folder !== made) throw new Refusal("Its folder couldn't be made.");
+          const subscription = {
+            id,
+            agent,
+            name,
+            home: folder,
+            homeIdentity: identity,
+            homeMade: true,
+            madeIdentity: identity,
+            createdAt: command.at,
+          };
+          return {
+            events: [{ kind: "subscription.added", payload: { subscription } }],
+            effects: [],
+          };
+        }
+        if (typeof home !== "string" || !isAbsolute(home) || CONTROL.test(home)) {
+          throw new Refusal("The home is the full path of a folder.");
+        }
+        const { folder, identity } = resolvedFolder(home);
+        if (engineHome !== undefined && isInside(folder, realOrGiven(engineHome))) {
+          throw new Refusal("The home cannot be in the app's own folder.");
+        }
+        if (all.some((each) => each.agent === agent && each.home === folder)) {
+          throw new Refusal("Another subscription of that agent has that home.");
+        }
+        const subscription = {
+          id,
+          agent,
+          name,
+          home: folder,
+          homeIdentity: identity,
+          createdAt: command.at,
+        };
+        return { events: [{ kind: "subscription.added", payload: { subscription } }], effects: [] };
+      }),
+
+    "subscription.rename": (state, command) =>
+      decide(() => {
+        const found = ownSubscription(state, command);
+        const { was } = command.payload;
+        if (was !== undefined && was !== found.name)
+          throw new Refusal(renamedMeanwhile(found.name));
+        const name = nameOf(command.payload.name);
+        checkFreeName(state.subscriptions(), found.agent, name, found.id);
+        const payload = { subscriptionId: found.id, name };
+        return { events: [{ kind: "subscription.renamed", payload }], effects: [] };
+      }),
+
+    /**
+     * The person says the folder at its home is still theirs: the stored path, resolved and checked
+     * as an added one is, and its identity now replaces the one kept. The only command that changes
+     * a kept identity.
+     */
+    "subscription.home.confirm": (state, command) =>
+      decide(() => {
+        const found = ownSubscription(state, command);
+        const home = found.home!;
+        const { folder, identity } = resolvedFolder(home);
+        if (folder !== home) throw new Refusal("That path leads to another folder now.");
+        // Its own folder is in the engine's home, at the one path the engine gives it.
+        const own = found.homeMade && engineHome !== undefined;
+        if (own && folder !== madeHomePath(engineHome, found.id)) {
+          throw new Refusal("That path leads to another folder now.");
+        }
+        if (!own && engineHome !== undefined && isInside(folder, realOrGiven(engineHome))) {
+          throw new Refusal("The home cannot be in the app's own folder.");
+        }
+        const others = state.subscriptions().filter((each) => each.id !== found.id);
+        if (others.some((each) => each.agent === found.agent && each.home === folder)) {
+          throw new Refusal("Another subscription of that agent has that home.");
+        }
+        const payload = { subscriptionId: found.id, identity };
+        // Another folder in its place: a retry asked for in the one before is not run in this one.
+        const retries =
+          identity === found.homeIdentity ? [] : cancelRetriesForFolder(state, found.id);
+        return {
+          events: [...retries, { kind: "subscription.home.confirmed", payload }],
+          effects: [],
+        };
+      }),
+
+    /**
+     * Refused while a bot not yet deleted for good runs on it, a removed one included, unless
+     * `moveBotsTo` names another subscription of its agent: then every such bot moves there in
+     * the same commit, as `bot.update` moves one, and it is removed. When its agent's new bots
+     * started on it, they start on the agent's default again.
+     */
+    "subscription.remove": (state, command) =>
+      decide(() => {
+        const found = ownSubscription(state, command);
+        const { moveBotsTo } = command.payload;
+        const bots = state.bots().filter((bot) => bot.subscription === found.id);
+        const payload = { subscriptionId: found.id };
+        const removed = { kind: "subscription.removed", payload };
+        // Its own folder is removed once it is gone, only if empty; a folder the person gave stays.
+        const effects = found.homeMade
+          ? [
+              {
+                kind: "subscription.home.remove",
+                payload: {
+                  subscriptionId: found.id,
+                  home: found.home,
+                  made: found.madeIdentity,
+                },
+              },
+            ]
+          : [];
+        if (moveBotsTo == null) {
+          if (bots.length > 0) {
+            const names = bots.map((bot) => bot.name).join(", ");
+            throw new Refusal(`These bots run on it: ${names}. Move them first.`);
+          }
+          return { events: [removed], effects };
+        }
+        const to = typeof moveBotsTo === "string" ? state.subscription(moveBotsTo) : undefined;
+        if (to === undefined) {
+          throw new Refusal("The subscription to move its bots to does not exist.");
+        }
+        if (to.id === found.id) {
+          throw new Refusal("Its bots can't move to the subscription being removed.");
+        }
+        if (to.agent !== found.agent) {
+          throw new Refusal("Its bots can move only to another subscription of the same agent.");
+        }
+        // Each bot's retry not run on the subscription removed is not run on the one it moves to.
+        const moved = bots.flatMap((bot) => [
+          ...cancelRetriesForMove(state, bot.id, to.id),
+          { kind: "bot.subscribed", payload: { botId: bot.id, subscription: to.id } },
+        ]);
+        return { events: [...moved, removed], effects };
+      }),
+
+    /**
+     * The engine's own, never a client's: how the removal of a subscription's own folder ended,
+     * kept once, so the app can tell after the subscription is gone.
+     */
+    "subscription.home.cleaned": (state, command) =>
+      decide(() => {
+        const { subscriptionId, end, reason } = command.payload;
+        if (typeof subscriptionId !== "string" || !CLEANED.has(end as string)) return NOTHING;
+        const kept = state.subscriptionRemoval(subscriptionId);
+        if (kept?.outcome !== "pending") return NOTHING;
+        const why = typeof reason === "string" && REASONS.has(reason) ? { reason } : {};
+        const payload = { subscriptionId, end, ...why };
+        return { events: [{ kind: "subscription.home.cleaned", payload }], effects: [] };
+      }),
+
+    /**
+     * The subscription the agent's new bots start on when a person makes one naming none: any of
+     * that agent's, its default included, which puts back the start before any was chosen.
+     */
+    "subscription.default.set": (state, command) =>
+      decide(() => {
+        const { agent, subscription } = command.payload;
+        checkAgent(agent);
+        const found =
+          typeof subscription === "string" ? state.subscription(subscription) : undefined;
+        if (found === undefined) throw new Refusal("That subscription does not exist.");
+        if (found.agent !== agent) throw new Refusal("That subscription is another agent's.");
+        if ((state.newBotSubscription(agent as BotAgent) ?? agent) === found.id) return NOTHING;
+        const payload = { agent, subscriptionId: found.id };
+        return { events: [{ kind: "subscription.default.set", payload }], effects: [] };
+      }),
+
+    /**
+     * What the turn runner reports: the limits a session on it said, merged into those stored;
+     * nothing when the merge changes nothing.
+     */
+    "subscription.limits"(state, command) {
+      const { subscriptionId, limits: reported } = command.payload;
+      if (typeof subscriptionId !== "string" || state.subscription(subscriptionId) === undefined) {
+        return NOTHING;
+      }
+      if (typeof reported !== "object" || reported === null) return NOTHING;
+      const stored = state.subscriptionState(subscriptionId)?.limits ?? null;
+      const before = stored === null ? null : (JSON.parse(stored) as StoredLimits);
+      const limits = mergeLimits(before, reported as Payload);
+      if (stored === JSON.stringify(limits)) return NOTHING;
+      const payload = { subscriptionId, limits };
+      return { events: [{ kind: "subscription.limits.seen", payload }], effects: [] };
+    },
+
+    /** A turn on it stopped on a usage limit; `until` when it resets, if the agent said. */
+    "subscription.out"(state, command) {
+      const { subscriptionId, until } = command.payload;
+      if (typeof subscriptionId !== "string" || state.subscription(subscriptionId) === undefined) {
+        return NOTHING;
+      }
+      const payload = { subscriptionId, until: typeof until === "number" ? until : null };
+      return { events: [{ kind: "subscription.out", payload }], effects: [] };
+    },
+
+    /**
+     * A read of its program's models, already cleaned, or null for none, with what the program
+     * was then: kept, with when it was read. A read the look chose to make (`chosen`) is kept
+     * whatever it found, so its time moves; one made at every look is kept only when it differs.
+     */
+    "subscription.models"(state, command) {
+      const { subscriptionId, models, seen, chosen } = command.payload;
+      if (typeof subscriptionId !== "string" || state.subscription(subscriptionId) === undefined) {
+        return NOTHING;
+      }
+      const payload = {
+        subscriptionId,
+        models: Array.isArray(models) ? models : null,
+        seen: typeof seen === "object" && seen !== null ? seen : null,
+      };
+      const stored = state.subscriptionState(subscriptionId);
+      const same =
+        (stored?.models ?? null) === (payload.models === null ? null : JSON.stringify(models)) &&
+        (stored?.modelsSeen ?? null) === (payload.seen === null ? null : JSON.stringify(seen));
+      if (chosen !== true && same && (stored !== undefined || payload.models === null)) {
+        return NOTHING;
+      }
+      return { events: [{ kind: "subscription.models.seen", payload }], effects: [] };
+    },
+
+    /**
+     * A check of its home (`checkHome`): `changed` when it failed, which sets the flag; otherwise the
+     * folder's identity, kept only when none is, which also clears the flag. Never replaces a kept
+     * identity: only the person's confirm does.
+     */
+    "subscription.home"(state, command) {
+      const { subscriptionId, identity, changed } = command.payload;
+      if (typeof subscriptionId !== "string") return NOTHING;
+      const found = state.subscription(subscriptionId);
+      if (found === undefined || found.isDefault) return NOTHING;
+      if (changed === true) {
+        if (found.homeChanged) return NOTHING;
+        // The folder a retry was asked for in is gone: that ask ends here, and no folder put back,
+        // confirmed or found again after a restart brings it back. A retry's turn already begun
+        // has its own checks before anything is handed.
+        return {
+          events: [
+            ...cancelRetriesForFolder(state, subscriptionId),
+            { kind: "subscription.home.changed", payload: { subscriptionId } },
+          ],
+          effects: [],
+        };
+      }
+      if (typeof identity !== "string") return NOTHING;
+      if (found.homeIdentity !== null && !found.homeChanged) return NOTHING;
+      const payload = { subscriptionId, identity };
+      return { events: [{ kind: "subscription.home.kept", payload }], effects: [] };
+    },
+
+    /** A turn on it got an answer: a usage limit it was marked with is over. */
+    "subscription.back"(state, command) {
+      const { subscriptionId } = command.payload;
+      if (typeof subscriptionId !== "string") return NOTHING;
+      if (state.subscriptionState(subscriptionId)?.outAt == null) return NOTHING;
+      return { events: [{ kind: "subscription.back", payload: { subscriptionId } }], effects: [] };
+    },
+  };
+}
+
+const idOf = (payload: Payload): string => String(payload.subscriptionId);
+
+/** A subscription's saved models and what was read of them, cleared. */
+function clearModels(db: DatabaseSync, id: string): void {
+  db.prepare(
+    `UPDATE subscription_state SET models_json = NULL, models_at = NULL, models_seen_json = NULL
+     WHERE subscription_id = ?`,
+  ).run(id);
+}
+
+export const SUBSCRIPTION_PROJECTORS: Record<string, Projector> = {
+  "subscription.added"(db, event) {
+    const { id, agent, name, home, homeIdentity, homeMade, madeIdentity, createdAt } = event.payload
+      .subscription as Row;
+    db.prepare(
+      `INSERT INTO subscriptions
+         (id, agent, name, home, home_identity, home_made, made_identity, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      String(id),
+      String(agent),
+      String(name),
+      String(home),
+      typeof homeIdentity === "string" ? homeIdentity : null,
+      homeMade === true ? 1 : 0,
+      homeMade === true && typeof madeIdentity === "string" ? madeIdentity : null,
+      Number(createdAt),
+    );
+  },
+  "subscription.home.kept"(db, event) {
+    db.prepare(
+      `UPDATE subscriptions SET home_identity = COALESCE(home_identity, ?), home_changed = 0
+       WHERE id = ?`,
+    ).run(String(event.payload.identity), idOf(event.payload));
+  },
+  "subscription.home.changed"(db, event) {
+    db.prepare("UPDATE subscriptions SET home_changed = 1 WHERE id = ?").run(idOf(event.payload));
+    // The models it offered were the folder's that is gone: neither a confirm of the one now
+    // there nor a restart gives them back. A bot's own choice of model is its own, and stays.
+    clearModels(db, idOf(event.payload));
+  },
+  "subscription.home.confirmed"(db, event) {
+    const id = idOf(event.payload);
+    const identity = String(event.payload.identity);
+    const before = db.prepare("SELECT home_identity FROM subscriptions WHERE id = ?").get(id);
+    db.prepare("UPDATE subscriptions SET home_identity = ?, home_changed = 0 WHERE id = ?").run(
+      identity,
+      id,
+    );
+    // Another folder confirmed in its place, whether or not a check found it first: the models
+    // the one before offered go. The same folder confirmed again keeps them.
+    if (before !== undefined && before.home_identity !== identity) clearModels(db, id);
+  },
+  "subscription.renamed"(db, event) {
+    db.prepare("UPDATE subscriptions SET name = ? WHERE id = ?").run(
+      String(event.payload.name),
+      idOf(event.payload),
+    );
+  },
+  "subscription.removed"(db, event) {
+    const id = idOf(event.payload);
+    const row = db
+      .prepare("SELECT agent, name, home, home_made FROM subscriptions WHERE id = ?")
+      .get(id);
+    // The agent's new bots, which started on it, start on its default again.
+    if (row !== undefined) {
+      db.prepare("DELETE FROM meta WHERE key = ? AND value = ?").run(
+        startsHereKey(String(row.agent)),
+        id,
+      );
+      // What becomes of its folder, kept past it: its own is looked at next, a given one stays.
+      db.prepare(
+        `INSERT OR REPLACE INTO subscription_removals
+           (subscription_id, agent, name, home, outcome, removed_at) VALUES (?, ?, ?, ?, ?, ?)`,
+      ).run(
+        id,
+        String(row.agent),
+        String(row.name),
+        String(row.home),
+        Number(row.home_made) === 1 ? "pending" : "given",
+        event.occurredAt,
+      );
+    }
+    db.prepare("DELETE FROM subscription_state WHERE subscription_id = ?").run(id);
+    db.prepare("DELETE FROM subscriptions WHERE id = ?").run(id);
+  },
+  "subscription.home.cleaned"(db, event) {
+    db.prepare(
+      `UPDATE subscription_removals SET outcome = ?, reason = ?
+       WHERE subscription_id = ? AND outcome = 'pending'`,
+    ).run(
+      String(event.payload.end),
+      typeof event.payload.reason === "string" ? event.payload.reason : null,
+      idOf(event.payload),
+    );
+  },
+  /** Its default is kept as none chosen. */
+  "subscription.default.set"(db, event) {
+    const agent = String(event.payload.agent);
+    const id = idOf(event.payload);
+    if (id === agent) db.prepare("DELETE FROM meta WHERE key = ?").run(startsHereKey(agent));
+    else writeMeta(db, startsHereKey(agent), id);
+  },
+  "subscription.limits.seen"(db, event) {
+    db.prepare(
+      `INSERT INTO subscription_state (subscription_id, limits_json, limits_seen_at) VALUES (?, ?, ?)
+       ON CONFLICT (subscription_id) DO UPDATE SET limits_json = excluded.limits_json,
+         limits_seen_at = excluded.limits_seen_at`,
+    ).run(idOf(event.payload), JSON.stringify(event.payload.limits), event.occurredAt);
+  },
+  "subscription.models.seen"(db, event) {
+    const { models, seen } = event.payload;
+    db.prepare(
+      `INSERT INTO subscription_state (subscription_id, models_json, models_at, models_seen_json)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT (subscription_id) DO UPDATE SET models_json = excluded.models_json,
+         models_at = excluded.models_at, models_seen_json = excluded.models_seen_json`,
+    ).run(
+      idOf(event.payload),
+      Array.isArray(models) ? JSON.stringify(models) : null,
+      event.occurredAt,
+      typeof seen === "object" && seen !== null ? JSON.stringify(seen) : null,
+    );
+  },
+  "subscription.out"(db, event) {
+    const until = event.payload.until;
+    db.prepare(
+      `INSERT INTO subscription_state (subscription_id, out_at, out_until) VALUES (?, ?, ?)
+       ON CONFLICT (subscription_id) DO UPDATE SET out_at = excluded.out_at,
+         out_until = excluded.out_until`,
+    ).run(idOf(event.payload), event.occurredAt, typeof until === "number" ? until : null);
+  },
+  "subscription.back"(db, event) {
+    db.prepare(
+      "UPDATE subscription_state SET out_at = NULL, out_until = NULL WHERE subscription_id = ?",
+    ).run(idOf(event.payload));
+  },
+};

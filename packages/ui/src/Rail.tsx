@@ -13,7 +13,12 @@ import {
   gatewayAddress,
   MAX_BOT_NAME_CHARS,
   MAX_GATEWAY_NAME_CHARS,
+  namedInAutoLabel,
+  taskLinkMarkdown,
+  threadLinkMarkdown,
+  THREAD_DRAG_TYPE,
   tasksUnderBot,
+  visibleTasks,
 } from "@clawtrate/core";
 import {
   createContext,
@@ -32,7 +37,7 @@ import { Avatar, type FaceState } from "./Avatar.tsx";
 import { useBridge, useCommand } from "./bridge.tsx";
 import { botListStamp, editStamp, screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { copyText } from "./clipboard.ts";
-import { gatewayLabel, rowTime } from "./format.ts";
+import { engineMachine, gatewayLabel, machineName, rowTime } from "./format.ts";
 import { forgetFailure } from "./forget.ts";
 import {
   ArchiveIcon,
@@ -50,6 +55,7 @@ import {
   MoreIcon,
   PinIcon,
   PlusIcon,
+  RefreshIcon,
   RestoreIcon,
   SearchIcon,
   SectionIcon,
@@ -77,13 +83,12 @@ import {
   taskState,
   TASK_CAP,
   TASK_CAP_ONE_PANE,
-  visibleTasks,
   type BotSummary,
   type RunState,
   type SelectionModel,
 } from "./selection.ts";
 import type { SettingsSection } from "./Settings.tsx";
-import { updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
+import { ordinaryUpdate, updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
 import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
 import {
   ARCHIVED_WORDS,
@@ -92,8 +97,11 @@ import {
   archiveWords,
   deleteQuestion,
   isActive,
+  linkOffered,
   markWords,
   neighbour,
+  pinWords,
+  sortTasksPinnedFirst,
   stopAndArchiveQuestion,
   TASK_FAILED,
   TASK_MENU_WORDS,
@@ -101,7 +109,9 @@ import {
   taskMenuItems,
 } from "./task-menu.ts";
 import { isUnread } from "./unread.ts";
+import { loadingWord, machineView, OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { dropQuotes } from "./quotes.ts";
+import { dragThread } from "./thread-links.ts";
 
 /**
  * The gateway's state in words, for the footer, its menu and its accessible name; while OpenClaw
@@ -130,8 +140,22 @@ export function presenceWords(
   }
 }
 
-/** The footer dot: the gateway's presence, never a single task's trouble. */
-function presenceDot(connection: ConnectionState, catchingUp: boolean): string {
+/**
+ * The footer dot: the gateway's presence, never a single task's trouble. OpenClaw updating or
+ * restarting as it should is `busy`: grey, with the pulse.
+ */
+function presenceDot(
+  connection: ConnectionState,
+  catchingUp: boolean,
+  updating: UpdatingHere | null,
+): string {
+  if (updating && ordinaryUpdate(updating)) return "busy";
+  // Another computer's engine being reached again needs nothing from the person: grey, as its card.
+  if (
+    connection.otherComputer?.current &&
+    (connection.status === "reconnecting" || connection.status === "connecting")
+  )
+    return "busy";
   return connection.status === "connected" && catchingUp ? "connecting" : connection.status;
 }
 
@@ -294,6 +318,8 @@ const SPOKEN: Record<RunState, string> = {
 /** What a bot's rows can do: set only when the connection writes. */
 type TaskActions = {
   renaming: string | null;
+  /** The tasks whose name is being made again ("Regenerate name"). */
+  naming: ReadonlySet<string>;
   onRename: (task: Task) => void;
   commitRename: (task: Task, label: string) => Promise<void>;
   endRename: (task: Task, renamed: boolean) => void;
@@ -314,6 +340,7 @@ function TaskRows({
   cap,
   now,
   onScreenKey,
+  linkOf,
 }: {
   bot: Bot;
   tasks: Task[];
@@ -342,20 +369,25 @@ function TaskRows({
   now: number;
   /** The task whose conversation is on screen: none while Routines covers it. */
   onScreenKey: string | null;
+  /** A task's link as text, carried by its row's drag onto a composer; null while it has none. */
+  linkOf: (task: Task) => string | null;
 }) {
   const currentKey = selection.bot?.id === bot.id ? (selection.task?.key ?? null) : null;
   const all = selection.showAll.has(bot.id);
-  const rows = [
-    ...tasks.map((task) => ({ key: task.key, at: task.updatedAt, pinned: task.pinned, task })),
+  const rows = sortTasksPinnedFirst([
+    ...tasks.map((task) => ({
+      key: task.key,
+      updatedAt: task.updatedAt,
+      pinned: task.pinned,
+      task,
+    })),
     ...routineRuns.map((routine) => ({
       key: `routine:${routine.id}`,
-      at: routine.runningAt ?? routine.lastRunAt,
+      updatedAt: routine.runningAt ?? routine.lastRunAt,
       pinned: false,
       routine,
     })),
-  ].sort(
-    (a, b) => Number(b.pinned === true) - Number(a.pinned === true) || (b.at ?? 0) - (a.at ?? 0),
-  );
+  ]);
   const showTip = (element: HTMLElement, text: string) => {
     const title = element.querySelector(".task-title");
     if (!title || title.scrollWidth <= title.clientWidth) return onTip(null);
@@ -411,6 +443,8 @@ function TaskRows({
               data-status={task.status}
               data-state={state ?? undefined}
               data-unread={unread}
+              data-naming={actions?.naming.has(task.key) || undefined}
+              aria-busy={actions?.naming.has(task.key) || undefined}
               aria-current={current ? "true" : undefined}
               aria-label={spoken}
               aria-description={
@@ -420,6 +454,18 @@ function TaskRows({
               }
               onClick={() => onOpenTask(bot.id, task.key)}
               onDoubleClick={actions ? () => actions.onRename(task) : undefined}
+              // Dragged onto a composer, the row links its thread there.
+              draggable={linkOf(task) !== null}
+              onDragStart={(event) => {
+                const link = linkOf(task);
+                if (link === null) return event.preventDefault();
+                event.dataTransfer.setData(THREAD_DRAG_TYPE, link);
+                event.dataTransfer.setData("text/plain", link);
+                event.dataTransfer.effectAllowed = "copyLink";
+                dragThread(task.key);
+                onTip(null);
+              }}
+              onDragEnd={() => dragThread(null)}
               onContextMenu={(event) => {
                 event.preventDefault();
                 onTip(null);
@@ -461,9 +507,11 @@ function TaskRows({
         <li>
           <button
             type="button"
-            className="task task-more"
+            className="task task-more show-all"
+            aria-expanded={all}
             onClick={() => selection.toggleShowAll(bot.id)}
           >
+            <ChevronIcon />
             <span className="task-title">{all ? "Show fewer" : `Show all ${rows.length}`}</span>
           </button>
         </li>
@@ -552,7 +600,6 @@ function tidy(entries: MenuEntry[]): MenuEntry[] {
 export function Rail({
   id,
   pictures = false,
-  defaultWidth = null,
   bots,
   knownBotIds,
   tasksByBot,
@@ -569,6 +616,7 @@ export function Rail({
   onBubbles,
   top,
   notice,
+  unseen = false,
   onOpenSettings,
   settingsKeys = "⌘,",
   onNewBot,
@@ -596,8 +644,6 @@ export function Rail({
    * accessible name; no task is listed under a bot, and the buttons stack at the bottom.
    */
   pictures?: boolean;
-  /** Its default width, under which a bot's name has the room first (#792); null at phone width. */
-  defaultWidth?: number | null;
   bots: Bot[];
   /**
    * Every bot the gateway lists, those this device leaves out of `bots` included (the gateway's
@@ -624,6 +670,8 @@ export function Rail({
   top?: ReactNode;
   /** A quiet line above the gateway row: the devices asking to use this gateway (setup-effortless.md §5). */
   notice?: ReactNode;
+  /** The bots are there but this app can't see them (another computer out of reach): no empty line. */
+  unseen?: boolean;
   onOpenSettings: (section?: SettingsSection) => void;
   /** Settings' keys as this platform names them, for the gear's tooltip. */
   settingsKeys?: string;
@@ -695,7 +743,7 @@ export function Rail({
   const [announcement, setAnnouncement] = useState("");
   const listRef = useRef<HTMLUListElement>(null);
   const navRef = useRef<HTMLElement>(null);
-  useNamesFirst(navRef, defaultWidth);
+  useNamesFirst(navRef);
   // One observer for every presence in the list: only those in view move. Presences register
   // before the observer exists (their effects run first), so the set is observed when it starts.
   const watched = useRef(new Set<Element>());
@@ -741,10 +789,38 @@ export function Rail({
     };
   }, []);
   const address = gatewayLabel(connection.gatewayUrl);
-  // The name given on this device, or else the address (titlebar.md, section 4).
-  const gateway = connection.gatewayName ?? address;
   const words = presenceWords(connection, catchingUp, updating);
-  const dot = presenceDot(connection, catchingUp);
+  // The other machine's bots loading: the foot says the wait's stage, as its cover does.
+  const wait = useWait(connection);
+  // The view kept of it, shown while it answers: syncing, with when it was last confirmed.
+  const { saved } = connection;
+  const loading = saved
+    ? OTHER_WORDS.syncing
+    : connection.otherComputer?.current
+      ? loadingWord(machineView({ connection, discovery }, wait.now, wait.trying))
+      : null;
+  const lastSynced = saved ? OTHER_WORDS.lastSynced(saved.at) : null;
+  // On the engine, the computer the bots run on and whether it runs, as Settings says them: no
+  // address, which is only this window's way to it. A paired app is told the computer's name.
+  const engineAt = connection.engine
+    ? {
+        computer: (connection.computer ?? "this computer").replace(/^this /, "This "),
+        state:
+          loading ??
+          (connection.status === "connected"
+            ? "Running"
+            : // Another computer that let this one go or could not restart: not connected.
+              connection.otherComputer?.current &&
+                (connection.error?.code === "DEVICE_SESSION_ENDED" || connection.wait?.stopped)
+              ? "Not connected"
+              : connection.status === "error" && !updating
+                ? `Can't reach ${machineName(connection)}`
+                : words),
+      }
+    : null;
+  // The name given on this device, or else the address (titlebar.md, section 4).
+  const gateway = engineAt?.computer ?? connection.gatewayName ?? address;
+  const dot = saved ? "busy" : presenceDot(connection, catchingUp, updating);
   const onScreenKey = routinesOpen ? null : (selection.task?.key ?? null);
   const manual = roster.prefs.sort === "manual";
   const sortLabel = SORT_ORDERS.find((order) => order.id === roster.prefs.sort)!.label;
@@ -812,6 +888,19 @@ export function Rail({
     },
     [menu],
   );
+  // The New menu closes when focus goes somewhere else without Tab or Escape (⌘I to the message
+  // field): focus stays where it went.
+  const plusTrigger = menu?.kind === "plus" ? menu.trigger : null;
+  useEffect(() => {
+    if (!plusTrigger) return;
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target as Element;
+      if (plusTrigger.contains(target) || target.closest?.(".plus-menu")) return;
+      setMenu((current) => (current?.kind === "plus" ? null : current));
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+    return () => document.removeEventListener("focusin", onFocusIn, true);
+  }, [plusTrigger]);
 
   const openTask = (botId: string, key: string) => {
     selection.selectTask(botId, key);
@@ -835,6 +924,7 @@ export function Rail({
    * sends that, since the field stays open while the list is read again, even on another gateway.
    */
   const [renaming, setRenaming] = useState<{ key: string; shown: ShownStamp } | null>(null);
+  const [naming, setNaming] = useState<ReadonlySet<string>>(new Set());
   /**
    * The bot whose name is a field in its row (F-026): where its row was listed and the name it
    * showed when the field opened, which the rename is held to. A refusal that says the bot was
@@ -918,6 +1008,34 @@ export function Rail({
    * known first: a row acts with the stamp of its own read, never the connection's at the click.
    */
   const listedOn = (): ShownStamp => discovery.tasksRead ?? shownStamp(connection);
+  /**
+   * What a task's row carries when dragged: its link on the gateway its row was read from, with no
+   * title, since a drop reads only the key and a drag can leave the app.
+   */
+  const linkOf = (task: Task) =>
+    taskLinkMarkdown({ key: task.key, title: "" }, listedOn().gatewayId);
+  /**
+   * A task's link with its title, as the client builds it: on the gateway its row was read from,
+   * and nothing copied for a title that carries a credential the client holds.
+   */
+  const copyLink = (task: Task) => {
+    const gateway = listedOn().gatewayId;
+    void bridge
+      .invoke({ type: "linkTasks", keys: [task.key] })
+      .catch(() => [])
+      .then(([linked]) => {
+        const text =
+          linked && linked.link.gateway === gateway
+            ? threadLinkMarkdown(linked.link, linked.title)
+            : null;
+        return text === null ? "failed" : copyText(text);
+      })
+      .then((result) =>
+        setAnnouncement(
+          result === "copied" ? `Copied the link to ${task.title}.` : "Couldn't copy the link.",
+        ),
+      );
+  };
 
   const archive = (bot: Bot, task: Task, trigger: HTMLElement | null) => {
     const tasks = tasksByBot[bot.id] ?? [];
@@ -991,6 +1109,7 @@ export function Rail({
       task.title,
       bot.name,
       task.status !== undefined && isActive({ status: task.status }),
+      engineMachine(connection),
     );
     setDialog({
       botId: bot.id,
@@ -1030,6 +1149,7 @@ export function Rail({
   const taskActions: TaskActions | null = interactive
     ? {
         renaming: renaming?.key ?? null,
+        naming,
         onRename: (task) => {
           setTip(null);
           setRenaming({ key: task.key, shown: listedOn() });
@@ -1050,6 +1170,36 @@ export function Rail({
         onNewTask: newTask,
       }
     : null;
+
+  /**
+   * "Regenerate name": the row shows it working until the answer comes, then one line says when
+   * the name already fits, or why it failed. A new name shows as the row's title.
+   */
+  const regenerate = (task: Task, sessionId: string) => {
+    if (naming.has(task.key)) return;
+    const shown = listedOn();
+    setNaming((now) => new Set(now).add(task.key));
+    void runner
+      .run(TASK_FAILED.regenerate, async () => {
+        const outcome = await bridge.invoke({
+          type: "regenerateTaskName",
+          key: task.key,
+          sessionId,
+          stamp: await screenStamp(bridge, shown),
+        });
+        if (outcome.status === "renamed") setAnnouncement(TASK_SAID.renamed(outcome.name));
+        else if (outcome.status === "unchanged")
+          runner.tell({ text: TASK_SAID.nameFits, tone: "info" });
+        else throw new Error(outcome.reason);
+      })
+      .finally(() =>
+        setNaming((now) => {
+          const next = new Set(now);
+          next.delete(task.key);
+          return next;
+        }),
+      );
+  };
 
   /** Mark unread or read (F-022), on the gateway and in this viewer. */
   // This viewer's own read state follows only once the gateway took the change: a refused or
@@ -1133,11 +1283,11 @@ export function Rail({
       });
     } catch (failure) {
       // What the bot is called now, as the list read for the rename shows it: Enter sends over it.
+      // Only the edit that failed moves on: an earlier one's refusal landing late leaves a newer
+      // edit held to the name it opened on.
       const now = bridge.getState().bots.find((each) => each.id === bot.id)?.name;
       if (now !== undefined)
-        setBotRenaming((current) =>
-          current?.botId === bot.id ? { ...current, seen: now } : current,
-        );
+        setBotRenaming((current) => (current === open ? { ...current, seen: now } : current));
       setAnnouncement("Couldn't rename");
       throw failure;
     }
@@ -1480,12 +1630,10 @@ export function Rail({
     {
       kind: "head",
       title: gateway,
-      lines: [
-        `${words} · ${connection.gatewayUrl ?? "no address"}`,
-        ...(connection.serverVersion ? [`OpenClaw ${connection.serverVersion}`] : []),
-      ],
+      lines: engineAt ? [engineAt.state] : [`${words} · ${connection.gatewayUrl ?? "no address"}`],
     },
-    ...(forgetUrl
+    // The engine doesn't answer `nameGateway` yet.
+    ...(forgetUrl && !connection.engine
       ? [
           {
             kind: "item",
@@ -1565,7 +1713,7 @@ export function Rail({
       ? [
           {
             kind: "item",
-            label: "Import a bot…",
+            label: "Import a bot file…",
             icon: <FileIcon />,
             ...(importReason ? { disabled: true, note: importReason } : {}),
             onSelect: () => {
@@ -1585,7 +1733,8 @@ export function Rail({
         onOpenSettings();
       },
     },
-    ...(forgetUrl
+    // A window may not disconnect the engine.
+    ...(forgetUrl && !connection.engine
       ? [
           {
             kind: "item",
@@ -1761,21 +1910,13 @@ export function Rail({
             },
           ]
         : []),
-      ...(task
+      ...(linkOffered(task, tasks)
         ? [
             {
               kind: "item" as const,
-              label: "Copy conversation ID",
+              label: TASK_MENU_WORDS.copyLink,
               icon: <CopyIcon />,
-              onSelect: after(() => {
-                void copyText(task.key).then((result) =>
-                  setAnnouncement(
-                    result === "copied"
-                      ? `Copied the conversation ID of ${task.title}.`
-                      : "Couldn't copy the conversation ID.",
-                  ),
-                );
-              }),
+              onSelect: after(() => copyLink(task)),
             },
           ]
         : []),
@@ -1960,22 +2101,42 @@ export function Rail({
             },
           ]
         : []),
+      // Only on a task Clawtrate made: nothing of ours writes to another tool's. Every task on
+      // the engine is. Its session goes with the press, so a task reset meanwhile is never the
+      // one renamed; an engine task's session is its task id.
+      ...(items.includes("rename") &&
+      (connection.engine || (namedInAutoLabel(task.key) && task.sessionId))
+        ? [
+            {
+              kind: "item" as const,
+              label: TASK_MENU_WORDS.regenerate,
+              icon: <RefreshIcon />,
+              onSelect: () => {
+                closeMenu(true);
+                regenerate(task, task.sessionId ?? task.key);
+              },
+            },
+          ]
+        : []),
       ...(items.includes("pin")
         ? [
             {
               kind: "item" as const,
-              label: task.pinned ? TASK_MENU_WORDS.unpin : TASK_MENU_WORDS.pin,
+              label: pinWords(task.pinned === true),
               icon: <PinIcon />,
               onSelect: () => {
                 close();
-                void runner.run(task.pinned ? "unpin it" : "pin it", async () => {
+                const pinned = !task.pinned;
+                void runner.run(TASK_FAILED.pin(pinned), async () => {
                   await bridge.invoke({
                     type: "pinTask",
                     key: task.key,
-                    pinned: !task.pinned,
+                    pinned,
                     stamp: await screenStamp(bridge, listedOn()),
                   });
-                  setAnnouncement(`${task.pinned ? "Unpinned" : "Pinned"} ${task.title}.`);
+                  setAnnouncement(
+                    pinned ? TASK_SAID.pinned(task.title) : TASK_SAID.unpinned(task.title),
+                  );
                   setFocusTask({ key: task.key, bot: bot.id });
                 });
               },
@@ -1997,17 +2158,11 @@ export function Rail({
         : []),
       {
         kind: "item",
-        label: TASK_MENU_WORDS.copyId,
+        label: TASK_MENU_WORDS.copyLink,
         icon: <CopyIcon />,
         onSelect: () => {
           closeMenu(true);
-          void copyText(task.key).then((result) =>
-            setAnnouncement(
-              result === "copied"
-                ? `Copied the conversation ID of ${task.title}.`
-                : "Couldn't copy the conversation ID.",
-            ),
-          );
+          copyLink(task);
         },
       },
       // The gateway never archives or deletes a bot's main session: neither is offered for it.
@@ -2084,7 +2239,9 @@ export function Rail({
     },
   ];
 
-  const gatewayName = `${gateway}, ${words.replace("…", "").toLowerCase()}. Open the gateway menu.`;
+  const gatewayName = engineAt
+    ? `${gateway}, ${engineAt.state.replace("…", "").toLowerCase()}.${lastSynced ? ` ${lastSynced}.` : ""}`
+    : `${gateway}, ${words.replace("…", "").toLowerCase()}. Open the gateway menu.`;
 
   const onContextMenu = (bot: Bot) => (event: MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
@@ -2140,8 +2297,12 @@ export function Rail({
               testId="bot-rename"
               onSave={(name) => renameBot(bot, name)}
               onDone={() => {
+                // Focus taken while the save was out, by a task's title or any other control,
+                // stays there.
+                const at = document.activeElement;
+                const taken = at !== null && at !== document.body && !at.closest(".bot-rename");
                 setBotRenaming(null);
-                setFocusTask({ key: null, bot: bot.id });
+                if (!taken) setFocusTask({ key: null, bot: bot.id });
               }}
             />
           </div>
@@ -2215,6 +2376,7 @@ export function Rail({
             cap={onePane ? TASK_CAP_ONE_PANE : TASK_CAP}
             now={now}
             onScreenKey={onScreenKey}
+            linkOf={linkOf}
           />
         )}
       </li>
@@ -2321,8 +2483,9 @@ export function Rail({
             >
               <SearchIcon />
             </button>
-            {/* One "+" for both: New task for the open bot, and New bot. */}
-            {((interactive && selection.bot) || onNewBot) && (
+            {/* One "+" for both: New task for the open bot, and New bot. While the kept view of a
+                machine syncs it stays in its place, dimmed: the controls beside it don't move. */}
+            {((interactive && selection.bot) || onNewBot || saved) && (
               <button
                 type="button"
                 className="icon-button rail-plus"
@@ -2331,6 +2494,7 @@ export function Rail({
                 aria-expanded={menu?.kind === "plus"}
                 aria-label="New"
                 title="New"
+                disabled={!((interactive && selection.bot) || onNewBot)}
                 onClick={(event) => {
                   const trigger = event.currentTarget;
                   setTip(null);
@@ -2382,13 +2546,14 @@ export function Rail({
           aria-busy={discovery.status === "loading" && bots.length === 0 ? true : undefined}
         >
           {bots.length === 0 &&
+            !unseen &&
             (discovery.status === "loading" ? (
               <li className="rail-empty">
-                <strong>Loading bots</strong>Loading this gateway's bots.
+                <strong>Loading bots</strong>
               </li>
             ) : (
               <li className="rail-empty">
-                <strong>No bots</strong>Bots appear here once the gateway has one.
+                <strong>No bots</strong>
               </li>
             ))}
           {matches ? (
@@ -2429,6 +2594,7 @@ export function Rail({
                     cap={onePane ? TASK_CAP_ONE_PANE : TASK_CAP}
                     now={now}
                     onScreenKey={onScreenKey}
+                    linkOf={linkOf}
                   />
                 </li>
               )}
@@ -2505,11 +2671,6 @@ export function Rail({
           </button>
         </div>
       )}
-      {interactive && connection.upgrade.status === "pending" && (
-        <p className="rail-notice" data-tone="wait" role="status" data-testid="rail-access-wait">
-          Waiting for the gateway's owner to approve access. The change is made once they do.
-        </p>
-      )}
       {notice}
       <div className="rail-footer">
         <button
@@ -2518,7 +2679,7 @@ export function Rail({
           aria-haspopup="menu"
           aria-expanded={menu?.kind === "gateway"}
           aria-label={gatewayName}
-          title={pictures ? gatewayName : undefined}
+          title={pictures ? gatewayName : (lastSynced ?? undefined)}
           onClick={(event) => openGatewayMenu(event.currentTarget)}
           onKeyDown={onGatewayKey}
         >
@@ -2526,7 +2687,13 @@ export function Rail({
           <span className="gateway-pill-text" aria-hidden="true">
             <strong>{gateway}</strong>
             {/* Named and connected: the address. Otherwise the state, which matters more. */}
-            <span>{connection.gatewayName && words === "Connected" ? address : words}</span>
+            <span>
+              {engineAt
+                ? engineAt.state
+                : connection.gatewayName && words === "Connected"
+                  ? address
+                  : words}
+            </span>
           </span>
         </button>
         <button
@@ -2541,7 +2708,7 @@ export function Rail({
       </div>
       {menu?.kind === "gateway" && (
         <Menu
-          label="Gateway"
+          label={engineAt ? "Machine and settings" : "Gateway"}
           className="gateway-menu"
           entries={gatewayEntries}
           onClose={closeMenu}
@@ -2599,7 +2766,7 @@ export function Rail({
               ? [
                   {
                     kind: "item" as const,
-                    label: "Import a bot…",
+                    label: "Import a bot file…",
                     icon: <FileIcon />,
                     ...(importReason ? { disabled: true, note: importReason } : {}),
                     onSelect: () => {

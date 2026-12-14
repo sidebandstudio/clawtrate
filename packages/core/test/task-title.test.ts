@@ -7,6 +7,7 @@ import { MAX_FIRST_MESSAGE_TITLES } from "../src/client.ts";
 import { groupTasks, isPlaceholderName, mapSessionRow, taskTitle } from "../src/mapping.ts";
 import { readMessageSearch } from "../src/search.ts";
 import { mapArchivedRow } from "../src/task-actions.ts";
+import { plainTaskName } from "../src/task-names.ts";
 import { grantingGateway, openTask, URL_B } from "./client-harness.ts";
 import { deferred, GatewayError, sleep, until } from "./fake-gateway.ts";
 
@@ -141,6 +142,7 @@ describe("the gateway's placeholder name", () => {
       "From the message",
       "Main",
       "What I asked",
+      // A key with its own name keeps it: the floor is for a task the gateway titles itself.
       "garden",
     ]);
   });
@@ -227,7 +229,7 @@ describe("a task titled from its first message", () => {
       await until(() => client.state.tasksByBot.main?.some((task) => task.key === KEY) === true);
       await sleep(30);
       const task = client.state.tasksByBot.main!.find((each) => each.key === KEY)!;
-      expect(task.title).toBe("Plan the spring garden beds with raised boxes");
+      expect(task.title).toBe(plainTaskName("Plan the **spring** garden beds\nwith raised boxes"));
       // Another gateway's task under the same key is not this one: its placeholder is no title.
       gateway.handlers["sessions.subscribe"] = () => ({
         subscribed: true,
@@ -284,11 +286,11 @@ describe("a task titled from its first message", () => {
       client.closeSession(KEY);
       hasMore = false;
       client.openSession(KEY);
-      await until(() => shown() === "Find a quiet café near the office");
+      await until(() => shown() === plainTaskName("Find a quiet café near the office"));
       // Kept once the task is closed.
       client.closeSession(KEY);
       await sleep(20);
-      expect(shown()).toBe("Find a quiet café near the office");
+      expect(shown()).toBe(plainTaskName("Find a quiet café near the office"));
     } finally {
       client.stop();
     }
@@ -1270,9 +1272,9 @@ describe("a task titled from its first message", () => {
       expect(kept.get(`agent:main:dashboard:${MAX_FIRST_MESSAGE_TITLES}`)?.title).toBe(
         `Message ${MAX_FIRST_MESSAGE_TITLES}`,
       );
-      // Cut to a title's length, as one line.
-      note("agent:main:dashboard:long", `Plan\n${"x".repeat(400)}`);
-      expect([...kept.get("agent:main:dashboard:long")!.title]).toHaveLength(256);
+      // The floor: a few words, never past its bound.
+      note("agent:main:dashboard:long", `Plan the trip ${"x".repeat(400)}`);
+      expect(kept.get("agent:main:dashboard:long")!.title).toBe("Plan the trip");
       expect(kept.size).toBe(MAX_FIRST_MESSAGE_TITLES);
     } finally {
       client.stop();

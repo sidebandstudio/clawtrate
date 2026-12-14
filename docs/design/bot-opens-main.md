@@ -101,7 +101,7 @@ _Reason for the rail:_ the rail has no room for titles, and a menu that appears 
 
 ## 3. New task
 
-_Decision:_ New task stays as it is: ⌘T (⌥T in a browser) and the bot's menu make an empty task under the open bot and put the cursor in it; "Start as new task" (⇧⌘↵, and the send menu) sends what is in the composer as a new task. The rail's Tasks menu ends with New task. Nothing is added. The empty main conversation says, in one line, "Ask <bot> anything, or to put work in a task."
+_Decision:_ New task stays as it is: ⌘T (⌥T in a browser) and the bot's menu make an empty task under the open bot and put the cursor in it; "Start as new task" (⇧⌘↵, and the send menu) sends what is in the composer as a new task. The rail's Tasks menu ends with New task. Nothing is added. The empty main conversation says, in one line, "Ask <bot> anything, or to put work in a task." A starter bot's says what to ask it for instead, while its job is still the starter's (F-676).
 
 _Reason:_ the main conversation is the place to ask for a task, but a person who already knows they want a clean task shouldn't have to ask the bot for one. Both ways exist today and work on every gateway with no plugin.
 

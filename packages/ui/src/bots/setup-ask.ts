@@ -1,7 +1,14 @@
 // New bot's first message (#1444): made by the dialog's Create, sent once in the new bot's main
 // conversation as soon as it is open, on the connection the dialog was read on.
 
-import { cleanJob, setupMessage, type BridgeCommand, type GatewayStamp } from "@clawtrate/core";
+import {
+  cleanJob,
+  setupMessage,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type ConnectionState,
+  type GatewayStamp,
+} from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
 
 export type SetupAsk = {
@@ -12,10 +19,26 @@ export type SetupAsk = {
   stamp: GatewayStamp | null;
   /** `send` waits for the conversation; `unasked` shows the line with its button. */
   state: "send" | "sending" | "unasked";
+  /**
+   * An ask pressed on the offer a job set in Settings makes (`setup-offers.ts`): the gateway it
+   * was read on and the job it is for. Its outcome goes to the offer, which says it wasn't sent.
+   */
+  offer?: { scope: string; job: string };
+  /** An offer's ask, once it goes: its message id, the same for every press (`askGoing`). */
+  id?: string;
+  /** On the engine, why its last send was refused, in the engine's words: shown under its button. */
+  refused?: string;
+  /**
+   * On the engine, for a bot a bot made: its whole job as read from it, shown before the ask is
+   * pressed. The ask itself doesn't repeat it: the bot has it whole as its own instructions.
+   */
+  job?: string;
 };
 
 export const JOB_PROMPT = "What is it for?";
 export const JOB_ROW = "What it's for";
+/** On the engine, the ask a bot a bot made is sent: its job is already its own instructions. */
+export const MADE_SETUP_ASK = "Set yourself up for the job you were made for.";
 /** The job field's example (New bot). */
 export const JOB_EXAMPLE = "For example: keeps my reading list and tells me what to read next";
 /** New bot's button on its last step: it makes the bot and asks it to set itself up. */
@@ -29,6 +52,25 @@ export const askWords = (bot: string) => `Ask ${bot} to set up`;
 export const NOT_SET_YET = "Not set yet";
 export const noJobWords = (bot: string) => `${bot} has no job yet.`;
 export const SET_JOB = "Set what it's for";
+
+/**
+ * Whether this window can change a bot's job (#1647): admin rights, connected, on a host that
+ * isn't read-only. The Settings row is a field only then, and the conversation's line offers its
+ * button only then: never a button that can't open the field.
+ */
+export const canChangeJob = (
+  connection: Pick<ConnectionState, "canAdmin" | "status">,
+  readOnly: boolean | undefined,
+): boolean => connection.canAdmin && connection.status === "connected" && !readOnly;
+
+/**
+ * Whether this window can send the ask to set up (#1743): connected, allowed to write, on a host
+ * that isn't read-only. Its button is drawn only then.
+ */
+export const canAsk = (
+  connection: Pick<ConnectionState, "canWrite" | "status">,
+  readOnly: boolean | undefined,
+): boolean => connection.status === "connected" && connection.canWrite && !readOnly;
 
 /** Whether New bot may go past the job: never without one. */
 export const jobGiven = (job: string) => cleanJob(job) !== "";
@@ -50,22 +92,32 @@ export function setupAskFor(
  * Send the first message once: on the dialog's connection for an ask that waits (`send`), on the
  * one a press of its button is made on (`now`) for one that wasn't sent. What it leaves: nothing
  * once sent, the line when it was refused or there was nowhere to send it. Never tried again.
+ * On the engine (`engine`) a refusal is kept in its words, and the engine says why it can't send.
  */
 export async function sendSetup(
   ask: SetupAsk,
   key: string,
   now: GatewayStamp | null,
   invoke: (command: Extract<BridgeCommand, { type: "sendSetupMessage" }>) => Promise<unknown>,
+  engine = false,
 ): Promise<SetupAsk | null> {
   const unasked: SetupAsk = { ...ask, state: "unasked" };
   if (ask.state === "sending") return ask;
   const stamp = ask.state === "send" ? ask.stamp : now;
-  if (!stamp || stamp.gatewayId === null) return unasked;
+  if (!stamp || (stamp.gatewayId === null && !engine)) return unasked;
   try {
-    await invoke({ type: "sendSetupMessage", key, text: ask.text, stamp });
-    return null;
-  } catch {
-    return unasked;
+    const receipt = (await invoke({
+      type: "sendSetupMessage",
+      key,
+      text: ask.text,
+      stamp,
+      ...(ask.id ? { id: ask.id } : {}),
+    })) as { messageId: string; sent?: false } | undefined;
+    // An offer's ask the gateway didn't take: its next press goes under the id this one ended on.
+    return receipt?.sent === false ? { ...unasked, id: receipt.messageId } : null;
+  } catch (error) {
+    if (!engine) return unasked;
+    return { ...unasked, refused: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -88,27 +140,74 @@ export function requestSetupAsk(ask: SetupAsk): boolean {
   return true;
 }
 
-// The job saved last in Settings, by bot: the conversation's line goes as soon as it is saved,
-// without reading the bot's instructions again. One entry, replaced by each save.
-type Saved = { botId: string; job: string; seq: number };
+// The job saved last in Settings, by gateway (`offerScope`) and bot: the conversation's line goes
+// as soon as it is saved, without reading the bot's instructions again. One entry, replaced by
+// each save.
+type Saved = { scope: string | null; botId: string; job: string; seq: number };
 let saved: Saved | null = null;
 let seq = 0;
 const listeners = new Set<() => void>();
 
-export function noteJobSaved(botId: string, job: string): void {
+export function noteJobSaved(scope: string | null, botId: string, job: string): void {
   seq += 1;
-  saved = { botId, job, seq };
+  saved = { scope, botId, job, seq };
   for (const listener of listeners) listener();
 }
 
-export function useSavedJob(): Saved | null {
-  return useSyncExternalStore(
+/** How many saves came before now: a read started now knows of these. */
+export const jobSaves = () => seq;
+
+/**
+ * The job saved here, as the conversation takes it: only for that bot on that gateway, and only
+ * when no read started after the save (`since`, `jobSaves` then) says what the job is now; the
+ * job may have changed on another device since (#1750).
+ */
+export const savedJobFor = (botId: string, scope: string | null, since: number): string | null =>
+  saved?.botId === botId && saved.scope === scope && saved.seq > since ? saved.job : null;
+
+export function useSavedJob(botId: string, scope: string | null, since: number): string | null {
+  useSyncExternalStore(
     (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     () => saved,
   );
+  return savedJobFor(botId, scope, since);
+}
+
+/** How many more times a bot's job is read after a failed read while the view stays open. */
+export const JOB_READ_RETRIES = 4;
+/** Wait before the first retry; each later wait doubles (500 ms, 1 s, 2 s, 4 s). */
+export const JOB_READ_RETRY_MS = 500;
+
+/**
+ * Read a bot's job for this view, asking again a few times further apart when a read fails (as one
+ * did once right after the bot was made, #1996). Returns a stop function that cancels any waiting
+ * retry and drops a late answer.
+ */
+export function readBotJob(
+  bridge: Pick<ClawtrateBridge, "invoke">,
+  botId: string,
+  onRead: (read: { job: string | null; stamp: GatewayStamp; since: number }) => void,
+): () => void {
+  let live = true;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const ask = (attempt: number) => {
+    const since = jobSaves();
+    bridge.invoke({ type: "readBotJob", botId }).then(
+      ({ job, stamp }) => live && onRead({ job, stamp, since }),
+      () => {
+        if (!live || attempt >= JOB_READ_RETRIES) return;
+        retry = setTimeout(() => ask(attempt + 1), JOB_READ_RETRY_MS * 2 ** attempt);
+      },
+    );
+  };
+  ask(0);
+  return () => {
+    live = false;
+    clearTimeout(retry);
+  };
 }
 
 /**

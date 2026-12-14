@@ -18,6 +18,8 @@ import {
   fitTransform,
 } from "../src/presentation/avatar.ts";
 
+import { avatarLayers, motionTrack, replyMotion } from "../src/presentation/avatar-motion.ts";
+
 const options = { size: 44, clipId: "test", muted: false, moving: false };
 const linear = (progress: number) => progress;
 
@@ -170,5 +172,45 @@ describe("the native avatar scene", () => {
     );
     expect(avatarHold("bob", 100, 0)).toBe(0);
     expect(avatarHold("snap", 0, -300)).toBe(0);
+  });
+});
+
+describe("the phone's creature motions", () => {
+  it.each([
+    ["clawling", "idle", undefined, "blink"],
+    ["clawling", "thinking", "sway", undefined],
+    ["shellfolk", "thinking", "tilt", undefined],
+    ["lantern", "thinking", "lure-sway", undefined],
+    ["clawling", "working", "bob", undefined],
+    ["shellfolk", "working", "crawl", undefined],
+    ["clawling", "waiting", "lean", "blink"],
+    ["clawling", "blocked", undefined, undefined],
+    ["clawling", "done", "hop", undefined],
+  ] as const)(
+    "uses the shared %s %s motion and holds its pose with Reduce Motion",
+    (family, pose, body, lid) => {
+      const scene = avatarScene(firstChoice(family, "sky"), pose, avatarVariation("pip"));
+      const active = avatarLayers(scene, true, false);
+      expect([active.body, active.lid?.motion]).toEqual([body, lid]);
+      expect(avatarLayers(scene, true, true)).toEqual({});
+      expect(avatarLayers(scene, false, false)).toEqual({});
+    },
+  );
+
+  it("moves once for an incoming reply or a run end and stays still with Reduce Motion", () => {
+    expect(replyMotion(false, null, true)).toBeUndefined();
+    expect(replyMotion(true, null, true)).toBe("bob");
+    expect(replyMotion(true, "completed", true)).toBe("hop");
+    expect(replyMotion(false, "failed", true)).toBe("bob");
+    expect(replyMotion(false, "stopped", true)).toBe("bob");
+    expect(replyMotion(true, "completed", false)).toBeUndefined();
+    expect(replyMotion(true, null, false)).toBeUndefined();
+  });
+
+  it("uses the existing hop's timing, including its resting pose", () => {
+    const track = motionTrack("hop", (time) => time);
+    expect(track.find(({ at }) => at === 0.1)?.y).toBe(-2.8);
+    expect(track.find(({ at }) => at === 0.24)?.y).toBe(0);
+    expect(track.at(-1)).toEqual({ at: 1, x: 0, y: 0, rotate: 0, scale: 1 });
   });
 });

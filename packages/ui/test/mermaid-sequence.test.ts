@@ -188,7 +188,7 @@ describe("a sequence diagram's source", () => {
     expect(kindOf("%% notes\nflowchart TD\nA-->B")).toBe("flowchart");
     const front = drawDiagram("---\ntitle: x\n---\nsequenceDiagram\nA->>B: hi", {}, measure);
     expect(front.drawn).toBe(true);
-    expect(drawDiagram('pie\n  "Kept" : 3', {}, measure)).toEqual({
+    expect(drawDiagram("classDiagram\n  Registry <|-- Server", {}, measure)).toEqual({
       drawn: false,
       why: "kind",
       line: null,

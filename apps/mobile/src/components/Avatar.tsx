@@ -31,6 +31,9 @@ export function Avatar({
   primary = false,
   state = "idle",
   animate = true,
+  native = false,
+  creatureOnly = false,
+  centred = false,
 }: {
   bot: Bot;
   size: number;
@@ -38,6 +41,10 @@ export function Avatar({
   state?: string;
   /** False holds the creature still, as with Reduce Motion on. */
   animate?: boolean;
+  native?: boolean;
+  creatureOnly?: boolean;
+  /** Drawn large with no round crop: the creature's body on the centre line. */
+  centred?: boolean;
 }) {
   const { c } = useTheme();
   const { id, avatarUrl } = bot;
@@ -51,13 +58,15 @@ export function Avatar({
       size={size}
       state={state}
       animate={animate}
+      native={native}
+      centred={centred}
     />
   );
 
   return (
     <View style={{ width: size, height: size }}>
       <View testID={state === "working" ? "avatar-working" : undefined}>
-        {avatar.kind === "image" ? (
+        {avatar.kind === "image" && !creatureOnly ? (
           <PictureOr key={avatar.url} url={avatar.url} size={size}>
             {creature}
           </PictureOr>

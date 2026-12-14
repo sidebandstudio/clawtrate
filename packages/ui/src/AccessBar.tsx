@@ -1,9 +1,9 @@
-import type { ConnectionState, HostInfo } from "@clawtrate/core";
-import { useEffect, useState, type ReactNode } from "react";
+import { UPGRADE_STOPPED, type ConnectionState, type HostInfo } from "@clawtrate/core";
+import type { ReactNode } from "react";
 import { useCommand } from "./bridge.tsx";
-import { copyText } from "./clipboard.ts";
-import { CommandLine } from "./ConnectScreen.tsx";
-import { CheckIcon, CopyIcon, EyeIcon } from "./icons.tsx";
+import { CopyFace, useCopied } from "./copied.tsx";
+import { ApprovalNote, CommandLine } from "./ConnectScreen.tsx";
+import { CopyIcon, EyeIcon } from "./icons.tsx";
 
 /**
  * What stands in the composer's place on the read tier (conversation.md,
@@ -95,7 +95,8 @@ export function AccessBar({
         tone = "danger";
         body = (
           <>
-            <b>Couldn't send the request.</b> {upgrade.error}
+            <b>{upgrade.stopped ? UPGRADE_STOPPED : "Couldn't send the request."}</b>{" "}
+            {upgrade.error}
           </>
         );
         action = (
@@ -120,8 +121,9 @@ export function AccessBar({
     }
   }
 
-  // Asking needs the gateway: while the connection is down the bar only explains.
-  if (connection.status !== "connected") action = null;
+  // Asking needs the gateway: while the connection is down the bar only explains. The engine
+  // gives a device its access when it is let in, so nothing is asked there.
+  if (connection.status !== "connected" || connection.engine) action = null;
   const pending = !info.readOnly && upgrade.status === "pending";
   return (
     <footer className="composer" data-readonly="true">
@@ -151,11 +153,13 @@ export function AccessBar({
             </p>
           )}
           {pending && upgrade.requestId && (
-            <div className="access-id">
-              <span className="mono">Request {upgrade.requestId.slice(0, 8)}</span>
-              <CopyValue value={upgrade.requestId} label="Copy request id" />
-              {upgrade.approveNote && <span>{upgrade.approveNote}</span>}
-            </div>
+            <>
+              <div className="access-id">
+                <span className="mono">Request {upgrade.requestId.slice(0, 8)}</span>
+                <CopyValue value={upgrade.requestId} label="Copy request id" />
+              </div>
+              <ApprovalNote note={upgrade.approveNote} command={upgrade.approveCommand} />
+            </>
           )}
         </section>
       </div>
@@ -165,23 +169,20 @@ export function AccessBar({
 
 /** A small copy button for one value, named for exactly what it copies. */
 export function CopyValue({ value, label }: { value: string; label: string }) {
-  const [state, setState] = useState<"idle" | "copied" | "manual">("idle");
-  useEffect(() => {
-    if (state === "idle") return;
-    const timer = setTimeout(() => setState("idle"), 1400);
-    return () => clearTimeout(timer);
-  }, [state]);
+  const { copied, copy } = useCopied();
   return (
     <button
       type="button"
       className="icon-button copy"
       data-variant="quiet"
       aria-label={label}
-      title={state === "copied" ? "Copied" : label}
-      data-copied={state === "copied" || undefined}
-      onClick={() => void copyText(value).then(setState)}
+      title={copied ? "Copied" : label}
+      data-copied={copied || undefined}
+      onClick={() => void copy(value)}
     >
-      {state === "copied" ? <CheckIcon /> : <CopyIcon />}
+      <CopyFace copied={copied}>
+        <CopyIcon />
+      </CopyFace>
     </button>
   );
 }

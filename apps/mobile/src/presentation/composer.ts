@@ -14,7 +14,12 @@ import {
   type GatewayStamp,
   type Transcript,
 } from "@clawtrate/core";
-import { composerFor, type ComposerView } from "../../../../packages/ui/src/live.ts";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
+import {
+  composerFor,
+  type ComposerView,
+  type EngineConnection,
+} from "../../../../packages/ui/src/live.ts";
 import { TOUCH } from "../theme/tokens.ts";
 
 export const COMPOSER_WORDS = {
@@ -80,6 +85,15 @@ export function sendWait(
   return state.connection.status === "connected" && now.gatewayId === null ? "naming" : "waiting";
 }
 
+/** What a waiting Send says (`sendWait`): on the engine, its machine's name. */
+export function waitWords(wait: SendWait, connection: EngineConnection): string {
+  const on = engineMachine(connection);
+  if (on === undefined) return COMPOSER_WORDS[wait];
+  return wait === "elsewhere"
+    ? "This chat is from another machine. Go back and open the task again to send there."
+    : `Waiting for ${on}. Your words stay here.`;
+}
+
 /** Whether another gateway is named now than `opened`; one still saying who it is isn't another. */
 export function elsewhere(opened: GatewayStamp, now: GatewayStamp): boolean {
   return (
@@ -110,8 +124,12 @@ export const FIELD_LINES = 6;
 /** The most of the window's height the field takes, so the conversation keeps room. */
 export const FIELD_SHARE = 0.3;
 
-/** The field's tallest: six lines, at most 30% of the window, never less than one line. */
-export function fieldMaxHeight(fontScale: number, windowHeight: number): number {
+/** The field scrolls after its visible lines, or after taking 30% of the window. */
+export function fieldMaxHeight(
+  fontScale: number,
+  windowHeight: number,
+  lines = FIELD_LINES,
+): number {
   const line = Math.round(TOUCH.bodyText * 1.4) * fontScale;
-  return Math.max(line, Math.min(line * FIELD_LINES, windowHeight * FIELD_SHARE));
+  return Math.max(line, Math.min(line * lines, windowHeight * FIELD_SHARE));
 }

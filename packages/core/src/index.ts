@@ -4,6 +4,12 @@ export * from "./store.ts";
 export * from "./gateway-names.ts";
 export * from "./host.ts";
 export * from "./mapping.ts";
+export * from "./auto-label.ts";
+export * from "./plain-preview.ts";
+export * from "./file-names.ts";
+export * from "./cut-note.ts";
+export { historyHoldsRow, quietEnd, tailHoldsRow, taskWithoutQuietLines } from "./quiet-lines.ts";
+export * from "./fast-mode.ts";
 export * from "./origins.ts";
 export * from "./update-notice.ts";
 export * from "./skill-notes.ts";
@@ -21,6 +27,8 @@ export * from "./cards.ts";
 export * from "./started-task-card.ts";
 export * from "./actions.ts";
 export * from "./action-feed.ts";
+export * from "./late-questions.ts";
+export * from "./open-questions.ts";
 export * as actionWords from "./action-words.ts";
 export * from "./attachments.ts";
 export * from "./files.ts";
@@ -28,19 +36,27 @@ export * from "./pictures.ts";
 export * from "./chat-files.ts";
 export * from "./handed-files.ts";
 export * from "./bot-names.ts";
+export * from "./diagnostics.ts";
+export * from "./diagnostics-bot.ts";
 export * from "./bot-label.ts";
+export * from "./bot-picture.ts";
 export * from "./instructions.ts";
 export * from "./bot-job.ts";
+export * from "./starter-bots.ts";
 export * from "./bot-requests.ts";
 export * from "./gateway-bot.ts";
 export * from "./computer.ts";
+export * from "./desktop.ts";
+export * from "./this-mac.ts";
 export * from "./machine.ts";
 export * as computerWords from "./computer-words.ts";
 export * from "./accounts.ts";
+export * from "./found-accounts.ts";
 export * from "./routines.ts";
 export * from "./search.ts";
 export {
   AdminNeededError,
+  PictureSaveRefused,
   isActive as isSignInActive,
   type CreateBotInput,
   type CreatedBot,
@@ -61,10 +77,15 @@ export {
 } from "./usage-engine.ts";
 export { READ_AGAIN_TRIES } from "./read-again.ts";
 export * from "./task-actions.ts";
+export { plainTaskName, REGENERATE_FAILED, type TaskNameOutcome } from "./task-names.ts";
 export * from "./task-model.ts";
 export * from "./waiting.ts";
 export * from "./machines.ts";
 export * from "./phone-code.ts";
+export * from "./other-computer.ts";
+export * from "./phone-wifi.ts";
+export * from "./paired-devices.ts";
+export * from "./ssh-machines.ts";
 export * from "./device-approval.ts";
 export * from "./bot-copy.ts";
 export * from "./bot-file.ts";
@@ -75,6 +96,7 @@ export { isStopNow } from "./stop-words.ts";
 export * from "./send-size.ts";
 export * from "./quotes.ts";
 export * from "./chat-link.ts";
+export * from "./thread-link.ts";
 export * from "./composer-menus.ts";
 export { fromBase64, randomId, sha256Hex, toBase64, utf8Bytes } from "./bytes.ts";
 export { jsonTextLength, worstCase, type Bound } from "./bounds.ts";
@@ -88,6 +110,11 @@ export * from "./setup.ts";
 export * from "./setup-code.ts";
 export * from "./bridge.ts";
 export * from "./connect-errors.ts";
+export * from "./connection-settings.ts";
+export * from "./failure-words.ts";
+export * from "./whole-reads.ts";
+export const OPENCLAW_PROFILE_LINE =
+  "Add --profile <name> after openclaw if the gateway doesn't use the default profile.";
 export {
   AccessRequestError,
   ClawtrateClient,
@@ -95,17 +122,13 @@ export {
   defaultApprovalInstructions,
   GatewayNotAllowedError,
   MAX_FILE_READS,
-  MAX_FULL_READS,
   MAX_MESSAGE_CHARS,
   DISCOVERY_NOT_READY,
-  GATEWAY_CHANGED_MESSAGE,
+  CHANGED_WHILE_CHOOSING,
   GATEWAY_SWITCH_WAITING,
   GatewayChangedError,
-  LIVE_UPDATES_NOT_STARTED,
-  WHOLE_READ_TASK_CHANGED,
-  ADMIN_NEEDS_PROTECTED,
   ADMIN_NEEDS_WRITE,
-  CONNECTION_CHANGED,
+  CONNECT_REFUSED,
   LOCAL_ROUTE_ONLY,
   SendTooLargeError,
   SETUP_ENDPOINT_CHANGED,
@@ -117,10 +140,7 @@ export {
   type ProvedRoute,
   type SetupEndpointCheck,
   type ClientOptions,
-  type ConnectOptions,
-  type ConnectionSettings,
   type FileReadOptions,
-  type OutgoingAttachment,
   type SendMode,
   type SendOptions,
 } from "./client.ts";
@@ -142,9 +162,11 @@ export {
   USER_TEMPLATES,
   type MemoryItem,
 } from "./memory-items.ts";
-export { type BotVoice, type BotVoiceAnswer, type VoiceHook } from "./voice.ts";
 export * from "./start-tasks.ts";
 export * from "./guides.ts";
 export * from "./guide-text.ts";
 export * from "./gateway-version.ts";
+export * from "./nothing-new.ts";
 export * from "./notifications.ts";
+export * from "./claude-code.ts";
+export * from "./drafts.ts";

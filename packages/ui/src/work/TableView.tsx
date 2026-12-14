@@ -17,7 +17,8 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
-import { copyText } from "../clipboard.ts";
+import { CopyFace, useCopied } from "../copied.tsx";
+import { htmlTable } from "../rich-copy.ts";
 import { ArrowDownIcon, ArrowUpIcon, CopyIcon, SearchIcon } from "../icons.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
 import type { Table } from "./table.ts";
@@ -92,9 +93,12 @@ export function TableView({
   const fieldRef = useRef<HTMLInputElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
   /** The sides the table can still be scrolled toward: each has a fade, so a cut column reads as more. */
   const [more, setMore] = useState({ left: false, right: false });
   const dragging = useRef(false);
+  /** An Escape press that cleared the range: while it is held, its repeats are the table's too. */
+  const escaping = useRef(false);
   // Each row keeps its place in the file, which keys it.
   const shown = useMemo(() => {
     const place = new Map(body.map((cells, at) => [cells, at]));
@@ -193,20 +197,72 @@ export function TableView({
     // Scrolled into view clear of the fades and the heading (the table's scroll padding).
     element?.scrollIntoView({ block: "nearest", inline: "nearest" });
   };
+  // The range's bar is held at the foot of the view while the table goes on below it (its CSS):
+  // when it stands over the range's last row, that row is brought up clear of it, by the table's
+  // own scroll first and then the pane's, each only as far as the row stays below the headings.
+  // A last row out of the table's sight is left there.
+  useLayoutEffect(() => {
+    const bar = barRef.current;
+    const box = scrollRef.current;
+    if (!range || !bar || !box) return;
+    const last = box.querySelector<HTMLElement>(
+      `[data-cell="${rectOf(range).bottom}:${range.focus.column}"]`,
+    );
+    if (!last || last.getBoundingClientRect().top >= box.getBoundingClientRect().bottom) return;
+    const under = () => last.getBoundingClientRect().bottom + 8 - bar.getBoundingClientRect().top;
+    if (under() <= 0) return;
+    // The headings stay at the table's top as it scrolls: the row goes no higher than under them.
+    const heading = box.querySelector("thead")?.getBoundingClientRect();
+    const roomInBox = last.getBoundingClientRect().top - (heading?.bottom ?? 0);
+    box.scrollTop += Math.max(0, Math.min(under(), roomInBox));
+    for (let pane = bar.parentElement; pane && under() > 0; pane = pane.parentElement) {
+      if (!/auto|scroll/.test(getComputedStyle(pane).overflowY)) continue;
+      // The bar may stand somewhere else once the pane has moved (held, or back in its place):
+      // measured again until the row is clear or the pane goes no further.
+      for (let step = 0; step < 3 && under() > 0; step += 1) {
+        const room =
+          last.getBoundingClientRect().top -
+          pane.getBoundingClientRect().top -
+          (heading?.height ?? 0);
+        const before = pane.scrollTop;
+        pane.scrollTop += Math.max(0, Math.min(under(), room));
+        if (pane.scrollTop === before) break;
+      }
+    }
+  }, [range]);
   const select = (next: CellRange | null) => {
     setRange(next);
     setSaid(next ? `${rangeWords(next)} selected` : "");
   };
 
-  const write = async (copied: string, done: string) => {
-    const result = await copyText(copied);
+  // Each Copy shows its own check: the table's, after a choice from its menu, and the range's.
+  const tableCopy = useCopied();
+  const cellsCopy = useCopied();
+  const write = async (
+    via: ReturnType<typeof useCopied>,
+    copied: string,
+    done: string,
+    html?: string | null,
+  ) => {
+    const result = await via.copy(copied, html);
     setSaid(result === "copied" ? done : "Couldn't copy.");
   };
   const copyRange = () => {
     if (!range) return;
     const { top, bottom, left, right } = rectOf(range);
     if (tooManyCells(bottom - top + 1, right - left + 1)) return setSaid(TOO_MANY_CELLS);
-    void write(rangeText(shownRows, range), `Copied ${rangeWords(range)}`);
+    // Beside the tab-separated text, the same cells as a table, so they paste as one.
+    void write(
+      cellsCopy,
+      rangeText(shownRows, range),
+      `Copied ${rangeWords(range)}`,
+      htmlTable(
+        null,
+        shownRows
+          .slice(top, bottom + 1)
+          .map((row) => Array.from({ length: right - left + 1 }, (_, at) => row[left + at] ?? "")),
+      ),
+    );
   };
   // "Ask about this" (#1370): the selected cells as a passage above the message field, where the
   // reader offers it.
@@ -214,8 +270,9 @@ export function TableView({
   // At the bound, the sentence that says so, for the range it was said for: any other range,
   // however it was made, drops it.
   const [askNote, setAskNote] = useState<{ range: CellRange; words: string } | null>(null);
+  /** Whether the range made a passage to quote: blank cells under blank headings make none. */
   const askRange = () => {
-    if (!range || !askCells) return;
+    if (!range || !askCells) return false;
     const quote = cellsQuote({
       title: askCells.title,
       sheet,
@@ -225,17 +282,23 @@ export function TableView({
       filtered: query !== "",
       sorted: sort !== null,
     });
-    if (!quote) return;
+    if (!quote) return false;
     const result = askCells.ask(quote);
     if (result === "full") setAskNote({ range, words: ASK_WORDS.full });
     else if (result === "added") select(null);
+    return true;
   };
   const copyMarkdown = () => {
     if (tooManyCells(shownRows.length + 1, width)) return setSaid(TOO_MANY_CELLS);
-    void write(markdownTable(head, shownRows), "Copied as Markdown table");
+    void write(
+      tableCopy,
+      markdownTable(head, shownRows),
+      "Copied as Markdown table",
+      htmlTable(head, shownRows),
+    );
   };
   const copyCsv = () => {
-    if (text !== null) void write(text, "Copied as CSV");
+    if (text !== null) void write(tableCopy, text, "Copied as CSV");
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTableElement>) => {
@@ -251,10 +314,9 @@ export function TableView({
       return;
     }
     if (command && !event.altKey && !event.shiftKey && key.toLowerCase() === "l") {
-      if (!range || !askCells) return;
-      // Here it quotes the cells, before the window's ⌘L would paste a text selection.
-      event.preventDefault();
-      askRange();
+      // Here it quotes the cells, before the window's ⌘L would paste a text selection. A range
+      // with nothing to quote leaves the key to the reader (`ask-about-this.tsx`).
+      if (askRange()) event.preventDefault();
       return;
     }
     if (command && !event.altKey && !event.shiftKey && key.toLowerCase() === "c") {
@@ -264,9 +326,18 @@ export function TableView({
       return;
     }
     if (key === "Escape") {
+      // A held Escape that cleared the range repeats on the cell: those repeats go no further
+      // (no Back, no window given back) until it is let go and pressed again.
+      if (event.repeat && escaping.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      escaping.current = false;
       if (!range) return;
       event.preventDefault();
       event.stopPropagation();
+      escaping.current = true;
       select(null);
       return;
     }
@@ -385,52 +456,57 @@ export function TableView({
             spellCheck={false}
           />
         </label>
-        <div className="seg table-seen" role="tablist" aria-label="See as">
-          {(["table", "chart"] as const).map((each) => (
+        {/* What is seen and what is copied, together: wrapped, they take a row of their own. */}
+        <div className="table-tools">
+          <div className="seg table-seen" role="tablist" aria-label="See as">
+            {(["table", "chart"] as const).map((each) => (
+              <button
+                key={each}
+                ref={each === "table" ? tableTabRef : undefined}
+                type="button"
+                role="tab"
+                aria-selected={seen === each}
+                onClick={() => setSeen(each)}
+                data-testid={`table-seen-${each}`}
+              >
+                {each === "table" ? "Table" : "Chart"}
+              </button>
+            ))}
+          </div>
+          <span className="table-count" role="status" aria-live="polite">
+            {rowCount(shown.length, body.length, query !== "", partial)}
+          </span>
+          <div className="table-copy">
+            {/* Named by its words, so it is never taken for the reader's Copy of the file's text. */}
             <button
-              key={each}
-              ref={each === "table" ? tableTabRef : undefined}
               type="button"
-              role="tab"
-              aria-selected={seen === each}
-              onClick={() => setSeen(each)}
-              data-testid={`table-seen-${each}`}
-            >
-              {each === "table" ? "Table" : "Chart"}
-            </button>
-          ))}
-        </div>
-        <span className="table-count" role="status" aria-live="polite">
-          {rowCount(shown.length, body.length, query !== "", partial)}
-        </span>
-        <div className="table-copy">
-          <button
-            type="button"
-            className="icon-button"
-            data-variant="quiet"
-            aria-label="Copy table"
-            title="Copy table"
-            aria-haspopup="menu"
-            aria-expanded={menu !== null}
-            onClick={(event) => {
-              const from = event.currentTarget;
-              setMenu((now) => (now ? null : from));
-            }}
-          >
-            <CopyIcon />
-          </button>
-          {menu && (
-            <Menu
-              label="Copy table"
-              className="table-copy-menu"
-              trigger={menu}
-              entries={copyEntries}
-              onClose={(refocus) => {
-                if (refocus) menu.focus();
-                setMenu(null);
+              className="button"
+              data-size="sm"
+              aria-haspopup="menu"
+              aria-expanded={menu !== null}
+              onClick={(event) => {
+                const from = event.currentTarget;
+                setMenu((now) => (now ? null : from));
               }}
-            />
-          )}
+            >
+              <CopyFace copied={tableCopy.copied}>
+                <CopyIcon />
+              </CopyFace>
+              Copy table
+            </button>
+            {menu && (
+              <Menu
+                label="Copy table"
+                className="table-copy-menu"
+                trigger={menu}
+                entries={copyEntries}
+                onClose={(refocus) => {
+                  if (refocus) menu.focus();
+                  setMenu(null);
+                }}
+              />
+            )}
+          </div>
         </div>
       </div>
       {seen === "chart" && (
@@ -461,6 +537,9 @@ export function TableView({
               aria-multiselectable="true"
               aria-label={name}
               onKeyDown={onKeyDown}
+              onKeyUp={(event) => {
+                if (event.key === "Escape") escaping.current = false;
+              }}
               data-selecting={range !== null || undefined}
             >
               <thead>
@@ -518,7 +597,7 @@ export function TableView({
             {shown.length === 0 && query !== "" && (
               <p className="table-none" data-testid="table-none">
                 {NO_ROWS}
-                <button type="button" className="link-button" onClick={clear}>
+                <button type="button" className="button" data-size="sm" onClick={clear}>
                   Clear filter
                 </button>
               </p>
@@ -526,10 +605,24 @@ export function TableView({
           </div>
         </div>
         {range && (
-          <div className="table-selection" data-testid="table-selection">
+          <div className="table-selection" data-testid="table-selection" ref={barRef}>
             <span>{sizeWords}</span>
-            <button type="button" className="button" onClick={copyRange}>
-              Copy cells
+            <button
+              type="button"
+              className="button"
+              onClick={copyRange}
+              onKeyDown={(event) => {
+                // Escape here ends the range, as in the table, with focus back on the active cell;
+                // the reader's own Escape waits for the next press.
+                if (event.key !== "Escape") return;
+                event.preventDefault();
+                event.stopPropagation();
+                escaping.current = true;
+                select(null);
+                moveTo(here);
+              }}
+            >
+              <CopyFace copied={cellsCopy.copied}>Copy cells</CopyFace>
             </button>
             {askCells && (
               <button

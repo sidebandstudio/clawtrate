@@ -1,5 +1,6 @@
 import { readModelConfig, readModelDefaults, validDefaultsAnswer } from "./accounts.ts";
 import { cutText } from "./bounds.ts";
+import { readFastMode } from "./fast-mode.ts";
 import { asRecord } from "./mapping.ts";
 
 const str = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value : null);
@@ -18,8 +19,12 @@ export function profileSettings(answer: unknown, botId: string) {
   const agents = asRecord(asRecord(config)?.agents);
   const bot = asRecord(asRecord(agents?.entries)?.[botId]);
   const defaults = readModelDefaults(config);
+  const ownModel = readModelConfig(bot?.model).primary;
   return {
-    model: profileText(readModelConfig(bot?.model).primary ?? defaults.primary ?? "", 512),
+    model: profileText(ownModel ?? defaults.primary ?? "", 512),
+    hasOwnModel: ownModel !== null,
+    fast: readFastMode(bot?.fastModeDefault),
+    gatewayFast: defaults.fast ?? null,
     effort: profileText(
       str(bot?.thinkingDefault) ?? str(bot?.reasoningDefault) ?? defaults.thinking ?? "",
       128,

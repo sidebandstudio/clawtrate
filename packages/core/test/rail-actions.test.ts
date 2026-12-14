@@ -5,10 +5,10 @@ import { describe, expect, it } from "vitest";
 import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
 import {
   ClawtrateClient,
-  CONNECTION_CHANGED,
   CONNECTION_CHANGED_AFTER_SEND,
   MAX_DEFERRED_STOPS,
 } from "../src/client.ts";
+import { CONNECTION_CHANGED } from "../src/failure-words.ts";
 import { gatewayStamp, type GatewayStamp } from "../src/types.ts";
 import { INTERACTIVE_SCOPES, READ_SCOPES } from "../src/scopes.ts";
 import { SIDEBAR_PREF_KEY } from "../src/sidebar.ts";
@@ -384,6 +384,31 @@ describe("the rail's actions through the client", () => {
     await client.disconnect();
     expect(await outcome).toBe("refused");
     expect(gateway.calls("sessions.patch")).toEqual([]);
+  });
+
+  it("F-016: the bridge keeps a section choice's write conditions and accepts legacy moves", () => {
+    const command = (fields: Record<string, unknown>) => ({
+      type: "changeSidebar",
+      base: null,
+      change: { op: "section", botId: "pip", ...fields },
+    });
+    for (const fields of [
+      { section: "Planning" },
+      { section: null },
+      { section: "Planning", requireExisting: true },
+      { section: null, fromSection: "Planning" },
+    ])
+      expect(parseBridgeCommand(command(fields))).toEqual(command(fields));
+    expect(parseBridgeCommand(command({ section: null, fromSection: "  Planning  " }))).toEqual(
+      command({ section: null, fromSection: "Planning" }),
+    );
+    for (const fields of [
+      { section: "Planning", requireExisting: "yes" },
+      { section: null, requireExisting: true },
+      { section: null, fromSection: 5 },
+      { section: null, fromSection: "  " },
+    ])
+      expect(() => parseBridgeCommand(command(fields))).toThrow();
   });
 
   it("the bridge checks each command's fields and answers a new task's key", async () => {

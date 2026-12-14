@@ -7,7 +7,8 @@ import { ChevronIcon } from "./icons.tsx";
  * Clawtrate's words, never the person's bubble, with the event's text one step away, as text.
  * The gateway wrote the row, but not its words: any client with write access, a bot through its
  * scheduler tool, a command's output or a plugin chooses them. So the text never shows without
- * saying it isn't the gateway's or Clawtrate's own.
+ * saying it isn't the gateway's or Clawtrate's own, except the gateway's own notice that a task
+ * changed (`sessionNotice`), which says it is.
  */
 export function GatewayEventLine({ item }: { item: TranscriptItem }) {
   const [line, event] = item.blocks.map((block) => (block.kind === "text" ? block.text : ""));
@@ -22,7 +23,9 @@ export function GatewayEventLine({ item }: { item: TranscriptItem }) {
           <ChevronIcon className="chevron" />
         </summary>
         <div className="card event-body">
-          <p className="gateway-event-note">{GATEWAY_EVENT_WORDS.attribution}</p>
+          <p className="gateway-event-note">
+            {item.sessionNotice ? GATEWAY_EVENT_WORDS.notice : GATEWAY_EVENT_WORDS.attribution}
+          </p>
           <p className="gateway-event-text">{event}</p>
         </div>
       </details>

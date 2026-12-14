@@ -34,7 +34,7 @@ import {
   valueColumns,
   valueWords,
 } from "../src/work/chart.ts";
-import { ChartDrawing } from "../src/work/TableChart.tsx";
+import { ChartDrawing, TableChart } from "../src/work/TableChart.tsx";
 
 const LOG = [
   ["leg", "stop", "km", "climb_m", "surface"],
@@ -380,5 +380,29 @@ describe("#1370 F-640: what the review held", () => {
     const points = geometry.lines[0]!.points;
     expect(points).toHaveLength(31);
     expect(points.every((point) => point.alone)).toBe(true);
+  });
+});
+
+describe("#1370 F-640: what the chart's choices are called", () => {
+  it("F-640: the column the bars or the line go by is named by its axis, starting with the word shown; the columns of values are named as values", () => {
+    const kinds = columnKinds(body, 5);
+    const choices = (choice: ReturnType<typeof firstChoice>) =>
+      renderToStaticMarkup(
+        createElement(TableChart, {
+          head,
+          rows: body,
+          kinds,
+          choice,
+          onChoice: () => {},
+          name: "log.csv",
+        }),
+      );
+    const bars = choices(firstChoice(kinds));
+    expect(bars).toMatch(/<span>By<\/span><select aria-label="By category"/);
+    expect(bars).toContain('role="group" aria-label="Values drawn"');
+    expect(bars).toMatch(/aria-pressed="true" aria-label="km values">km<\/button>/);
+    expect(bars).toMatch(/aria-pressed="false" aria-label="climb_m values">climb_m<\/button>/);
+    const line = choices(choiceForKind(kinds, firstChoice(kinds)!, "line"));
+    expect(line).toMatch(/<span>Along<\/span><select aria-label="Along the horizontal axis"/);
   });
 });

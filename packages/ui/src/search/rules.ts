@@ -4,6 +4,7 @@
 // iPhone's search screen both read them from here.
 
 import type { Bot, ClawtrateState, MessageHit, MessageSearch, Transcript } from "@clawtrate/core";
+import { machineName } from "../format.ts";
 import { messageOf } from "../message-words.ts";
 import { plural, type IndexedLink } from "./match.ts";
 
@@ -36,14 +37,35 @@ export const SEARCH_WORDS = {
   nothing: (query: string) => `No results for “${query}”.`,
   notConnected: (sources: string, gateway: string) =>
     `${sources} weren't searched: ${gateway} isn't connected.`,
+  /** On the engine: a bot's files not searched, as the connection's folder read didn't finish. */
+  filesUnsent: (bot: string) =>
+    `${bot}'s files weren't searched. Clawtrate was waiting for another folder.`,
+  /** On the engine, offline: the machine by its name, never its address. */
+  notConnectedOn: (on: string) =>
+    `Messages and files weren't searched. Clawtrate isn't connected to ${on}.`,
+  placeholder: "Search bots, tasks, messages, files, links, routines and settings",
+  /** On the engine, which can't search routines yet (`asksRoutines`). */
+  placeholderOnEngine: "Search bots, tasks, messages, files, links and settings",
   botsStale: "Couldn't load the gateway's bots. Showing the bots loaded before.",
+  /** On the engine, the machine whose bots couldn't be loaded. */
+  botsStaleOn: (on: string) => `Couldn't load the bots on ${on}. Showing the ones loaded before.`,
   tasksStale: "Couldn't load the task list. Titles in the tasks loaded before.",
   botsStaleStatus: "Couldn't load the gateway's bots. Searched the bots loaded before.",
+  botsStaleStatusOn: (on: string) =>
+    `Couldn't load the bots on ${on}. Searched the ones loaded before.`,
   tasksStaleStatus: "Couldn't load the task list. Searched the titles of the tasks loaded before.",
   opening: "Opening…",
   openLatest: "Open the task at its latest",
   loadFailed: (why: string) => `Couldn't load this conversation: ${why}.`,
 } as const;
+
+/**
+ * Whether a search asks for routines: not on the engine, which can't search them yet, so there
+ * it has no request, group, retry or words of its own (#2523). Told by the connection alone,
+ * never by a refusal. A routine's messages in a task are still found among the messages.
+ */
+export const asksRoutines = (connection: { engine?: true | undefined }) =>
+  connection.engine !== true;
 
 /**
  * What a message reply says it left out, as lines: they change what its results mean, so they
@@ -59,17 +81,18 @@ export function replyFlags(reply: Pick<MessageSearch, "indexing" | "archivedExcl
   ];
 }
 
+/** `where`: on the engine, the machine asked ("this Mac"); a gateway is "the gateway". */
 export class Deadline extends Error {
-  constructor() {
-    super("the gateway didn't answer in 8 seconds");
+  constructor(where = "the gateway") {
+    super(`${where} didn't answer in 8 seconds`);
   }
 }
 
 export const reason = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export function withDeadline<T>(promise: Promise<T>): Promise<T> {
+export function withDeadline<T>(promise: Promise<T>, where?: string): Promise<T> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Deadline()), DEADLINE_MS);
+    const timer = setTimeout(() => reject(new Deadline(where)), DEADLINE_MS);
     promise.then(
       (value) => {
         clearTimeout(timer);
@@ -366,6 +389,8 @@ export function openingOutcome(
   botName: (id: string) => string,
   open: OpeningHit,
   drawn: (transcript: Transcript) => Transcript,
+  /** On the engine, the machine the history was asked of. */
+  where = "the gateway",
 ): OpeningOutcome | null {
   const transcript = state.transcripts[open.key];
   if (!transcript || transcript.status === "loading") return null;
@@ -374,7 +399,7 @@ export function openingOutcome(
   if (transcript.status === "error")
     return {
       status: "failed",
-      line: SEARCH_WORDS.loadFailed(transcript.error ?? "the gateway refused"),
+      line: SEARCH_WORDS.loadFailed(transcript.error ?? `${where} refused`),
     };
   // The history read for this hit's own task, holding the message: only then does it open.
   if (transcript.sessionKey === open.key && messageOf(drawn(transcript), open.messageId))
@@ -454,6 +479,8 @@ export function searchStatus(at: {
   connected: boolean;
   notSearched: string | null;
   gatewayName: string;
+  /** On the engine, the machine searched. */
+  where?: string | undefined;
 }): string[] {
   if (!at.query) return [];
   const found = at.groups.reduce((sum, group) => sum + group.count, 0);
@@ -467,7 +494,11 @@ export function searchStatus(at: {
         group.count > 0
           ? []
           : group.id === "bots"
-            ? [SEARCH_WORDS.botsStaleStatus]
+            ? [
+                at.where === undefined
+                  ? SEARCH_WORDS.botsStaleStatus
+                  : SEARCH_WORDS.botsStaleStatusOn(at.where),
+              ]
             : group.id === "tasks"
               ? [SEARCH_WORDS.tasksStaleStatus]
               : [],
@@ -483,7 +514,9 @@ export function searchStatus(at: {
     ...stale,
     at.connected || at.notSearched === null
       ? ""
-      : SEARCH_WORDS.notConnected(at.notSearched, at.gatewayName),
+      : at.where === undefined
+        ? SEARCH_WORDS.notConnected(at.notSearched, at.gatewayName)
+        : SEARCH_WORDS.notConnectedOn(at.where),
   ].filter(Boolean);
 }
 
@@ -511,3 +544,14 @@ export function announcement(drawn: readonly GroupFacts[], status: readonly stri
     .filter(Boolean)
     .join(" ");
 }
+
+/**
+ * Where the palette searches, as its lines name it: on the engine, the machine by its name ("your
+ * machine" until it gives one), from the host's own mode before the engine's first welcome too;
+ * undefined for a gateway.
+ */
+export const searchPlace = (
+  connection: { engine?: true | undefined; computer?: string | undefined },
+  hostOnEngine: boolean,
+): string | undefined =>
+  connection.engine === true || hostOnEngine ? machineName(connection) : undefined;

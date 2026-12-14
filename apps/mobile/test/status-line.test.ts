@@ -1,51 +1,44 @@
-// The status line on iPhone while a bot works (#55): rendered, the real chat over the real core
-// client and bridge session, against the in-memory gateway core's own tests use, as in
-// long-chat.test.ts; and the line alone, with the app's state, Reduce Motion and the native
+// The status line on iPhone while a bot works (#55): rendered, the real chat over a real engine in
+// this process, its agent's turn going on one step at a time as the test says
+// (fixtures/engine-chat.ts); and the line alone, with the app's state, Reduce Motion and the native
 // driver's loops in the test's hands. The avatar is a host element that keeps its props. Every
 // name and text is invented.
 
 import {
-  AttachmentStore,
   activeRun,
-  createBridgeSession,
   emptyActivity,
   newRun,
-  type BridgeCommand,
   type Bot,
   type Run,
   type Task,
   type Transcript,
 } from "@clawtrate/core";
-import { createElement, useSyncExternalStore, type ReactElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  agentEvent,
-  grantingGateway,
-  KEY,
-  openTask,
-} from "../../../packages/core/test/client-harness.ts";
-import { deferred, memoryStorage, sleep, until } from "../../../packages/core/test/fake-gateway.ts";
 import { statusLineFor } from "../../../packages/ui/src/live.ts";
-import { createAttached } from "../src/attached.ts";
-import { historyStamps } from "../src/bot-files.ts";
+import {
+  chatScreen,
+  drawOver,
+  engineChat,
+  paced,
+  PAUSE,
+  type ScriptStep,
+} from "./fixtures/engine-chat.ts";
+import { deferred, sleep, until } from "./fixtures/waits.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { StatusLine, useRunAnnouncement } from "../src/components/StatusLine.tsx";
 import { StateMark } from "../src/components/StateMark.tsx";
 import { useInFront } from "../src/components/motion.ts";
-import { PROTECTED_BAND } from "../src/components/Top.tsx";
-import { createDrafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
-import { scrollToShow } from "../src/presentation/status-line.ts";
 import { summarize } from "../src/presentation/summary.ts";
-import { RuntimeContext, type Runtime } from "../src/runtime.ts";
-import { Chat } from "../src/screens/Chat.tsx";
-import { S, ThemeContext, themeFor } from "../src/theme/index.ts";
+import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { LIGHT } from "../src/theme/tokens.ts";
 import { runningWords, type Link, type RunningLine } from "../src/transcript.ts";
 
 const native = vi.hoisted(() => ({
+  window: { width: 390, height: 844, fontScale: 1, scale: 3 },
   announced: [] as string[],
   /** The app's state as iOS reports it, and who listens for its changes. */
   app: "active",
@@ -66,6 +59,7 @@ const native = vi.hoisted(() => ({
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
+  const motion = (await import("./animated-native.ts")).animatedNative();
   return {
     View: "View",
     Text: "Text",
@@ -75,9 +69,9 @@ vi.mock("react-native", async () => {
     TextInput: forwardRef<unknown, object>((props, ref) =>
       createElement("TextInput", { ...props, ref }),
     ),
-    KeyboardAvoidingView: "KeyboardAvoidingView",
+    Keyboard: { addListener: () => ({ remove: () => {} }), metrics: () => undefined },
     Linking: { openURL: async () => {} },
-    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
+    useWindowDimensions: () => native.window,
     ActionSheetIOS: { showActionSheetWithOptions: () => {}, dismissActionSheet: () => {} },
     AppState: {
       get currentState() {
@@ -89,6 +83,7 @@ vi.mock("react-native", async () => {
       },
     },
     AccessibilityInfo: {
+      ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
       sendAccessibilityEvent: () => {},
       addEventListener: (_: string, listener: (on: boolean) => void) => {
@@ -99,26 +94,17 @@ vi.mock("react-native", async () => {
       setAccessibilityFocus: (node: number) => native.focused.push(node),
     },
     findNodeHandle: (view: { handle?: number } | null) => view?.handle ?? null,
+    Easing: motion.Easing,
     Animated: {
-      Value: class {
-        value: number;
-        constructor(value: number) {
-          this.value = value;
-        }
-        setValue(value: number) {
-          this.value = value;
-        }
-      },
+      ...motion.Animated,
       View: "Animated.View",
       add: () => ({}),
       multiply: () => ({}),
-      timing: () => ({}),
       loop: () => ({
         start: () => (native.loops += 1),
         stop: () => (native.loops -= 1),
       }),
     },
-    Easing: { linear: (t: number) => t },
   };
 });
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
@@ -146,6 +132,7 @@ vi.mock("../src/host/index.ts", () => ({
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 beforeEach(() => {
+  native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
   native.announced = [];
   native.app = "active";
   native.appListeners.clear();
@@ -173,7 +160,7 @@ const BOT: Bot = {
   isDefault: false,
 };
 const TASK: Task = {
-  key: KEY,
+  key: "agent:otto:disk-space",
   botId: "otto",
   sessionId: null,
   title: "Disk space",
@@ -182,25 +169,37 @@ const TASK: Task = {
   status: "idle",
   unread: false,
 };
-const user = (id: string, seq: number, content: string) => ({
-  role: "user",
-  content,
-  timestamp: AT + seq * 1000,
-  __openclaw: { id, seq },
-});
-const assistant = (id: string, seq: number, content: unknown[]) => ({
-  role: "assistant",
-  content,
-  timestamp: AT + seq * 1000,
-  __openclaw: { id, seq, runId: "run-0" },
-});
-/** Your question, and the bot's turn so far: two commands, the second one's row not yet there. */
-const HISTORY = [
-  user("u1", 1, "Is the disk full?"),
-  assistant("a1", 2, [
-    { type: "toolCall", id: "c1", name: "exec", arguments: { command: "du -sh /srv" } },
-  ]),
+const KEY = TASK.key;
+const ASK = "Is the disk full?";
+const REPLY = "It is 91% full.";
+/** The bot's turn: it thinks, runs a command, says the answer and ends, stopping at each pause. */
+const TURN: ScriptStep[] = [
+  PAUSE,
+  { type: "work", id: "c1", kind: "command", title: "du -sh /srv", status: "running" },
+  PAUSE,
+  { type: "work", id: "c1", kind: "command", title: "du -sh /srv", status: "completed" },
+  { type: "say", pieces: [REPLY] },
+  PAUSE,
 ];
+/** The turn's action `id` is shown, with `status` when given. */
+const ran = (id: string, status?: string) => (transcript: Transcript) =>
+  transcript.runs
+    .at(-1)
+    ?.steps.some(
+      (each) => each.toolCallId === id && (status === undefined || each.status === status),
+    ) === true;
+/** The turn's reply says `text`, live or as its message. */
+const said = (text: string) => (transcript: Transcript) =>
+  transcript.runs.at(-1)?.text === text ||
+  transcript.items.some(
+    (item) =>
+      item.role === "assistant" &&
+      item.blocks.some((block) => block.kind === "text" && block.text === text),
+  );
+/** The turn ended. */
+const ended = (transcript: Transcript) => transcript.runs.at(-1)?.state === "completed";
+/** An earlier turn, answered whole, so the chat has something to scroll. */
+const EARLIER: ScriptStep[] = [{ type: "say", pieces: ["Hi."] }];
 
 const createNodeMock = (element: ReactElement) => {
   if (element.type === "View" || element.type === "Pressable") {
@@ -240,61 +239,60 @@ function laidOutAbove(node: ReactTestInstance): ReactTestInstance {
   return at;
 }
 
-/** The chat open on a task with this history and bot, its gateway's run started as `start` says. */
-async function opened(history: unknown[] = HISTORY, start = true, bot: Bot = BOT) {
-  const gateway = grantingGateway();
-  gateway.handlers["chat.history"] = () => ({ messages: history, hasMore: false });
-  const { client } = await openTask({ gateway });
-  const secrets = createSecrets();
-  const session = createBridgeSession(client);
-  const runtime = {
-    client,
-    send: (command: BridgeCommand) => session.apply(command),
-    redact: secrets.redact,
-    readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
-    drafts: createDrafts(memoryStorage(), client.store),
-    attached: createAttached(new AttachmentStore({ newId: () => "file" }), {
-      read: async () => "",
-      remove: () => {},
-    }),
-  } as unknown as Runtime;
-  function Live() {
-    const state = useSyncExternalStore(client.store.subscribe, client.store.get);
-    return createElement(Chat, {
-      state,
-      bot,
-      task: TASK,
-      now: AT + 600_000,
-      onBack: () => {},
-      onRead: () => {},
+/**
+ * The chat open on an engine's task, its bot named by the engine or drawn as `bot`, its agent
+ * playing `turn` for your message. With `start`, the message has gone and its turn waits at its
+ * first pause: the bot thinks.
+ */
+async function opened(
+  options: { turn?: ScriptStep[]; start?: boolean; bot?: Bot; earlier?: boolean } = {},
+) {
+  const pace = paced();
+  const turns = [options.turn ?? TURN];
+  const chat = await engineChat(options.earlier ? [EARLIER, ...turns] : turns, {
+    agent: { clock: pace.clock },
+  });
+  const transcript = () => chat.me.client.state.transcripts[chat.key]!;
+  const send = (text: string) =>
+    chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text,
+      mode: "auto",
+      attachmentIds: [],
     });
+  if (options.earlier) {
+    await send("Hello");
+    await until(() => transcript().runs[0]?.state === "completed");
   }
+  const secrets = createSecrets();
+  const runtime = chat.runtime({ redact: secrets.redact });
+  const screen = chatScreen(chat, {
+    now: AT + 600_000,
+    ...(options.bot ? { bot: options.bot } : {}),
+  });
   /** Another chat on the same task, opened now. */
-  const draw = async () => {
-    let drawn!: ReactTestRenderer;
-    await act(async () => {
-      drawn = create(
-        createElement(
-          RuntimeContext.Provider,
-          { value: runtime },
-          createElement(ThemeContext.Provider, { value: themeFor("light") }, createElement(Live)),
-        ),
-        { createNodeMock },
-      );
-    });
-    return drawn;
-  };
+  const draw = () => drawOver(chat, screen, { runtime, createNodeMock });
   const renderer = await draw();
-  let seq = 0;
-  /** The run says what it did. */
-  const emit = (kind: string, data: Record<string, unknown>) =>
+  /** Your message goes through the session, and its turn waits at its first pause. */
+  const start = () =>
     act(async () => {
-      gateway.emit("agent", agentEvent(RUN, (seq += 1), kind, data, KEY));
+      const runs = transcript().runs.length;
+      await send(ASK);
+      await until(
+        () => transcript().runs.length > runs && transcript().runs.at(-1)!.state === "running",
+      );
       await sleep(20);
     });
-  if (start) await emit("lifecycle", { phase: "start" });
-  const transcript = () => client.store.get().transcripts[KEY]!;
-  return { client, gateway, renderer, emit, transcript, draw, secrets };
+  /** The turn goes on to its next pause, or to its end, until the phone shows its last event. */
+  const step = (shown: (transcript: Transcript) => boolean) =>
+    act(async () => {
+      await pace.next();
+      await until(() => shown(transcript()));
+      await sleep(20);
+    });
+  if (options.start !== false) await start();
+  return { chat, renderer, step, start, transcript, draw, secrets };
 }
 
 /**
@@ -309,14 +307,12 @@ async function lay(
 ) {
   const scroller = one(renderer, "transcript");
   const lineRow = laidOutAbove(one(renderer, "running"));
-  const body = laidOutAbove(lineRow);
   await act(async () => {
     scroller.props.onLayout(layout(0, 600));
     scroller.props.onContentSizeChange(390, 3_000);
-    body.props.onLayout(layout(60, 2_940));
     for (const [id, y] of Object.entries(rows))
-      laidOutAbove(one(renderer, id)).props.onLayout(layout(y, 60));
-    lineRow.props.onLayout(layout(line, 44));
+      laidOutAbove(one(renderer, id)).props.onLayout(layout(60 + y, 60));
+    lineRow.props.onLayout(layout(60 + line, 44));
     scroller.props.onScroll({
       nativeEvent: {
         contentOffset: { x: 0, y: top },
@@ -328,60 +324,47 @@ async function lay(
   await act(() => sleep(5));
 }
 
-/** The chat reports a scroll to `y`, 600 points tall over `content`. */
-const scrollEvent = (renderer: ReactTestRenderer, y: number, content = 3_000) =>
-  act(async () =>
-    one(renderer, "transcript").props.onScroll({
-      nativeEvent: {
-        contentOffset: { x: 0, y },
-        contentSize: { width: 390, height: content },
-        layoutMeasurement: { width: 390, height: 600 },
-      },
-    }),
-  );
 /** A credential this device holds, long enough that a phrase shortens it. */
 const CREDENTIAL = "device-token-7f3a9c2e5b8d1f4a6c0e9b7d3a5f8c1e2b4d6f8a0c";
 
 describe("#55: the status line while a bot works", () => {
-  it("F-081 F-083 F-085: right after a send, before the gateway answers, the line shows the bot's avatar thinking and the phrase Thinking, with no bot name in front", async () => {
-    const { client, gateway, renderer } = await opened([user("u0", 1, "Hello")], false);
-    // The gateway takes the message and says nothing yet.
-    const answer = deferred<unknown>();
-    gateway.handlers["chat.send"] = () => answer.promise;
+  it("F-081 F-083 F-085: once the engine has the send, before its agent says anything, the line shows the bot's avatar thinking and the phrase Thinking, with no bot name in front", async () => {
+    const { chat, renderer, transcript } = await opened({ start: false });
     expect(all(renderer, "running")).toHaveLength(0);
-    await act(async () => one(renderer, "composer-field").props.onChangeText("Is the disk full?"));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(ASK));
     await act(async () => one(renderer, "send").props.onPress({ nativeEvent: {} }));
-    expect(gateway.calls("chat.send")).toHaveLength(1);
+    // The engine's run of the message, its turn waiting at its first pause: nothing said yet.
+    await act(() => until(() => transcript().runs[0]?.state === "running"));
+    expect(chat.sent("message.send")).toHaveLength(1);
+    expect(transcript().runs[0]!.steps).toEqual([]);
+    expect(transcript().runs[0]!.text).toBe("");
     expect(textOf(one(renderer, "running-text"))).toBe("Thinking");
     expect(avatarOf(renderer).props).toMatchObject({ bot: BOT, size: 28, state: "thinking" });
     expect(one(renderer, "running").props.accessibilityLabel).toBe("Otto, thinking.");
-    client.stop();
   });
 
   it("F-082 F-086 F-089: an action's running words replace Thinking with the avatar working, as the desktop says them; the line stays while bubbles and cards arrive, and leaves only as the run ends", async () => {
-    const { client, renderer, emit, transcript } = await opened();
+    const { renderer, step, transcript } = await opened();
     const desktop = () => {
       const t = transcript();
       return statusLineFor(activeRun(t)!, t, { connected: true, interactive: true }).phrase;
     };
     expect(textOf(one(renderer, "running-text"))).toBe("Thinking");
-    await emit("tool", { phase: "start", name: "exec", toolCallId: "c1", args: {} });
+    await step(ran("c1", "running"));
     expect(textOf(one(renderer, "running-text"))).toBe(desktop());
     expect(desktop()).not.toBe("Thinking");
     expect(avatarOf(renderer).props.state).toBe("working");
-    await emit("tool", { phase: "result", name: "exec", toolCallId: "c1", result: "91G\t/srv" });
-    await emit("assistant", { text: "It is 91% full.", delta: "It is 91% full." });
-    // A bubble came, and the card's call ended: the line stays, at the end.
+    await step((t) => ran("c1", "done")(t) && said(REPLY)(t));
+    // A bubble came, and the card's command ended: the line stays, at the end.
     expect(all(renderer, "running")).toHaveLength(1);
     expect(all(renderer, "turn-bot").length).toBeGreaterThan(0);
-    await emit("lifecycle", { phase: "end" });
+    await step(ended);
     await act(async () => until(() => activeRun(transcript()) === undefined));
     expect(all(renderer, "running")).toHaveLength(0);
-    client.stop();
   });
 
   it("F-084: in the chat, the line moves only while it is on screen", async () => {
-    const { client, renderer } = await opened();
+    const { renderer } = await opened();
     // Laid out below the view: still.
     await lay(renderer, 0);
     expect(avatarOf(renderer).props.animate).toBe(false);
@@ -391,175 +374,64 @@ describe("#55: the status line while a bot works", () => {
     // Scrolled away: still again.
     await lay(renderer, 1_000);
     expect(avatarOf(renderer).props.animate).toBe(false);
-    client.stop();
   });
 
-  it("F-087: a tap brings the running action's card into view by the smallest scroll without opening it; with no card to bring, the line is not a button", async () => {
-    const { client, renderer, emit } = await opened();
-    // Thinking: nothing to bring into view.
+  it("F-087 F-662: the status button opens the actions in place and keeps VoiceOver focus", async () => {
+    const { renderer, step } = await opened();
     expect(one(renderer, "running").props.accessibilityRole).toBeUndefined();
-    expect(one(renderer, "running").props.onPress).toBeUndefined();
-    await emit("tool", { phase: "start", name: "exec", toolCallId: "c1", args: {} });
-    const line = one(renderer, "running");
-    expect(line.props.accessibilityRole).toBe("button");
-    expect(line.props.accessibilityLabel).toMatch(/^Otto, working: .+\. Show the action\.$/);
-    // The card 500 points down the rows, above the view at the end.
-    await lay(renderer, 2_400, { "action-card": 500 });
+    await step(ran("c1", "running"));
+    const line = () => one(renderer, "running");
+    expect(line().props.accessibilityRole).toBe("button");
+    expect(line().props.accessibilityLabel).toMatch(/^Otto, working: .+\.$/);
+    expect(line().props.accessibilityState).toEqual({ expanded: false });
+    expect(all(renderer, "action-line")).toHaveLength(0);
     native.scrolledTo = [];
-    await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
-    expect(native.scrolledTo).toEqual([
-      { y: 60 + 500 - PROTECTED_BAND - S["space-2"], animated: true },
-    ]);
+    await act(async () => line().props.onPress({ nativeEvent: {} }));
+    expect(line().props.accessibilityState).toEqual({ expanded: true });
+    expect(all(renderer, "action-line")).toHaveLength(1);
     expect(all(renderer, "action-body")).toHaveLength(0);
-    // VoiceOver goes to the card's line, the element it stands on, once the reveal brings it in.
-    const focusedOn = () => native.views.get(native.focused.at(-1)!)?.props;
-    expect(native.focused).toEqual([]);
-    await scrollEvent(renderer, native.scrolledTo[0]!.y);
-    expect(native.focused).toHaveLength(1);
-    expect(focusedOn()).toMatchObject({
-      testID: "action-line",
-      accessibilityLabel: one(renderer, "action-line").props.accessibilityLabel,
-    });
-    // In view already: nothing moves, and VoiceOver goes there at once.
-    await lay(renderer, 400, { "action-card": 500 });
-    native.scrolledTo = [];
-    await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
     expect(native.scrolledTo).toEqual([]);
-    expect(native.focused).toHaveLength(2);
-    expect(focusedOn()?.testID).toBe("action-line");
-    client.stop();
-  });
-
-  it("F-087: a status line tap reveals and focuses the running Messaged card", async () => {
-    const args = { agentId: "marlow", message: "Check the schedule." };
-    const { client, renderer, emit } = await opened([
-      user("u1", 1, "Check with Marlow"),
-      assistant("a1", 2, [
-        { type: "toolCall", id: "c-message", name: "sessions_send", arguments: args },
-      ]),
-    ]);
-    try {
-      await emit("tool", {
-        phase: "start",
-        name: "sessions_send",
-        toolCallId: "c-message",
-        args,
-      });
-      expect(one(renderer, "running").props.accessibilityRole).toBe("button");
-      await lay(renderer, 2_400, { "messaged-card": 500 });
-      native.scrolledTo = [];
-      await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
-      expect(native.scrolledTo).toHaveLength(1);
-      await scrollEvent(renderer, native.scrolledTo[0]!.y);
-      expect(native.views.get(native.focused.at(-1)!)?.props.testID).toBe("messaged-toggle");
-    } finally {
-      client.stop();
-    }
-  });
-
-  it("F-087: focus stays with the action chosen before another action starts during the reveal", async () => {
-    const { client, renderer, emit } = await opened([
-      ...HISTORY,
-      assistant("a2", 3, [
-        { type: "toolCall", id: "c2", name: "read", arguments: { path: "notes.txt" } },
-      ]),
-    ]);
-    try {
-      await emit("tool", { phase: "start", name: "exec", toolCallId: "c1", args: {} });
-      await lay(renderer, 2_400);
-      await act(async () =>
-        laidOutAbove(all(renderer, "action-card")[0]!).props.onLayout(layout(500, 60)),
-      );
-      native.scrolledTo = [];
-      await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
-      const to = native.scrolledTo[0]!.y;
-      await emit("tool", { phase: "result", name: "exec", toolCallId: "c1", result: {} });
-      await emit("tool", {
-        phase: "start",
-        name: "read",
-        toolCallId: "c2",
-        args: { path: "notes.txt" },
-      });
-      expect(all(renderer, "action-line")).toHaveLength(2);
-      const original = all(renderer, "action-line")[0]!.props.accessibilityLabel;
-      expect(original).not.toBe(all(renderer, "action-line")[1]!.props.accessibilityLabel);
-      await scrollEvent(renderer, to);
-      expect(native.views.get(native.focused.at(-1)!)?.props.accessibilityLabel).toBe(original);
-    } finally {
-      client.stop();
-    }
-  });
-
-  it("F-087: what the reveal passes near the end, and what comes in meanwhile, doesn't pull the chat back to the end; once it settles, or the reader drags, the end is followed again", async () => {
-    const { client, renderer, emit } = await opened();
-    await emit("tool", { phase: "start", name: "exec", toolCallId: "c1", args: {} });
-    await lay(renderer, 2_400, { "action-card": 500 });
-    await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
-    native.toEnd = 0;
-    // On its way up, the scroll still reports a place near the end, and the content grows.
-    await scrollEvent(renderer, 2_380);
-    await act(async () => one(renderer, "transcript").props.onContentSizeChange(390, 3_100));
-    expect(native.toEnd).toBe(0);
-    // It settles: back at the end, what comes in is followed again.
-    await act(async () => one(renderer, "transcript").props.onMomentumScrollEnd());
-    await scrollEvent(renderer, 2_500, 3_100);
-    await act(async () => one(renderer, "transcript").props.onContentSizeChange(390, 3_200));
-    expect(native.toEnd).toBe(1);
-    // A second reveal, which the reader takes over by dragging.
-    await lay(renderer, 2_400, { "action-card": 500 });
-    await act(async () => one(renderer, "running").props.onPress({ nativeEvent: {} }));
-    await act(async () => one(renderer, "transcript").props.onScrollBeginDrag());
-    native.toEnd = 0;
-    await scrollEvent(renderer, 2_400);
-    await act(async () => one(renderer, "transcript").props.onContentSizeChange(390, 3_100));
-    expect(native.toEnd).toBe(1);
-    client.stop();
+    expect(native.focused).toEqual([]);
+    await act(async () => line().props.onPress({ nativeEvent: {} }));
+    expect(line().props.accessibilityState).toEqual({ expanded: false });
+    expect(all(renderer, "action-line")).toHaveLength(0);
   });
 
   it("scrubs a credential from the phrase before it shortens it, and from the bot's name in the label and what VoiceOver hears", async () => {
     const named = { ...BOT, name: `Otto ${CREDENTIAL}` };
-    const { client, renderer, emit, secrets } = await opened(HISTORY, false, named);
-    await act(async () => secrets.learn("connection", JSON.stringify({ token: CREDENTIAL })));
-    await emit("lifecycle", { phase: "start" });
     const query = `quarterly numbers ${CREDENTIAL} and more words after it`;
-    await emit("tool", { phase: "start", name: "web_search", toolCallId: "s1", args: { query } });
+    const { renderer, start, step, secrets } = await opened({
+      start: false,
+      bot: named,
+      turn: [PAUSE, { type: "work", id: "s1", kind: "search", title: query }, PAUSE],
+    });
+    await act(async () => secrets.learn("connection", JSON.stringify({ token: CREDENTIAL })));
+    await start();
+    await step(ran("s1"));
     const phrase = textOf(one(renderer, "running-text"));
     expect(phrase).toMatch(/^Searching the web for /);
     const label = one(renderer, "running").props.accessibilityLabel as string;
     // Not even the credential's start, which shortening would leave.
     for (const said of [phrase, label, ...native.announced])
-      expect(said).not.toContain(CREDENTIAL.slice(0, 16));
+      expect(said.includes(CREDENTIAL.slice(0, 16))).toBe(false);
     expect(label.startsWith(`Otto ${REDACTED}, working: Searching the web for `)).toBe(true);
     expect(native.announced).toEqual([`Otto ${REDACTED} is working`]);
-    client.stop();
-  });
-
-  it("after a reconnect, says what was last seen and holds still until the task has loaded again", async () => {
-    const { client, gateway, renderer } = await opened();
-    expect(textOf(one(renderer, "running-text"))).toBe("Thinking");
-    const reload = deferred<unknown>();
-    gateway.handlers["chat.history"] = () => reload.promise;
-    await act(async () => {
-      gateway.dropAll();
-      await until(() => client.store.get().connection.status !== "connected");
-      await until(() => client.store.get().connection.status === "connected");
-      await sleep(20);
-    });
-    expect(textOf(one(renderer, "running-text"))).toBe("Catching up. Last seen thinking");
-    expect(all(renderer, "running-avatar-lost")).toHaveLength(1);
-    await lay(renderer, 2_400);
-    expect(avatarOf(renderer).props.animate).toBe(false);
-    client.stop();
   });
 
   it("VoiceOver hears the run's lifecycle once for each change, as the desktop says it, and not for each action", async () => {
-    const { client, renderer, emit, draw } = await opened();
+    const { renderer, step, draw } = await opened({
+      turn: [
+        PAUSE,
+        { type: "work", id: "c1", kind: "command", title: "du -sh /srv", status: "running" },
+        { type: "work", id: "c1", kind: "command", title: "du -sh /srv", status: "completed" },
+        { type: "work", id: "c2", kind: "command", title: "df -h", status: "running" },
+        { type: "say", pieces: ["It is full."] },
+        PAUSE,
+      ],
+    });
     // The run started after the chat opened.
     expect(native.announced).toEqual(["Otto is working"]);
-    await emit("tool", { phase: "start", name: "exec", toolCallId: "c1", args: {} });
-    await emit("tool", { phase: "result", name: "exec", toolCallId: "c1", result: "91G" });
-    await emit("tool", { phase: "start", name: "exec", toolCallId: "c2", args: {} });
-    await emit("assistant", { text: "It is full.", delta: "It is full." });
+    await step((t) => ran("c2", "running")(t) && said("It is full.")(t));
     expect(native.announced).toEqual(["Otto is working"]);
     // The line is one element, by its name.
     expect(one(renderer, "running").props.accessibilityLabel).toMatch(/^Otto, working: /);
@@ -567,22 +439,70 @@ describe("#55: the status line while a bot works", () => {
     const other = await draw();
     expect(all(other, "running")).toHaveLength(1);
     expect(native.announced).toEqual(["Otto is working"]);
-    await emit("lifecycle", { phase: "end" });
+    await step(ended);
     await act(async () => until(() => native.announced.length > 1));
     await act(() => sleep(20));
     // Said once by each chat open on it.
     expect(native.announced).toEqual(["Otto is working", "Otto finished", "Otto finished"]);
-    client.stop();
   });
 
-  it("Jump to latest says the line's phrase while the run goes on", async () => {
-    const { client, renderer, emit } = await opened();
-    await emit("tool", { phase: "start", name: "exec", toolCallId: "c1", args: {} });
-    await lay(renderer, 0);
-    const phrase = textOf(one(renderer, "running-text"));
-    expect(textOf(one(renderer, "jump-to-latest"))).toBe(`${phrase} ↓`);
-    client.stop();
-  });
+  it.each([
+    { size: "standard", fontScale: 1, lines: 1, query: "winter travel deals in Spain" },
+    { size: "accessibility", fontScale: 3.2, lines: undefined, query: "winter travel" },
+  ])(
+    "F-082: Jump to latest keeps its action and the live phrase at $size text size",
+    async ({ fontScale, lines, query }) => {
+      native.window = { width: 375, height: 667, fontScale, scale: 2 };
+      const { renderer, start, step } = await opened({
+        start: false,
+        earlier: true,
+        turn: [PAUSE, { type: "work", id: "search", kind: "search", title: query }, PAUSE],
+      });
+      const scroll = one(renderer, "transcript");
+      await act(async () => {
+        scroll.props.onLayout(layout(0, 538, 375));
+        scroll.props.onContentSizeChange(375, 3000);
+        scroll.props.onScrollBeginDrag();
+        scroll.props.onScroll({
+          nativeEvent: {
+            contentOffset: { x: 0, y: 250 },
+            contentSize: { width: 375, height: 3000 },
+            layoutMeasurement: { width: 375, height: 538 },
+          },
+        });
+      });
+      const endCalls = native.toEnd;
+      const checkButton = (words: string, name: string) => {
+        const button = one(renderer, "jump-to-latest");
+        expect(button.props.accessibilityRole).toBe("button");
+        expect(button.props.accessibilityLabel).toBe(name);
+        expect(textOf(button)).toBe(`${words} ↓`);
+        const label = button.findByType("Text" as never);
+        expect(label.props.numberOfLines).toBe(lines);
+        expect(button.props.style).toMatchObject({ flexShrink: 1, minHeight: 44 });
+        return button;
+      };
+      checkButton("Jump to latest", "Jump to latest");
+      await start();
+      await step(ran("search"));
+      const phrase = textOf(one(renderer, "running-text"));
+      expect(phrase).toBe(`Searching the web for "${query}"`);
+      const live = checkButton(phrase, `${phrase}. Jump to latest`);
+      const { left, right } = live.parent!.props.style;
+      if (fontScale === 1) {
+        const { maxWidth, paddingHorizontal, borderWidth } = live.props.style;
+        const buttonWidth = Math.min(native.window.width - left - right, maxWidth);
+        // Core Text measures this phrase and arrow at 334.7 pt in 14 pt Figtree Medium.
+        expect(buttonWidth - 2 * (paddingHorizontal + borderWidth)).toBeGreaterThanOrEqual(335);
+      } else {
+        expect([left, right]).toEqual([8, 8]);
+      }
+      expect(native.toEnd).toBe(endCalls);
+      expect(native.scrolledTo).toEqual([]);
+      await act(async () => live.props.onPress({ nativeEvent: {} }));
+      expect(native.toEnd).toBe(endCalls + 1);
+    },
+  );
 });
 
 describe("the status line, alone", () => {
@@ -595,12 +515,12 @@ describe("the status line, alone", () => {
     shimmer: true,
     callId: null,
   };
-  async function drawLine(line: RunningLine, onScreen = true, onShow: (() => void) | null = null) {
+  async function drawLine(line: RunningLine, onScreen = true) {
     const tree = (shown: RunningLine, seen: boolean) =>
       createElement(
         ThemeContext.Provider,
         { value: themeFor("light") },
-        createElement(StatusLine, { line: shown, bot: BOT, onScreen: seen, onShow }),
+        createElement(StatusLine, { line: shown, bot: BOT, onScreen: seen }),
       );
     let renderer!: ReactTestRenderer;
     await act(async () => {
@@ -699,26 +619,13 @@ describe("the status line, alone", () => {
     expect(all(lost.renderer, "running-avatar-lost")).toHaveLength(1);
   });
 
-  it("is one element for VoiceOver by the desktop's name, a button only with a card to bring, and wraps at the largest text sizes", async () => {
+  it("is one element for VoiceOver by the desktop's name and wraps at the largest text sizes", async () => {
     const plain = await drawLine(LINE, false);
     const line = one(plain.renderer, "running");
     expect(line.props).toMatchObject({ accessible: true, accessibilityLabel: "Otto, thinking." });
     expect(line.props.accessibilityRole).toBeUndefined();
     // No line count: the phrase wraps rather than being cut.
     expect(one(plain.renderer, "running-text").props.numberOfLines).toBeUndefined();
-    const onShow = vi.fn();
-    const button = await drawLine(
-      { ...LINE, text: "Running du -sh /srv", state: "working", callId: "c1" },
-      false,
-      onShow,
-    );
-    const pressable = one(button.renderer, "running");
-    expect(pressable.props).toMatchObject({
-      accessibilityRole: "button",
-      accessibilityLabel: "Otto, working: Running du -sh /srv. Show the action.",
-    });
-    await act(async () => pressable.props.onPress({ nativeEvent: {} }));
-    expect(onShow).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -881,6 +788,15 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
     );
   });
 
+  it("F-662: a task update after the run ended does not restore the working line", () => {
+    const row = { ...TASK, status: "running" as const, updatedAt: 300, runStartedAt: 100 };
+    const ended = transcript([run({ state: "completed", outcomeKnown: true, endedAt: 200 })]);
+    expect(runningWords(row, ended, "Otto", LINK)).toBeNull();
+    expect(runningWords({ ...row, runStartedAt: 250 }, ended, "Otto", LINK)?.text).toBe(
+      "The gateway reports a run for Otto.",
+    );
+  });
+
   it("a task not caught up with this connection says what was last seen, blocked and still", () => {
     expect(line(run(), { connected: true, closed: false, current: false })).toMatchObject({
       text: "Catching up. Last seen thinking",
@@ -892,18 +808,6 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
       text: "Thinking",
       tone: "live",
     });
-  });
-
-  it("F-087: the smallest scroll that shows a card: under the header band from above, its foot at the view's foot from below, none when it shows", () => {
-    // A 600-point view at 1,000, a 100-point band.
-    expect(scrollToShow({ y: 400, height: 60 }, 1_000, 600, 3_000, 100)).toBe(300);
-    expect(scrollToShow({ y: 1_800, height: 60 }, 1_000, 600, 3_000, 100)).toBe(1_260);
-    expect(scrollToShow({ y: 1_200, height: 60 }, 1_000, 600, 3_000, 100)).toBeNull();
-    // Taller than what the band leaves: its top under the band.
-    expect(scrollToShow({ y: 1_800, height: 700 }, 1_000, 600, 3_000, 100)).toBe(1_700);
-    // Never past the ends.
-    expect(scrollToShow({ y: 50, height: 60 }, 1_000, 600, 3_000, 100)).toBe(0);
-    expect(scrollToShow({ y: 2_980, height: 60 }, 1_000, 600, 3_000, 100)).toBe(2_400);
   });
 
   /** A chat's announcements over these transcripts, one after another. */
