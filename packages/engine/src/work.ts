@@ -317,7 +317,9 @@ export async function joinHome(
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       await told(socket, LEAVE);
-      throw new Error("This computer joined another engine meanwhile. Nothing else was joined.");
+      throw new Error("This computer joined another engine meanwhile. Nothing else was joined.", {
+        cause: error,
+      });
     }
     // Said once the token is kept: a session nothing is said on after its welcome ends in 10 minutes.
     await told(socket, PING);
@@ -544,7 +546,10 @@ export function startWork(options: WorkOptions): Work {
       if (how === "ended") {
         forget(home, joined.id);
         closeSessions();
-        return log?.("The engine this computer joined has ended its place there.");
+        log?.("The engine this computer joined has ended its place there.");
+        // A join made meanwhile is linked next; with none, or that session still kept, it ends.
+        if (now()?.home?.id !== joined.id) continue;
+        return;
       }
       if (signal.aborted) return;
       await pause(wait);
