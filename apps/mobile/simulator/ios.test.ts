@@ -8422,6 +8422,73 @@ describe("the iOS app", () => {
   );
 
   it(
+    "F-050 F-276 F-464: on the engine, on iPhone, Delete bot… on a bot's profile lists what goes and what stays, deletes it with its folder once its name is typed, and goes Home without it in Home, Recent or search; the other bot and its files stay",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Pip", "Otto"]));
+      const [pip, otto] = await engineBots(url, credential, ["Pip", "Otto"]);
+      const roses = await engineTask(url, credential, pip!, "Water the roses", "Roses");
+      const form = process.env.CLAWTRATE_IOS_FORM === "duo" ? "duo-folded" : "iphone";
+      const folder = { id: "bot-delete-folder" };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-delete-bot-profile", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `recent-preview-${roses}`, text: lit(ENGINE_REPLY) }, 120_000),
+          ...openBotTasks(pip!),
+          waitFor({ id: `bot-tasks-${pip}` }, 20_000),
+          tap({ id: "bot-name", text: "Pip" }),
+          waitFor({ id: "bot-profile" }, 20_000),
+          scrollTo({ id: "profile-delete", text: "Delete bot…" }, "DOWN"),
+        ]);
+        await shoot(`2818-profile-delete-${form}`, "dark");
+        await steps("engine-delete-bot-sheet", [
+          tap({ id: "profile-delete" }),
+          waitFor({ id: "bot-delete-title", text: lit("Delete Pip?") }, 30_000),
+          see({ id: "bot-delete-lead", text: lit("Deleting Pip can't be undone.") }),
+          see({ text: lit(`${ENGINE_COMPUTER} removes`) }),
+          // The folder switch starts off; on, the folder moves to what goes.
+          see({ ...folder, checked: false, enabled: true }),
+          tap(folder),
+          waitFor({ ...folder, checked: true }, 10_000),
+          scrollTo({ id: "bot-delete-type" }, "DOWN"),
+        ]);
+        await shoot(`2818-delete-sheet-folder-${form}`, "dark");
+        await steps("engine-delete-bot-confirm", [
+          tap({ id: "bot-delete-type" }),
+          {
+            runFlow: {
+              when: { visible: { text: "Continue" } },
+              commands: [tap({ text: "Continue" })],
+            },
+          },
+          { inputText: "Pip" },
+          scrollTo({ id: "bot-delete-confirm", text: "Delete Pip", enabled: true }, "DOWN"),
+          tap({ id: "bot-delete-confirm" }),
+          waitFor({ id: "home" }, 60_000),
+          waitGone({ id: `bot-${pip}` }, 30_000),
+          notSee({ id: `recent-preview-${roses}` }),
+          see({ id: `bot-name-${otto}`, text: "Otto" }),
+          tap({ id: "search-button", text: "Search" }),
+          waitFor({ id: "search-field" }, 20_000),
+          { inputText: "Roses" },
+          waitFor({ id: "search-status", text: `.*${lit("No results for “Roses”.")}.*` }, 30_000),
+        ]);
+        // The other bot keeps its folder: its job is read from its own file there.
+        expect((await engineBotNamed(url, credential, "Otto")).job).toBe(
+          "Otto looks after the garden.",
+        );
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
     "on the engine: New bot's set-up ask: Create and set up makes the bot and its main task opens with the ask to set itself up for its job",
     { tags: ["engine"] },
     async () => {

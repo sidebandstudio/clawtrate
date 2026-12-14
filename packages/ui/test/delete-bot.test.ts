@@ -108,6 +108,14 @@ describe("Delete bot…: what goes and what stays", () => {
     });
   });
 
+  it("F-276: on the engine, ticked, the bot's own folder goes, with no path to name", () => {
+    const engine = read({ workspace: null });
+    expect(deleteLines("Pip", engine, true).goes).toContain(
+      "Its workspace folder, with its files and memory",
+    );
+    expect(deleteLines("Pip", engine, true).goes.join(" ")).not.toMatch(/null/);
+  });
+
   it("F-276: a bot the gateway keeps no creation record for has no folder box, and says why", () => {
     const unrecorded = read({ createdAt: null });
     expect(folderOption("Pip", unrecorded)).toEqual({

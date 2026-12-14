@@ -18,6 +18,7 @@
     "test/name-value-row.test.ts",
     "test/routines.test.ts",
     "test/routine-editor.test.ts",
+    "test/delete-bot-sheet.test.ts",
     "test/bot-profile.test.ts",
     "test/fast-mode.test.ts",
     "test/profile-identity.test.ts",

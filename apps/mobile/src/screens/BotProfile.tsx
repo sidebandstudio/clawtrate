@@ -32,6 +32,7 @@ import { fullDate } from "../../../../packages/ui/src/format.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
 import { botListStamp, editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { nestingOf } from "../../../../packages/ui/src/work/markdown-nesting.ts";
+import { DeleteBotSheet } from "../components/DeleteBotSheet.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { ProfileEffort, type EffortSave } from "../components/ProfileEffort.tsx";
 import { FastModeRow } from "../components/FastModeRow.tsx";
@@ -320,6 +321,7 @@ export function BotProfile({
   const [detail, setDetail] = useState<Detail | null>(null);
   const [reveal, setReveal] = useState<BackReveal | null>(null);
   const [pull, setPull] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   // The effort choices remount on each settings read. A save under way and its refusal outlive
   // that, and the read after a save never joins one that started before it landed (#1967). They
   // belong to the model they were for: another model's choices start closed.
@@ -808,6 +810,23 @@ export function BotProfile({
                     </Result>
                   </Section>
                 </>
+              )}
+              {engine && at !== null && connection.canAdmin && (
+                <Button
+                  testID="profile-delete"
+                  label="Delete bot…"
+                  labelColor="danger"
+                  onPress={() => setDeleting(true)}
+                  style={{ minHeight: TOUCH.taskRow, alignSelf: "flex-start" }}
+                />
+              )}
+              {deleting && (
+                <DeleteBotSheet
+                  bot={bot}
+                  name={name}
+                  state={state}
+                  onClose={() => setDeleting(false)}
+                />
               )}
             </ScrollView>
           </ScreenFrame>

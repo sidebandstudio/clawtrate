@@ -1,0 +1,198 @@
+// Delete bot… on the iPhone (F-050, F-276, F-464): the sheet's words are the desktop's, the folder
+// switch follows the folder rule, and one delete is sent only once the name is typed. Bots are
+// made up.
+import {
+  initialState,
+  type Bot,
+  type BotDeleteRead,
+  type BridgeCommand,
+  type ClawtrateState,
+} from "@clawtrate/core";
+import { createElement } from "react";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { afterEach, expect, it, vi } from "vitest";
+import { DeleteBotSheet } from "../src/components/DeleteBotSheet.tsx";
+import { createSecrets } from "../src/host/secrets.ts";
+import { ThemeContext, themeFor } from "../src/theme/index.ts";
+
+vi.mock("react-native", async () => ({
+  ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  View: "View",
+  AccessibilityInfo: {
+    addEventListener: () => ({ remove: () => {} }),
+    announceForAccessibilityWithOptions: vi.fn(),
+    isReduceMotionEnabled: async () => true,
+  },
+  AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+  Keyboard: { addListener: () => ({ remove: () => {} }), dismiss: vi.fn() },
+  Easing: { linear: (value: number) => value, bezier: () => (value: number) => value },
+  Modal: "Modal",
+  Text: "Text",
+  TextInput: "TextInput",
+  ScrollView: "ScrollView",
+  Pressable: "Pressable",
+  Switch: "Switch",
+  useWindowDimensions: () => ({ fontScale: 1, width: 390, height: 844 }),
+}));
+vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
+vi.mock("../src/runtime.ts", () => ({
+  useRuntime: () => ({ send, redact: secrets.redact, engine: true }),
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const secrets = createSecrets();
+const send = vi.fn<(command: BridgeCommand) => Promise<unknown>>();
+const onClose = vi.fn();
+const pip = { id: "pip", name: "Pip", isDefault: false } as Bot;
+const stamp = { gatewayId: "engine-a", target: 7 };
+const state: ClawtrateState = {
+  ...initialState,
+  bots: [pip],
+  connection: {
+    ...initialState.connection,
+    status: "connected",
+    engine: true,
+    computer: "this Mac",
+    canAdmin: true,
+    ...stamp,
+  },
+};
+/** What the engine client reads of a bot: its folder is its own, with no path. */
+const engineRead = (over: Partial<BotDeleteRead> = {}): BotDeleteRead => ({
+  stamp,
+  botId: "pip",
+  listed: true,
+  main: false,
+  name: "Pip",
+  nameDigest: "0".repeat(64),
+  confirm: { text: "Pip", by: "name" },
+  createdAt: 2,
+  workspace: null,
+  folder: "own",
+  sharedWith: [],
+  sharedOmitted: 0,
+  ...over,
+});
+
+let view: ReactTestRenderer | undefined;
+afterEach(async () => {
+  await act(async () => view?.unmount());
+  view = undefined;
+  send.mockReset();
+  onClose.mockReset();
+});
+
+async function open(read: BotDeleteRead) {
+  send.mockImplementation(async (command) =>
+    command.type === "readBotDelete"
+      ? read
+      : {
+          kind: "answered",
+          deleteFiles: command.type === "deleteBot" && command.deleteFiles,
+          removedBindings: 0,
+          removed: [],
+          removedOmitted: 0,
+          missingOmitted: 0,
+          failed: [],
+          failedOmitted: 0,
+          purgeFailed: false,
+          listed: false,
+        },
+  );
+  await act(async () => {
+    view = create(
+      createElement(
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(DeleteBotSheet, { bot: pip, name: "Pip", state, onClose }),
+      ),
+    );
+  });
+}
+
+const textOf = (node: ReactTestInstance): string =>
+  node.children.map((child) => (typeof child === "string" ? child : textOf(child))).join("");
+const byId = (testID: string) =>
+  view!.root.find((node) => typeof node.type === "string" && node.props.testID === testID);
+const button = (testID: string) =>
+  view!.root.find(
+    (node) =>
+      node.type === ("Pressable" as ReactTestInstance["type"]) && node.props.testID === testID,
+  );
+const folder = () => byId("bot-delete-folder");
+const type = (value: string) => act(async () => byId("bot-delete-type").props.onChangeText(value));
+const deletes = () => send.mock.calls.filter(([command]) => command.type === "deleteBot");
+
+it("F-050 F-276: the sheet lists what goes and what stays in the desktop's words, and deletes once the name is typed, with the folder when the switch is on", async () => {
+  await open(engineRead());
+  expect(textOf(byId("bot-delete-title"))).toBe("Delete Pip?");
+  expect(textOf(byId("bot-delete-lead"))).toBe("Deleting Pip can't be undone.");
+  expect(textOf(byId("bot-delete-goes"))).toBe(
+    [
+      "This Mac removes",
+      "• Pip, with its settings and its place in your sidebar",
+      "• Its tasks",
+      "• Its routines and channel routes",
+      "• Approvals saved for its commands",
+    ].join(""),
+  );
+  expect(textOf(byId("bot-delete-stays"))).toContain(
+    "• Its workspace folder, with its files and memory",
+  );
+  expect(folder().props).toMatchObject({ value: false, disabled: false });
+  expect(textOf(byId("bot-delete-final"))).toBe(
+    "This can't be undone. Pip and its tasks won't come back.",
+  );
+  expect(textOf(byId("bot-delete-stops"))).toBe(
+    "Clawtrate will cancel this bot's queued work and ask it to stop any work in progress. Other bots can keep working.",
+  );
+
+  // The name typed exactly, or Delete does nothing.
+  await type("pip");
+  expect(button("bot-delete-confirm").props.disabled).toBe(true);
+  await act(async () => folder().props.onValueChange(true));
+  expect(textOf(byId("bot-delete-goes"))).toContain(
+    "• Its workspace folder, with its files and memory",
+  );
+  expect(textOf(byId("bot-delete-goes"))).not.toContain("null");
+  expect(textOf(byId("bot-delete-stays"))).not.toContain("Its workspace folder");
+  await type("Pip");
+  await act(async () => button("bot-delete-confirm").props.onPress());
+  expect(deletes()).toEqual([
+    [
+      expect.objectContaining({
+        type: "deleteBot",
+        botId: "pip",
+        stamp,
+        deleteFiles: true,
+        typed: "Pip",
+      }),
+    ],
+  ]);
+});
+
+it("F-464: a folder another bot uses has the switch off and turned off, says who uses it, and is kept", async () => {
+  await open(engineRead({ folder: "shared", sharedWith: ["Otto"] }));
+  expect(folder().props).toMatchObject({ value: false, disabled: true });
+  expect(textOf(byId("bot-delete-folder-line"))).toBe("Also used by Otto");
+  expect(textOf(byId("bot-delete-stays"))).toContain(
+    "• Its workspace folder, with its files and memory. Also used by Otto.",
+  );
+  // Even a switch turned on behind the rule's back sends the folder kept.
+  await act(async () => folder().props.onValueChange(true));
+  await type("Pip");
+  await act(async () => button("bot-delete-confirm").props.onPress());
+  expect(deletes()).toEqual([[expect.objectContaining({ deleteFiles: false })]]);
+});
+
+it("F-050: a delete the engine refused keeps the sheet, says why, and asks for the name again", async () => {
+  await open(engineRead());
+  send.mockImplementation(async () => ({ kind: "not-sent", message: "Pip is busy." }));
+  await type("Pip");
+  await act(async () => button("bot-delete-confirm").props.onPress());
+  expect(textOf(byId("bot-delete-note"))).toBe("Couldn't delete Pip: Pip is busy.");
+  expect(byId("bot-delete-type").props.value).toBe("");
+  expect(onClose).not.toHaveBeenCalled();
+});

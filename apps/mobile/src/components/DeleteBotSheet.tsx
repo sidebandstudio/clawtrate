@@ -1,0 +1,339 @@
+// Delete bot… on the iPhone (docs/parity.md F-050, F-276, F-464), in the desktop's words
+// (`packages/ui/src/bots/delete-words.ts`): the sheet reads what the engine has of the bot, lists
+// what goes and what stays, and sends one delete once the name is typed. A delete the engine
+// answered drops the bot from the list, and the app goes Home on its own (`navigation.ts`).
+import {
+  confirmMatches,
+  gatewayStamp,
+  reviewOf,
+  sameStamp,
+  type Bot,
+  type BotDeleteOutcome,
+  type BotDeleteRead,
+  type ClawtrateState,
+} from "@clawtrate/core";
+import { useEffect, useRef, useState } from "react";
+import { Modal, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
+import {
+  changedLine,
+  confirmLabel,
+  deleteLines,
+  deleteOffer,
+  finalLine,
+  FOLDER_OPTION,
+  folderOption,
+  keepsHeading,
+  removesHeading,
+  resultView,
+  STOPS_WORK,
+} from "../../../../packages/ui/src/bots/delete-words.ts";
+import { engineMachine } from "../../../../packages/ui/src/format.ts";
+import { useRuntime } from "../runtime.ts";
+import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { FastModeRow } from "./FastModeRow.tsx";
+import { useSheetAnimation } from "./motion.ts";
+import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
+import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
+
+type Phase =
+  | { at: "reading" }
+  | { at: "read-failed"; message: string }
+  | { at: "confirm"; read: BotDeleteRead; note: string | null; tone: "warn" | "danger" }
+  | { at: "deleting"; read: BotDeleteRead }
+  | { at: "result"; outcome: BotDeleteOutcome };
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+export function DeleteBotSheet({
+  bot,
+  name,
+  state,
+  onClose,
+}: {
+  bot: Bot;
+  /** The bot's name as the profile shows it. */
+  name: string;
+  state: ClawtrateState;
+  onClose: () => void;
+}) {
+  const { c, scheme } = useTheme();
+  const sheet = useSheetAnimation();
+  const stack = stacked(useWindowDimensions().fontScale);
+  const { send, redact } = useRuntime();
+  const machine = engineMachine(state.connection);
+  const on = machine === undefined ? undefined : redact(machine);
+  const [phase, setPhase] = useState<Phase>({ at: "reading" });
+  const [removeFolder, setRemoveFolder] = useState(false);
+  const [typed, setTyped] = useState("");
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  // Every confirmation starts empty, with the folder kept: what was chosen for one read never
+  // carries to another.
+  const ask = (read: BotDeleteRead, note: string | null, tone: "warn" | "danger" = "warn") => {
+    setTyped("");
+    setRemoveFolder(false);
+    setPhase({ at: "confirm", read, note, tone });
+  };
+  const load = () =>
+    send({ type: "readBotDelete", botId: bot.id }).then(
+      (read) => mounted.current && ask(read, read.listed ? null : `${name} is no longer on ${on}.`),
+      (error: unknown) =>
+        mounted.current && setPhase({ at: "read-failed", message: redact(errorText(error)) }),
+    );
+  const readAgain = () => {
+    setPhase({ at: "reading" });
+    void load();
+  };
+  useEffect(() => void load(), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const remove = (read: BotDeleteRead, deleteFiles: boolean) => {
+    setPhase({ at: "deleting", read });
+    send({
+      type: "deleteBot",
+      botId: bot.id,
+      stamp: read.stamp,
+      deleteFiles,
+      reviewed: reviewOf(read),
+      typed: typed.trim(),
+    }).then(
+      (outcome) => {
+        if (!mounted.current) return;
+        if (outcome.kind === "not-sent")
+          return ask(read, `Couldn't delete ${name}: ${redact(outcome.message)}`, "danger");
+        if (outcome.kind === "unread")
+          return setPhase({ at: "read-failed", message: outcome.message });
+        if (outcome.kind === "changed") return ask(outcome.read, changedLine(name, outcome, on));
+        setPhase({ at: "result", outcome });
+      },
+      (error: unknown) => {
+        // No answer came back, so nothing says the delete didn't go out.
+        if (!mounted.current) return;
+        const message = redact(errorText(error));
+        setPhase({
+          at: "result",
+          outcome: { kind: "unconfirmed", message, deleteFiles, listed: null },
+        });
+      },
+    );
+  };
+
+  const busy = phase.at === "deleting";
+  const close = () => {
+    if (!busy) onClose();
+  };
+  const read = phase.at === "confirm" || phase.at === "deleting" ? phase.read : null;
+  const view = phase.at === "result" ? resultView(name, phase.outcome, on) : null;
+  const title = view?.title ?? `Delete ${name}?`;
+  const offer = deleteOffer(bot, state.connection, { readOnly: false });
+  const offered = read !== null && read.listed && (busy || offer === "ready");
+  const option = read && folderOption(name, read, on);
+  const ticked = removeFolder && !!option?.enabled;
+  const lines = read && deleteLines(name, read, ticked);
+  const canDelete =
+    offered &&
+    !busy &&
+    sameStamp(gatewayStamp(state.connection), read.stamp) &&
+    confirmMatches(typed, read.confirm);
+
+  const heading = (
+    <Txt accessibilityRole="header" size={22} weight="strong" testID="bot-delete-title">
+      {title}
+    </Txt>
+  );
+  const list = (id: string, heading: string, items: string[]) => (
+    <View testID={id} style={{ gap: S["space-1"] }}>
+      <Txt weight="strong" accessibilityRole="header">
+        {heading}
+      </Txt>
+      {items.map((line) => (
+        <Txt key={line} color="text-muted">
+          {`• ${line}`}
+        </Txt>
+      ))}
+    </View>
+  );
+  const note = (text: string, tone: "warn" | "danger", id: string) => (
+    <View
+      testID={id}
+      style={{
+        backgroundColor: c[`${tone}-soft`],
+        borderRadius: S["radius-md"],
+        padding: S["space-3"],
+      }}
+    >
+      <Txt accessibilityRole="alert">{text}</Txt>
+    </View>
+  );
+
+  return (
+    <Modal
+      supportedOrientations={SHEET_TURNS}
+      visible
+      presentationStyle="pageSheet"
+      animationType={sheet}
+      onRequestClose={close}
+    >
+      <ScreenFrame
+        testID="bot-delete-sheet"
+        top={false}
+        accessibilityViewIsModal
+        style={{ flex: 1, backgroundColor: c.bg }}
+      >
+        {(sideIndicators) => (
+          <>
+            {sideIndicators && (
+              <ScreenScrollHeader bodyID="bot-delete-scroll">
+                <ClockRow style={{ padding: S["space-4"], paddingBottom: S["space-3"] }}>
+                  {heading}
+                </ClockRow>
+              </ScreenScrollHeader>
+            )}
+            <ScrollView
+              testID="bot-delete-scroll"
+              automaticallyAdjustKeyboardInsets
+              keyboardShouldPersistTaps="handled"
+              contentContainerStyle={{
+                padding: S["space-4"],
+                paddingTop: sideIndicators ? 0 : S["space-4"],
+                gap: S["space-3"],
+              }}
+              onAccessibilityEscape={close}
+            >
+              {!sideIndicators && <ClockRow>{heading}</ClockRow>}
+              {phase.at === "reading" && (
+                <Txt color="text-muted">
+                  Reading what {name} has on {on}…
+                </Txt>
+              )}
+              {phase.at === "read-failed" &&
+                note(
+                  `Couldn't read what ${name} has. ${phase.message} Clawtrate doesn't delete a bot without saying what goes.`,
+                  "danger",
+                  "bot-delete-read-failed",
+                )}
+              {view && (
+                <View testID="bot-delete-result" style={{ gap: S["space-2"] }}>
+                  {view.lines.map((line) => (
+                    <Txt key={line.text} color={line.tone ?? "text"}>
+                      {line.text}
+                    </Txt>
+                  ))}
+                </View>
+              )}
+              {read && <Txt testID="bot-delete-lead">Deleting {name} can&apos;t be undone.</Txt>}
+              {phase.at === "confirm" &&
+                phase.note &&
+                note(phase.note, phase.tone, "bot-delete-note")}
+              {read?.listed && lines && option && (
+                <>
+                  {list("bot-delete-goes", removesHeading(on), lines.goes)}
+                  {option.shown && (
+                    <FastModeRow
+                      id="bot-delete-folder"
+                      label={FOLDER_OPTION}
+                      line={option.line}
+                      on={ticked}
+                      disabled={!option.enabled || busy}
+                      onSwitch={setRemoveFolder}
+                    />
+                  )}
+                  {!option.shown && option.line && <Txt color="text-muted">{option.line}</Txt>}
+                  {list("bot-delete-stays", keepsHeading(on), lines.stays)}
+                </>
+              )}
+              {read?.listed &&
+                offer === "offline" &&
+                !busy &&
+                note(
+                  `Not connected to ${on}. Deleting ${name} needs the connection.`,
+                  "warn",
+                  "bot-delete-offline",
+                )}
+              {offered && (
+                <View style={{ gap: S["space-2"] }}>
+                  <Txt testID="bot-delete-final">{finalLine(name, ticked, on)}</Txt>
+                  <Txt testID="bot-delete-stops" color="text-muted">
+                    {STOPS_WORK}
+                  </Txt>
+                  <Txt weight="medium" accessibilityElementsHidden>
+                    {confirmLabel(read.confirm)}
+                  </Txt>
+                  <TextInput
+                    testID="bot-delete-type"
+                    accessibilityLabel={confirmLabel(read.confirm)}
+                    value={typed}
+                    onChangeText={setTyped}
+                    editable={!busy}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    spellCheck={false}
+                    keyboardAppearance={scheme}
+                    style={{
+                      minHeight: S["tap-min"],
+                      paddingHorizontal: S["space-3"],
+                      backgroundColor: c["bg-inset"],
+                      borderRadius: S["radius-sm"],
+                      color: c.text,
+                      fontFamily: FONTS.regular,
+                      fontSize: TOUCH.bodyText,
+                    }}
+                  />
+                </View>
+              )}
+              <View
+                style={{
+                  flexDirection: stack ? "column" : "row",
+                  justifyContent: "flex-end",
+                  gap: S["space-2"],
+                  paddingTop: S["space-2"],
+                }}
+              >
+                <Button
+                  testID="bot-delete-cancel"
+                  label={offered ? "Cancel" : "Close"}
+                  large={stack}
+                  disabled={busy}
+                  onPress={close}
+                />
+                {phase.at === "read-failed" && (
+                  <Button
+                    testID="bot-delete-retry"
+                    label="Read again"
+                    large={stack}
+                    onPress={readAgain}
+                  />
+                )}
+                {offered && (
+                  <Button
+                    testID="bot-delete-confirm"
+                    label={busy ? `Deleting ${name}…` : `Delete ${name}`}
+                    labelColor="danger"
+                    large={stack}
+                    disabled={!canDelete}
+                    busy={busy}
+                    onPress={() => remove(read, ticked)}
+                    style={
+                      canDelete
+                        ? {
+                            backgroundColor: c["danger-soft"],
+                            borderWidth: 1,
+                            borderColor: c["danger-line"],
+                          }
+                        : undefined
+                    }
+                  />
+                )}
+              </View>
+            </ScrollView>
+          </>
+        )}
+      </ScreenFrame>
+    </Modal>
+  );
+}

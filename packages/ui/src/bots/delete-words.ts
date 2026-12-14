@@ -145,7 +145,10 @@ export function deleteLines(
   // The gateway decides at the delete, by folders this list may not show: never promised.
   if (folder)
     goes.push(
-      `Its workspace folder, with its files and memory, if no other bot uses it: ${read.workspace}`,
+      // On the engine a bot's folder is its own, and no path is read.
+      read.workspace === null
+        ? "Its workspace folder, with its files and memory"
+        : `Its workspace folder, with its files and memory, if no other bot uses it: ${read.workspace}`,
       "Its own folder, which may hold its sign-ins, and its tasks' transcripts, if no other bot uses them",
     );
   else {

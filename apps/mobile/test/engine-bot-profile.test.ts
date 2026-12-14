@@ -31,6 +31,8 @@ vi.mock("react-native", async () => ({
   Pressable: "Pressable",
   ScrollView: "ScrollView",
   RefreshControl: "RefreshControl",
+  Modal: "Modal",
+  useWindowDimensions: () => ({ fontScale: 1, width: 390, height: 844 }),
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => true,
@@ -153,8 +155,11 @@ async function profile(chosen: Awaited<ReturnType<typeof pip>>) {
   const { client, botId, stamp } = chosen;
   function Live() {
     const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+    const bot = state.bots.find((each) => each.id === botId);
+    // The app leaves a profile whose bot the engine no longer lists (`navigation.ts`).
+    if (!bot) return null;
     return createElement(BotProfile, {
-      bot: state.bots.find((each) => each.id === botId)!,
+      bot,
       state,
       stamp,
       left: 0,
@@ -279,5 +284,33 @@ describe("a bot's profile on the engine", () => {
       .reads("bot.file")
       .filter((read) => (read as { name: string }).name.startsWith("skills/"));
     expect(skillFiles).toEqual([]);
+  });
+
+  it("F-050: Delete bot… is the profile's last button, and deleting from its sheet takes the bot off the engine", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("profile-delete"));
+    expect(
+      ids(view)
+        .filter((id) => id.startsWith("profile-"))
+        .at(-1),
+    ).toBe("profile-delete");
+    const press = (testID: string) =>
+      act(async () =>
+        view.root
+          .find((node) => node.type === "Pressable" && node.props.testID === testID)
+          .props.onPress({ nativeEvent: {} }),
+      );
+    await press("profile-delete");
+    await waitFor(() => ids(view).includes("bot-delete-type"));
+    await act(async () =>
+      view.root.findByProps({ testID: "bot-delete-type" }).props.onChangeText("Pip"),
+    );
+    await press("bot-delete-confirm");
+    await waitFor(() => !chosen.client.state.bots.some((bot) => bot.id === chosen.botId));
+    expect(chosen.sent).toContainEqual(
+      expect.objectContaining({ type: "deleteBot", botId: chosen.botId, deleteFiles: false }),
+    );
+    expect(view.toJSON()).toBeNull();
   });
 });
