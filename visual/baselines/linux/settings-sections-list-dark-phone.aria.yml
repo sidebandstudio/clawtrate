@@ -5,7 +5,6 @@
     - button "Close settings"
     - button "Accounts"
     - button "General"
-    - button "Computer"
     - button "Usage"
     - button "Gateway"
     - button "Updates"

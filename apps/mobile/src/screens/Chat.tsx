@@ -96,7 +96,7 @@ import {
 } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import { BotFiles } from "../components/BotFiles.tsx";
 import { ApprovalCard } from "../components/ApprovalCard.tsx";
-import { Composer } from "../components/Composer.tsx";
+import { Composer, type ComposerNotice } from "../components/Composer.tsx";
 import { useKeyboardHeight, useOutside } from "../components/ComposerMenu.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { useReduceMotion } from "../components/motion.ts";
@@ -967,6 +967,8 @@ export function Chat({
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const writes = canWrite(state.connection);
   const hasComposer = writes || runtime.sample !== undefined;
+  // The composer's notice, kept while it is gone with the connection.
+  const [composerNotice, keepComposerNotice] = useState<ComposerNotice | null>(null);
   // A touch on the chat above the composer closes its "/" or "@" menu.
   const outside = useOutside();
   const savedPlace = resume && !at && !arrive ? places?.get(task.key) : undefined;
@@ -2386,6 +2388,8 @@ export function Chat({
               )
             }
             fieldLines={tightChat ? 1 : undefined}
+            notice={composerNotice}
+            onNotice={keepComposerNotice}
             onStarted={(replied) => replied && actions.clearReply(replied)}
             onSent={(replied, messageId, chosen) => {
               toEnd();

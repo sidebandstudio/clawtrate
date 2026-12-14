@@ -1246,7 +1246,7 @@ test.describe("action cards", () => {
     await context.close();
   });
 
-  test("F-430: at phone width the sentence wraps to at most two lines, the detail is below it, and the state word is whole", async ({
+  test("F-430: at phone width the sentence wraps to at most two lines, the detail is below it or, for a command, goes on after it, and the state word is whole", async ({
     browser,
   }) => {
     const context = await browser.newContext(
@@ -1270,7 +1270,10 @@ test.describe("action cards", () => {
       ).toBe(true);
       const detail = each.locator(".action-detail");
       if ((await detail.textContent())?.trim()) {
-        expect((await detail.boundingBox())!.y).toBeGreaterThan((await sentence.boundingBox())!.y);
+        const [at, under] = [(await detail.boundingBox())!.y, (await sentence.boundingBox())!.y];
+        // A command's line goes on after its program (#2811); any other detail is below.
+        if ((await each.getAttribute("data-command")) === null) expect(at).toBeGreaterThan(under);
+        else expect(Math.abs(at - under)).toBeLessThanOrEqual(lineHeight);
       }
       expect((await each.boundingBox())!.width).toBeLessThanOrEqual(390);
     }

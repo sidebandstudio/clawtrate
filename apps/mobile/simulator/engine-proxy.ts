@@ -2,12 +2,15 @@
 // listening) and restores at the same port. It passes WebSockets only: each connection's one
 // request is the socket's upgrade, whose head names the engine's address, in its Host and Origin,
 // instead of the proxy's, since the engine lets in only its own; after it come frames. A connection
-// that asks for anything else is closed unanswered.
+// that asks for anything else is closed unanswered. A check can hold what the engine sends the app.
 import { createServer, Socket, type Server } from "node:net";
 
 export class EngineProxy {
   #server: Server | null = null;
   readonly #sockets = new Set<Socket>();
+  /** Each connection's way from the engine to the app. */
+  readonly #links = new Set<[Socket, Socket]>();
+  #holding = false;
   readonly #target: number;
   port = 0;
   /**
@@ -43,6 +46,18 @@ export class EngineProxy {
 
   restore() {
     return this.#listen(this.port);
+  }
+
+  /** What the engine sends the app waits here, in order, until `release`; the app's frames go. */
+  hold() {
+    this.#holding = true;
+    for (const [upstream, client] of this.#links) upstream.unpipe(client);
+  }
+
+  release() {
+    if (!this.#holding) return;
+    this.#holding = false;
+    for (const [upstream, client] of this.#links) upstream.pipe(client);
   }
 
   /**
@@ -135,7 +150,10 @@ export class EngineProxy {
         client.pipe(upstream);
       };
       client.on("data", rename);
-      upstream.pipe(client);
+      const link: [Socket, Socket] = [upstream, client];
+      this.#links.add(link);
+      client.on("close", () => this.#links.delete(link));
+      if (!this.#holding) upstream.pipe(client);
     });
     this.#server = server;
     return new Promise<void>((resolve, reject) => {

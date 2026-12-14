@@ -207,6 +207,7 @@ import {
   ENGINE_FILED,
   ENGINE_FILER,
   ENGINE_NOTER,
+  ENGINE_PONDERER,
   ENGINE_READER,
   ENGINE_LONG_ASKER,
   ENGINE_LONG_END,
@@ -230,6 +231,8 @@ import {
   engineLink,
   engineMadeLines,
   engineMessages,
+  engineQueuedRounds,
+  ENGINE_ROUNDS,
   engineMessagedBot,
   ENGINE_PASSED,
   ENGINE_MADE,
@@ -3754,6 +3757,104 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: the live row with its turn: on iPhone, a reply still being written and the line that says the bot works stay under the message they answer, above the routines queued behind it, and go with the next turn when it starts",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const made: string[] = [];
+      // The routines first, then the bot, which stops its held turns as its name is freed.
+      onTestFinished(async () => {
+        for (const checkInId of made)
+          await engineCommand(url, credential, "checkin.remove", { checkInId }).catch(() => {});
+        await engineRemoveBots(url, credential, ["Purslane"]);
+      });
+      // Purslane holds each turn's reply until the check lets it go on.
+      const [purslane] = await engineBots(url, credential, ["Purslane"], ENGINE_BRIEF);
+      const { key, routines } = await engineQueuedRounds(url, credential, purslane!);
+      made.push(...routines);
+      // The engine's record: the two messages behind the held turn are the routines' own, which
+      // Purslane made itself, so they are Purslane's.
+      const messages = await engineMessages(url, credential, key);
+      expect(messages.filter((each) => each.checkInId !== null)).toEqual(
+        ENGINE_ROUNDS.map((text, at) => ({
+          role: "person",
+          checkInId: routines[at],
+          fromBot: purslane,
+          text,
+        })),
+      );
+      const routine = (text: string, state: string) => ({
+        id: "messaged-toggle",
+        text: `Routine: ${lit(text)} ${state}\\.`,
+      });
+      const [beans, roses] = ENGINE_ROUNDS as [string, string];
+      const box = (shown: Awaited<ReturnType<typeof layout>>, id: string, at = 0) => {
+        const found = shown.get(id)?.[at];
+        expect(found, `${id} ${at}`).toBeDefined();
+        return found!;
+      };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-live-row-queued", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${purslane}` }, 60_000),
+          ...openBotTasks(purslane!),
+          waitFor({ id: `task-${lit(key)}` }, 60_000),
+          tap({ id: `task-${lit(key)}` }),
+          waitFor({ id: "running" }, 60_000),
+          waitFor(routine(beans, "Queued"), 60_000),
+          see(routine(roses, "Queued")),
+          see(lit(HELD_FIRST)),
+          still,
+        ]);
+        // The held reply and the line that says Purslane works, then both routines, in order.
+        const queued = await layout(HELD_FIRST);
+        expect(box(queued, HELD_FIRST).y2).toBeLessThanOrEqual(box(queued, "running").y1);
+        expect(box(queued, "running").y2).toBeLessThanOrEqual(box(queued, "messaged-toggle").y1);
+        expect(box(queued, "messaged-toggle").y2).toBeLessThanOrEqual(
+          box(queued, "messaged-toggle", 1).y1,
+        );
+        await shoot("engine-live-row-queued", "dark");
+        // The turn goes on to its end, and the first routine's turn starts, held in its turn.
+        await engineGoOn(url, credential, purslane!);
+        await engineGoOn(url, credential, purslane!);
+        await steps("engine-live-row-next", [
+          waitFor(routine(beans, "Working"), 120_000),
+          see(routine(roses, "Queued")),
+          waitFor({ id: "running" }, 60_000),
+          waitFor(lit(HELD_FIRST), 60_000),
+          still,
+        ]);
+        const next = await layout(HELD_FIRST);
+        // The first routine's row, then its held reply and the working line, then the second.
+        expect(box(next, "messaged-toggle").y2).toBeLessThanOrEqual(box(next, HELD_FIRST).y1);
+        expect(box(next, HELD_FIRST).y2).toBeLessThanOrEqual(box(next, "running").y1);
+        expect(box(next, "running").y2).toBeLessThanOrEqual(box(next, "messaged-toggle", 1).y1);
+        await shoot("engine-live-row-next", "dark");
+        // The same at the largest text size, in place: the working line between the two routines.
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("engine-live-row-next-ax5", [
+          still,
+          { tapOn: { id: "jump-to-latest", optional: true } },
+          waitGone({ id: "jump-to-latest" }, 20_000),
+          // From the chat's end, where the second routine is, a slow drag down brings the working
+          // line above it into view, clear of the header that Maestro counts as in view.
+          { swipe: { start: "50%,35%", end: "50%,65%", duration: 1_500 } },
+          still,
+          see({ id: "running" }),
+        ]);
+        await shoot("engine-live-row-next-ax5", "dark");
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
     "on the engine: F-351: on iPhone, Run once now runs a paused routine once and leaves it paused, and a second while that run goes on is skipped",
     { tags: ["engine"] },
     async ({ annotate }) => {
@@ -5172,6 +5273,70 @@ describe("the iOS app", () => {
         ]);
       } finally {
         if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-081: on iPhone, your message in an idle chat shows at once, with Sending in the status line before the engine answers, then Thinking in its place, and the engine keeps it once, at both text sizes",
+    { tags: ["engine"] },
+    async () => {
+      const { engine, link, launchThrough } = await cuttableEngine();
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Orache"]));
+      // Orache's turns say nothing for two minutes: its run shows Thinking.
+      const [orache] = await engineBots(url, credential, ["Orache"], ENGINE_PONDERER);
+      const key = await engineNewTask(url, credential, orache!, "Seed order");
+      const pictures = await shoot();
+      onTestFinished(() => {
+        link.release();
+        textSize("large");
+        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+      if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      launchThrough();
+      await steps("sending-open", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${orache}` }, 60_000),
+        ...openBotTasks(orache!),
+        waitFor({ id: `task-${lit(key)}` }, 30_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+      ]);
+      const sent: string[] = [];
+      for (const [size, text] of [
+        ["large", "Order the seeds"],
+        ["accessibility-extra-extra-extra-large", "Order the bulbs"],
+      ] as const) {
+        textSize(size);
+        await steps(`sending-typed-${size}`, [
+          typeInto("composer-field", text),
+          waitFor({ id: "send" }),
+        ]);
+        // Nothing the engine sends reaches the app until let go: its answer, its events, its run.
+        link.hold();
+        await steps(`sending-${size}`, [
+          tap({ id: "send" }),
+          waitFor({ id: "outgoing-waiting", text: `${lit(text)}, Sending` }, 30_000),
+          // Once, by what the app knows: "Sending", nothing of the bot.
+          see({ id: "running", text: "Sending" }),
+          see({ id: "running-text", text: "Sending" }),
+        ]);
+        await shoot(`sending-${size}`, "dark");
+        link.release();
+        await steps(`sending-thinking-${size}`, [
+          waitFor({ id: "running", text: "Orache, thinking\\." }, 60_000),
+          see({ id: "running-text", text: "Thinking" }),
+          notSee({ id: "outgoing-waiting" }),
+        ]);
+        await shoot(`sending-thinking-${size}`, "dark");
+        await steps(`sending-answered-${size}`, [waitGone({ id: "running" }, 240_000)]);
+        // The engine's own record holds each message once.
+        sent.push(text);
+        const persons = (await engineMessages(url, credential, key)).filter(
+          (message) => message.role === "person",
+        );
+        expect(persons.map((message) => message.text)).toEqual(sent);
       }
     },
   );
@@ -7257,61 +7422,78 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-016 F-027 F-266 F-417 F-624: on iPhone, Home offers no way to arrange the bots: no Sort or Edit order, no Hidden bots, a swiped row shows no Pin or Hide, and a held bot's menu has no Hide, Move to… or Move up and down",
+    "on the engine: F-016 F-027 F-266 F-417 F-624: on iPhone, Home keeps Hide, Move and Edit order on this device for the engine, never Pin: a held bot's sheet says This device only, a swiped row shows Hide alone, and Hide moves the bot into Hidden bots, which Unhide brings back",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
       if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
       const { url, credential } = engine;
-      // The engine keeps no arrangement of the bots, so the phone never learns where one would
-      // live and offers none of it (`arrangementPlace` in src/presentation/bot-actions.ts).
+      // The engine keeps no arrangement of the bots: this iPhone keeps its own, per engine, and
+      // pins no bot there (#2379 item 58; `arrangementPlace` in src/presentation/bot-actions.ts).
       const names = ["Burdock", "Lovage"];
       onTestFinished(() => engineRemoveBots(url, credential, names));
       const ids = await engineBots(url, credential, names);
+      const rows = ids.map((id) => ({ id: `bot-${id}` }));
+      const [row] = rows;
+      const id = ids[0]!;
+      const sheet = () => [
+        ...holdUntilShown(row!, "Profile", `Hold ${names[0]}`),
+        see("This device only"),
+        see("Hide from sidebar"),
+        see("Move to…"),
+        notSee("Pin"),
+        notSee("Unpin"),
+      ];
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
         launch({ fresh: true, engine: true });
-        const rows = ids.map((id) => ({ id: `bot-${id}` }));
         await steps("engine-arrange-home", [
           waitFor({ id: "home" }, 120_000),
-          ...rows.map((row) => waitFor(row, 60_000)),
-          notSee({ id: "home-sort" }),
+          ...rows.map((each) => waitFor(each, 60_000)),
+          see({ id: "home-sort" }),
           notSee({ id: "hidden-toggle" }),
         ]);
-        await shoot("engine-arrange-home", "dark");
-        const [row] = rows;
-        const id = ids[0]!;
-        await steps("engine-arrange-swipe", [{ swipe: { from: row!, direction: "LEFT" } }, still]);
-        await shoot("engine-arrange-swiped", "dark");
-        // The row has no actions to swipe open: the drag ends on it as a tap does, so its
-        // conversation can open; back to Home then.
-        await steps("engine-arrange-swipe-nothing", [
+        await steps("engine-arrange-swipe", [
+          { swipe: { from: row!, direction: "LEFT" } },
+          waitFor({ id: `swipe-hide-${id}`, text: "Hide" }, 10_000),
           notSee({ id: `swipe-pin-${id}` }),
-          notSee({ id: `swipe-hide-${id}` }),
           notSee({ id: `swipe-unpin-${id}` }),
-          {
-            runFlow: {
-              when: { visible: { id: "back", text: "Back to bots" } },
-              commands: [tap({ id: "back", text: "Back to bots" })],
-            },
-          },
-          waitFor(row!, 20_000),
         ]);
-        await steps("engine-arrange-sheet", [
-          ...holdUntilShown(row!, "Profile", `Hold ${names[0]}`),
-          see("New task"),
-          ...["Pin", "Hide from sidebar", "Move to…", "Move up", "Move down"].map((word) =>
-            notSee(word),
-          ),
-          notSee("This device only"),
+        await shoot("engine-arrange-swiped", "dark");
+        // A tap on the row closes it and opens nothing.
+        await steps("engine-arrange-swipe-closed", [
+          tap(row!),
+          waitGone({ id: `swipe-hide-${id}` }, 10_000),
         ]);
+        await steps("engine-arrange-sheet", sheet());
         await shoot("engine-arrange-sheet", "dark");
-        await steps("engine-arrange-sheet-closed", [
-          tap({ point: "50%,95%" }),
-          waitGone("Profile"),
-          waitFor(row!),
+        await steps("engine-arrange-hidden", [
+          tap("Hide from sidebar"),
+          waitGone(row!, 10_000),
+          scrollTo({ id: "hidden-toggle" }, "DOWN"),
+          tap({ id: "hidden-toggle" }),
+          waitFor({ id: `unhide-${id}` }, 10_000),
+          see(row!),
+        ]);
+        await shoot("engine-arrange-hidden", "dark");
+        // At the largest text size: the sheet of the hidden bot, and Hidden bots open.
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("engine-arrange-hidden-ax5", [still, waitFor({ id: `unhide-${id}` }, 20_000)]);
+        await shoot("engine-arrange-hidden-ax5", "dark");
+        await steps("engine-arrange-sheet-ax5", [
+          ...holdUntilShown(row!, "Profile", `Hold ${names[0]}`),
+          see("This device only"),
+          see("Unhide"),
+          notSee("Pin"),
+        ]);
+        await shoot("engine-arrange-sheet-ax5", "dark");
+        await steps("engine-arrange-unhidden", [
+          tap("Unhide"),
+          waitGone({ id: "hidden-toggle" }, 10_000),
+          waitFor(row!, 10_000),
         ]);
       } finally {
+        textSize("large");
         simctlOnce(["ui", env.device, "appearance", "light"]);
       }
     },
