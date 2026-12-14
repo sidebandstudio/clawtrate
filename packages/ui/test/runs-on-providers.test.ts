@@ -352,7 +352,7 @@ describe("a bot's Runs on row", () => {
 });
 
 describe("the sheet a bot moves from", () => {
-  it("lists every subscription by agent, with what's left, the bot's own checked", () => {
+  it("F-679: the sheet marks the current subscription and says which model a change of agent uses", () => {
     const state = folded();
     const html = draw(
       state,
@@ -369,7 +369,7 @@ describe("the sheet a bot moves from", () => {
     );
     expect(html).toContain("Otto runs on");
     const groups = [...html.matchAll(/<h4 class="b-group"[^>]*>([^<]+)<\/h4>/g)].map((m) => m[1]);
-    expect(groups).toEqual(["Claude Code", "Codex"]);
+    expect(groups).toEqual(["Claude Code", "Codex · Uses its default model"]);
     const rows = [
       ...html.matchAll(/<button[^>]*role="radio"[^>]*aria-checked="(\w+)"[\s\S]*?<\/button>/g),
     ];
