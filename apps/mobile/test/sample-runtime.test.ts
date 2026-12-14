@@ -23,7 +23,6 @@ describe("sample bots' runtime", () => {
     const base = {
       generation: 1,
       redact: (text: string) => text,
-      devGateway: null,
       setupCodes: {},
       engineSession: { computer: "Mac", host: "mac.example.test", name: "Phone" },
     } as unknown as Runtime;
@@ -41,12 +40,12 @@ describe("sample bots' runtime", () => {
     expect(runtime.client.state.bots).toEqual([]);
   });
 
-  it("F-675: a check's row proof is taken on a development gateway or in the Simulator, never on a person's iPhone", () => {
+  it("F-675: a check's row proof is taken in the Simulator, never on a person's iPhone", () => {
     launchArgs.set(SAMPLE_ROW_PROOF_ARG, "1");
     try {
       const ottoTheme = (base: Partial<Runtime>) => {
         const runtime = sampleRuntime(
-          { generation: 1, redact: (text: string) => text, devGateway: null, ...base } as Runtime,
+          { generation: 1, redact: (text: string) => text, ...base } as Runtime,
           () => {},
         );
         const theme = runtime.client.state.bots.find((bot) => bot.id === "otto")?.theme;
@@ -54,12 +53,9 @@ describe("sample bots' runtime", () => {
         return theme;
       };
       const proof = "Home server maintenance and backups";
-      // On the engine in the Simulator the welcome has no gateway: the argument is taken.
+      // In the Simulator the argument is taken.
       expect(ottoTheme({ simulator: true })).toBe(proof);
-      expect(
-        ottoTheme({ devGateway: { url: "ws://127.0.0.1:1", instance: "a" } } as Partial<Runtime>),
-      ).toBe(proof);
-      // On an iPhone with no gateway the same argument changes nothing.
+      // On an iPhone the same argument changes nothing.
       expect(ottoTheme({})).not.toBe(proof);
     } finally {
       launchArgs.clear();

@@ -85,7 +85,7 @@ import {
   OpenTaskContext,
   TrailingCards,
 } from "./cards/index.ts";
-import { Composer, reachable, type NeedsYou, type Notice } from "./Composer.tsx";
+import { Composer, reachable, type AddDraft, type NeedsYou, type Notice } from "./Composer.tsx";
 import { takeCardArrival } from "./notify.ts";
 import {
   callsWithoutRow,
@@ -134,6 +134,7 @@ import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from 
 import { SentFiles } from "./SentFiles.tsx";
 import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { ReplyFiles, type RequestFile } from "./ReplyFiles.tsx";
+import { OldDrafts } from "./OldDrafts.tsx";
 import { TEXT_BLOCKS } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
@@ -1677,6 +1678,7 @@ export function Conversation({
   });
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const requestFile = useRef<RequestFile>(null);
+  const addDraft = useRef<AddDraft>(null);
   const composerPlace = useRef<HTMLDivElement>(null);
   // After a question from the view, the composer has focus once it is back in its place here.
   const focusAfterAsk = useRef(false);
@@ -2256,6 +2258,18 @@ export function Conversation({
       {task && !firstRun && bot && saved && <SavedWait connection={connection} />}
       {task && !firstRun && bot && (interactive || saved || reconnecting !== null) && (
         <>
+          {connection.engine === true &&
+            draftScope !== null &&
+            connection.otherComputer?.current !== true &&
+            connection.machine?.kept?.current !== true && (
+              <OldDrafts
+                key={`${draftScope}:${task.key}`}
+                scope={draftScope}
+                taskKey={task.key}
+                addDraft={addDraft}
+                onAnnounce={onAnnounce}
+              />
+            )}
           {/* Where the composer stands in the conversation, when the reading view hasn't it. */}
           <div className="composer-place" ref={composerPlace} />
           {createPortal(
@@ -2302,6 +2316,7 @@ export function Conversation({
               onAnnounce={onAnnounce}
               focusRef={fieldRef}
               requestFile={requestFile}
+              addDraft={addDraft}
               holding={held}
             />,
             composerHost,

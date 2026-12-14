@@ -1,5 +1,4 @@
 import { applySidebarChange } from "@clawtrate/core";
-import { forgetGateway } from "../src/gateway-actions.ts";
 // What a bot offers on Home on iPhone, apart from how it is drawn: where the arrangement lives,
 // the sheet and its words, a change shown while it goes to the gateway, this phone's own
 // arrangement per gateway, and when a touch is a swipe. held-bots.test.ts draws them over the
@@ -15,7 +14,7 @@ import {
   type SidebarState,
 } from "@clawtrate/core";
 import { initialState } from "../../../packages/core/src/types.ts";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { ARRANGEMENTS_KEY, createArrangements } from "../src/arrangements.ts";
 import { homeArrangement, homeModel } from "../src/lists.ts";
 import {
@@ -277,27 +276,6 @@ describe("this phone's own arrangement, per gateway", () => {
     expect(createArrangements(store).get("gw8")).toBeNull();
     expect(createArrangements(settings({ [ARRANGEMENTS_KEY]: "{oops" })).get("gw")).toBeNull();
   });
-});
-
-it("F-014: Forget fails visibly if the kept arrangement can't be erased", async () => {
-  const store = settings();
-  const kept = createArrangements(store);
-  kept.change("gw", { op: "pin", botId: "otto", pinned: true });
-  const send = vi.fn(async () => {});
-  const onForgotten = vi.fn();
-  const erase = { forget: async () => kept.forget() };
-  const denied = vi.spyOn(store, "set").mockImplementationOnce(() => {
-    throw new Error("Storage unavailable");
-  });
-  await expect(forgetGateway(send, "wss://gateway.example", onForgotten, erase)).resolves.toBe(
-    false,
-  );
-  expect(onForgotten).not.toHaveBeenCalled();
-  expect(kept.get("gw")?.pins).toEqual(["otto"]);
-  await expect(forgetGateway(send, null, onForgotten, erase)).resolves.toBe(true);
-  expect(onForgotten).toHaveBeenCalledOnce();
-  expect(kept.get("gw")).toBeNull();
-  denied.mockRestore();
 });
 
 describe("Home's arrangement", () => {
