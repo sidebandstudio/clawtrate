@@ -53,7 +53,7 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
   const listed = (task: Task, writes: boolean, liveWrite: boolean) =>
     heldTaskActions(task, writes, liveWrite, [task], true);
 
-  it("F-056 F-022 F-277 F-278 F-648: the phone adds Regenerate name after Rename on an engine task and offers Copy link", () => {
+  it("F-056 F-022 F-277 F-278 F-648: the phone adds Regenerate name after Rename and Pin on an engine task and offers Copy link", () => {
     expect(taskMenuItems(task(), true)).toEqual([
       "rename",
       "pin",
@@ -65,6 +65,7 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
     expect(listed(dashboard(), true, true)).toEqual([
       "rename",
       "regenerate",
+      "pin",
       "mark",
       "copy",
       "archive",
@@ -74,6 +75,7 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
     expect(listed(task(), true, true)).toEqual([
       "rename",
       "regenerate",
+      "pin",
       "mark",
       "copy",
       "archive",
@@ -99,6 +101,7 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
   it("F-648: a sample bot's task, which has no session, offers no Regenerate name", () => {
     expect(listed(task({ key: "agent:otto:sample-disk", sessionId: null }), true, true)).toEqual([
       "rename",
+      "pin",
       "mark",
       "copy",
       "archive",
@@ -109,6 +112,7 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
   it("F-648: requires a live write grant (connected, with write) and a held session for Regenerate name", () => {
     expect(listed(dashboard(), true, false)).toEqual([
       "rename",
+      "pin",
       "mark",
       "copy",
       "archive",
@@ -116,6 +120,7 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
     ]);
     expect(listed(dashboard({ sessionId: null }), true, true)).toEqual([
       "rename",
+      "pin",
       "mark",
       "copy",
       "archive",
@@ -135,6 +140,7 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
     const main = task({ key: "agent:otto:main", isMain: true });
     expect(heldTaskActions(unpinned, true, true, [unpinned], true)).toEqual([
       "rename",
+      "regenerate",
       "pin",
       "mark",
       "copy",
@@ -153,10 +159,28 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
 
     expect(
       taskSheet(unpinned, heldTaskActions(unpinned, true, true, [unpinned], true), false).options,
-    ).toEqual(["Rename", "Pin", "Mark as unread", "Copy link", "Archive", "Delete…", "Cancel"]);
+    ).toEqual([
+      "Rename",
+      "Regenerate name",
+      "Pin",
+      "Mark as unread",
+      "Copy link",
+      "Archive",
+      "Delete…",
+      "Cancel",
+    ]);
     expect(
       taskSheet(pinned, heldTaskActions(pinned, true, true, [pinned], true), false).options,
-    ).toEqual(["Rename", "Unpin", "Mark as unread", "Copy link", "Archive", "Delete…", "Cancel"]);
+    ).toEqual([
+      "Rename",
+      "Regenerate name",
+      "Unpin",
+      "Mark as unread",
+      "Copy link",
+      "Archive",
+      "Delete…",
+      "Cancel",
+    ]);
     expect(spokenTaskWords("pin", unpinned, false)).toBe("Pin");
     expect(spokenTaskWords("pin", pinned, false)).toBe("Unpin");
   });
@@ -169,14 +193,15 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
       options: [
         "Rename",
         "Regenerate name",
+        "Pin",
         "Mark as unread",
         "Copy link",
         "Archive",
         "Delete…",
         "Cancel",
       ],
-      cancelButtonIndex: 6,
-      destructiveButtonIndex: 5,
+      cancelButtonIndex: 7,
+      destructiveButtonIndex: 6,
     });
     // Unread, it is Mark as read; working, Archive asks first and its note goes.
     const working = dashboard({ status: "running", unread: true });
@@ -185,14 +210,15 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
       options: [
         "Rename",
         "Regenerate name",
+        "Pin",
         "Mark as read",
         "Copy link",
         "Stop and archive…",
         "Delete…",
         "Cancel",
       ],
-      cancelButtonIndex: 6,
-      destructiveButtonIndex: 5,
+      cancelButtonIndex: 7,
+      destructiveButtonIndex: 6,
     });
     for (const status of ["waiting", "queued"] as const)
       expect(taskSheet(task({ status }), ["archive"], false).options[0]).toBe("Stop and archive…");
