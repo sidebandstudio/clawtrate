@@ -677,7 +677,8 @@ test("F-107: #592 the host restarted under an open page: the page says the conne
           .querySelector('[data-testid="composer-input"]')
           ?.getAttribute("placeholder");
         for (const words of [strip, placeholder])
-          if (words && /^(Offline|Reconnecting)/.test(words)) seen.offlineWhileUp.push(words);
+          if (words && /^(Offline|Reconnecting|Connecting to|Still connecting)/.test(words))
+            seen.offlineWhileUp.push(words);
       };
       new MutationObserver(look).observe(document.body, {
         subtree: true,

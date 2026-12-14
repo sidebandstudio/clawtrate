@@ -220,13 +220,25 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `reopen-send-held-dark-${size.name}.png`);
     });
 
-    test("F-150: a long wait says Still connecting with Try now, in line, over no part of the chat", async ({
+    test("F-150: once the host gave up, it says it can't reach it, with Try again, in line, over no part of the chat", async ({
       page,
     }) => {
-      await reopen(page, true, 3 * 60_000, 2);
+      // A long wait while the host still tries says nothing over the kept view.
+      await reopen(page, true, 3 * 60_000, 5);
+      await expect(page.locator(".status-strip")).toHaveCount(0);
+      await expect(page.getByTestId("saved-wait")).toHaveCount(0);
+      await page.evaluate(() =>
+        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: {
+            ...state.connection,
+            wait: { ...state.connection.wait!, gaveUp: { why: "unreachable" } },
+          },
+        })),
+      );
       const line = page.getByTestId("saved-wait");
-      await expect(line).toContainText("Still connecting to studio…");
-      await expect(line.getByRole("button")).toHaveText(["Try now"]);
+      await expect(line).toContainText("Can't reach studio. Check that the machine is online.");
+      await expect(line.getByRole("button")).toHaveText(["Try again"]);
       await expect(conversation(page).locator(".msg").first()).toBeVisible();
       // Settings stays there, in the rail beside it (on a phone, in the list a step back).
       if (!size.phone) await expect(page.getByRole("button", { name: /^Settings/ })).toBeVisible();
@@ -415,7 +427,7 @@ test.describe("The draft through the restore", () => {
         connection: { ...state.connection, status: "reconnecting", retryAt: null },
       })),
     );
-    await expect(page.locator(".status-strip")).toContainText("Reconnecting");
+    await expect(page.locator(".status-strip")).toContainText("Connecting to studio…");
     await expect(sent).toHaveCount(1);
   });
 

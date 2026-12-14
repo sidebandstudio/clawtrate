@@ -208,7 +208,29 @@ export type MachineWait = {
   failed: number;
   /** Try now could not start a fresh connection (saved details gone, or refused for good). */
   stopped?: true;
+  /**
+   * The host stopped trying by itself: after `GIVE_UP_MS` of failed tries, or at once on a failure
+   * that trying again can't fix. Try now starts a new wait.
+   */
+  gaveUp?: WaitGaveUp;
 };
+
+/**
+ * Why the host stopped trying another machine: it didn't answer (`unreachable`), or, over SSH, the
+ * host isn't a known one yet (`runOnce`: the line to run once), its key can't be checked, or it
+ * refused the sign-in.
+ */
+export type WaitGaveUp =
+  | { why: "unreachable" }
+  | { why: "host-unknown"; runOnce: string }
+  | { why: "key-not-kept" }
+  | { why: "sign-in-failed" };
+
+/**
+ * How long the host keeps trying another machine whose tries fail before it gives up and says it
+ * can't reach it. A clock alone never does: it gives up only on a failed try past this.
+ */
+export const GIVE_UP_MS = 60_000;
 
 /** A kept view of another machine's engine, shown until its live one (`ConnectionState.saved`). */
 export type SavedMark = {

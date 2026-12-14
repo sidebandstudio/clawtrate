@@ -1873,7 +1873,19 @@ export function createFixtureBridge(
           return;
         }
         // An attempt is under way, then the gateway answers; in "offline-down"
-        // it still does not, and the next retry is scheduled.
+        // it still does not, and the next retry is scheduled. After a host gave up on another
+        // machine, Try again is a new wait from the press, and the wait ends once it is back.
+        const { wait } = state.connection;
+        if (wait?.gaveUp) {
+          const fresh = withConnection(state, { wait: { since: Date.now(), failed: 0 } });
+          set(withConnection(fresh, { status: "reconnecting", retryAt: null, error: null }));
+          await new Promise<void>((resolve) => deferred(resolve, 300));
+          const back = catchingUp(state);
+          const connection = { ...back.connection };
+          delete connection.wait;
+          set({ ...back, connection });
+          return;
+        }
         set(withConnection(state, { status: "reconnecting", retryAt: null, error: null }));
         // The gateway's answer to the attempt is a delayed answer a test can hold.
         if (name === "offline-down") {

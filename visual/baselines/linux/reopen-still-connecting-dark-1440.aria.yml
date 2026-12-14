@@ -96,8 +96,8 @@
       - text: ) did not report back, so the figures above come from the disk's own counters.
     - status
   - status:
-    - text: Still connecting to studio…
-    - button "Try now"
+    - text: Can't reach studio. Check that the machine is online.
+    - button "Try again"
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]

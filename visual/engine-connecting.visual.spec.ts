@@ -1,6 +1,6 @@
 // The connection screen on the engine, each of its states its own picture, dark, at 1440: this
-// Mac's engine starting, this Mac's engine that didn't start, another machine still connecting
-// after a long wait, another machine that let this Mac go (panel 8), and versions that differ.
+// Mac's engine starting, this Mac's engine that didn't start, another machine the host gave up
+// on, another machine that let this Mac go (panel 8), and versions that differ.
 // None asks for an address or a token, and none says "gateway". The host is the desktop app on
 // its engine from its start (`?engine=on`).
 import { test, type Page } from "@playwright/test";
@@ -95,17 +95,17 @@ for (const size of SIZES.filter(({ name }) => name === "1440")) {
       await picture(page, `engine-connect-failed-dark-${size.name}.png`);
     });
 
-    test("F-150: another machine still connecting after a long wait: what to check, and Try now", async ({
+    test("F-150: another machine the host gave up on: what to check, and Try again", async ({
       page,
     }) => {
       await onOther(page, {
         status: "reconnecting",
-        wait: { since: NOW.getTime() - 3 * 60_000, failed: 2 },
+        wait: { since: NOW.getTime() - 70_000, failed: 4, gaveUp: { why: "unreachable" } },
       });
       const screen = page.getByTestId("other-screen");
-      await expect(screen.getByRole("heading")).toHaveText("Still connecting to studio…");
+      await expect(screen.getByRole("heading")).toHaveText("Can't reach studio.");
       await expect(screen.getByText("Check that the machine is online.")).toBeVisible();
-      await expect(screen.getByRole("button")).toHaveText(["Try now"]);
+      await expect(screen.getByRole("button")).toHaveText(["Try again"]);
       await noGateway(page);
       await picture(page, `engine-connect-cant-reach-dark-${size.name}.png`);
     });

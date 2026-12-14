@@ -1,16 +1,24 @@
 import { LIVE_UPDATES_NOT_STARTED, type ClawtrateState, type Transcript } from "@clawtrate/core";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { ordinaryUpdate, updatingHere, updatingStripWords } from "./bots/update-words.ts";
 import { gatewayTitle, machineName } from "./format.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { taskInSync, type SyncPhase } from "./live-flags.ts";
-import { OTHER_WORDS } from "./OtherComputer.tsx";
+import {
+  lineText,
+  OTHER_WORDS,
+  unreachedWords,
+  waitLine,
+  type WaitStage,
+} from "./OtherComputer.tsx";
 import { detailText } from "./strip-detail.ts";
 
 export { DETAIL_SHOWN_CHARS, detailText } from "./strip-detail.ts";
 export { liveFlags, taskInSync, type SyncPhase } from "./live-flags.ts";
 
 export const SYNCED_FOR_MS = 4000;
+/** How long the bot of a wait that ended takes to fade from the strip. */
+const SCENE_LEAVES_MS = 200;
 
 /** The open task failed to reload but still shows what was loaded before. */
 export function refreshFailed(transcript: Transcript | undefined): boolean {
@@ -74,9 +82,12 @@ export type Strip = {
    * never the headline, and reachable by keyboard, touch and screen reader.
    */
   detail?: string | null;
-  action: "retry" | "reload" | "reconnect" | null;
+  /** `tryAgain`: the host stopped trying, and a press starts it again. */
+  action: "retry" | "reload" | "reconnect" | "tryAgain" | null;
   /** Show the host's retry countdown in the text. */
   countdown: boolean;
+  /** The wait for the engine: its bot at work beside the line, in place of the dot. */
+  scene?: true;
 };
 
 /**
@@ -88,9 +99,21 @@ export function stripFor(
   state: ClawtrateState,
   phase: SyncPhase,
   taskKey: string | null,
+  /** On the engine, the wait's stage (`useWait`). */
+  stage: WaitStage | null = null,
 ): Strip | null {
   const { connection, discovery } = state;
   const transcript = taskKey ? state.transcripts[taskKey] : undefined;
+  // Another machine the host stopped trying: what stopped it, and the one thing that fixes it.
+  const unreached = connection.engine ? unreachedWords(connection) : null;
+  if (unreached)
+    return {
+      tone: "danger",
+      text: unreached.title.replace(/\.$/, ""),
+      more: unreached.code ? OTHER_WORDS.runOnce(unreached.code) : lineText(unreached.line),
+      action: "tryAgain",
+      countdown: false,
+    };
   switch (connection.status) {
     case "reconnecting":
     case "connecting": {
@@ -113,6 +136,17 @@ export function stripFor(
           countdown: false,
         };
       }
+      // On the engine, one calm wait through every try: its bot at work, no countdown, and
+      // Retry now as before.
+      if (connection.engine && stage !== null && stage !== "unreached" && stage !== "stopped")
+        return {
+          tone: "busy",
+          text: waitLine(stage, machineName(connection)),
+          more: null,
+          action: "retry",
+          countdown: false,
+          scene: true,
+        };
       return {
         tone: "warn",
         text: "Reconnecting",
@@ -198,6 +232,7 @@ export function StatusStrip({
   onRetry,
   onReload,
   detailOpen = false,
+  figure = null,
 }: {
   strip: Strip;
   retryAt: number | null;
@@ -205,9 +240,24 @@ export function StatusStrip({
   onReload: () => void;
   /** Whether the gateway's message starts open. */
   detailOpen?: boolean;
+  /** For a wait (`scene`): the bot at work, in place of the dot. */
+  figure?: ReactNode;
 }) {
   const [now, setNow] = useState(() => Date.now());
   const [open, setOpen] = useState(detailOpen);
+  // A wait that ended: its bot fades where it stood, then the dot is back.
+  const scene = strip.scene === true && figure !== null;
+  const [wasScene, setWasScene] = useState(scene);
+  const [leaving, setLeaving] = useState<ReactNode>(null);
+  if (scene !== wasScene) {
+    setWasScene(scene);
+    setLeaving(scene ? null : figure);
+  }
+  useEffect(() => {
+    if (leaving === null) return;
+    const timer = setTimeout(() => setLeaving(null), SCENE_LEAVES_MS);
+    return () => clearTimeout(timer);
+  }, [leaving]);
   const detailId = useId();
   const detail = strip.detail ? detailText(strip.detail) : null;
   useEffect(() => {
@@ -229,9 +279,16 @@ export function StatusStrip({
         role="status"
         data-tone={strip.tone}
         data-testid="status-strip"
+        {...(scene ? { "data-scene": "" } : {})}
         title={strip.more ? `${text} · ${strip.more}` : text}
       >
-        <span className="status-dot" aria-hidden="true" />
+        {scene ? (
+          figure
+        ) : leaving !== null ? (
+          <span className="wait-leaving">{leaving}</span>
+        ) : (
+          <span className="status-dot" aria-hidden="true" />
+        )}
         <span className="status-strip-text">
           {strip.short ? (
             <strong>
@@ -239,7 +296,7 @@ export function StatusStrip({
               <span className="strip-short">{strip.short}</span>
             </strong>
           ) : (
-            <strong>{text}</strong>
+            <strong {...(scene ? { className: "wait-line" } : {})}>{text}</strong>
           )}
           {strip.more && <span>· {strip.more}</span>}
         </span>
@@ -268,7 +325,7 @@ export function StatusStrip({
               ? "Retry now"
               : strip.action === "reconnect"
                 ? "Reconnect"
-                : "Try again"}
+                : OTHER_WORDS.tryAgain}
           </button>
         )}
       </div>

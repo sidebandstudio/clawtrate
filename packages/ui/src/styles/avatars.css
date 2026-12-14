@@ -26,7 +26,9 @@
 
 /* Reduced motion, or a lost connection: every animation stops (app.css), and a
    part whose motion is the point holds a still pose that says the same thing,
-   such as a claw raised to wave, never a frame from the middle of the motion. */
+   such as a claw raised to wave, never a frame from the middle of the motion.
+   The bot at work while the app waits for its connection (`.wait-figure`) is the
+   one that moves then. */
 @media (prefers-reduced-motion: reduce) {
   .creature .av-still {
     rotate: var(--av-still) !important;
@@ -34,7 +36,7 @@
 }
 
 [data-motion="reduce"] .creature .av-still,
-[data-connection="lost"] .creature .av-still {
+[data-connection="lost"] :not(.wait-figure) > .creature .av-still {
   rotate: var(--av-still) !important;
 }
 
@@ -54,7 +56,7 @@
 [data-page-hidden] .presence::before,
 [data-page-hidden] .glyph,
 [data-page-hidden] .glyph::before,
-[data-connection="lost"] .creature [data-motion-part] {
+[data-connection="lost"] :not(.wait-figure) > .creature [data-motion-part] {
   animation: none !important;
 }
 

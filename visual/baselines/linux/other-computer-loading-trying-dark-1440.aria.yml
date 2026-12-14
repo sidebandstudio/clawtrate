@@ -7,10 +7,10 @@
   - button "New"
   - list
   - status
-  - button "studio, reconnecting."
+  - button "studio, connecting."
   - button "Settings"
 - separator "Sidebar width"
 - status:
   - heading "Loading your bots" [level=2]
-  - paragraph: Trying studio again…
+  - paragraph: Connecting to studio…
 - status

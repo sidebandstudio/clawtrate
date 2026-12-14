@@ -106,7 +106,7 @@ async function heldPress(
   await before?.();
   const from = (await commands(page)).length;
   await drop(page);
-  await expect(page.locator(".status-strip")).toContainText("Reconnecting");
+  await expect(page.locator(".status-strip")).toContainText("Connecting to this Mac…");
   await press();
   // The engine comes back: what was pressed while it was away doesn't go by itself.
   await welcomeBack(page);
@@ -125,7 +125,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       // The caret inside the words, as a person leaves it while thinking.
       await field(page).evaluate((input: HTMLTextAreaElement) => input.setSelectionRange(10, 14));
       await drop(page);
-      await expect(page.locator(".status-strip")).toContainText("Reconnecting");
+      await expect(page.locator(".status-strip")).toContainText("Connecting to this Mac…");
       await expect(field(page)).toBeVisible();
       await expect(field(page)).toHaveValue(DRAFT);
       await expect(field(page)).toBeFocused();
@@ -205,7 +205,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     }
     expect(await sentSince(page, from)).toEqual([]);
     await expect(field(page)).toHaveValue(DRAFT);
-    await expect(page.locator(".status-strip")).toContainText("Reconnecting");
+    await expect(page.locator(".status-strip")).toContainText("Connecting to this Mac…");
     // Back, but this chat's catch-up hasn't come: still held, still nothing sent.
     await welcomeBack(page);
     await expect(page.locator(".status-strip")).toContainText("catching up");
@@ -216,7 +216,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
     // Caught up: Send as usual, the strip no longer catching up, and nothing sent by itself.
     await caughtUp(page);
     await expect(page.locator(".status-strip")).not.toContainText("catching up");
-    await expect(page.locator(".status-strip")).not.toContainText("Reconnecting");
+    await expect(page.locator(".status-strip")).not.toContainText("Connecting to");
     await expect(send(page)).toBeEnabled();
     await expect(field(page)).not.toHaveAccessibleDescription(HOLD);
     await expect(field(page)).toHaveValue(DRAFT);

@@ -13,9 +13,8 @@
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
-  - status "Reconnecting… · showing saved messages":
-    - strong: Reconnecting…
-    - text: · showing saved messages
+  - status "Connecting to this Mac…":
+    - strong: Connecting to this Mac…
     - button "Retry now"
   - button "main, no task selected. Show details.": main
   - button "Show work panel"

@@ -9,7 +9,7 @@ import {
   type EngineClient,
   type EngineSocket,
 } from "@clawtrate/engine-client";
-import type { ClawtrateState } from "@clawtrate/core";
+import { GIVE_UP_MS, type ClawtrateState } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import { startEngine } from "@clawtrate/engine";
 import { readFileSync } from "node:fs";
@@ -348,6 +348,47 @@ describe("bots on another computer", () => {
     const back = await otherComputer(other.home, other.engine.port);
     expect(back.host).toBe(other.host);
     await connectedTo(runtime, "studio");
+    expect(runtime.client.state.connection.wait).toBeUndefined();
+  });
+
+  it("gives up on a try that fails a minute into the wait, and Try now starts a new wait that connects", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    await seedOther(other.owner);
+    let clock = 1_000_000;
+    const { runtime, dialled } = await app(
+      local,
+      sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
+      () => clock,
+    );
+    const session = runtime.session({});
+    onTestFinished(() => session.dispose());
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    await until(runtime.client.store, (state) => state.bots.length === 1);
+    await other.owner.stop();
+    await other.engine.close();
+    const since = clock;
+    await until(runtime.client.store, (state) => state.connection.wait?.failed === 1);
+    expect(runtime.client.state.connection.wait?.gaveUp).toBeUndefined();
+    // The next try that fails, past the minute, is the last.
+    clock += GIVE_UP_MS;
+    const gaveUp = await until(
+      runtime.client.store,
+      (state) => state.connection.wait?.gaveUp !== undefined && state.connection,
+    );
+    expect(gaveUp.wait).toEqual({ since, failed: 2, gaveUp: { why: "unreachable" } });
+    await until(runtime.client.store, (state) => state.connection.status === "disconnected");
+    const tries = dialled.length;
+    await new Promise((done) => setTimeout(done, 2_500));
+    expect(dialled).toHaveLength(tries);
+    // Its bots stay; Try now is a new wait, from the press, which connects once it is back.
+    expect(runtime.client.state.bots.map((bot) => bot.name)).toEqual(["Ada"]);
+    await otherComputer(other.home, other.engine.port);
+    clock += 1_000;
+    await session.apply({ type: "retry" });
+    await connectedTo(runtime, "studio");
+    expect(dialled.length).toBeGreaterThan(tries);
     expect(runtime.client.state.connection.wait).toBeUndefined();
   });
 

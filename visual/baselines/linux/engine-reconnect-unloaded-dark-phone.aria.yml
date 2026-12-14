@@ -1,0 +1,13 @@
+- status
+- region "Conversation":
+  - status "Connecting to homelab…":
+    - strong: Connecting to homelab…
+    - button "Retry now"
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - heading "Disk almost full on the media box" [level=1]
+  - heading "Loading messages…" [level=2]
+  - region "Access": Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+  - status
+- status

@@ -809,9 +809,12 @@ export function Rail({
           loading ??
           (connection.status === "connected"
             ? "Running"
-            : // Another computer that let this one go or could not restart: not connected.
+            : // Another computer that let this one go, could not restart, or that the host
+              // stopped trying: not connected.
               connection.otherComputer?.current &&
-                (connection.error?.code === "DEVICE_SESSION_ENDED" || connection.wait?.stopped)
+                (connection.status === "error" ||
+                  connection.wait?.stopped ||
+                  connection.wait?.gaveUp)
               ? "Not connected"
               : connection.status === "error" && !updating
                 ? `Can't reach ${machineName(connection)}`
