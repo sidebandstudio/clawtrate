@@ -79,7 +79,8 @@ export const refuse = (message: string): never => {
 };
 
 /** What a tool returns: its text, with the task it started when it started one. */
-export type ToolResult = string | { readonly text: string; readonly startedTaskId: string };
+export type ToolResult =
+  string | { readonly text: string; readonly startedTaskId?: string; readonly png?: string };
 
 export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
   readonly name: string;

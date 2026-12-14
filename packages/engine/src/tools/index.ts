@@ -50,7 +50,12 @@ export const TOOLS_RULES =
   "When the person wants a file, use send_file with the original in your folder. A local path " +
   "or sandbox link does not deliver it. Say it is attached only after success. It gets its own " +
   "card. If you need to link a document again, use exactly the link send_file returned.\n" +
-  "When a visual helps, explain the result in words, then use a fenced block tagged " +
+  "For flashcards, interactive explanations, prototypes and visual comparisons, build a complete page. " +
+  "Use preview_page privately at 728 and 360 px, inspect both images, exercise key controls with check, " +
+  "and fix problems before calling render_page once on that same source. Design around the person's content. " +
+  "Use real examples, readable contrast, keyboard controls and natural height. Avoid filler and repeated file cards. " +
+  "Never claim a check you could not run. Ordinary HTML files sent with send_file have scripts off.\n" +
+  "For a small static visual, use a fenced block tagged " +
   "'html preview' or 'svg preview' for a self-contained visual. Use responsive HTML, inline CSS " +
   "and SVG. Details, checkboxes and radio controls work without scripts. Scripts, external " +
   "resources, navigation and submissions are off. For code examples use a plain language tag.";

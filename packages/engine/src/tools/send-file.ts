@@ -2,7 +2,7 @@ import { basename } from "node:path";
 import { z } from "zod";
 import { readBotBytes } from "../bots/index.ts";
 import { MAX_SENT_FILE_BYTES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
-import { defineTool, refuse } from "./tool.ts";
+import { defineTool, refuse, type ToolContext } from "./tool.ts";
 
 const MB = 1024 * 1024;
 
@@ -12,6 +12,7 @@ const MB = 1024 * 1024;
  * picture from its name.
  */
 export const FILE_TYPES = [
+  "application/vnd.clawtrate.page",
   "image/png",
   "image/jpeg",
   "image/gif",
@@ -66,38 +67,48 @@ export const sendFile = defineTool({
   run({ path, caption }, context) {
     const bytes = readBotBytes(context.botsRoot, context.botId, path, MAX_SENT_FILE_BYTES);
     const name = basename(path);
-    const type = typeOf(bytes, name);
-    const hash = context.files.hold(bytes);
-    const sent = `Sent ${name} (${type}, ${bytes.byteLength} bytes).`;
-    try {
-      const result = context.commit("file.send", {
-        taskId: context.taskId,
-        name,
-        type,
-        size: bytes.byteLength,
-        hash,
-        ...(caption === undefined ? {} : { caption }),
-      });
-      if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
-      // A picture already opens in its own viewer. A document link names only the handoff
-      // this task recorded. It carries no path, download ticket or authority to read a file.
-      const file = result.events.find((event) => event.kind === "file.sent")?.payload.file;
-      if (
-        type.startsWith("image/") ||
-        !file ||
-        typeof file !== "object" ||
-        !("id" in file) ||
-        typeof file.id !== "string"
-      )
-        return sent;
-      const link = [context.record.engineId, context.taskId, file.id]
-        .map(encodeURIComponent)
-        .join("/");
-      return `${sent}\nLink in this task: clawtrate://file/${link}`;
-    } finally {
-      context.files.release(hash);
-      // A refused file is not kept.
-      context.sweepFiles();
-    }
+    return deliver(context, name, bytes, typeOf(bytes, name), caption);
   },
 });
+
+/** Only a successful commit makes a delivery, whether it is a file or an inline page. */
+export function deliver(
+  context: ToolContext,
+  name: string,
+  bytes: Uint8Array,
+  type: string,
+  caption?: string,
+) {
+  const hash = context.files.hold(bytes);
+  const sent = `Sent ${name} (${type}, ${bytes.byteLength} bytes).`;
+  try {
+    const result = context.commit("file.send", {
+      taskId: context.taskId,
+      name,
+      type,
+      size: bytes.byteLength,
+      hash,
+      ...(caption === undefined ? {} : { caption }),
+    });
+    if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
+    // A picture already opens in its own viewer. A document link names only the handoff
+    // this task recorded. It carries no path, download ticket or authority to read a file.
+    const file = result.events.find((event) => event.kind === "file.sent")?.payload.file;
+    if (
+      type.startsWith("image/") ||
+      !file ||
+      typeof file !== "object" ||
+      !("id" in file) ||
+      typeof file.id !== "string"
+    )
+      return sent;
+    const link = [context.record.engineId, context.taskId, file.id]
+      .map(encodeURIComponent)
+      .join("/");
+    return `${sent}\nLink in this task: clawtrate://file/${link}`;
+  } finally {
+    context.files.release(hash);
+    // A refused file is not kept.
+    context.sweepFiles();
+  }
+}
