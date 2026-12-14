@@ -61,7 +61,8 @@ import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { BotJobInput } from "./BotJobInput.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { useSheetAnimation } from "./motion.ts";
-import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
+import { ScreenFrame } from "./ScreenFrame.tsx";
+import { SheetHeader } from "./SheetHeader.tsx";
 import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
 
 type Send = <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>>;
@@ -94,10 +95,7 @@ export async function shareBot(send: Send, share: ShareFile, botId: string, view
   return share(botFileName(read.name), bytes, viewer);
 }
 
-/**
- * A pageSheet with Cancel, a title and the sheet's one filled button, as Edit order is: the title
- * between the two, or under them beside the folded Duo's clock, and the body below the clock.
- */
+/** A pageSheet with Cancel, a title and the sheet's one filled button, and the body below. */
 function Sheet({
   id,
   title,
@@ -132,73 +130,29 @@ function Sheet({
       onRequestClose={cancel}
     >
       <ScreenFrame top={false} testID={id} style={{ flex: 1, backgroundColor: c.bg }}>
-        {(sideIndicators) => {
-          // Never cut short: between the buttons it wraps; beside the folded Duo's clock there is
-          // no room between them, so it takes its own row below, as a profile page's title does.
-          const heading = (
-            <Txt
-              size={TOUCH.bodyText}
-              weight="strong"
-              accessibilityRole="header"
-              style={sideIndicators ? undefined : { flex: 1, textAlign: "center" }}
-            >
-              {title}
-            </Txt>
-          );
-          return (
-            <>
-              <ScreenScrollHeader bodyID={`${id}-body`}>
-                <ClockRow
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: S["space-2"],
-                    paddingHorizontal: S["space-3"],
-                    paddingVertical: S["space-2"],
-                  }}
-                >
-                  <Button
-                    testID={`${id}-cancel`}
-                    label={done ? "Close" : "Cancel"}
-                    variant="quiet"
-                    disabled={busy}
-                    style={{ minHeight: TOUCH.taskRow }}
-                    onPress={cancel}
-                  />
-                  {!sideIndicators && heading}
-                  <Button
-                    testID={`${id}-send`}
-                    label={action.label}
-                    variant="primary"
-                    busy={busy}
-                    disabled={action.disabled}
-                    style={{ minHeight: TOUCH.taskRow }}
-                    onPress={action.onPress}
-                  />
-                </ClockRow>
-                {sideIndicators && (
-                  <ClockRow
-                    style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-3"] }}
-                  >
-                    {heading}
-                  </ClockRow>
-                )}
-              </ScreenScrollHeader>
-              <ScrollView
-                testID={`${id}-body`}
-                keyboardShouldPersistTaps="handled"
-                contentContainerStyle={{
-                  paddingHorizontal: S["space-4"],
-                  paddingBottom: S["space-6"],
-                  gap: S["space-3"],
-                }}
-              >
-                {children}
-              </ScrollView>
-            </>
-          );
-        }}
+        <SheetHeader
+          id={id}
+          bodyID={`${id}-body`}
+          title={title}
+          cancel={{
+            testID: `${id}-cancel`,
+            label: done ? "Close" : "Cancel",
+            disabled: busy,
+            onPress: cancel,
+          }}
+          action={{ testID: `${id}-send`, busy, ...action }}
+        />
+        <ScrollView
+          testID={`${id}-body`}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{
+            paddingHorizontal: S["space-4"],
+            paddingBottom: S["space-6"],
+            gap: S["space-3"],
+          }}
+        >
+          {children}
+        </ScrollView>
       </ScreenFrame>
     </Modal>
   );
