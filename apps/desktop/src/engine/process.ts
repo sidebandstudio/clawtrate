@@ -116,6 +116,39 @@ const isFileNotRemoved = (data: unknown): data is EngineFileNotRemoved =>
   Object.keys(data).length === 1 &&
   (data as Partial<EngineFileNotRemoved>).type === "file-not-removed";
 
+/** Lines of `sayFileNotRemoved` still being written; while any is, `dropped` is on standard error. */
+let saying = 0;
+const dropped = (): void => {
+  saying = 0;
+};
+
+/**
+ * Writes `[engine]` and `FILE_NOT_REMOVED_LINE` to standard error. A write that fails, as each one
+ * does once a pipe's reader has closed, is dropped, whether it throws or standard error reports it
+ * as its `error` after: one listener takes that report, and is on standard error only while the
+ * line is being written, so other writes there fail as before.
+ */
+function sayFileNotRemoved(): void {
+  const { stderr } = process;
+  if (stderr.destroyed || stderr.errored !== null) return;
+  if (saying === 0) stderr.once("error", dropped);
+  saying += 1;
+  const written = (): void => {
+    // None left when `dropped` took the report.
+    if (saying === 0) return;
+    saying -= 1;
+    if (saying === 0) stderr.off("error", dropped);
+  };
+  try {
+    // A failed write is reported after its callback, and `dropped` takes the report.
+    stderr.write(`[engine] ${FILE_NOT_REMOVED_LINE}\n`, (error) => {
+      if (!error) written();
+    });
+  } catch {
+    written();
+  }
+}
+
 export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): EngineProcess {
   const { clock = SYSTEM_CLOCK } = options;
   let first: { resolve(engine: ListeningEngine): void; reject(error: Error): void };
@@ -170,7 +203,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
     port1.on("message", ({ data }) => {
       // A sweep left a stored file it can't remove: said in the app's log in these words alone,
       // whenever it comes, before the engine listens too.
-      if (isFileNotRemoved(data)) return console.error(`[engine] ${FILE_NOT_REMOVED_LINE}`);
+      if (isFileNotRemoved(data)) return sayFileNotRemoved();
       if (isPortTaken(data) && child?.process === forked) {
         taken = data.port;
         if (!listened) first.reject(new EnginePortTakenError(data.port));
