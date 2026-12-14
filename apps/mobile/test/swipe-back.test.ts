@@ -108,6 +108,10 @@ vi.mock("../src/screens/Connect.tsx", () => ({
 }));
 vi.mock("../src/screens/Settings.tsx", () => ({ Settings: "Settings" }));
 vi.mock("../src/screens/NewBot.tsx", () => ({ NewBotSheet: "NewBotSheet" }));
+vi.mock("../src/components/BotCopy.tsx", async (load) => ({
+  ...(await load<object>()),
+  ImportSheet: "ImportSheet",
+}));
 vi.mock("../src/screens/Gateways.tsx", () => ({
   GatewayFeedback: "GatewayFeedback",
   GatewaysPage: "GatewaysPage",
@@ -977,6 +981,17 @@ describe("F-207: a tapped notification", () => {
     await act(async () => native.tapped!({ ...tap, taskId: "gone" }));
     await newBot();
     expect(host(root, "NewBotSheet")[0]!.props.draftState.draft.name).toBe("Ada");
+  });
+
+  it("closes Import a bot and opens its task", async () => {
+    const { root } = await engineHome();
+    await onEngine();
+    await press(host(root, "Home")[0]!, "onNewBot");
+    await press(host(root, "NewBotSheet")[0]!, "onImport");
+    expect(host(root, "ImportSheet")).toHaveLength(1);
+    await act(async () => native.tapped!(tap));
+    expect(host(root, "ImportSheet")).toHaveLength(0);
+    expect(host(root, "Chat")[0]!.props.name).toBe(first.key);
   });
 
   it("from another engine, or for a task that's gone, opens Home", async () => {

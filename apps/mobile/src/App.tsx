@@ -55,6 +55,7 @@ import {
 } from "./screens/Connect.tsx";
 import { Home } from "./screens/Home.tsx";
 import { NewBotSheet } from "./screens/NewBot.tsx";
+import { ImportSheet } from "./components/BotCopy.tsx";
 import { useFirstBot } from "./presentation/first-bot.ts";
 import { useNewBotDraft } from "./presentation/new-bot.ts";
 import { NewTask } from "./screens/NewTask.tsx";
@@ -237,6 +238,7 @@ function Screens({
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [newBotOpen, setNewBotOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [, updateSetup] = useReducer((version: number) => version + 1, 0);
   const [setupAsks] = useState(() => createSetupAsks(() => client.store.get(), send, updateSetup));
   useEffect(() => {
@@ -360,6 +362,7 @@ function Screens({
     setTap(null);
     setSettingsOpen(false);
     setNewBotOpen(false);
+    setImportOpen(false);
     if (tappedTo.name === "task") {
       selectTask(tappedTo);
       setTapped((count) => count + 1);
@@ -1416,10 +1419,26 @@ function Screens({
           state={state}
           draftState={botDraft}
           onClose={() => setNewBotOpen(false)}
+          {...(engine &&
+            !sample && {
+              onImport: () => {
+                setNewBotOpen(false);
+                setImportOpen(true);
+              },
+            })}
           onCreated={(botId, ask) => {
             setNewBotOpen(false);
             setupAsks.created(botId, ask);
             openBot(botId);
+          }}
+        />
+      )}
+      {importOpen && (
+        <ImportSheet
+          state={state}
+          onClose={(open) => {
+            setImportOpen(false);
+            if (open !== null) openBot(open);
           }}
         />
       )}
