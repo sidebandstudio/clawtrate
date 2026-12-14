@@ -11,6 +11,7 @@ import type {
   TaskFast,
   TaskStatus,
 } from "@clawtrate/core";
+import { plainPreview } from "@clawtrate/core";
 import {
   isOffered,
   type Shell,
@@ -80,7 +81,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     botId: task.botId,
     sessionId: task.id,
     title: titleOf(task.title),
-    preview: task.preview === "" ? null : task.preview,
+    preview: plainPreview(task.preview),
     // The list goes by a task's last message, as the engine orders it.
     updatedAt: task.lastMessageAt ?? task.updatedAt,
     status: TASK_STATUS[task.status] ?? "idle",

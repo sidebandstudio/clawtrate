@@ -616,15 +616,13 @@ describe("the migration that keeps a conversation's folder", () => {
     await e.turn(taskId);
     const kept = e.saved(taskId);
     let turnHomes = 0;
-    // The record as the migration before this one left it, built by the newest rollback link.
+    // The record as the migration before this one left it, with the later one undone too.
     await e.reopen((db) => {
       turnHomes = Number(
         (db.prepare("SELECT count(*) AS n FROM turn_homes").get() as { n: number }).n,
       );
       db.exec(BEFORE_AGENT_HOME);
-      db.prepare("UPDATE meta SET value = ? WHERE key = 'schema_version'").run(
-        String(SCHEMA_VERSION - 1),
-      );
+      db.prepare("UPDATE meta SET value = '43' WHERE key = 'schema_version'").run();
     });
     const db = new DatabaseSync(e.path, { readOnly: true });
     try {

@@ -5,7 +5,8 @@
 // `clawtrate-engine serve`, `pair`, `status`, `sharing off`, `tunnel on|off` and `lan on|off`: the engine with no
 // app (`serve.ts`). `clawtrate-engine service install`, `uninstall` and `status`: `serve` kept
 // running (`service.ts`). `clawtrate-engine update [--back]`: a packaged engine brought to the newest
-// release, or back to the one before (`update.ts`). `clawtrate-engine --version` (or `version`): the
+// release, or back to the one before (`update.ts`). `clawtrate-engine work`: this computer as a
+// machine another engine's bots work on (`work.ts`). `clawtrate-engine --version` (or `version`): the
 // engine's version, the wire's protocol and the record's schema, with `--json` as one JSON object.
 import { createReadStream } from "node:fs";
 import { homedir, userInfo } from "node:os";
@@ -40,6 +41,7 @@ import { findOpenssl } from "./lan/key.ts";
 import type { LanSetUp } from "./lan/lan.ts";
 import { PORT_TAKEN_EXIT, PortTakenError, startEngine, type Engine } from "./start.ts";
 import { runUpdate, UPDATE_FEED } from "./update.ts";
+import { runWorkCommand } from "./work.ts";
 import { UPDATE_KEYS } from "./update-keys.ts";
 import { DEFAULT_FEED, ENGINE_FEED, ENGINE_TEAM_ID, ENGINE_VERSION } from "./version.ts";
 import { ENGINE_PROTOCOL } from "./wire/frames.ts";
@@ -313,6 +315,24 @@ async function updateCommand(argv: readonly string[]): Promise<void> {
   process.exit(0);
 }
 
+/** `work`, `work on|off`, `work limit`, `work join` or `work leave`, for the person at this computer. */
+async function workCommand(argv: readonly string[]): Promise<void> {
+  const stop = new AbortController();
+  process.once("SIGTERM", () => stop.abort());
+  process.once("SIGINT", () => stop.abort());
+  const { agents, env } = realEngineOptions(process.env);
+  await runWorkCommand({
+    argv,
+    personHome: homedir(),
+    agents,
+    env,
+    stdin: process.stdin,
+    stdout: process.stdout,
+    signal: stop.signal,
+  }).catch(fail);
+  process.exit(0);
+}
+
 /**
  * What `--version` prints: one line a person reads, or with `json` one JSON object. Its `team` is
  * the signing team `update` checks on macOS, or null for a build given none, which skips that check.
@@ -354,6 +374,7 @@ async function main(): Promise<void> {
   if (command !== undefined && PERSON_COMMANDS.has(command)) return personCommand(command, rest);
   if (command === "service") return serviceCommand(rest);
   if (command === "update") return updateCommand(rest);
+  if (command === "work") return workCommand(rest);
   const started: { running?: Promise<RunningEngine> } = {};
   // First, so a stop asked for while the engine starts still closes what it started.
   const stop = (): void =>

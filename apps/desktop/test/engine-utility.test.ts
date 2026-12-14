@@ -1,17 +1,22 @@
 // The engine's own process (`src/engine/utility.ts`), in this process: fake ports in place of
 // Electron's, a real engine in a temporary home and a scripted agent.
 import { ScriptedAgent } from "@clawtrate/agents";
+import { FILE_NOT_REMOVED_LINE, PUSH_FAILED_LINE } from "@clawtrate/engine";
 import { createEngineClient, type EngineClient } from "@clawtrate/engine-client";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import type * as NodeFs from "node:fs";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
+  fileNotRemovedTo,
   serveEngine,
+  type EngineFileNotRemoved,
   type EnginePortTaken,
   type EngineReady,
   type FromThisComputer,
@@ -22,11 +27,13 @@ import {
 const agents = () => new Map([["codex", new ScriptedAgent({ turns: [] })]]);
 const secret = () => randomBytes(32).toString("base64url");
 
+type Sent = EngineReady | EnginePortTaken | EngineFileNotRemoved;
+
 /** The main process's end of the channel, as the engine sees it. */
 class FakeMainPort extends EventEmitter implements MainPort {
-  readonly sent: (EngineReady | EnginePortTaken)[] = [];
+  readonly sent: Sent[] = [];
   started = false;
-  postMessage(message: EngineReady | EnginePortTaken) {
+  postMessage(message: Sent) {
     this.sent.push(message);
     this.emit("sent", message);
   }
@@ -36,16 +43,29 @@ class FakeMainPort extends EventEmitter implements MainPort {
   ready(): Promise<EngineReady> {
     return this.answer() as Promise<EngineReady>;
   }
-  /** The first thing it was sent: where the engine listens, or why it didn't start. */
+  /** The first answer it was sent: where the engine listens, or why it didn't start. */
   answer(): Promise<EngineReady | EnginePortTaken> {
-    return this.sent[0] ? Promise.resolve(this.sent[0]) : new Promise((r) => this.once("sent", r));
+    const answer = (message: Sent) => message.type !== "file-not-removed";
+    const sent = this.sent.find(answer) as EngineReady | EnginePortTaken | undefined;
+    if (sent !== undefined) return Promise.resolve(sent);
+    return new Promise((resolve) => {
+      const check = (message: Sent) => {
+        if (!answer(message)) return;
+        this.off("sent", check);
+        resolve(message as EngineReady | EnginePortTaken);
+      };
+      this.on("sent", check);
+    });
   }
 }
 
 /** Starts `serveEngine` on fake ports and hands it `start`, as the main process does. */
-function serve(start: object, machine: () => FromThisComputer = () => ({})) {
+function serve(
+  start: object,
+  machine: () => FromThisComputer = () => ({}),
+  main: FakeMainPort = new FakeMainPort(),
+) {
   const parent = new EventEmitter();
-  const main = new FakeMainPort();
   const closed = serveEngine(parent as unknown as ParentPort, agents, () => ({}), machine);
   parent.emit("message", { data: start, ports: [main] });
   return { main, closed };
@@ -218,4 +238,160 @@ describe("the engine's process", () => {
       await expect(closed).rejects.toThrow("The engine was started without its start.");
     }
   });
+});
+
+/** `node:fs` as a module object: a function set on it reaches the engine's own imports. */
+const fs = createRequire(import.meta.url)("node:fs") as typeof NodeFs;
+
+/**
+ * While `codes` names a path, the system refuses to remove it with that code, in words that name
+ * the path, as the system's do. Windows' `unlink` says `EBUSY` for a file another program holds
+ * open and `ENOENT` for one gone. Taking a path out of `codes` lets it go.
+ */
+function refuseRemoving(codes: Record<string, string>): void {
+  const { rmSync, unlinkSync } = fs;
+  const refusing =
+    <T extends (at: NodeFs.PathLike, ...rest: never[]) => void>(name: string, real: T) =>
+    (at: NodeFs.PathLike, ...rest: never[]): void => {
+      const path = String(at);
+      const code = Object.hasOwn(codes, path) ? codes[path] : undefined;
+      if (code === undefined) return real(at, ...rest);
+      const words = `${code}: refused, ${name} '${path}'`;
+      throw Object.assign(new Error(words), { code, syscall: name, path });
+    };
+  fs.rmSync = refusing("rm", rmSync) as typeof rmSync;
+  fs.unlinkSync = refusing("unlink", unlinkSync) as typeof unlinkSync;
+  syncBuiltinESMExports();
+  onTestFinished(() => {
+    fs.rmSync = rmSync;
+    fs.unlinkSync = unlinkSync;
+    syncBuiltinESMExports();
+  });
+}
+
+/** Each line the process says on its console until the test ends, with the method that said it. */
+function consoleLines(): string[] {
+  const said: string[] = [];
+  for (const method of ["error", "warn", "log", "info", "debug"] as const) {
+    const spy = vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+      said.push(`${method}: ${args.map(String).join(" ")}`);
+    });
+    onTestFinished(() => spy.mockRestore());
+  }
+  return said;
+}
+
+/** A home an engine has started in once, its path marked as a person's folder names can be. */
+async function startedHome(): Promise<string> {
+  const where = join(tempDir("engine-utility-"), "home of 7f3a canary");
+  const once = serve({ home: where, secret: secret() });
+  await once.main.ready();
+  once.main.emit("close");
+  await once.closed;
+  return where;
+}
+
+/** A stored file no task holds in `where`, as a task deleted before a restart leaves it. */
+function stored(where: string, word: string): string {
+  const bytes = `made-up ${word}\n`;
+  const path = join(where, "files", createHash("sha256").update(bytes).digest("hex"));
+  mkdirSync(join(where, "files"), { recursive: true });
+  writeFileSync(path, bytes);
+  return path;
+}
+
+const NOT_REMOVED: EngineFileNotRemoved = { type: "file-not-removed" };
+
+describe("a stored file a sweep can't remove", () => {
+  it("is sent to the main process as its type alone, once each sweep and before it listens, until it goes", async () => {
+    // The app's engine tells the main process, and nothing on its own standard error. The system's
+    // words for each refusal name the path, which carries a mark.
+    const where = await startedHome();
+    const [refused, alsoRefused, busy, gone, free] = ["one", "two", "busy", "gone", "free"].map(
+      (word) => stored(where, word),
+    ) as [string, string, string, string, string];
+    const windows = process.platform === "win32";
+    // On Windows, a file another program holds open and one gone are no failure.
+    const codes: Record<string, string> = windows
+      ? { [refused]: "EPERM", [alsoRefused]: "EACCES", [busy]: "EBUSY", [gone]: "ENOENT" }
+      : { [refused]: "EACCES", [alsoRefused]: "EPERM" };
+    refuseRemoving(codes);
+    const said = consoleLines();
+    /** What one start, stopped once it listens, sent the main process. */
+    const start = async (): Promise<Sent[]> => {
+      const { main, closed } = serve({ home: where, secret: secret() });
+      await main.ready();
+      main.emit("message", { data: { type: "stop" } });
+      await closed;
+      return main.sent;
+    };
+    const ready = { type: "ready", port: expect.any(Number), engineId: expect.any(String) };
+
+    // Each start sweeps once, before it listens: one message for both refusals, and the sweep goes
+    // on past them.
+    const first = await start();
+    expect(first).toEqual([NOT_REMOVED, ready]);
+    expect([refused, alsoRefused, free].map(existsSync)).toEqual([true, true, false]);
+    const second = await start();
+    expect(second).toEqual([NOT_REMOVED, ready]);
+    for (const message of [...first, ...second]) {
+      for (const word of [where, "canary", "refused", "EPERM", "EACCES", "EBUSY", "ENOENT"])
+        expect(JSON.stringify(message)).not.toContain(word);
+    }
+    if (windows) {
+      // The refusals end; the file held open stays, untold.
+      delete codes[refused];
+      delete codes[alsoRefused];
+      expect(await start()).toEqual([ready]);
+      expect([refused, alsoRefused, busy].map(existsSync)).toEqual([false, false, true]);
+    }
+    // Once the system lets every one go, the next start's sweep removes them and says nothing.
+    for (const path of Object.keys(codes)) delete codes[path];
+    expect(await start()).toEqual([ready]);
+    expect(readdirSync(join(where, "files"))).toEqual([]);
+    expect(said).toEqual([]);
+  }, 60_000);
+
+  it("sends no other line of the engine's log, and a port that throws leaves the engine up", async () => {
+    const sent: Sent[] = [];
+    const log = fileNotRemovedTo({ postMessage: (message) => void sent.push(message) });
+    for (const line of [
+      "home of 7f3a canary",
+      `${FILE_NOT_REMOVED_LINE} home of 7f3a canary`,
+      `[engine] ${FILE_NOT_REMOVED_LINE}`,
+      FILE_NOT_REMOVED_LINE.toUpperCase(),
+      PUSH_FAILED_LINE,
+      "",
+    ])
+      log(line);
+    expect(sent).toEqual([]);
+    log(FILE_NOT_REMOVED_LINE);
+    expect(sent).toEqual([NOT_REMOVED]);
+
+    // A port that throws as it is told, as a closed one may: the engine still starts, and its sweep
+    // goes on past the refusal.
+    class ThrowingPort extends FakeMainPort {
+      override postMessage(message: Sent) {
+        if (message.type === "file-not-removed") throw new Error("closed: home of 7f3a canary");
+        super.postMessage(message);
+      }
+    }
+    const where = await startedHome();
+    const [refused, free] = [stored(where, "one"), stored(where, "free")];
+    refuseRemoving({ [refused]: "EPERM" });
+    const said = consoleLines();
+    const { main, closed } = serve(
+      { home: where, secret: secret() },
+      () => ({}),
+      new ThrowingPort(),
+    );
+    await main.ready();
+    expect([refused, free].map(existsSync)).toEqual([true, false]);
+    main.emit("close");
+    await closed;
+    expect(main.sent).toEqual([
+      { type: "ready", port: expect.any(Number), engineId: expect.any(String) },
+    ]);
+    expect(said).toEqual([]);
+  }, 60_000);
 });

@@ -1,4 +1,7 @@
 import {
+  AVATAR_ALL_COLOR_NAMES,
+  AVATAR_FAMILIES,
+  AVATAR_PARTS,
   sameStamp,
   type ClawtrateState,
   firstChoice,
@@ -26,6 +29,24 @@ import {
 import { atStart, engineMachine } from "../../../../packages/ui/src/format.ts";
 
 export const STARTER = firstChoice("clawling", "blue");
+
+/** Any creature, part and colour a person could choose in the picker. */
+export function randomLook(random = Math.random): AvatarChoice {
+  const one = <T>(list: readonly T[]) => list[Math.floor(random() * list.length)]!;
+  const family = one(AVATAR_FAMILIES);
+  const parts = Object.entries<readonly string[]>(AVATAR_PARTS[family]).map(
+    ([part, values]) => [part, one(values)] as const,
+  );
+  return {
+    family,
+    ...Object.fromEntries(parts),
+    color: one(AVATAR_ALL_COLOR_NAMES),
+  } as AvatarChoice;
+}
+
+/** The look a new bot starts from: at random, and `STARTER` in the Simulator, whose checks expect it. */
+export const firstLook = (simulator?: true) => (simulator ? STARTER : randomLook());
+
 export const PICTURE_FAILED = "Couldn't draw that picture. Choose it again, or choose another.";
 export const NO_ACCOUNTS_POINTER =
   "Connect an account in Clawtrate's Settings › Accounts on a computer connected to this gateway.";
@@ -40,6 +61,7 @@ export type NewBotDraft = {
   name: string;
   job: string;
   submittedJob: { text: string; gatewayId: string; name: string; botId: string | null } | null;
+  /** Null until New bot opens and gives it `firstLook`. */
   picture: AvatarChoice | null;
   account: string | null;
 };

@@ -269,8 +269,9 @@ export type BridgeCommand =
    * Bots on a machine reached over SSH (`ssh-machines.ts`), answered by the desktop host on its
    * engine: list the person's machines, add one by its SSH name (its progress is in
    * `connection.machine`), connect it again, remove Clawtrate from it, only forget it here
-   * (Clawtrate and its bots stay there), go to its bots or back to this computer's, and remove the
-   * phone that joined it with a code made there.
+   * (Clawtrate and its bots stay there), go to its bots or back to this computer's, remove the
+   * phone that joined it with a code made there, and open the page of the Tailscale check its try
+   * waits on (`MachineState.check`) in the browser.
    */
   | { type: "machinesFound" }
   | { type: "machineAdd"; name: string }
@@ -279,6 +280,7 @@ export type BridgeCommand =
   | { type: "machineForget" }
   | { type: "machineUse"; computer: "this" | "machine" }
   | { type: "machinePhoneRemove"; deviceId: string }
+  | { type: "machineVerify" }
   /**
    * The devices let in to the engine in use (`paired-devices.ts`), answered by the desktop host on
    * that engine: read the list, then rename or remove one device of it, carrying where the list
@@ -1256,6 +1258,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   machineForget: void;
   machineUse: void;
   machinePhoneRemove: PhoneRemoval;
+  machineVerify: void;
   pairedDevices: PairedDevicesRead;
   pairedDeviceRename: PairedDeviceChange;
   pairedDeviceRemove: PairedDeviceChange;
@@ -3169,6 +3172,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "machineConnectAgain":
     case "machineRemove":
     case "machineForget":
+    case "machineVerify":
       return { type: command.type };
     case "setupInstall":
       if (command.action === undefined) return { type: "setupInstall" };
@@ -4355,6 +4359,7 @@ class ViewerSession implements BridgeSession {
       case "machineForget":
       case "machineUse":
       case "machinePhoneRemove":
+      case "machineVerify":
       case "pairedDevices":
       case "pairedDeviceRename":
       case "pairedDeviceRemove":

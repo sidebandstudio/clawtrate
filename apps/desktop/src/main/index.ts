@@ -622,7 +622,9 @@ async function main(): Promise<void> {
       return answerOtherComputerCommand(command, engine, stillAppPage(event));
     // A machine reached over SSH: what runs there runs only for the app's own page.
     if (isMachineCommand(command))
-      return answerMachineCommand(command, engine, stillAppPage(event));
+      return answerMachineCommand(command, engine, stillAppPage(event), (link) =>
+        shell.openExternal(link),
+      );
     // This computer on the same Wi-Fi, and Turn off sharing: the same guard, on its own engine.
     if (isPhoneWifiCommand(command))
       return answerPhoneWifiCommand(command, thisMacPhone, stillAppPage(event));
