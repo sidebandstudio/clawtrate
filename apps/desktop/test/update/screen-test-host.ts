@@ -7,11 +7,13 @@ import { dirname, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { timeStep } from "./screen-test-steps.ts";
 
-declare const __TEST_FEED_PORT__: number;
 export async function startDesktopUpdates(
   options: Omit<UpdateServiceOptions, "feeds" | "releaseDate" | "loopbackHttpForTests">,
 ) {
-  const origin = "http://127.0.0.1:" + __TEST_FEED_PORT__;
+  const port = Number(process.env.UPDATE_SCREEN_TEST_PORT);
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    throw new Error("Missing test feed port");
+  const origin = "http://127.0.0.1:" + port;
   const profile = dirname(options.downloadDir);
   const mode = process.env.UPDATE_SCREEN_TEST_INSTALLER;
   const refusal = join(profile, "inspect-refusal");
@@ -68,7 +70,7 @@ export async function startDesktopUpdates(
       nightly: origin + "/nightly",
     },
     releaseDate: null,
-    loopbackHttpForTests: { port: __TEST_FEED_PORT__ },
+    loopbackHttpForTests: { port },
   });
   // The checks the app makes by itself run only where a test asks with this file, so every
   // other test sees only the checks it presses.

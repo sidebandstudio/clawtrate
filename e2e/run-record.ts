@@ -7,7 +7,6 @@
 
 import {
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -37,12 +36,8 @@ export type Proc = { pid: number; identity: string };
 export type RunRecord = {
   run: string;
   runner: Proc;
-  /**
-   * Each instance with the run id this run gave it, written before its start, and the home folder
-   * the tool started it under when that is one of the run's own folders rather than the runner's
-   * home (e2e/dev-gateway-path.spec.ts): its state folder is there, so its reset runs there too.
-   */
-  instances: { name: string; runId: string; home?: string }[];
+  /** Each instance with the run id this run gave it, written before its start. */
+  instances: { name: string; runId: string }[];
   /** Written before the preview host is spawned; it is gated until `host` is written. */
   hostPending?: true;
   host: Proc | null;
@@ -77,21 +72,17 @@ const isProc = (p: unknown): p is Proc =>
 
 /**
  * What follows `e2e-<run>` in the name of each instance a run starts: the run's own and the
- * sentinel (e2e/global-setup.ts), and each spec's own instance, named in that spec.
+ * sentinel (e2e/global-setup.ts), and each spec's own instance, named in that spec. The suffixes
+ * of specs since removed stay, so a run of theirs that was cut short is still recovered.
  */
 export const INSTANCE_SUFFIXES = [
   "",
   "-other",
   "-acct",
-  "-computer",
-  "-voice",
-  "-setup",
   "-skills",
-  "-firstrun",
   "-gwbot",
   "-tools",
   "-path",
-  "-install",
   "-phone",
   "-native",
   "-help",
@@ -105,7 +96,6 @@ export const INSTANCE_SUFFIXES = [
 export function readRecord(path: string): RunRecord | null {
   try {
     const record = JSON.parse(readFileSync(path, "utf8")) as RunRecord;
-    const root = tempRoot(record);
     if (
       /^[0-9a-f]{8}$/.test(record.run) &&
       (record.tmp === undefined || isTempRoot(record.tmp)) &&
@@ -115,17 +105,16 @@ export function readRecord(path: string): RunRecord | null {
       (record.hostPending === undefined || record.hostPending === true) &&
       Array.isArray(record.instances) &&
       Array.isArray(record.dirs) &&
-      // Only this run's own instances, each with a run id of the tool's format, and a home only
-      // when it is one of the run's own temporary folders and stays there.
+      // Only this run's own instances, each with a run id of the tool's format. A record with any
+      // entry naming a `home` (an earlier version's, for a check started under a home in the
+      // run's folders) is not read at all, whatever that entry's suffix: the whole record, its
+      // instances and folders are left alone, since a reset would run in the wrong home.
       record.instances.every(
         (entry) =>
           INSTANCE_SUFFIXES.some((suffix) => entry?.name === `e2e-${record.run}${suffix}`) &&
           typeof entry.runId === "string" &&
           /^[0-9a-f]{48}$/.test(entry.runId) &&
-          (entry.home === undefined ||
-            (record.dirs.includes(entry.home) &&
-              isRunTempDir(entry.home, root) &&
-              staysIn(entry.home, root))),
+          !("home" in entry),
       )
     ) {
       return record;
@@ -216,25 +205,6 @@ export function isTempRoot(dir: unknown): dir is string {
   }
 }
 
-/**
- * Whether a run's folder stays inside its temporary folder: a folder, not a link, whose real
- * path is directly in the temporary folder's. One already gone leads nowhere.
- */
-function staysIn(dir: string, root: string): boolean {
-  let stat;
-  try {
-    stat = lstatSync(dir);
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT";
-  }
-  if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
-  try {
-    return realpathSync(dir) === join(realpathSync(root), basename(dir));
-  } catch {
-    return false;
-  }
-}
-
 export function defaultLogsDir(env: NodeJS.ProcessEnv = process.env): string | null {
   const run = env.CLAWTRATE_E2E_RUN;
   return run && /^[0-9a-f]{8}$/.test(run) ? join(ROOT, "test-results", run, "logs") : null;
@@ -285,16 +255,15 @@ export function saveInstanceLogs(
  * signal or exit handler. The preview host is signalled only while it is
  * still the recorded process. Each instance's logs are saved to the run's
  * results folder before `reset` removes its run folder; each instance then
- * goes through `reset` by name and run id, which proves its processes itself,
- * under the home it was started in. The run's folders go last, only once the
- * host is proven gone and every reset has succeeded: an instance's home is one
- * of them. If that cannot be determined, they are kept. Returns what could not
- * be cleaned up; the record is removed only when nothing is left.
+ * goes through `reset` by name and run id, which proves its processes itself.
+ * The run's folders go last, only once the host is proven gone and every reset
+ * has succeeded. If that cannot be determined, they are kept. Returns what
+ * could not be cleaned up; the record is removed only when nothing is left.
  */
 export function cleanUp(
   dir: string,
   record: RunRecord,
-  reset: (name: string, runId: string, home?: string) => void,
+  reset: (name: string, runId: string) => void,
   identify: Identify = processIdentity,
   hostStopMs = 10_000,
   options: { logsDir?: string | null; runRoot?: string } = {},
@@ -326,10 +295,10 @@ export function cleanUp(
     }
   }
   const logsDir = options.logsDir === undefined ? defaultLogsDir() : options.logsDir;
-  for (const { name, runId, home } of [...record.instances].reverse()) {
+  for (const { name, runId } of [...record.instances].reverse()) {
     if (logsDir !== null) saveInstanceLogs(name, runId, join(logsDir, name), options.runRoot);
     try {
-      reset(name, runId, home);
+      reset(name, runId);
     } catch (error) {
       problems.push(`reset ${name}: ${String(error)}`);
     }
@@ -351,7 +320,7 @@ export function cleanUp(
  */
 export function recoverDeadRuns(
   dir: string,
-  reset: (name: string, runId: string, home?: string) => void,
+  reset: (name: string, runId: string) => void,
   log: (line: string) => void = console.log,
   identify: Identify = processIdentity,
 ): void {

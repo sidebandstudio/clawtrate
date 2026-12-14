@@ -1,7 +1,7 @@
 // The Usage screen's read on the engine (F-235), through the phone's own reader
 // (`createUsageReader`) and a session on a real engine in this process: it asks the engine for the
 // subscriptions' limits only, as the engine keeps no counts, and a read held to an older
-// connection is refused. The same through a gateway's client is in usage-gateway.test.ts.
+// connection is refused.
 
 import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";

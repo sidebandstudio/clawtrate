@@ -1,7 +1,6 @@
 // Clawtrate's guides as a marked section in a bot's AGENTS.md (#532, #544, #628, #795): render,
 // find and keep current; each bot's state; Clawtrate's own pass, with nothing asked and no
-// switch; and the client's guards. The gateway's half is the guide checks of `pnpm scenarios`
-// (guide-checks.ts).
+// switch; and the client's guards.
 import { describe, expect, it, vi } from "vitest";
 import { sha256Hex, utf8Bytes } from "../src/bytes.ts";
 import { VOICE_GUIDE, WHERE_GUIDE } from "../src/guide-text.ts";
@@ -30,7 +29,8 @@ import { parseBridgeCommand } from "../src/bridge.ts";
 import { agentEvent, grantingGateway, openTask as openNamedTask } from "./client-harness.ts";
 import { GatewayError, memoryStorage, sleep, testHost, tokenKey, until } from "./fake-gateway.ts";
 import { GatewayProtocolRequestError } from "@openclaw/gateway-client/browser";
-import { ClawtrateClient, CONNECTION_CHANGED, ROUTE_IDENTITY_CHANGED } from "../src/client.ts";
+import { ClawtrateClient, ROUTE_IDENTITY_CHANGED } from "../src/client.ts";
+import { CONNECTION_CHANGED } from "../src/failure-words.ts";
 import { PUBLISHED_SECTIONS } from "./guides-published.ts";
 import { V2_SECTION, v2Pass } from "./guides-build-v2.ts";
 import { V3_SECTION, v3Pass } from "./guides-build-v3.ts";

@@ -1,6 +1,7 @@
 import { NOT_ONE_LINE } from "../bots/bot.ts";
 import { cutAtWord, graphemes } from "../tasks/commands.ts";
-import { sendToTask } from "../turns/commands.ts";
+import { needsSubscription, sendToTask, whyNotRunnable } from "../turns/commands.ts";
+import { isOffered, NOT_OFFERED_LINE } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import type {
   Command,
@@ -38,6 +39,19 @@ export const CHECKIN_TEXT_MAX_BYTES = 64 * 1024;
 
 /** Whether a bot can be given check-ins and their runs. */
 const ready = (state: StateView, botId: string): boolean => state.bot(botId)?.status === "ready";
+
+/**
+ * Why the check-in's bot can't run it now, as `message.send` refuses a message, or undefined: the
+ * task it keeps, while open, with that task's own model; else a new task, which has none.
+ */
+function whyNotRun(state: StateView, checkIn: CheckIn): string | undefined {
+  const kept =
+    checkIn.target === "one-task" && checkIn.taskId !== null
+      ? state.task(checkIn.taskId)
+      : undefined;
+  const open = kept !== undefined && kept.archivedAt === null ? kept : undefined;
+  return whyNotRunnable(state, { botId: checkIn.botId, model: open?.model ?? null });
+}
 
 const NOTHING: Decision = { events: [], effects: [] };
 const TARGETS: readonly CheckInTarget[] = ["new-task", "one-task"];
@@ -128,6 +142,7 @@ function run(
     }
     return (taskId = made);
   };
+  const unrunnable = whyNotRun(state, checkIn);
   let status: RunStatus = "sent";
   let reason: string | null = null;
   let turnId: string | null = null;
@@ -147,12 +162,20 @@ function run(
   } else if (tooSoon) {
     status = "skipped-too-soon";
     reason = `It ran less than ${BOT_MIN_EVERY_MS / 60_000} minutes before.`;
+  } else if (unrunnable !== undefined && needsSubscription(state.bot(checkIn.botId)!)) {
+    // Nothing is made for it, as for a failure, but nothing failed: no subscription is chosen yet.
+    status = "skipped-no-subscription";
+    reason = unrunnable;
   } else if (lastTurn?.status === "queued" || lastTurn?.status === "running") {
     status = "skipped-busy";
     reason = "Its last run has not finished.";
   } else if (!ready(state, checkIn.botId)) {
     status = "failed";
     reason = `${state.bot(checkIn.botId)?.name ?? "The bot"} wasn't ready to run it.`;
+  } else if (unrunnable !== undefined) {
+    // Nothing is made for it: no task, message or turn.
+    status = "failed";
+    reason = unrunnable;
   } else {
     // A bot's own check-in is its words, never the person's.
     const from = checkIn.madeBy === "bot" ? { fromBot: checkIn.botId } : {};
@@ -246,6 +269,8 @@ export function createCheckIn(
   const botId = text(payload, "botId");
   if (botId === undefined) return { refused: NOT_READY };
   if (!ready(state, botId)) return { refused: notReady(state, botId) };
+  // Never scheduled for a bot a newer build made on an agent this one doesn't offer.
+  if (!isOffered(state.bot(botId)?.agent)) return { refused: NOT_OFFERED_LINE };
   const fields = fieldsOf(payload, false);
   if (typeof fields === "string") return { refused: fields };
   const sourceId = text(payload, "source") ?? null;
@@ -287,6 +312,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     if ("madeBy" in command.payload) return { refused: MADE_BY_REFUSED };
     const checkIn = checkInOf(state, command);
     if (checkIn === undefined) return GONE;
+    // One of a bot that can't run here is paused or removed, never changed.
+    if (!isOffered(state.bot(checkIn.botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     const given = fieldsOf(command.payload, true);
     if (typeof given === "string") return { refused: given };
     if (Object.keys(given).length === 0) return NOTHING;
@@ -304,6 +331,7 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     if (checkIn === undefined) return GONE;
     if (checkIn.enabled) return NOTHING;
     if (!ready(state, checkIn.botId)) return { refused: notReady(state, checkIn.botId) };
+    if (!isOffered(state.bot(checkIn.botId)?.agent)) return { refused: NOT_OFFERED_LINE };
     const { schedule } = checkIn;
     if (schedule.kind === "once" && state.ranAt(checkIn.id, schedule.at)) {
       return { refused: "It has already run at that time." };
@@ -338,6 +366,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const checkIn = checkInOf(state, command);
     if (checkIn === undefined) return GONE;
     if (!ready(state, checkIn.botId)) return { refused: notReady(state, checkIn.botId) };
+    const unrunnable = whyNotRun(state, checkIn);
+    if (unrunnable !== undefined) return { refused: unrunnable };
     return run(state, checkIn, command.at, command.at, newId);
   },
 

@@ -1,8 +1,7 @@
 // What iPhone says of its access and whose unread a task shows, apart from a connection: the access
 // line's words for each state of a request for more (`presentation/access.ts`), and the unread
 // that is the gateway's while the connection writes and the phone's own reads otherwise
-// (`lists.ts`). The requests themselves, through a gateway's client, are in access.test.ts; opening
-// a task reads it on the engine in engine-task-read.test.ts.
+// (`lists.ts`). Opening a task reads it on the engine in engine-task-read.test.ts.
 
 import {
   ADMIN_SCOPES,

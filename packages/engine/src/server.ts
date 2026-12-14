@@ -5,15 +5,18 @@ import { WebSocket, WebSocketServer, type RawData } from "ws";
 import type { AgentWork } from "./agents/setup.ts";
 import type { DirectRequest } from "./bots/work.ts";
 import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
-import { createPushNotifier, pushKindOf } from "./devices/push.ts";
+import { briefOf } from "./devices/brief.ts";
+import { createPushNotifier, pushAllowed, pushKindOf } from "./devices/push.ts";
 import { LAN_HOST, type Lan } from "./lan/lan.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
 import type { Live } from "./turns/live.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
+import { olderEvent, olderTurns } from "./older-view.ts";
 import type { FollowResult, Payload, StoredEvent } from "./types.ts";
-import { LINK_NOT_YOURS } from "./wire/frames.ts";
+import { isSettleId, isStartId, LINK_NOT_YOURS, settleIdOf } from "./wire/frames.ts";
+import { NOT_SETTLEABLE } from "./import/started.ts";
 import { ENGINE_VERSION } from "./version.ts";
 import {
   decodeClientFrame,
@@ -24,7 +27,14 @@ import {
   type Scope,
   type ServerFrame,
 } from "./wire/protocol.ts";
-import type { BotPurged, DevicePaired, Sharing, ShellLan, ShellTunnel } from "./wire/frames.ts";
+import type {
+  BotPurged,
+  DevicePaired,
+  Sharing,
+  ShellLan,
+  ShellTunnel,
+  Turn,
+} from "./wire/frames.ts";
 import {
   callScope,
   commandScope,
@@ -115,7 +125,9 @@ export interface EngineServerOptions {
    * The agents' programs as last looked at, sent in the shell, which is sent again on a change; told
    * when a client follows the shell, which is when they are first looked at.
    */
-  programs?: Pick<AgentWork, "list" | "subscribe" | "followed">;
+  programs?: Pick<AgentWork, "list" | "signInOf" | "subscribe" | "followed">;
+  /** Told in the shell: the engine runs under its own service, whether or not Clawtrate is open. */
+  runsOnItsOwn?: boolean;
   /**
    * Tailscale as last looked at, sent in the shell as `programs` is. While its entry serves the
    * engine, its host lets in device sessions as a code's host does, and a code the owner makes
@@ -172,6 +184,9 @@ export interface ServerOwner {
 export type OwnerCall =
   "device.code.create" | "sharing.off" | "tunnel.on" | "tunnel.off" | "lan.on" | "lan.off";
 
+/** The call by which a connection says what its app understands, before a task is sent to it. */
+const UNDERSTANDS = "connection.understands";
+
 interface Connection {
   socket: WebSocket;
   /** Set once refused: it no longer holds a pending place. */
@@ -198,6 +213,14 @@ interface Connection {
   answered: boolean;
   /** What waited to go out to it when it was last pinged. */
   bufferedAtPing: number;
+  /**
+   * It said it understands retries (`connection.understands`) before anything of a task was sent
+   * to it: it is sent tasks as they are kept. Otherwise it is sent the older view
+   * (`older-view.ts`). Never changed once a task has been sent, so no stream switches views.
+   */
+  retries: boolean;
+  /** Something of a task has been sent to it: what it understands is fixed. */
+  delivered: boolean;
 }
 
 const STATUS_TEXT: Record<number, string> = {
@@ -265,15 +288,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     queueMicrotask(() => {
       for (const connection of connections) {
         const { deviceId, refused } = connection;
-        if (deviceId !== undefined && which(deviceId) && !refused) refuse(connection, "revoked");
+        if (deviceId === undefined || !which(deviceId) || refused) continue;
+        // A machine is told which engine ended which session: only that ends it there.
+        refuse(connection, "revoked", connection.scopes?.includes("work") ? deviceId : undefined);
       }
     });
   const devices = createDevices({
     rows: record.deviceRows(),
     clock,
-    ended: (ids) => {
+    ended: (ids, machines) => {
       closeDevices((id) => ids.includes(id));
       sessionsChanged?.();
+      for (const machineId of machines) machineGone(machineId);
     },
     sharingChanged: () => queueShell(),
   });
@@ -293,12 +319,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const readTable: Readonly<Record<string, DirectRequest | DirectCall>> = {
     ...record.readers(),
     "devices.list": () => ({ value: devices.list(deviceConnected) }),
+    "machines.list": () => ({ value: devices.list(deviceConnected, true) }),
     ...readers,
   };
   const startId = randomUUID();
   const connections = new Set<Connection>();
   const deviceCallTable = deviceCalls(
     devices,
+    record.engineId,
     () => closeDevices(() => true),
     tunnel === undefined ? undefined : () => tunnel.freshHost(),
     lan,
@@ -317,9 +345,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const send = (connection: Connection, frame: ServerFrame): void =>
     sendText(connection, JSON.stringify(frame));
   /** A refused socket gives its pending place back at once, and is cut if it does not close. */
-  const refuse = (connection: Connection, reason: RefusedReason): void => {
+  const refuse = (connection: Connection, reason: RefusedReason, machineId?: string): void => {
     connection.refused = true;
-    send(connection, { t: "refused", reason });
+    const ended =
+      machineId === undefined ? {} : { ended: { engineId: record.engineId, machineId } };
+    send(connection, { t: "refused", reason, ...ended });
     connection.socket.close(1008);
     clock.after(CLOSE_GRACE_MS, () => connection.socket.terminate());
   };
@@ -327,14 +357,23 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * The shell; `full` for the owner and a device on the local network, which are told its port and
    * the computer's addresses there. Any other device is told only whether it is on.
    */
-  const shellFrame = (full: boolean): ServerFrame => ({
-    t: "shell",
-    ...record.shell(clock.now()),
-    ...(programs === undefined ? {} : { agents: programs.list() }),
-    sharing: devices.sharing(),
-    ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
-    ...(lan === undefined ? {} : { lan: lan.shell(full) }),
-  });
+  const shellFrame = (full: boolean): ServerFrame => {
+    const shell = record.shell(clock.now());
+    return {
+      t: "shell",
+      ...shell,
+      // Each subscription with its own sign-in, from the looks of it alone.
+      subscriptions: shell.subscriptions.map((each) => ({
+        ...each,
+        ...programs?.signInOf(each),
+      })),
+      ...(programs === undefined ? {} : { agents: programs.list() }),
+      runsOnItsOwn: options.runsOnItsOwn === true,
+      sharing: devices.sharing(),
+      ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
+      ...(lan === undefined ? {} : { lan: lan.shell(full) }),
+    };
+  };
   const seesLan = (connection: Connection): boolean =>
     connection.deviceId === undefined || connection.lan;
 
@@ -366,9 +405,23 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { id, kind, payload } = frame;
     if (id.startsWith(REPORT_ID_PREFIX))
       return { t: "result", id, ok: false, reason: "reserved id" };
+    // A start's own id is for an import.start alone, and a settle's for its import.settle.
+    if ((isStartId(id) && kind !== "import.start") || (isSettleId(id) && kind !== "import.settle"))
+      return { t: "result", id, ok: false, reason: "reserved id" };
     const needs = commandScope(kind);
     if (needs === undefined) return { t: "result", id, ok: false, reason: "unknown command" };
     if (!scopes.includes(needs)) return { t: "result", id, ok: false, reason: "not allowed" };
+    // A settle goes under the one id made from its start's, checked before the record, so no other
+    // receipt kept under the id it came with is read out or given back: the same words for all.
+    if (
+      kind === "import.settle" &&
+      !(isStartId(payload.commandId) && id === settleIdOf(payload.commandId))
+    ) {
+      return { t: "result", id, ok: false, reason: NOT_SETTLEABLE };
+    }
+    // Undo of a chat deletes a task, which takes `operate` besides the import's `manage`.
+    if (kind === "import.undo.task" && !scopes.includes("operate"))
+      return { t: "result", id, ok: false, reason: "not allowed" };
     // A task a message links is one its bot may read from then on: only a caller that may read
     // it links it. The refusal is about every link at once, so it names none.
     const links = kind === "message.send" || kind === "task.create" ? payload.links : undefined;
@@ -377,6 +430,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     try {
       const { committed, receipt } = record.commit({ id, kind, payload, at: clock.now() });
+      // A start, under any id, or a settle answers only from its own kind's receipt, or a start
+      // from a settle made before it came: one of another kind kept under the id, as a record from
+      // before these formats may hold, is never given back, nor any of its words or ids.
+      if (
+        (kind === "import.settle" && receipt.kind !== "import.settle") ||
+        (kind === "import.start" &&
+          receipt.kind !== "import.start" &&
+          receipt.kind !== "import.settled")
+      ) {
+        return { t: "result", id, ok: false, reason: NOT_SETTLEABLE };
+      }
       if (receipt.status === "refused") {
         const { refusedFor } = receipt;
         const reason = receipt.error ?? "refused";
@@ -432,6 +496,30 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
+  /**
+   * `connection.understands`: what this connection's app understands, said once before anything of
+   * a task is sent to it. `retries`: it folds a retry's own turn as kept. Answered with what the
+   * connection is sent from here on, which, once a task has been sent, stays what it was. It gives
+   * no permission; a new connection starts again without it.
+   */
+  const understands = (
+    connection: Connection,
+    scopes: readonly Scope[],
+    frame: ClientFrame & { t: "call" },
+  ): ServerFrame => {
+    const { id, payload } = frame;
+    if (!scopes.includes(callScope(UNDERSTANDS)!)) {
+      return { t: "answer", id, ok: false, reason: "not allowed" };
+    }
+    if (payload.retries !== undefined && typeof payload.retries !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
+    if (!connection.delivered && payload.retries !== undefined) {
+      connection.retries = payload.retries;
+    }
+    return { t: "answer", id, ok: true, value: { retries: connection.retries } };
+  };
+
   const follow = (connection: Connection, frame: ClientFrame & { t: "follow" }): void => {
     if (frame.stream === "shell") {
       connection.shell = true;
@@ -440,6 +528,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return programs?.followed();
     }
     const { taskId } = frame;
+    connection.delivered = true;
     if (live !== undefined && !connection.live.has(taskId)) {
       const unfollow = live.follow(taskId, (piece) => {
         // A slow socket never holds a turn up: the piece is dropped, the stored message follows.
@@ -457,11 +546,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (result.mode === "events") {
       const { events } = result;
       connection.tasks.set(taskId, events.at(-1)?.sequence ?? frame.after ?? 0);
-      return send(connection, { t: "task.events", taskId, events });
+      const sent = connection.retries ? events : events.map(olderEvent);
+      return send(connection, { t: "task.events", taskId, events: sent });
     }
     const { sequence, task, ...rest } = result.snapshot;
     connection.tasks.set(taskId, sequence);
-    send(connection, { t: "task.snapshot", taskId, sequence, task: task ?? null, ...rest });
+    const held = connection.retries ? rest : olderTurns(rest);
+    send(connection, { t: "task.snapshot", taskId, sequence, task: task ?? null, ...held });
   };
 
   const unfollowTask = (connection: Connection, taskId: string): void => {
@@ -473,16 +564,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const hello = (connection: Connection, frame: ClientFrame): void => {
     if (frame.t !== "hello") return refuse(connection, "malformed");
     // The credential first, so a caller without it cannot learn what answers here. A wrong code
-    // is refused as a wrong credential is.
-    if ("pair" in frame) {
+    // is refused as a wrong credential is, and so is a code of the other kind: a device code never
+    // joins a machine, and a work code never pairs a device.
+    if ("pair" in frame || "join" in frame) {
+      const asked = "join" in frame ? frame.join : frame.pair;
       const via = { host: connection.host, deviceHost: connection.deviceHost };
-      const code = devices.findCode(frame.pair.code, via);
+      const code = devices.findCode(asked.code, via, "join" in frame);
       if (code === undefined) return refuse(connection, "credential");
       if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
-      const { name } = frame.pair;
+      const { name } = asked;
       const { id, token, scopes, codeId, createdAt } = devices.redeem(code, name);
       sessionsChanged?.();
-      welcome(connection, scopes, id, { id, token });
+      if ("join" in frame) return welcome(connection, scopes, id, { machine: { id, token } });
+      welcome(connection, scopes, id, { device: { id, token } });
       return paired({ codeId, deviceId: id, name, pairedAt: createdAt });
     }
     // The owner comes in only by the hosts it was given.
@@ -492,7 +586,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const via = { host: connection.host, deviceHost: connection.deviceHost };
     const session = owned === undefined ? devices.authenticate(frame.credential, via) : undefined;
     const given = owned ?? session?.scopes;
-    if (given === undefined) return refuse(connection, "credential");
+    if (given === undefined) {
+      const ended = owned === undefined ? devices.machineEnded(frame.credential) : undefined;
+      return ended === undefined
+        ? refuse(connection, "credential")
+        : refuse(connection, "revoked", ended);
+    }
     if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
     welcome(connection, given, session?.id);
   };
@@ -529,11 +628,40 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
+  /**
+   * A machine bots work on has ended, however it ended: its bots work on this engine from their
+   * next task, each keeping the subscription chosen here before only while it is signed in.
+   * Committed once for each machine.
+   */
+  const machineGone = (machineId: string): void => {
+    const signedIn = record
+      .shell(clock.now())
+      .subscriptions.filter((each) => programs?.signInOf(each)?.state === "ready")
+      .map((each) => each.id);
+    try {
+      record.commit({
+        id: `${REPORT_ID_PREFIX}machine.gone:${machineId}`,
+        kind: "machine.gone",
+        payload: { machineId, signedIn },
+        at: clock.now(),
+      });
+    } catch (error) {
+      lastError = error;
+    }
+  };
+  // A machine whose end was not kept, as when the engine stopped first: its bots come back now.
+  const machinesNow = devices.list(() => false, true).map(({ id }) => id);
+  for (const machineId of record.machinesWorkedOn()) {
+    if (!machinesNow.includes(machineId)) machineGone(machineId);
+  }
+
   const welcome = (
     connection: Connection,
     scopes: readonly Scope[],
     deviceId: string | undefined,
-    device?: { id: string; token: string },
+    /** A new session's id and token, in the answer to a `pair` or a `join`. */
+    session?:
+      { device: { id: string; token: string } } | { machine: { id: string; token: string } },
   ): void => {
     raisePayloadLimit(connection.socket);
     connection.scopes = scopes;
@@ -547,7 +675,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       t: "welcome",
       ...welcomed,
       scopes: [...scopes],
-      ...(device && { device }),
+      ...session,
       ...(computer && { computer: { host: computer.host, os: computer.os, arch: computer.arch } }),
       ...(lanShown && { lan: lanShown }),
     });
@@ -575,8 +703,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return send(connection, command(scopes, frame));
       case "read":
       case "call": {
+        if (frame.t === "call" && frame.kind === UNDERSTANDS) {
+          return send(connection, understands(connection, scopes, frame));
+        }
+        // A page of a task's history is a task sent, in the connection's view.
+        const history = frame.t === "read" && frame.kind === "task.history";
+        if (history) connection.delivered = true;
+        const viewed = (answer: ServerFrame): ServerFrame =>
+          history && !connection.retries && answer.t === "answer" && answer.ok
+            ? { ...answer, value: olderTurns(answer.value as { turns: Turn[] }) }
+            : answer;
         const reply = (answer: ServerFrame): void => {
-          const text = JSON.stringify(answer);
+          const text = JSON.stringify(viewed(answer));
           if (Buffer.byteLength(text) <= MAX_ANSWER_BYTES) return sendText(connection, text);
           send(connection, { t: "answer", id: frame.id, ok: false, reason: "too large" });
         };
@@ -594,6 +732,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return;
       case "ping":
         return send(connection, { t: "pong" });
+      case "leave":
+        // Only a machine leaves; its socket is told `revoked` and closed, as a removal's is.
+        if (deviceId === undefined || !scopes.includes("work")) {
+          return refuse(connection, "credential");
+        }
+        devices.revoke(deviceId, true);
+        return;
     }
   };
 
@@ -614,6 +759,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       gone: new AbortController(),
       answered: true,
       bufferedAtPing: 0,
+      retries: false,
+      delivered: false,
     };
     connections.add(connection);
     const cancelDeadline = clock.after(HELLO_DEADLINE_MS, () => {
@@ -827,13 +974,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const moment = record.view((state) => {
         const kind = pushKindOf(event, state);
         const botId = state.task(taskId)?.botId;
-        const bot = botId === undefined ? undefined : state.bot(botId);
-        return kind === undefined || bot === undefined
-          ? undefined
-          : { kind, botId: bot.id, botName: bot.name };
+        if (kind === undefined || botId === undefined || state.bot(botId) === undefined) {
+          return undefined;
+        }
+        const brief = targets.some(({ key }) => key !== null)
+          ? briefOf(event, state, kind)
+          : undefined;
+        return { kind, botId, ...(brief !== undefined && { brief }) };
       });
       if (moment === undefined) return;
-      notifier.notify(targets, { ...moment, engineId: record.engineId, taskId });
+      const now = clock.now();
+      const allowed = targets.filter(({ choices }) =>
+        pushAllowed(choices, moment.botId, taskId, now),
+      );
+      notifier.notify(allowed, { ...moment, engineId: record.engineId, taskId });
     } catch (error) {
       lastError = error;
     }
@@ -875,13 +1029,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     markUnread(event);
     notify(event);
     if (event.taskId === null) return;
+    // One text for each view: as kept, and the older one.
     let text: string | undefined;
+    let older: string | undefined;
     for (const connection of connections) {
       const last = connection.tasks.get(event.taskId);
       if (last === undefined || event.sequence <= last) continue;
       connection.tasks.set(event.taskId, event.sequence);
-      text ??= JSON.stringify({ t: "task.events", taskId: event.taskId, events: [event] });
-      sendText(connection, text);
+      const taskId = event.taskId;
+      if (connection.retries) {
+        text ??= JSON.stringify({ t: "task.events", taskId, events: [event] });
+        sendText(connection, text);
+      } else {
+        older ??= JSON.stringify({ t: "task.events", taskId, events: [olderEvent(event)] });
+        sendText(connection, older);
+      }
       // Nothing of a deleted task is sent after its deletion.
       if (event.kind === "task.deleted") unfollowTask(connection, event.taskId);
     }

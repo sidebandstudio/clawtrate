@@ -6,7 +6,7 @@
 // Each title starts with the parity rows it proves on iOS.
 
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -102,7 +102,7 @@ import {
 import { scriptedPicture } from "../../../tools/dev-gateway/src/scripted-images.ts";
 import { trailMap } from "../../../tools/dev-gateway/src/seed-files.ts";
 import { LOOKED_AT_TEXT } from "../../../tools/dev-gateway/src/scenarios.ts";
-import { MAIN_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
+import { MAIN_BOT, SHELL_BOT } from "../../../tools/dev-gateway/src/seed-data.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { TASKS_FAILED } from "../src/lists.ts";
 import { SAMPLE_REPLY } from "../src/sample-bots.ts";
@@ -127,6 +127,7 @@ import {
   displays,
   env,
   expectNoLogTokens,
+  frame,
   gatewayCall,
   holdUntilShown,
   infoPlist,
@@ -183,6 +184,7 @@ import {
   typeInto,
   until,
   waitFor,
+  waitForLayout,
   waitGone,
   whereAre,
   withSetupCode,
@@ -248,6 +250,7 @@ import {
   engineSkipQuestions,
   engineSubscription,
   engineGoOn,
+  engineBotRoutines,
   engineRoutine,
   engineHeld,
   ENGINE_LATE,
@@ -274,6 +277,7 @@ import {
   refusedLink,
   revokeDevices,
   ENGINE_APPROVER,
+  ENGINE_TO_APPROVE,
   ENGINE_BED,
   ENGINE_FOLDER,
   ENGINE_INSTRUCTIONS,
@@ -471,6 +475,24 @@ const LARGEST_TEXT_SCROLL_MS = 180_000;
 const SETTINGS_SCROLL_MS = 120_000;
 
 const openSettings = [tap({ id: "settings-button" }), waitFor({ id: "settings" }, 20_000)];
+
+/** The system's dialog for notifications. */
+const ASKING = { text: ".*Would Like to Send You Notifications.*" };
+
+/** The notifications' sender, standing in on loopback: whatever registers gets an address. */
+async function standInSender() {
+  const sender = createServer((request, response) => {
+    request.resume();
+    request.on("end", () =>
+      response
+        .writeHead(200, { "content-type": "application/json" })
+        .end(JSON.stringify({ address: "address-1" })),
+    );
+  });
+  await new Promise<void>((resolve) => sender.listen(0, "127.0.0.1", resolve));
+  onTestFinished(() => new Promise<void>((resolve) => sender.close(() => resolve())));
+  return `http://127.0.0.1:${(sender.address() as { port: number }).port}`;
+}
 const gatewayDetails = [
   tap({ id: "gateway-details-open" }),
   waitFor({ id: "gateway-details" }, 20_000),
@@ -940,6 +962,8 @@ describe("the iOS app", () => {
 
   const isDuo = process.env.CLAWTRATE_IOS_FORM === "duo";
   const canUnfold = isDuo && Boolean(foldTool);
+  const idleChat = new RegExp(`^${lit(CONVERSATION_WORDS.noChat)}$`);
+  const emptyChat = new RegExp(`^${lit(CONVERSATION_WORDS.emptyTitle)}$`);
   const phonePosture = isDuo ? "folded" : "iphone";
   // Capture the same screen on every display that can show it, then return to the cover.
   const shootPostures = async (name: string) => {
@@ -1001,6 +1025,69 @@ describe("the iOS app", () => {
     await steps("gateway-bot-hide", [...set(false), waitGone(own)]);
     expect(proxy.connections).toBe(connections);
   });
+
+  // The checks share one engine. This runs before any of them seeds a bot.
+  it(
+    "on the engine: F-005 F-714: one message on Home makes the first bot, then starters wait for their own messages",
+    { tags: ["engine"] },
+    async () => {
+      if (!env.engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = env.engine;
+      const words = "Water the beds";
+      onTestFinished(() => engineRemoveBots(url, credential, ["Juniper", "Scout"]));
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      onTestFinished(() => {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+      launch({ fresh: true, engine: true });
+      await steps("first-bot", [
+        waitFor({ id: "first-bot-name", text: "Juniper" }, 120_000),
+        waitFor({ id: "composer-field" }),
+        { runFlow: { when: { visible: "Continue" }, commands: [tap("Continue")] } },
+        { inputText: words },
+        see({ id: "composer-field", text: words }),
+        see({ id: "first-bot-claude" }),
+        see({ id: "first-bot-codex" }),
+      ]);
+      await shoot("first-bot", "dark");
+      await steps("first-agent", [
+        tap({ id: "first-bot-codex" }),
+        waitFor({ id: "first-bot-plan", text: "Your ChatGPT plan" }),
+        see({ id: "send", enabled: true }),
+      ]);
+      await shoot("first-agent", "dark");
+      await steps("first-picture", [
+        tap({ id: "first-bot-picture" }),
+        waitFor({ id: "creature-shellfolk" }),
+      ]);
+      await shoot("first-picture", "dark");
+      await steps("first-send", [
+        tap({ id: "first-bot-picture" }),
+        tap({ id: "send", enabled: true }),
+        waitFor(lit(ENGINE_REPLY), 120_000),
+      ]);
+      await shoot("first-chat", "dark");
+      const first = await engineBotNamed(url, credential, "Juniper");
+      expect(first.job).toBe("");
+      const main = (await engineTasks(url, credential, first.id)).find((task) => task.isMain)!;
+      expect((await engineSent(url, credential, main.key)).map((sent) => sent.text)).toEqual([
+        words,
+      ]);
+      await steps("first-starters", [
+        { swipe: { start: "1%,50%", end: "80%,50%", duration: 400 } },
+        waitFor({ id: "starter-scout" }),
+        tap({ id: "starter-scout" }),
+        scrollTo({ id: "starters-add", text: "Add 1 bot" }, "DOWN"),
+      ]);
+      await shoot("first-starters", "dark");
+      await steps("first-add", [tap({ id: "starters-add" }), waitFor(lit("Added"), 120_000)]);
+      await shoot("first-added", "dark");
+      const scout = await engineBotNamed(url, credential, "Scout");
+      expect(scout.subscription).toBe(first.subscription);
+      const chat = (await engineTasks(url, credential, scout.id)).find((task) => task.isMain)!;
+      expect(await engineSent(url, credential, chat.key)).toEqual([]);
+    },
+  );
 
   const searchOnDuo = process.env.CLAWTRATE_IOS_FORM === "duo";
   const searchCheck = searchOnDuo
@@ -1240,6 +1327,8 @@ describe("the iOS app", () => {
       ...chatAction("Task details"),
       waitFor({ id: "task-info" }),
       notSee({ id: "status-strip" }),
+      // This bot changes no file: its list is checked, and empty, before the cut.
+      waitFor("No files yet", 60_000),
     ]);
     await link.cut();
     try {
@@ -1252,6 +1341,13 @@ describe("the iOS app", () => {
       expect(strips[0]!.x2).toBeLessThanOrEqual(info.x2);
       expect(strips[0]!.y1).toBeGreaterThanOrEqual(info.y1);
       await shoot("task-info-disconnected");
+      await steps("task-files-offline", [
+        waitFor({ text: "Last checked .*" }, 60_000),
+        see("No files yet"),
+        notSee({ text: "Sort: .*" }),
+        notSee("Refresh"),
+      ]);
+      await shoot("task-files-offline");
     } finally {
       await link.restore();
     }
@@ -1387,6 +1483,61 @@ describe("the iOS app", () => {
       await until("Show all has the whole message", async () => pasteboard() === message);
     } finally {
       await gatewayCall("sessions.delete", { key: long.key, deleteTranscript: true });
+    }
+  });
+
+  // On the engine a step carries no time, so only a gateway's commands can be told apart from the check.
+  it("F-448: on iPhone, an empty file list says commands ran since it was checked, with Refresh and no sort", async ({
+    annotate,
+  }) => {
+    await firstRun(SHELL_BOT, annotate);
+    const task = await gatewayTask(SHELL_BOT, "Commands since");
+    const approver = await operator("Clawtrate commands check", ["operator.approvals"]);
+    onTestFinished(() => approver.close());
+    try {
+      await steps("files-command-before", [
+        ...openBotTasks(SHELL_BOT),
+        waitFor({ id: `bot-tasks-${SHELL_BOT}` }, 20_000),
+        waitFor({ id: `task-${lit(task.key)}` }, 60_000),
+        tap({ id: `task-${lit(task.key)}` }),
+        // The session is read-only: the chat has no composer, but its menu.
+        waitFor({ id: "chat-more" }, 60_000),
+        ...chatAction("Task details"),
+        waitFor({ id: "task-info-details" }),
+        waitFor("No files yet", 60_000),
+        notSee("Refresh"),
+      ]);
+      // The scripted model's command, sent while Task info is open: its list was checked before.
+      await gatewayCall("chat.send", {
+        sessionKey: task.key,
+        message: "#exit-code",
+        idempotencyKey: task.key,
+      });
+      const asked = await approver.waitFor(
+        "the command's approval request",
+        (event) => event.event === "exec.approval.requested",
+        120_000,
+      );
+      await approver.request("exec.approval.resolve", {
+        id: (asked.payload as { id: string }).id,
+        decision: "allow-once",
+      });
+      await steps("files-command", [
+        waitFor({ text: "Commands ran since then.*" }, 120_000),
+        see("No files yet"),
+        see("Refresh"),
+        notSee({ text: "Sort: .*" }),
+      ]);
+      await shoot("task-files-command");
+      await steps("files-command-home", [
+        tap({ id: "back", text: "Back to chat" }),
+        tap({ id: "back" }),
+        waitFor({ id: `bot-tasks-${SHELL_BOT}` }, 20_000),
+        ...backToBots(),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+    } finally {
+      await gatewayCall("sessions.delete", { key: task.key, deleteTranscript: true });
     }
   });
 
@@ -3291,6 +3442,201 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: F-189 F-195 F-352: on iPhone, a person makes, edits and deletes a routine",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const duo = process.env.CLAWTRATE_IOS_FORM === "duo";
+      const form = duo ? "duo-folded" : "iphone";
+      let createdId: string | null = null;
+      onTestFinished(async () => {
+        if (createdId) {
+          await engineCommand(url, credential, "checkin.remove", { checkInId: createdId }).catch(
+            () => {},
+          );
+        }
+        await engineRemoveBots(url, credential, ["Alder"]);
+      });
+      const [alder] = await engineBots(url, credential, ["Alder"]);
+      const initialName = "Garden check";
+      const instruction = "Check the greenhouse sensors.";
+      const editedName = "Greenhouse audit";
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-routine-empty", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: `bot-${alder}` }, 60_000),
+          ...openBotTasks(alder!),
+          ...(duo
+            ? [waitFor({ id: "bot-routines" }, 30_000)]
+            : [scrollTo({ id: "bot-routines" }, "DOWN")]),
+          tap({ id: "bot-routines" }),
+          waitFor({ id: "routines-empty" }, 60_000),
+          see({ id: "new-routine" }),
+          still,
+        ]);
+        await shoot(`engine-routine-empty-${form}`, "dark");
+
+        // Tapping the sheet title outside the form fields dismisses any open keyboard, including
+        // multiline and number-pad keyboards that have no Done key.
+        const dismissKeyboard: Step[] = [tap({ id: "routine-editor-title" }), still];
+
+        // Open New routine and pick "Every few hours or minutes"; its fields and preview scroll
+        // into the form body above the Cancel/Save footer on their own.
+        await steps("engine-routine-every", [
+          tap({ id: "new-routine" }),
+          waitFor({ id: "routine-editor" }, 30_000),
+          see({ id: "routine-editor-title", text: "New routine" }),
+          see({ id: "routine-bot-picker" }),
+          typeInto("routine-name", initialName),
+          ...dismissKeyboard,
+          scrollTo({ id: "routine-instruction" }, "DOWN"),
+          typeInto("routine-instruction", instruction),
+          ...dismissKeyboard,
+          scrollTo({ id: "routine-when-every" }, "DOWN"),
+          tap({ id: "routine-when-every" }),
+          still,
+        ]);
+        await waitForLayout(
+          "routine-count and preview inside the editor body above the footer",
+          (at) => {
+            const body = at.get("routine-editor-body")?.[0];
+            const count = at.get("routine-count")?.[0];
+            const preview = at.get("routine-preview")?.[0];
+            if (!body || !count || !preview) return null;
+            return count.y1 >= body.y1 && count.y2 <= body.y2 && preview.y2 <= body.y2
+              ? { body, count, preview }
+              : null;
+          },
+          {
+            describe: (at) =>
+              `${whereAre(at, "routine-editor-body", "routine-count")}; ${whereAre(at, "routine-editor-body", "routine-preview")}`,
+            ms: 15_000,
+          },
+        );
+
+        // Verify the 5-minute floor refuses a 2-minute interval.
+        await steps("engine-routine-floor", [
+          typeInto("routine-count", "2"),
+          ...dismissKeyboard,
+          tap({ id: "routine-editor-save" }),
+          scrollTo({ id: "routine-when-error" }, "DOWN"),
+          see({ id: "routine-when-error", text: lit("Routines run at least 5 minutes apart.") }),
+          still,
+        ]);
+        await shoot(`engine-routine-floor-${form}`, "dark");
+
+        // Fix the schedule to 15 minutes and save.
+        await steps("engine-routine-editor", [
+          scrollTo({ id: "routine-count" }, "UP"),
+          typeInto("routine-count", "15"),
+          ...dismissKeyboard,
+          scrollTo({ id: "routine-preview" }, "DOWN"),
+          see({
+            id: "routine-preview",
+            text: "Runs every 15 minutes\\. Next: .+, then .+:\\d{2}.*, .+:\\d{2}.*\\.",
+          }),
+          still,
+        ]);
+        await shoot(`engine-routine-editor-${form}`, "dark");
+
+        await steps("engine-routine-created", [
+          tap({ id: "routine-editor-save" }),
+          waitGone({ id: "routine-editor" }, 30_000),
+          waitFor({ id: "routines-title", text: lit(initialName) }, 60_000),
+          see({ id: "routine-edit", text: "Edit" }),
+          see({ id: "routine-delete", text: "Delete" }),
+          see("Every 15 minutes"),
+          scrollTo({ text: lit(instruction) }, "DOWN"),
+          still,
+        ]);
+        await shoot(`engine-routine-created-${form}`, "dark");
+
+        const created = await until(
+          "the engine's record of the created routine",
+          async () => {
+            const list = await engineBotRoutines(url, credential, alder!);
+            return list.find((each) => each.name === initialName) ?? null;
+          },
+          30_000,
+        );
+        createdId = created.id;
+        expect(created).toMatchObject({
+          name: initialName,
+          text: instruction,
+          schedule: { kind: "every", ms: 15 * 60_000 },
+        });
+
+        // Edit the routine's name from its detail screen.
+        await steps("engine-routine-edit", [
+          scrollTo({ id: "routine-edit" }, "UP"),
+          tap({ id: "routine-edit" }),
+          waitFor({ id: "routine-editor" }, 30_000),
+          see({ id: "routine-editor-title", text: "Edit routine" }),
+          see({ id: "routine-name", text: lit(initialName) }),
+          typeInto("routine-name", editedName),
+          ...dismissKeyboard,
+        ]);
+        await shoot(`engine-routine-edit-${form}`, "dark");
+
+        await steps("engine-routine-edited", [
+          tap({ id: "routine-editor-save" }),
+          waitGone({ id: "routine-editor" }, 30_000),
+          waitFor({ id: "routines-title", text: lit(editedName) }, 60_000),
+          still,
+        ]);
+
+        const edited = await until(
+          "the engine's record of the edited routine",
+          async () => {
+            const list = await engineBotRoutines(url, credential, alder!);
+            return list.find((each) => each.id === created.id && each.name === editedName) ?? null;
+          },
+          30_000,
+        );
+        expect(edited.name).toBe(editedName);
+
+        // Delete the routine with confirmation.
+        await steps("engine-routine-delete-sheet", [
+          scrollTo({ id: "routine-delete" }, "UP"),
+          tap({ id: "routine-delete" }),
+          waitFor({ id: "routine-delete-sheet" }, 30_000),
+          see({ id: "routine-delete-title", text: lit(`Delete ${editedName}?`) }),
+          see({
+            id: "routine-delete-body",
+            text: "It won't run again, and Clawtrate can't show its runs afterwards\\..*",
+          }),
+          still,
+        ]);
+        await shoot(`engine-routine-delete-${form}`, "dark");
+
+        await steps("engine-routine-deleted", [
+          tap({ id: "routine-delete-confirm" }),
+          waitGone({ id: "routine-delete-sheet" }, 30_000),
+          waitFor({ id: "routines-empty" }, 60_000),
+          still,
+        ]);
+        await shoot(`engine-routine-deleted-${form}`, "dark");
+        createdId = null;
+
+        await until(
+          "the engine's removal of the routine",
+          async () => {
+            const list = await engineBotRoutines(url, credential, alder!);
+            return list.length === 0 ? true : null;
+          },
+          30_000,
+        );
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
     "on the engine: a routine's message: on iPhone, a routine's Run now shows its instruction in the task it started as the Routine row, with no avatar and no bubble of yours, at both text sizes",
     { tags: ["engine"] },
     async () => {
@@ -4034,7 +4380,7 @@ describe("the iOS app", () => {
   }
 
   it(
-    "on the engine: F-322 F-450: on iPhone, task info lists changed files, opens a workspace file with share actions, and Back restores the chat",
+    "on the engine: F-322 F-450: on iPhone, task info lists changed files, sorts them from a menu, opens a workspace file with share actions, and Back restores the chat; with no files it shows no sort or Refresh",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -4049,6 +4395,22 @@ describe("the iOS app", () => {
       const file = { id: "task-file-row", text: "2026-transcode-cache\\.md, .*" };
       const folder = { id: "task-folder-row", text: "changes, .*" };
       launch({ fresh: true, engine: true });
+      // Heath's main conversation touched no files (#2432).
+      await steps("task-files-none", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${heath}` }, 60_000),
+        tap({ id: `bot-${heath}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+        ...chatAction("Task details"),
+        waitFor({ id: "task-info-details" }),
+        scrollTo({ text: "No files yet" }, "DOWN"),
+        see({ id: "task-folder-row", text: "Heath's workspace, .*" }),
+        notSee({ text: "Sort: .*" }),
+        notSee("Refresh"),
+        notSee({ text: "Checked .*" }),
+      ]);
+      await shoot("task-files-none");
+      launch({ engine: true });
       await steps("task-files", [
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: `bot-${heath}` }, 60_000),
@@ -4060,11 +4422,32 @@ describe("the iOS app", () => {
         waitFor({ id: "task-info-details" }),
         waitFor(file, 60_000),
         see({ text: "Changed" }),
+        see({ text: "Sort: Modified.*" }),
+        see("Refresh"),
+      ]);
+      await shoot("task-files");
+      await steps("task-files-sort-sheet", [
+        tap({ text: "Sort: Modified.*" }),
+        waitFor("Modified, newest first"),
+        see("Cancel"),
+      ]);
+      await shoot("task-files-sort-sheet");
+      await steps("task-files-sort-name", [
+        tap("Name"),
+        waitFor({ text: "Sort: Name" }),
+        see(file),
+      ]);
+      await shoot("task-files-sort-name");
+      await steps("task-folder", [
         scrollTo({ id: "task-folder-row", text: "Heath's workspace, .*" }, "DOWN"),
         tap({ id: "task-folder-row", text: "Heath's workspace, .*" }),
         waitFor(folder, 60_000),
         tap(folder),
         waitFor(file, 60_000),
+        see({ text: "Sort: Name" }),
+      ]);
+      await shoot("task-folder");
+      await steps("task-files-open", [
         tap(file),
         waitFor({ id: "task-file-text" }, 60_000),
         still,
@@ -4334,6 +4717,207 @@ describe("the iOS app", () => {
     },
   );
 
+  it(
+    "on the engine: F-119 F-121 F-122 F-124 F-440: on iPhone, a Messaged card says the conversation is in the recipient's task and collapses in place; touch and hold copies its Raw, Open in goes to the task the message started, and Back from that task or its deletion returns to the open card",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const names = ["Bunting", "Tern"];
+      onTestFinished(() => engineRemoveBots(url, credential, names));
+      const [bunting] = await engineBots(url, credential, names);
+      // Bunting's agent messages Tern with the engine's `message_bot`, which starts Tern's task.
+      const sent = await engineMessagedBot(url, credential, bunting!, "Tern");
+      // The engine's record: Bunting's call started exactly the task Tern's message is in, and
+      // that message is Bunting's, from the task whose turn made the call.
+      expect(sent.opens).toEqual([sent.there]);
+      expect(sent.received).toEqual([
+        { text: ENGINE_PASSED, senderId: bunting, fromTask: sent.key, sender: "bot" },
+      ]);
+      const [first] = ENGINE_PASSED.split("\n") as [string];
+      // The engine keeps no message text or reply on the call: the card says Sent, and nothing more.
+      const card = { id: "messaged-toggle", text: lit("Messaged Tern. Sent.") };
+      const body = { id: "messaged-body" };
+      const line = { id: "messaged-note", text: lit("The conversation is in Tern's task.") };
+      const openIn = { id: "messaged-open", text: lit("Open this message in Tern's task") };
+      const openButton = /^Open this message in Tern's task$/;
+      const received = {
+        id: "messaged-toggle",
+        text: lit(`Message from Bunting: ${first} Completed.`),
+      };
+      const toCard: Step[] = [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${bunting}` }, 60_000),
+        ...openBotTasks(bunting!),
+        waitFor({ id: `task-${lit(sent.key)}` }, 60_000),
+        tap({ id: `task-${lit(sent.key)}` }),
+        waitFor({ id: "transcript" }, 60_000),
+        ...scrollToChat({ id: "run-line", text: ".*actions?.*" }, "DOWN", TRANSCRIPT_SCROLL_MS),
+        tap({ id: "run-line", text: ".*actions?.*" }),
+        // Maestro counts a row behind the composer in view, and at the largest size the card can
+        // stop there: from the chat's end it comes in from above, to the middle.
+        { tapOn: { id: "jump-to-latest", optional: true } },
+        waitGone({ id: "jump-to-latest" }, 20_000),
+        {
+          scrollUntilVisible: {
+            element: card,
+            direction: "UP",
+            timeout: TRANSCRIPT_SCROLL_MS,
+            centerElement: true,
+          },
+        },
+        still,
+      ];
+      const box = (shown: Awaited<ReturnType<typeof layout>>, id: string) => {
+        const found = shown.get(id)?.[0];
+        expect(found, id).toBeDefined();
+        return found!;
+      };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-messaged-card", [
+          ...toCard,
+          see({ id: "messaged-who", text: "Messaged.*Tern" }),
+          notSee(body),
+        ]);
+        const closed = await layout();
+        await shoot("engine-messaged-closed", "dark");
+        // F-440: the engine kept no message text, so touch and hold offers Copy raw alone. A
+        // placeholder, read back first, makes a Copy that did nothing fail the check.
+        setPasteboard("engine-messaged-hold", "Clawtrate engine check: before Copy raw");
+        await steps("engine-messaged-hold", [
+          { longPressOn: card },
+          waitFor("Copy raw", 10_000),
+          notSee("Copy message"),
+          tap("Copy raw"),
+          waitGone("Copy raw", 10_000),
+        ]);
+        const raw = pasteboard();
+        expect(raw).toContain("clawtrate: message_bot");
+        expect(raw).toContain(`Recipient task: ${sent.there}`);
+        await steps("engine-messaged-open", [
+          tap(card),
+          waitFor(body, 10_000),
+          see(line),
+          see(openIn),
+          notSee({ id: "messaged-sent" }),
+          notSee(lit("This call's record has no message text.")),
+          still,
+        ]);
+        await shoot("engine-messaged-open", "dark");
+        expect(box(await layout(), card.id)).toEqual(box(closed, card.id));
+        // No scroll or navigation between these taps: the card closes back to where it was.
+        await steps("engine-messaged-reclose", [
+          tap(card),
+          waitGone(body, 10_000),
+          notSee(line),
+          see(card),
+          still,
+        ]);
+        const reclosed = await layout();
+        for (const id of ["turn-user", card.id]) expect(box(reclosed, id)).toEqual(box(closed, id));
+        // The opened card at the largest text size, for the desk, then back at the default size.
+        textSize("accessibility-extra-extra-extra-large");
+        launch({ engine: true });
+        // Taller than the screen: its top as it opens, then its foot.
+        await steps("engine-messaged-ax5-top", [
+          ...toCard,
+          tap(card),
+          waitFor(body, 10_000),
+          still,
+        ]);
+        await shoot("engine-messaged-open-ax5-top", "dark");
+        await steps("engine-messaged-ax5", [
+          // The opened card is taller than the room between the header and the composer, and
+          // Maestro counts what is behind the composer in view: from the chat's end, below the
+          // run's details, Open in is brought to the middle, its line above it.
+          { tapOn: { id: "jump-to-latest", optional: true } },
+          waitGone({ id: "jump-to-latest" }, 20_000),
+          {
+            scrollUntilVisible: {
+              element: openIn,
+              direction: "UP",
+              timeout: TRANSCRIPT_SCROLL_MS,
+              centerElement: true,
+            },
+          },
+          still,
+          see(line),
+          see(openIn),
+        ]);
+        await shoot("engine-messaged-open-ax5", "dark");
+        textSize("large");
+        launch({ engine: true });
+        await steps("engine-messaged-again", toCard);
+        await steps("engine-messaged-recipient-scroll", [
+          tap(card),
+          waitFor(line, 10_000),
+          ...scrollToChat(openIn, "DOWN"),
+        ]);
+        // Open in is found where it is now, once the card is open.
+        await steps("engine-messaged-recipient", [
+          await transcriptLinkTap(openButton),
+          // Tern's task the message started, at its Message from Bunting row.
+          waitFor(received, 60_000),
+          still,
+        ]);
+        await shoot("engine-messaged-recipient", "dark");
+        await steps("engine-messaged-back", [
+          tap({ id: "back" }),
+          // Bunting's task, the card still open.
+          waitFor(line, 20_000),
+          see(card),
+          ...scrollToChat(openIn, "DOWN"),
+        ]);
+        await shoot("engine-messaged-back", "dark");
+        await steps("engine-messaged-recipient-again", [
+          await transcriptLinkTap(openButton),
+          waitFor(received, 60_000),
+          still,
+        ]);
+        // Tern's task deleted on the engine while it shows: the phone goes back to Bunting's task,
+        // the card still open, saying only that the task isn't listed here: no line that points to
+        // it and no Open in.
+        await engineCommand(url, credential, "task.delete", { taskId: sent.there });
+        await steps("engine-messaged-gone", [
+          waitFor({ id: "messaged-not-listed" }, 60_000),
+          see(card),
+          notSee(received),
+          notSee(line),
+          notSee(openIn),
+          notSee({ id: "messaged-open" }),
+        ]);
+        await shoot("engine-messaged-gone", "dark");
+        // The same at the largest text size, in place: a relaunch folds the task again, and the
+        // fold draws no Messaged card for a task no longer listed (#2473).
+        const notListed = { id: "messaged-not-listed" };
+        textSize("accessibility-extra-extra-extra-large");
+        await steps("engine-messaged-gone-ax5", [
+          still,
+          { tapOn: { id: "jump-to-latest", optional: true } },
+          waitGone({ id: "jump-to-latest" }, 20_000),
+          {
+            scrollUntilVisible: {
+              element: notListed,
+              direction: "UP",
+              timeout: TRANSCRIPT_SCROLL_MS,
+              centerElement: true,
+            },
+          },
+          still,
+          notSee(line),
+          notSee({ id: "messaged-open" }),
+        ]);
+        await shoot("engine-messaged-gone-ax5", "dark");
+      } finally {
+        textSize("large");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
   const dismissKeyboard = {
     swipe: { from: { id: "transcript" }, direction: "UP", duration: 400 },
   };
@@ -4393,7 +4977,7 @@ describe("the iOS app", () => {
           see({ id: "bot-marlow" }),
           see({ id: "bot-pip" }),
           see({ id: "bot-otto", text: "Otto, .*Home server maintenance and backups, 10:27.PM" }),
-          notSee(lit("No chat open")),
+          notSee(lit(CONVERSATION_WORDS.noChat)),
           notSee({ id: "new-bot-open" }),
         ]);
         await take("home", true);
@@ -4456,8 +5040,8 @@ describe("the iOS app", () => {
         await steps("sample-home-after-send", [
           ...backToBots(),
           waitFor({ id: "home" }),
-          see({ id: "bot-preview-pip", text: lit(SAMPLE_REPLY) }),
-          see({ id: "bot-preview-otto", text: lit(SAMPLE_REPLY) }),
+          see({ id: "recent-preview-agent:pip:sample-\\d+-errands", text: lit(SAMPLE_REPLY) }),
+          see({ id: "recent-preview-agent:otto:sample-\\d+-main", text: lit(SAMPLE_REPLY) }),
         ]);
         const homeAfter = await layout();
         expect(homeAfter.get("bot-pip")?.[0]?.y1).toBeLessThan(homeAfter.get("bot-otto")![0]!.y1);
@@ -4549,7 +5133,6 @@ describe("the iOS app", () => {
           Math.abs(close!.frame.x + close!.frame.width - card!.frame.x - card!.frame.width),
         ).toBeLessThanOrEqual(2);
       };
-      const idleChat = /^Choose a bot or a task and its chat opens here\.$/;
       const welcome = { id: "welcome" };
       const footer = { id: "connect-foot", text: "^Clawtrate [^ ]+$" };
       const [linnet] = await engineBots(engine.url, engine.credential, ["Linnet"]);
@@ -4624,7 +5207,7 @@ describe("the iOS app", () => {
           "home-idle",
           [waitFor({ id: "home" }, 120_000), waitFor({ id: `bot-${linnet}` }, 60_000)],
           async () => {
-            if (duoTouchTool) await waitForDuoLabels(/^No chat open$/, idleChat);
+            if (duoTouchTool) await waitForDuoLabels(idleChat);
           },
         );
         await open("search", [
@@ -4659,12 +5242,17 @@ describe("the iOS app", () => {
             waitFor({ id: "task-time-" + lit(key) }),
           ],
           async () => {
-            if (duoTouchTool) await waitForDuoLabels(taskTitle, idleChat);
+            if (duoTouchTool) await waitForDuoLabels(taskTitle, emptyChat);
           },
         );
         await open(
           "new-task",
-          [tap({ id: "new-task-button" }), waitFor({ id: "new-task" })],
+          [
+            // Folding returns to the bot's main chat, with its tasks kept on the inner display.
+            ...(canUnfold ? chatTasks() : []),
+            tap({ id: "new-task-button" }),
+            waitFor({ id: "new-task" }),
+          ],
           async () => {
             if (duoTouchTool) await waitForDuoLabels(taskTitle);
           },
@@ -4903,12 +5491,15 @@ describe("the iOS app", () => {
         title,
       );
 
-      const checkWide = async (row: RegExp) => {
-        const { screen, entries } = await waitForDuoLabels(row, /^No chat open$/);
+      let divider: number;
+      const checkWide = async (row: RegExp, home: boolean) => {
+        const { screen, entries } = await waitForDuoLabels(row, home ? idleChat : emptyChat);
         const listRow = entries[0]!.frame;
-        const idle = entries[1]!.frame;
-        // The chat title is centered in the pane from the divider to the right edge.
-        const divider = 2 * idle.x + idle.width - screen.width;
+        // Measure on Home, before the chat reserves space for the system bar.
+        if (home) {
+          const prompt = entries[1]!.frame;
+          divider = 2 * prompt.x + prompt.width - screen.width;
+        }
         const gutter = divider - (listRow.x + listRow.width);
         expect(gutter).toBeGreaterThanOrEqual(0);
         expect(gutter).toBeLessThanOrEqual(12);
@@ -4922,7 +5513,7 @@ describe("the iOS app", () => {
             await pause(1200);
             if (pictures) await shoot(`${name}-${posture}`, "dark");
             if (canReadInner && posture === "upright") await checkUpright?.();
-            if (canReadInner && posture === "wide") await checkWide(row);
+            if (canReadInner && posture === "wide") await checkWide(row, name === "home-idle");
           }
         } finally {
           await duoPosture("folded");
@@ -5155,6 +5746,27 @@ describe("the iOS app", () => {
         }
         return body!;
       };
+      // A sheet's Cancel and its filled button share the top row, the button clear of the clock
+      // and connection mark; on the folded Duo the title is whole on its own row under them.
+      const sheetHeader = async (id: string, cancelId: string, actionId: string, title: RegExp) => {
+        const boxes = await layout();
+        const [cancel, action, heading] = [cancelId, actionId, `${id}-title`].map((each) => {
+          const box = boxes.get(each)?.[0];
+          expect(box, each).toBeDefined();
+          return box!;
+        });
+        expect(Math.min(cancel!.y2, action!.y2)).toBeGreaterThan(Math.max(cancel!.y1, action!.y1));
+        expect(heading!.text).toMatch(title);
+        if (!duo) return;
+        const shape = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1)!;
+        const left = shape.bar === "left" ? shape.safe.left - 2 : 0;
+        const right = shape.width - (shape.bar === "right" ? shape.safe.right : 0) + 2;
+        expect(cancel!.x1).toBeGreaterThanOrEqual(left);
+        expect(action!.x2).toBeLessThanOrEqual(right);
+        expect(heading!.y1).toBeGreaterThanOrEqual(Math.max(cancel!.y2, action!.y2) - 2);
+        expect(heading!.x1).toBeGreaterThanOrEqual(left);
+        expect(heading!.x2).toBeLessThanOrEqual(right);
+      };
       // A bot that answers "Noted: " and its message, with long instructions and one task.
       const [agrimony] = await engineBots(url, credential, ["Agrimony"], ENGINE_NOTER);
       const tasksPage = { id: `bot-tasks-${agrimony}` };
@@ -5162,17 +5774,27 @@ describe("the iOS app", () => {
         "Before leaving the workshop, check the spare batteries, label the charger, and pack the field notebook with the equipment.";
       const content = Array.from({ length: 24 }, (_, i) => `${i + 1}. ${passage}`).join("\n\n");
       await engineInstruction(url, credential, agrimony!, "AGENTS.md", content);
+      const taskName = "Screen frame check";
       const key = await engineTask(
         url,
         credential,
         agrimony!,
         // Short, so its reply is on screen when the task opens.
         "The backup finished at noon.",
-        "Screen frame check",
+        taskName,
       );
       const task = { id: `task-${lit(key)}` };
       // The joins check counts the devices the engine lets in: this one goes once the check ends.
       onTestFinished(async () => void (await revokeDevices(url, credential)));
+      // An added subscription, which Providers can rename.
+      const subscriptionHome = mkdtempSync(join(tmpdir(), "clawtrate-ios-frame-"));
+      onTestFinished(() => rmSync(subscriptionHome, { recursive: true, force: true }));
+      const {
+        made: [subscription],
+      } = await engineSubscription(url, credential, "Cold frame", subscriptionHome);
+      onTestFinished(
+        async () => void (await engineRemoveSubscription(url, credential, subscription!)),
+      );
       try {
         launch({ fresh: true, engine: "joined" });
         const welcome = { id: "welcome" };
@@ -5213,12 +5835,18 @@ describe("the iOS app", () => {
         expect(row).toBeDefined();
         const shape = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1)!;
         expect(shape).toBeDefined();
-        for (const box of [body!, row!])
-          expect(Math.abs(box.x1 + box.x2 - shape.width)).toBeLessThanOrEqual(2);
+        expect(Math.abs(body!.x1 + body!.x2 - shape.width)).toBeLessThanOrEqual(2);
         const rail = shape.bar === "none" ? 0 : shape.safe[shape.bar];
-        if (rail > 0) {
+        if (rail > 0 && shape.bar === "right") {
+          expect(Math.abs(row!.x1 - body!.x1)).toBeLessThanOrEqual(2);
+          expect(row!.x2).toBeLessThanOrEqual(shape.width - rail + 2);
+          expect(row!.x2).toBeLessThan(body!.x2);
+        } else if (rail > 0 && shape.bar === "left") {
           expect(row!.x1).toBeGreaterThanOrEqual(rail - 2);
+          expect(Math.abs(row!.x2 - body!.x2)).toBeLessThanOrEqual(2);
           expect(body!.x1).toBeLessThan(row!.x1);
+        } else {
+          expect(Math.abs(row!.x1 + row!.x2 - shape.width)).toBeLessThanOrEqual(2);
         }
         await take("search");
 
@@ -5246,6 +5874,56 @@ describe("the iOS app", () => {
             waitFor({ id: "home" }),
           ]);
         }
+        const bot = { id: `bot-${agrimony}` };
+        await steps("frame-duplicate", [
+          waitFor(bot, 60_000),
+          ...holdUntilShown(bot, "Duplicate…", "Hold Agrimony"),
+          tap("Duplicate…"),
+          waitFor({ id: "duplicate-name" }, 20_000),
+        ]);
+        await sheetHeader(
+          "duplicate",
+          "duplicate-cancel",
+          "duplicate-send",
+          /^Duplicate Agrimony$/,
+        );
+        await take("duplicate");
+        await steps("frame-import", [
+          tap({ id: "duplicate-cancel" }),
+          waitGone({ id: "duplicate-name" }),
+          tap({ id: "new-bot-open" }),
+          waitFor({ id: "new-bot-import" }, 20_000),
+          tap({ id: "new-bot-import" }),
+          waitFor({ id: "import-choose" }, 20_000),
+        ]);
+        await sheetHeader("import", "import-cancel", "import-send", /^Import a bot$/);
+        await take("import");
+        await steps("frame-provider-rename", [
+          tap({ id: "import-cancel" }),
+          waitGone({ id: "import-choose" }),
+          waitFor(bot, 20_000),
+          ...openSettings,
+          scrollTo({ id: "providers-open" }, "DOWN", SETTINGS_SCROLL_MS),
+          tap({ id: "providers-open" }),
+          waitFor({ id: "providers" }, 20_000),
+          scrollTo({ id: `provider-rename-codex:${subscription}` }, "DOWN"),
+          tap({ id: `provider-rename-codex:${subscription}` }),
+          waitFor({ id: "provider-rename-field" }, 20_000),
+        ]);
+        await sheetHeader(
+          "provider-rename",
+          "provider-rename-cancel",
+          "provider-rename-done",
+          /Cold frame$/,
+        );
+        await take("provider-rename");
+        await steps("frame-provider-rename-close", [
+          tap({ id: "provider-rename-cancel" }),
+          waitGone({ id: "provider-rename-field" }),
+          tap({ id: "providers-back" }),
+          tap({ id: "settings-close" }),
+          waitFor({ id: "home" }),
+        ]);
         // The engine keeps no arrangement of the bots, so Home has no Sort and a bot no Move to…:
         // the order editor and the section sheet are a gateway's.
         await open("bot-tasks", [...openBotTasks(agrimony!), waitFor(tasksPage)]);
@@ -5280,13 +5958,32 @@ describe("the iOS app", () => {
           tap({ id: "bot-routines" }),
           waitFor({ id: "routines-screen" }),
         ]);
-        await open("task-rename", [
+        await steps("frame-task-rename", [
           tap({ id: "back" }),
           waitFor(tasksPage),
           waitFor(task),
           { longPressOn: task },
           tap("Rename"),
           waitFor({ id: "rename-field" }),
+        ]);
+        // On the folded Duo the field starts below the foot of the clock and connection mark.
+        await viewport("rename-sheet", "rename-frame", "rename-field", 16);
+        await sheetHeader("rename", "rename-cancel", "rename-save", /^Rename task$/);
+        await take("task-rename");
+        // The field opens focused with the keyboard up and the cursor after the name: words typed
+        // with no tap go on its end. A fresh device's first keyboard shows its tip about sliding to
+        // type, closed once it comes.
+        await steps("frame-task-rename-focus", [
+          still,
+          {
+            runFlow: {
+              when: { visible: { text: "Continue" } },
+              commands: [tap({ text: "Continue" })],
+            },
+          },
+          waitFor({ id: "space" }, 20_000),
+          { inputText: "Frames" },
+          see({ id: "rename-field", text: lit(`${taskName}Frames`) }),
         ]);
         await steps("frame-select-text", [
           tap({ id: "rename-cancel" }),
@@ -5299,6 +5996,42 @@ describe("the iOS app", () => {
         await viewport("select-text", "select-text-frame", "select-text-field", 16);
         await take("select-text");
         await steps("frame-close-selection", [tap({ id: "select-text-done" })]);
+        await steps("frame-reply-thread", [
+          waitFor({ id: "turn-bot" }, 60_000),
+          { longPressOn: { id: "turn-bot" } },
+          waitFor("Reply", 10_000),
+          tap("Reply"),
+          waitFor({ id: "reply-bar" }, 10_000),
+          typeInto("composer-field", "And the logs"),
+          tap({ id: "send" }),
+          waitFor(lit("Noted: And the logs"), 120_000),
+          waitFor({ id: "reply-quote" }, 60_000),
+          tap({ id: "reply-quote" }),
+          waitFor({ id: "thread-close" }, 10_000),
+          waitFor({ id: "thread-reply", text: lit("And the logs") }, 10_000),
+          still,
+        ]);
+        const threadBoxes = await layout();
+        const threadBody = threadBoxes.get("reply-thread")?.[0];
+        const threadParent = threadBoxes.get("thread-parent")?.[0];
+        const threadClose = threadBoxes.get("thread-close")?.[0];
+        expect(threadBody).toBeDefined();
+        expect(threadParent).toBeDefined();
+        expect(threadClose).toBeDefined();
+        if (rail > 0 && shape.bar === "right") {
+          expect(Math.abs(threadParent!.x1 - threadBody!.x1 - 16)).toBeLessThanOrEqual(2);
+          expect(threadParent!.x2).toBeLessThanOrEqual(shape.width - rail + 2);
+          expect(threadParent!.x2).toBeLessThan(threadBody!.x2 - 16);
+          expect(threadClose!.x2).toBeLessThanOrEqual(shape.width - rail + 2);
+        } else if (rail > 0 && shape.bar === "left") {
+          expect(threadParent!.x1).toBeGreaterThanOrEqual(rail - 2);
+          expect(Math.abs(threadParent!.x2 - threadBody!.x2 + 16)).toBeLessThanOrEqual(2);
+        } else {
+          expect(Math.abs(threadParent!.x1 - threadBody!.x1 - 16)).toBeLessThanOrEqual(2);
+          expect(Math.abs(threadParent!.x2 - threadBody!.x2 + 16)).toBeLessThanOrEqual(2);
+        }
+        await take("reply-thread");
+        await steps("frame-close-reply-thread", [tap({ id: "thread-close" })]);
         if (pictures)
           await open("task-info", [
             waitFor({ id: "chat-more" }),
@@ -5351,7 +6084,85 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-017 jobs: on iPhone, a bot's job shows beside its name on Home only when it fits whole, and a row shows its task's reply",
+    "on the engine: F-011: on iPhone, the system asks for notifications at the first message sent, not at launch, and a second message asks nothing",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const [juniper] = await engineBots(engine.url, engine.credential, ["Juniper"]);
+      const push = await standInSender();
+      // iOS keeps the answer until the app is deleted.
+      reinstall();
+      launch({ fresh: true, engine: true, push });
+      await steps("notifications-launch", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${juniper}` }, 60_000),
+        tap({ id: `bot-${juniper}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+        notSee(ASKING),
+      ]);
+      await steps("notifications-first-send", [
+        typeInto("composer-field", "Water the beds"),
+        waitFor({ id: "send" }),
+        tap({ id: "send" }),
+        waitFor(ASKING, 30_000),
+      ]);
+      await shoot("notifications-ask");
+      await steps("notifications-allowed", [
+        tap({ text: "Allow" }),
+        waitGone(ASKING, 10_000),
+        waitFor(lit(ENGINE_REPLY), 120_000),
+        waitGone({ id: "stop" }, 60_000),
+        typeInto("composer-field", "And the roses?"),
+        tap({ id: "send" }),
+        waitFor({ text: ".*And the roses\\?.*" }, 30_000),
+        notSee(ASKING),
+      ]);
+    },
+  );
+
+  it(
+    "on the engine: F-206: on iPhone, Settings says notifications are not asked yet, then off with Open Settings after a No, or on after Allow",
+    { tags: ["engine"] },
+    async () => {
+      if (!env.engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const push = await standInSender();
+      // A fresh install each time: iOS keeps the answer until the app is deleted.
+      const askFromSettings = async (name: string, answer: Selector) => {
+        reinstall();
+        launch({ fresh: true, engine: true, push });
+        await steps(name, [
+          waitFor({ id: "home" }, 120_000),
+          ...openSettings,
+          scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
+          see(lit("Notifications, Not asked yet")),
+          tap({ id: "notifications" }),
+          waitFor(ASKING, 30_000),
+          tap(answer),
+          waitGone(ASKING, 10_000),
+        ]);
+      };
+      await askFromSettings("notifications-denied", { text: "Don.t Allow" });
+      await steps("notifications-off", [
+        waitFor({ id: "notifications-off" }, 20_000),
+        see(lit("Notifications are off")),
+        see({ id: "notifications-open-settings" }),
+        notSee(lit("Notifications, Not asked yet")),
+        still,
+      ]);
+      await shoot("notifications-off");
+      await askFromSettings("notifications-allowed", { text: "Allow" });
+      await steps("notifications-on", [
+        waitFor(lit("Notifications, On"), 20_000),
+        notSee(lit("Notifications are off")),
+        still,
+      ]);
+      await shoot("notifications-on");
+    },
+  );
+
+  it(
+    "on the engine: F-017 jobs: on iPhone, a bot's job shows beside its name on Home only when it fits whole, and Recent shows the task's reply",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -5363,7 +6174,7 @@ describe("the iOS app", () => {
         label: "Tidies the media box and checks backups",
       });
       await engineCommand(url, credential, "bot.update", { botId: pip, label: "Trips" });
-      await engineTask(url, credential, otto!, "Water the beds", "Garden");
+      const garden = await engineTask(url, credential, otto!, "Water the beds", "Garden");
       if (await shoot()) {
         simctlOnce(["ui", env.device, "appearance", "dark"]);
         onTestFinished(() => {
@@ -5373,7 +6184,7 @@ describe("the iOS app", () => {
       launch({ fresh: true, engine: true });
       await steps("engine-home-jobs", [
         waitFor({ id: "home" }, 120_000),
-        waitFor({ id: `bot-preview-${otto}`, text: lit(ENGINE_REPLY) }, 120_000),
+        waitFor({ id: `recent-preview-${garden}`, text: lit(ENGINE_REPLY) }, 120_000),
         see({ id: `bot-name-${otto}`, text: "Otto" }),
         see({ id: `bot-time-${otto}` }),
         notSee({ id: `bot-label-${otto}` }),
@@ -5387,12 +6198,49 @@ describe("the iOS app", () => {
       try {
         await steps("engine-home-jobs-largest", [
           waitFor({ id: `bot-label-${otto}`, text: "Tidies the media box and checks backups" }),
-          see({ id: `bot-preview-${otto}`, text: lit(ENGINE_REPLY) }),
+          see({ id: `recent-preview-${garden}`, text: lit(ENGINE_REPLY) }),
         ]);
         await shoot(`engine-home-jobs-largest-${form}`, "dark");
       } finally {
         textSize("large");
       }
+    },
+  );
+
+  it(
+    "on the engine: F-017 plain: on iPhone, Recent shows a reply with Markdown as plain text",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const [ada] = await engineBots(url, credential, ["Ada"], ENGINE_NOTER);
+      const errands = await engineTask(
+        url,
+        credential,
+        ada!,
+        "- **Groceries:** $412, paid with `card 2`",
+        "Errands",
+      );
+      if (await shoot()) {
+        simctlOnce(["ui", env.device, "appearance", "dark"]);
+        onTestFinished(() => {
+          simctlOnce(["ui", env.device, "appearance", "light"]);
+        });
+      }
+      launch({ fresh: true, engine: true });
+      await steps("engine-home-plain", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `recent-preview-${errands}`, text: lit("Noted:") + ".*" }, 120_000),
+      ]);
+      const form = process.env.CLAWTRATE_IOS_FORM === "duo" ? "duo-folded" : "iphone";
+      await shoot(`engine-home-plain-${form}`, "dark");
+      await steps("engine-home-plain-text", [
+        see({
+          id: `recent-preview-${errands}`,
+          text: lit("Noted: Groceries: $412, paid with card 2"),
+        }),
+      ]);
     },
   );
 
@@ -5539,6 +6387,67 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: F-696: on iPhone, a left swipe on a task in a bot's Tasks list shows Archive, which archives it, the line after offers Restore, and the Archived group brings it back",
+    { tags: ["engine"] },
+    async () => {
+      const { otto, backup } = await engineGarden();
+      const row = { id: `task-${backup}` };
+      const archive = { id: `swipe-archive-${backup}` };
+      launch({ fresh: true, engine: true });
+      await steps("engine-task-swipe", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${otto}` }, 60_000),
+        ...openBotTasks(otto),
+        waitFor({ id: `bot-tasks-${otto}` }, 20_000),
+        { longPressOn: row },
+        waitFor("Archive", 10_000),
+      ]);
+      await shoot("engine-task-held");
+      await steps("engine-task-swiped", [
+        tap("Cancel"),
+        { swipe: { from: row, direction: "LEFT" } },
+        waitFor({ ...archive, text: "Archive" }, 10_000),
+      ]);
+      await shoot("engine-task-swiped");
+      // The line goes after the desktop's eight seconds, sooner than a picture in each appearance
+      // or the end of a flow takes: it is drawn in dark from within the flow, and the task comes
+      // back from the Archived group.
+      const shots = await shoot();
+      if (shots) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        await steps("engine-task-archived", [
+          tap(archive),
+          waitGone(row, 20_000),
+          waitFor({ id: "task-notice-restore" }, 20_000),
+          see({ id: "task-notice-text", text: "Archived Backup check." }),
+          // Maestro writes it only within the flow's own output folder.
+          ...(shots ? [{ takeScreenshot: "archived-line" }] : []),
+        ]);
+        if (shots) {
+          const flow = join(import.meta.dirname, "../build/maestro/engine-task-archived");
+          const taken = readdirSync(flow, { recursive: true, encoding: "utf8" }).find((file) =>
+            file.endsWith("archived-line.png"),
+          );
+          if (!taken) throw new Error(`No picture of the archive's line in ${flow}.`);
+          await shoot("engine-task-archived", "dark", join(flow, taken));
+        }
+      } finally {
+        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+      await steps("engine-task-restored", [
+        tap({ id: "archived-toggle" }),
+        waitFor({ id: `archived-task-${backup}` }, 20_000),
+        tap({ id: `archived-task-${backup}` }),
+        waitFor("Restore", 10_000),
+        tap("Restore"),
+        waitFor(row, 20_000),
+        ...backToBots(),
+        waitFor({ id: "home" }, 20_000),
+      ]);
+    },
+  );
+
+  it(
     "on the engine: F-618: on iPhone, a left-edge swipe returns from a task to its list, the bot conversation and Home, while a short drag stays in chat",
     { tags: ["engine"] },
     async () => {
@@ -5566,10 +6475,10 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-646: on iPhone, the chat has a large bot face, a profile pill and a menu for its other actions",
+    "on the engine: F-646: on iPhone, an empty chat has a large bot face and a task with messages a compact header, each with a profile pill and a menu for its other actions",
     { tags: ["engine"] },
     async () => {
-      const { otto } = await engineGarden();
+      const { otto, disk } = await engineGarden();
       const profile = { id: "title-pill", text: "Otto" };
       const color = rgb(AVATAR_COLORS[defaultAvatar(otto).color]);
       const expectFace = (
@@ -5598,10 +6507,15 @@ describe("the iOS app", () => {
         see({ id: "chat-more" }),
         notSee({ id: "conversation-tasks" }),
       ]);
+      // A fresh engine's main conversation is empty: the large creature is its face.
       const chat = await layout();
       const pill = chat.get("title-pill")![0]!;
+      expect(chat.get("chat-header-overlay")).toHaveLength(1);
       expectFace(chat.get("chat-header")![0]!.x2, pill);
-      expect(chat.get("back")![0]!.x2).toBeLessThan(pill.x1);
+      const back = chat.get("back")![0]!;
+      // The folded Duo puts Back beside More, away from its hinge side.
+      if (isDuo) expect(back.x1).toBeGreaterThan(pill.x2);
+      else expect(back.x2).toBeLessThan(pill.x1);
       expect(chat.get("chat-more")![0]!.x1).toBeGreaterThan(pill.x2);
       await shoot("engine-chat-face");
       await steps("engine-chat-more", [
@@ -5622,6 +6536,28 @@ describe("the iOS app", () => {
         tap({ id: "back", text: "Back to bots" }),
         waitFor({ id: `bot-${otto}` }),
       ]);
+      // A task with messages gives them the room: a compact header, and nothing under it at rest.
+      await steps("engine-chat-history", [
+        ...openBotTasks(otto),
+        waitFor({ id: `bot-tasks-${otto}` }, 20_000),
+        tap({ id: `task-${disk}` }),
+        waitFor({ id: "task-line", text: "Disk almost full on the media box" }, 20_000),
+        waitFor({ id: "turn-user" }, 60_000),
+        see(lit("What is eating the space?")),
+        still,
+      ]);
+      await shoot("engine-chat-history");
+      const history = await layout();
+      expect(history.get("chat-header-overlay")).toBeUndefined();
+      const header = history.get("chat-header-compact")![0]!;
+      const small = history.get("title-pill")![0]!;
+      expect(small.y2 - small.y1).toBeLessThan(TOUCH.avatarRow);
+      expect(header.y2).toBeLessThanOrEqual(history.get("transcript")![0]!.y1 + 1);
+      // The first message sits in the top fifth of the whole screen, read from a screenshot.
+      const shot = frame();
+      const scale = shot.width / (shot.pointsWide ?? header.x2);
+      const tall = shot.data.length / 4 / shot.width / scale;
+      expect(history.get("turn-user")![0]!.y1).toBeLessThanOrEqual(tall / 5);
     },
   );
 
@@ -5844,6 +6780,48 @@ describe("the iOS app", () => {
     },
   );
 
+  it(
+    "on the engine: F-695 F-696: beside a chat on the open iPhone Duo, a bot's chevron folds its tasks, a task swipes open to Archive and a hold opens its actions",
+    { tags: ["engine"] },
+    async ({ skip }) => {
+      if (!canUnfold) return skip("The Simulator must be an iPhone Duo with a posture tool.");
+      const { otto, backup } = await engineGarden();
+      await openEngineDuoChat(otto);
+      try {
+        await duoPosture("upright");
+        const fold = { id: `pane-fold-${otto}` };
+        const row = { id: `pane-task-${backup}` };
+        await steps("engine-duo-list-unfolded", [
+          waitFor({ id: "conversation-list" }),
+          see(fold),
+          see(row),
+        ]);
+        await shoot("engine-duo-list-unfolded");
+        await steps("engine-duo-list-folded", [tap(fold), waitGone(row), see(fold)]);
+        await shoot("engine-duo-list-folded");
+        await steps("engine-duo-list-swiped", [
+          tap(fold),
+          waitFor(row),
+          { swipe: { from: row, direction: "LEFT" } },
+          waitFor({ id: `swipe-archive-${backup}`, text: "Archive" }, 10_000),
+        ]);
+        await shoot("engine-duo-list-swiped");
+        await steps("engine-duo-list-held", [
+          // A tap on a row closes the one swiped open, and opens nothing.
+          tap(row),
+          waitGone({ id: `swipe-archive-${backup}` }),
+          { longPressOn: row },
+          waitFor("Archive", 10_000),
+          see("Rename"),
+        ]);
+        await shoot("engine-duo-list-held");
+        await steps("engine-duo-list-held-cancel", [tap("Cancel"), waitFor(row)]);
+      } finally {
+        await duoPosture("folded");
+      }
+    },
+  );
+
   // Registered only when `pnpm mobile:check` runs on an iPhone Duo (CLAWTRATE_IOS_DEVICE_TYPE),
   // never on the run's usual iPhone; see docs/development/ios.md.
   if (process.env.CLAWTRATE_IOS_FORM === "duo") {
@@ -5933,7 +6911,14 @@ describe("the iOS app", () => {
             else expect(center, id).toBeGreaterThan(seen!.width - seen!.safe.right);
           }
         };
-        await inBar("settings-button", "search-button");
+        await inBar("settings-button", "search-button", "home-new-task");
+        await steps("engine-duo-bar-new-task", [
+          tap({ id: "home-new-task" }),
+          waitFor({ id: "new-task" }),
+          waitFor({ id: "composer-field" }),
+          tap({ id: "back" }),
+          waitFor({ id: "home" }),
+        ]);
         await shoot("engine-duo-bar-home");
         await steps("engine-duo-bar-settings", [
           tap({ id: "settings-button" }),
@@ -6133,7 +7118,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-017: on iPhone, Home shows the latest interaction's preview and time beside the bot's name and avatar, and a working creature moves unless Reduce Motion is on",
+    "on the engine: F-017: on iPhone, Home shows the latest interaction in Recent and the time beside the bot's name and avatar, and a working creature moves unless Reduce Motion is on",
     { tags: ["engine"] },
     async ({ annotate }) => {
       const engine = env.engine;
@@ -6177,12 +7162,12 @@ describe("the iOS app", () => {
       await steps("engine-home-interaction", [
         waitFor({ id: "home" }, 120_000),
         waitFor({ id: `bot-name-${otto}`, text: "Wren" }, 60_000),
-        waitFor({ id: `bot-preview-${otto}`, text: `${lit(source!.slice(0, 20))}.*` }, 60_000),
+        waitFor({ id: `recent-preview-${latest}`, text: `${lit(source!.slice(0, 20))}.*` }, 60_000),
       ]);
       await shoot("engine-home-interaction");
       const earliestClock = Date.now() - 30_000;
       const home = await layout();
-      const preview = home.get(`bot-preview-${otto}`)![0]!;
+      const preview = home.get(`recent-preview-${latest}`)![0]!;
       const stamp = home.get(`bot-time-${otto}`)![0]!;
       const expectedTimes = [earliestClock, Date.now()].map((now) =>
         rowTime(shown.updatedAt, now).replace(/\s+/g, " "),
@@ -6195,13 +7180,13 @@ describe("the iOS app", () => {
       expect(expectedTimes).toContain(time);
       expect(preview.y2 - preview.y1).toBeLessThan(2 * SIZE_TOKENS["text-md"]);
       expect(stamp.x1).toBeGreaterThan(home.get(`bot-name-${otto}`)![0]!.x2);
-      expect(Math.abs(home.get(`bot-${otto}`)![0]!.x2 - stamp.x2 - 10)).toBeLessThanOrEqual(2);
+      expect(Math.abs(home.get(`bot-${otto}`)![0]!.x2 - stamp.x2 - 12)).toBeLessThanOrEqual(2);
 
       // Map points inside the shared scene to the Home row's avatar.
       const side = TOUCH.avatarRow;
       const avatarBounds = (positions: Awaited<ReturnType<typeof layout>>, id: string) => {
         const row = positions.get(`bot-${id}`)![0]!;
-        return [row.x1 + 10, (row.y1 + row.y2 - side) / 2] as const;
+        return [row.x1 + 12, (row.y1 + row.y2 - side) / 2] as const;
       };
       const expectPaint = (
         positions: Awaited<ReturnType<typeof layout>>,
@@ -6281,7 +7266,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-015 F-017 F-019: on iPhone, Home lifts no bot, not one named Clawtrate Main Bot either, and lists the bots by latest activity with their avatar, name, label, preview and time",
+    "on the engine: F-015 F-017 F-019: on iPhone, Home lifts no bot, not one named Clawtrate Main Bot either, and lists the bots by latest activity with their avatar, name, label and time, with previews in Recent",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -6338,7 +7323,7 @@ describe("the iOS app", () => {
           waitFor({ id: `bot-${bot.id}`, text: `${lit(bot.name)}, 1 task.*` }, 60_000),
           notSee({ id: `bot-${bot.id}`, text: ".*, primary bot.*" }),
           see({ id: `bot-label-${bot.id}`, text: lit(bot.label) }),
-          see({ id: `bot-preview-${bot.id}`, text: lit(bot.line) }),
+          notSee({ id: `bot-preview-${bot.id}` }),
           see({ id: `bot-time-${bot.id}`, text: ".+" }),
         ]),
         // In order of their latest activity, newest first, the one named Clawtrate Main Bot too.
@@ -6364,14 +7349,15 @@ describe("the iOS app", () => {
         expect(plainPreview(newest(bot.tasks.filter((task) => !task.isMain)).preview)).toBe(
           bot.line,
         );
-        expect(positions.get(`bot-preview-${bot.id}`)?.[0]?.text).toBe(bot.line);
+        const preview = positions.get(`recent-preview-${latest.key}`)?.[0]?.text;
+        expect(preview).toBe(order.indexOf(bot) < 3 ? bot.line : undefined);
       }
       await shoot("engine-home");
     },
   );
 
   it(
-    "on the engine: F-016 F-027 F-266 F-417 F-624: on iPhone, Home offers no way to arrange the bots: no Sort or Edit order, no Hidden bots, a swiped row shows no Pin or Hide, and a held bot's sheet has no Hide, Move to… or Move up and down",
+    "on the engine: F-016 F-027 F-266 F-417 F-624: on iPhone, Home offers no way to arrange the bots: no Sort or Edit order, no Hidden bots, a swiped row shows no Pin or Hide, and a held bot's menu has no Hide, Move to… or Move up and down",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -6421,9 +7407,82 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-arrange-sheet", "dark");
         await steps("engine-arrange-sheet-closed", [
-          tap("Cancel"),
+          tap({ point: "50%,95%" }),
           waitGone("Profile"),
           waitFor(row!),
+        ]);
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-048 F-049 F-265: on iPhone, a held bot's Duplicate… keeps a refused name with its reason and opens the copy, Share… opens the share sheet with the bot's file, and New bot's Import a bot file… opens the import sheet",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const names = ["Vervain", "Orache"];
+      onTestFinished(() => engineRemoveBots(url, credential, [...names, "Vervain two"]));
+      const [vervain, orache] = await engineBots(url, credential, names);
+      const row = { id: `bot-${vervain}` };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("bot-copy-home", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor(row, 60_000),
+          waitFor({ id: `bot-${orache}` }, 60_000),
+        ]);
+        await steps("bot-copy-menu", [
+          ...holdUntilShown(row, "Duplicate…", "Hold Vervain"),
+          see("Share…"),
+        ]);
+        await shoot("bot-copy-menu", "dark");
+        // Another bot's name: the engine's reason under the field, and the name kept.
+        await steps("bot-copy-refused", [
+          tap("Duplicate…"),
+          waitFor({ id: "duplicate-name", text: "Vervain copy" }, 20_000),
+          typeInto("duplicate-name", "Orache"),
+          tap({ id: "duplicate-send" }),
+          waitFor(
+            { id: "duplicate-error", text: lit("Another bot is already called Orache.") },
+            30_000,
+          ),
+          see({ id: "duplicate-name", text: "Orache" }),
+        ]);
+        await shoot("bot-copy-duplicate-refused", "dark");
+        await steps("bot-copy-made", [
+          typeInto("duplicate-name", "Vervain two"),
+          notSee({ id: "duplicate-error" }),
+          tap({ id: "duplicate-send" }),
+          waitFor({ id: "title-pill", text: "Vervain two" }, 60_000),
+        ]);
+        await shoot("bot-copy-opened", "dark");
+        await steps("bot-copy-import", [
+          tap({ id: "back", text: "Back to bots" }),
+          waitFor({ id: "new-bot-open" }, 20_000),
+          tap({ id: "new-bot-open" }),
+          waitFor({ id: "new-bot-import" }, 20_000),
+          tap({ id: "new-bot-import" }),
+          waitFor({ id: "import-choose", text: lit("Choose file…") }, 20_000),
+          see(lit("At most 5 MB. Reading it changes nothing here.")),
+        ]);
+        await shoot("bot-copy-import", "dark");
+        await steps("bot-copy-share", [
+          tap({ id: "import-cancel" }),
+          waitGone({ id: "import-choose" }),
+          waitFor(row, 20_000),
+          ...holdUntilShown(row, "Share…", "Hold Vervain to share"),
+          tap("Share…"),
+          waitFor("Save to Files", SHARE_SHEET_MS),
+        ]);
+        await shoot("bot-copy-share-sheet", "dark");
+        // Last: on iOS 27 the tap that closes the sheet also reaches Home under it.
+        await steps("bot-copy-share-closed", [
+          ...tapUntilGone({ point: "75%,11%" }, "Save to Files", "Tap outside the share sheet"),
         ]);
       } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
@@ -6522,6 +7581,51 @@ describe("the iOS app", () => {
         tap({ id: `task-${own}` }),
         waitFor({ id: "turn-user", text: "(?s).*A draft I typed\\..*End draft.*" }),
         notSee({ id: "draft-card" }),
+      ]);
+    },
+  );
+
+  it(
+    "on the engine: F-067: on iPhone, a reply opens its thread and a swipe down returns to the chat",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Aster"]));
+      const [aster] = await engineBots(url, credential, ["Aster"], ENGINE_NOTER);
+      const note = "Water the beds";
+      const answer = `Noted: ${note}`;
+      const reply = "And the pots";
+      launch({ fresh: true, engine: true });
+      await steps("engine-thread-reply", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${aster}` }, 60_000),
+        tap({ id: `bot-${aster}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+        typeInto("composer-field", note),
+        tap({ id: "send" }),
+        waitFor(lit(answer), 120_000),
+        waitGone({ id: "stop" }, 60_000),
+        { longPressOn: { text: lit(answer) } },
+        waitFor("Select Text", 10_000),
+        tap("Reply"),
+        waitFor({ id: "reply-bar" }, 10_000),
+        typeInto("composer-field", reply),
+        tap({ id: "send" }),
+        waitFor(lit(`Noted: ${reply}`), 120_000),
+        waitFor({ id: "reply-quote" }, 60_000),
+        tap({ id: "reply-quote" }),
+        waitFor({ id: "thread-close" }, 10_000),
+        see({ text: lit(answer) }),
+        waitFor({ id: "thread-reply", text: lit(reply) }, 10_000),
+        still,
+      ]);
+      await shoot("engine-thread");
+      await steps("engine-thread-swipe", [
+        { swipe: { start: "50%,12%", end: "50%,85%", duration: 400 } },
+        waitGone({ id: "thread-close" }, 10_000),
+        see({ id: "reply-quote" }),
       ]);
     },
   );
@@ -7096,7 +8200,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: hidden controls: a task has no Computer row, Settings no Home and chats, Usage only the limits, the composer no skill to attach, and a held message no Reply",
+    "on the engine: hidden controls: a task has no Computer row, Settings no Home and chats, Usage only the limits, and the composer no skill to attach; a held message still offers Reply",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -7111,6 +8215,9 @@ describe("the iOS app", () => {
           await steps(`engine-hidden-composer-${tag}`, [
             waitFor({ id: "home" }, 120_000),
             waitFor({ id: `bot-${ada}` }, 60_000),
+            // At the largest size the row's grey line wraps, and its middle, where a tap lands,
+            // falls below the list.
+            scrollTo({ id: `bot-${ada}` }, "DOWN", LARGEST_TEXT_SCROLL_MS),
             tap({ id: `bot-${ada}` }),
             waitFor({ id: "composer-field" }, 60_000),
             typeInto("composer-field", "/"),
@@ -7120,7 +8227,7 @@ describe("the iOS app", () => {
             notSee({ id: "token-chip" }),
           ]);
           await shoot(`engine-hidden-composer-${tag}`, "dark");
-          // Held, the bot's reply offers React and Copy but no Reply: the engine keeps no reply's
+          // Held, the bot's sent reply offers Reply, React and Copy: the engine keeps a reply's
           // reference. Sent once: Ada's second turn holds until it is stopped.
           if (tag === "default")
             await steps("engine-hidden-reply", [
@@ -7129,9 +8236,9 @@ describe("the iOS app", () => {
               waitGone({ id: "stop" }, 60_000),
               { longPressOn: { text: lit(ENGINE_REPLY) } },
               waitFor("Select Text", 10_000),
+              see("Reply"),
               see("React"),
               see("Copy"),
-              notSee("Reply"),
               tap("Cancel"),
               waitGone("Select Text", 10_000),
             ]);
@@ -7569,6 +8676,53 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: F-476 F-477: on iPhone, Settings › Providers lists each subscription with its state and the bots on it, renames an added one, and a bot opens",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Valerian"]));
+      const [valerian] = await engineBots(url, credential, ["Valerian"]);
+      // An added subscription of this check's own, beside the agent's default.
+      const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-cold-frame-"));
+      onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+      const {
+        made: [frame],
+      } = await engineSubscription(url, credential, "Cold frame", home);
+      onTestFinished(async () => void (await engineRemoveSubscription(url, credential, frame!)));
+      const added = `provider-codex:${frame}`;
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      launch({ fresh: true, engine: true });
+      await steps("engine-providers", [
+        waitFor({ id: "home" }, 120_000),
+        ...openSettings,
+        scrollTo({ id: "providers-open" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "providers-open" }),
+        waitFor({ id: "providers" }, 20_000),
+        waitFor({ id: "provider-codex:codex", text: "Codex.*" }, 30_000),
+        scrollTo({ id: `provider-bot-${valerian}`, text: "Valerian" }, "DOWN"),
+        scrollTo({ id: added, text: ".*Cold frame.*" }, "DOWN"),
+      ]);
+      await shoot("engine-providers", "dark");
+      await steps("engine-providers-rename", [
+        tap({ id: `provider-rename-codex:${frame}` }),
+        waitFor({ id: "provider-rename-field" }, 20_000),
+        typeInto("provider-rename-field", "Glasshouse"),
+        tap({ id: "provider-rename-done" }),
+        waitFor({ id: added, text: ".*Glasshouse.*" }, 30_000),
+      ]);
+      await shoot("engine-providers-renamed", "dark");
+      await steps("engine-providers-bot", [
+        scrollTo({ id: `provider-bot-${valerian}` }, "UP"),
+        tap({ id: `provider-bot-${valerian}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+      ]);
+      await shoot("engine-providers-bot", "dark");
+    },
+  );
+
+  it(
     "on the engine: F-034 F-035 F-472 F-520 F-627: on iPhone, New bot asks what it is for, makes the bot with the chosen name, creature, job and account, sends its set-up ask once, and the profile changes the job, keeping a draft across a reconnect",
     { tags: ["engine"] },
     async () => {
@@ -7609,6 +8763,8 @@ describe("the iOS app", () => {
       // The joined phone has the engine's full access: there is no access to ask for, and no
       // gateway to choose an account.
       await steps("engine-new-bot-look", [
+        scrollTo({ id: "new-bot-picture" }, "UP"),
+        tap({ id: "new-bot-picture" }),
         scrollTo({ id: "creature-shellfolk" }, "DOWN"),
         tap({ id: "creature-shellfolk" }),
         scrollTo({ id: "creature-black" }, "DOWN"),
@@ -9027,11 +10183,10 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: a task past its first page reads its earlier messages at the top, with no line saying part of its history is missing (#2284)",
+    "on the engine: F-694: a task past its first page keeps the reader in place as earlier messages and a reply arrive",
     { tags: ["engine"] },
     async () => {
-      const engine = env.engine;
-      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { engine, link, launchThrough } = await cuttableEngine();
       const { url, credential } = engine;
       const [yarrow] = await engineBots(url, credential, ["Yarrow"], ENGINE_NOTER);
       const main = (await engineTasks(url, credential, yarrow!)).find((task) => task.isMain)!;
@@ -9040,16 +10195,37 @@ describe("the iOS app", () => {
       const missing = lit(CONVERSATION_WORDS.earlier);
       simctlOnce(["ui", env.device, "appearance", "dark"]);
       try {
-        launch({ fresh: true, engine: true });
+        launchThrough();
         await steps("engine-earlier-open", [
           waitFor({ id: "home" }, 120_000),
           tap({ id: `bot-${yarrow}` }),
           waitFor({ text: "Noted: Note 55" }, 60_000),
         ]);
-        // The first page's top, then the chat's own: past the page read there, if one was.
-        await steps("engine-earlier-top", [
-          scrollTo({ text: "Note 6" }, "UP", 2 * TRANSCRIPT_SCROLL_MS),
+        const page = Promise.withResolvers<void>();
+        link.holdHistory = page.promise;
+        await steps("engine-earlier-loading", [
+          scrollTo({ id: "earlier-loading" }, "UP", 2 * TRANSCRIPT_SCROLL_MS),
           still,
+          see({ text: "Note 6" }),
+        ]);
+        const noteTop = async () => (await layout("Note 6")).get("Note 6")![0]!.y1;
+        const before = await noteTop();
+        await shoot("engine-earlier-loading", "dark");
+        await engineSend(url, credential, main.key, "Note 56");
+        await until("the reply behind the earlier page", async () =>
+          (await engineMessages(url, credential, main.key)).some(
+            (m) => m.text === "Noted: Note 56",
+          ),
+        );
+        page.resolve();
+        await steps("engine-earlier-kept", [
+          waitGone({ id: "earlier-loading" }),
+          still,
+          see({ text: "Note 6" }),
+        ]);
+        expect(await noteTop()).toBe(before);
+        await shoot("engine-earlier-kept", "dark");
+        await steps("engine-earlier-top", [
           scrollTo({ text: `Note 1|${missing}` }, "UP", TRANSCRIPT_SCROLL_MS),
           still,
         ]);
@@ -9092,6 +10268,17 @@ describe("the iOS app", () => {
           see({ id: "task-line", text: lit(title) }),
           notSee({ text: lit("Water every bed") }),
           notSee({ id: "jump-to-latest" }),
+        ]);
+        await steps("engine-task-recent", [
+          scrollTo({ text: lit("Water every bed") }, "UP", TRANSCRIPT_SCROLL_MS),
+          still,
+          tap({ id: "back" }),
+          ...backToBots(),
+          waitFor({ id: `recent-${task}` }),
+          tap({ id: `recent-${task}` }),
+          waitFor({ text: lit("Water every bed") }),
+          still,
+          notSee({ text: lit(ENGINE_LONG_END) }),
         ]);
       } finally {
         simctlOnce(["ui", env.device, "appearance", "light"]);
@@ -9508,11 +10695,266 @@ describe("the iOS app", () => {
     return env.engine;
   };
 
-  // Three turns that each wait on a question, and their Maestro steps: most of an hour on a hosted
-  // runner, as the gateway's version took.
   it(
-    "on the engine: F-112 F-113 F-292 F-302 F-303: on iPhone, a bot's question is a card with its lettered options, Dismiss and Type your own answer while the chat says Waiting for you; a tap answers it and the card folds to the letter and the answer, a typed answer goes as typed with the field and its Send above the keyboard, and Dismiss folds the card to Dismissed",
-    { tags: ["engine"], timeout: 60 * 60_000 },
+    "on the engine: F-707 F-708 F-706 F-238 F-622: iPhone Home opens waiting work, starts tasks, keeps drafts and switches chats",
+    { tags: ["engine"], timeout: 40 * 60_000 },
+    async () => {
+      const { url, credential } = ownEngine();
+      const names = ["Pip", "Otto", "Ada", "Fern"];
+      const [pip] = await engineBots(url, credential, ["Pip"], ENGINE_WORK_ASKER);
+      const [otto] = await engineBots(url, credential, ["Otto"], ENGINE_APPROVER);
+      const [ada] = await engineBots(url, credential, ["Ada"], ENGINE_NOTER);
+      onTestFinished(async () => {
+        // Stopping a turn leaves its question open, so Pip would still be waiting.
+        await engineLeave(url, credential, pip!);
+        await engineRemoveBots(url, credential, names);
+      });
+      const [fern] = await engineBots(url, credential, ["Fern"]);
+      const working = await engineWorking(url, credential, fern!);
+      const question = await engineTask(
+        url,
+        credential,
+        pip!,
+        "Water the garden",
+        "Watering schedule",
+      );
+      await until("the first question", async () =>
+        (await engineRequests(url, credential, question)).find((row) => row.status === "open"),
+      );
+      const approval = await engineTask(url, credential, otto!, "Tidy the shed", "Garden tools");
+      const recent = await engineTask(url, credential, ada!, "Two packets of beans", "Seed order");
+      const back = { id: "back" };
+      const home = { id: "home" };
+      const field = { id: "composer-field" };
+      const start = { id: "home-new-task" };
+      const words = "Plan a Saturday walk";
+      const shots = await shoot();
+      if (shots) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      onTestFinished(() => {
+        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+      launch({ fresh: true, engine: true });
+      await steps("home-work", [
+        waitFor(home, 120_000),
+        waitFor({ id: `need-${question}`, text: ".*Question.*" }, 60_000),
+        waitFor({ id: `need-${approval}`, text: ".*Approval.*" }, 60_000),
+        waitFor({ id: `recent-${recent}` }),
+        waitFor({ id: `recent-${working}`, text: ".*Working.*" }),
+        see(start),
+        see({ id: "settings-button" }),
+        see({ id: "search-button" }),
+        see({ id: "home-needs", text: "Needs you" }),
+        see({ id: "home-recent", text: "Recent" }),
+        see({ id: "home-bots", text: "Bots" }),
+        see({ id: "new-bot-open" }),
+      ]);
+      const boxes = await layout();
+      const box = (id: string) => {
+        expect(boxes.get(id), id).toHaveLength(1);
+        return boxes.get(id)![0]!;
+      };
+      const list = box("home");
+      const bottom = list.y2;
+      const needs = box("home-needs");
+      const recentHeading = box("home-recent");
+      const bots = box("home-bots");
+      expect(needs.y2).toBeLessThanOrEqual(recentHeading.y1);
+      expect(recentHeading.y2).toBeLessThanOrEqual(bots.y1);
+      const besideBots = (id: string) => {
+        const item = box(id);
+        expect(item.x1).toBeGreaterThanOrEqual(bots.x2);
+        expect(Math.abs(item.y1 + item.y2 - bots.y1 - bots.y2)).toBeLessThanOrEqual(4);
+      };
+      besideBots("new-bot-open");
+      // F-624 also checks that Sort is absent when the engine offers no arrangement.
+      if (boxes.has("home-sort")) besideBots("home-sort");
+      const controls = ["settings-button", "search-button", start.id];
+      if (isDuo) {
+        const shape = measuredWindows(Math.ceil((Date.now() - started) / 1000) + 30).at(-1)!;
+        expect(["left", "right"]).toContain(shape.bar);
+        for (const id of controls) {
+          const item = box(id);
+          const x = (item.x1 + item.x2) / 2;
+          if (shape.bar === "left") expect(x, id).toBeLessThan(shape.safe.left);
+          else expect(x, id).toBeGreaterThan(shape.width - shape.safe.right);
+        }
+      } else {
+        for (const id of controls) expect(box(id).y2, id).toBeLessThanOrEqual(list.y1 + 1);
+        expect(box(start.id).x1).toBeGreaterThanOrEqual(box("search-button").x2);
+      }
+      const keyboard = () =>
+        until("the composer above the keyboard", async () => {
+          const composer = (await layout()).get("composer")?.[0];
+          return composer && composer.y2 < bottom * 0.8 ? true : null;
+        });
+      await shoot("home-work", "dark");
+      await steps("home-question", [
+        tap({ id: `need-${question}` }),
+        waitFor({ id: "question-card" }, 60_000),
+        see({ id: "question-title", text: lit(ENGINE_BED) }),
+      ]);
+      await shoot("home-question", "dark");
+      await steps("home-approval", [
+        tap(back),
+        waitFor({ id: `need-${approval}` }),
+        tap({ id: `need-${approval}` }),
+        waitFor({ id: "approval-card" }, 60_000),
+      ]);
+      await shoot("home-approval", "dark");
+      await steps("home-recent", [
+        tap(back),
+        waitFor({ id: `recent-${recent}` }),
+        tap({ id: `recent-${recent}` }),
+        waitFor(lit("Noted: Two packets of beans"), 60_000),
+        typeInto("composer-field", "Add another packet"),
+        tap(back),
+        waitFor({ id: `recent-${recent}`, text: ".*Draft.*Add another packet.*" }),
+      ]);
+      await shoot("home-draft", "dark");
+      await steps("home-all", [
+        scrollTo({ id: "home-all" }, "DOWN"),
+        tap({ id: "home-all" }),
+        waitFor({ id: `all-${recent}` }),
+      ]);
+      await shoot("home-all", "dark");
+      await steps("home-resume", [
+        tap({ id: `all-${recent}` }),
+        waitFor({ id: "composer-field", text: ".*Add another packet.*" }),
+        tap(back),
+        waitFor({ id: "all-tasks" }),
+        tap(back),
+        waitFor(start),
+        tap(start),
+        waitFor({ id: "new-task" }),
+        waitFor(field),
+      ]);
+      await keyboard();
+      await shoot("home-new", "dark");
+      await steps("home-choose", [
+        typeInto("composer-field", words),
+        tap({ id: "new-task-bot" }),
+        waitFor({ id: `choose-${ada}` }),
+      ]);
+      await shoot("home-bots", "dark");
+      await steps("home-unsent", [
+        tap({ id: `choose-${pip}` }),
+        waitFor({ id: "new-task-bot", text: ".*Pip.*" }),
+        tap({ id: "new-task-bot" }),
+        waitFor({ id: `choose-${ada}` }),
+        tap({ id: `choose-${ada}` }),
+        waitFor({ id: "new-task-bot", text: ".*Ada.*" }),
+        see({ id: "composer-field", text: `.*${words}.*` }),
+      ]);
+      await keyboard();
+      await steps("home-save", [
+        tap(back),
+        waitFor({ id: `recent-new:${ada}`, text: `.*Draft.*${words}.*` }),
+      ]);
+      expect(await engineTasks(url, credential, ada!)).toHaveLength(2);
+      await shoot("home-unsent", "dark");
+      await steps("home-send", [
+        tap({ id: `recent-new:${ada}` }),
+        waitFor({ id: "composer-field", text: `.*${words}.*` }),
+        tap({ id: "send" }),
+        waitFor(lit(`Noted: ${words}`), 90_000),
+        { longPressOn: back },
+        waitFor("Home"),
+        see(".*Seed order.*"),
+      ]);
+      await shoot("home-back-menu", "dark");
+      await steps("home-switch", [
+        tap(".*Seed order.*"),
+        waitFor({ id: "composer-field", text: ".*Add another packet.*" }),
+        { longPressOn: back },
+        tap("Home"),
+        waitFor(start),
+        tap(start),
+        waitFor({ id: "new-task-bot", text: ".*Ada.*" }),
+        tap(back),
+        waitFor(home),
+        notSee({ id: `recent-new:${ada}` }),
+        scrollTo({ id: `bot-${ada}` }, "DOWN"),
+      ]);
+      await shoot("home-roster", "dark");
+      await steps("home-held", [
+        ...holdUntilShown({ id: `bot-${ada}` }, "Profile", "Hold Ada"),
+        see("Copy link"),
+      ]);
+      await shoot("home-held", "dark");
+      await steps("home-close-menu", [tap({ point: "5%,10%" }), waitGone("Profile")]);
+      if (shots) {
+        textSize("accessibility-extra-extra-extra-large");
+        try {
+          await steps("home-large", [
+            scrollTo({ id: `need-${question}` }, "UP", LARGEST_TEXT_SCROLL_MS),
+            still,
+          ]);
+          await shoot("home-large", "dark");
+        } finally {
+          textSize("large");
+        }
+      }
+      expect(await engineTasks(url, credential, ada!, 3)).toHaveLength(3);
+    },
+  );
+
+  it(
+    "on the engine: F-720: iPhone Home's bot rows say what each bot is doing",
+    { tags: ["engine"], timeout: 20 * 60_000 },
+    async () => {
+      const { url, credential } = ownEngine();
+      const names = ["Pip", "Fern", "Ada", "Otto"];
+      const [pip] = await engineBots(url, credential, ["Pip"], ENGINE_WORK_ASKER);
+      const [ada] = await engineBots(url, credential, ["Ada"], ENGINE_NOTER);
+      onTestFinished(async () => {
+        await engineLeave(url, credential, pip!);
+        await engineRemoveBots(url, credential, names);
+      });
+      const [fern, otto] = await engineBots(url, credential, ["Fern", "Otto"]);
+      const working = await engineWorking(url, credential, fern!);
+      const question = await engineTask(url, credential, pip!, "Water the garden", "Watering");
+      await until("the question", async () =>
+        (await engineRequests(url, credential, question)).find((row) => row.status === "open"),
+      );
+      await engineTask(url, credential, ada!, "Two packets of beans", "Seed order");
+      const shots = await shoot();
+      if (shots) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      onTestFinished(() => {
+        if (shots) simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+      launch({ fresh: true, engine: true });
+      await steps("bot-rows", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `need-${question}` }, 60_000),
+        waitFor({ id: `recent-${working}`, text: ".*Working.*" }, 60_000),
+        waitFor({ id: "home-bots" }),
+        still,
+      ]);
+      await shoot("home-bot-rows", "dark");
+      // From the screen's hierarchy, so a row below the folded Duo's fold is read too.
+      const boxes = await until("Ada's line", async () => {
+        const at = await layout();
+        return at.get(`bot-preview-${ada}`)?.[0]?.text === "Noted: Two packets of beans"
+          ? at
+          : null;
+      });
+      const text = (id: string) => boxes.get(id)?.[0]?.text;
+      expect(text(`bot-time-${fern}`)).toBe("Working");
+      expect(text(`bot-preview-${pip}`)).toBe("Waiting for you: a question");
+      const list = boxes.get("home")![0]!;
+      for (const id of [pip, fern, ada, otto]) {
+        const row = boxes.get(`bot-${id}`)?.[0];
+        expect(row, id).toBeDefined();
+        // Still one bot row tall, so four bots fit under Needs you and Recent.
+        expect(row!.y2 - row!.y1, id).toBeLessThanOrEqual(69);
+        if (!isDuo) expect(row!.y2, id).toBeLessThanOrEqual(list.y2 + 1);
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-704 F-705 F-073 F-112 F-113 F-292 F-302 F-303 F-663: iPhone answers in the composer, keeps the question and draft through a relaunch, and approves with activity closed",
+    { tags: ["engine"], timeout: 75 * 60_000 },
     async () => {
       const { url, credential } = ownEngine();
       const [sage] = await engineBots(url, credential, ["Sage"], ENGINE_ASKER);
@@ -9528,36 +10970,51 @@ describe("the iOS app", () => {
       /** The card's title, brought into view with the keyboard put away. */
       const toTitle: Step[] = [
         waitFor({ id: "question-card" }, 300_000),
-        // A short drag at the transcript's right edge, beside the card, puts the keyboard away;
-        // hideKeyboard drags from the middle of the screen, which is the card's own answer field.
-        { swipe: { start: "98%,35%", end: "98%,40%", duration: 800 } },
+        // The folded Duo's right edge is outside the transcript.
+        dismissKeyboard,
+        still,
         scrollTo({ id: "question-title" }, "UP"),
         still,
-        // The keyboard's own key.
-        notSee({ id: "delete" }),
       ];
       /** Sage is asked again: the next turn's question comes. */
       const ask = (text: string): Step[] => [
         typeInto("composer-field", text),
+        // The cover's keyboard can move Send after Maestro reads its position.
+        dismissKeyboard,
+        still,
         tap({ id: "send" }),
+        waitGone({ id: "send" }),
         ...toTitle,
       ];
-      launch({ fresh: true, engine: true });
-      await steps("engine-questions-open", [
+      const open: Step[] = [
         waitFor({ id: "home" }, 120_000),
-        waitFor({ id: `bot-${sage}` }, 60_000),
-        ...openBotTasks(sage!),
-        waitFor({ id: `task-${key}` }, 60_000),
-        tap({ id: `task-${key}` }),
+        waitFor({ id: `need-${key}` }, 120_000),
+        tap({ id: `need-${key}` }),
         waitFor({ id: "composer-field" }, 120_000),
-      ]);
-      // Where the composer rests with no keyboard: once the keyboard is up, it sits on it.
-      const resting = (await layout()).get("composer")?.[0];
-      expect(resting).toBeDefined();
+      ];
+      // Only a paired phone keeps drafts across launches.
+      onTestFinished(async () => void (await revokeDevices(url, credential)));
+      launch({ fresh: true, engine: "joined" });
+      const link = await engineLink(url, credential);
+      await withSetupCode("engine-questions-join", link, () =>
+        steps("engine-questions-join", [
+          waitFor({ id: "welcome" }, 120_000),
+          scrollTo({ id: "paste-setup-code" }, "DOWN"),
+          tap({ id: "paste-setup-code" }),
+          typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+          { pressKey: "Enter" },
+          waitFor({ id: "setup-code-review" }),
+          scrollTo({ id: "connect-setup-code" }, "DOWN"),
+          tap({ id: "connect-setup-code" }),
+        ]),
+      );
+      await steps("engine-questions-open", open);
+      const resting = await waitForLayout("composer at rest", (at) => at.get("composer")?.[0]);
 
       // One question: shown in full, and the chat waits for you.
       await steps("engine-questions-ask", [
         ...toTitle,
+        see({ id: "answer-bar", text: lit(`Answering Sage: ${ENGINE_ROUTE}`) }),
         see({ id: "question-title", text: lit(ENGINE_ROUTE) }),
         see({ id: "question-dismiss", text: "Dismiss Sage's question" }),
         scrollTo({ id: "question-option-A", text: lit("A, Lake loop") }, "DOWN"),
@@ -9583,31 +11040,69 @@ describe("the iOS app", () => {
       ]);
       await shoot("engine-question-answered");
 
-      // A typed answer goes as typed, from the keyboard's Send. While the keyboard is up, the
-      // field and its round Send are above it, over the composer, which sits on the keyboard.
+      const bar = { id: "answer-bar", text: lit(`Answering Sage: ${ENGINE_TRIP_NAME}`) };
+      const draft = { id: "composer-field", text: "Coast weekend" };
       await steps("engine-questions-typed-ask", [
         ...ask("And a name for it?"),
         ...scrollToChat({ id: "question-own" }, "DOWN"),
-        typeInto("question-own", "Coast weekend"),
       ]);
-      let seen = "";
-      await until(
-        () => `the card's field and Send above the keyboard: ${seen}`,
-        async () => {
-          const at = await layout();
-          seen = `${whereAre(at, "question-own", "composer")} ${whereAre(at, "question-send-own", "composer")}`;
-          const field = at.get("question-own")?.[0];
-          const send = at.get("question-send-own")?.[0];
-          const composer = at.get("composer")?.[0];
-          const keyboard = composer && resting!.y2 - composer.y2 > resting!.y2 * 0.2;
-          return keyboard && field && send && Math.max(field.y2, send.y2) <= composer.y1
-            ? true
-            : null;
-        },
+      await waitForLayout(
+        "the keyboard to close",
+        (at) => at.get("composer")?.[0]?.y2 === resting.y2,
       );
+      await steps("engine-questions-own-answer", [
+        tap({ id: "question-own" }),
+        see(bar),
+        notSee({ id: "question-own-row" }),
+      ]);
+      // Check focus before typeInto taps the field itself.
+      const raised = resting.y2 * 0.8;
+      await waitForLayout("Own answer raises the composer", (at) => {
+        const composer = at.get("composer")?.[0];
+        return composer && composer.y2 < raised;
+      });
+      await steps("engine-questions-type", [
+        typeInto("composer-field", "Coast weekend"),
+        notSee({ id: "mode-word" }),
+      ]);
+      await waitForLayout("the question and Send above the keyboard", (at) => {
+        const question = at.get("answer-bar")?.[0];
+        const send = at.get("send")?.[0];
+        const composer = at.get("composer")?.[0];
+        return question &&
+          send &&
+          composer &&
+          composer.y2 < raised &&
+          question.y2 <= composer.y1 + 1 &&
+          send.y2 <= composer.y2 + 1
+          ? true
+          : null;
+      });
       await shoot("engine-question-typing");
+      await steps("engine-questions-separate", [
+        tap({ id: "answer-clear" }),
+        waitFor({ id: "answer-resume" }),
+        notSee({ id: "answer-bar" }),
+        see(draft),
+        still,
+      ]);
+      await shoot("engine-question-separate");
+      await steps("engine-questions-resume", [
+        tap({ id: "answer-resume" }),
+        waitFor(bar),
+        see(draft),
+        still,
+      ]);
+      launch({ engine: "joined" });
+      await steps("engine-questions-relaunch", [
+        ...open,
+        waitFor(bar, 120_000),
+        waitFor(draft),
+        still,
+      ]);
+      await shootPostures("engine-question-restored");
       await steps("engine-questions-typed-send", [
-        { pressKey: "Enter" },
+        tap({ id: "send" }),
         waitFor(
           { id: "question-folded", text: `${lit(ENGINE_TRIP_NAME)} Answered Coast weekend\\.` },
           60_000,
@@ -9618,7 +11113,10 @@ describe("the iOS app", () => {
       // Dismissed: no answer is sent, the card folds to Dismissed, and the turn goes on.
       await steps("engine-questions-dismiss", [
         ...ask("Plan it once more"),
-        ...scrollToChat({ id: "question-dismiss" }, "UP"),
+        // Centering the card's × can scroll it behind the answer bar's × on the cover.
+        { tapOn: { id: "jump-to-latest", optional: true } },
+        waitGone({ id: "jump-to-latest" }, 20_000),
+        still,
         tap({ id: "question-dismiss" }),
         waitFor({ id: "question-folded", text: `${lit(ENGINE_ROUTE)} Dismissed\\.` }, 60_000),
         waitGone({ id: "running" }, 180_000),
@@ -9635,6 +11133,46 @@ describe("the iOS app", () => {
         { status: "answered", answer: { optionId: "route-1" } },
         { status: "answered", answer: { text: "Coast weekend" } },
         { status: "skipped", answer: null },
+      ]);
+
+      const [bracken] = await engineBots(url, credential, ["Bracken"], ENGINE_APPROVER);
+      // Its stop closes the approval with the turn.
+      onTestFinished(() => engineLeave(url, credential, bracken!));
+      const approvalTask = await engineTask(
+        url,
+        credential,
+        bracken!,
+        "Tidy the shed",
+        "Pending approval check",
+      );
+      launch({ engine: "joined" });
+      await steps("engine-approval-chat", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `need-${approvalTask}` }, 120_000),
+        tap({ id: `need-${approvalTask}` }),
+        waitFor({ id: "composer-field" }, 120_000),
+        waitFor({ id: "approval-card" }, 180_000),
+        see({ id: "approval-title", text: lit(`Run ${ENGINE_TO_APPROVE}?`) }),
+        see({ id: "approval-approve", text: "Approve" }),
+        see({ id: "approval-deny", text: "Deny" }),
+        notSee({ id: "pending-approval" }),
+        notSee({ id: "action-line" }),
+        still,
+      ]);
+      await shootPostures("engine-approval");
+      await steps("engine-approve", [
+        tap({ id: "approval-approve" }),
+        waitFor(
+          { id: "approval-folded", text: lit(`Allowed once. Run ${ENGINE_TO_APPROVE}?`) },
+          60_000,
+        ),
+        notSee({ id: "approval-approve" }),
+        notSee({ id: "approval-deny" }),
+        waitGone({ id: "running" }, 120_000),
+      ]);
+      await shoot("engine-approved");
+      expect(await engineRequests(url, credential, approvalTask)).toMatchObject([
+        { kind: "approval", status: "answered", answer: { optionId: "accept" } },
       ]);
     },
   );
@@ -9678,39 +11216,20 @@ describe("the iOS app", () => {
         expect(resting).toBeDefined();
         await steps("engine-ax5-jump-to-question", [
           typeInto("composer-field", "Friday\nSaturday\nSunday"),
+          see({ id: "answer-bar", text: lit(`Answering Flint: ${ENGINE_TRIP_NAME}`) }),
           see(jump),
           tap(jump),
           waitGone(jump),
         ]);
-        // The newest line is the bot's status line, under the card: its field is above. With the
-        // draft's keyboard up, that line alone fills the chat, which keeps it in view; a drag in the
-        // transcript puts the keyboard away, and the field's own keyboard then comes up under it.
         await steps("engine-ax5-focus-answer", [
-          {
-            repeat: {
-              times: 4,
-              // The keyboard's own key.
-              while: { visible: { id: "delete" } },
-              commands: [{ swipe: { from: { id: "transcript" }, direction: "DOWN" } }, still],
-            },
-          },
-          notSee({ id: "delete" }),
-          {
-            scrollUntilVisible: {
-              element: { id: "question-own" },
-              direction: "UP",
-              timeout: LARGEST_TEXT_SCROLL_MS,
-              centerElement: true,
-            },
-          },
-          still,
-          typeInto("question-own", "Weekend by the coast"),
+          see({ id: "answer-bar", text: lit(`Answering Flint: ${ENGINE_TRIP_NAME}`) }),
+          typeInto("composer-field", "Weekend by the coast"),
         ]);
-        await until("the entire typed-answer field and Send inside the transcript", async () => {
+        await until("the question and composer above the keyboard", async () => {
           const boxes = await layout();
           const transcript = boxes.get("transcript")?.[0];
-          const field = boxes.get("question-own")?.[0];
-          const send = boxes.get("question-send-own")?.[0];
+          const field = boxes.get("answer-bar")?.[0];
+          const send = boxes.get("send")?.[0];
           const composer = boxes.get("composer")?.[0];
           const header = boxes.get("chat-header-overlay")?.[0];
           const top = header ? header.y2 + CHAT_HEADER_FADE : transcript?.y1;
@@ -9721,8 +11240,9 @@ describe("the iOS app", () => {
             send &&
             composer &&
             composer.y2 < resting.y2 - resting.y2 * 0.15 &&
-            Math.min(field.y1, send.y1) >= top - 1 &&
-            Math.max(field.y2, send.y2) <= composer.y1 + 1
+            field.y1 >= top - 1 &&
+            field.y2 <= composer.y1 + 1 &&
+            send.y2 <= composer.y2 + 1
           );
         });
         await shoot("engine-chat-ax5-typed-answer");
@@ -9810,39 +11330,6 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-663: iPhone chat shows a waiting approval with activity closed",
-    { tags: ["engine"] },
-    async () => {
-      const engine = env.engine;
-      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
-      const { url, credential } = engine;
-      const [bracken] = await engineBots(url, credential, ["Bracken"], ENGINE_APPROVER);
-      // Its stop closes the approval with the turn.
-      onTestFinished(() => engineLeave(url, credential, bracken!));
-      const key = await engineTask(
-        url,
-        credential,
-        bracken!,
-        "Tidy the shed",
-        "Pending approval check",
-      );
-      launch({ fresh: true, engine: true });
-      await steps("engine-approval-chat", [
-        waitFor({ id: "home" }, 120_000),
-        waitFor({ id: `bot-${bracken}` }, 60_000),
-        ...openBotTasks(bracken!),
-        waitFor({ id: `task-${key}` }, 60_000),
-        tap({ id: `task-${key}` }),
-        waitFor({ id: "composer-field" }, 120_000),
-        // The engine doesn't link an approval to its action: the notice says it is waiting.
-        waitFor({ id: "pending-approval", text: "Waiting for approval" }, 180_000),
-        notSee({ id: "action-line" }),
-      ]);
-      await shootPostures("engine-approval");
-    },
-  );
-
-  it(
     "on the engine: F-091 F-093 F-293 F-429 F-430 F-431: on iPhone, an action is a card the column's width that opens where it was tapped to its readable view, with Raw a tab further, stays open after leaving the task and coming back, and touch and hold copies exactly the result it shows",
     { tags: ["engine"] },
     async () => {
@@ -9863,9 +11350,20 @@ describe("the iOS app", () => {
       const read = ".*cat AGENTS\\.md.*";
       const readLine = async () =>
         (await layout()).get("action-line")?.find((box) => /cat AGENTS\.md/.test(box.text));
-      /** The result Raw shows, as one text. */
-      const rawResult = async () =>
-        ((await layout()).get("action-raw-block-text") ?? []).map((part) => part.text).join("\n");
+      // Arguments and Result share an id. On the folded Duo the result can be below the composer.
+      const rawResult = { id: "action-raw-block-text", text: lit(ENGINE_INSTRUCTIONS) };
+      const showRawResult: Step[] = [
+        {
+          scrollUntilVisible: {
+            element: rawResult,
+            direction: "DOWN",
+            timeout: TRANSCRIPT_SCROLL_MS,
+            centerElement: true,
+          },
+        },
+        still,
+        see(rawResult),
+      ];
       launch({ fresh: true, engine: true });
       await steps("engine-action-card", [
         waitFor({ id: "home" }, 120_000),
@@ -9897,6 +11395,8 @@ describe("the iOS app", () => {
       await steps("engine-action-hold", [
         { longPressOn: { id: "action-line", text: read } },
         waitFor("Copy result", 10_000),
+        // Readable doesn't repeat the command the line shows; the sheet copies it (#2428).
+        see("Copy command"),
       ]);
       await shoot("engine-action-hold");
       await steps("engine-action-copied", [
@@ -9923,13 +11423,13 @@ describe("the iOS app", () => {
         see({ id: "action-tab-readable", selected: true }),
         tap({ id: "action-tab-raw", below: { id: "transcript-start" } }),
         see({ id: "action-tab-raw", selected: true }),
-        // Only Raw read from the engine's record holds the result; loading, refused and failed
-        // Raw have no block.
-        waitFor({ id: "action-raw-block-text" }, 30_000),
+        // #2420: the call as the agent gave it, with the folder it ran in.
+        waitFor(
+          { id: "action-raw-block-text", text: `(?s).*"cwd": "${lit(ENGINE_FOLDER)}".*` },
+          30_000,
+        ),
+        ...showRawResult,
       ]);
-      expect(await rawResult()).toContain(ENGINE_INSTRUCTIONS);
-      // #2420: the call as the agent gave it, with the folder it ran in.
-      expect(await rawResult()).toContain(`"cwd": "${ENGINE_FOLDER}"`);
       await shoot("engine-action-raw");
 
       // F-429: leaving the task and coming back, it is still open, on Raw.
@@ -9937,16 +11437,17 @@ describe("the iOS app", () => {
         tap({ id: "back" }),
         waitFor({ id: `bot-tasks-${yarrow}` }, 20_000),
         tap({ id: `task-${key}` }),
-        waitFor({ id: "action-line", text: read }, 60_000),
-        scrollTo({ id: "action-raw-block-text" }, "DOWN", TRANSCRIPT_SCROLL_MS),
+        // It opens at its end: the open card's line is above, with its Raw under it.
+        waitFor({ id: "transcript" }, 60_000),
+        scrollTo({ id: "action-line", text: read }, "UP", TRANSCRIPT_SCROLL_MS),
         see({ id: "action-tab-raw", selected: true }),
+        ...showRawResult,
       ]);
-      expect(await rawResult()).toContain(ENGINE_INSTRUCTIONS);
 
       // F-090: the run's id is off its record; touch and hold on the run line copies it.
       setPasteboard("engine-run-copied", "Clawtrate action check: before Copy run id");
       await steps("engine-run-hold", [
-        scrollTo({ id: "run-line", text: ".*actions?.*" }, "UP", TRANSCRIPT_SCROLL_MS),
+        ...scrollToChat({ id: "run-line", text: ".*actions?.*" }, "UP", TRANSCRIPT_SCROLL_MS),
         { longPressOn: { id: "run-line", text: ".*actions?.*" } },
         waitFor("Copy run id", 10_000),
       ]);
@@ -10355,7 +11856,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-061 F-096 F-281 F-282: on iPhone, paired with write, during a run the mode word opens the send menu in the system's sheet; Queue after this turn waits as Queued with Send now and Cancel, Cancel takes it away, and Start as new task starts one under the same bot while this chat stays open",
+    "on the engine: F-061 F-096 F-281 F-282: on iPhone, paired with write, during a run whose turn takes no message the mode word reads Queue; the message waits as Queued with Edit and Cancel and no Send now, Cancel takes it away, and Start as new task from the mode word's sheet starts one under the same bot while this chat stays open",
     { tags: ["engine"] },
     async ({ annotate }) => {
       const { engine, bot, newTask, held, goOn, working } = await holdingBot("Clove", ENGINE_BRIEF);
@@ -10387,14 +11888,15 @@ describe("the iOS app", () => {
         tap({ id: "send" }),
         waitFor({ id: "stop", text: "Stop Clove" }, 120_000),
         typeInto("composer-field", queued),
-        waitFor({ id: "mode-word", text: "How to send: Steer" }, 10_000),
-        ...menu("Queue after this turn"),
+        // This engine's turns take no message, so the engine queues it.
         waitFor({ id: "mode-word", text: "How to send: Queue" }, 10_000),
         tap({ id: "send" }),
         // The row reads as one element, its state after its words.
         waitFor({ id: "outgoing-waiting", text: `${lit(queued)}, Queued` }, 30_000),
-        see({ id: "outgoing-sendQueuedNow", text: "Send now" }),
+        see({ id: "outgoing-takeBackMessage", text: "Edit" }),
         see({ id: "outgoing-cancelQueued", text: "Cancel" }),
+        // The engine refuses Send now next to a turn that takes no message.
+        notSee({ id: "outgoing-sendQueuedNow" }),
       ]);
       await shoot("modes-queued");
       // Cancel takes it away, and the run goes on.
@@ -10691,6 +12193,120 @@ describe("the iOS app", () => {
         notSee({ id: "incomplete" }),
         notSee(marker),
       ]);
+    },
+  );
+
+  it(
+    "on the engine: F-715: on iPhone, touching and holding a task pins and unpins it, pinned tasks come first with a pin, and a pin from another device shows live",
+    { tags: ["engine"] },
+    async () => {
+      const { url, credential } = ownEngine();
+      const [burdock] = await engineBots(url, credential, ["Burdock"]);
+      const olderTitle = "Prune the roses";
+      const newerTitle = "Water the beds";
+      const place = (key: string) => engineTaskPlace(url, credential, burdock!, key);
+      const created: string[] = [];
+      onTestFinished(async () => {
+        for (const key of created) {
+          if ((await place(key)).place !== "gone")
+            await engineCommand(url, credential, "task.delete", { taskId: key });
+        }
+      });
+      const older = await engineTask(url, credential, burdock!, olderTitle, olderTitle);
+      created.push(older);
+      await until(
+        "the older task's reply",
+        async () => (await place(older)).status === "done",
+        120_000,
+      );
+      await engineCommand(url, credential, "task.mark", { taskId: older, unread: false });
+      const newer = await engineTask(url, credential, burdock!, newerTitle, newerTitle);
+      created.push(newer);
+      await until(
+        "the newer task's reply",
+        async () => (await place(newer)).status === "done",
+        120_000,
+      );
+      await engineCommand(url, credential, "task.mark", { taskId: newer, unread: false });
+      await until(
+        "both tasks read",
+        async () => (await place(older)).unread === false && (await place(newer)).unread === false,
+      );
+      const olderRow = { id: `task-${lit(older)}` };
+      const newerRow = { id: `task-${lit(newer)}` };
+      const olderPin = { id: `task-pin-${lit(older)}` };
+      const newerPin = { id: `task-pin-${lit(newer)}` };
+      const expectOrder = async (firstId: string, secondId: string) => {
+        const boxes = await layout();
+        const first = boxes.get(firstId)?.[0];
+        const second = boxes.get(secondId)?.[0];
+        expect(first, firstId).toBeDefined();
+        expect(second, secondId).toBeDefined();
+        expect(first!.y2).toBeLessThanOrEqual(second!.y1 + 2);
+        return boxes;
+      };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-task-pin-open", [
+          waitFor({ id: "home" }, 120_000),
+          waitFor({ id: "home-bots" }, 60_000),
+          scrollTo({ id: `bot-${burdock}` }, "DOWN"),
+          still,
+          ...openBotTasks(burdock!),
+          waitFor({ id: `bot-tasks-${burdock}` }, 20_000),
+          waitFor(olderRow, 60_000),
+          waitFor(newerRow, 60_000),
+          notSee(olderPin),
+          notSee(newerPin),
+        ]);
+        await expectOrder(`task-${newer}`, `task-${older}`);
+
+        // Hold the older task: the sheet offers Pin; tapping it moves the task first with a pin.
+        await steps("engine-task-pin-menu", [
+          { longPressOn: olderRow },
+          waitFor("Pin", 10_000),
+          see("Rename"),
+          see("Cancel"),
+        ]);
+        await shoot("engine-task-pin-menu", "dark");
+        await steps("engine-task-pin-pinned", [
+          tap("Pin"),
+          waitFor({ ...olderRow, text: `${lit(olderTitle)}, pinned${ROW_TIME}` }, 30_000),
+          see({ ...olderPin, childOf: olderRow }),
+          notSee(newerPin),
+        ]);
+        await expectOrder(`task-${older}`, `task-${newer}`);
+        await until("the task pinned on the engine", async () => {
+          const now = await place(older);
+          return now.place === "listed" && now.pinned;
+        });
+        await shoot("engine-task-pinned", "dark");
+
+        // Hold the pinned task: the sheet offers Unpin; tapping it restores recency order.
+        await steps("engine-task-pin-unpin", [
+          { longPressOn: olderRow },
+          waitFor("Unpin", 10_000),
+          tap("Unpin"),
+          waitGone(olderPin, 30_000),
+        ]);
+        const afterUnpin = await expectOrder(`task-${newer}`, `task-${older}`);
+        expect(afterUnpin.get(`task-${older}`)?.[0]?.text).not.toContain(", pinned");
+        await until("the task unpinned on the engine", async () => {
+          const now = await place(older);
+          return now.place === "listed" && !now.pinned;
+        });
+
+        // A pin made through the engine from outside (as another device would) shows live.
+        await engineCommand(url, credential, "task.pin", { taskId: older, pinned: true });
+        await steps("engine-task-pin-external", [
+          waitFor({ ...olderRow, text: `${lit(olderTitle)}, pinned${ROW_TIME}` }, 30_000),
+          see({ ...olderPin, childOf: olderRow }),
+        ]);
+        await expectOrder(`task-${older}`, `task-${newer}`);
+      } finally {
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
     },
   );
 });

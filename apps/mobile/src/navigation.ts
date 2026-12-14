@@ -8,6 +8,8 @@ import {
   type GatewayStamp,
   type Task,
 } from "@clawtrate/core";
+import type { Attachment } from "./task-files.ts";
+import type { Tap } from "./host/push.ts";
 import { COMPOSER_WORDS } from "./presentation/composer.ts";
 import { screenFor } from "../../../packages/ui/src/screen.ts";
 
@@ -28,18 +30,28 @@ export type RoutinesRoute = {
   profile?: ProfileRoute;
 };
 
-type MainChatRoute = { name: "task"; botId: string; key: string; main: true; from?: "search" };
+export type WorkList = "home" | "all";
+
+type MainChatRoute = {
+  name: "task";
+  botId: string;
+  key: string;
+  main: true;
+  from?: "search" | WorkList;
+};
 type TaskConversationRoute = {
   name: "task";
   botId: string;
   key: string;
-  from?: "search" | "message";
+  from?: "search" | "message" | WorkList;
+  question?: string | null;
   main?: true;
   listMain?: MainChatRoute;
 };
 
 export type Route =
   | { name: "home" }
+  | { name: "all" }
   | { name: "bot"; botId: string; returnTo?: Extract<Route, { name: "task" }> }
   | ProfileRoute
   | RoutinesRoute
@@ -50,7 +62,7 @@ export type Route =
    */
   | TaskConversationRoute
   /** A new task under a bot: `key` once its first message created it. */
-  | { name: "new"; botId: string; key: string | null };
+  | { name: "new"; botId: string; key: string | null; from?: WorkList };
 
 export const HOME: Route = { name: "home" };
 
@@ -71,11 +83,35 @@ export function mainRoute(state: ConversationLists, botId: string, from?: "searc
 export function conversationRoute(
   state: ConversationLists,
   target: { botId: string; key: string },
-  from?: "search" | "message",
+  from?: "search" | "message" | WorkList,
 ): TaskConversationRoute {
   const { botId, key } = target;
   const main = key === botMainConversationKey(botId, state.tasksByBot[botId]);
   return { name: "task", botId, key, ...(from ? { from } : {}), ...(main ? { main: true } : {}) };
+}
+
+/**
+ * Where a tapped notification opens (docs/design/push.md, 4.3): its task, once the engine it names
+ * is the one connected and lists it; Home when another is connected or the task is gone; null until
+ * the connection and its task list can tell. The task opens only from that engine's own list, so a
+ * wrong id from the sender can't open another engine's task.
+ */
+export function tappedRoute(
+  tap: Tap,
+  state: Pick<ClawtrateState, "connection" | "discovery" | "tasksByBot">,
+): Route | null {
+  const { connection, discovery } = state;
+  if (connection.status !== "connected" || connection.gatewayId === null) return null;
+  if (connection.gatewayId !== tap.engineId) return HOME;
+  const read = discovery.tasksRead;
+  if (
+    read?.gatewayId !== connection.gatewayId ||
+    read.target !== connection.target ||
+    read.connectedAt !== connection.connectedAt
+  )
+    return null;
+  const listed = state.tasksByBot[tap.botId]?.some((task) => task.key === tap.taskId);
+  return listed ? conversationRoute(state, { botId: tap.botId, key: tap.taskId }) : HOME;
 }
 
 /** Keep the bot's main chat under its own Tasks list and the task the list opens. */
@@ -137,6 +173,7 @@ export function back(route: Route): Route {
   switch (route.name) {
     case "task":
       if (route.from === "routines") return route.routine;
+      if (route.from === "all" || route.from === "home") return { name: route.from };
       if (route.from === "search" || route.main) return HOME;
       return {
         name: "bot",
@@ -151,6 +188,7 @@ export function back(route: Route): Route {
         ? (route.profile ?? { name: "bot", botId: route.botId })
         : { ...route, id: null };
     case "new":
+      if (route.from) return { name: route.from };
       return { name: "bot", botId: route.botId };
     default:
       return HOME;
@@ -207,6 +245,7 @@ export function backFrom(route: Route, under: Route | null): Route {
  */
 export function afterGone(route: Route, under: Route | null): Route {
   if (route.name !== "task") return route;
+  if (route.from === "all" || route.from === "home") return back(route);
   return route.from === "message" && under
     ? under
     : route.from === "routines"
@@ -238,7 +277,7 @@ export function sameRoutineGateway(route: GatewayStamp, connection: ClawtrateSta
 
 /** A route whose bot or task the gateway no longer lists falls back to what still exists. */
 export function current(route: Route, state: ClawtrateState): Route {
-  if (route.name === "home") return route;
+  if (route.name === "home" || route.name === "all") return route;
   const botListed = state.bots.some((bot) => bot.id === route.botId);
   if (
     route.name === "task" &&
@@ -258,7 +297,7 @@ export function current(route: Route, state: ClawtrateState): Route {
   // A new task is its task once the list has it.
   if (route.name === "new")
     return route.key && state.tasksByBot[route.botId]?.some((t) => t.key === route.key)
-      ? { name: "task", botId: route.botId, key: route.key }
+      ? { ...route, name: "task", key: route.key }
       : route;
   if (route.name === "task") {
     if ("main" in route && route.main) {
@@ -269,7 +308,7 @@ export function current(route: Route, state: ClawtrateState): Route {
     const tasks = state.tasksByBot[route.botId];
     // Tasks still loading keep the chat open; a task the list dropped goes back to it.
     if (tasks && state.discovery.status === "ready" && !tasks.some((t) => t.key === route.key))
-      return { name: "bot", botId: route.botId };
+      return back(route);
   }
   return route;
 }
@@ -296,10 +335,10 @@ export function settledUnder(under: Route, state: ClawtrateState): Route {
  * New task for a bot: its empty chat; pressed again while that chat is open and no message has
  * created its task yet, the same screen, so a creation it is making still opens its task there.
  */
-export function newTask(now: Route, botId: string): Route {
+export function newTask(now: Route, botId: string, from?: WorkList): Route {
   return now.name === "new" && now.botId === botId && now.key === null
     ? now
-    : { name: "new", botId, key: null };
+    : { name: "new", botId, key: null, ...(from ? { from } : {}) };
 }
 
 /**
@@ -307,32 +346,82 @@ export function newTask(now: Route, botId: string): Route {
  * from only. One that ends later never replaces a screen the person has opened since.
  */
 export function created(from: Route, key: string): (now: Route) => Route {
-  return (now) =>
-    now === from && from.name === "new" ? { name: "new", botId: from.botId, key } : now;
+  return (now) => (now === from && from.name === "new" ? { ...from, key } : now);
 }
 
-/**
- * What a route shows. One screen at a time: the chat for a task, else the
- * list (Home, or Search while it is in the stack, or the bot's tasks). Side by
- * side: the list (the bot's tasks for a bot or a task, Search for a task it
- * opened, else Home or Search) and the chat pane, with the task's chat or,
- * with no task open, the words that say so.
- */
+export type LeftPage =
+  | { name: "all" }
+  | { name: "bot"; botId: string }
+  | { name: "read"; task: Task }
+  | { name: "info"; task: Task; opened: GatewayStamp }
+  | { name: "file"; task: Task; opened: GatewayStamp; file: Attachment };
+
+export function leftTask(page: LeftPage, state: ConversationLists) {
+  if (!("task" in page)) return;
+  const { task } = page;
+  return (
+    state.tasksByBot[task.botId]?.find(
+      (row) => row.key === task.key && row.sessionId === task.sessionId,
+    ) ??
+    (task.isMain
+      ? routeTask(state, { name: "task", botId: task.botId, key: task.key, main: true })
+      : undefined)
+  );
+}
+
+export function leftBot(page: LeftPage, state: ClawtrateState) {
+  if (page.name === "all") return;
+  const id = page.name === "bot" ? page.botId : page.task.botId;
+  return state.bots.find((bot) => bot.id === id);
+}
+
+export function leftPageGone(page: LeftPage, state: ClawtrateState, open: string | null) {
+  if (page.name === "all") return false;
+  if (page.name === "read" && page.task.key === open) return true;
+  return (
+    state.discovery.status === "ready" &&
+    (!leftBot(page, state) || ("task" in page && !leftTask(page, state)))
+  );
+}
+
+export function unfold(route: Route, state: ConversationLists, last?: string) {
+  if (route.name !== "home" && route.name !== "all" && route.name !== "bot") return route;
+  const previous = route.name === "bot" && route.returnTo;
+  if (previous && routeTask(state, previous)) return previous;
+  const task =
+    last &&
+    Object.values(state.tasksByBot)
+      .flat()
+      .find((row) => row.key === last);
+  return task ? conversationRoute(state, task, "home") : HOME;
+}
+
+export function leftStack(stack: LeftPage[], action: LeftPage | "back" | "home"): LeftPage[] {
+  if (action === "home") return [];
+  if (action === "back") return stack.slice(0, -1);
+  // More stays available on the right. Choosing the same page again returns to it.
+  const index = stack.findIndex((page) => page.name === action.name);
+  return [...(index < 0 ? stack : stack.slice(0, index)), action];
+}
+
 export function panesFor(
   route: Route,
   split: boolean,
   searching = false,
+  left?: LeftPage[],
 ): {
-  list: "home" | "search" | "bot" | null;
+  list: "home" | "search" | LeftPage["name"] | null;
   chat: "task" | "routines" | "profile" | "none" | null;
 } {
   const home = searching ? "search" : "home";
   const list =
-    route.name === "home"
-      ? home
-      : route.name === "task" && route.from === "search" && !route.main
+    route.name === "all"
+      ? "all"
+      : route.name === "home"
         ? home
-        : "bot";
+        : route.name === "task" && route.from === "search" && !route.main
+          ? home
+          : "bot";
   const chat = route.name === "task" || route.name === "new";
   if (route.name === "routines" || route.name === "profile") {
     const profile = route.name === "profile" ? route : route.profile;
@@ -344,6 +433,8 @@ export function panesFor(
     return { list: split ? besideProfile : null, chat: route.name };
   }
   if (!split) return chat ? { list: null, chat: "task" } : { list, chat: null };
+  if (left && (chat || route.name === "home") && !searching)
+    return { list: left.at(-1)?.name ?? "home", chat: chat ? "task" : "none" };
   return { list, chat: chat ? "task" : "none" };
 }
 
@@ -425,4 +516,8 @@ export function keptMismatch(
 /** The app is past the connection screens. */
 export function inShell(state: ClawtrateState, mismatch: ConnectionError | null): boolean {
   return !mismatch && screenFor(state) === "shell";
+}
+
+export function recentVisits(previous: string[], key: string): string[] {
+  return [key, ...previous.filter((other) => other !== key)].slice(0, 6);
 }

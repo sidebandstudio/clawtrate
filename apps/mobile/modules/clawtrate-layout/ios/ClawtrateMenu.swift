@@ -4,6 +4,7 @@ import UIKit
 struct ClawtrateMenuRow: Record {
   @Field var id: String = ""
   @Field var title: String = ""
+  @Field var subtitle: String?
   @Field var symbol: String = ""
   @Field var destructive: Bool = false
 }
@@ -29,7 +30,7 @@ enum ClawtrateMenu {
       let ticket = UUID()
       current = ticket
       complete(offer.rows.map { row in
-        UIAction(
+        let action = UIAction(
           title: row.title,
           image: UIImage(systemName: row.symbol),
           attributes: row.destructive ? .destructive : []
@@ -38,6 +39,8 @@ enum ClawtrateMenu {
           current = nil
           choose(row.id, offer.offer)
         }
+        action.subtitle = row.subtitle
+        return action
       })
     }])
     menu.preferredElementSize = .large
@@ -52,6 +55,19 @@ public final class ClawtrateMenuButtonModule: Module {
       Events("onChoose")
       Prop("menu") { (view: ClawtrateMenuButtonView, offer: ClawtrateMenuOffer) in
         view.offer = offer
+      }
+      Prop("rowMenu") { (view: ClawtrateMenuButtonView, enabled: Bool) in
+        view.button.isHidden = enabled
+        if enabled {
+          if view.rowInteraction.view == nil { view.addInteraction(view.rowInteraction) }
+        } else {
+          view.removeInteraction(view.rowInteraction)
+        }
+      }
+      Prop("back") { (view: ClawtrateMenuButtonView, back: Bool) in
+        view.button.accessibilityIdentifier = back ? "back" : "chat-more"
+        view.button.showsMenuAsPrimaryAction = !back
+        view.button.setImage(UIImage(systemName: back ? "chevron.backward" : "ellipsis"), for: .normal)
       }
       Prop("tint") { (view: ClawtrateMenuButtonView, color: UIColor) in
         view.button.tintColor = color
@@ -71,7 +87,19 @@ public final class ClawtrateMenuButtonModule: Module {
   }
 }
 
-final class ClawtrateMenuButtonView: ExpoView {
+final class ClawtrateMenuButtonView: ExpoView, UIContextMenuInteractionDelegate {
+  lazy var rowInteraction = UIContextMenuInteraction(delegate: self)
+
+  func contextMenuInteraction(
+    _ interaction: UIContextMenuInteraction,
+    configurationForMenuAtLocation location: CGPoint
+  ) -> UIContextMenuConfiguration? {
+    guard offer?.rows.isEmpty == false else { return nil }
+    return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+      self?.button.menu
+    }
+  }
+
   let onChoose = EventDispatcher()
   let button = UIButton(type: .system)
   var offer: ClawtrateMenuOffer? {
@@ -85,6 +113,10 @@ final class ClawtrateMenuButtonView: ExpoView {
       UIImage(systemName: "ellipsis", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17)),
       for: .normal
     )
+    button.addAction(UIAction { [weak self] _ in
+      guard let self, !self.button.showsMenuAsPrimaryAction else { return }
+      self.onChoose(["id": "back", "offer": 0])
+    }, for: .touchUpInside)
     button.showsMenuAsPrimaryAction = true
     button.preferredMenuElementOrder = .fixed
     button.menu = ClawtrateMenu.make(offer: { [weak self] in

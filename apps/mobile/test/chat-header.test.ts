@@ -1,16 +1,12 @@
-import {
-  AVATAR_MOTIONS,
-  mapHistory,
-  type Bot,
-  type Task,
-  type TranscriptItem,
-} from "@clawtrate/core";
+import { AVATAR_MOTIONS, type Bot, type Task, type TranscriptItem } from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { newRun } from "../../../packages/core/src/runs.ts";
+import { chatBarActions } from "../src/presentation/vertical-bar.ts";
 import { ChatHeader } from "../src/components/ChatHeader.tsx";
 import { chatFaceEnding, chatFaceState, chatReplyIdentity } from "../src/transcript.ts";
+import { said } from "./fixtures/run-model.ts";
 
 const native = vi.hoisted(() => ({
   listeners: new Set<(reduce: boolean) => void>(),
@@ -115,13 +111,11 @@ const run = newRun(
   1,
 );
 const ask: TranscriptItem = { id: "ask", role: "user", model: null, timestamp: 1, blocks: [] };
-const [saved] = mapHistory([
-  {
-    role: "assistant",
-    content: [{ type: "text", text: run.text }],
-    __openclaw: { id: "saved", runId: run.id },
-  },
-]);
+// The reply as the task's record keeps it once the run ends: its message, keyed to its run.
+const saved = said("assistant", "saved:0", [{ kind: "text", text: run.text, messageId: "saved" }], {
+  runId: run.id,
+  messageId: "saved",
+});
 
 it("F-646: history replacing a streamed reply keeps its reaction identity", async () => {
   const live = chatReplyIdentity([{ kind: "bot", id: "live:run-1" }], {
@@ -129,7 +123,7 @@ it("F-646: history replacing a streamed reply keeps its reaction identity", asyn
     runs: [run],
   });
   const history = chatReplyIdentity([{ kind: "bot", id: "saved:0:t0" }], {
-    items: [ask, saved!],
+    items: [ask, saved],
     runs: [{ ...run, state: "completed" }],
   });
   expect(live).toBe("live:run-1");
@@ -177,11 +171,27 @@ it("F-666: the conversation toggle reports its state and restores focus after mo
     renderer!.root
       .findAllByType("Pressable" as never)
       .find((node) => node.props.testID === "conversation-list-toggle")!;
+  expect(renderer!.root.findAllByProps({ testID: "back" })).toHaveLength(0);
+  expect(control().props.accessibilityLabel).toBe("Hide list");
   expect(control().props.accessibilityState).toEqual({ expanded: true });
   control().props.onPress({ nativeEvent: {} });
   expect(native.accessibility).not.toHaveBeenCalled();
   await act(async () => renderer!.update(render(true)));
   toggle.mock.calls[0]![0]();
+  expect(control().props.accessibilityLabel).toBe("Show list");
   expect(control().props.accessibilityState).toEqual({ expanded: false });
   expect(native.accessibility).toHaveBeenCalledWith(button, "focus");
+});
+
+it("F-668: the vertical split chat puts Hide list and More in the rail without Back", () => {
+  const toggle = vi.fn();
+  const back = vi.fn();
+  const items = chatBarActions("Back", back, "More", { offer: 1, rows: [] }, vi.fn(), undefined, {
+    hidden: false,
+    toggle,
+  });
+  expect(items.map((item) => item.title)).toEqual(["Hide list", "More"]);
+  items[0].press();
+  expect(toggle).toHaveBeenCalledOnce();
+  expect(back).not.toHaveBeenCalled();
 });

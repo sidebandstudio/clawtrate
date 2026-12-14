@@ -112,6 +112,13 @@ export const finalLine = (name: string, removeFolder: boolean, on?: string): str
     ? `This can't be undone. ${name} and its tasks won't come back; folders the gateway removes go to the Trash on its machine.`
     : `This can't be undone. ${name} and its tasks won't come back.`;
 
+/**
+ * On the engine, beside what doesn't come back: what happens to the bot's work when it is deleted
+ * (F-050). Said ahead of time only: the dialog counts no work and says nothing of what runs now.
+ */
+export const STOPS_WORK =
+  "Clawtrate will cancel this bot's queued work and ask it to stop any work in progress. Other bots can keep working.";
+
 /** The heading over what Clawtrate asks the gateway to keep: asked, never promised. */
 export const KEEPS_HEADING = "Clawtrate asks the gateway to keep";
 /** The headings over what goes and what stays: on the engine, the machine named. */

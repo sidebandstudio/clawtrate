@@ -39,6 +39,7 @@ import {
   Animated,
   Easing,
   Image,
+  Linking,
   Modal,
   Pressable,
   ScrollView,
@@ -71,10 +72,13 @@ import {
   Name,
   PageTitle,
   RoundButton,
+  SHEET_TURNS,
   Txt,
 } from "../components/ui.tsx";
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import { useRuntime } from "../runtime.ts";
+import type { Push } from "../push.ts";
+import { Providers, PROVIDERS_TITLE } from "./Providers.tsx";
 import { Usage, USAGE_TITLE, type UsageSnapshot } from "./Usage.tsx";
 import type { Panes } from "../presentation/panes.ts";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
@@ -82,6 +86,9 @@ import { useReduceMotion, useSheetAnimation } from "../components/motion.ts";
 import { FONTS, S, stacked, type BubblePreference, useTheme } from "../theme/index.ts";
 
 const LICENSES_TITLE = "Licenses";
+const NOTIFICATIONS = "Notifications";
+/** Clawtrate's own notification page in iOS Settings (`openNotificationSettingsURLString`). */
+const NOTIFICATION_SETTINGS_URL = "app-settings:notifications";
 const MESSAGES = "Your messages";
 
 const sheetBody = {
@@ -102,6 +109,42 @@ function FirstLine({ children }: { children: ReactNode }) {
   if (!stacked(fontScale)) return children;
   const line = lineHeight(HEADING_SIZE) * Math.min(fontScale, HEADING_MAX_SCALE);
   return <View style={{ height: line, justifyContent: "center" }}>{children}</View>;
+}
+
+/** What iOS says about Clawtrate's notifications (docs/design/push.md, 4.2), once it has said. */
+function NotificationsGroup({ push }: { push: Push }) {
+  const permission = useSyncExternalStore(push.permission.subscribe, push.permission.get);
+  if (permission === null) return null;
+  if (permission === "denied")
+    return (
+      <SettingsGroup>
+        <SettingsRow label="Notifications are off" testID="notifications-off" />
+        <View style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-3"] }}>
+          <Button
+            label="Open Settings"
+            testID="notifications-open-settings"
+            onPress={() => void Linking.openURL(NOTIFICATION_SETTINGS_URL).catch(() => {})}
+            small
+            style={{ alignSelf: "flex-start" }}
+          />
+        </View>
+      </SettingsGroup>
+    );
+  return (
+    <SettingsGroup>
+      {permission === "granted" ? (
+        <SettingsRow label={NOTIFICATIONS} value="On" testID="notifications" />
+      ) : (
+        <SettingsRow
+          label={NOTIFICATIONS}
+          value="Not asked yet"
+          testID="notifications"
+          onPress={push.ask}
+          navigates={false}
+        />
+      )}
+    </SettingsGroup>
+  );
 }
 
 function SettingsHeading({
@@ -401,7 +444,7 @@ function GatewayDetails({
   );
 }
 
-type Page = "gateway" | "gateways" | "messages" | "conversation" | "licenses";
+type Page = "gateway" | "gateways" | "messages" | "conversation" | "licenses" | "providers";
 
 export function Settings({
   appearance,
@@ -411,11 +454,15 @@ export function Settings({
   onClose,
   onForget,
   onAddGateway,
+  onOpenBot,
   layout,
   fullScreen = false,
 }: {
   appearance: BubblePreference;
-  state: Pick<ClawtrateState, "connection" | "discovery" | "bots" | DeviceSwitch["stateKey"]>;
+  state: Pick<
+    ClawtrateState,
+    "connection" | "discovery" | "bots" | "accounts" | DeviceSwitch["stateKey"]
+  >;
   now: number;
   layout?: Panes;
   fullScreen?: boolean;
@@ -424,10 +471,12 @@ export function Settings({
   /** After Use another gateway: the address screen. */
   onForget: () => void;
   onAddGateway: () => void;
+  /** A bot tapped on Providers: Settings closes on it. */
+  onOpenBot: (botId: string) => void;
 }) {
   const { connection } = state;
   const { busy } = useGatewayStatus();
-  const { send, redact, sample, engine, engineSession } = useRuntime();
+  const { send, redact, sample, engine, engineSession, push } = useRuntime();
   const { c } = useTheme();
   const { fontScale } = useWindowDimensions();
   const [page, setPage] = useState<Page | null>(null);
@@ -639,6 +688,16 @@ export function Settings({
             testID="usage-open"
             onPress={() => setUsage({ botId: null, period: "week" })}
           />
+          {engine && !sample && (
+            <>
+              <SettingsDivider />
+              <SettingsRow
+                label={PROVIDERS_TITLE}
+                testID="providers-open"
+                onPress={() => openPage("providers")}
+              />
+            </>
+          )}
         </SettingsGroup>
         <SettingsGroup title="Appearance">
           <SettingsRow
@@ -648,6 +707,7 @@ export function Settings({
             onPress={sample ? undefined : () => openPage("messages")}
           />
         </SettingsGroup>
+        {push && <NotificationsGroup push={push} />}
         {!sample && !engine && (
           <SettingsGroup title="Chats">
             <SettingsRow
@@ -710,6 +770,7 @@ export function Settings({
       messages: { title: MESSAGES, back: "messages-settings-back" },
       conversation: { title: W.conversation, back: "conversation-settings-back" },
       licenses: { title: LICENSES_TITLE, back: "licenses-back" },
+      providers: { title: PROVIDERS_TITLE, back: "providers-back" },
     }[page];
   const gatewayPage = (heading?: ReactNode) => (
     <ScreenFrame rail={leftPageUsesBar} top={fullScreen} style={{ flex: 1 }}>
@@ -898,6 +959,17 @@ export function Settings({
                     </SettingsGroup>
                   </ScrollView>
                 )}
+                {page === "providers" && (
+                  <Providers
+                    state={state}
+                    now={now}
+                    contentStyle={sheetBody}
+                    onOpenBot={(botId) => {
+                      close();
+                      onOpenBot(botId);
+                    }}
+                  />
+                )}
                 {page === "licenses" && (
                   <ScrollView testID="licenses" contentContainerStyle={sheetBody}>
                     {[...FONT_LICENSES, ...DESKTOP_LICENSES, ...THIRD_PARTY_LICENSES].map(
@@ -954,6 +1026,7 @@ export function Settings({
   if (inline) return visible ? content : null;
   return (
     <Modal
+      supportedOrientations={SHEET_TURNS}
       visible={visible}
       animationType={sheet}
       presentationStyle="pageSheet"

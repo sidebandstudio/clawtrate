@@ -83,6 +83,7 @@ import {
 import { reactionBadges } from "../presentation/draft-card.ts";
 import { replyThreads, threadRowWords } from "../presentation/reply-thread.ts";
 import { ReplyThread } from "../screens/ReplyThread.tsx";
+import { VerticalBarHost } from "./VerticalBar.tsx";
 import { useRuntime } from "../runtime.ts";
 import { copyAndSay, SelectText } from "../screens/SelectText.tsx";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
@@ -105,7 +106,7 @@ export type MessageEnv = {
   botName: string;
   /** The connection writes: Reply, React and Add to Chat can be offered. */
   writes: boolean;
-  /** A reply keeps the message it answers, as a gateway's does: Reply can be offered. */
+  /** The composer can show what a reply answers: Reply can be offered. */
   replies: boolean;
   /** How many times the conversation has scrolled: a hold it scrolled during opens nothing. */
   scrolls: () => number;
@@ -170,11 +171,17 @@ export function useMessageActions({
   connection,
   opened,
   covered,
+  replies,
 }: {
   taskKey: string;
   transcript: Transcript | undefined;
   botName: string;
   writes: boolean;
+  /**
+   * The composer can show a reply's parent: not while a question's answer bar or Answer holds its
+   * top, where a reply would go unseen or be sent as the answer.
+   */
+  replies: boolean;
   /** The connection, whose gateway the composer's draft belongs to. */
   connection: Pick<ConnectionState, "gatewayId" | "target" | "status">;
   /** The gateway the chat was opened on (`useOpenedOn`): the one its sheets act on. */
@@ -191,7 +198,17 @@ export function useMessageActions({
     [taskKey, covered, connection.target, connection.gatewayId, transcript?.sessionId],
     () => ({}),
   );
-  const where = { taskKey, connection, transcript, opened, writes, scheme, covered, visit };
+  const where = {
+    taskKey,
+    connection,
+    transcript,
+    opened,
+    writes,
+    replies,
+    scheme,
+    covered,
+    visit,
+  };
   const latest = useRef(where);
   const [selecting, setSelecting] = useState<Selection | null>(null);
   const mounted = useRef(false);
@@ -437,7 +454,10 @@ export function useMessageActions({
   };
   const [last] = useState(() => createLast<object>());
   const canReadWhole = sameGateway && connection.status === "connected";
-  const drawn = last([botName, writes, canReadWhole, transcript?.reactions, quoted], () => ({}));
+  const drawn = last(
+    [botName, writes, replies, canReadWhole, transcript?.reactions, quoted],
+    () => ({}),
+  );
   const env = useCurrent<MessageEnv>(
     transcript
       ? {
@@ -445,9 +465,11 @@ export function useMessageActions({
           transcript,
           botName,
           writes,
-          replies: !engine,
+          replies,
           scrolls: () => scrolls.current,
-          reply: (target) => setReplying({ draft: here(latest.current), target }),
+          reply: (target) => {
+            if (latest.current.replies) setReplying({ draft: here(latest.current), target });
+          },
           threads,
           openThread: (id) => {
             if (covered || left || !threads.has(id)) return;
@@ -488,7 +510,7 @@ export function useMessageActions({
           }
           onClose={() => setThread(null)}
           onReply={
-            sameGateway && writes
+            sameGateway && writes && replies
               ? (target) => {
                   if (
                     latest.current.visit !== visit ||
@@ -504,7 +526,7 @@ export function useMessageActions({
         />
       ),
     /** The message the composer replies to, where the connection writes. */
-    replying: writes && replying && replying.draft === here() ? replying.target : null,
+    replying: writes && replies && replying && replying.draft === here() ? replying.target : null,
     /** A reply went into the outbox as this message, naming what was chosen as Send was pressed. */
     sent: (messageId: string, target: ReplyTarget) =>
       setQuoted((all) => new Map(all).set(messageId, target)),
@@ -953,11 +975,26 @@ function QuoteLine({ words, onPress }: { words: string; onPress: () => void }) {
 }
 
 /** Above the composer while a reply is written: the message it answers, and Clear. */
-export function ReplyBar({ target, onClear }: { target: ReplyTarget; onClear: () => void }) {
+export function ReplyBar({
+  target,
+  answer,
+  disabled = false,
+  onClear,
+}: (
+  | {
+      target: ReplyTarget;
+      answer?: never;
+    }
+  | { answer: { title: string; text: string }; target?: never }
+) & { onClear: () => void; disabled?: boolean }) {
+  const shape = useContext(VerticalBarHost)?.shape;
+  const folded = shape?.hasHinge && shape.sizeClass === "compact";
+  const title = answer ? answer.title : replyingTo(target);
+  const text = answer ? answer.text : target.text;
   const { c } = useTheme();
   return (
     <View
-      testID="reply-bar"
+      testID={answer ? "answer-bar-row" : "reply-bar"}
       style={{
         flexDirection: "row",
         alignItems: "center",
@@ -966,25 +1003,33 @@ export function ReplyBar({ target, onClear }: { target: ReplyTarget; onClear: ()
     >
       <View
         accessible
-        accessibilityLabel={`${replyingTo(target)}: ${target.text}`}
+        testID={answer ? "answer-bar" : undefined}
+        accessibilityLabel={`${title}: ${text}`}
         style={{
           flex: 1,
-          borderLeftWidth: 2,
+          borderLeftWidth: answer ? 0 : 2,
           borderLeftColor: c["accent-line"],
-          paddingLeft: S["space-2"],
+          paddingLeft: answer ? 0 : S["space-2"],
         }}
       >
-        <Txt size={S["text-sm"]} weight="medium" color="text-muted">
-          {replyingTo(target)}
+        <Txt size={S["text-sm"]} weight="medium" color={answer ? "text" : "text-muted"}>
+          {title}
         </Txt>
-        <Txt testID="reply-bar-text" size={S["text-sm"]} color="text-faint" numberOfLines={2}>
-          {target.text}
+        <Txt
+          testID="reply-bar-text"
+          size={S["text-sm"]}
+          color={answer ? "text-muted" : "text-faint"}
+          numberOfLines={answer && folded ? 1 : 2}
+        >
+          {text}
         </Txt>
       </View>
       <Pressable
-        testID="reply-clear"
+        testID={answer ? "answer-clear" : "reply-clear"}
+        disabled={disabled}
+        accessibilityState={{ disabled }}
         accessibilityRole="button"
-        accessibilityLabel={W.clearReply}
+        accessibilityLabel={answer ? "Send a separate message" : W.clearReply}
         hitSlop={(TOUCH.taskRow - 32) / 2}
         onPress={() => onClear()}
         style={({ pressed }) => ({
@@ -996,7 +1041,7 @@ export function ReplyBar({ target, onClear }: { target: ReplyTarget; onClear: ()
           backgroundColor: pressed ? c["bg-selected"] : c["bg-bubble"],
         })}
       >
-        <CloseIcon color={c["text-muted"]} />
+        <CloseIcon color={c[disabled ? "text-faint" : "text-muted"]} />
       </Pressable>
     </View>
   );

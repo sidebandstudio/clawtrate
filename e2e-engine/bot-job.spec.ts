@@ -1,0 +1,204 @@
+// A bot made with a job (#1444, F-627), on the engine, where a bot's job is its own SOUL.md: New
+// bot asks what the bot is for, keeps the job as that file, and the first conversation opens with
+// the ask to set up sent and the scripted reply. The ask doesn't repeat the job, which the bot
+// already has as its instructions. A job changed in Settings is that file, and sends nothing. A
+// cleared Personality is no job, and a job saved over a Personality changed since is refused.
+
+import { expect, test, type Page } from "@playwright/test";
+import { JOB_CHANGED, type InstructionRead } from "../packages/core/src/index.ts";
+import { botFile, botNamed } from "./bot-folder.ts";
+import { command, seedBot } from "./seed.ts";
+
+const URL = process.env.CLAWTRATE_E2E_URL!;
+const JOB = "Keeps my reading list and tells me what to read next.";
+const HELLO = "Hello from the scripted bot.";
+/** The ask to set up a bot made on the engine: its job is already its own instructions. */
+const SET_UP = "Set yourself up for the job you were made for.";
+
+const botRow = (page: Page, name: string) =>
+  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+const mine = (page: Page) => page.getByTestId("transcript").locator('.msg[data-role="user"]');
+const replies = (page: Page) => page.getByTestId("transcript").getByText(HELLO, { exact: true });
+
+/** The bot's Settings tab, in its Work pane. */
+async function openSettings(page: Page) {
+  if (!(await page.getByTestId("work-panel").isVisible()))
+    await page.keyboard.press("ControlOrMeta+\\");
+  await page.getByRole("tab", { name: "Settings" }).click();
+}
+
+/** The bot's `SOUL.md` saved as Personality saves it, from another window. */
+async function saveSoul(botId: string, content: string) {
+  const read = await command<InstructionRead[]>(URL, ({ connection }) => ({
+    type: "readBotInstructions",
+    botId,
+    stamp: { gatewayId: connection.gatewayId, target: connection.target },
+  }));
+  await command(URL, ({ connection }) => ({
+    type: "writeBotInstruction",
+    botId,
+    name: "SOUL.md",
+    content,
+    expectedHash: read[1]!.hash,
+    stamp: { gatewayId: connection.gatewayId, target: connection.target },
+  }));
+}
+
+/** The bot's job set in its settings, with Enter; the row then shows it. */
+async function setJob(page: Page, name: string) {
+  await openSettings(page);
+  const jobRow = page.getByTestId("bot-job");
+  await jobRow.getByRole("button", { name: /^What it's for: .*Change$/ }).click();
+  const field = page.getByRole("textbox", { name: `What ${name} is for` });
+  await expect(field).toBeFocused();
+  await field.fill(JOB);
+  await field.press("Enter");
+  await expect(jobRow).toContainText(JOB);
+  return jobRow;
+}
+
+test("F-627: New bot with a job keeps it as the bot's SOUL.md, and its first conversation sets it up", async ({
+  page,
+}) => {
+  // Not the first bot of the engine: New bot, not the first bot's own dialog.
+  await seedBot(URL, "Yarrow");
+  await page.goto(URL);
+  await expect(page.getByTestId("plus")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+n");
+  const dialog = page.getByTestId("new-bot");
+  await expect(dialog.getByRole("heading", { name: "New bot", level: 2 })).toBeVisible();
+  await dialog.getByRole("textbox", { name: "Name" }).fill("Maple");
+  // Next without a job stays, and says what's missing.
+  await dialog.getByRole("button", { name: "Next" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Say what it's for.");
+  const job = dialog.getByRole("textbox", { name: "What is it for?" });
+  await expect(job).toBeFocused();
+  await job.fill(JOB);
+  await dialog.getByRole("button", { name: "Next" }).click();
+  await dialog
+    .getByRole("radiogroup", { name: "Accounts" })
+    .getByRole("radio", { name: /^Your ChatGPT plan/ })
+    .click();
+  await dialog.getByRole("button", { name: "Create and set up" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await expect(botRow(page, "Maple")).toHaveAttribute("aria-current", "true");
+  await expect(mine(page)).toHaveText([SET_UP]);
+  await expect(replies(page)).toHaveCount(1);
+  // The job, as the bot's own SOUL.md.
+  const botId = botNamed("Maple");
+  expect(botId).not.toBeNull();
+  expect(botFile(botId!, "SOUL.md")).toBe(`${JOB}\n`);
+});
+
+test("F-627: a job changed in Settings is the bot's SOUL.md, and saving it sends nothing", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Nutmeg");
+  await page.goto(URL);
+  await botRow(page, "Nutmeg").click();
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await setJob(page, "Nutmeg");
+  await expect.poll(() => botFile(botId, "SOUL.md")).toBe(`${JOB}\n`);
+  await expect(mine(page)).toHaveCount(0);
+  // A fresh page reads it back from the engine, and still nothing was sent.
+  await page.reload();
+  await botRow(page, "Nutmeg").click();
+  await openSettings(page);
+  await expect(page.getByTestId("bot-job")).toContainText(JOB);
+  await expect(mine(page)).toHaveCount(0);
+});
+
+test("F-627: a bot whose Personality was cleared has no job, and its Settings row sets one", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Medlar");
+  await page.goto(URL);
+  await botRow(page, "Medlar").click();
+  await openSettings(page);
+  await page.locator("[data-bs='instructions']").click();
+  const instructions = page.getByTestId("instructions-page");
+  const soul = instructions.getByRole("textbox", { name: "Personality" });
+  await expect(soul).toHaveValue("Looks after the garden.\n");
+  await soul.fill("");
+  await instructions.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(instructions.getByTestId("instructions-SOUL.md").getByRole("status")).toContainText(
+    "Personality: saved",
+  );
+  expect(botFile(botId, "SOUL.md")).toBe("");
+
+  // Opened again, the bot has no job: its conversation says so, and its row offers to set one.
+  await page.reload();
+  await botRow(page, "Medlar").click();
+  await expect(page.getByTestId("job-line")).toContainText("Medlar has no job yet.");
+  await openSettings(page);
+  const jobRow = page.getByTestId("bot-job");
+  await jobRow.getByRole("button", { name: "What it's for: Not set yet. Change" }).click();
+  const field = page.getByRole("textbox", { name: "What Medlar is for" });
+  await expect(field).toHaveValue("");
+  await field.fill(JOB);
+  await field.press("Enter");
+  await expect(jobRow).toContainText(JOB);
+  await expect.poll(() => botFile(botId, "SOUL.md")).toBe(`${JOB}\n`);
+  // A first job: the row offers to ask, and saving sent nothing.
+  await expect(jobRow.getByRole("button", { name: "Ask Medlar to set up" })).toBeVisible();
+  await expect(mine(page)).toHaveCount(0);
+});
+
+test("F-627: a job saved over a Personality changed since the field opened keeps the other edit", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Quillwort");
+  await page.goto(URL);
+  await botRow(page, "Quillwort").click();
+  await openSettings(page);
+  const jobRow = page.getByTestId("bot-job");
+  await jobRow.getByRole("button", { name: /^What it's for: .*Change$/ }).click();
+  const field = page.getByRole("textbox", { name: "What Quillwort is for" });
+  await expect(field).toHaveValue("Looks after the garden.");
+
+  await saveSoul(botId, "Brisk and exact.\n");
+  await field.fill(JOB);
+  await field.press("Enter");
+  const changed = jobRow.getByRole("alert");
+  await expect(changed).toHaveText(JOB_CHANGED);
+  expect(botFile(botId, "SOUL.md")).toBe("Brisk and exact.\n");
+  // Saved again from the same field, it is still held to the job the field opened on.
+  await field.fill("Plans my week.");
+  await expect(changed).toHaveCount(0);
+  await field.press("Enter");
+  await expect(changed).toHaveText(JOB_CHANGED);
+  expect(botFile(botId, "SOUL.md")).toBe("Brisk and exact.\n");
+
+  // Opened again, the field holds the other edit, and saves over it.
+  await field.press("Escape");
+  await jobRow.getByRole("button", { name: "What it's for: Brisk and exact.. Change" }).click();
+  await expect(field).toHaveValue("Brisk and exact.");
+  await field.fill(JOB);
+  await field.press("Enter");
+  await expect(jobRow).toContainText(JOB);
+  await expect.poll(() => botFile(botId, "SOUL.md")).toBe(`${JOB}\n`);
+  await expect(mine(page)).toHaveCount(0);
+});
+
+test("F-627: a job field left open on one bot stays with that bot", async ({ page }) => {
+  await seedBot(URL, "Skirret");
+  const other = await seedBot(URL, "Rampion");
+  await saveSoul(other, "Waters the herbs.\n");
+  await page.goto(URL);
+  await botRow(page, "Skirret").click();
+  await openSettings(page);
+  const jobRow = page.getByTestId("bot-job");
+  await jobRow.getByRole("button", { name: /^What it's for: .*Change$/ }).click();
+  // A refused save keeps the field open when the pointer leaves it.
+  const field = page.getByRole("textbox", { name: "What Skirret is for" });
+  await field.fill("");
+  await field.press("Enter");
+  await expect(jobRow.getByRole("alert")).toBeVisible();
+
+  await botRow(page, "Rampion").click();
+  await expect(jobRow.getByRole("textbox")).toHaveCount(0);
+  await expect(
+    jobRow.getByRole("button", { name: "What it's for: Waters the herbs.. Change" }),
+  ).toBeVisible();
+});

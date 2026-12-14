@@ -1,6 +1,7 @@
 // What a chat's waiting messages do (conversation.md, section 15, "The shelf"; F-061, F-280,
-// F-281, F-421): Queued, Send now, a steer into the run, and Cancel; Held, Edit and Cancel; Not
-// sent, Send and Remove; Couldn't start, Try again and Delete (presentation/outbox.ts). Each is
+// F-281, F-421): Queued, Send now, a steer into the run, and Cancel, with Edit on the engine;
+// Held, Edit and Cancel; Not sent, Send and Remove; Couldn't start, Try again and Delete
+// (presentation/outbox.ts). Each is
 // core's command, and acts only where the chat is: on the gateway it was opened on
 // (`useOpenedOn`), with the chat still on screen and in front, once per press; one that sends or
 // takes a message back, also once the list came from that gateway (`sendWait`) and with write
@@ -9,6 +10,7 @@
 // reply (`Drafts.pressed`), and only into an empty field: one that holds anything keeps it, the
 // message stays, and its row says so. Its files are copied before it is taken back, so a failed
 // copy leaves it as it was, and all of it comes back at once, so Send never goes with part of it.
+// On the engine it comes back by the engine client's take back, with the tasks it links.
 // A reply named from history is scrubbed, as shown and as VoiceOver reads it. A refusal is said
 // under its message and by VoiceOver, scrubbed.
 
@@ -22,7 +24,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AccessibilityInfo, AppState } from "react-native";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { scrubText } from "../presentation/action-details.ts";
-import { COMPOSER_WORDS, elsewhere, refusalWords, sendWait } from "../presentation/composer.ts";
+import { elsewhere, refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
 import { useCurrent } from "../presentation/kept.ts";
 import { replyTarget, type ReplyTarget } from "../presentation/message-actions.ts";
 import { takesAway, type MessageCommand } from "../presentation/outbox.ts";
@@ -35,6 +37,8 @@ export const SHELF_WORDS = {
   notEmpty: "The field already has something in it. Send or clear it, then Edit.",
   /** Edit couldn't copy the message's files to the app's own: it stays as it was. */
   notCopied: "Its files couldn't be copied here to edit, so the message stays as it was.",
+  /** Edit of a reply while a question holds the field, which would hide what it answers. */
+  questionOpen: "A question is open. Answer it, then Edit this reply.",
 } as const;
 
 export type Shelf = {
@@ -53,10 +57,12 @@ export function useShelf(chat: {
   opened: GatewayStamp;
   /** The reply chosen in the composer: with one, the field isn't empty. */
   replying: ReplyTarget | null;
+  /** The composer can show a reply's parent: Edit puts a reply back only then. */
+  replies: boolean;
   /** Edit put a message back: its reply, if it had one; the focus goes to the field. */
   onEdited: (quote: ReplyTarget | null) => void;
 }): Shelf {
-  const { client, send, redact, drafts, attached } = useRuntime();
+  const { client, send, redact, drafts, attached, engine } = useRuntime();
   const [notes, setNotes] = useState<ReadonlyMap<string, string>>(() => new Map());
   // A note goes with its message.
   const held = (id: string) => !!chat.transcript?.outbox.some((each) => each.id === id);
@@ -101,9 +107,12 @@ export function useShelf(chat: {
     if (!empty) return note(messageId, SHELF_WORDS.notEmpty);
     const replyToId = now.transcript?.outbox.find((each) => each.id === messageId)?.replyToId;
     const pressed = drafts.pressed(messageId);
+    if ((replyToId || pressed?.quote) && !now.replies)
+      return note(messageId, SHELF_WORDS.questionOpen);
     // Ready before the message is taken back: its files, copied to the app's own, so a copy that
     // fails leaves the message with them.
-    const files = client.peekTakeBack(now.taskKey, messageId).attachments;
+    // On the engine only a message without files offers Edit (outbox.ts).
+    const files = engine ? [] : client.peekTakeBack(now.taskKey, messageId).attachments;
     const copies = await attached.copy(files).catch(() => {
       throw new Error(SHELF_WORDS.notCopied);
     });
@@ -118,7 +127,7 @@ export function useShelf(chat: {
       !canWrite(state.connection)
     ) {
       copies.discard();
-      if (waits) return note(messageId, COMPOSER_WORDS[waits]);
+      if (waits) return note(messageId, waitWords(waits, state.connection));
       return;
     }
     const back = await send({ type: "takeBackMessage", key: now.taskKey, messageId }).catch(
@@ -143,11 +152,14 @@ export function useShelf(chat: {
     if (mounted.current) latest.current.onEdited(latest.current.replying === null ? quote : null);
     copies.keep(key, back.attachments);
     const put = returnedDraft({ text: drafts.get(key), chip: drafts.chip(key) }, [{ words, chip }]);
+    // A message this composer didn't send keeps the tasks it links, which the engine took off its
+    // words.
+    const linked = pressed?.taskKeys ?? back.links;
     drafts.set(
       key,
       put.text,
       put.chip,
-      pressed?.taskKeys && [...new Set([...pressed.taskKeys, ...drafts.taskKeys(key)])],
+      linked && [...new Set([...linked, ...drafts.taskKeys(key)])],
     );
   };
 
@@ -162,7 +174,7 @@ export function useShelf(chat: {
       : elsewhere(now.opened, gatewayStamp(state.connection))
         ? "elsewhere"
         : null;
-    if (waits) return note(messageId, COMPOSER_WORDS[waits]);
+    if (waits) return note(messageId, waitWords(waits, state.connection));
     if (sends && !canWrite(state.connection))
       return note(messageId, TASK_ACTION_WORDS.connectionChanged);
     note(messageId, null);

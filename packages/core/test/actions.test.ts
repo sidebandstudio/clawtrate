@@ -1095,6 +1095,32 @@ describe("F-294 the general reading of a payload (7.3): every field, for a tool 
   });
 });
 
+describe("F-430 a finished call's state says only what the engine recorded beyond the line (#2802)", () => {
+  // As the engine client draws its steps: a command, a search and a tool with only their titles.
+  const ran = (more: Partial<ActionCall> = {}) =>
+    call("exec", { command: "ls notes" }, { text: "a.md", commandBearing: true, ...more });
+  const searched = call("web_search", { query: "rain" }, { text: "" });
+  const used = call("read_task", {}, { text: "" });
+
+  it("a returned call shows the time it took, never Call made", () => {
+    for (const c of [ran(), searched, used]) {
+      expect(lineOf(c).state, c.name).toEqual({ type: "time" });
+      expect(lineOf(c).spoken, c.name).not.toMatch(/call made/i);
+    }
+    expect(words(ran())).toBe("Ran ls");
+    expect(lineOf(ran())).toMatchObject({ detail: "notes", command: "ls notes", mono: true });
+  });
+  it("running, failed, unknown and a word the result named keep their words", () => {
+    expect(lineOf(ran({ status: "running", text: null, endedAt: null })).state).toEqual({
+      type: "elapsed",
+    });
+    expect(state(ran({ isError: true, text: "No such file" }))).toBe("Failed");
+    expect(state(ran({ details: { status: "running" } }))).toBe("Still running");
+    expect(state(ran({ status: "unreturned", text: null, endedAt: null }))).toBe("Unknown");
+    expect(state(call("custom_tool", {}, { details: { status: "throttled" } }))).toBe("Throttled");
+  });
+});
+
 describe("F-091 F-092 folding (7.4)", () => {
   const read = (path: string, more: Partial<ActionCall> = {}) =>
     call("read", { path }, { text: "a\nb", ...more });
@@ -1196,19 +1222,14 @@ describe("F-091 F-092 folding (7.4)", () => {
     const made = call("image_generate", { action: "generate", prompt: "y" }, { details: {} });
     const f = fold([started, made]);
     expect(`${f.verb} ${f.object}`).toBe("Image generation · 2 calls");
-    expect(f.state).toMatchObject({ words: "1 started · 1 call made" });
+    expect(f.state).toMatchObject({ words: "1 started" });
   });
-  it("counts one call made, and two or more calls made", () => {
+  it("F-430: calls that returned with nothing more to say count nothing: the fold shows their time", () => {
     const made = () => call("image_generate", { action: "generate", prompt: "y" }, { details: {} });
-    const started = call(
-      "image_generate",
-      { action: "generate", prompt: "x" },
-      { details: { async: true, status: "started" } },
-    );
-    expect(fold([started, made()]).state).toMatchObject({ words: "1 started · 1 call made" });
-    expect(fold([started, made(), made()]).state).toMatchObject({
-      words: "1 started · 2 calls made",
-    });
+    const f = fold([made(), made()]);
+    expect(`${f.verb} ${f.object}`).toBe("Image generation · 2 calls");
+    expect(f.state).toEqual({ type: "time", ms: 1_200 });
+    expect(f.spoken).not.toMatch(/call made/i);
   });
   it("a failure joins the fold and is named on its line, in --danger", () => {
     const f = fold([
@@ -2024,5 +2045,51 @@ describe("where a command ran, in its readable view (#2374)", () => {
     expect(ran({ command: "ls" })).toBe("the gateway's host");
     expect(ran({ command: "ls" }, "this Mac")).toBe("this Mac");
     expect(ran({ command: "ls", host: "node" }, "this Mac")).toBe("node");
+  });
+});
+
+describe("an opened action says each thing once (#2428)", () => {
+  const labels = (c: ActionCall) => readableOf(c).rows.map((row) => row.label);
+  it("leaves out the command where the card's line shows it, and keeps it where the line doesn't", () => {
+    const ran = call("exec", { command: "cat AGENTS.md" }, { details: { exitCode: 0 } });
+    // "Ran cat" and "AGENTS.md": the line shows the whole command, its program as the object.
+    expect(lineOf(ran).detail).toBe("AGENTS.md");
+    expect(lineOf(ran).command).toBe("cat AGENTS.md");
+    expect(labels(ran)).not.toContain("Command");
+    const wrapped = call(
+      "exec",
+      { command: "/usr/bin/env cat AGENTS.md" },
+      { details: { exitCode: 0 } },
+    );
+    expect(lineOf(wrapped).detail).toBe("/usr/bin/env cat AGENTS.md");
+    expect(labels(wrapped)).not.toContain("Command");
+    const timedOut = call(
+      "exec",
+      { command: "sleep 99", timeout: 5 },
+      { isError: true, text: "Command timed out", details: { status: "timeout" } },
+    );
+    expect(lineOf(timedOut).detail).not.toContain("sleep 99");
+    expect(lineOf(timedOut).command).toBeUndefined();
+    expect(readableOf(timedOut).rows).toContainEqual({
+      label: "Command",
+      value: "sleep 99",
+      mono: true,
+    });
+  });
+  it("says a call was made without a verdict only where no result shows", () => {
+    const made = "The call returned. Its result does not say whether the work was done.";
+    const withOutput = call("exec", { command: "cat AGENTS.md" }, { text: "# Agents" });
+    expect(lineOf(withOutput).outcome).toBe("made");
+    expect(readableOf(withOutput).sentence).toBeNull();
+    expect(readableOf(withOutput).block?.text).toBe("# Agents");
+    const silent = call("exec", { command: "true" }, { text: "" });
+    expect(readableOf(silent).sentence).toBe(made);
+  });
+  it("a run under a second names no duration", () => {
+    const base = { state: "completed" as const, startedAt: 0, reportedStartAt: 0 };
+    const calls = [call("read", { path: "a" })];
+    expect(runLineOf({ ...base, endedAt: 400 }, calls)?.text).toBe("Worked · 1 action");
+    expect(runLineOf({ ...base, endedAt: 999 }, calls)?.text).toBe("Worked · 1 action");
+    expect(runLineOf({ ...base, endedAt: 1_000 }, calls)?.text).toBe("Worked for 1s · 1 action");
   });
 });

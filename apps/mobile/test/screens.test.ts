@@ -6,7 +6,6 @@ import {
   foldLineOf,
   initialState,
   lineOf,
-  mapSessionRow,
   MAX_TEXT_BLOCK_CHARS,
   type Bot,
   type ClawtrateState,
@@ -17,7 +16,7 @@ import {
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { addressAttemptInProgress, addressSubmission } from "../src/address.ts";
-import { homeModel, keptAfterOpening, taskRows } from "../src/lists.ts";
+import { homeModel, keptAfterOpening, taskRows, tasksForBotList } from "../src/lists.ts";
 import {
   conversationRows,
   createConversationRows,
@@ -435,13 +434,15 @@ describe("the iPhone app's screens", () => {
 
   it("F-017: Home takes the line and time from the same latest interaction, while bot order still follows activity", () => {
     const yesterday = NOW - 86_400_000;
-    const older = { key: "agent:otto:older", lastMessagePreview: "Earlier answer", updatedAt: NOW };
-    const latest = {
-      key: "agent:otto:latest",
-      lastMessagePreview: "The **latest** answer",
+    // The older task was active last, but its latest interaction came before the other's.
+    const wanted = task("agent:otto:latest", NOW - 60_000, {
+      preview: "The latest answer",
       lastInteractionAt: yesterday,
-      updatedAt: NOW - 60_000,
-    };
+    });
+    const renamed = task("agent:otto:older", NOW, {
+      preview: "Earlier answer",
+      lastInteractionAt: yesterday - 60_000,
+    });
     const rows = (otto: Task[]) =>
       homeModel(
         state({
@@ -451,8 +452,6 @@ describe("the iPhone app's screens", () => {
         {},
         NOW,
       ).rows;
-    const wanted = mapSessionRow(latest)!;
-    const renamed = mapSessionRow({ ...older, lastInteractionAt: yesterday - 60_000 })!;
     for (const tasks of [
       [renamed, wanted],
       [wanted, renamed],
@@ -475,13 +474,12 @@ describe("the iPhone app's screens", () => {
     const unknown = task("agent:otto:unknown", null);
     expect(row([unknown, saved])).toMatchObject({ preview: "saved", time: "Yesterday" });
     expect(row([unknown])).toMatchObject({ preview: "unknown", time: "" });
-    for (const lastInteractionAt of [null, "bad", NaN, Infinity, -1, Number.MAX_VALUE]) {
-      const legacy = mapSessionRow({
-        key: saved.key,
-        label: "Earlier reply",
-        lastInteractionAt,
-        lastActivityAt: yesterday,
-      })!;
+    // No interaction time, or one out of range: the recorded activity gives the time.
+    for (const lastInteractionAt of [undefined, -1, Number.MAX_VALUE]) {
+      const legacy = task(saved.key, yesterday, {
+        title: "Earlier reply",
+        ...(lastInteractionAt === undefined ? {} : { lastInteractionAt }),
+      });
       expect(row([unknown, legacy])).toMatchObject({ preview: "Earlier reply", time: "Yesterday" });
     }
     expect(row([task(unknown.key, NaN)])).toMatchObject({ time: "" });
@@ -571,6 +569,45 @@ describe("the iPhone app's screens", () => {
     ]);
     expect(rows[0]!.spoken).toBe("disk, working, now");
     expect(rows[1]!.spoken).toBe("old, unread, Nov 9");
+  });
+
+  it("F-715: orders pinned tasks first under their bot, keeps main first beside a chat, and marks pinned rows", () => {
+    const otto = bot("otto");
+    const main = task("agent:otto:main", NOW - 1_000, { isMain: true, title: "Main" });
+    const newer = task("agent:otto:newer", NOW - 2_000, { title: "Newer" });
+    const olderPinned = task("agent:otto:older-pin", NOW - 60_000, {
+      title: "Older pin",
+      pinned: true,
+    });
+    const newerPinned = task("agent:otto:newer-pin", NOW - 10_000, {
+      title: "Newer pin",
+      pinned: true,
+    });
+    expect(
+      tasksForBotList(otto, [main, newer, olderPinned, newerPinned], false).map((row) => row.key),
+    ).toEqual([newerPinned.key, olderPinned.key, newer.key]);
+    expect(
+      tasksForBotList(otto, [main, newer, olderPinned, newerPinned], true).map((row) => row.key),
+    ).toEqual([main.key, newerPinned.key, olderPinned.key, newer.key]);
+
+    const rows = conversationRows(
+      state({
+        bots: [otto],
+        tasksByBot: { otto: [main, newer, olderPinned] },
+      }),
+      [otto],
+      {},
+      NOW,
+      null,
+    );
+    const items = rows.filter((row): row is ConversationRow => !("count" in row));
+    expect(items.map((row) => [row.key, row.pinned])).toEqual([
+      [main.key, false],
+      [olderPinned.key, true],
+      [newer.key, false],
+    ]);
+    expect(items[1]!.spoken).toMatch(/^Older pin, pinned,/);
+    expect(items[2]!.spoken).not.toContain(", pinned");
   });
 
   it("does not use a live Home state or relative time for an offline cached run", () => {

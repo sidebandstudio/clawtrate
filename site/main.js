@@ -1,9 +1,4 @@
-// The home page's script, also run by the use cases page: the install commands, the questions,
-// and the entrances.
-// theme.js is the theme switch; claws.js adds the Claws and the logo row; clips.js plays
-// the film and the tiles; live.js the name's entrance and the Claws that watch.
-// The page reads fully without either, in dark.
-// Screens follow the theme through CSS, so the first paint is already right.
+// Shared install commands and entrances on the site.
 
 (function () {
   // Copy the install command. The label says what happened, then goes back.
@@ -72,46 +67,6 @@
     });
   });
   choose("brew");
-
-  // Questions: one open at a time, under its question. A second click closes it; the arrow
-  // keys move between questions. The use cases page has none.
-  const faq = document.querySelector("[data-faq]");
-  if (faq) {
-    const questions = [...faq.querySelectorAll(".faq-q h3")].map((heading) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.id = heading.id;
-      button.textContent = heading.textContent;
-      button.setAttribute("aria-controls", heading.nextElementSibling.id);
-      heading.replaceWith(button);
-      return button;
-    });
-    const answerOf = (button) => document.getElementById(button.getAttribute("aria-controls"));
-    function open(button) {
-      questions.forEach((each) => {
-        const on = each === button;
-        each.setAttribute("aria-expanded", String(on));
-        answerOf(each).hidden = !on;
-      });
-    }
-    questions.forEach((button, index) => {
-      button.addEventListener("click", () => {
-        if (button.getAttribute("aria-expanded") === "true") {
-          button.setAttribute("aria-expanded", "false");
-          answerOf(button).hidden = true;
-        } else open(button);
-      });
-      button.addEventListener("keydown", (event) => {
-        const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-        if (!step) return;
-        event.preventDefault();
-        questions[(index + step + questions.length) % questions.length].focus();
-      });
-    });
-
-    open(questions[0]);
-    faq.dataset.interactive = "";
-  }
 
   // Entrances: the parts that arrive together rise in turn, once.
   const parts = [...document.querySelectorAll(".rise")];

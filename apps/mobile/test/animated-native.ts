@@ -1,4 +1,4 @@
-/** The parts of the native animation API used by chat's creature. */
+/** The parts of the native animation API used by chat's creature and a swiped row. */
 export function animatedNative() {
   const animation = () => ({ start: () => {}, stop: () => {} });
   return {
@@ -20,6 +20,7 @@ export function animatedNative() {
         }
       },
       timing: animation,
+      spring: animation,
       loop: animation,
     },
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },

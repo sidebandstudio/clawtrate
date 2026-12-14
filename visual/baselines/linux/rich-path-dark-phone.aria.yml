@@ -1,0 +1,33 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, North ridge trail. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "North ridge trail" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:39 PM
+    - paragraph: Which route should we take? Send the trail report, too.
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - group: 3 updates
+    - heading "Take the ridge trail" [level=2]
+    - paragraph:
+      - text: The bridges are closed for repairs. The ridge takes
+      - strong: 20 minutes
+      - text: longer. I saved the report with the trail crew’s notes.
+    - paragraph:
+      - text: Open the Word draft trail-report.docx · Path only. No file attached to this link.
+      - button "Ask for file"
+    - toolbar "Message actions":
+      - button "Add a reaction"
+      - button "Reply in a thread"
+      - button "More"
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status: Otto finished
+- status

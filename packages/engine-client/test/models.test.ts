@@ -275,7 +275,11 @@ describe("models on the engine", () => {
     const run = await until(me.client, (state) =>
       state.transcripts[key]?.runs.find((each) => each.state === "failed"),
     );
-    expect(run.error).toEqual({ message: MODEL_REFUSED_LINE, kind: "model-refused" });
+    expect(run.error).toEqual({
+      message: MODEL_REFUSED_LINE,
+      kind: "model-refused",
+      subscription: "codex",
+    });
   });
 
   describe("on a named subscription", () => {

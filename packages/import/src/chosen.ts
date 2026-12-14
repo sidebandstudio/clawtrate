@@ -17,10 +17,11 @@ function realOrResolved(path: string): string {
 }
 
 /**
- * The product whose home `dir` is, or undefined when it is not one the reader takes. `dir` must
- * be absolute and resolved (the caller checks its text). Every part of it is looked at without
- * following a link, and none may be one, the way the reader walks below each root; the last must
- * be a folder of the user this process runs as (where the system has users by number). An
+ * The product whose home `dir` is; `link` when a part of it is a link, `missing` when a part isn't
+ * there; otherwise undefined when it is not one the reader takes. `dir` must be absolute and
+ * resolved (the caller checks its text). Every part of it is looked at without following a link,
+ * and none may be one, the way the reader walks below each root; the last must be a folder of
+ * the user this process runs as (where the system has users by number). An
  * OpenClaw home has `openclaw.json`, a file or a link to one as OpenClaw reads it; a Hermes home
  * has a plain `config.yaml` or `state.db` at its top. A folder with both is OpenClaw's. A folder
  * that is one of `keepOut`, or inside one, as the system resolves them, is refused: the caller's
@@ -29,7 +30,7 @@ function realOrResolved(path: string): string {
 export function chosenHomeKind(
   dir: string,
   keepOut: readonly string[],
-): "openclaw" | "hermes" | undefined {
+): "openclaw" | "hermes" | "link" | "missing" | undefined {
   if (keepOut.some((folder) => isInside(dir, realOrResolved(folder)))) return undefined;
   const { root } = parse(dir);
   let path = root;
@@ -38,7 +39,8 @@ export function chosenHomeKind(
     for (const part of dir.slice(root.length).split(sep).filter(Boolean)) {
       path = join(path, part);
       stat = lstatSync(path, { throwIfNoEntry: false });
-      if (stat === undefined || stat.isSymbolicLink()) return undefined;
+      if (stat === undefined) return "missing";
+      if (stat.isSymbolicLink()) return "link";
     }
     if (stat === undefined || !stat.isDirectory()) return undefined;
     const uid = process.getuid?.();

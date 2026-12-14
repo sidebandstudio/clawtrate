@@ -1,10 +1,11 @@
-// Touching and holding a task in a bot's task list (F-022, F-056, F-277, F-278, F-424): the
-// system's own sheet, headed by the task's whole title, with Rename, Regenerate name, Mark as
-// unread or read, Archive and Delete (packages/ui/src/task-menu.ts), and
-// VoiceOver's custom actions for the same. Rename opens a sheet with the title in a field; the new
-// name shows at once, and goes back with the gateway's words if it is refused. Archiving a task
-// whose run is going asks first, as Delete always does, in the desktop's words; the bot's
-// "Archived" group opens under its tasks, and Restore brings a task back. A hold opens the sheet
+// Touching and holding a task in a bot's task list, or in the list beside a chat (F-022, F-056,
+// F-277, F-278, F-424): the system's own sheet, headed by the task's whole title, with Rename,
+// Regenerate name, Mark as unread or read, Archive and Delete (packages/ui/src/task-menu.ts), and
+// VoiceOver's custom actions for the same. A swipe left on a row offers Archive alone (F-696).
+// Rename opens a sheet with the title in a field; the new name shows at once, and goes back with
+// the gateway's words if it is refused. Archiving a task whose run is going asks first, as Delete
+// always does, in the desktop's words; the bot's "Archived" group opens under its tasks, and
+// Restore brings a task back, also from the line after an archive. A hold opens the sheet
 // only when the list stayed still under the finger. As a message's sheet, a task's acts only where
 // it was opened: on the gateway the list was opened on (`useOpenedOn`), once the list shown comes
 // from it (`sendWait`), with the list still there, in front and writing; and only on the session
@@ -15,6 +16,7 @@
 
 import {
   ACTIVE_RUN_MESSAGE,
+  CONNECTION_CHANGED_AFTER_SEND,
   createStore,
   gatewayStamp,
   sameStamp,
@@ -26,7 +28,15 @@ import {
   type Store,
   type Task,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   AccessibilityInfo,
   Alert,
@@ -38,7 +48,8 @@ import {
   type AccessibilityActionEvent,
   type AccessibilityActionInfo,
 } from "react-native";
-import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
+import { ScreenFrame } from "./ScreenFrame.tsx";
+import { SheetHeader } from "./SheetHeader.tsx";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { engineMachine, rowTime } from "../../../../packages/ui/src/format.ts";
 import {
@@ -49,13 +60,15 @@ import {
   NOTICE_MS,
   stopAndArchiveQuestion,
   TASK_FAILED,
+  TASK_MENU_WORDS,
   TASK_SAID,
   type ArchivedMenuItem,
   type TaskQuestion,
 } from "../../../../packages/ui/src/task-menu.ts";
+import { unconfirmed } from "../../../../packages/ui/src/task-model.ts";
 import { forgetDeletedTask } from "../deleted-task.ts";
 import { draftKey } from "../drafts.ts";
-import { useOpenedOn } from "../gateway-read.ts";
+import { TaskVisit, useOpenedOn } from "../gateway-read.ts";
 import { elsewhere, refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
 import {
   archivedSheet,
@@ -87,7 +100,8 @@ import { dismissSheet, showSheet as showSystemSheet } from "../system-sheet.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { useSheetAnimation } from "./motion.ts";
 import { ChevronIcon } from "./icons.tsx";
-import { Button, Name, Txt } from "./ui.tsx";
+import type { SwipeAction } from "./SwipeRow.tsx";
+import { Button, Name, SHEET_TURNS, Txt } from "./ui.tsx";
 
 /** How long a finger holds a task before its sheet opens, as iOS's own long press. */
 export const HOLD_MS = 500;
@@ -116,6 +130,12 @@ type NameRequests = ReadonlyMap<string, NameRequest>;
 
 // A list can close before an answer. Its result stays here until that list shows it.
 const namingByClient = new WeakMap<PhoneClient, Store<NameRequests>>();
+
+/** A line with Restore that a list left behind, for the next list of the bot's tasks. */
+type Handed = { botId: string; at: GatewayStamp; notice: Notice; until: number };
+// The open task archived from the list beside a chat closes its chat, and that list with it: its
+// line goes to the bot's task list shown next on the same gateway, until the line's time is up.
+const handedByClient = new WeakMap<PhoneClient, readonly Handed[]>();
 
 function taskNameRequests(client: PhoneClient): Store<NameRequests> {
   const existing = namingByClient.get(client);
@@ -152,6 +172,7 @@ export function useTaskActions({
   now,
   openKey,
   onTaskGone,
+  onOpenBeside,
 }: {
   state: ClawtrateState;
   bot: Bot;
@@ -159,9 +180,11 @@ export function useTaskActions({
   now: number;
   openKey: string | null;
   onTaskGone: (key: string) => void;
+  onOpenBeside?: ((task: Task) => void) | undefined;
 }) {
   const { send, redact, drafts, questions, attached, client } = useRuntime();
   const { scheme } = useTheme();
+  const engine = state.connection.engine === true;
   const writes = canWrite(state.connection);
   const liveWrite = state.connection.status === "connected" && state.connection.canWrite;
   // The gateway this list was opened on: its sheets act there and nowhere else.
@@ -169,9 +192,9 @@ export function useTaskActions({
   // The list shown came from that gateway, which is the one named now.
   const here = sendWait(opened, state) === null;
   // The state as it is now, for a choice or an answer that comes later.
-  const latest = useRef({ state, opened, openKey, onTaskGone });
+  const latest = useRef({ state, opened, openKey, onTaskGone, onOpenBeside });
   useEffect(() => {
-    latest.current = { state, opened, openKey, onTaskGone };
+    latest.current = { state, opened, openKey, onTaskGone, onOpenBeside };
   });
   const mounted = useRef(false);
   // The owner of this list's sheets: putting them away never closes the chat's beside it.
@@ -197,6 +220,30 @@ export function useTaskActions({
   const scrolls = useRef(0);
   const heldAt = useRef<number | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  // The line with Restore this list shows, left to the next list if this one goes first.
+  const handing = useRef<Handed | null>(null);
+  // A line another list of this bot's tasks left on this gateway shows here; this list's own goes
+  // to the next one when this list goes first. React ends a list that goes before it starts the
+  // one that takes its place.
+  useEffect(() => {
+    const handed = (handedByClient.get(client) ?? []).filter((each) => each.until > Date.now());
+    const mine = handed.find((each) => each.botId === bot.id && sameStamp(each.at, opened));
+    handedByClient.set(
+      client,
+      handed.filter((each) => each !== mine),
+    );
+    if (mine) {
+      handing.current = mine;
+      // Only once the list it came from has ended can the line be taken: an effect's work.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setNotice(mine.notice);
+    }
+    return () => {
+      const left = handing.current;
+      if (left && left.until > Date.now())
+        handedByClient.set(client, [...(handedByClient.get(client) ?? []), left]);
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [renames, setRenames] = useState<Renaming[]>([]);
   const [renaming, setRenaming] = useState<{
     task: Task;
@@ -210,7 +257,7 @@ export function useTaskActions({
   const [gone, setGone] = useState<ReadonlyMap<string, number | null>>(() => new Map());
 
   const tasks = state.tasksByBot[bot.id] ?? [];
-  const listedNow = () => latest.current.state.tasksByBot[bot.id] ?? [];
+  const listedNow = () => client.store.get().tasksByBot[bot.id] ?? [];
   // A rename sheet belongs to its task on its gateway: either gone, it closes and sends nothing.
   if (
     renaming &&
@@ -372,9 +419,34 @@ export function useTaskActions({
     });
   };
 
+  const pin = (task: Task, pinned: boolean, at: GatewayStamp) =>
+    void (async () => {
+      try {
+        await send({ type: "pinTask", key: task.key, pinned, stamp: at });
+        say(pinned ? TASK_SAID.pinned(task.title) : TASK_SAID.unpinned(task.title));
+      } catch (failure) {
+        const text =
+          failure instanceof Error &&
+          (failure.name === "OutcomeUnknownError" ||
+            failure.message === CONNECTION_CHANGED_AFTER_SEND)
+            ? unconfirmed(engineMachine(client.store.get().connection))
+            : `Couldn't ${TASK_FAILED.pin(pinned)}. ${refusalWords(failure, redact)}`;
+        tell({ text, tone: "danger" });
+      }
+    })();
+
+  const visit = useContext(TaskVisit);
   const mark = (task: Task, unread: boolean, at: GatewayStamp) =>
     void run(TASK_FAILED.mark(unread), async () => {
-      await send({ type: "markTask", key: task.key, unread, opened: false, stamp: at });
+      const kept = visit?.key === task.key ? visit.keptUnread : null;
+      const before = kept?.current;
+      if (kept) kept.current = unread;
+      try {
+        await send({ type: "markTask", key: task.key, unread, opened: false, stamp: at });
+      } catch (failure) {
+        if (kept) kept.current = before ?? null;
+        throw failure;
+      }
     });
 
   const regenerate = async (held: HeldTask, at: GatewayStamp) => {
@@ -432,20 +504,26 @@ export function useTaskActions({
   const archive = (task: Task, at: GatewayStamp) => {
     const act = async (stop: boolean, held: HeldTask) => {
       const { stoppedRun } = await send({ type: "archiveTask", key: task.key, stop, stamp: at });
-      say(TASK_SAID.archived(task.title));
-      // The gateway's archive ends anything running in the task: a run that had just started is
-      // said, with the way back.
-      if (stoppedRun)
-        tell({
-          text: TASK_SAID.stoppedByArchive,
-          tone: "info",
-          restore: {
-            task: { key: task.key, title: task.title },
-            held: { ...held, archived: true },
-            at,
-          },
-        });
-      await afterRemoval(held, at, stoppedRun ? null : TASK_SAID.archived(task.title));
+      if (stoppedRun) say(TASK_SAID.archived(task.title));
+      // The line offers the way back. The gateway's archive ends anything running in the task: a
+      // run that had just started is said there.
+      const line: Notice = {
+        text: stoppedRun ? TASK_SAID.stoppedByArchive : TASK_SAID.archived(task.title),
+        tone: "info",
+        restore: {
+          task: { key: task.key, title: task.title },
+          held: { ...held, archived: true },
+          at,
+        },
+      };
+      tell(line);
+      handing.current = {
+        botId: bot.id,
+        at,
+        notice: { ...line, text: redact(line.text) },
+        until: Date.now() + NOTICE_MS,
+      };
+      await afterRemoval(held, at, null);
     };
     // The question says the task is working: its answer acts only while the list says so too.
     const askStop = () => {
@@ -494,6 +572,7 @@ export function useTaskActions({
     void run(TASK_FAILED.restore(task.title), async () => {
       await send({ type: "restoreTask", key: task.key, stamp: at });
       goneFromArchive(task);
+      if (handing.current?.notice.restore?.task.key === task.key) handing.current = null;
       if (mounted.current) setNotice((was) => (was?.restore?.task.key === task.key ? null : was));
       say(TASK_SAID.restored(task.title));
     });
@@ -574,8 +653,22 @@ export function useTaskActions({
     await copyTaskLink(task, at.gatewayId, redact);
   };
 
-  const choose = (action: HeldTaskAction, held: HeldTask, unread: boolean, at: GatewayStamp) => {
+  const choose = (
+    action: HeldTaskAction,
+    held: HeldTask,
+    unread: boolean,
+    pinned: boolean,
+    at: GatewayStamp,
+  ) => {
     if (action === "copy") return void copy(held, at);
+    if (action === "beside") {
+      const why = notHere(at, false);
+      const rows = listedNow();
+      if (why || !sameTask(held, rows, null))
+        return tell({ text: why ?? W.taskChanged, tone: "danger" });
+      latest.current.onOpenBeside?.(rows.find((row) => row.key === held.key)!);
+      return;
+    }
     const why = changed(at, held);
     if (why) return tell({ text: why, tone: "danger" });
     const task = listedNow().find((each) => each.key === held.key)!;
@@ -584,6 +677,8 @@ export function useTaskActions({
         return setRenaming({ task, held, at });
       case "regenerate":
         return void regenerate(held, at);
+      case "pin":
+        return pin(task, !pinned, at);
       case "mark":
         return mark(task, !unread, at);
       case "archive":
@@ -595,11 +690,13 @@ export function useTaskActions({
 
   /** A listed task's row: held, its sheet; with VoiceOver, the same choices as actions. */
   const row = (task: Task, unread: boolean): HeldRow => {
-    const actions = heldTaskActions(task, writes, liveWrite, tasks);
+    const actions = heldTaskActions(task, writes, liveWrite, tasks, engine);
+    if (onOpenBeside && task.key !== openKey) actions.unshift("beside");
     // Nothing to offer while the list isn't the opened gateway's, or a delete of it is out.
     if (actions.length === 0 || !here || busy.has(task.key)) return {};
     const at = opened;
     const held = heldListed(task);
+    const pinned = task.pinned === true;
     const working = regenerating(task);
     const spokenActions = working ? actions.filter((action) => action !== "regenerate") : actions;
     return {
@@ -610,11 +707,11 @@ export function useTaskActions({
       onLongPress: () => {
         // The list moved under the finger: no sheet, and it stays where it went.
         if (heldAt.current !== scrolls.current) return;
-        const why = notHere(at, !actions.includes("copy"));
+        const why = notHere(at, !actions.includes("copy") && !actions.includes("beside"));
         if (why) return tell({ text: why, tone: "danger" });
         showSheet(taskSheet(task, actions, unread, working), (index) => {
           const action = actions[index];
-          if (action) choose(action, held, unread, at);
+          if (action) choose(action, held, unread, pinned, at);
         });
       },
       accessibilityActions: spokenActions.map((action) => ({
@@ -623,10 +720,28 @@ export function useTaskActions({
       })),
       onAccessibilityAction: ({ nativeEvent }) => {
         const action = spokenActions.find((each) => each === nativeEvent.actionName);
-        if (action) choose(action, held, unread, at);
+        if (action) choose(action, held, unread, pinned, at);
       },
     };
   };
+
+  /** A listed task's swipe: Archive, which asks first while its run is going, as the sheet's does. */
+  const swipe = (task: Task, done: () => void): SwipeAction[] =>
+    here &&
+    !busy.has(task.key) &&
+    heldTaskActions(task, writes, liveWrite, tasks, engine).includes("archive")
+      ? [
+          {
+            testID: `swipe-archive-${redact(task.key)}`,
+            label: TASK_MENU_WORDS.archive,
+            tone: "accent",
+            onPress: () => {
+              done();
+              choose("archive", heldListed(task), false, task.pinned === true, opened);
+            },
+          },
+        ]
+      : [];
 
   /** An archived task: Restore, or Delete asked first, from the read it came from. */
   const archivedChoice = (task: ArchivedTask, action: ArchivedMenuItem, at: GatewayStamp) => {
@@ -639,6 +754,7 @@ export function useTaskActions({
 
   return {
     row,
+    swipe,
     /** The list scrolled. */
     scrolled: () => {
       scrolls.current += 1;
@@ -651,7 +767,10 @@ export function useTaskActions({
       <TaskNotice
         notice={notice}
         onRestore={({ task, held, at }) => restore(task, held, at, true)}
-        onDismiss={() => setNotice(null)}
+        onDismiss={() => {
+          handing.current = null;
+          setNotice(null);
+        }}
       />
     ),
     sheet: renaming && (
@@ -829,37 +948,21 @@ function RenameSheet({
     } else sent.current = true;
   };
   return (
-    <Modal visible animationType={sheet} presentationStyle="pageSheet" onRequestClose={onCancel}>
-      <ScreenFrame top={false} style={{ flex: 1, backgroundColor: c.bg }}>
-        <ClockRow
-          testID="rename-header"
-          style={{
-            flexDirection: "row",
-            flexWrap: "wrap",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: S["space-2"],
-            padding: S["space-4"],
-          }}
-        >
-          <Button
-            testID="rename-cancel"
-            label={W.cancel}
-            variant="quiet"
-            style={{ minHeight: TOUCH.taskRow }}
-            onPress={onCancel}
-          />
-          <Txt size={TOUCH.bodyText} weight="strong" accessibilityRole="header">
-            {W.renameTitle}
-          </Txt>
-          <Button
-            testID="rename-save"
-            label={W.save}
-            variant="primary"
-            style={{ minHeight: TOUCH.taskRow }}
-            onPress={save}
-          />
-        </ClockRow>
+    <Modal
+      supportedOrientations={SHEET_TURNS}
+      visible
+      animationType={sheet}
+      presentationStyle="pageSheet"
+      onRequestClose={onCancel}
+    >
+      <ScreenFrame testID="rename-frame" top={false} style={{ flex: 1, backgroundColor: c.bg }}>
+        <SheetHeader
+          id="rename"
+          bodyID="rename-sheet"
+          title={W.renameTitle}
+          cancel={{ testID: "rename-cancel", label: W.cancel, onPress: onCancel }}
+          action={{ testID: "rename-save", label: W.save, onPress: save }}
+        />
         <View testID="rename-sheet" style={{ paddingHorizontal: S["space-4"], gap: S["space-2"] }}>
           <Txt size={S["text-sm"]} color="text-faint">
             {W.name}

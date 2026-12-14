@@ -1,9 +1,11 @@
 // The sidebar's edge and the keyboard (#1410): Escape during a drag ends it and keeps nothing,
 // Enter during a drag goes back to the default and ends the drag too, and in a window whose width
 // isn't a whole number of pixels the widest width End or a drag reaches is still one this device
-// reads back. The Work pane's edge is the same edge, and takes the same keys.
+// reads back. The Work pane's edge is the same edge, and takes the same keys. The app is on its
+// engine (`rail-engine.ts`).
 import { test, type Locator, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { railOnEngine } from "./rail-engine.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 
@@ -51,6 +53,7 @@ test.describe("the sidebar's edge and the keyboard, desktop", () => {
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await railOnEngine(page);
     const y = await press(page, 360);
     await expect.poll(() => railWidth(page)).toBe(360);
     await expect(page.locator(".shell")).toHaveAttribute("data-resizing", "true");
@@ -71,6 +74,7 @@ test.describe("the sidebar's edge and the keyboard, desktop", () => {
     expect(await kept(page)).toBeNull();
     await page.reload();
     await page.locator(".app").waitFor();
+    await railOnEngine(page);
     expect(await railWidth(page)).toBe(280);
   });
 
@@ -78,6 +82,7 @@ test.describe("the sidebar's edge and the keyboard, desktop", () => {
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await railOnEngine(page);
     await press(page, 312);
     await page.mouse.up();
     expect(await kept(page)).toBe("312");
@@ -105,6 +110,7 @@ test.describe("the sidebar's edge and the keyboard, desktop", () => {
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await railOnEngine(page);
     await press(page, 312);
     await page.mouse.up();
     expect(await kept(page)).toBe("312");
@@ -125,6 +131,7 @@ test.describe("the sidebar's edge and the keyboard, desktop", () => {
     expect(await kept(page)).toBeNull();
     await page.reload();
     await page.locator(".app").waitFor();
+    await railOnEngine(page);
     expect(await railWidth(page)).toBe(280);
   });
 
@@ -132,6 +139,7 @@ test.describe("the sidebar's edge and the keyboard, desktop", () => {
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`);
+    await railOnEngine(page);
     const divider = page.getByTestId("panel-edge");
     const pane = page.getByTestId("work-panel");
     const paneWidth = async () => Math.round((await pane.boundingBox())!.width);
@@ -175,6 +183,7 @@ test.describe("the sidebar's edge and the keyboard, desktop", () => {
   }) => {
     await page.addInitScript(() => localStorage.setItem("clawtrate.railWidth", "400"));
     await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await railOnEngine(page);
     expect(await railWidth(page)).toBe(400);
     const y = await press(page, 380);
     await expect.poll(() => railWidth(page)).toBe(380);
@@ -205,6 +214,7 @@ test.describe("the sidebar's edge and the keyboard, desktop", () => {
   }) => {
     await page.addInitScript(() => localStorage.setItem("clawtrate.panelWidth", "700"));
     await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`);
+    await railOnEngine(page);
     const divider = page.getByTestId("panel-edge");
     const paneWidth = async () =>
       Math.round((await page.getByTestId("work-panel").boundingBox())!.width);
@@ -233,6 +243,7 @@ test.describe("the sidebar's edge and the keyboard, desktop", () => {
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await railOnEngine(page);
     // Hold the page's frames, so the drag's writes wait until the test runs them.
     await page.evaluate(() => {
       const queued = new Map<number, FrameRequestCallback>();
@@ -290,6 +301,7 @@ test.describe("the sidebar's edge in a window of fractional width", () => {
       }
     });
     await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await railOnEngine(page);
     // A width as the app measures it (layout.ts), in the zoomed page's own pixels.
     const width = (selector: string) =>
       page.evaluate(
@@ -312,6 +324,7 @@ test.describe("the sidebar's edge in a window of fractional width", () => {
     expect(await width("#bots-rail")).toBe(360);
     await page.reload();
     await page.locator(".app").waitFor();
+    await railOnEngine(page);
     await expect(edge(page)).toHaveAttribute("aria-valuenow", "360");
     await expect(edge(page)).toHaveAttribute("aria-valuemax", "360");
     expect(await width("#bots-rail")).toBe(360);

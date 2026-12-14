@@ -3,6 +3,7 @@
 // its rule is broken.
 
 import { describe, expectTypeOf, it } from "vitest";
+import type { FolderRemoval } from "../src/accounts.ts";
 import type { BridgeCommand, BridgeResultByType, BridgeResultFor } from "../src/bridge.ts";
 import type {
   ApprovalsFile,
@@ -16,7 +17,6 @@ import type {
   BotExportRead,
   BotGuidesAnswer,
   BotRoutines,
-  BotVoiceAnswer,
   BudgetRoutine,
   CalendarRuns,
   ChatFileRead,
@@ -32,7 +32,6 @@ import type {
   DeviceListRead,
   FileRead,
   FileSearch,
-  GatewayHooks,
   GatewayStamp,
   HandedFileList,
   ImportModelCheck,
@@ -178,189 +177,180 @@ type ChainRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
                               ? RoutineRunNow
                               : C extends { type: "removeRoutine" }
                                 ? RoutineRemove
-                                : C extends { type: "readGatewayHooks" }
-                                  ? GatewayHooks | null
-                                  : C extends { type: "readBotRoutines" }
-                                    ? BotRoutines
-                                    : C extends { type: "readRoutineRuns" }
-                                      ? RoutineRuns
-                                      : C extends { type: "readCalendarRuns" }
-                                        ? CalendarRuns
-                                        : C extends { type: "readRunConversation" }
-                                          ? RunConversation
-                                          : C extends { type: "listTaskFiles" }
-                                            ? TaskFileList
-                                            : C extends { type: "listHandedFiles" }
-                                              ? HandedFileList
-                                              : C extends {
-                                                    type: "readTaskFile" | "readWorkspaceFile";
-                                                  }
-                                                ? FileRead
-                                                : C extends { type: "listWorkspace" }
-                                                  ? WorkspacePage
-                                                  : C extends { type: "readCheckoutDiff" }
-                                                    ? CheckoutDiff
-                                                    : C extends { type: "readFileChunk" }
-                                                      ? { data: string }
-                                                      : C extends { type: "cancelSignIn" }
-                                                        ? { cancelled: boolean }
-                                                        : C extends { type: "dismissSignIn" }
-                                                          ? { dismissed: boolean }
-                                                          : C extends { type: "setBotPicture" }
-                                                            ? { confirmed: boolean }
-                                                            : C extends { type: "setBotLabel" }
-                                                              ? {
-                                                                  label: string | null;
-                                                                  confirmed: boolean;
+                                : C extends { type: "readBotRoutines" }
+                                  ? BotRoutines
+                                  : C extends { type: "readRoutineRuns" }
+                                    ? RoutineRuns
+                                    : C extends { type: "readCalendarRuns" }
+                                      ? CalendarRuns
+                                      : C extends { type: "readRunConversation" }
+                                        ? RunConversation
+                                        : C extends { type: "listTaskFiles" }
+                                          ? TaskFileList
+                                          : C extends { type: "listHandedFiles" }
+                                            ? HandedFileList
+                                            : C extends {
+                                                  type: "readTaskFile" | "readWorkspaceFile";
+                                                }
+                                              ? FileRead
+                                              : C extends { type: "listWorkspace" }
+                                                ? WorkspacePage
+                                                : C extends { type: "readCheckoutDiff" }
+                                                  ? CheckoutDiff
+                                                  : C extends { type: "readFileChunk" }
+                                                    ? { data: string }
+                                                    : C extends { type: "cancelSignIn" }
+                                                      ? { cancelled: boolean }
+                                                      : C extends { type: "dismissSignIn" }
+                                                        ? { dismissed: boolean }
+                                                        : C extends { type: "setBotPicture" }
+                                                          ? { confirmed: boolean }
+                                                          : C extends { type: "setBotLabel" }
+                                                            ? {
+                                                                label: string | null;
+                                                                confirmed: boolean;
+                                                              }
+                                                            : C extends {
+                                                                  type: "loadModelCatalog";
                                                                 }
+                                                              ? ModelList
                                                               : C extends {
-                                                                    type: "loadModelCatalog";
+                                                                    type: "refreshModels";
                                                                   }
-                                                                ? ModelList
-                                                                : C extends {
-                                                                      type: "refreshModels";
-                                                                    }
-                                                                  ? ModelRefresh
-                                                                  : C extends { type: "saveApiKey" }
-                                                                    ? { profileId: string | null }
+                                                                ? ModelRefresh
+                                                                : C extends { type: "saveApiKey" }
+                                                                  ? { profileId: string | null }
+                                                                  : C extends {
+                                                                        type:
+                                                                          "createBot" | "finishBot";
+                                                                      }
+                                                                    ? CreatedBot
                                                                     : C extends {
                                                                           type:
-                                                                            | "createBot"
-                                                                            | "finishBot";
+                                                                            | "newTask"
+                                                                            | "newMainTask";
                                                                         }
-                                                                      ? CreatedBot
+                                                                      ? { key: string }
                                                                       : C extends {
-                                                                            type:
-                                                                              | "newTask"
-                                                                              | "newMainTask";
+                                                                            type: "archiveTask";
                                                                           }
-                                                                        ? { key: string }
+                                                                        ? ArchiveResult
                                                                         : C extends {
-                                                                              type: "archiveTask";
+                                                                              type: "listArchived";
                                                                             }
-                                                                          ? ArchiveResult
+                                                                          ? ArchivedList
                                                                           : C extends {
-                                                                                type: "listArchived";
+                                                                                type: "readComposerMenu";
                                                                               }
-                                                                            ? ArchivedList
+                                                                            ? MenuRow[]
                                                                             : C extends {
-                                                                                  type: "readComposerMenu";
+                                                                                  type: "readUsage";
                                                                                 }
-                                                                              ? MenuRow[]
+                                                                              ? | UsageReport
+                                                                                | UsageBusy
                                                                               : C extends {
-                                                                                    type: "readUsage";
+                                                                                    type: "listRoutines";
                                                                                   }
-                                                                                ? | UsageReport
-                                                                                  | UsageBusy
+                                                                                ? BudgetRoutine[]
                                                                                 : C extends {
-                                                                                      type: "listRoutines";
+                                                                                      type: "searchMessages";
                                                                                     }
-                                                                                  ? BudgetRoutine[]
+                                                                                  ? MessageSearch
                                                                                   : C extends {
-                                                                                        type: "searchMessages";
+                                                                                        type: "searchRoutines";
                                                                                       }
-                                                                                    ? MessageSearch
+                                                                                    ? RoutineSearch
                                                                                     : C extends {
-                                                                                          type: "searchRoutines";
+                                                                                          type: "searchFiles";
                                                                                         }
-                                                                                      ? RoutineSearch
+                                                                                      ? FileSearch
                                                                                       : C extends {
-                                                                                            type: "searchFiles";
+                                                                                            type: "readPlacement";
+                                                                                            part: infer P extends
+                                                                                              PlacementPart;
                                                                                           }
-                                                                                        ? FileSearch
+                                                                                        ? PlacementParts[P]
                                                                                         : C extends {
-                                                                                              type: "readPlacement";
-                                                                                              part: infer P extends
-                                                                                                PlacementPart;
+                                                                                              type: "readMachines";
                                                                                             }
-                                                                                          ? PlacementParts[P]
+                                                                                          ? MachinesView
                                                                                           : C extends {
-                                                                                                type: "readMachines";
+                                                                                                type: "setCommandMachine";
                                                                                               }
-                                                                                            ? MachinesView
+                                                                                            ? ConfigSave
                                                                                             : C extends {
-                                                                                                  type: "setCommandMachine";
+                                                                                                  type: "setBotWorkspace";
                                                                                                 }
-                                                                                              ? ConfigSave
+                                                                                              ? {
+                                                                                                  workspace:
+                                                                                                    | string
+                                                                                                    | null;
+                                                                                                  asTyped: boolean;
+                                                                                                }
                                                                                               : C extends {
-                                                                                                    type: "setBotWorkspace";
+                                                                                                    type: "setMachineDefaults";
                                                                                                   }
-                                                                                                ? {
-                                                                                                    workspace:
-                                                                                                      | string
-                                                                                                      | null;
-                                                                                                    asTyped: boolean;
-                                                                                                  }
+                                                                                                ? ApprovalsFile
                                                                                                 : C extends {
-                                                                                                      type: "setMachineDefaults";
+                                                                                                      type: "computerShow";
                                                                                                     }
-                                                                                                  ? ApprovalsFile
+                                                                                                  ? {
+                                                                                                      viewer: string;
+                                                                                                    }
                                                                                                   : C extends {
-                                                                                                        type: "computerShow";
+                                                                                                        type: "computerFrame";
                                                                                                       }
-                                                                                                    ? {
-                                                                                                        viewer: string;
-                                                                                                      }
+                                                                                                    ? ComputerFrame | null
                                                                                                     : C extends {
-                                                                                                          type: "computerFrame";
+                                                                                                          type: "computerInput";
                                                                                                         }
-                                                                                                      ? ComputerFrame | null
+                                                                                                      ? {
+                                                                                                          sent: boolean;
+                                                                                                        }
                                                                                                       : C extends {
-                                                                                                            type: "computerInput";
+                                                                                                            type: "readMachine";
                                                                                                           }
-                                                                                                        ? {
-                                                                                                            sent: boolean;
-                                                                                                          }
+                                                                                                        ? MachineFacts
                                                                                                         : C extends {
-                                                                                                              type: "readMachine";
+                                                                                                              type: "refreshCheckIns";
+                                                                                                              botId: string;
                                                                                                             }
-                                                                                                          ? MachineFacts
+                                                                                                          ? CheckInRead | null
                                                                                                           : C extends {
-                                                                                                                type: "refreshCheckIns";
-                                                                                                                botId: string;
+                                                                                                                type: "listMemory";
                                                                                                               }
-                                                                                                            ? CheckInRead | null
+                                                                                                            ? MemoryList
                                                                                                             : C extends {
-                                                                                                                  type: "listMemory";
+                                                                                                                  type: "readBotGuides";
                                                                                                                 }
-                                                                                                              ? MemoryList
+                                                                                                              ? BotGuidesAnswer
                                                                                                               : C extends {
-                                                                                                                    type:
-                                                                                                                      | "readBotVoice"
-                                                                                                                      | "setBotVoice";
+                                                                                                                    type: "readMemory";
                                                                                                                   }
-                                                                                                                ? BotVoiceAnswer
+                                                                                                                ? MemoryDocument
                                                                                                                 : C extends {
-                                                                                                                      type: "readBotGuides";
+                                                                                                                      type:
+                                                                                                                        | "checkRoutineCreate"
+                                                                                                                        | "checkRoutineUpdate";
                                                                                                                     }
-                                                                                                                  ? BotGuidesAnswer
+                                                                                                                  ? RoutineSaveCheck
                                                                                                                   : C extends {
-                                                                                                                        type: "readMemory";
+                                                                                                                        type: "readChatPicture";
                                                                                                                       }
-                                                                                                                    ? MemoryDocument
+                                                                                                                    ? ChatPictureRead
                                                                                                                     : C extends {
-                                                                                                                          type:
-                                                                                                                            | "checkRoutineCreate"
-                                                                                                                            | "checkRoutineUpdate";
+                                                                                                                          type: "readSentPicture";
                                                                                                                         }
-                                                                                                                      ? RoutineSaveCheck
+                                                                                                                      ? SentPictureRead
                                                                                                                       : C extends {
-                                                                                                                            type: "readChatPicture";
+                                                                                                                            type: "readChatFile";
                                                                                                                           }
-                                                                                                                        ? ChatPictureRead
+                                                                                                                        ? ChatFileRead
                                                                                                                         : C extends {
-                                                                                                                              type: "readSentPicture";
+                                                                                                                              type: "readUsageLimits";
                                                                                                                             }
-                                                                                                                          ? SentPictureRead
-                                                                                                                          : C extends {
-                                                                                                                                type: "readChatFile";
-                                                                                                                              }
-                                                                                                                            ? ChatFileRead
-                                                                                                                            : C extends {
-                                                                                                                                  type: "readUsageLimits";
-                                                                                                                                }
-                                                                                                                              ? ProviderLimits
-                                                                                                                              : void;
+                                                                                                                          ? ProviderLimits
+                                                                                                                          : void;
 
 type TypeBefore =
   | "connect"
@@ -387,8 +377,6 @@ type TypeBefore =
   | "sendMessage"
   | "setReaction"
   | "setTurnLimit"
-  | "readBotVoice"
-  | "setBotVoice"
   | "readBotGuides"
   | "undoSkillChange"
   | "setShowChannelChats"
@@ -447,7 +435,6 @@ type TypeBefore =
   | "setRoutineEnabled"
   | "runRoutineNow"
   | "removeRoutine"
-  | "readGatewayHooks"
   | "refreshAccounts"
   | "loadModelCatalog"
   | "refreshModels"
@@ -460,7 +447,6 @@ type TypeBefore =
   | "chooseSignInAccount"
   | "saveApiKey"
   | "setAccountLabel"
-  | "disconnectAccount"
   | "createBot"
   | "dismissBotCreation"
   | "sendSetupMessage"
@@ -483,7 +469,6 @@ type TypeBefore =
   | "setBotEffort"
   | "allowBotModel"
   | "undoModelAllowed"
-  | "clearBotOrder"
   | "undoBotName"
   | "dismissBotName"
   | "renameBot"
@@ -522,7 +507,6 @@ type TypeBefore =
   | "computerInput"
   | "computerRelease"
   | "computerCheck"
-  | "computerDismiss"
   | "computerStopTask"
   | "readMachine"
   | "readUsage"
@@ -581,6 +565,12 @@ describe("BridgeResultFor", () => {
     expectTypeOf<
       Changed<Extract<BridgeCommand, { type: TypeBefore }> | Narrowed>
     >().toEqualTypeOf<never>();
+  });
+
+  it("answers a removed account with what became of its folder, on the engine", () => {
+    expectTypeOf<
+      BridgeResultFor<Extract<BridgeCommand, { type: "disconnectAccount" }>>
+    >().toEqualTypeOf<{ folder?: FolderRemoval } | void>();
   });
 
   it("has an entry for every command's type", () => {

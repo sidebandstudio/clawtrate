@@ -10,6 +10,11 @@
     - heading "Phones and other apps" [level=4]
     - text: Connect a phone Makes a setup code for homelab.
     - button "Make a code"
+    - region "Paired devices":
+      - heading "Paired devices" [level=4]
+      - text: iPhone Connected
+      - button "Rename iPhone": Rename
+      - button "Remove iPhone": Remove
     - button "Details"
     - button "Remove Clawtrate from homelab…"
   - status

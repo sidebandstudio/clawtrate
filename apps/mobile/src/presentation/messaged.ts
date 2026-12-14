@@ -33,6 +33,7 @@ import {
   botMessageKey,
   botMessageNote,
   clockOf,
+  conversationLine,
   firstLineOf,
   incomingRaw,
   LIVE_STATES,
@@ -177,6 +178,11 @@ export type MessagedView = {
   open: OpenIn | null;
   /** What "Copy message" copies. */
   message: string | null;
+  /**
+   * The one line the open card shows in place of the exchange: on the engine, which gave neither
+   * the message nor a reply, the conversation is in the recipient's task.
+   */
+  only?: string;
   /** The history item to read when only the start of an incoming message is shown. */
   cutIncomingItem?: string;
   raw: RawSource;
@@ -249,6 +255,9 @@ export function messagedView(
   const error = card.error === null ? null : scrub(card.error, env, true);
   const first = firstLineOf(text);
   const shown = env.lost && LIVE_STATES.has(key) ? `Last seen ${word.toLowerCase()}` : word;
+  // The engine's call (`Step.messaged`) gave neither the message nor a reply, as the desktop's card.
+  const engine = step?.messaged !== undefined;
+  const onlyTask = engine && text === null && card.reply === null;
   let back: CameBack;
   if (key === "working") {
     const at = recipientPhrase(env.transcripts, card.recipient.sessionKey, card.recipientRunId);
@@ -280,18 +289,21 @@ export function messagedView(
     who: recipientBot,
     first,
     state: { mark, word: shown, tone },
-    spoken: `Messaged ${recipientBot.name}: ${first} ${shown}.`,
+    spoken: first
+      ? `Messaged ${recipientBot.name}: ${first} ${shown}.`
+      : `Messaged ${recipientBot.name}. ${shown}.`,
     sent: { who: sender, verb: sentVerb(key), at: clockOf(card.requestedAt), text },
     back,
     open: openIn(target, recipientBot.name, mainKey ? null : card.recipientRunId, env),
     message: text,
+    ...(onlyTask ? { only: conversationLine(recipientBot.name, card.unavailable) } : {}),
     raw: {
       kind: "call",
       stepId: card.stepId,
       toolName: step?.toolName ?? BOT_MESSAGE_TOOL,
       startedAt: card.requestedAt,
       endedAt: card.endedAt,
-      ids: botMessageIds(card),
+      ids: botMessageIds(card, engine),
       error: step?.status === "failed" ? error : null,
       running: step ? step.status === "running" || step.status === "waiting" : false,
       truncated: step?.truncated ?? false,

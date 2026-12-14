@@ -237,7 +237,7 @@ export function helpPrompt(facts: HelpPromptFacts): string {
       : help.subject.routine
         ? "Get help was opened from one bot's failed routine run. The bot isn't named here."
         : "Get help was opened from one bot's message the gateway couldn't run. The bot isn't named here."
-    : "Get help was opened from a connection or setup screen, or from the gateway menu.";
+    : "Get help was opened from a failure to connect.";
 
   return [
     "I need help troubleshooting Clawtrate, an open-source desktop client for an OpenClaw gateway. Below is what Clawtrate's Get help panel found. Clawtrate took out the addresses, names, ids and credentials it recognised before I copied this.",
