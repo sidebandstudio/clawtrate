@@ -6210,6 +6210,9 @@ describe("the iOS app", () => {
             },
           },
           { inputText: "Pip" },
+          // Delete is under the keyboard: a swipe there would type into the name. Delete is enabled
+          // only once the name typed is the bot's.
+          "hideKeyboard",
           scrollTo({ id: "bot-delete-confirm", text: "Delete Pip", enabled: true }, "DOWN"),
           tap({ id: "bot-delete-confirm" }),
           waitFor({ id: "home" }, 60_000),
