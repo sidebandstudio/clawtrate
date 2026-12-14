@@ -27,6 +27,10 @@ export default tseslint.config(
       "apps/mobile/.expo/**",
     ],
   },
+  {
+    files: ["packages/engine/pages/*.js"],
+    languageOptions: { globals: { ...globals.browser, ...globals.worker } },
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

@@ -809,7 +809,7 @@ export type BridgeCommand =
       key: string;
       text: string;
       stamp: GatewayStamp;
-      /** An offer's ask (#1750): its own message id, the same for every press of that offer. */
+      /** An ask's own message id (#1750), the same for every press of that ask or offer. */
       id?: string;
     }
   /** Undo of a bot the Main Bot made (`bot-requests.ts`): only that bot, only while unwritten to. */

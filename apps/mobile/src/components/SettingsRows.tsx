@@ -90,6 +90,7 @@ export function SettingsRow({
   busy = false,
   tone = "text",
   valueTone = "text-muted",
+  lineTone = "text-muted",
   strong = false,
   navigates = true,
   wrapValue = false,
@@ -107,6 +108,7 @@ export function SettingsRow({
   busy?: boolean;
   tone?: ColorToken;
   valueTone?: ColorToken;
+  lineTone?: ColorToken | undefined;
   strong?: boolean;
   navigates?: boolean;
   wrapValue?: boolean;
@@ -142,7 +144,7 @@ export function SettingsRow({
       <View style={{ flex: 1, gap: 2 }}>
         <Txt {...labelProps}>{label}</Txt>
         {line && (
-          <Txt testID={lineID} size={S["text-sm"]} color="text-muted">
+          <Txt testID={lineID} size={S["text-sm"]} color={lineTone}>
             {line}
           </Txt>
         )}

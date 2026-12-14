@@ -444,6 +444,7 @@ describe("New bot on iPhone", () => {
       key: listed.key,
       text: setupMessage(JOB),
       stamp,
+      id: expect.any(String),
     });
   });
 
@@ -480,6 +481,7 @@ describe("New bot on iPhone", () => {
       key: task.key,
       text: setupMessage(JOB),
       stamp,
+      id: expect.any(String),
     });
   });
 
@@ -511,6 +513,7 @@ describe("New bot on iPhone", () => {
       key: replacement.key,
       text: setupMessage(JOB),
       stamp,
+      id: expect.any(String),
     });
   });
 

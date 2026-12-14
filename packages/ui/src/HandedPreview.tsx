@@ -265,6 +265,7 @@ const useBlockId = (prefix: string) => `${prefix}-${useId().replace(/[^\w-]/g, "
 
 /** A page a bot handed over, drawn under its row in a frame of a fixed height. */
 export function HandedPage({
+  onRun,
   taskKey,
   file,
   sentAt,
@@ -272,6 +273,7 @@ export function HandedPage({
   taskKey: string;
   file: ChatFile;
   sentAt: number | null;
+  onRun?: () => void;
 }) {
   const [onScreen, watch] = useOnScreen<HTMLDivElement>();
   const [read, retry, shown] = useHandedText(taskKey, file, onScreen);
@@ -330,6 +332,14 @@ export function HandedPage({
         <HandedNote name={file.name} read={read} kind="page" onRetry={retry} />
       )}
       <p className="handed-foot">
+        {onRun &&
+          read.status === "shown" &&
+          prepared?.status === "ready" &&
+          /<script\b[^>]*>\s*[^<\s]/i.test(read.text) && (
+            <button type="button" className="button" data-size="sm" onClick={onRun}>
+              Run in chat
+            </button>
+          )}
         <OpenInPane taskKey={taskKey} file={file} sentAt={sentAt} shown={shown} blockId={blockId} />
       </p>
     </div>

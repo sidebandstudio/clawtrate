@@ -14,7 +14,7 @@ import {
   type ChatFile,
   type ClawtrateBridge,
 } from "@clawtrate/core";
-import { Fragment, useContext, useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
 import { useBridge } from "./bridge.tsx";
 import { HandedCode, HandedPage, isCodeFile, isPageFile } from "./HandedPreview.tsx";
 import { DownloadIcon, FileIcon } from "./icons.tsx";
@@ -22,6 +22,7 @@ import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { kindOf, metaLine } from "./work/artifact.ts";
 import { collectBytes } from "./work/content.ts";
 import { downloadBytes, saveHandedFile, type DownloadOutcome } from "./work/download.ts";
+import { InteractivePage, interactivePage } from "./work/InteractivePage.tsx";
 import { WorkLinksContext } from "./work/links.tsx";
 import { noteRow } from "./work/reader-steps.ts";
 
@@ -160,6 +161,20 @@ function BotFile({
   };
 
   const note = fileNote(file, phase, hostReads);
+  const [running, setRunning] = useState(false);
+  if (interactivePage(file) || running)
+    return (
+      <div className="inline-delivery" id={rowId} ref={row} tabIndex={-1}>
+        <InteractivePage
+          taskKey={taskKey}
+          file={file}
+          onSave={save}
+          saving={phase.status === "saving"}
+          note={note}
+          {...(running ? { onStop: () => setRunning(false) } : {})}
+        />
+      </div>
+    );
   const details = fileDetails(file);
   const kind = kindOf(file.name, file.mimeType);
   const preview = artifactId !== null && !isTooLargeToSave(file.sizeBytes) && kind !== "other";
@@ -177,48 +192,61 @@ function BotFile({
   );
   const open = links?.openArtifact;
   return (
-    <div
-      className="bot-file artifact"
-      data-testid="bot-file"
-      data-state={state}
-      ref={row}
-      tabIndex={-1}
-      id={rowId}
-    >
-      {open ? (
-        <button
-          type="button"
-          className="bot-file-open"
-          aria-label={openName(file)}
-          onClick={() => open({ taskKey, file, sentAt, shown, rowId })}
-        >
-          {text}
-          <span className="bot-file-view" aria-hidden="true">
-            {preview ? "Preview" : "Details"}
-          </span>
-        </button>
-      ) : (
-        text
-      )}
-      {savable && (
-        <button
-          ref={button}
-          type="button"
-          className="button bot-file-save"
-          data-size="sm"
-          aria-label={`Save ${file.name}`}
-          aria-disabled={phase.status === "saving" ? true : undefined}
-          onClick={save}
-        >
-          <DownloadIcon aria-hidden="true" />
-          Save
-        </button>
-      )}
-      {/* One live region, always in the page with the same role: each state's words are announced. */}
-      <span className="bot-file-note" role="status">
-        {note}
-      </span>
-    </div>
+    <>
+      <div
+        className="bot-file artifact"
+        data-testid="bot-file"
+        data-state={state}
+        ref={row}
+        tabIndex={-1}
+        id={rowId}
+      >
+        {open ? (
+          <button
+            type="button"
+            className="bot-file-open"
+            aria-label={openName(file)}
+            onClick={() => open({ taskKey, file, sentAt, shown, rowId })}
+          >
+            {text}
+            <span className="bot-file-view" aria-hidden="true">
+              {preview ? "Preview" : "Details"}
+            </span>
+          </button>
+        ) : (
+          text
+        )}
+        {savable && (
+          <button
+            ref={button}
+            type="button"
+            className="button bot-file-save"
+            data-size="sm"
+            aria-label={`Save ${file.name}`}
+            aria-disabled={phase.status === "saving" ? true : undefined}
+            onClick={save}
+          >
+            <DownloadIcon aria-hidden="true" />
+            Save
+          </button>
+        )}
+        {/* One live region, always in the page with the same role: each state's words are announced. */}
+        <span className="bot-file-note" role="status">
+          {note}
+        </span>
+      </div>
+      {artifactId !== null &&
+        (isPageFile(file) ? (
+          <HandedPage
+            taskKey={taskKey}
+            file={file}
+            sentAt={sentAt}
+            onRun={() => setRunning(true)}
+          />
+        ) : isCodeFile(file) ? (
+          <HandedCode taskKey={taskKey} file={file} sentAt={sentAt} />
+        ) : null)}
+    </>
   );
 }
 
@@ -237,16 +265,12 @@ export function BotFiles({
   return (
     <div className="bot-files" data-testid="bot-files">
       {files.map((file, index) => (
-        <Fragment key={`${file.artifactId ?? "none"}:${index}`}>
-          <BotFile taskKey={taskKey} file={file} sentAt={sentAt} />
-          {/* A page is drawn under its row, and code shown there (#1370). */}
-          {file.artifactId !== null &&
-            (isPageFile(file) ? (
-              <HandedPage taskKey={taskKey} file={file} sentAt={sentAt} />
-            ) : isCodeFile(file) ? (
-              <HandedCode taskKey={taskKey} file={file} sentAt={sentAt} />
-            ) : null)}
-        </Fragment>
+        <BotFile
+          key={`${file.artifactId ?? "none"}:${index}`}
+          taskKey={taskKey}
+          file={file}
+          sentAt={sentAt}
+        />
       ))}
     </div>
   );

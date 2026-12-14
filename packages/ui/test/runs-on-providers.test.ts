@@ -38,9 +38,10 @@ import {
   signedOutLine,
   subscriptionGroups,
   subscriptionName,
+  untilWords,
   usedUpOf,
 } from "../src/bots/runs-on-words.ts";
-import { untilWords, UsedUp } from "../src/bots/UsedUp.tsx";
+import { UsedUp } from "../src/bots/UsedUp.tsx";
 import { RunEnding } from "../src/LiveTurn.tsx";
 import { Settings } from "../src/Settings.tsx";
 import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
@@ -415,7 +416,7 @@ describe("Settings › Providers", () => {
     );
   };
 
-  it("is titled Providers, a row each subscription with its plan and bots, amber signed out", () => {
+  it("F-477: is titled Providers, a row each subscription with its plan and bots, amber signed out", () => {
     const html = settings();
     expect(html).toMatch(/<h3 id="b-section-title"[^>]*>Providers<\/h3>/);
     expect(html).toMatch(/class="b-nav-item"[^>]*>Providers</);
