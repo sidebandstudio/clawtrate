@@ -9,7 +9,7 @@ import { useBridge } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { isTailscaleHost, useOpenOtherComputer } from "../OtherComputer.tsx";
+import { isTailscaleHost, Line, useOpenOtherComputer } from "../OtherComputer.tsx";
 import { Code } from "./FirstRun.tsx";
 import { AddIcon, LaptopIcon, ServerIcon } from "./machine-icons.tsx";
 import {
@@ -18,7 +18,6 @@ import {
   stoppedAt,
   stopWords,
   unknownStop,
-  type LinePart,
   type StopWords,
 } from "./machine-words.ts";
 import { Welcome } from "./Welcome.tsx";
@@ -79,17 +78,6 @@ function Button({
     >
       {children}
     </button>
-  );
-}
-
-/** A line's words, a command among them in its own face. */
-function Line({ parts }: { parts: readonly LinePart[] }) {
-  return (
-    <>
-      {parts.map((part, index) =>
-        typeof part === "string" ? part : <code key={index}>{part.command}</code>,
-      )}
-    </>
   );
 }
 

@@ -13,8 +13,8 @@
     - button "Close settings"
     - button "Back to Machines"
     - heading "homelab Your bots" [level=3]
-    - status: Still connecting to homelab… Check that the machine is online.
-    - button "Try now"
+    - status: Can't reach homelab. Check that the machine is online.
+    - button "Try again"
     - button "Details"
     - button "Remove Clawtrate from homelab…"
   - status
@@ -54,14 +54,14 @@
     - listitem:
       - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
   - status
-  - button "homelab, reconnecting."
+  - button "homelab, not connected."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
-  - status "Reconnecting… · showing saved messages":
-    - strong: Reconnecting…
-    - text: · showing saved messages
-    - button "Retry now"
+  - status "Can't reach homelab · Check that the machine is online.":
+    - strong: Can't reach homelab
+    - text: · Check that the machine is online.
+    - button "Try again"
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"
   - region "Transcript":
