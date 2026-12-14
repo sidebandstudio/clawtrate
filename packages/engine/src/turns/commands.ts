@@ -1,7 +1,14 @@
 import { cleanText } from "@clawtrate/agents";
 import { cancelRetriesForMessage, deleteAttempts, folderHolds } from "./retry.ts";
 import { isId as isModelId } from "../agents/models.ts";
-import { cutAtWord, TITLE_MAX_CHARS, titleEvents, UNTITLED } from "../tasks/commands.ts";
+import {
+  cutAtWord,
+  NAME_FROM_MESSAGES,
+  ownMessages,
+  TITLE_MAX_CHARS,
+  titleEvents,
+  UNTITLED,
+} from "../tasks/commands.ts";
 import { MAX_REPLY_CHARS } from "../tools/message-bot.ts";
 import { MAX_UNSENT_FILE_BYTES, messageFiles, type NamedFile, ownFiles } from "../tools/put.ts";
 import {
@@ -214,10 +221,18 @@ export function sendToTask(
   };
   const said = body !== "" ? body : (from.files ?? []).map((file) => file.name).join(", ");
   const named = from.checkInId === undefined ? titleEvents(task, said) : [];
-  // Its bot's agent is asked for a better name, in a lane of its own so the turn never waits. A
-  // call cut short by a restart is not asked again.
+  // Its bot's agent is asked for a better name, in a lane of its own so the turn never waits, and
+  // asked again at the person's next messages while the name is still the first message's. A call
+  // cut short by a restart is not asked again.
+  const nameAgain =
+    from.checkInId === undefined &&
+    task?.titleSource === "first-message" &&
+    ownMessages(state.messages(taskId)).filter((message) => message.role === "person").length <
+      NAME_FROM_MESSAGES;
   const naming =
-    named.length === 0 ? [] : [{ kind: "task.name", payload: { taskId }, diesWithAgent: true }];
+    named.length === 0 && !nameAgain
+      ? []
+      : [{ kind: "task.name", payload: { taskId }, diesWithAgent: true }];
   // A new message: a retry not run in the task is not run.
   const retries = cancelRetriesForMessage(state, taskId);
   return {
