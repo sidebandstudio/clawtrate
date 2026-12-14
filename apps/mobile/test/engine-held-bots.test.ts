@@ -128,7 +128,12 @@ type Drawn = { renderer: ReactTestRenderer; chat: EngineChat; arrangements: Arra
  * arrangements; `hidden` is what this phone kept hidden for the engine before, and `also` names
  * one more bot made there.
  */
-async function home(hidden: string[] = [], also?: string, editable = false): Promise<Drawn> {
+async function home(
+  hidden: string[] = [],
+  also?: string,
+  editable = false,
+  selected = false,
+): Promise<Drawn> {
   const chat = await engineChat([[{ type: "say", pieces: ["The disk is 91% full."] }]]);
   await chat.session.apply({
     type: "sendMessage",
@@ -156,6 +161,8 @@ async function home(hidden: string[] = [], also?: string, editable = false): Pro
       createElement(Home, {
         state: editable ? { ...state, sidebar: { status: "ok", prefs: null } } : state,
         seen: {},
+        selectedKey: selected ? chat.key : null,
+        besideChat: selected,
         work: {
           ...homeWork(state, {}, runtime.drafts.list(gatewayId)),
           allTasks: false,
@@ -211,6 +218,29 @@ const where = (drawn: Drawn) => {
   return { pinned: ids("pin"), rows: ids("bot") };
 };
 describe("Home on the engine", () => {
+  it("F-553: the open task has a rounded selection with neither adjacent divider", async () => {
+    const drawn = await home([], undefined, false, true);
+    const selected = one(drawn, `recent-${drawn.chat.key}`);
+    expect(selected.props.accessibilityState).toEqual({ selected: true });
+    expect(selected.props.style({ pressed: false })).toMatchObject({
+      backgroundColor: themeFor("light").c["bg-selected"],
+      borderRadius: S["radius-sm"],
+    });
+    const recent = drawn.renderer.root.findAll(
+      (node) =>
+        typeof node.type === "string" &&
+        String(node.props.testID).startsWith("recent-") &&
+        node.props.accessibilityRole === "button",
+    );
+    expect(recent).toHaveLength(2);
+    for (const row of recent) {
+      expect(
+        row.find((node) => node.props.style?.borderTopWidth !== undefined).props.style
+          .borderTopWidth,
+      ).toBe(0);
+    }
+  });
+
   it("F-017 F-707: Recent shows the reply and the bot name leads its time on Home", async () => {
     const drawn = await home();
     const { c } = themeFor("light");

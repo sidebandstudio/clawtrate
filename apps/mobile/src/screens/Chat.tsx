@@ -40,6 +40,7 @@ import {
   type ActionCall,
   type Bot,
   type ClawtrateState,
+  type GatewayStamp,
   type ReadingContext,
   type Step,
   type Task,
@@ -136,7 +137,7 @@ import {
   type FieldRow,
 } from "../components/QuestionCard.tsx";
 import { StatusStrip, useTaskRetry } from "../components/Strip.tsx";
-import { chatBarActions } from "../presentation/vertical-bar.ts";
+import { chatBarActions, type Sidebar } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { HEADER_FONT_SCALE_LIMIT } from "../components/Top.tsx";
 import { chatMenuRows, type MenuActions, type ChatMenuChoice } from "../presentation/chat-menu.ts";
@@ -169,6 +170,7 @@ import {
   type SwipeBackProps,
 } from "../components/SwipeBack.tsx";
 import { changesHere, modelChanges } from "../presentation/task-model.ts";
+import type { Attachment } from "../task-files.ts";
 import { TaskInfo } from "./TaskInfo.tsx";
 import { useRuntime } from "../runtime.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
@@ -454,7 +456,9 @@ function RowView({
   /** The row has come on screen: its pictures are read. */
   onScreen?: boolean;
   /** For a bot's files: where the history they come from was read, and whether this connection loads them. */
-  files?: { drawnOn: ShownStamp; canLoad: boolean } | undefined;
+  files?:
+    | { drawnOn: ShownStamp; canLoad: boolean; onOpen?: ((file: Attachment) => void) | undefined }
+    | undefined;
   /** What its message is held in (`useMessageActions`). */
   actions?: MessageEnv | null;
   /** What an action's card reads (`useActionCards`), and the cards it sits between. */
@@ -666,6 +670,7 @@ function RowView({
           files={row.files}
           drawnOn={files.drawnOn}
           canLoad={files.canLoad}
+          onOpen={files.onOpen}
           onScreen={onScreen}
         />
       ) : null;
@@ -754,7 +759,7 @@ export function NoChat() {
   const { c } = useTheme();
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <EmptyPane testID="no-chat" title={W.noChat} body={W.noChatBody} />
+      <EmptyPane testID="no-chat" body={W.noChat} />
     </View>
   );
 }
@@ -864,6 +869,7 @@ export function Chat({
   question,
   onOpenTask,
   onTasks,
+  onInfo,
   onProfile,
   arrive = null,
   covered = false,
@@ -893,8 +899,9 @@ export function Chat({
   /** "Open in <bot>" on a card: the task it names. */
   onOpenTask?: (target: OpenTarget) => void;
   onTasks?: (() => void) | undefined;
+  onInfo?: ((opened: GatewayStamp, file?: Attachment) => void) | undefined;
   onProfile?: (() => void) | undefined;
-  sidebar?: { hidden: boolean; toggle: (after: () => void) => void } | undefined;
+  sidebar?: Sidebar | undefined;
   duo?: boolean;
   /** Opened from a Messaged card: the run its message started, whose card comes into view open. */
   arrive?: { runId: string } | null;
@@ -920,6 +927,7 @@ export function Chat({
   const files = transcript
     ? {
         drawnOn: readOn(transcript.items),
+        onOpen: onInfo ? (file: Attachment) => onInfo(opened, file) : undefined,
         canLoad: canLoadHere(runtime.engine === true, state.connection.gatewayUrl),
       }
     : undefined;
@@ -1832,6 +1840,7 @@ export function Chat({
                       : !obscured && onScreen.has(rowKey(row)),
                     files?.drawnOn,
                     files?.canLoad,
+                    row.kind === "files" && !!files?.onOpen,
                     row.kind === "action" || row.kind === "thought"
                       ? cards?.drawn
                       : actions.env?.drawn,
@@ -1954,8 +1963,9 @@ export function Chat({
       if (!obscured) Alert.alert(redact(TASK_ACTION_WORDS.taskChanged));
       return;
     }
-    Keyboard.dismiss();
+    if (!onInfo) Keyboard.dismiss();
     if (choice.id === "tasks") onTasks?.();
+    else if (onInfo) onInfo(opened);
     else setInfo(true);
   };
   const faceState = chatFaceState(
@@ -1973,6 +1983,7 @@ export function Chat({
   const conversation = (
     <ScreenFrame
       rail={vertical}
+      pane={sidebar && !sidebar.hidden ? "detail" : undefined}
       pointerEvents={showingInfo ? "none" : "auto"}
       accessibilityElementsHidden={showingInfo}
       importantForAccessibility={showingInfo ? "no-hide-descendants" : "auto"}
@@ -2343,12 +2354,12 @@ export function Chat({
       {vertical && !showingInfo && (
         <VerticalBar
           focusItem={focusMore ? "chat-more" : undefined}
-          actions={chatBarActions(back, onBack, moreLabel, menu, chooseMore, backMenu)}
+          actions={chatBarActions(back, onBack, moreLabel, menu, chooseMore, backMenu, sidebar)}
         />
       )}
       {backSwipe ? (
         <BackLayer shown={!showingInfo} reveal={infoReveal}>
-          <SwipeBack {...backSwipe} onBack={obscured ? undefined : onBack}>
+          <SwipeBack {...backSwipe} onBack={obscured || sidebar ? undefined : onBack}>
             {conversation}
           </SwipeBack>
         </BackLayer>
