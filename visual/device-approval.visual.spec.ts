@@ -121,7 +121,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
 
       test("F-550: requests waiting in Settings, Gateway", async ({ page }) => {
         await openFixture(page, "scene=devices-asking", theme);
-        const dialog = await openGatewaySettings(page);
+        await openGatewaySettings(page);
         await settle(page);
         await expect(page).toHaveScreenshot(`devices-asking-settings-${theme}-${size.name}.png`);
       });
@@ -785,11 +785,12 @@ test("F-550: from Settings with Work as a drawer, the sheet keeps Tab, and Escap
   await expect(sheet.getByRole("button", { name: "None of these match" })).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await expect(sheet.getByRole("button", { name: "I didn't start this" })).toBeFocused();
-  // Escape: the sheet, then Settings; the drawer underneath stays.
+  // Escape: the sheet, then Settings. Settings takes the drawer's place while it is shown, and the
+  // drawer is back after.
   await page.keyboard.press("Escape");
   await expect(sheet).toHaveCount(0);
   await expect(settings.first()).toBeVisible();
-  await expect(drawer).toBeVisible();
+  await expect(drawer).toBeHidden();
   await page.keyboard.press("Escape");
   await expect(settings).toHaveCount(0);
   await expect(drawer).toBeVisible();

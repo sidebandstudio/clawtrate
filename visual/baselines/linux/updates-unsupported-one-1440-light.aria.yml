@@ -1,18 +1,8 @@
-- dialog "Settings":
-  - navigation "Settings":
-    - heading "Settings" [level=2]
-    - button "Accounts"
-    - button "General"
-    - button "Usage"
-    - button "Gateway"
-    - button "Updates"
-    - paragraph: Clawtrate 0.1.0
-  - region "Updates":
-    - button "Close settings"
-    - heading "Updates" [level=3]
-    - heading "Clawtrate on this device" [level=4]
-    - paragraph: Clawtrate can't install updates on this system.
-    - group "Update status": Clawtrate 0.1.0 This build can't check for updates on this system.
-    - group: Build details
-    - button "Credits and licenses"
-    - status: This build can't check for updates on this system. Clawtrate can't install updates on this system.
+- region "Updates":
+  - heading "Updates" [level=3]
+  - heading "Clawtrate on this device" [level=4]
+  - paragraph: Clawtrate can't install updates on this system.
+  - group "Update status": Clawtrate 0.1.0 This build can't check for updates on this system.
+  - group: Build details
+  - button "Credits and licenses"
+  - status: This build can't check for updates on this system. Clawtrate can't install updates on this system.

@@ -667,6 +667,7 @@ export function Shell({
     firstPromptedTarget !== firstTarget &&
     !shellDialogOpen &&
     !inert &&
+    !settingsShown &&
     !drawerOpen &&
     !routinesOpen &&
     state.connection.fullOffer !== "offer" &&
@@ -1999,10 +2000,11 @@ export function Shell({
             onClose={() => setOfferOpen(false)}
           />
         )}
-        {/* A device waiting for approval, opened by itself when it is the only one (§5). */}
+        {/* A device waiting for approval, opened by itself when it is the only one (§5); never over
+            Settings, which waits in its Gateway section too. */}
         {!state.connection.engine && (
           <DeviceRequestPrompt
-            busy={inert === true || shellDialogOpen}
+            busy={inert === true || shellDialogOpen || settingsShown}
             onOpenChange={setDeviceSheetOpen}
           />
         )}

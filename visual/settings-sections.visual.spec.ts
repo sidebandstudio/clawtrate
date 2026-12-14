@@ -326,7 +326,7 @@ test.describe("settings sections, how they move and where they open", () => {
     );
     await filled.click();
     await expect(heading(page)).not.toHaveText("Accounts");
-    await settings.getByRole("button", { name: /^Back/ }).first().click();
+    await page.getByTestId("settings").getByRole("button", { name: /^Back/ }).first().click();
     await expect(heading(page)).toHaveText("Accounts");
     await expect(filled).toBeFocused();
   });
@@ -355,7 +355,7 @@ test.describe("settings sections, how they move and where they open", () => {
     await empty.focus();
     await page.keyboard.press("Enter");
     await expect(heading(page)).not.toHaveText("Accounts");
-    await settings.getByRole("button", { name: /^Back/ }).first().click();
+    await page.getByTestId("settings").getByRole("button", { name: /^Back/ }).first().click();
     await expect(empty).toBeFocused();
     await openFixture(page, `${ADMIN}&found=1`, "dark");
     settings = await open(page);
@@ -363,7 +363,7 @@ test.describe("settings sections, how they move and where they open", () => {
     const kind = await row.getAttribute("data-found");
     await row.click();
     await expect(heading(page)).not.toHaveText("Accounts");
-    await settings.getByRole("button", { name: /^Back/ }).first().click();
+    await page.getByTestId("settings").getByRole("button", { name: /^Back/ }).first().click();
     await expect(settings.locator(`[data-found="${kind}"]`)).toBeFocused();
   });
 

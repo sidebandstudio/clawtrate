@@ -560,7 +560,11 @@ export function Settings({
     // Opened on the list alone (a one-pane window): on the section it would open. Otherwise on the
     // section's heading, as choosing a section does. On the next frame: the shell shows the part
     // Settings asked for (`onPane`) only once Settings is drawn.
+    const opener = document.activeElement;
     const focusOpened = () => {
+      // Focus moved on since it opened (to a control of the section) stays there.
+      const now = document.activeElement;
+      if (now !== opener && now !== null && now !== document.body) return;
       const current = find('.b-nav-item[aria-current="page"]');
       if (!sectionShown && current) return void current.focus();
       find("#b-section-title")?.focus();
@@ -573,11 +577,12 @@ export function Settings({
   }, []);
 
   // An action that replaces its own button drops focus out of Settings, onto nothing. Put it on the
-  // action that took its place, or on the section's heading, so Tab goes on from there.
+  // action that took its place, so Tab goes on from there. Anything else that goes leaves the
+  // keyboard where it fell (#2700).
   useEffect(() => {
     const lost = document.activeElement === null || document.activeElement === document.body;
     if (!lost || holdsFocus()) return;
-    (find(".settings-actions .button") ?? find("#b-section-title"))?.focus();
+    find(".settings-actions .button")?.focus();
   });
 
   // Escape goes back to the chats, unless something in Settings took it first (a menu, an "i"'s
@@ -626,7 +631,7 @@ export function Settings({
     <button
       type="button"
       className="b-nav-back settings-close"
-      title="Back to chats (Esc)"
+      title={slots ? "Back to chats (Esc)" : "Back (Esc)"}
       onClick={onClose}
     >
       <BackIcon />

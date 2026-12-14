@@ -139,11 +139,14 @@ test("F-033: Cmd/Ctrl+K opens the palette from anywhere, the rail's Search butto
   // A click on the scrim closes it too.
   await page.mouse.click(20, 880);
   await expect(palette(page)).toHaveCount(0);
-  // Not while another dialog is open.
+  // From Settings too, which is a page, not a dialog: Escape closes the palette and leaves Settings.
   await page.keyboard.press("ControlOrMeta+,");
   await expect(settingsPage(page).first()).toBeVisible();
   await page.keyboard.press("ControlOrMeta+K");
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.press("Escape");
   await expect(palette(page)).toHaveCount(0);
+  await expect(settingsPage(page).first()).toBeVisible();
 });
 
 test("F-033: one query searches bots, tasks, messages, files, links, routines and settings, and only the groups that found something are drawn", async ({

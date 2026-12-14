@@ -333,7 +333,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
 
     // Where the keyboard goes as Settings moves between its sections (#2720): each move puts it on
-    // the place it always has, and it never stops on Close on the way. Every element that takes
+    // the place it always has, and it never stops on Back to chats on the way. Every element that takes
     // focus is recorded.
     test("moving between sections from the keyboard, Back, and Escape: the keyboard goes where it always has, never by Close (#2720)", async ({
       page,
@@ -347,7 +347,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await opener.focus();
       await page.keyboard.press("ControlOrMeta+,");
       const settings = settingsPage(page);
-      await expect(settings.locator(".settings-close:visible")).toBeFocused();
+      // It opens on Providers: wide, with the keyboard on its heading; at phone width, where the
+      // list stands alone, on Providers in the list.
+      await expect(
+        size.phone
+          ? settings.locator(".b-nav-item[aria-current]").first()
+          : settings.locator("#b-section-title"),
+      ).toBeFocused();
       const moves = () =>
         page.evaluate(() => {
           const w = window as unknown as { moves: string[] };

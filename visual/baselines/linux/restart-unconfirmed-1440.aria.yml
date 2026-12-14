@@ -1,26 +1,16 @@
-- dialog "Settings":
-  - navigation "Settings":
-    - heading "Settings" [level=2]
-    - button "Accounts"
-    - button "General"
-    - button "Usage"
-    - button "Gateway"
-    - button "Updates"
-    - paragraph: Clawtrate 0.1.0
-  - region "Updates":
-    - button "Close settings"
-    - heading "Updates" [level=3]
-    - heading "Clawtrate on this device" [level=4]
-    - paragraph: This build can't install updates itself.
-    - group "Update status":
-      - text: Clawtrate 0.3.0 Not checked yet. Clawtrate 0.3.0 is running. Clawtrate couldn't confirm that it restarted into 0.2.0.
-      - button "Check for Updates"
-    - text: Update track
-    - radiogroup "Update track":
-      - radio "Stable" [checked]
-      - text: Stable
-      - radio "Beta"
-      - text: Beta
-    - group: Build details
-    - button "Credits and licenses"
-    - status: Not checked yet. This build can't install updates itself. Clawtrate 0.3.0 is running. Clawtrate couldn't confirm that it restarted into 0.2.0.
+- region "Updates":
+  - heading "Updates" [level=3]
+  - heading "Clawtrate on this device" [level=4]
+  - paragraph: This build can't install updates itself.
+  - group "Update status":
+    - text: Clawtrate 0.3.0 Not checked yet. Clawtrate 0.3.0 is running. Clawtrate couldn't confirm that it restarted into 0.2.0.
+    - button "Check for Updates"
+  - text: Update track
+  - radiogroup "Update track":
+    - radio "Stable" [checked]
+    - text: Stable
+    - radio "Beta"
+    - text: Beta
+  - group: Build details
+  - button "Credits and licenses"
+  - status: Not checked yet. This build can't install updates itself. Clawtrate 0.3.0 is running. Clawtrate couldn't confirm that it restarted into 0.2.0.

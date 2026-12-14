@@ -44,6 +44,11 @@
   background: var(--bg-scrim);
 }
 
+.b-dialog[data-kind="settings"] {
+  width: min(800px, calc(100vw - 48px));
+  height: min(640px, calc(100dvh - 48px));
+}
+
 .b-dialog[data-kind="confirm"] {
   width: min(380px, calc(100vw - 32px));
 }
@@ -2323,6 +2328,7 @@ button.b-open > .icon {
 /* Below the one-pane width a dialog is a full-height sheet, as on the phone. */
 @media (max-width: 687px) {
   .b-dialog,
+  .b-dialog[data-kind="settings"],
   .b-dialog[data-kind="delete"] {
     width: 100vw;
     height: calc(100dvh - 8px);

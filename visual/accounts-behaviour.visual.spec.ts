@@ -340,11 +340,11 @@ test.describe("phone", () => {
     await page.keyboard.press("Escape");
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
-    await expect(settings.getByRole("navigation", { name: "Settings" })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Settings" })).toBeVisible();
     await settings.getByRole("button", { name: "Accounts", exact: true }).click();
-    await expect(settings.getByRole("navigation", { name: "Settings" })).toBeHidden();
+    await expect(page.getByRole("navigation", { name: "Settings" })).toBeHidden();
     await settings.getByRole("button", { name: "Back to settings" }).click();
-    await expect(settings.getByRole("navigation", { name: "Settings" })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Settings" })).toBeVisible();
     await settle(page);
   });
 });

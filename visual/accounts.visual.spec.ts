@@ -171,14 +171,13 @@ test.describe("1440 dark", () => {
             window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
           ).clawtrateFixture.sent.filter((command) => command.type === "findAccounts").length,
       );
-    // Settings opens on Accounts the first time; then on the Gateway, the section shown last.
+    // Settings opens on Accounts, which asks; the Gateway, shown a while, doesn't.
     await accounts(page);
     const settings = settingsPage(page);
     await settings.getByRole("button", { name: "Gateway", exact: true }).click();
-    await page.keyboard.press("Escape");
-    const before = await finds();
-    await page.keyboard.press("ControlOrMeta+,");
     await expect(page.getByRole("heading", { name: "Gateway", level: 3 })).toBeVisible();
+    const before = await finds();
+    await settle(page);
     expect(await finds()).toBe(before);
     await page.keyboard.press("Escape");
     await accounts(page);

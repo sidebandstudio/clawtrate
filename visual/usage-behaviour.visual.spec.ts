@@ -313,7 +313,7 @@ test("S17 a saved budget's row in Settings opens its own form; Escape returns to
   await expect(form.getByTestId("budget-tokens")).toHaveValue("2,500,000");
   await expect(form.getByRole("radio", { name: "Weekly" })).toHaveAttribute("aria-checked", "true");
   await expect(settings.getByTestId("budget-target")).toHaveCount(0);
-  await expect(settings).not.toContainText("Add a budget");
+  await expect(page.getByTestId("settings")).not.toContainText("Add a budget");
   await page.keyboard.press("Escape");
   await expect(form).toHaveCount(0);
   await expect(row).toBeFocused();
@@ -770,7 +770,7 @@ test("F-234: while the host is busy reading other usage the page says it waits, 
   await expect(usage(page)).not.toContainText("Couldn't load");
   const settings = await settingsUsageWaiting(page);
   await expect(settings.getByTestId("usage-waiting")).toBeVisible();
-  await expect(settings).not.toContainText("Couldn't load");
+  await expect(page.getByTestId("settings")).not.toContainText("Couldn't load");
   // A figure shown already, read again for the same period while the host is busy: the
   // figure stays, and the page says it waits.
   await openFixture(page, `${PAGE}&usage=computing`, "light");

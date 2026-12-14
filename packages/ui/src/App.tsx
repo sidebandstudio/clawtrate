@@ -244,8 +244,10 @@ export function App({
                 />
               )}
               <UpdateAnnouncer reading={updated} />
-              {(updated.snapshot?.state.kind === "preparing" ||
-                updated.snapshot?.state.kind === "handing-off") && <Restarting state={state} />}
+              {/* Settings, opened while Clawtrate restarts, stands in this screen's place until it closes. */}
+              {!settingsOpen &&
+                (updated.snapshot?.state.kind === "preparing" ||
+                  updated.snapshot?.state.kind === "handing-off") && <Restarting state={state} />}
               {helpOpen && (
                 <GetHelp
                   key={
