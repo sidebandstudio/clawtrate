@@ -174,7 +174,7 @@ describe("Task details", () => {
     const time = `Sent ${stampTime(sentAt)}`;
     expect(texts(renderer)).toContain(time);
     expect(texts(renderer).some((text) => text.startsWith("Modified "))).toBe(false);
-    await act(async () => preview(renderer).props.onPress());
+    await act(async () => preview(renderer).props.onPress({ nativeEvent: {} }));
     expect(renderer.open).toHaveBeenCalledWith(
       "Map.pdf",
       Uint8Array.of(1, 2, 3),
@@ -191,7 +191,7 @@ describe("Task details", () => {
     });
     expect(renderer.root.findAll((node) => String(node.type) === "Image")).toHaveLength(1);
     expect(buttons(renderer)).toContain("Preview");
-    await act(async () => preview(renderer).props.onPress());
+    await act(async () => preview(renderer).props.onPress({ nativeEvent: {} }));
     expect(renderer.open).toHaveBeenCalledWith(
       "Map.png",
       Uint8Array.of(1, 2, 3),

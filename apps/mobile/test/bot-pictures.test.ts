@@ -268,7 +268,7 @@ it("F-115: opening a file beside chat carries its send time to the reader", asyn
       }),
     );
   });
-  await act(async () => host("bot-file-info").props.onPress());
+  await act(async () => host("bot-file-info").props.onPress({ nativeEvent: {} }));
   expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ artifactId, sentAt: 42 }));
 });
 
