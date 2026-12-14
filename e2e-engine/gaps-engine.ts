@@ -31,6 +31,7 @@ import {
   type TurnInput,
 } from "../packages/agents/src/index.ts";
 import { AGENTS } from "../packages/engine/src/wire/frames.ts";
+import { briefWords } from "./brief-words.ts";
 
 /** The command the agent offers by name at every turn, so "/" lists it. */
 export const STATUS_COMMAND: AgentCommand = {
@@ -434,7 +435,8 @@ export async function startGapsEngine(options: GapsEngineOptions = {}): Promise<
         subscribe: (listener) => session.subscribe(listener),
         startTurn(turn) {
           turns.push(turn);
-          const steps = (relay === null ? undefined : relayScript(turn)) ?? gapScript(turn.text);
+          const steps =
+            (relay === null ? undefined : relayScript(turn)) ?? gapScript(briefWords(turn));
           // The scripted agent reads the turn's script a step at a time, so a step added to it
           // while a call runs is played after that call.
           const now: ScriptStep[] = [{ type: "commands", commands: [STATUS_COMMAND] }, ...steps];

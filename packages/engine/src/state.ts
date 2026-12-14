@@ -85,6 +85,7 @@ const toMessage = (row: Row, states: ReadonlyMap<string, LinkState>): Message =>
   status: String(row.status),
   turnId: row.turn_id === null ? null : String(row.turn_id),
   fromBot: row.from_bot == null ? null : String(row.from_bot),
+  ...(row.from_task == null ? {} : { fromTask: String(row.from_task) }),
   file: row.file_json == null ? null : (JSON.parse(String(row.file_json)) as Message["file"]),
   files: row.files_json == null ? [] : (JSON.parse(String(row.files_json)) as TaskFile[]),
   links: keptLinks(row).map((link) => ({
@@ -271,8 +272,8 @@ export const PROJECTORS: Record<string, Projector> = {
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
-         reply_json, calls_before)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         reply_json, calls_before, from_task)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -293,6 +294,7 @@ export const PROJECTORS: Record<string, Projector> = {
       event.payload.byClient === true ? event.commandId : null,
       event.payload.replyTo == null ? null : JSON.stringify(event.payload.replyTo),
       typeof event.payload.callsBefore === "number" ? event.payload.callsBefore : null,
+      typeof event.payload.fromTask === "string" ? event.payload.fromTask : null,
     );
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);
