@@ -163,6 +163,8 @@ export interface Devices {
   list(connected: (id: string) => boolean, machines?: boolean): DeviceSummary[];
   /** Ends every session and drops every code. */
   off(): void;
+  /** How many times sharing has been turned off: a code asked for before the last is never made. */
+  offs(): number;
   /** The hosts answered for device sessions: those of live sessions and live codes. */
   hosts(): Set<string>;
   sharing(): Sharing;
@@ -194,6 +196,7 @@ export function createDevices(options: DevicesOptions): Devices {
   // No count of failed pairings is kept: a 100-bit code cannot be guessed, and dropping codes
   // after failures would let any program on the network keep the owner from pairing at all.
   let codes: Code[] = [];
+  let offs = 0;
 
   const state = (): Sharing => ({
     on: sharing,
@@ -412,7 +415,9 @@ export function createDevices(options: DevicesOptions): Devices {
           lastSeenAt: Math.max(session.lastSeenAt, session.lastUse),
           connected: connected(session.id),
         })),
+    offs: () => offs,
     off() {
+      offs += 1;
       const all = [...sessions.keys()];
       codes = [];
       rows.setSharing((sharing = false));
@@ -442,6 +447,7 @@ export type DeviceCall = (payload: Payload, caller: Caller) => Answered | Promis
 
 const NO_SUCH_DEVICE = "No such device.";
 const NO_SUCH_MACHINE = "No such machine.";
+const SHARING_TURNED_OFF = "Sharing was turned off. No code was made.";
 const DEVICE_OWN_HOST = "A device can only name the host it came in by.";
 const HOST_OR_LAN = "A host or the local network may be asked for, not both.";
 const PUSH_NO_DEVICE = "Only a paired device can keep a push address.";
@@ -532,7 +538,12 @@ export function deviceCalls(
         return shown !== undefined && shown.addresses.length > 0 ? makeLan(shown) : make(null);
       };
       if (ownHost === undefined) return lanOrNone();
-      return ownHost().then((own) => (own === undefined ? lanOrNone() : make(own)));
+      // Sharing turned off while the tunnel's host was looked up: no code turns it on again.
+      const asked = devices.offs();
+      return ownHost().then((own) => {
+        if (devices.offs() !== asked) return { refused: SHARING_TURNED_OFF };
+        return own === undefined ? lanOrNone() : make(own);
+      });
     };
   return {
     "device.code.create": createCode(false),

@@ -15,6 +15,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { answerControl } from "../src/control.ts";
+import { createDevices, deviceCalls } from "../src/devices/devices.ts";
 import {
   DEVICE_SESSION_TTL_MS,
   ENGINE_PROTOCOL,
@@ -422,6 +423,35 @@ describe("a machine joins a home", () => {
     expect([...(await machines(first.me)), ...(await machines(second.me))]).toEqual([
       expect.objectContaining({ id: kept.id }),
     ]);
+  });
+
+  it("F-710 a code whose tunnel host comes after sharing is turned off is never made", async () => {
+    const devices = createDevices({
+      rows: testRecord().deviceRows(),
+      clock: manualClock(),
+      ended: () => {},
+      sharingChanged: () => {},
+    });
+    let found = (_host: string | undefined): void => {};
+    const calls = deviceCalls(
+      devices,
+      FAKE_ENGINE,
+      () => {},
+      () => new Promise((resolve) => (found = resolve)),
+    );
+    const owner = { deviceId: undefined, host: "127.0.0.1:4317" };
+    for (const kind of ["machine.code.create", "device.code.create"]) {
+      const asking = calls[kind]!({}, owner);
+      devices.off();
+      found("box.example.invalid");
+      expect(await asking).toEqual({ refused: "Sharing was turned off. No code was made." });
+      expect(devices.sharing()).toEqual({ on: false, devices: 0 });
+    }
+    // Asked after, it is made, and sharing is on.
+    const asking = calls["machine.code.create"]!({}, owner);
+    found("box.example.invalid");
+    expect(await asking).toMatchObject({ value: { host: "box.example.invalid" } });
+    expect(devices.sharing().on).toBe(true);
   });
 
   it("F-710 a device code never joins, and a work code never pairs a device", async () => {
