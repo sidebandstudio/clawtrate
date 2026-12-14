@@ -58,7 +58,7 @@
       - button "More"
     - group:
       - text: Worked for 9s 1 action
-      - group: Ran a command Call made
+      - group: Ran a command
       - paragraph:
         - text: turn-1
         - button "Copy run id"
