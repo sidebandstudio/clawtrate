@@ -1,26 +1,14 @@
 // Settings, opened with Cmd/Ctrl+, from any screen (bots.md section 7). Two
 // panes: the list of six sections, and the chosen one. A section is rows; a row
 // that holds more opens a page one level down, with a way back. Accounts comes
-// first; the Gateway opens on the connection and its one action, with the
-// connection's facts on its Details page. A modal dialog: focus stays inside it,
-// Escape closes it, and focus returns to where it was.
+// first; the Gateway lists the devices asking to pair. A modal dialog: focus
+// stays inside it, Escape closes it, and focus returns to where it was.
 
+import type { AccountsState, Bot, ConnectionState, HostInfo } from "@clawtrate/core";
 import {
-  INTERACTIVE_SCOPES,
-  LOCAL_ROUTE_ONLY,
-  scopeSatisfied,
-  type AccountsState,
-  type Bot,
-  type BotVoiceAnswer,
-  type GatewayStamp,
-  type CheckInsState,
-  type ConnectionState,
-  type HostInfo,
-} from "@clawtrate/core";
-import {
-  useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -30,48 +18,34 @@ import { flushSync } from "react-dom";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { filledUpdate, shownUpdateAction, Updates } from "./Updates.tsx";
 import { versionLabel } from "./version-label.ts";
-import { BotGuidesPane } from "./BotGuides.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
-import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
+import { useClawtrateState, useCommand } from "./bridge.tsx";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
 import { useProvidersSection } from "./bots/ProvidersSection.tsx";
 import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
 import { defaultModelName } from "./bots/ModelsSection.tsx";
-import { OPENCLAW_SETTINGS_NAME, useOpenClawPages } from "./bots/OpenClawSection.tsx";
-import { useCheckInsSection } from "./check-ins/CheckIns.tsx";
-import { checkInsCount } from "./check-ins/words.ts";
+import { useOpenClawPages } from "./bots/OpenClawSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
 import { useMachinesSection } from "./machines/Machines.tsx";
-import { RemoveOpenClaw } from "./setup/RemoveOpenClaw.tsx";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
-import { useEngineMachines } from "./setup/MachinesSection.tsx";
-import { useSkillsSection } from "./skills/SkillsSection.tsx";
-import { ConnectPhoneButton, phoneOffered } from "./ConnectPhone.tsx";
+import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { recall, remember } from "./bots/memory.ts";
 import { QuietHoursRow } from "./bots/NotificationsRow.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
+import { useLastVerified, useMachineChange } from "./machine-change.ts";
 import "./bots/bots.css";
-import { CopyValue } from "./AccessBar.tsx";
 import {
   OPENCLAW_UPDATES_HEADING,
   OpenOpenClawUpdates,
-  UpdateOpenClawLink,
   UpdatesWithOpenClaw,
-  useUpdateLinkLine,
 } from "./bots/UpdateOpenClaw.tsx";
-import { FullControlAsk, isFullRequest, notGranted } from "./FullControl.tsx";
-import { asksReadAtPlain } from "./access.ts";
-import { ASKS_READ_LINE, AsksReadNote, CommandLine, failureTitle } from "./ConnectScreen.tsx";
-import { gatewayRowName, gatewayTitle, machineName } from "./format.ts";
+import { machineName } from "./format.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
-import { useForget } from "./forget.ts";
-import { thisComputer, ThisComputerStage } from "./this-computer.ts";
 import { DeviceRequestsList } from "./DeviceApproval.tsx";
-import { T3CodeConnect, T3CodeRow, useT3CodeWord } from "./bots/T3CodeConnect.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { CreditsPane } from "./CreditsPane.tsx";
-import { BackIcon, ChevronIcon, CloseIcon, ExternalIcon } from "./icons.tsx";
+import { BackIcon, ChevronIcon, CloseIcon } from "./icons.tsx";
 
 // The width below which a section replaces the list instead of sitting beside it (bots.css).
 const NARROW = "(max-width: 687px)";
@@ -87,6 +61,12 @@ const isNarrow = () => globalThis.matchMedia?.(NARROW).matches ?? false;
 function useNarrow(): boolean {
   return useSyncExternalStore(onNarrowChange, isNarrow, () => false);
 }
+
+/** The Close on screen: Settings has two, one of them hidden at each width. */
+const visibleClose = (dialog: HTMLElement | null | undefined) =>
+  [...(dialog?.querySelectorAll<HTMLElement>(".settings-close") ?? [])].find(
+    (each) => each.getClientRects().length > 0,
+  );
 
 /** The connection's state, as the Gateway pane names it. */
 export function gatewayState(connection: ConnectionState): string {
@@ -111,65 +91,11 @@ export function gatewayState(connection: ConnectionState): string {
   }
 }
 
-/**
- * The Gateway's first row: its state in words and its one action. Disconnect while connected or
- * trying again by itself, which stops the retries; Reconnect once it is stopped or failed and not
- * retrying; neither before there is anything to connect to.
- */
-export function gatewayRow(connection: ConnectionState): {
-  words: string;
-  action: "retry" | "suspend" | null;
-} {
+/** The connection's state in words, saying so while it is offline and trying again by itself. */
+export function gatewayWords(connection: ConnectionState): string {
   const state = gatewayState(connection);
-  const trying =
-    connection.status === "connected" ||
-    connection.status === "connecting" ||
-    connection.status === "reconnecting";
-  if (trying)
-    return { words: state === "Offline" ? "Offline, trying again" : state, action: "suspend" };
-  return {
-    words: state,
-    action: state === "Offline" || state === "Disconnected" ? "retry" : null,
-  };
-}
-
-/**
- * Whether the connection ended because This computer's check refused it, or the address is
- * This computer's own, on a host that offers This computer: its way on is offered here too.
- */
-export function thisComputerWayOn(connection: ConnectionState, info: HostInfo): boolean {
-  const code = connection.error?.code;
-  return (
-    info.setup?.local === true &&
-    connection.gatewayUrl !== null &&
-    (code === "LOCAL_UNVERIFIED" || code === LOCAL_ROUTE_ONLY)
-  );
-}
-
-/** The pane's error line: pairing rejected or expired, unreachable, protocol incompatible. */
-export function gatewayProblem(
-  connection: ConnectionState,
-): { title: string; message: string } | null {
-  const error = connection.error;
-  if (!error) return null;
-  if (error.code === "PROTOCOL_MISMATCH") {
-    return { title: "This gateway speaks another protocol", message: error.message };
-  }
-  if (error.code === "PAIRING_ENDED") {
-    return { title: failureTitle(error.code), message: error.message };
-  }
-  if (connection.status === "connected") return null;
-  // This computer's check refused the connection, or the address is This computer's own:
-  // nothing was unreachable, and no credential went.
-  if (error.code === "LOCAL_UNVERIFIED" || error.code === LOCAL_ROUTE_ONLY)
-    return {
-      title: "Not connected",
-      message: [error.message, error.hint].filter(Boolean).join(" "),
-    };
-  return {
-    title: "Can't reach the gateway",
-    message: [error.message, error.hint].filter(Boolean).join(" "),
-  };
+  const trying = connection.status === "connecting" || connection.status === "reconnecting";
+  return trying && state === "Offline" ? "Offline, trying again" : state;
 }
 
 export type SettingsSection = "accounts" | "general" | "computer" | "usage" | "gateway" | "updates";
@@ -177,14 +103,10 @@ type Section = SettingsSection;
 /** The sections Settings registers, in its order, each with the line search shows for it. */
 export const SETTINGS_SECTIONS: Array<[Section, string, string]> = [
   ["accounts", "Accounts", "Provider accounts the bots run on, and the default model"],
-  [
-    "general",
-    "General",
-    "Thinking, commands, the turn time limit, other chats, bot voice, check-ins, skills and quiet hours",
-  ],
+  ["general", "General", "Thinking, commands, the turn time limit and quiet hours"],
   ["computer", "Computer", "The machines the bots run on, and paired devices"],
   ["usage", "Usage", "Tokens, cost and warning budgets"],
-  ["gateway", "Gateway", "The connection, a phone, T3 Code and OpenClaw's own settings"],
+  ["gateway", "Gateway", "Device access requests"],
   ["updates", "Updates", "Clawtrate's own updates, and OpenClaw's on the gateway"],
 ];
 
@@ -202,25 +124,9 @@ export const sectionNameOn = (engine: boolean, id: SettingsSection, name: string
         : name;
 
 /** A page one level down: the section whose row opens it, and its heading. */
-export type SettingsPage =
-  | "models"
-  | "otherchats"
-  | "voice"
-  | "checkins"
-  | "skills"
-  | "details"
-  | "t3"
-  | "openclaw"
-  | "credits";
+export type SettingsPage = "models" | "credits";
 export const SETTINGS_PAGES: Record<SettingsPage, [Section, string]> = {
   models: ["accounts", "Default model"],
-  otherchats: ["general", "Other chats"],
-  voice: ["general", "Bot voice"],
-  checkins: ["general", "Check-ins"],
-  skills: ["general", "Skills"],
-  details: ["gateway", "Details"],
-  t3: ["gateway", "T3 Code"],
-  openclaw: ["gateway", OPENCLAW_SETTINGS_NAME],
   credits: ["updates", "Credits and licenses"],
 };
 
@@ -308,8 +214,6 @@ function SwitchRow({
   note,
   on,
   onToggle,
-  error = null,
-  testId = id,
 }: {
   id: string;
   label: string;
@@ -318,8 +222,6 @@ function SwitchRow({
   note: string;
   on: boolean;
   onToggle: () => void;
-  error?: string | null;
-  testId?: string | undefined;
 }) {
   const name = (
     <span>
@@ -345,16 +247,11 @@ function SwitchRow({
           aria-checked={on}
           aria-labelledby={`${id}-label`}
           aria-describedby={`${id}-note`}
-          data-testid={testId}
+          data-testid={id}
           onClick={onToggle}
         />
       </div>
       <InfoCard id={`${id}-note`}>{note}</InfoCard>
-      {error && (
-        <div className="form-error" role="alert">
-          {error}
-        </div>
-      )}
     </>
   );
 }
@@ -388,91 +285,6 @@ function ShownSwitches({ announce }: { announce: (text: string) => void }) {
         }}
       />
     </>
-  );
-}
-
-/** One of Other chats' switches: kept by the host, which may refuse a change. */
-function HostSwitch({
-  id,
-  label,
-  note,
-  on,
-  command,
-  said,
-  announce,
-  testId,
-}: {
-  id: string;
-  testId?: string;
-  label: string;
-  note: string;
-  on: boolean;
-  command: (on: boolean) => Parameters<ReturnType<typeof useCommand>>[0];
-  /** What is announced once it is on, and once it is off. */
-  said: [string, string];
-  announce: (text: string) => void;
-}) {
-  const send = useCommand();
-  const [error, setError] = useState<string | null>(null);
-  const toggle = () => {
-    const next = !on;
-    setError(null);
-    void send(command(next)).then(
-      () => announce(next ? said[0] : said[1]),
-      (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)),
-    );
-  };
-  return (
-    <SwitchRow
-      id={id}
-      testId={testId}
-      label={label}
-      note={note}
-      on={on}
-      onToggle={toggle}
-      error={error}
-    />
-  );
-}
-
-/**
- * Other chats: whether chats from Discord, Telegram and other channels are listed (F-519),
- * whether sessions other tools opened are (F-563), and whether the gateway's own bot is in the
- * sidebar (F-562). All off by default, and kept by the host.
- */
-function OtherChatsPane({ announce }: { announce: (text: string) => void }) {
-  const state = useClawtrateState();
-  return (
-    <div className="facts">
-      <HostSwitch
-        id="channel-chats"
-        label="Chats from channels"
-        note="Chats that reach a bot through Discord, Telegram, Slack, iMessage, WhatsApp, Signal or another channel. While it's off they stay out of the task list, its previews and its unread marks. A bot's main conversation always shows, with any channel messages the gateway puts in it."
-        on={state.showChannelChats === true}
-        command={(on) => ({ type: "setShowChannelChats", on })}
-        said={["Channel chats shown", "Channel chats hidden"]}
-        announce={announce}
-      />
-      <HostSwitch
-        id="other-tools"
-        testId="other-tool-sessions"
-        label="Sessions other tools started"
-        note="Sessions an API client, a scheduled routine or another tool started with a bot. While it's off they stay out of the task list, its previews and its unread marks. A routine's runs open from Routines, and one waiting for your approval or answer always shows."
-        on={state.showOtherToolSessions === true}
-        command={(on) => ({ type: "setShowOtherToolSessions", on })}
-        said={["Sessions from other tools shown", "Sessions from other tools hidden"]}
-        announce={announce}
-      />
-      <HostSwitch
-        id="gateway-bot"
-        label="The gateway's own bot"
-        note="Every gateway has a default bot: channel messages, other tools' calls and scheduled runs that name no bot land on it. While it's off and you have another bot, it stays out of the sidebar unless it is waiting on you."
-        on={state.showGatewayBot === true}
-        command={(on) => ({ type: "setShowGatewayBot", on })}
-        said={["The gateway's own bot shown", "The gateway's own bot hidden"]}
-        announce={announce}
-      />
-    </div>
   );
 }
 
@@ -559,577 +371,41 @@ function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
   );
 }
 
-/** Bot voice's grey line on General, when there is no state to say instead. */
-const VOICE_LINE = "Asks your bots to talk plainly and kindly.";
-
-/** Where the voice plugin's guide doesn't reach, in its page in Clawtrate's own repository. */
-const VOICE_LIMITS =
-  "https://github.com/sidebandstudio/clawtrate/blob/main/plugins/clawtrate-voice/README.md#where-the-guide-doesnt-reach";
-
-function VoiceLink({ href, children }: { href: string; children: ReactNode }) {
-  return (
-    <a
-      className="button"
-      data-variant="quiet"
-      data-size="sm"
-      href={href}
-      target="_blank"
-      rel="noreferrer noopener"
-    >
-      {children} <ExternalIcon />
-    </a>
-  );
-}
-
-/** One of the two hook settings, what it must be, and whether it blocks the hook now. */
-function HookSetting({
-  name,
-  rule,
-  permits,
-}: {
-  name: string;
-  rule: string;
-  permits: boolean | undefined;
-}) {
-  return (
-    <li data-testid={`bot-voice-${name}`}>
-      <code>{name}</code> {rule}
-      {permits === undefined ? "" : permits ? " It does." : " It doesn't, so it blocks the hook."}
-    </li>
-  );
-}
-
-/**
- * F-527: the voice plugin's setting, as the gateway reads it back, and whether the gateway
- * permits its prompt hook. Those are separate facts, and neither says that every run got the
- * guide: the gateway doesn't build a system prompt for every run (VOICE_LIMITS). The plugin
- * changes what the bots are asked to do; nothing here rewrites what a bot wrote. The value is
- * read again after every new hello, after the gateway reports a change (the plugin's event, or
- * its plugins changing), and after a save that failed. Until then whatever was read last, a
- * refusal included, is shown as unconfirmed. A gateway without the plugin shows nothing here
- * (#796): every bot already gets the same voice guide from Clawtrate's section in its
- * instructions, and there is nothing a person could do from here until Clawtrate installs its
- * plugins itself.
- */
-function useBotVoice({
-  canWrite,
-  announce,
-  shown,
-  onOpen,
-}: {
-  canWrite: boolean;
-  announce: (text: string) => void;
-  /** General or its Bot voice page is on screen: one reading serves both. */
-  shown: boolean;
-  onOpen: () => void;
-}): { row: ReactNode; page: ReactNode } {
-  const bridge = useBridge();
-  const { connection, voiceChanges } = useClawtrateState();
-  const connected = connection.status === "connected";
-  const [stored, setVoice] = useState<BotVoiceAnswer | null>(null);
-  // Only the connected gateway's own answer is shown: after a switch, the last one's is dropped.
-  // Same identity and same host target, or not this connection's at all (`GatewayStamp`).
-  const here = (stamp: GatewayStamp | undefined) =>
-    stamp?.gatewayId === connection.gatewayId && stamp.target === connection.target;
-  const voice = here(stored?.stamp) ? stored : null;
-  // Which read the value shown answers: a new hello, a reported change or a retry asks for another.
-  const [readsDone, setReadsDone] = useState<string | null>(null);
-  // A failed read, with the read it answered: a newer read, a retry or a switch, hides it.
-  const [failedRead, setReadError] = useState<{ message: string; key: string } | null>(null);
-  // A refused or lost save, with where its setting was read: shown only on that same connection.
-  // `wanted`: what the save asked for. A lost answer may still have been stored, so "Not changed"
-  // waits for a read after it that shows the old value.
-  const [failedSave, setSaveError] = useState<{
-    message: string;
-    stamp: GatewayStamp;
-    wanted: boolean;
-  } | null>(null);
-  const saveError = failedSave !== null && here(failedSave.stamp) ? failedSave.message : null;
-  // The save on its way, with where its setting was read: it holds back only that same
-  // connection's switch, and only its own answer clears it.
-  const [pending, setPending] = useState<{ stamp: GatewayStamp } | null>(null);
-  const saving = pending !== null && here(pending.stamp);
-  // The latest save asked for, and the connection on screen now, for a save's late answer.
-  const lastSave = useRef<object | null>(null);
-  const shownOn = useRef({ gatewayId: connection.gatewayId, target: connection.target });
-  useEffect(() => {
-    shownOn.current = { gatewayId: connection.gatewayId, target: connection.target };
-  }, [connection.gatewayId, connection.target]);
-  const [reads, setReads] = useState(0);
-  // Each time the link comes back, the browser's to the host or the host's to the gateway, the
-  // read after it is a new one: an answer from before never confirms it.
-  const [link, setLink] = useState({ connected, n: 0 });
-  if (link.connected !== connected) setLink({ connected, n: link.n + (connected ? 1 : 0) });
-  // A new hello, a reported change, a retry, a reconnect or the gateway naming itself: another read.
-  const readKey = [
-    reads,
-    link.n,
-    connection.connectedAt ?? "",
-    voiceChanges ?? 0,
-    connection.gatewayId ?? "",
-    connection.target,
-  ].join(":");
-  const error = failedRead?.key === readKey ? failedRead.message : null;
-  // The key now, for a save's answer that arrives after a newer read was asked for.
-  const keyNow = useRef(readKey);
-  useEffect(() => {
-    keyNow.current = readKey;
-  }, [readKey]);
-  // A save's answer that arrives once General and its page are left belongs to no screen: it is
-  // dropped, and what was read is let go, so coming back reads it afresh.
-  const mounted = useRef(false);
-  // Which visit of General is on screen: a save answers only the visit that asked for it.
-  const visit = useRef(0);
-  useEffect(() => {
-    mounted.current = shown;
-    return () => {
-      mounted.current = false;
-      visit.current += 1;
-    };
-  }, [shown]);
-  const [wasShown, setWasShown] = useState(shown);
-  if (wasShown !== shown) {
-    setWasShown(shown);
-    if (!shown) {
-      setVoice(null);
-      setReadsDone(null);
-      setReadError(null);
-      setSaveError(null);
-      setPending(null);
-    }
-  }
-  useEffect(() => {
-    if (!connected || !shown) return;
-    let live = true;
-    bridge.invoke({ type: "readBotVoice" }).then(
-      (read) => {
-        if (!live) return;
-        setVoice(read);
-        setReadsDone(readKey);
-        setReadError(null);
-      },
-      (failure: unknown) =>
-        live &&
-        setReadError({
-          message: failure instanceof Error ? failure.message : String(failure),
-          key: readKey,
-        }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [bridge, readKey, connected, shown]);
-  // True while the value shown is the gateway's latest answer to this connection.
-  const fresh = readsDone === readKey;
-  const confirmed = connected && fresh;
-  const change = (on: boolean, stamp: GatewayStamp) => {
-    const wanted = on;
-    // Bound to the gateway whose setting is on screen: the host refuses it for any other.
-    const asked = { key: readKey, stamp };
-    setPending(asked);
-    lastSave.current = asked;
-    setSaveError(null);
-    // Superseded once the pane closes or a newer read is asked for: its answer then neither
-    // replaces that read nor is announced.
-    const askedIn = visit.current;
-    const sameVisit = () => mounted.current && visit.current === askedIn;
-    const current = () => sameVisit() && keyNow.current === asked.key;
-    void bridge.invoke({ type: "setBotVoice", on, stamp: asked.stamp }).then(
-      (read) => {
-        if (!sameVisit()) return;
-        setPending((now) => (now === asked ? null : now));
-        if (!current()) return;
-        setVoice(read);
-        setReadsDone(asked.key);
-        if (read.status === "read") announce(`Bot voice ${read.on ? "on" : "off"}`);
-      },
-      (failure: unknown) => {
-        if (!sameVisit()) return;
-        setPending((now) => (now === asked ? null : now));
-        // A failure is this screen's while it is the latest save on the connection it was made
-        // on, even after a newer read: that read may predate what the gateway stored.
-        const on = shownOn.current;
-        if (
-          lastSave.current !== asked ||
-          on.gatewayId !== asked.stamp.gatewayId ||
-          on.target !== asked.stamp.target
-        )
-          return;
-        // Refused, or the answer was lost: either way, what the gateway holds is read back.
-        setSaveError({
-          message: failure instanceof Error ? failure.message : String(failure),
-          stamp: asked.stamp,
-          wanted,
-        });
-        setReads((n) => n + 1);
-      },
-    );
-  };
-  const view = (part: "row" | "page"): ReactNode => {
-    const retry = (
-      <div className="b-actions">
-        <button type="button" className="button" onClick={() => setReads((n) => n + 1)}>
-          Try again
-        </button>
-      </div>
-    );
-
-    // General's row when there is no switch to offer: the state in a word, opening the page.
-    const openRow = (value: string) => (
-      <OpenRow
-        name="Bot voice"
-        value={value}
-        line={VOICE_LINE}
-        page="voice"
-        onOpen={onOpen}
-        testId="bot-voice-row"
-      />
-    );
-    // A read that failed: its line on the row, with Try again, as on the page.
-    const readFailedRow = (words: string) => (
-      <div className="b-row" data-testid="bot-voice-row">
-        <span className="b-row-main">
-          <button
-            type="button"
-            className="settings-row-name"
-            data-page="voice"
-            aria-label="Bot voice details"
-            onClick={onOpen}
-          >
-            <span>Bot voice</span>
-            <ChevronIcon />
-          </button>
-          <small data-testid="bot-voice-line" role="alert">
-            {words}
-          </small>
-        </span>
-        <button
-          type="button"
-          className="button"
-          data-size="sm"
-          onClick={() => setReads((n) => n + 1)}
-        >
-          Try again
-        </button>
-      </div>
-    );
-    if (!voice && part === "row")
-      return error
-        ? readFailedRow("Couldn't read it from the gateway")
-        : openRow(connected ? "Reading…" : "Not connected");
-    if (!voice)
-      return error ? (
-        <div className="b-note" data-tone="danger" role="alert" data-testid="bot-voice">
-          <div>
-            <p>Couldn't read the bots' voice setting. {error}</p>
-            {retry}
-          </div>
-        </div>
-      ) : (
-        <p className="b-hint" data-testid="bot-voice">
-          {connected
-            ? "Reading the bots' voice setting from the gateway…"
-            : "The bots' voice setting is read once Clawtrate is connected."}
-        </p>
-      );
-
-    // A gateway that doesn't say which gateway it is: a change can't be tied to it, so none is offered.
-    if (stored?.stamp.gatewayId === null && connected && fresh && part === "row")
-      return openRow("Not available");
-    if (stored?.stamp.gatewayId === null && connected && fresh)
-      return (
-        <div className="b-note" data-tone="warn" data-testid="bot-voice">
-          <div>
-            <p data-testid="bot-voice-unidentified">
-              The gateway didn't say which gateway it is, so Clawtrate can't tie a change to it. Bot
-              voice isn't available on this connection.
-            </p>
-            {retry}
-          </div>
-        </div>
-      );
-
-    // Whether what follows is the gateway's latest answer, for every kind of answer.
-    const freshness = confirmed ? null : (
-      <div data-testid="bot-voice-freshness">
-        {!connected ? (
-          <p className="b-hint">Not connected. This is what the gateway said when last read.</p>
-        ) : error ? (
-          <>
-            <div className="form-error" role="alert">
-              Couldn't read the setting again. {error} This is what the gateway said when last read.
-            </div>
-            {retry}
-          </>
-        ) : (
-          <p className="b-hint">Checking with the gateway. This is what it said when last read.</p>
-        )}
-      </div>
-    );
-
-    // No plugin, or a refusal from a gateway that lists no methods, which is how one without it
-    // answers: nothing to show.
-    if (voice.status === "missing" || (voice.status === "refused" && voice.advertised === null))
-      return null;
-    if (voice.status === "refused" && part === "row") return openRow("Not available");
-    if (voice.status === "refused")
-      return (
-        <div className="bot-voice" data-testid="bot-voice" data-confirmed={confirmed}>
-          {freshness}
-          <div className="b-note" data-tone="warn">
-            <div>
-              <p data-testid="bot-voice-refused">
-                The gateway has Clawtrate's voice plugin, but it won't show this connection the
-                setting. The plugin on the gateway may be a different version from the one this
-                Clawtrate works with. The gateway said: {voice.message}
-              </p>
-            </div>
-          </div>
-        </div>
-      );
-    const onOff = voice.on ? "On" : "Off";
-    const settings = voice.hookSettings;
-    if (part === "row") {
-      // One grey line at most: what keeps the switch from mattering, or from being pressed.
-      // A refused change: the switch stays as the gateway holds it, and the row says so.
-      if (error && connected) return readFailedRow("Couldn't check it again");
-      // A failed save: "Not changed" once a read after it shows the old value; nothing if it shows
-      // the new one, which the gateway stored; until then, what any unconfirmed value says.
-      const notChanged =
-        saveError !== null && confirmed && failedSave !== null && voice.on !== failedSave.wanted;
-      const line = notChanged
-        ? `Not changed. ${saveError}`
-        : saveError !== null && confirmed
-          ? null
-          : !confirmed
-            ? connected
-              ? "Checking with the gateway…"
-              : "Not connected"
-            : voice.hook !== "allowed"
-              ? "The gateway's config blocks it"
-              : !canWrite
-                ? "Changing it needs write access"
-                : VOICE_LINE;
-      return (
-        <div className="b-row" data-testid="bot-voice-row">
-          <span className="b-row-main">
-            <button
-              type="button"
-              className="settings-row-name"
-              data-page="voice"
-              aria-label="Bot voice details"
-              onClick={onOpen}
-            >
-              <span id="bot-voice-label">Bot voice</span>
-              <ChevronIcon />
-            </button>
-            {line && (
-              <small data-testid="bot-voice-line" role={notChanged ? "alert" : undefined}>
-                {line}
-              </small>
-            )}
-          </span>
-          <button
-            type="button"
-            className="b-switch"
-            role="switch"
-            aria-checked={voice.on}
-            aria-labelledby="bot-voice-label"
-            aria-busy={saving || undefined}
-            aria-disabled={saving || undefined}
-            disabled={!canWrite || !confirmed}
-            data-testid="bot-voice-switch"
-            onClick={() => {
-              if (!saving) change(!voice.on, voice.stamp);
-            }}
-          />
-        </div>
-      );
-    }
-    return (
-      <div className="bot-voice" data-testid="bot-voice" data-confirmed={confirmed}>
-        <div className="facts">
-          <div className="b-row">
-            <span className="b-row-main">
-              <span>
-                <span id="bot-voice-label">Bot voice</span>
-                <InfoTip id="bot-voice-note" about="Bot voice" />
-              </span>
-              <small data-testid="bot-voice-state">
-                {confirmed
-                  ? `${onOff}, as the gateway reads it${voice.changedAt === null ? ", by default" : ""}.`
-                  : connected
-                    ? `${onOff} when last read. Checking with the gateway…`
-                    : `${onOff} when last read. Not connected, so it isn't confirmed.`}
-              </small>
-            </span>
-            <button
-              type="button"
-              className="b-switch"
-              role="switch"
-              aria-checked={voice.on}
-              aria-labelledby="bot-voice-label"
-              aria-describedby={canWrite ? "bot-voice-note" : "bot-voice-note bot-voice-write"}
-              aria-busy={saving || undefined}
-              // Unavailable while its own save is on its way, and still focused.
-              aria-disabled={saving || undefined}
-              disabled={!canWrite || !confirmed}
-              data-testid="bot-voice-switch"
-              onClick={() => {
-                if (!saving) change(!voice.on, voice.stamp);
-              }}
-            />
-          </div>
-        </div>
-        <InfoCard id="bot-voice-note">
-          While it&apos;s on, a voice guide is added to a bot&apos;s system prompt each time the
-          gateway runs the plugin&apos;s hook, if its config permits the hook. The guide asks the
-          bots to talk plainly and kindly, with no em dashes.
-        </InfoCard>
-        {/* Why the switch can't be pressed: status, so it stays in view. */}
-        {!canWrite && (
-          <p className="b-hint" id="bot-voice-write">
-            Changing it needs write access.
-          </p>
-        )}
-        <dl className="facts bot-voice-hook">
-          <div>
-            <dt>Prompt hook permitted</dt>
-            <dd data-testid="bot-voice-hook" className="b-wrap-value">
-              {!confirmed ? "Not confirmed yet." : voice.hook === "allowed" ? "Yes" : "No"}
-            </dd>
-          </div>
-        </dl>
-        <div className="b-actions bot-voice-limits">
-          <VoiceLink href={VOICE_LIMITS}>Where the guide doesn't reach</VoiceLink>
-        </div>
-        {confirmed && voice.hook !== "allowed" && (
-          <div className="b-note" data-tone="warn" data-testid="bot-voice-blocked">
-            <div>
-              <p>
-                The gateway's config doesn't permit the voice plugin's prompt hook, so the plugin
-                adds its guide to no bot's system prompt. Under{" "}
-                <code>plugins.entries.clawtrate-voice.hooks</code> both of these must permit it:
-              </p>
-              <ul>
-                <HookSetting
-                  name="allowConversationAccess"
-                  rule="must be true."
-                  permits={settings?.allowConversationAccess}
-                />
-                <HookSetting
-                  name="allowPromptInjection"
-                  rule="must not be false."
-                  permits={settings?.allowPromptInjection}
-                />
-              </ul>
-              <p>Then restart the gateway. Clawtrate doesn't change the gateway's config.</p>
-            </div>
-          </div>
-        )}
-        {saveError !== null && (
-          <div className="form-error" role="alert">
-            {saveError}
-          </div>
-        )}
-        {freshness}
-        <details className="b-disclosure" data-testid="bot-voice-guide">
-          <summary>
-            <ChevronIcon />
-            What the guide asks the bots to do
-          </summary>
-          <div className="b-disclosure-body">
-            <pre className="bot-voice-guide">{voice.guide}</pre>
-          </div>
-        </details>
-      </div>
-    );
-  };
-  return { row: view("row"), page: view("page") };
-}
-
-/**
- * General's Check-ins row: how many bots check in. Check-ins that can't be drawn fail on their
- * page, where the failure is said, never on General: the row then shows no value.
- */
-function checkInsValue(...args: Parameters<typeof checkInsCount>): string | null {
-  try {
-    return checkInsCount(...args);
-  } catch {
-    return null;
-  }
-}
-
 /** ⌘, opens on the section last shown, Accounts the first time. */
 const SHOWN_LAST = "settings-section";
-
-/** The gateway row's one action; what failed is said under the row. */
-function GatewayConnectionButton({
-  action,
-  onFailed,
-}: {
-  action: "retry" | "suspend";
-  onFailed: (failure: string | null) => void;
-}) {
-  const send = useCommand();
-  const reconnect = action === "retry";
-  const apply = () => {
-    onFailed(null);
-    void send({ type: action }).then(
-      () => onFailed(null),
-      () =>
-        onFailed(
-          reconnect
-            ? "Could not reconnect to this gateway."
-            : "Could not disconnect from this gateway.",
-        ),
-    );
-  };
-  return (
-    <button
-      type="button"
-      className="button"
-      data-size="sm"
-      data-variant={reconnect ? "primary" : undefined}
-      onClick={apply}
-    >
-      {reconnect ? "Reconnect" : "Disconnect"}
-    </button>
-  );
-}
 
 export function Settings({
   connection,
   info,
   accounts,
-  checkIns,
   bots,
   waitingMessages,
   initialSection,
+  initialAccount = null,
+  initialMachine = null,
   atOpenClaw = false,
   updateReading,
   onClose,
-  onOpenRoutines = null,
   onOpenBot = null,
 }: {
   connection: ConnectionState;
   info: HostInfo;
   accounts: AccountsState;
-  checkIns: CheckInsState | undefined;
   bots: readonly Bot[];
   waitingMessages: string;
   /** The section to open on; otherwise the one shown last. */
   initialSection: Section | null;
+  /** With `initialSection` "accounts": the subscription whose page it opens on. */
+  initialAccount?: string | null;
+  /** With `initialSection` "gateway": the machine whose page it opens on. */
+  initialMachine?: Machine["kind"] | null;
   /** With `initialSection` "updates": open at its OpenClaw section, with focus on its heading. */
   atOpenClaw?: boolean;
   updateReading: ReturnType<typeof useDesktopUpdateSnapshot>;
   onClose: () => void;
-  /** Closes Settings and opens a bot's routines; null when the shell isn't shown. */
-  onOpenRoutines?: ((botId: string) => void) | null;
   /** Closes Settings and opens a bot's own conversation; null when the shell isn't shown. */
   onOpenBot?: ((botId: string) => void) | null;
 }) {
-  const send = useCommand();
   const dialogRef = useRef<HTMLDivElement>(null);
   const engine = connection.engine === true;
   const [chosenSection, setSectionState] = useState<Section>(
@@ -1144,7 +420,18 @@ export function Settings({
   const [pane, setPane] = useState<"nav" | "section">(initialSection ? "section" : "nav");
   const narrow = useNarrow();
   const sectionShown = pane === "section" || !narrow;
-  const [announcer, announce] = useAnnouncer();
+  const [announcer, announceHere] = useAnnouncer();
+  // The line belongs to the machine verified now (#2701): a confirmed switch empties it, saying
+  // nothing, and nothing asked for on a machine before (an answer late, or its frame) says, empties
+  // or replaces anything after, even back on the same machine.
+  const [switches, setSwitches] = useState(0);
+  const stillOn = useMachineChange(useLastVerified(connection), () => setSwitches((n) => n + 1));
+  useLayoutEffect(() => {
+    if (switches > 0) announceHere("");
+  }, [switches, announceHere]);
+  const announce = (text: string) => {
+    if (stillOn()) announceHere(text, stillOn);
+  };
   const setSection = (next: Section) => {
     remember(SHOWN_LAST, next);
     // Focus the mounted heading during navigation, before the next key can reach a control.
@@ -1168,70 +455,7 @@ export function Settings({
       dialogRef.current?.querySelector<HTMLElement>("#b-section-title")
     )?.focus();
   };
-  const { forget, failure: forgetProblem } = useForget();
-  const [connectionFailure, setConnectionFailure] = useState<{
-    url: string | null;
-    text: string;
-  } | null>(null);
-  const stageThisComputer = useContext(ThisComputerStage);
-  const updateLine = useUpdateLinkLine();
-  const gatewayUrl = connection.gatewayUrl;
   const state = gatewayState(connection);
-  const problem = gatewayProblem(connection);
-  const { action: rowAction, words: rowState } = gatewayRow(connection);
-  const deviceName =
-    info.deviceName ?? (info.kind === "desktop" ? "Clawtrate Desktop" : "Clawtrate Web");
-  // Re-pair (F-456): ask the gateway's owner for this device's interactive access. The old
-  // authorization keeps working until they approve; then the new one replaces it.
-  const upgrade = connection.upgrade;
-  const holdsAll =
-    connection.status === "connected" &&
-    INTERACTIVE_SCOPES.every((scope) => scopeSatisfied(connection.scopes, scope));
-  const rePairing = upgrade.status === "requesting" || upgrade.status === "pending";
-  // A full pairing's grant is the gateway's limit: nothing asks for more (setup-effortless.md §2).
-  const canRePair =
-    !info.readOnly &&
-    connection.status === "connected" &&
-    !holdsAll &&
-    !rePairing &&
-    !connection.fullPairing;
-  const missing = notGranted(connection);
-  const narrower =
-    missing.length > 0
-      ? `OpenClaw granted less than full control. Not granted: ${missing.join(", ")}. This device keeps what was granted.`
-      : null;
-  const access =
-    connection.status === "connected" && (connection.fullPairing || connection.fullOffer !== null)
-      ? connection.fullPairing && missing.length === 0
-        ? "Full control"
-        : "Less than full control"
-      : null;
-  // Said once when a reconnect changes the access shown, not each render nor when Settings opens.
-  // What a connected gateway showed is kept across a disconnect, so the same grant after
-  // Reconnect says nothing; another gateway, or one that shows no access, clears what was said.
-  const accessSaid = [access && `Access: ${access}.`, narrower].filter(Boolean).join(" ");
-  const gateway = connection.gatewayUrl;
-  const accessShown = useRef({ gateway, said: accessSaid });
-  useEffect(() => {
-    const shown = accessShown.current;
-    if (shown.gateway !== gateway) {
-      accessShown.current = { gateway, said: accessSaid };
-      announce("");
-      return;
-    }
-    if (connection.status !== "connected" || shown.said === accessSaid) return;
-    accessShown.current = { gateway, said: accessSaid };
-    announce(accessSaid);
-  }, [gateway, connection.status, accessSaid, announce]);
-  const rePairProblem =
-    upgrade.status === "rejected"
-      ? "The gateway's owner rejected the new pairing. This device keeps its earlier access."
-      : upgrade.status === "expired"
-        ? "The pairing request expired before it was approved. This device keeps its earlier access."
-        : upgrade.status === "error"
-          ? `Couldn't re-pair. ${upgrade.error ?? ""}`.trim()
-          : null;
-
   /** Settings › Updates' OpenClaw section, brought into view with focus on its heading. */
   const toOpenClaw = () => {
     const heading = dialogRef.current?.querySelector<HTMLElement>(`#${OPENCLAW_UPDATES_HEADING}`);
@@ -1246,19 +470,75 @@ export function Settings({
     toOpenClaw();
   };
 
+  // The heading, when it was the last to take the keyboard in Settings. On the engine's Providers, an
+  // update that swaps a subscription's page and the list (the subscription removed, or read in late)
+  // takes that heading away and leaves the keyboard nowhere: it goes to the new heading, once.
+  const headingHeld = useRef<HTMLElement | null>(null);
+  // A row of Providers' list, when it was the last to take the keyboard in Settings.
+  const rowHeld = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    const took = (target: EventTarget | null) => {
+      rowHeld.current =
+        target instanceof HTMLElement && target.matches("button.b-choice[data-account]")
+          ? target
+          : null;
+      headingHeld.current =
+        target instanceof HTMLElement && target.id === "b-section-title" ? target : null;
+    };
+    // Focus already taken inside it as it opened counts too.
+    if (dialog?.contains(document.activeElement)) took(document.activeElement);
+    const onFocus = (event: FocusEvent) => took(event.target);
+    dialog?.addEventListener("focusin", onFocus);
+    return () => dialog?.removeEventListener("focusin", onFocus);
+  }, []);
+  useEffect(() => {
+    const was = headingHeld.current;
+    if (!was || was.isConnected || !engine || section !== "accounts") return;
+    headingHeld.current = null;
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    dialogRef.current?.querySelector<HTMLElement>("#b-section-title")?.focus();
+  });
+  // On the engine's Providers, an update that removes the list's row with the keyboard (its
+  // subscription removed) leaves the keyboard nowhere: it goes to the Close on screen, once. Only
+  // that row: every other section's moves, and its own "nothing takes focus", stay as they are. A
+  // press that took the row away (opening its page) gives the keyboard on the next frame: this
+  // waits that frame, and acts only if the keyboard is still nowhere.
+  const rowFrame = useRef(0);
+  useEffect(
+    () => () => {
+      if (rowFrame.current) cancelAnimationFrame(rowFrame.current);
+    },
+    [],
+  );
+  useEffect(() => {
+    const was = rowHeld.current;
+    if (!was || was.isConnected || !engine || section !== "accounts") return;
+    rowHeld.current = null;
+    if (rowFrame.current) cancelAnimationFrame(rowFrame.current);
+    rowFrame.current = requestAnimationFrame(() => {
+      rowFrame.current = 0;
+      if (document.activeElement !== null && document.activeElement !== document.body) return;
+      visibleClose(dialogRef.current)?.focus();
+    });
+  });
+
   useEffect(() => {
     const dialog = dialogRef.current;
     if (atOpenClaw && toOpenClaw()) return;
-    const close = [...(dialog?.querySelectorAll<HTMLElement>(".settings-close") ?? [])].find(
-      (each) => each.getClientRects().length > 0,
-    );
-    close?.focus();
+    // Opened on a subscription's own page (View in Providers) or a machine's page: on its heading.
+    const opened =
+      (initialAccount !== null && section === "accounts") ||
+      (initialMachine !== null && section === "gateway")
+        ? dialog?.querySelector<HTMLElement>("#b-section-title")
+        : null;
+    if (opened) return void opened.focus();
+    visibleClose(dialog)?.focus();
     // On open only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // An action replaces its own button (Disconnect gives way to Reconnect, and
-  // back), which drops focus out of the dialog. Put it on the action that took
+  // An action that replaces its own button drops focus out of the dialog. Put it on the action that took
   // its place, or on Close, so focus and Escape stay in the dialog.
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -1310,8 +590,10 @@ export function Settings({
   );
 
   const accountsSection = useAccountsSection({
-    refreshOnOpen: section !== "updates",
-    shown: section === "accounts",
+    // On the engine, Providers stands in this section's place and looks at the agents itself, once
+    // each time it is opened: this section's own look on opening and its finder ask nothing more.
+    refreshOnOpen: section !== "updates" && !(engine && section === "accounts"),
+    shown: section === "accounts" && !engine,
     accounts,
     bots,
     connection,
@@ -1327,6 +609,7 @@ export function Settings({
     announce,
     toNav,
     shown: section === "accounts",
+    initialShown: initialAccount,
     onClose,
   });
   const showGatewayBot = useClawtrateState().showGatewayBot === true;
@@ -1336,27 +619,10 @@ export function Settings({
     connection,
     info,
     announce,
-    allShown: section === "gateway" && page === "openclaw",
+    // All OpenClaw settings was the Gateway's page, which is gone.
+    allShown: false,
     showGatewayBot,
   });
-  const botVoice = useBotVoice({
-    canWrite: connection.canWrite && !info.readOnly,
-    announce,
-    // Only while General or its page is on screen: on a phone, the section list ends the visit.
-    shown: !engine && sectionShown && section === "general" && (page === null || page === "voice"),
-    onOpen: () => openPage("voice"),
-  });
-  // Bot voice opened, then the read says the gateway has no plugin: the page would be empty, so
-  // it goes back to General, where the row is gone too.
-  const [wentBack, setWentBack] = useState(0);
-  if (section === "general" && page === "voice" && botVoice.page === null) {
-    setPageState(null);
-    setWentBack((n) => n + 1);
-  }
-  useEffect(() => {
-    if (wentBack > 0) dialogRef.current?.querySelector<HTMLElement>("#b-section-title")?.focus();
-  }, [wentBack]);
-  const t3Word = useT3CodeWord(connection, !engine && section === "gateway" && page === null);
   const usageSection = useUsageSection({
     bots,
     connection,
@@ -1373,24 +639,6 @@ export function Settings({
     announce,
     toNav,
   });
-  const checkInsSection = useCheckInsSection({
-    active: section === "general" && page === "checkins",
-    checkIns,
-    bots,
-    connection,
-    info,
-    announce,
-    toNav,
-    openRoutines: onOpenRoutines,
-  });
-  const skillsSection = useSkillsSection({
-    active: section === "general" && page === "skills",
-    connection,
-    info,
-    announce,
-    toNav,
-  });
-
   const pageBack = (
     <button
       type="button"
@@ -1402,262 +650,12 @@ export function Settings({
       <BackIcon />
     </button>
   );
-  // The Gateway's first level as cards under their labels: this gateway (its state, Details, and
-  // its actions), a phone, the services it connects, and its own settings; a device asking and a
-  // failed connection, which are tasks, under the first card.
-  const gatewayName = gatewayRowName(connection);
-  // Connect a phone (F-506): only on a host that makes codes, for a device with admin.
-  const phoneCard = phoneOffered(info, connection) && (
-    <>
-      <h4 className="b-group">Phone</h4>
-      <div className="facts settings-card">
-        <ConnectPhoneButton />
-      </div>
-    </>
-  );
+  // The Gateway's first level: the devices asking for approval.
   const gatewayPane = (
     <div className="settings-cards">
-      <h4 className="b-group">This gateway</h4>
-      <div className="facts settings-card">
-        <div className="settings-card-row settings-gateway-row">
-          <span className="settings-card-text">
-            <span className="settings-card-title" title={gatewayName}>
-              {gatewayName}
-            </span>
-          </span>
-          <span className="settings-state" data-testid="gateway-state">
-            <span className="status-dot" data-status={dot} aria-hidden="true" />
-            {rowState}
-          </span>
-          <button
-            type="button"
-            className="settings-card-open settings-card-more"
-            data-page="details"
-            onClick={() => openPage("details")}
-          >
-            Details
-            <ChevronIcon />
-          </button>
-        </div>
-        {gatewayUrl && (
-          <div className="settings-card-row">
-            <span className="settings-card-text">
-              <span className="settings-card-title" id="use-another-title">
-                Use another gateway
-              </span>
-              <small>The gateway keeps this device&apos;s pairing while you are away.</small>
-            </span>
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              aria-describedby="use-another-title"
-              onClick={() => {
-                // Settings stays open until the gateway is forgotten, to say if it was not.
-                void forget(gatewayUrl).then((forgotten) => {
-                  if (forgotten) onClose();
-                });
-              }}
-            >
-              Switch
-            </button>
-          </div>
-        )}
-        {gatewayUrl && thisComputerWayOn(connection, info) && (
-          <OpenRow
-            name="Use This computer"
-            onOpen={() => {
-              // A staged look on this computer, on the connection screen: this gateway stays
-              // saved and selected until a Connect there replaces it, and Back returns here.
-              onClose();
-              void thisComputer(send, stageThisComputer ?? (() => {}));
-            }}
-          />
-        )}
-        {rowAction && (
-          <div className="settings-card-row">
-            <span className="settings-card-text">
-              <span className="settings-card-title">
-                {rowAction === "retry" ? "Reconnect" : "Disconnect"}
-              </span>
-              {rowAction === "suspend" && <small>Stop using this gateway on this device.</small>}
-            </span>
-            <span className="settings-actions">
-              <GatewayConnectionButton
-                action={rowAction}
-                onFailed={(text) =>
-                  setConnectionFailure(text === null ? null : { url: gatewayUrl, text })
-                }
-              />
-            </span>
-          </div>
-        )}
-      </div>
-      {/* Under the card, so its "i" and the card after it are next to each other for the keyboard. */}
-      {gatewayUrl && asksReadAtPlain(connection, info) && (
-        <AsksReadNote id="asks-read-settings" line={ASKS_READ_LINE} url={gatewayUrl} fullControl />
-      )}
-      {connectionFailure?.url === gatewayUrl && (
-        <div className="form-error" role="alert">
-          {connectionFailure.text}
-        </div>
-      )}
-      {problem && (
-        <div className="form-error" role="alert" data-testid="gateway-problem">
-          <strong>{problem.title}</strong>
-          {problem.message}
-        </div>
-      )}
-      {forgetProblem && (
-        <div className="form-error" role="alert" data-testid="forget-problem">
-          {forgetProblem}
-        </div>
-      )}
       {/* Devices waiting for approval (setup-effortless.md §5). */}
       <DeviceRequestsList />
-      {phoneCard}
-      {/* T3 Code, which only the gateway talks to (bots.md section 16). */}
-      {t3Word !== null && (
-        <>
-          <h4 className="b-group">Connected services</h4>
-          <div className="facts settings-card">
-            <T3CodeRow state={t3Word} onOpen={() => openPage("t3")} />
-          </div>
-        </>
-      )}
-      {/* The OpenClaw Clawtrate set up on this Mac, by the host's record (F-514). */}
-      <RemoveOpenClaw info={info} onRemoved={onClose} />
-      <h4 className="b-group">Advanced</h4>
-      <div className="facts settings-card">
-        <div>
-          <button
-            type="button"
-            className="b-open settings-card-row"
-            data-page="openclaw"
-            aria-labelledby="openclaw-row-title"
-            aria-describedby="openclaw-row-line"
-            onClick={() => openPage("openclaw")}
-          >
-            <span className="settings-card-text">
-              <span className="settings-card-title" id="openclaw-row-title">
-                {OPENCLAW_SETTINGS_NAME}
-              </span>
-              <small id="openclaw-row-line">
-                Everything the gateway has, for changes Clawtrate doesn&apos;t cover.
-              </small>
-            </span>
-            <span className="settings-card-open" aria-hidden="true">
-              Open
-              <ChevronIcon />
-            </span>
-          </button>
-        </div>
-      </div>
     </div>
-  );
-
-  // Details: everything else about the connection, for when it is asked for.
-  const detailsPane = (
-    <>
-      <dl className="facts" data-testid="gateway-facts">
-        <div>
-          <dt>Address</dt>
-          <dd title={connection.gatewayUrl ?? undefined}>{connection.gatewayUrl ?? "None yet"}</dd>
-        </div>
-        <div>
-          <dt>This device</dt>
-          <dd>
-            {deviceName}
-            {connection.deviceId ? ` · ${connection.deviceId.slice(0, 8)}` : ""}
-          </dd>
-        </div>
-        <div>
-          <dt>Granted scopes</dt>
-          <dd data-testid="granted-scopes" className="b-wrap-value">
-            {connection.status === "connected" && connection.scopes.length > 0
-              ? connection.scopes.join(", ")
-              : "None while not connected"}
-          </dd>
-        </div>
-        {connection.status === "connected" &&
-          (connection.fullPairing || connection.fullOffer !== null) && (
-            <div>
-              <dt>Access</dt>
-              <dd data-testid="gateway-access">{access}</dd>
-            </div>
-          )}
-        {connection.serverVersion && (
-          <div>
-            <dt>Gateway</dt>
-            <dd>
-              OpenClaw {connection.serverVersion}
-              {connection.protocol !== null ? ` · protocol ${connection.protocol}` : ""}
-            </dd>
-          </div>
-        )}
-      </dl>
-      {/* A newer OpenClaw, or its update under way: the line, and where it is made (#590). */}
-      {updateLine && <UpdateOpenClawLink line={updateLine} where="gateway" />}
-      {missing.length > 0 && (
-        <p className="settings-note" data-testid="narrower-grant">
-          {narrower}
-        </p>
-      )}
-      {/* The one-time offer stays here once answered (setup-effortless.md §6). */}
-      {!info.readOnly &&
-        connection.status === "connected" &&
-        connection.fullOffer !== null &&
-        connection.gatewayId !== null && <FullControlAsk connection={connection} />}
-      {/* The owner's decision on the full-control request shows whatever this device holds. */}
-      {!info.readOnly && rePairProblem && (!holdsAll || isFullRequest(connection)) && (
-        <div className="form-error" role="alert" data-testid="repair-problem">
-          {rePairProblem}
-        </div>
-      )}
-      {!info.readOnly && connection.status === "connected" && rePairing && (
-        <div className="settings-repair" data-testid="repair-pending">
-          <p>
-            Waiting for the gateway's owner to approve this device's new pairing. It changes by
-            itself once they approve or reject it; until then this device keeps its earlier access.
-          </p>
-          {upgrade.approveCommand && (
-            <CommandLine command={upgrade.approveCommand} label="Copy approve command" />
-          )}
-          {upgrade.requestId && (
-            <div className="access-id">
-              <span className="mono">Request {upgrade.requestId.slice(0, 8)}</span>
-              <CopyValue value={upgrade.requestId} label="Copy request id" />
-            </div>
-          )}
-        </div>
-      )}
-      {canRePair && (
-        <div className="settings-repair-actions">
-          <button
-            type="button"
-            className="button"
-            data-size="sm"
-            onClick={() => void send({ type: "requestAccess" }).catch(() => {})}
-          >
-            Re-pair
-          </button>
-        </div>
-      )}
-      {connection.gatewayUrl && (
-        <p className="settings-note">
-          {gatewayTitle(connection)} keeps this device's pairing while it is disconnected.{" "}
-          {connection.fullPairing
-            ? ""
-            : connection.canAdmin
-              ? "This device holds admin access, which it asked for to change bots and accounts."
-              : holdsAll
-                ? "This device can send, stop and answer."
-                : info.readOnly
-                  ? "This device asks for read access only."
-                  : "This device reads. Re-pair to ask for sending, stopping and answering."}
-        </p>
-      )}
-    </>
   );
 
   // On the engine this section is Machines: where the bots live, the other machines, and phones.
@@ -1667,46 +665,20 @@ export function Settings({
     hereState: (
       <span className="settings-state" data-testid="gateway-state">
         <span className="status-dot" data-status={dot} aria-hidden="true" />
-        {connection.status === "connected" ? "Running" : rowState}
+        {connection.status === "connected" ? "Running" : gatewayWords(connection)}
       </span>
     ),
     toNav,
     onClose,
+    announce,
+    initialMachine,
   });
 
   const sectionView = (): SectionView => {
     if (page !== null) {
       const title = SETTINGS_PAGES[page][1];
       const shown =
-        page === "models"
-          ? openClawPages.models
-          : page === "openclaw"
-            ? openClawPages.all
-            : page === "checkins"
-              ? checkInsSection
-              : page === "skills"
-                ? skillsSection
-                : page === "otherchats"
-                  ? { body: <OtherChatsPane announce={announce} />, foot: null }
-                  : page === "voice"
-                    ? {
-                        body: botVoice.page,
-                        foot: null,
-                      }
-                    : page === "t3"
-                      ? {
-                          body: (
-                            <T3CodeConnect
-                              connection={connection}
-                              info={info}
-                              announce={announce}
-                            />
-                          ),
-                          foot: null,
-                        }
-                      : page === "credits"
-                        ? { body: <CreditsPane />, foot: null }
-                        : { body: detailsPane, foot: null };
+        page === "models" ? openClawPages.models : { body: <CreditsPane />, foot: null };
       return { title, back: pageBack, body: shown.body, foot: shown.foot };
     }
     switch (section) {
@@ -1749,35 +721,6 @@ export function Settings({
                 <ShownSwitches announce={announce} />
                 <TurnLimitRow announce={announce} />
               </div>
-              {/* None of these rows is the engine's, whose check-ins are its routines. */}
-              {!engine && (
-                <>
-                  <h4 className="b-group">Bots</h4>
-                  <div className="facts settings-card">
-                    <OpenRow
-                      name={SETTINGS_PAGES.otherchats[1]}
-                      line="Chats from channels and from other tools."
-                      page="otherchats"
-                      onOpen={() => openPage("otherchats")}
-                    />
-                    {botVoice.row}
-                    <OpenRow
-                      name={SETTINGS_PAGES.checkins[1]}
-                      value={checkInsValue(checkIns, bots)}
-                      line="Bots check in on a schedule."
-                      page="checkins"
-                      onOpen={() => openPage("checkins")}
-                    />
-                    <OpenRow
-                      name={SETTINGS_PAGES.skills[1]}
-                      line="Your gateway skill library, and importing SKILL.md files."
-                      page="skills"
-                      onOpen={() => openPage("skills")}
-                    />
-                  </div>
-                  <BotGuidesPane canWrite={connection.canAdmin && !info.readOnly} />
-                </>
-              )}
               <QuietHoursRow announce={announce} />
             </div>
           ),

@@ -1455,25 +1455,28 @@ export function fileMarks(transcript: Pick<Transcript, "runs">): Map<string, Fil
   return marks;
 }
 
-/** The latest time a command started in the task, or null when none has. */
-export function lastCommandAt(transcript: Pick<Transcript, "runs">): number | null {
-  let latest: number | null = null;
+/**
+ * Whether the task ran a command after `checkedAt` (section 9, F-448): one still running, or one
+ * that ended after it. Null when a command carries no time and none is known to be later: a step
+ * an engine kept before it timed its work items has none.
+ */
+export function commandsSince(
+  transcript: Pick<Transcript, "runs">,
+  checkedAt: number,
+): boolean | null {
+  let unknown = false;
   for (const run of transcript.runs) {
     for (const step of run.steps) {
       // The gateway's mark on a command, as the cards read it; history keeps no mark, so the name too.
       if (step.kind !== "tool" || !(step.commandBearing === true || isCommandTool(step.toolName)))
         continue;
-      const at = step.startedAt ?? step.endedAt;
-      if (at !== null && (latest === null || at > latest)) latest = at;
+      if (step.status === "running") return true;
+      const at = step.endedAt ?? step.startedAt;
+      if (at === null) unknown = true;
+      else if (at > checkedAt) return true;
     }
   }
-  return latest;
-}
-
-/** Whether the task ran a command after `checkedAt` (section 9, F-448). */
-export function commandsSince(transcript: Pick<Transcript, "runs">, checkedAt: number): boolean {
-  const at = lastCommandAt(transcript);
-  return at !== null && at > checkedAt;
+  return unknown ? null : false;
 }
 
 /**

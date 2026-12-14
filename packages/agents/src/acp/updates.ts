@@ -1,0 +1,154 @@
+// What the agent's `session/update` notifications become inside one turn: its words as messages,
+// cut into a new message around each tool call, its thinking, and its tool calls as work items.
+
+import type {
+  AgentEvent,
+  ChangedFile,
+  MessageEvent,
+  WorkItemEvent,
+  WorkItemKind,
+  WorkItemStatus,
+} from "../adapter.ts";
+import { cleanText } from "../text.ts";
+import { isRecord, text } from "./protocol.ts";
+
+/** The longest title a work item shows. */
+export const WORK_TITLE_MAX_CHARS = 200;
+
+const KINDS: Readonly<Record<string, WorkItemKind>> = {
+  execute: "command",
+  edit: "file_change",
+  delete: "file_change",
+  move: "file_change",
+  search: "search",
+  fetch: "search",
+  think: "thinking",
+};
+
+const status = (value: unknown): WorkItemStatus | undefined =>
+  value === "completed"
+    ? "completed"
+    : value === "failed"
+      ? "failed"
+      : value === "pending" || value === "in_progress"
+        ? "running"
+        : undefined;
+
+function changes(kind: WorkItemKind, locations: unknown): ChangedFile[] | undefined {
+  if (kind !== "file_change" || !Array.isArray(locations)) return undefined;
+  const paths = locations.flatMap(
+    (location) => text(isRecord(location) ? location.path : undefined) ?? [],
+  );
+  return paths.length === 0 ? undefined : paths.map((path) => ({ path, kind: "changed" }));
+}
+
+/** One turn's view of the agent's updates. */
+export class TurnUpdates {
+  readonly #turnId: string;
+  #messages = 0;
+  #message: MessageEvent | null = null;
+  #thought: WorkItemEvent | null = null;
+  #thoughts = 0;
+  readonly #tools = new Map<string, WorkItemEvent>();
+
+  constructor(turnId: string) {
+    this.#turnId = turnId;
+  }
+
+  /** The events one update makes; none for one that is not about the turn's work. */
+  apply(update: unknown): AgentEvent[] {
+    if (!isRecord(update)) return [];
+    switch (update.sessionUpdate) {
+      case "agent_message_chunk": {
+        const piece =
+          isRecord(update.content) && update.content.type === "text"
+            ? text(update.content.text)
+            : undefined;
+        if (piece === undefined || piece === "") return [];
+        const events = this.#closeThought();
+        const id = this.#message?.id ?? `${this.#turnId}:message:${++this.#messages}`;
+        const so = this.#message?.text ?? "";
+        this.#message = {
+          type: "message",
+          turnId: this.#turnId,
+          id,
+          text: so + piece,
+          streaming: true,
+        };
+        return [...events, this.#message];
+      }
+      case "agent_thought_chunk": {
+        const piece =
+          isRecord(update.content) && update.content.type === "text"
+            ? text(update.content.text)
+            : undefined;
+        if (piece === undefined || piece === "") return [];
+        const events = this.#closeMessage();
+        const id = this.#thought?.id ?? `${this.#turnId}:thinking:${++this.#thoughts}`;
+        const detail = (this.#thought?.detail ?? "") + piece;
+        this.#thought = {
+          type: "work_item",
+          turnId: this.#turnId,
+          id,
+          kind: "thinking",
+          status: "running",
+          title: "Thinking",
+          detail,
+        };
+        return [...events, this.#thought];
+      }
+      case "tool_call":
+      case "tool_call_update": {
+        const callId = text(update.toolCallId);
+        if (callId === undefined || callId === "") return [];
+        const events = [...this.#closeMessage(), ...this.#closeThought()];
+        // An update of a call never announced still shows, under what it says of itself.
+        const known = this.#tools.get(callId);
+        const kind = known?.kind ?? KINDS[text(update.kind) ?? ""] ?? "tool_call";
+        const title =
+          cleanText(text(update.title) ?? "", WORK_TITLE_MAX_CHARS) || known?.title || "Tool call";
+        const fileChanges = changes(kind, update.locations) ?? known?.changes;
+        const item: WorkItemEvent = {
+          type: "work_item",
+          turnId: this.#turnId,
+          id: `${this.#turnId}:tool:${callId}`,
+          kind,
+          status: status(update.status) ?? known?.status ?? "running",
+          title,
+          ...(update.rawInput !== undefined
+            ? { input: update.rawInput }
+            : known?.input !== undefined
+              ? { input: known.input }
+              : {}),
+          ...(fileChanges === undefined ? {} : { changes: fileChanges }),
+        };
+        const failedChanges =
+          item.status === "failed" && item.changes
+            ? { changes: item.changes.map((change) => ({ ...change, applied: false as const })) }
+            : {};
+        const shown = { ...item, ...failedChanges };
+        this.#tools.set(callId, shown);
+        return [...events, shown];
+      }
+      default:
+        return [];
+    }
+  }
+
+  /** What the turn's end closes as done: its last message and its thinking. */
+  finish(): AgentEvent[] {
+    return [...this.#closeMessage(), ...this.#closeThought()];
+  }
+
+  #closeMessage(): AgentEvent[] {
+    const message = this.#message;
+    this.#message = null;
+    return message === null ? [] : [{ ...message, streaming: false }];
+  }
+
+  #closeThought(): AgentEvent[] {
+    const thought = this.#thought;
+    this.#thought = null;
+    return thought === null ? [] : [{ ...thought, status: "completed" }];
+  }
+}

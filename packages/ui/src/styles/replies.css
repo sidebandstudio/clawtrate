@@ -1,0 +1,507 @@
+/* Short messages keep their bubble. A longer answer gets the measure of the
+   conversation, with room for a table, a visual and the document it explains. */
+.msg[data-role="assistant"]
+  .bubble:has(
+    .md[data-reply="long"],
+    .md[data-reply] > :is(h1, h2, h3, h4, h5, h6, ul, ol, blockquote, .table-wrap, .reply-code, hr),
+    .md[data-reply] > p + p,
+    .reply-path
+  ) {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  padding: 6px 0;
+  border-radius: 0;
+  background: transparent;
+  line-height: 1.62;
+}
+
+.md[data-reply] > :is(p, blockquote, ol, ul, .reply-code, .table-wrap):not(:last-child) {
+  margin-bottom: 0.86em;
+}
+
+.md[data-reply] > :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.25em 0 0.38em;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-strong);
+  line-height: 1.3;
+  text-wrap: balance;
+}
+
+.md[data-reply] > h1 {
+  font-size: 1.6em;
+}
+
+.md[data-reply] > h2 {
+  font-size: var(--text-title-sm);
+}
+
+.md[data-reply] > :first-child {
+  margin-top: 0;
+}
+
+.md[data-reply] li + li {
+  margin-top: 0.32em;
+}
+
+.md[data-reply] li > :last-child {
+  margin-bottom: 0;
+}
+
+.md[data-reply] mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--warn) 22%, transparent);
+  box-shadow: inset 0 -1px var(--warn-line);
+}
+
+.md[data-reply] kbd {
+  padding: 0.1em 0.35em;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--bg-raised);
+  font: 0.86em var(--font-mono);
+}
+
+.md[data-reply] > blockquote {
+  padding: 0.12em 0 0.12em 1em;
+  border-left: 3px solid var(--accent-line);
+  color: var(--text-muted);
+}
+
+.md[data-reply] > blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+.md[data-reply] hr {
+  margin: 1.25em 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.md[data-reply] .table-wrap {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.md[data-reply] .table-wrap table {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.md[data-reply] :is(th, td) {
+  padding: 8px 12px;
+}
+
+.md[data-reply] th {
+  background: var(--bg-bubble);
+}
+
+.md pre.md-plain {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+
+/* A bot's drawing and the app's controls have separate surfaces. */
+.md .reply-code[data-page] {
+  max-width: 100%;
+  overflow: hidden;
+  background: var(--bg-bubble);
+}
+
+.reply-code[data-page] .reply-code-head {
+  gap: 4px;
+  padding: 7px 8px 7px 14px;
+}
+
+.reply-code[data-page] .reply-code-name {
+  min-width: max-content;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+  color: var(--text);
+}
+
+.reply-code[data-page] .reply-code-copy {
+  width: 32px;
+  height: 32px;
+}
+
+.reply-code[data-page] .reply-code-views {
+  margin-right: 4px;
+  background: var(--bg-inset);
+}
+
+.reply-page {
+  height: clamp(250px, 36vh, 360px);
+}
+
+.reply-frame-slot,
+.reply-frame-host {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.reply-frame-note {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  padding: var(--space-4);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.md .reply-code-note {
+  margin: 0;
+  padding: 8px 14px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.reply-page-dialog {
+  width: min(1280px, 96vw);
+  max-width: none;
+  height: 92dvh;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  color: var(--text);
+  box-shadow: var(--shadow-pop);
+}
+
+.reply-page-dialog[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.reply-page-dialog::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+
+/* A path can never do what an attachment can. */
+.reply-file-link,
+.reply-path {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  max-width: 100%;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-md);
+  vertical-align: middle;
+}
+
+.reply-file-link {
+  padding: 3px 8px;
+  border: 0;
+  color: var(--accent);
+  background: var(--accent-soft);
+  cursor: pointer;
+}
+
+.reply-file-link bdi {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.reply-path {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-bubble);
+  line-height: 1.42;
+}
+
+p > .reply-path:only-child {
+  display: flex;
+}
+
+.reply-path-body {
+  display: flex;
+  flex: 1 1 10em;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.reply-path > svg,
+.reply-path-note {
+  color: var(--text-muted);
+}
+
+.reply-path-note {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+}
+
+.reply-path > .button {
+  margin-left: auto;
+}
+
+/* A document opens from anywhere on its row other than Save. */
+.bot-files .bot-file {
+  width: min(100%, 560px);
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--bg-bubble);
+}
+
+/* Keep a stack of attachments as compact as the file list. */
+.bot-files:has(> .bot-file ~ .bot-file) > .bot-file {
+  padding-block: 7px;
+}
+
+.bot-file .bot-file-open {
+  gap: 12px;
+  min-height: 52px;
+  margin: -6px 0 -6px -6px;
+  padding: 6px;
+}
+
+.bot-file-icon {
+  position: relative;
+  display: grid;
+  flex: none;
+  width: 36px;
+  height: 42px;
+  place-items: center;
+  color: var(--text-muted);
+}
+
+.bot-file-icon > svg {
+  width: 32px;
+  height: 32px;
+}
+
+.bot-file-icon[data-kind="word"] {
+  width: 30px;
+  height: 38px;
+  margin: 2px 4px;
+  border-radius: 4px;
+  background:
+    linear-gradient(45deg, transparent 85%, var(--bg-bubble) 85%),
+    repeating-linear-gradient(to bottom, #dae6fd 0 2px, transparent 2px 6px) 6px 11px / 17px 20px
+      no-repeat,
+    #f4f7ff;
+}
+
+.bot-file-icon[data-kind="word"] > svg {
+  display: none;
+}
+
+.bot-file-icon b {
+  position: absolute;
+  bottom: 3px;
+  left: -4px;
+  padding: 3px 4px;
+  border-radius: 4px;
+  font: 700 var(--text-md)/1 var(--font-ui);
+  color: white;
+  background: #2659ae;
+}
+
+.bot-file .bot-file-name {
+  font-size: var(--text-base);
+  font-weight: var(--weight-strong);
+}
+
+.bot-file-view {
+  flex: none;
+  color: var(--accent);
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+}
+
+.bot-file .bot-file-save {
+  flex: none;
+  gap: 6px;
+}
+
+@media (max-width: 520px) {
+  .bot-file .bot-file-save > svg {
+    display: none;
+  }
+}
+
+[data-input="touch"] .bot-file .bot-file-save,
+[data-input="touch"] .reply-path > .button {
+  min-height: var(--tap-min);
+}
+
+[data-input="touch"] .reply-code[data-page] .reply-code-copy {
+  width: var(--tap-min);
+  height: var(--tap-min);
+}
+
+@media (max-width: 520px) {
+  .reply-code[data-page] .reply-code-head {
+    flex-wrap: wrap;
+    gap: 0;
+    padding: 3px 4px 3px 10px;
+  }
+
+  .reply-code[data-page] .reply-code-views button {
+    padding: 0 8px;
+  }
+
+  .reply-page-dialog {
+    width: 100vw;
+    height: 100dvh;
+    border-radius: 0;
+  }
+}
+
+/* On the smallest phones give the controls a single row and the filename the space
+   used by the secondary label. The dialog and the control names keep their titles. */
+@media (max-width: 370px) {
+  .reply-code[data-page] > .reply-code-head > .reply-code-name,
+  .bot-file-view {
+    display: none;
+  }
+
+  .reply-code[data-page] .reply-code-views {
+    margin-right: auto;
+  }
+
+  .bot-file .bot-file-open {
+    gap: 8px;
+  }
+
+  .bot-file-open .bot-file-name {
+    color: var(--accent);
+  }
+}
+
+.reply-updates {
+  margin: var(--space-3) 0 var(--space-1);
+}
+
+.reply-updates > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: fit-content;
+  min-height: 30px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--text-muted);
+  font-size: var(--text-md);
+  border-radius: var(--radius-sm);
+}
+
+.reply-updates > summary::-webkit-details-marker {
+  display: none;
+}
+
+.reply-updates > summary:hover {
+  color: var(--text);
+}
+
+.reply-updates[open] > summary .icon {
+  transform: rotate(90deg);
+}
+
+.reply-updates[open] {
+  margin-bottom: var(--space-3);
+}
+
+[data-input="touch"] .reply-updates > summary {
+  min-height: var(--tap-min);
+}
+
+/* A published page sits on the conversation surface. The native dialog can
+   expand the live instance without detaching its frame or replaying the app. */
+.inline-delivery,
+.interactive-page,
+.interactive-sheet {
+  width: 100%;
+  min-width: 0;
+}
+.interactive-sheet {
+  position: static;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  max-width: none;
+  max-height: none;
+  color: var(--text);
+}
+.interactive-sheet:modal {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(1220px, calc(100% - 40px));
+  max-height: calc(100dvh - 40px);
+  padding: 0 24px 24px;
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--border);
+  border-radius: var(--radius-lg);
+  overscroll-behavior: contain;
+}
+.interactive-sheet::backdrop {
+  background: var(--bg-scrim);
+}
+.interactive-tools {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-height: 40px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+.interactive-sheet:modal .interactive-tools {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  min-height: 54px;
+  background: var(--bg);
+}
+.interactive-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  letter-spacing: normal;
+  font-weight: var(--weight-medium);
+  margin-right: auto;
+}
+.interactive-status {
+  overflow-wrap: anywhere;
+}
+.interactive-content {
+  display: grid;
+  min-width: 0;
+}
+.interactive-content iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  border: 0;
+}
+.interactive-wait {
+  place-self: center;
+  color: var(--text-muted);
+  font-size: var(--text-md);
+}
+@media (max-width: 620px) {
+  .interactive-sheet:modal {
+    width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    padding: env(safe-area-inset-top) 12px max(env(safe-area-inset-bottom), 12px);
+    border-radius: 0;
+  }
+  .interactive-tools .icon-button {
+    width: var(--tap-min);
+    height: var(--tap-min);
+  }
+}

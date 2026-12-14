@@ -409,7 +409,8 @@ function LineView({ line, open, sentence }: { line: ShownLine; open: boolean; se
   const tone = line.state.type === "word" ? line.state.tone : null;
   // At the largest sizes the state takes a line of its own, so the sentence keeps its room.
   const stack = stacked(fontScale);
-  const wholeReason = open ? line.uncut : undefined;
+  // Opened, the detail is whole: Readable leaves out a command the line shows (rule 16).
+  const whole = open ? (line.uncut ?? line.detail) : line.detail;
   const right = (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 }}>
       {state !== null && (
@@ -431,13 +432,18 @@ function LineView({ line, open, sentence }: { line: ShownLine; open: boolean; se
           testID="action-sentence"
           size={sentence}
           color="text-muted"
-          numberOfLines={2}
+          // Opened, a command shows whole: Readable leaves out the command the line shows.
+          numberOfLines={open && line.command !== undefined ? undefined : 2}
           style={{ flex: 1 }}
         >
           {line.verb}{" "}
           {line.working ? <WorkingMark /> : <KindIcon icon={line.icon} color={c["text-faint"]} />}
           {line.object ? (
-            <Txt size={sentence} weight="medium">
+            <Txt
+              size={sentence}
+              weight="medium"
+              style={line.command !== undefined ? { fontFamily: FONTS.mono } : undefined}
+            >
               {` ${line.object}`}
             </Txt>
           ) : null}
@@ -449,7 +455,7 @@ function LineView({ line, open, sentence }: { line: ShownLine; open: boolean; se
           testID="action-detail"
           size={S["text-md"]}
           color={line.detailTone === "danger" ? "danger" : "text-muted"}
-          numberOfLines={wholeReason === undefined ? 1 : undefined}
+          numberOfLines={open ? undefined : 1}
         >
           {line.detail ? (
             <Txt
@@ -457,7 +463,7 @@ function LineView({ line, open, sentence }: { line: ShownLine; open: boolean; se
               color={line.detailTone === "danger" ? "danger" : "text-muted"}
               style={line.mono ? { fontFamily: FONTS.mono } : undefined}
             >
-              {wholeReason ?? line.detail}
+              {whole}
             </Txt>
           ) : null}
           {line.exit ? (
@@ -536,16 +542,30 @@ export function ActionCard({
         readableShown(calls[0]!, ctx, cutByGateway(calls[0]!, cards.stepOf(first)?.step)),
       )
     : null;
-  const copyChoice = single
-    ? result && {
-        label: W.copyResult,
-        act: () =>
-          void copy(result.text, copiedWords("result", result.cut ? W.received : undefined)),
-      }
-    : {
-        label: W.copyList,
-        act: () => void copy(listToCopy(calls, ctx), copiedWords("list")),
-      };
+  const copyChoices = single
+    ? [
+        ...(result
+          ? [
+              {
+                name: "copy",
+                label: W.copyResult,
+                act: () =>
+                  void copy(
+                    result.text,
+                    copiedWords("result", result.cut ? W.received : undefined),
+                  ),
+              },
+            ]
+          : []),
+        ...commandChoice(line),
+      ]
+    : [
+        {
+          name: "copy",
+          label: W.copyList,
+          act: () => void copy(listToCopy(calls, ctx), copiedWords("list")),
+        },
+      ];
   // How many times the conversation had scrolled when the finger went down.
   const heldAt = useRef<number | null>(null);
   const hold = () => {
@@ -553,7 +573,7 @@ export function ActionCard({
     if (!held || heldAt.current !== held.scrolls()) return;
     held.sheet(
       row.text,
-      copyChoice ? [{ label: copyChoice.label, writes: false, act: copyChoice.act }] : [],
+      copyChoices.map(({ label, act }) => ({ label, writes: false, act })),
     );
   };
 
@@ -580,9 +600,9 @@ export function ActionCard({
         accessibilityLabel={open && line.uncut !== undefined ? undefined : row.spoken}
         accessibilityState={{ expanded: open }}
         accessibilityValue={open ? undefined : { text: W.collapsed }}
-        accessibilityActions={copyChoice ? [{ name: "copy", label: copyChoice.label }] : []}
+        accessibilityActions={copyChoices.map(({ name, label }) => ({ name, label }))}
         onAccessibilityAction={({ nativeEvent }: AccessibilityActionEvent) => {
-          if (nativeEvent.actionName === "copy") copyChoice?.act();
+          copyChoices.find((each) => each.name === nativeEvent.actionName)?.act();
         }}
         delayLongPress={HOLD_MS}
         onPressIn={() => {
@@ -614,6 +634,7 @@ export function ActionCard({
                 key={call.id}
                 call={call}
                 cards={cards}
+                held={held}
                 onDisclosureChange={onDisclosureChange}
               />
             ))
@@ -624,19 +645,37 @@ export function ActionCard({
   );
 }
 
+/** Copy command, where a line shows a command: Readable leaves it out, and the line isn't selectable. */
+function commandChoice(line: ShownLine) {
+  const { command } = line;
+  return command
+    ? [
+        {
+          name: "copyCommand",
+          label: W.copyCommand,
+          act: () => void copy(command, copiedWords("command")),
+        },
+      ]
+    : [];
+}
+
 /** A row inside an opened fold: the action in the singular, opening to its own detail (7.4). */
 function FoldRow({
   call,
   cards,
+  held,
   onDisclosureChange,
 }: {
   call: ActionCall;
   cards: ActionCards;
+  held: MessageEnv | null | undefined;
   onDisclosureChange: (open: boolean) => void;
 }) {
   const { c } = useTheme();
   const [open, setOpen] = useView<boolean>(cards.taskKey, viewKeys.call(call.id), false);
   const line = callLine(call, cards.ctx);
+  const choices = commandChoice(line);
+  const heldAt = useRef<number | null>(null);
   return (
     <View testID="action-row-item" style={{ gap: S["space-2"] }}>
       <Pressable
@@ -645,6 +684,22 @@ function FoldRow({
         accessibilityLabel={open && line.uncut !== undefined ? undefined : line.spoken}
         accessibilityState={{ expanded: open }}
         accessibilityValue={open ? undefined : { text: W.collapsed }}
+        accessibilityActions={choices.map(({ name, label }) => ({ name, label }))}
+        onAccessibilityAction={({ nativeEvent }: AccessibilityActionEvent) => {
+          choices.find((each) => each.name === nativeEvent.actionName)?.act();
+        }}
+        delayLongPress={HOLD_MS}
+        onPressIn={() => {
+          heldAt.current = held?.scrolls() ?? null;
+        }}
+        onLongPress={() => {
+          // The conversation moved under the finger, or there is nothing to copy: no sheet.
+          if (!held || heldAt.current !== held.scrolls() || choices.length === 0) return;
+          held.sheet(
+            [line.verb, line.object, line.detail].filter(Boolean).join(" "),
+            choices.map(({ label, act }) => ({ label, writes: false, act })),
+          );
+        }}
         onPress={() => {
           onDisclosureChange(!open);
           setOpen(!open);

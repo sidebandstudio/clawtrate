@@ -76,7 +76,7 @@ export function Search({
   onCancel: () => void;
   onOpen: (target: SearchTarget) => void;
 }) {
-  const { send, redact, redactExcerpt, handOver, client } = useRuntime();
+  const { send, redact, redactExcerpt, handOver, client, drafts } = useRuntime();
   const { c, scheme } = useTheme();
   const stack = stacked(useWindowDimensions().fontScale);
   const [search] = useState(() =>
@@ -164,6 +164,7 @@ export function Search({
   }, [covered]);
 
   const view = searchView({
+    ...(state.connection.engine && { drafts: drafts.list(state.connection.gatewayId) }),
     query,
     scope: now_.scope,
     state,

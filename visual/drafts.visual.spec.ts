@@ -1,7 +1,7 @@
 // A bot's draft for somewhere else, in the fixture mode: drawn as the thing it will be, the bot's
 // words around it outside the card; Copy copies the draft exactly; Discard folds it to one line,
 // which opens it again, and Bring back unfolds it. The marking's rules are in
-// packages/core/test/drafts.test.ts; the gateway's half is in e2e/drafts.spec.ts.
+// packages/core/test/drafts.test.ts.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 

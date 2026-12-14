@@ -10,15 +10,12 @@ import { describe, expect, it } from "vitest";
 import { toBase64 } from "../src/bytes.ts";
 import { utf8Length } from "../src/encoding.ts";
 import { isTooLargeToSave, MAX_CHAT_FILE_BYTES } from "../src/chat-files.ts";
-import { ClawtrateClient, CONNECTION_CHANGED, FILE_FROM_ANOTHER_GATEWAY } from "../src/client.ts";
+import { ClawtrateClient, FILE_FROM_ANOTHER_GATEWAY } from "../src/client.ts";
+import { CONNECTION_CHANGED } from "../src/failure-words.ts";
 import { createBridgeSession, parseBridgeCommand } from "../src/bridge.ts";
 import type { HttpFetch, HttpResponseLike } from "../src/host.ts";
-import {
-  cleanFileName,
-  mapHistory,
-  MAX_FILE_NAME_BYTES,
-  MAX_RAW_FILE_NAME_CHARS,
-} from "../src/mapping.ts";
+import { mapHistory } from "../src/mapping.ts";
+import { cleanFileName, MAX_FILE_NAME_BYTES, MAX_RAW_FILE_NAME_CHARS } from "../src/file-names.ts";
 import { READ_SCOPES } from "../src/scopes.ts";
 import { enforceState } from "../src/state-bounds.ts";
 import type { Transcript } from "../src/types.ts";

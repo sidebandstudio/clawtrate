@@ -3,11 +3,12 @@
 // writes each changed file on its own, held to the hash it was read with, and each file says what
 // its own read-back showed. A file changed elsewhere is shown, never overwritten unless the person
 // chooses "Save mine over it". What the person typed stays, by gateway and bot, while Clawtrate is
-// open, until it is saved or they choose to drop it: leaving the page asks nothing. A file is text
-// a bot and a person wrote: it is only drawn as text.
+// open, until it is saved or they choose to drop it: leaving the page asks nothing. A personality
+// preview reads the draft. Only its source field can change it.
 
 import {
   instructionContent,
+  isJobDocument,
   type ConnectionState,
   type GatewayStamp,
   type HostInfo,
@@ -17,10 +18,11 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { Personality } from "./Personality.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { botListStamp, editStamp, sameShown, type ShownStamp } from "../stamp.ts";
-import { AdminBar, GrantedBar, Note, useGranted } from "./parts.tsx";
+import { GrantedBar, Note, useGranted } from "./parts.tsx";
 import { clock, ENGINE_AGENT_NAMES } from "./words.ts";
 import { atStart, engineMachine } from "../format.ts";
 
@@ -146,6 +148,7 @@ export function BotInstructions({
   visible,
   announce,
   onBack,
+  personalityFirst = false,
 }: {
   botId: string;
   name: string;
@@ -154,7 +157,9 @@ export function BotInstructions({
   visible: boolean;
   announce: (text: string) => void;
   onBack: () => void;
+  personalityFirst?: boolean;
 }) {
+  const [preview, setPreview] = useState(personalityFirst);
   const bridge = useBridge();
   const title = useRef<HTMLHeadingElement>(null);
   const state = useClawtrateState();
@@ -339,16 +344,40 @@ export function BotInstructions({
     const draft = draftOf(read);
     const outcome = outcomes[read.name];
     const id = `instructions-${read.name.replace(".", "-")}`;
+    const document =
+      connection.engine &&
+      read.name === "SOUL.md" &&
+      !read.tooLong &&
+      (personalityFirst || isJobDocument(read.text.replace(/\n$/, "")));
     return (
       <section
         key={read.name}
         className="instructions-file"
         data-testid={`instructions-${read.name}`}
       >
-        <label htmlFor={id} className="b-group">
-          {FILE_TITLE[read.name]}
-        </label>
-        {read.tooLong ? (
+        {document ? (
+          <div className="instructions-preview-head">
+            <span className="b-group" id={id + "-title"}>
+              {FILE_TITLE[read.name]}
+            </span>
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              aria-controls={id}
+              onClick={() => setPreview(!preview)}
+            >
+              {preview ? "Source" : "Preview"}
+            </button>
+          </div>
+        ) : (
+          <label htmlFor={id} className="b-group">
+            {FILE_TITLE[read.name]}
+          </label>
+        )}
+        {document && preview ? (
+          <Personality text={draft.text} id={id} />
+        ) : read.tooLong ? (
           <>
             <p className="b-hint">{FILE_TITLE[read.name]} is too long to edit here.</p>
             <pre className="instructions-text" id={id}>
@@ -359,6 +388,7 @@ export function BotInstructions({
           <textarea
             id={id}
             className="input instructions-text"
+            aria-labelledby={document ? id + "-title" : undefined}
             value={draft.text}
             readOnly={saving}
             rows={Math.min(Math.max(draft.text.split("\n").length + 1, 4), 18)}
@@ -470,13 +500,6 @@ export function BotInstructions({
         {instructionsAbout(name, agent)}
         {needsAdmin ? ` Changing ${name}'s instructions needs admin access.` : ""}
       </InfoCard>
-      {needsAdmin && !granted && (
-        <AdminBar
-          connection={connection}
-          info={info}
-          need={`Changing ${name}'s instructions needs admin access.`}
-        />
-      )}
       {granted && <GrantedBar />}
       {!online && (
         <p className="b-hint">Connect to {on ?? "the gateway"} to read the instructions.</p>
@@ -490,7 +513,7 @@ export function BotInstructions({
           </button>
         </p>
       )}
-      {reads && reads.map(field)}
+      {reads && (personalityFirst ? [...reads].reverse() : reads).map(field)}
       {reads && canEdit && (
         <div className="b-actions">
           {changed.length > 0 && (

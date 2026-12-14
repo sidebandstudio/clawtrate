@@ -187,7 +187,7 @@ test("F-064: your messages are right-aligned round bubbles in the accent, and th
   await expect(page.locator("html")).not.toHaveAttribute("data-bubbles");
 });
 
-test("F-065: the bot's messages are left grey bubbles stacked with small gaps, no avatar, markdown with tables, and a wide table extends beside the message", async ({
+test("F-065: short notes keep their left grey bubbles and a structured answer uses the column", async ({
   page,
 }) => {
   await openFixture(page, `scene=main&${PIP_WEEK}`, "light");
@@ -195,19 +195,11 @@ test("F-065: the bot's messages are left grey bubbles stacked with small gaps, n
   const column = await rect(page.locator(".transcript-inner"));
   const bubbles = page.locator('.msg[data-role="assistant"] .bubble');
   await expect(bubbles).toHaveCount(4);
-  for (const bubble of await bubbles.all()) {
+  const grey = await tokenColor(page, "--bg-bubble");
+  for (const [index, bubble] of (await bubbles.all()).entries()) {
     const box = await rect(bubble);
     expect(Math.abs(box.x - (column.x + 20))).toBeLessThanOrEqual(1);
-    expect(await style(bubble, "background-color")).toBe(
-      await page.evaluate(() => {
-        const probe = document.createElement("span");
-        probe.style.backgroundColor = "var(--bg-bubble)";
-        document.body.append(probe);
-        const color = getComputedStyle(probe).backgroundColor;
-        probe.remove();
-        return color;
-      }),
-    );
+    expect(await style(bubble, "background-color")).toBe(index === 3 ? "rgba(0, 0, 0, 0)" : grey);
   }
   // Two messages in a row from the bot: a small gap, 4 px.
   const third = await rect(bubbles.nth(2));
@@ -227,7 +219,7 @@ test("F-065: the bot's messages are left grey bubbles stacked with small gaps, n
   expect(wide.x + wide.width).toBeLessThanOrEqual(column.x + column.width - 20 + 1);
   const paragraph = await rect(bubbles.nth(3).locator("p"));
   expect(paragraph.width).toBeLessThanOrEqual(612);
-  // A table of three short columns stays within an ordinary bubble.
+  // A short table uses the same column while the words around it keep their measure.
   await page
     .getByTestId("bot-list")
     .getByRole("button", { name: /^Otto\b/ })
@@ -236,10 +228,11 @@ test("F-065: the bot's messages are left grey bubbles stacked with small gaps, n
   const disk = page
     .locator('.msg[data-role="assistant"] .bubble')
     .filter({ has: page.locator("table") });
-  expect((await rect(disk)).width).toBeLessThanOrEqual(640);
+  expect(Math.abs((await rect(disk)).width - wide.width)).toBeLessThanOrEqual(1);
+  expect((await rect(disk.locator(".md > p").first())).width).toBeLessThanOrEqual(612);
 });
 
-test("F-065: markdown renders inside the bot's bubble: bold, emphasis, links, inline code, headings, lists and code blocks", async ({
+test("F-065: bot replies render bold, emphasis, links, inline code, headings, lists and code blocks", async ({
   page,
 }) => {
   await openFixture(page, `scene=main&${JUNIPER_EBOOKS}`, "light");

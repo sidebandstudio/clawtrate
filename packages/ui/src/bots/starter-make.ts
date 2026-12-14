@@ -1,0 +1,32 @@
+import {
+  STARTER_BOTS,
+  type GatewayStamp,
+  type StarterBot,
+  type StarterBotId,
+} from "@clawtrate/core";
+
+export const STARTERS_HEADING = "Add starter bots too";
+
+/** The ticked starters with `id` ticked or not, always in the order they are listed. */
+export function withStarter(
+  ticked: readonly StarterBotId[],
+  id: StarterBotId,
+  on: boolean,
+): StarterBotId[] {
+  return STARTER_BOTS.flatMap((starter) =>
+    (starter.id === id ? on : ticked.includes(starter.id)) ? [starter.id] : [],
+  );
+}
+
+/** The account and model the first bot was made and checked with, and where. */
+export type StarterUse = {
+  account: string;
+  provider: string;
+  model: string;
+  effort: string | null;
+  stamp: GatewayStamp;
+};
+
+export function starterCommand(starter: StarterBot, use: StarterUse, avatar: string | null) {
+  return { type: "createBot" as const, name: starter.name, job: starter.job, avatar, ...use };
+}

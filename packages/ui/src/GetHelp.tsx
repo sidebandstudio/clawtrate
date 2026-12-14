@@ -1,7 +1,7 @@
-// Get help with no model (#1649, F-653): one press from a connection or setup failure, or from
-// the gateway menu, to checks that need no bot and no account. Each check is one line of fixed
-// words; its reason, where it came from and what the gateway said are behind its "i". The one
-// repair reconnects on the route already chosen and reads again. Nothing here reaches a provider.
+// Get help with no model (#1649, F-653): one press from a connection failure, to checks that need
+// no bot and no account. Each check is one line of fixed words; its reason, where it came from and
+// what the gateway said are behind its "i". The one repair reconnects on the route already chosen
+// and reads again. Nothing here reaches a provider.
 // Opened from a bot's failure (step 2, F-654), it adds that bot's account, sign-in, model, last
 // attempt and routine, each with the app's own repair opened for the person: Change model, Change
 // account, Connect an account (the gateway's own sign-in), or reading the accounts again. Its

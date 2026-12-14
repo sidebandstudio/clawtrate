@@ -1,0 +1,534 @@
+// Settings › Machines › a machine › Paired devices (F-157), on a machine added over SSH: the list
+// with this app's own device and two of the same name told apart, Remove's confirmation with Cancel
+// focused, a removal and a rename said once confirmed, and each other outcome as it is: nothing
+// sent, refused, and not known with the list unreadable; then an empty list, a read that failed,
+// and a device without full access. The host is the desktop app; the device commands are the
+// test's, answered as the host would. Every name is made up.
+import { test, type Locator, type Page } from "@playwright/test";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
+import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+
+type Change = Partial<ClawtrateState["connection"]>;
+
+const DAY = 86_400_000;
+const at = NOW.getTime();
+const STAMP = { gatewayId: "engine-homelab", target: 0, hello: 1, list: 1 };
+const OWN = {
+  id: "device-own",
+  name: "MacBook Pro",
+  createdAt: at - 40 * DAY,
+  lastSeenAt: at,
+  connected: true,
+};
+const PHONE_OLD = {
+  id: "device-phone-old",
+  name: "iPhone",
+  createdAt: at - 30 * DAY,
+  lastSeenAt: at - DAY,
+  connected: false,
+};
+const PHONE_NEW = {
+  id: "device-phone-new",
+  name: "iPhone",
+  createdAt: at - 2 * DAY,
+  lastSeenAt: at,
+  connected: true,
+};
+const IPAD = {
+  id: "device-ipad",
+  name: "iPad",
+  createdAt: at - 12 * DAY,
+  lastSeenAt: at - 5 * DAY,
+  connected: false,
+};
+const listed = (devices: unknown[]) => ({ kind: "listed", stamp: STAMP, devices, self: OWN.id });
+const ALL = listed([OWN, PHONE_OLD, PHONE_NEW, IPAD]);
+
+/** The app on the machine added over SSH, as the host shows it. */
+const onBox = (change: Change = {}): Change => ({
+  computer: "homelab",
+  otherComputer: { name: "homelab", host: "homelab", current: true, here: "this Mac" },
+  machine: { kept: { name: "homelab", current: true, revoked: false, removal: null }, run: null },
+  ...change,
+});
+
+/**
+ * Settings open on homelab's page, the device list read in turn from `reads` (the last one again
+ * once they run out) and each rename or remove answered in turn from `changes`.
+ */
+async function open(page: Page, reads: unknown[], changes: unknown[] = [], change: Change = {}) {
+  await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected`);
+  await page.evaluate(
+    ({ connection, reads, changes }) => {
+      const fixture = (
+        window as unknown as {
+          clawtrateFixture: {
+            invoke(command: { type: string }): Promise<unknown>;
+            setState(change: (state: ClawtrateState) => ClawtrateState): void;
+          };
+        }
+      ).clawtrateFixture;
+      const sent: { type: string }[] = [];
+      (window as unknown as { pdSent: typeof sent }).pdSent = sent;
+      const invoke = fixture.invoke.bind(fixture);
+      // An answer given as `{ held: answer }` waits for `pdRelease()`.
+      const held = (answer: unknown) =>
+        answer !== null && typeof answer === "object" && "held" in answer
+          ? new Promise((resolve) => {
+              (window as unknown as { pdRelease: () => void }).pdRelease = () =>
+                resolve((answer as { held: unknown }).held);
+            })
+          : Promise.resolve(answer);
+      fixture.invoke = (command) => {
+        if (command.type === "machinesFound") return Promise.resolve([]);
+        if (command.type === "pairedDevices") {
+          sent.push(command);
+          return held(reads.length > 1 ? reads.shift() : reads[0]);
+        }
+        if (command.type === "pairedDeviceRename" || command.type === "pairedDeviceRemove") {
+          sent.push(command);
+          return held(changes.shift());
+        }
+        return invoke(command);
+      };
+      fixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, engine: true, computer: "this Mac", ...connection },
+      }));
+    },
+    { connection: onBox(change), reads, changes },
+  );
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings
+    .getByRole("button", { name: /^Machines/ })
+    .first()
+    .click();
+  await settings.locator('[data-machine="ssh"] .mh-open').click();
+  await expect(settings.getByTestId("machine-page")).toBeVisible();
+  const section = settings.getByTestId("paired-devices");
+  await expect(section).toBeVisible();
+  return { settings, section };
+}
+
+/** The commands the page sent, of `type`. */
+const sentOf = (page: Page, type: string) =>
+  page.evaluate(
+    (type) =>
+      (window as unknown as { pdSent: { type: string }[] }).pdSent.filter(
+        (command) => command.type === type,
+      ),
+    type,
+  );
+
+const row = (section: Locator, id: string) =>
+  section.locator(`[data-testid="paired-device"][data-device-id="${id}"]`);
+
+/** Lets the held answer through. */
+const releaseHeld = (page: Page) =>
+  page.evaluate(() => (window as unknown as { pdRelease: () => void }).pdRelease());
+
+/** Remove, confirmed, on `id`'s row. */
+async function removeConfirmed(page: Page, section: Locator, id: string) {
+  await row(section, id).getByTestId("device-remove").click();
+  const confirm = page.getByTestId("device-remove-confirm");
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole("button", { name: "Remove" }).click();
+  await expect(confirm).toBeHidden();
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  const name = (scene: string) => `paired-devices-${scene}-dark-${size.name}.png`;
+
+  test.describe(`Settings › Machines › Paired devices, dark, at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("the list: this device, two of the same name told apart, connected and last seen", async ({
+      page,
+    }) => {
+      const { section } = await open(page, [ALL]);
+      await expect(section.getByTestId("paired-device")).toHaveCount(4);
+      const own = row(section, OWN.id);
+      await expect(own.getByTestId("this-device")).toHaveText("This device");
+      await expect(own.getByTestId("device-remove")).toHaveCount(0);
+      await expect(section.getByTestId("this-device")).toHaveCount(1);
+      await expect(row(section, PHONE_OLD.id)).toHaveAttribute("data-connected", "false");
+      await expect(row(section, PHONE_NEW.id)).toHaveAttribute("data-connected", "true");
+      await expect(row(section, PHONE_OLD.id)).toContainText("Last seen yesterday");
+      await expect(row(section, PHONE_NEW.id)).toContainText("Connected");
+      // Two of the same name: each says when it paired; a name of its own needs none.
+      await expect(row(section, PHONE_OLD.id)).toContainText("Paired ");
+      await expect(row(section, PHONE_NEW.id)).toContainText("Paired ");
+      await expect(row(section, IPAD.id)).not.toContainText("Paired ");
+      await picture(page, name("list"));
+    });
+
+    test("Remove asks first, naming the machine, with Cancel focused; Cancel sends nothing", async ({
+      page,
+    }) => {
+      const { section } = await open(page, [ALL]);
+      await row(section, PHONE_OLD.id).getByTestId("device-remove").click();
+      const confirm = page.getByTestId("device-remove-confirm");
+      await expect(confirm).toBeVisible();
+      await expect(confirm).toHaveAttribute("aria-labelledby", "device-remove-title");
+      await expect(confirm.getByRole("heading", { name: "Remove iPhone?" })).toBeVisible();
+      await expect(confirm).toContainText("homelab");
+      // Two are called iPhone: the confirmation says which, by when it paired.
+      await expect(confirm.locator("#device-remove-line")).toContainText("iPhone, paired ");
+      await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
+      await picture(page, name("confirm"));
+      await confirm.getByRole("button", { name: "Cancel" }).click();
+      await expect(confirm).toBeHidden();
+      expect(await sentOf(page, "pairedDeviceRemove")).toEqual([]);
+      await expect(section.getByTestId("paired-device")).toHaveCount(4);
+    });
+
+    test("Remove: that id alone, on the list it was pressed on, said once confirmed", async ({
+      page,
+    }) => {
+      const { settings, section } = await open(
+        page,
+        [ALL, listed([OWN, PHONE_NEW, IPAD])],
+        [{ kind: "done" }],
+      );
+      await removeConfirmed(page, section, PHONE_OLD.id);
+      expect(await sentOf(page, "pairedDeviceRemove")).toEqual([
+        { type: "pairedDeviceRemove", stamp: STAMP, deviceId: PHONE_OLD.id },
+      ]);
+      await expect(row(section, PHONE_OLD.id)).toHaveCount(0);
+      await expect(row(section, PHONE_NEW.id)).toBeVisible();
+      await expect(settings.getByTestId("b-announcer")).toHaveText("Removed iPhone");
+      await expect(section.getByTestId("paired-devices-note")).toHaveCount(0);
+      // Its row gone, the keyboard is on the list's heading, never left on the page.
+      await expect(section.getByRole("heading", { name: "Paired devices" })).toBeFocused();
+      await picture(page, name("removed"));
+    });
+
+    test("Remove the last one: the list says it is empty, and the keyboard is on its heading", async ({
+      page,
+    }) => {
+      const { settings, section } = await open(
+        page,
+        [listed([OWN, IPAD]), listed([OWN])],
+        [{ kind: "done" }],
+      );
+      await removeConfirmed(page, section, IPAD.id);
+      await expect(row(section, IPAD.id)).toHaveCount(0);
+      await expect(settings.getByTestId("b-announcer")).toHaveText("Removed iPad");
+      await expect(section.getByRole("heading", { name: "Paired devices" })).toBeFocused();
+      // The app's own device is never removed here: with it alone, nothing is left to remove.
+      await expect(section.getByTestId("device-remove")).toHaveCount(0);
+    });
+
+    test("Remove the only removable one of an empty list: the empty line, and the heading focused", async ({
+      page,
+    }) => {
+      const other = listed([IPAD]);
+      const { section } = await open(
+        page,
+        [
+          { ...other, self: null },
+          { ...listed([]), self: null },
+        ],
+        [{ kind: "done" }],
+      );
+      await removeConfirmed(page, section, IPAD.id);
+      await expect(section.getByTestId("paired-devices-empty")).toBeVisible();
+      await expect(section.getByRole("heading", { name: "Paired devices" })).toBeFocused();
+    });
+
+    test("Rename: the field on the row, then the name read back", async ({ page }) => {
+      const renamed = { ...IPAD, name: "Kitchen iPad" };
+      const { settings, section } = await open(
+        page,
+        [ALL, listed([OWN, PHONE_OLD, PHONE_NEW, renamed])],
+        [{ kind: "done" }],
+      );
+      await row(section, IPAD.id).getByTestId("device-rename").click();
+      const field = row(section, IPAD.id).getByTestId("device-rename-input");
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue("iPad");
+      await field.fill("Kitchen iPad");
+      await picture(page, name("rename"));
+      await row(section, IPAD.id).getByRole("button", { name: "Save" }).click();
+      expect(await sentOf(page, "pairedDeviceRename")).toEqual([
+        { type: "pairedDeviceRename", stamp: STAMP, deviceId: IPAD.id, name: "Kitchen iPad" },
+      ]);
+      await expect(row(section, IPAD.id)).toContainText("Kitchen iPad");
+      await expect(settings.getByTestId("b-announcer")).toHaveText("Renamed to Kitchen iPad");
+      // Cancel leaves the name as it was, and sends nothing.
+      await row(section, PHONE_NEW.id).getByTestId("device-rename").click();
+      await row(section, PHONE_NEW.id).getByTestId("device-rename-input").fill("Nope");
+      await row(section, PHONE_NEW.id).getByRole("button", { name: "Cancel" }).click();
+      await expect(row(section, PHONE_NEW.id)).toContainText("iPhone");
+      expect(await sentOf(page, "pairedDeviceRename")).toHaveLength(1);
+    });
+
+    for (const held of ["its reply", "the list read after it"] as const)
+      test(`a rename with ${held} held: no other Remove or Rename starts; once in, Remove asks first`, async ({
+        page,
+      }) => {
+        const renamed = listed([OWN, PHONE_OLD, PHONE_NEW, { ...IPAD, name: "Kitchen iPad" }]);
+        const { section } = await open(
+          page,
+          held === "its reply" ? [ALL, renamed] : [ALL, { held: renamed }],
+          held === "its reply" ? [{ held: { kind: "done" } }] : [{ kind: "done" }],
+        );
+        await row(section, IPAD.id).getByTestId("device-rename").click();
+        await row(section, IPAD.id).getByTestId("device-rename-input").fill("Kitchen iPad");
+        await row(section, IPAD.id).getByRole("button", { name: "Save" }).click();
+        await expect(row(section, IPAD.id).getByTestId("device-rename-input")).toHaveValue(
+          "Kitchen iPad",
+        );
+        await expect(row(section, IPAD.id).getByTestId("device-rename-input")).not.toBeEditable();
+        const remove = row(section, PHONE_OLD.id).getByTestId("device-remove");
+        const rename = row(section, PHONE_OLD.id).getByTestId("device-rename");
+        await expect(remove).toHaveAttribute("aria-disabled", "true");
+        await expect(rename).toHaveAttribute("aria-disabled", "true");
+        // Pressed anyway: nothing starts.
+        await remove.click({ force: true });
+        await rename.click({ force: true });
+        await expect(page.getByTestId("device-remove-confirm")).toHaveCount(0);
+        await expect(row(section, PHONE_OLD.id).getByTestId("device-rename-input")).toHaveCount(0);
+        expect(await sentOf(page, "pairedDeviceRemove")).toEqual([]);
+        expect(await sentOf(page, "pairedDeviceRename")).toHaveLength(1);
+        await releaseHeld(page);
+        await expect(row(section, IPAD.id)).toContainText("Kitchen iPad");
+        await expect(remove).not.toHaveAttribute("aria-disabled");
+        await remove.click();
+        const confirm = page.getByTestId("device-remove-confirm");
+        await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
+        await expect(confirm.getByRole("button", { name: "Remove", exact: true })).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(confirm).toHaveCount(0);
+        expect(await sentOf(page, "pairedDeviceRemove")).toEqual([]);
+        expect(await sentOf(page, "pairedDeviceRename")).toHaveLength(1);
+      });
+
+    test("a removal with its reply held: Removing… only once confirmed, and no Rename starts", async ({
+      page,
+    }) => {
+      const { section } = await open(
+        page,
+        [ALL, listed([OWN, PHONE_NEW, IPAD])],
+        [{ held: { kind: "done" } }],
+      );
+      await row(section, PHONE_OLD.id).getByTestId("device-remove").click();
+      const confirm = page.getByTestId("device-remove-confirm");
+      await expect(confirm.getByRole("button", { name: "Remove", exact: true })).toBeVisible();
+      await confirm.getByRole("button", { name: "Remove", exact: true }).click();
+      await expect(confirm.getByRole("button", { name: "Removing…" })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(confirm).toBeVisible();
+      await releaseHeld(page);
+      await expect(confirm).toHaveCount(0);
+      expect(await sentOf(page, "pairedDeviceRemove")).toHaveLength(1);
+      expect(await sentOf(page, "pairedDeviceRename")).toEqual([]);
+    });
+
+    test("stale: nothing was sent, and the list as it is now", async ({ page }) => {
+      const { settings, section } = await open(
+        page,
+        [ALL, listed([OWN, PHONE_NEW, IPAD])],
+        [{ kind: "stale" }],
+      );
+      await removeConfirmed(page, section, PHONE_OLD.id);
+      const note = section.getByTestId("paired-devices-note");
+      await expect(note).toHaveText("Nothing was sent. Check the list before trying again.");
+      await expect(note).toHaveAttribute("role", "status");
+      await expect(section.getByTestId("paired-device")).toHaveCount(3);
+      await expect(settings.getByTestId("b-announcer")).toHaveText("");
+      await picture(page, name("stale"));
+    });
+
+    test("refused: why, and the row left as it was", async ({ page }) => {
+      const { settings, section } = await open(page, [ALL], [{ kind: "failed", reason: "other" }]);
+      await removeConfirmed(page, section, PHONE_OLD.id);
+      const note = section.getByTestId("paired-devices-note");
+      await expect(note).toHaveText("Clawtrate couldn't remove iPhone. Nothing changed.");
+      await expect(note).toHaveAttribute("role", "alert");
+      await expect(row(section, PHONE_OLD.id)).toBeVisible();
+      await expect(settings.getByTestId("b-announcer")).toHaveText("");
+      // The row was left as it was: the list wasn't read again.
+      expect(await sentOf(page, "pairedDevices")).toHaveLength(1);
+      await picture(page, name("refused"));
+    });
+
+    test("not known: never Removed, the list read again, and said when it can't be", async ({
+      page,
+    }) => {
+      const { settings, section } = await open(
+        page,
+        [ALL, { kind: "failed" }],
+        [{ kind: "unknown" }],
+      );
+      await removeConfirmed(page, section, PHONE_OLD.id);
+      await expect(section.getByTestId("paired-devices-note")).toHaveText(
+        "Clawtrate couldn't confirm whether iPhone was removed, and couldn't read the list again.",
+      );
+      await expect(section.getByTestId("paired-devices-error")).toBeVisible();
+      await expect(settings.getByTestId("b-announcer")).toHaveText("");
+      await picture(page, name("unknown"));
+    });
+
+    test("a read that failed, with Try again", async ({ page }) => {
+      const { section } = await open(page, [{ kind: "failed" }, ALL]);
+      const failed = section.getByTestId("paired-devices-error");
+      await expect(failed).toContainText("Clawtrate couldn't read the paired devices.");
+      await picture(page, name("error"));
+      await failed.getByRole("button", { name: "Try again" }).click();
+      await expect(section.getByTestId("paired-device")).toHaveCount(4);
+    });
+
+    test("an empty list says so", async ({ page }) => {
+      const { section } = await open(page, [listed([])]);
+      await expect(section.getByTestId("paired-devices-empty")).toHaveText(
+        "No phones or computers are paired with homelab.",
+      );
+      await picture(page, name("empty"));
+    });
+
+    test("without full access: no list read, nothing to press", async ({ page }) => {
+      const { section } = await open(page, [ALL], [], { canAdmin: false });
+      await expect(section.getByTestId("paired-devices-not-allowed")).toHaveText(
+        "This device doesn't have permission to view, rename or remove paired devices on homelab.",
+      );
+      await expect(section.getByTestId("paired-device")).toHaveCount(0);
+      expect(await sentOf(page, "pairedDevices")).toEqual([]);
+      await picture(page, name("not-allowed"));
+    });
+  });
+}
+
+// Where the keyboard goes once a device's name field closes (#2700), with the page's own focus.
+test.describe("Settings › Machines › Paired devices: focus after a rename", () => {
+  test.use(
+    contextFor(
+      SIZES.find(({ name }) => name === "1440")!,
+      "dark",
+    ),
+  );
+
+  test("#2700: a confirmed Save, then Escape, then Cancel each put the keyboard on that device's own Rename", async ({
+    page,
+  }) => {
+    const renamed = listed([OWN, PHONE_OLD, PHONE_NEW, { ...IPAD, name: "Kitchen iPad" }]);
+    const { settings, section } = await open(page, [ALL, renamed], [{ kind: "done" }]);
+    await row(section, IPAD.id).getByTestId("device-rename").click();
+    await row(section, IPAD.id).getByTestId("device-rename-input").fill("Kitchen iPad");
+    await page.keyboard.press("Enter");
+    await expect(settings.getByTestId("b-announcer")).toHaveText("Renamed to Kitchen iPad");
+    await expect(row(section, IPAD.id).getByTestId("device-rename")).toBeFocused();
+    for (const close of ["Escape", "Cancel"] as const) {
+      await row(section, PHONE_NEW.id).getByTestId("device-rename").click();
+      await row(section, PHONE_NEW.id).getByTestId("device-rename-input").fill("Nope");
+      if (close === "Escape") await page.keyboard.press("Escape");
+      else await row(section, PHONE_NEW.id).getByRole("button", { name: "Cancel" }).click();
+      await expect(row(section, PHONE_NEW.id).getByTestId("device-rename")).toBeFocused();
+      await expect(settings).toBeVisible();
+    }
+    expect(await sentOf(page, "pairedDeviceRename")).toHaveLength(1);
+  });
+
+  test("#2700: another Settings section shown while the Save is answered: nothing in Paired devices takes the keyboard", async ({
+    page,
+  }) => {
+    const renamed = listed([OWN, PHONE_OLD, PHONE_NEW, { ...IPAD, name: "Kitchen iPad" }]);
+    const { settings, section } = await open(page, [ALL, renamed], [{ held: { kind: "done" } }]);
+    await row(section, IPAD.id).getByTestId("device-rename").click();
+    await row(section, IPAD.id).getByTestId("device-rename-input").fill("Kitchen iPad");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => sentOf(page, "pairedDeviceRename")).toHaveLength(1);
+    await settings
+      .getByRole("button", { name: /^General/ })
+      .first()
+      .click();
+    await expect(settings.getByTestId("paired-devices")).toBeHidden();
+    const before = await page.evaluate(
+      () => document.activeElement?.outerHTML.slice(0, 80) ?? null,
+    );
+    await releaseHeld(page);
+    await page.waitForTimeout(500);
+    const after = await page.evaluate(() => ({
+      html: document.activeElement?.outerHTML.slice(0, 80) ?? null,
+      inPaired: document.activeElement?.closest('[data-testid="paired-devices"]') !== null,
+    }));
+    expect(after.inPaired).toBe(false);
+    expect(after.html).toBe(before);
+  });
+});
+
+// The list read after a Save answers; before the close is drawn, the connection or the grant may
+// change. Every element that takes focus is recorded (`focusin`): on the same connection and grant,
+// the device's Rename, or the heading once its row is gone; on another, nothing at all.
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+  test.describe(`Settings › Machines › Paired devices: focus after a rename, at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+    const frames = (page: Page) =>
+      page.evaluate(
+        () =>
+          new Promise<void>((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          ),
+      );
+
+    for (const change of ["none", "row gone", "another connection", "grant lost"] as const)
+      test(`#2700: the list read after a Save answers, then ${change === "none" ? "nothing changes" : change} before the close is drawn`, async ({
+        page,
+      }) => {
+        const reread =
+          change === "row gone"
+            ? listed([OWN, PHONE_OLD, PHONE_NEW])
+            : listed([OWN, PHONE_OLD, PHONE_NEW, { ...IPAD, name: "Kitchen iPad" }]);
+        const { section } = await open(page, [ALL, { held: reread }, ALL], [{ kind: "done" }]);
+        const field = row(section, IPAD.id).getByTestId("device-rename-input");
+        await row(section, IPAD.id).getByTestId("device-rename").click();
+        await field.fill("Kitchen iPad");
+        await field.press("Enter");
+        await expect.poll(() => sentOf(page, "pairedDevices")).toHaveLength(2);
+        await expect(field).toBeFocused();
+        await page.evaluate(async (change) => {
+          const seen: string[] = [];
+          (window as unknown as { pdFocused: string[] }).pdFocused = seen;
+          document.addEventListener("focusin", (event) => {
+            const target = event.target as HTMLElement;
+            seen.push(`${target.tagName} ${target.getAttribute("data-testid") ?? target.id}`);
+          });
+          (window as unknown as { pdRelease: () => void }).pdRelease();
+          for (let n = 0; n < 6; n += 1) await Promise.resolve();
+          if (change === "another connection" || change === "grant lost")
+            (
+              window as unknown as {
+                clawtrateFixture: {
+                  setState(change: (state: ClawtrateState) => ClawtrateState): void;
+                };
+              }
+            ).clawtrateFixture.setState((state) => ({
+              ...state,
+              connection: {
+                ...state.connection,
+                ...(change === "grant lost"
+                  ? { canAdmin: false }
+                  : { hello: state.connection.hello + 1 }),
+              },
+            }));
+        }, change);
+        await expect(field).toHaveCount(0);
+        if (change === "grant lost")
+          await expect(section.getByTestId("paired-devices-not-allowed")).toBeVisible();
+        if (change === "another connection")
+          await expect.poll(() => sentOf(page, "pairedDevices")).toHaveLength(3);
+        await frames(page);
+        await frames(page);
+        const focused = await page.evaluate(
+          () => (window as unknown as { pdFocused: string[] }).pdFocused,
+        );
+        expect(focused).toEqual(
+          change === "none"
+            ? ["BUTTON device-rename"]
+            : change === "row gone"
+              ? ["H4 paired-devices-title"]
+              : [],
+        );
+      });
+  });

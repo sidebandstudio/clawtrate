@@ -1,12 +1,11 @@
 // The files a bot handed over that aren't pictures, under the message that
 // carried them (F-115): a document icon, the file's name and size, and Save.
-// Nothing is fetched until the person asks: Save reads the bytes through the
-// download the gateway issues (`readChatFile`) and hands them to the host to
-// save, the desktop app's save dialog or the browser's download. Nothing is
-// opened or run. "Saved" is said only once the host says the bytes are there.
-// The file is read only while the host still has the gateway that drew the row.
-// On the engine the desktop app saves it by its ids, up to the engine's own
-// limit, and reads its bytes itself: none of them pass through the page.
+// Nothing is fetched until the person asks. The desktop app saves it by its
+// ids, up to the engine's own limit, and reads its bytes itself: none of them
+// pass through the page. A host without that save reads the bytes
+// (`readChatFile`) and hands them to the browser's download. Nothing is opened
+// or run. "Saved" is said only once the host says the bytes are there. The file
+// is read only while the host still has the connection that drew the row.
 // Choosing the row opens the file in the Work pane (work-pane.md, section 12).
 
 import {
@@ -15,14 +14,15 @@ import {
   type ChatFile,
   type ClawtrateBridge,
 } from "@clawtrate/core";
-import { Fragment, useContext, useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
 import { useBridge } from "./bridge.tsx";
 import { HandedCode, HandedPage, isCodeFile, isPageFile } from "./HandedPreview.tsx";
-import { FileIcon } from "./icons.tsx";
+import { DownloadIcon, FileIcon } from "./icons.tsx";
 import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
-import { metaLine } from "./work/artifact.ts";
+import { kindOf, metaLine } from "./work/artifact.ts";
 import { collectBytes } from "./work/content.ts";
 import { downloadBytes, saveHandedFile, type DownloadOutcome } from "./work/download.ts";
+import { InteractivePage, interactivePage } from "./work/InteractivePage.tsx";
 import { WorkLinksContext } from "./work/links.tsx";
 import { noteRow } from "./work/reader-steps.ts";
 
@@ -69,8 +69,8 @@ export const hostReadsSave = (bridge: ClawtrateBridge, onEngine: boolean) =>
 /**
  * Save one file, saying each state as it comes: read it through the host, hand
  * its bytes to the host's save, and say "Saved" only once the host has. A
- * closed save dialog goes back to ready, saying nothing. `onEngine`: the row
- * was drawn on the engine, where the host saves it by its ids (`hostReadsSave`).
+ * closed save dialog goes back to ready, saying nothing. A host that has its own save takes the
+ * file by its ids (`hostReadsSave`).
  */
 export async function saveChatFile(
   bridge: ClawtrateBridge,
@@ -78,7 +78,6 @@ export async function saveChatFile(
   file: ChatFile,
   set: (phase: Phase) => void,
   shown: ShownStamp,
-  onEngine = false,
 ): Promise<void> {
   const artifactId = file.artifactId;
   if (artifactId === null) return;
@@ -92,7 +91,7 @@ export async function saveChatFile(
   };
   try {
     const stamp = await screenStamp(bridge, shown);
-    if (hostReadsSave(bridge, onEngine)) {
+    if (hostReadsSave(bridge, true)) {
       const named = { taskId: taskKey, fileId: artifactId, name: file.name, stamp };
       return ended(await saveHandedFile(bridge, named));
     }
@@ -129,10 +128,9 @@ function BotFile({
   const rowId = `bot-file-${useId().replace(/[^\w-]/g, "")}`;
   // So Previous and Next in the pane know this file's row for "Show in chat".
   useEffect(() => noteRow(file, rowId), [file, rowId]);
-  // The gateway this row was drawn from: Save reads the file only while the host still has it.
+  // The connection this row was drawn from: Save reads the file only while the host still has it.
   const [shown] = useState(() => shownStamp(bridge.getState().connection));
-  const [onEngine] = useState(() => bridge.getState().connection.engine === true);
-  const hostReads = hostReadsSave(bridge, onEngine);
+  const hostReads = hostReadsSave(bridge, true);
   const [phase, setPhase] = useState<Phase>({ status: "ready" });
   const row = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -159,15 +157,33 @@ function BotFile({
         setPhase(next);
       },
       shown,
-      onEngine,
     );
   };
 
   const note = fileNote(file, phase, hostReads);
+  const [running, setRunning] = useState(false);
+  if (interactivePage(file) || running)
+    return (
+      <div className="inline-delivery" id={rowId} ref={row} tabIndex={-1}>
+        <InteractivePage
+          taskKey={taskKey}
+          file={file}
+          onSave={save}
+          saving={phase.status === "saving"}
+          note={note}
+          {...(running ? { onStop: () => setRunning(false) } : {})}
+        />
+      </div>
+    );
   const details = fileDetails(file);
+  const kind = kindOf(file.name, file.mimeType);
+  const preview = artifactId !== null && !isTooLargeToSave(file.sizeBytes) && kind !== "other";
   const text = (
     <>
-      <FileIcon aria-hidden="true" />
+      <span className="bot-file-icon" data-kind={kind} aria-hidden="true">
+        <FileIcon aria-hidden="true" />
+        {kind === "word" && <b>W</b>}
+      </span>
       <span className="bot-file-text">
         <span className="bot-file-name">{file.name}</span>
         {details && <span className="bot-file-details">{details}</span>}
@@ -176,43 +192,61 @@ function BotFile({
   );
   const open = links?.openArtifact;
   return (
-    <div
-      className="bot-file artifact"
-      data-testid="bot-file"
-      data-state={state}
-      ref={row}
-      tabIndex={-1}
-      id={rowId}
-    >
-      {open ? (
-        <button
-          type="button"
-          className="bot-file-open"
-          aria-label={openName(file)}
-          onClick={() => open({ taskKey, file, sentAt, shown, rowId })}
-        >
-          {text}
-        </button>
-      ) : (
-        text
-      )}
-      {savable && (
-        <button
-          ref={button}
-          type="button"
-          className="button"
-          aria-label={`Save ${file.name}`}
-          aria-disabled={phase.status === "saving" ? true : undefined}
-          onClick={save}
-        >
-          Save
-        </button>
-      )}
-      {/* One live region, always in the page with the same role: each state's words are announced. */}
-      <span className="bot-file-note" role="status">
-        {note}
-      </span>
-    </div>
+    <>
+      <div
+        className="bot-file artifact"
+        data-testid="bot-file"
+        data-state={state}
+        ref={row}
+        tabIndex={-1}
+        id={rowId}
+      >
+        {open ? (
+          <button
+            type="button"
+            className="bot-file-open"
+            aria-label={openName(file)}
+            onClick={() => open({ taskKey, file, sentAt, shown, rowId })}
+          >
+            {text}
+            <span className="bot-file-view" aria-hidden="true">
+              {preview ? "Preview" : "Details"}
+            </span>
+          </button>
+        ) : (
+          text
+        )}
+        {savable && (
+          <button
+            ref={button}
+            type="button"
+            className="button bot-file-save"
+            data-size="sm"
+            aria-label={`Save ${file.name}`}
+            aria-disabled={phase.status === "saving" ? true : undefined}
+            onClick={save}
+          >
+            <DownloadIcon aria-hidden="true" />
+            Save
+          </button>
+        )}
+        {/* One live region, always in the page with the same role: each state's words are announced. */}
+        <span className="bot-file-note" role="status">
+          {note}
+        </span>
+      </div>
+      {artifactId !== null &&
+        (isPageFile(file) ? (
+          <HandedPage
+            taskKey={taskKey}
+            file={file}
+            sentAt={sentAt}
+            onRun={() => setRunning(true)}
+          />
+        ) : isCodeFile(file) ? (
+          <HandedCode taskKey={taskKey} file={file} sentAt={sentAt} />
+        ) : null)}
+    </>
   );
 }
 
@@ -231,16 +265,12 @@ export function BotFiles({
   return (
     <div className="bot-files" data-testid="bot-files">
       {files.map((file, index) => (
-        <Fragment key={`${file.artifactId ?? "none"}:${index}`}>
-          <BotFile taskKey={taskKey} file={file} sentAt={sentAt} />
-          {/* A page is drawn under its row, and code shown there (#1370). */}
-          {file.artifactId !== null &&
-            (isPageFile(file) ? (
-              <HandedPage taskKey={taskKey} file={file} sentAt={sentAt} />
-            ) : isCodeFile(file) ? (
-              <HandedCode taskKey={taskKey} file={file} sentAt={sentAt} />
-            ) : null)}
-        </Fragment>
+        <BotFile
+          key={`${file.artifactId ?? "none"}:${index}`}
+          taskKey={taskKey}
+          file={file}
+          sentAt={sentAt}
+        />
       ))}
     </div>
   );

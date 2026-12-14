@@ -95,58 +95,16 @@ const ALLOWED: { file: string; pattern: string; reason: string }[] = [
       "a GitHub-hosted runner is thrown away after the job, so its global copy is the pinned one",
   },
   {
-    file: ".github/workflows/computer.yml",
-    pattern: "the global npm folder",
-    reason:
-      "the job runs only on a GitHub-hosted runner, thrown away after the job, so its global copy is the pinned one",
-  },
-  {
     file: ".github/workflows/ios.yml",
     pattern: "the global npm folder",
     reason:
       "a GitHub-hosted runner is thrown away after the job, so its global copy is the pinned one",
   },
   {
-    file: ".github/workflows/openclaw-update.yml",
-    pattern: "the global npm folder",
-    reason:
-      "a GitHub-hosted runner is thrown away after the job, so its global copy is the pinned one",
-  },
-  {
-    file: ".github/workflows/openclaw-latest.yml",
-    pattern: "the global npm folder",
-    reason:
-      "a GitHub-hosted runner is thrown away after the job, so its global copy is the one the run installed",
-  },
-  {
     file: ".github/workflows/e2e-gateway.yml",
     pattern: "openclaw run in a shell",
     reason:
       "`openclaw --version` on a GitHub-hosted runner, whose only OpenClaw is the pinned one it installed",
-  },
-  {
-    file: ".github/workflows/openclaw-latest.yml",
-    pattern: "openclaw run in a shell",
-    reason:
-      "`openclaw --version` on a GitHub-hosted runner, whose only OpenClaw is the one the run installed",
-  },
-  {
-    file: ".github/workflows/openclaw-update.yml",
-    pattern: "openclaw run in a shell",
-    reason:
-      "runs on a GitHub-hosted runner it updates OpenClaw on, always with a clawtrate-dev-<name> profile",
-  },
-  {
-    file: "tools/openclaw-update-check/src/check.ts",
-    pattern: "openclaw from PATH",
-    reason:
-      "refusalToRun stops it off a GitHub-hosted runner and with any profile but clawtrate-dev-<name>",
-  },
-  {
-    file: "tools/openclaw-update-check/src/engine.ts",
-    pattern: "openclaw from PATH",
-    reason:
-      "refusalToRun stops it off a GitHub-hosted runner and with any profile but clawtrate-dev-<name>",
   },
   {
     file: "apps/desktop/test/fixtures/local-gateway.ts",
@@ -157,11 +115,6 @@ const ALLOWED: { file: string; pattern: string; reason: string }[] = [
     file: "apps/desktop/test/setup-stand-in.test.ts",
     pattern: "a system install of openclaw",
     reason: "a path a stand-in reports; nothing runs or reads it",
-  },
-  {
-    file: "e2e/setup.spec.ts",
-    pattern: "a system install of openclaw",
-    reason: "a path written into the sandbox the app looks in; nothing runs or reads it",
   },
 ];
 

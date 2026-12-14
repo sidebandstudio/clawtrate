@@ -13,9 +13,10 @@ import { screenFor, setupHolds } from "./screen.ts";
 import { restartWaitingMessages } from "./update-restart.ts";
 import { useUnsentHere } from "./unsent-here.ts";
 import { Settings, type SettingsSection } from "./Settings.tsx";
+import type { Machine } from "./setup/MachinesSection.tsx";
 import { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { Shell } from "./Shell.tsx";
-import { ThisComputerStage } from "./this-computer.ts";
+import { setProvidersPageHandler } from "./bots/providers-page.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
 import { GetHelp, HelpProvider } from "./GetHelp.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton } from "./TitleBar.tsx";
@@ -71,6 +72,10 @@ export function App({
   const updated = useDesktopUpdateSnapshot(desktopUpdates);
   const [openSection, setOpenSection] = useState<SettingsSection | null>(null);
   const [atOpenClaw, setAtOpenClaw] = useState(false);
+  // With Providers: the subscription whose page it opens on.
+  const [openAccount, setOpenAccount] = useState<string | null>(null);
+  // With Machines: the machine whose page it opens on.
+  const [openMachine, setOpenMachine] = useState<Machine["kind"] | null>(null);
   useInputAndMotion();
   useOpenOverWindow();
   // The theme applies on every screen; the gateway menu in the shell changes it.
@@ -82,6 +87,8 @@ export function App({
   const openSettings = useCallback((section?: SettingsSection, openClaw = false) => {
     setOpenSection(section ?? null);
     setAtOpenClaw(openClaw);
+    setOpenAccount(null);
+    setOpenMachine(null);
     const active = document.activeElement as HTMLElement | null;
     settingsOpener.current = active && active !== document.body ? active : null;
     setSettingsOpen(true);
@@ -104,6 +111,15 @@ export function App({
       }
     });
   }, []);
+  // A chat's line about a subscription's moved folder opens Providers on that subscription.
+  useEffect(
+    () =>
+      setProvidersPageHandler((account) => {
+        openSettings("accounts");
+        setOpenAccount(account);
+      }),
+    [openSettings],
+  );
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key === ",") {
@@ -128,10 +144,6 @@ export function App({
   ) {
     setMismatch(null);
   }
-  // A look on this computer staged from a refused reconnect (`this-computer.ts`): the connection
-  // screen shows it, bots or not, until it is let go or its Connect connected.
-  const [staged, setStaged] = useState(false);
-  if (staged && state.setup?.phase === "done" && status === "connected") setStaged(false);
   // The other machine in use: its bots once they were read there, else its own cover, never the
   // setup steps; another version's screen is the connection screen's. Which one is never the
   // clock's: only the cover's own words are.
@@ -143,7 +155,7 @@ export function App({
       ? "bots"
       : view;
   const screen =
-    mismatch || setupHolds(info, state.setup) || staged
+    mismatch || setupHolds(info, state.setup)
       ? "connect"
       : onOther === "bots"
         ? "shell"
@@ -170,12 +182,6 @@ export function App({
   const unsentHere = useUnsentHere();
   const waitingMessages = restartWaitingMessages(state, unsentHere);
   const openUpdates = () => openSettings("updates");
-  // Settings' Check-ins lead to a bot's routines, which the shell shows (#604).
-  const routinesLink = useRef<((botId: string) => void) | null>(null);
-  const openRoutines = useCallback((botId: string) => {
-    setSettingsOpen(false);
-    routinesLink.current?.(botId);
-  }, []);
   // Settings' "Message" after a bot is moved onto the person's plan opens its conversation (#1657).
   const botLink = useRef<((botId: string) => void) | null>(null);
   const openBot = useCallback((botId: string) => {
@@ -198,94 +204,103 @@ export function App({
       here={state.connection.otherComputer?.here ?? state.connection.computer ?? "this computer"}
     >
       <WaitPressProvider>
-        <ThisComputerStage.Provider value={setStaged}>
-          {/* Get help has no checks on the engine yet: it isn't offered there. */}
-          <HelpProvider open={info.engine === true || state.connection.engine ? null : openHelp}>
-            <div className="app" data-connection={lost ? "lost" : undefined}>
-              {drawn === "shell" && (
-                <TitleBar
-                  reading={updated}
-                  waitingMessages={waitingMessages}
-                  onOpenUpdates={openUpdates}
-                  inert={covered}
-                />
-              )}
-              <UpdateAnnouncer reading={updated} />
-              {(updated.snapshot?.state.kind === "preparing" ||
-                updated.snapshot?.state.kind === "handing-off") && <Restarting state={state} />}
-              {helpOpen && (
-                <GetHelp
-                  key={
-                    helpSubject
-                      ? `${helpSubject.botId}:${helpSubject.run?.runId ?? helpSubject.routine ?? ""}`
-                      : "menu"
+        {/* Get help has no checks on the engine yet: it isn't offered there. */}
+        <HelpProvider open={info.engine === true || state.connection.engine ? null : openHelp}>
+          <div className="app" data-connection={lost ? "lost" : undefined}>
+            {drawn === "shell" && (
+              <TitleBar
+                reading={updated}
+                waitingMessages={waitingMessages}
+                onOpenUpdates={openUpdates}
+                inert={covered}
+              />
+            )}
+            <UpdateAnnouncer reading={updated} />
+            {(updated.snapshot?.state.kind === "preparing" ||
+              updated.snapshot?.state.kind === "handing-off") && <Restarting state={state} />}
+            {helpOpen && (
+              <GetHelp
+                key={
+                  helpSubject
+                    ? `${helpSubject.botId}:${helpSubject.run?.runId ?? helpSubject.routine ?? ""}`
+                    : "menu"
+                }
+                subject={helpSubject}
+                build={updated.snapshot?.build}
+                onClose={() => setHelpOpen(false)}
+              />
+            )}
+            {settingsOpen && (
+              <Settings
+                connection={state.connection}
+                info={info}
+                accounts={state.accounts}
+                bots={state.bots}
+                waitingMessages={waitingMessages}
+                updateReading={updated}
+                initialSection={openSection}
+                initialAccount={openAccount}
+                initialMachine={openMachine}
+                atOpenClaw={atOpenClaw}
+                onClose={closeSettings}
+                onOpenBot={screen === "shell" ? openBot : null}
+              />
+            )}
+            {drawn === "shell" ? (
+              <OpenOpenClawUpdates.Provider value={openOpenClawUpdates}>
+                <Shell
+                  // While the other computer's bots aren't there to show, the app's frame stays
+                  // with none listed, and the card where a chat would be.
+                  state={otherScreen ? { ...state, bots: [], tasksByBot: {} } : state}
+                  {...(otherScreen
+                    ? {
+                        cover: (
+                          <OtherComputerCover
+                            state={state}
+                            onOpenMachine={() => {
+                              openSettings("gateway");
+                              setOpenMachine(
+                                state.connection.machine?.kept?.current === true ? "ssh" : "code",
+                              );
+                            }}
+                          />
+                        ),
+                      }
+                    : {})}
+                  info={info}
+                  theme={theme}
+                  onTheme={setTheme}
+                  bubbles={bubbles}
+                  onBubbles={setBubbles}
+                  onUnreadCount={onUnreadCount}
+                  railTop={
+                    <>
+                      <Brand reading={updated} />
+                      <UpdateButton
+                        reading={updated}
+                        waitingMessages={waitingMessages}
+                        onOpenUpdates={openUpdates}
+                        round
+                      />
+                    </>
                   }
-                  subject={helpSubject}
-                  build={updated.snapshot?.build}
-                  onClose={() => setHelpOpen(false)}
-                />
-              )}
-              {settingsOpen && (
-                <Settings
-                  connection={state.connection}
-                  info={info}
-                  accounts={state.accounts}
-                  checkIns={state.checkIns}
-                  bots={state.bots}
-                  waitingMessages={waitingMessages}
-                  updateReading={updated}
-                  initialSection={openSection}
-                  atOpenClaw={atOpenClaw}
-                  onClose={closeSettings}
-                  onOpenRoutines={screen === "shell" ? openRoutines : null}
-                  onOpenBot={screen === "shell" ? openBot : null}
-                />
-              )}
-              {drawn === "shell" ? (
-                <OpenOpenClawUpdates.Provider value={openOpenClawUpdates}>
-                  <Shell
-                    // While the other computer's bots aren't there to show, the app's frame stays
-                    // with none listed, and the card where a chat would be.
-                    state={otherScreen ? { ...state, bots: [], tasksByBot: {} } : state}
-                    {...(otherScreen ? { cover: <OtherComputerCover state={state} /> } : {})}
-                    info={info}
-                    theme={theme}
-                    onTheme={setTheme}
-                    bubbles={bubbles}
-                    onBubbles={setBubbles}
-                    onUnreadCount={onUnreadCount}
-                    railTop={
-                      <>
-                        <Brand reading={updated} />
-                        <UpdateButton
-                          reading={updated}
-                          waitingMessages={waitingMessages}
-                          onOpenUpdates={openUpdates}
-                          round
-                        />
-                      </>
-                    }
-                    onOpenSettings={openSettings}
-                    inert={covered}
-                    routinesLinkRef={routinesLink}
-                    botLinkRef={botLink}
-                  />
-                </OpenOpenClawUpdates.Provider>
-              ) : (
-                <ConnectScreen
-                  connection={state.connection}
-                  discovery={state.discovery}
-                  info={info}
-                  setup={state.setup}
-                  mismatch={mismatch}
+                  onOpenSettings={openSettings}
                   inert={covered}
-                  staged={staged}
-                  onStage={setStaged}
+                  botLinkRef={botLink}
                 />
-              )}
-            </div>
-          </HelpProvider>
-        </ThisComputerStage.Provider>
+              </OpenOpenClawUpdates.Provider>
+            ) : (
+              <ConnectScreen
+                connection={state.connection}
+                discovery={state.discovery}
+                info={info}
+                setup={state.setup}
+                mismatch={mismatch}
+                inert={covered}
+              />
+            )}
+          </div>
+        </HelpProvider>
       </WaitPressProvider>
     </OtherComputerSheetProvider>
   );

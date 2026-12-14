@@ -24,7 +24,6 @@ import {
   PROBLEM_WORDS,
   SCHEDULE,
   SHORT_WORDS,
-  SHORT_WORDS_MANY,
   STATE_WORDS,
   VERBS,
   count,
@@ -798,7 +797,7 @@ function generalReading(details: Rec | null): General | null {
     const code = typeof d.code === "string" ? d.code : "";
     if (d.outcome !== undefined && d.outcome !== null) {
       const oc = typeof d.outcome === "string" ? d.outcome : str(rec(d.outcome)?.code);
-      return { outcome: "made", word: oc ? wordOf(oc) : STATE_WORDS.callMade, signal: "word" };
+      return { outcome: "made", word: wordOf(oc), signal: "word" };
     }
     if (status && !SUCCESS[status])
       return { outcome: "made", word: wordOf(status), signal: "word" };
@@ -1091,7 +1090,7 @@ const ADAPTERS: Partial<Record<ActionKind, Adapter>> = {
     const code = str(rec(c.details?.outcome)?.code);
     if (PHONE_REFUSALS[code]) return { outcome: "refused", word: wordOf(code) };
     // The device's code for an act that ran is not fixed by the gateway (8.7, point 7).
-    return { outcome: "made", word: code ? wordOf(code) : STATE_WORDS.callMade };
+    return { outcome: "made", word: wordOf(code) };
   },
   screen: (c) => (carries(c) ? "done" : "made"),
   routine: (c) => {
@@ -1106,7 +1105,7 @@ const ADAPTERS: Partial<Record<ActionKind, Adapter>> = {
           if (status === "error" || status === "failed" || run.error) return "failed";
           return status === "ok" || status === "completed" || status === "success"
             ? "done"
-            : { outcome: "made", word: wordOf(status) || STATE_WORDS.callMade };
+            : { outcome: "made", word: wordOf(status) };
         }
         // Finished, with no record of its run to read: its outcome is not known.
         if (d.finished === true)
@@ -1420,7 +1419,6 @@ const SHORTS: Partial<Record<Outcome, Short>> = {
   started: "started",
   queued: "queued",
   unconfirmed: "notConfirmed",
-  made: "callMade",
   unchanged: "noChange",
   partial: "partial",
 };
@@ -1971,6 +1969,8 @@ export type ActionLine = {
   detail: string;
   /** The detail is a command line. */
   mono: boolean;
+  /** The whole command line, where the line shows it (its program may be the object). */
+  command?: string;
   /** "exit 1": the command's answer, in plain text after the detail. */
   exit: string;
   /** What shows at the right. */
@@ -2022,7 +2022,8 @@ function stateMark(call: ActionCall, info: KindInfo, o: OutcomeOf): StateMark {
     case "queued":
       return word("queued", STATE_WORDS.queued);
     case "made":
-      return word(o.word ? "queued" : "check", o.word ?? STATE_WORDS.callMade);
+      // Returned with nothing more to say reads as a finished call: its time, not "Call made".
+      return o.word ? word("queued", o.word) : { type: "time" };
     case "unconfirmed":
       return word("queued", STATE_WORDS.notConfirmed);
     case "unchanged":
@@ -2194,6 +2195,7 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
   const line = mono && info.kind === "command" && detail === str(call.args.command);
   const head = line ? /^\s*(\S+)\s*([\s\S]*)$/.exec(detail) : null;
   const once = head !== null && object !== "" && head[1] === object;
+  const command = line ? detail : null;
   if (once) detail = head[2]!;
   const mark = stateMark(call, info, o);
   const words = [verb, object].filter(Boolean).join(" ");
@@ -2224,6 +2226,7 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
     spoken: `${said(", ")}${exit ? `, ${exit}` : ""}, ${spokenState(call, mark, o)}`,
     title: `${said(" · ")}${exit ? ` · ${exit}` : ""}`,
     ...(uncut !== null ? { uncut } : {}),
+    ...(command !== null ? { command } : {}),
   };
 }
 
@@ -2479,7 +2482,7 @@ export function foldLineOf(calls: ActionCall[], ctx: ReadingContext = {}): FoldL
   const countWords = counts.map(([p, n]) => `${n} ${PROBLEM_WORDS[p]}`).join(" · ");
   const allWords = [
     ...counts.map(([p, n]) => `${n} ${PROBLEM_WORDS[p]}`),
-    ...shorts.map(([s, n]) => `${n} ${(n > 1 && SHORT_WORDS_MANY[s]) || SHORT_WORDS[s]}`),
+    ...shorts.map(([s, n]) => `${n} ${SHORT_WORDS[s]}`),
   ].join(" · ");
   const danger = counts.some(([p]) => p === "failed" || p === "notRun");
   const busy = waiting !== null || live !== null;
@@ -2892,7 +2895,12 @@ export function readableOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): 
     }
     case "command":
       // Without commands shown, what ran is not spelled out; where and what came back are (7.11).
-      if (!ctx.quiet) add(LABELS.command, a.command ?? a.task, true);
+      // Nor is it where the card's line shows it already, whole once opened (rule 16).
+      if (!ctx.quiet) {
+        const shown = lineOf(given, ctx);
+        if ((shown.command ?? shown.detail) !== (a.command ?? a.task))
+          add(LABELS.command, a.command ?? a.task, true);
+      }
       if (call.name !== "code_execution")
         add(LABELS.runsOn, str(a.host) || ctx.runsOn || LABELS.gatewayHost);
       if (!ctx.quiet) add(LABELS.folder, a.workdir ?? a.cwd, true);
@@ -3025,6 +3033,8 @@ export function readableOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): 
       ? quietOutput(received)
       : received;
   if (text) {
+    // The result is there to read: the "call made" sentence would only say it can't be judged.
+    if (o.outcome === "made") view.sentence = null;
     view.block = {
       label: open ? LABELS.outputSoFar : call.isError ? LABELS.error : label,
       text,

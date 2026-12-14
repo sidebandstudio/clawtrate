@@ -16,7 +16,7 @@
     - button "Remove…"
     - alertdialog "Remove Claude Code · Work?":
       - heading "Remove Claude Code · Work?" [level=2]
-      - paragraph: Marlow moves to Claude Code · Max. Adding it back means signing in again.
+      - paragraph: Marlow moves to Claude Code · Max. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this machine.
       - button "Cancel"
       - button "Remove"
   - status

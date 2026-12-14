@@ -6,8 +6,10 @@ import type { ImportView } from "./import/record.ts";
 import type { SettingsView } from "./settings.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
 import type { StoredFile } from "./tools/put.ts";
+import type { Retry } from "./turns/retry.ts";
 import type {
   AgentRequest,
+  HandoffStop,
   LinkState,
   Message,
   Payload,
@@ -20,7 +22,11 @@ import type {
 export type {
   AgentRequest,
   FailureKind,
+  HandoffOutcome,
+  HandoffStop,
   Message,
+  RetryWhy,
+  TurnRetry,
   Payload,
   Shell,
   ShellTask,
@@ -56,6 +62,8 @@ export interface NewEffect {
   payload: Payload;
   /** Set for work that runs inside the agent process, so it cannot outlive that process. */
   diesWithAgent?: boolean;
+  /** Held until this time; due at once without it. */
+  availableAt?: number;
 }
 
 export type EffectStatus = "pending" | "running" | "succeeded" | "failed" | "cancelled";
@@ -94,6 +102,13 @@ export interface StateView
   mainTask(botId: string): Task | undefined;
   messages(taskId: string): Message[];
   message(id: string): Message | undefined;
+  /** The receipt kept for the command `commandId`, if one came. */
+  receipt(commandId: string): Pick<Receipt, "kind" | "status" | "made"> | undefined;
+  /**
+   * The ids an accepted `task.start` made, `[task, message, first turn]`, for the message it sent:
+   * the one record of a started task's brief from before handoffs were kept.
+   */
+  startOf(messageId: string): readonly string[] | undefined;
   /**
    * Whether a client sent the message with `message.send`: what the person wrote, never a
    * bot's, a check-in's, an import's or the first message of a task a bot started.
@@ -114,7 +129,35 @@ export interface StateView
   runningTurn(taskId: string): Turn | undefined;
   /** The task's turns running or queued, oldest first. */
   activeTurns(taskId: string): Turn[];
+  /** The message's own turn: never a retry of it, which is kept apart from the message's actions. */
   turnOfMessage(messageId: string): Turn | undefined;
+  /** The task's latest turn, of any status, a retry included. */
+  lastTurn(taskId: string): Turn | undefined;
+  /** A failed turn's retry, if a person asked for one. */
+  retryOf(turnId: string): Retry | undefined;
+  /** The retries not yet run, of a task, of a bot's tasks or of one message, oldest first. */
+  pendingRetries(
+    of: { taskId: string } | { botId: string } | { messageId: string } | { subscriptionId: string },
+  ): Retry[];
+  /** The folder a named subscription was confirmed on when the turn began; null with none kept. */
+  turnHome(turnId: string): string | null;
+  /**
+   * The folder the task's saved conversation was made in: its named subscription's confirmed one
+   * when its session was opened; null on a default, and for a conversation kept before this was.
+   */
+  agentHome(taskId: string): string | null;
+  /** Every attempt of a message: its own turn, then each retry of it, in order. */
+  turnsOfMessage(messageId: string): Turn[];
+  /** How many calls the turn holds: its work items but its thinking. */
+  callCount(turnId: string): number;
+  /** The tasks the turn's tools started, as each was bound when made, in the order made. */
+  handoffsOf(turnId: string): Handoff[];
+  /** The started task whose first turn this is, if a tool started one with it. */
+  handoffTo(turnId: string): Handoff | undefined;
+  /** The bot's started tasks whose first turn a Stop asked to stop and has not ended yet. */
+  pendingHandoffsTo(botId: string): Handoff[];
+  /** The task's own binding, if a tool started it. */
+  handoffOf(taskId: string): Handoff | undefined;
   /**
    * Whether the message is a person's own: not a bot's, not a check-in's, not an imported one.
    * The same condition the reach of its links goes by.
@@ -142,6 +185,21 @@ export interface StateView
   unsentFileBytes(): number;
 }
 
+/**
+ * A task a bot's tool started, bound when it was made: the turn whose call made it and the tool,
+ * the bot it went to and that bot's first turn for it; and what a Stop of that turn did to that
+ * first turn, null until a Stop reached it.
+ */
+export interface Handoff {
+  taskId: string;
+  sourceTaskId: string;
+  sourceTurnId: string;
+  tool: "message_bot" | "start_task";
+  botId: string;
+  turnId: string | null;
+  stop: HandoffStop | null;
+}
+
 /** A link the person unlinked, by its message and the task it linked, with that task's name. */
 export interface UntoldUnlink {
   messageId: string;
@@ -150,8 +208,12 @@ export interface UntoldUnlink {
 }
 
 export type Decision =
-  /** `made`: ids the decider chose itself, given back before those `newId` made. */
-  | { events: NewEvent[]; effects: NewEffect[]; made?: string[] }
+  /**
+   * `made`: ids the decider chose itself, given back before those `newId` made. `seal`: for
+   * `import.settle` alone, the start id whose receipt is written now as settled; any other kind
+   * that gives one fails its commit, and nothing of it is written.
+   */
+  | { events: NewEvent[]; effects: NewEffect[]; made?: string[]; seal?: string }
   /** `refusedFor`: when it is refused for one of the ids the command sent, that id. */
   | { refused: string; refusedFor?: string };
 

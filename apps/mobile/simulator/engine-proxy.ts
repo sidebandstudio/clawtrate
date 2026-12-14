@@ -21,6 +21,8 @@ export class EngineProxy {
   readonly heads: string[] = [];
   /** Each text message the app sent the engine through here, whole, in the order it came. */
   readonly sent: string[] = [];
+  /** Hold the next earlier page and everything behind it until the check lets them through together. */
+  holdHistory: Promise<void> | null = null;
 
   constructor(target: number) {
     this.#target = target;
@@ -62,7 +64,7 @@ export class EngineProxy {
    * Reads the app's WebSocket frames as they pass, into `sent`: each frame masked, as a client's
    * are, and none compressed, as the engine offers no compression.
    */
-  #messages(): (chunk: Buffer) => void {
+  #messages(upstream: Socket): (chunk: Buffer) => void {
     let pending = Buffer.alloc(0);
     let parts: Buffer[] = [];
     let text = false;
@@ -96,7 +98,15 @@ export class EngineProxy {
         if (opcode !== 0 && opcode !== 1 && opcode !== 2) continue;
         parts.push(payload);
         if (!fin) continue;
-        if (text) this.sent.push(Buffer.concat(parts).toString("utf8"));
+        if (text) {
+          const message = Buffer.concat(parts).toString("utf8");
+          this.sent.push(message);
+          if (this.holdHistory && JSON.parse(message).kind === "task.history") {
+            upstream.pause();
+            void this.holdHistory.then(() => upstream.resume());
+            this.holdHistory = null;
+          }
+        }
         parts = [];
         text = false;
       }
@@ -133,7 +143,7 @@ export class EngineProxy {
         const head = sent.replaceAll(`127.0.0.1:${this.port}`, `127.0.0.1:${this.#target}`);
         upstream.write(Buffer.concat([Buffer.from(head, "latin1"), held.subarray(at)]));
         if (end >= 0) {
-          const read = this.#messages();
+          const read = this.#messages(upstream);
           read(held.subarray(at + 4));
           client.on("data", read);
         }

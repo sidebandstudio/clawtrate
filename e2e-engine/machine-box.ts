@@ -120,6 +120,11 @@ export async function madeUpBox(dir: string) {
     open: (url) => new WebSocket(url) as unknown as EngineSocket,
   });
   await owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
+  // A write goes only on a connection the engine has let in: wait for its welcome.
+  for (const deadline = Date.now() + 20_000; owner.state.connection.status !== "connected";) {
+    if (Date.now() > deadline) throw new Error("the engine never let its owner in");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
   const fronts: { close(): Promise<void> }[] = [];
   // The install waits here until `install.open()`, so a test sees the setup while it runs.
   let open: () => void = () => {};

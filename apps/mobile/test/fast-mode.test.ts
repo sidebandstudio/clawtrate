@@ -3,7 +3,6 @@ import {
   FAST_MODE_COST,
   NO_FAST_MODE,
   initialState,
-  mapSessionRow,
   type Bot,
   type BridgeCommand,
   type FastMode,
@@ -12,6 +11,7 @@ import {
 import { createElement, useState, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
+import { task as listedTask } from "./fixtures/run-model.ts";
 import { deferred } from "./fixtures/waits.ts";
 import { ProfileFastMode } from "../src/components/ProfileFastMode.tsx";
 import { modelChanges } from "../src/presentation/task-model.ts";
@@ -43,7 +43,7 @@ const bot: Bot = {
 const target = { botId: bot.id, key: "agent:otto:fast-check", sessionId: "session" };
 const stamp = { gatewayId: "gateway", target: 1 };
 const shown = { ...stamp, connectedAt: 12 };
-const task = mapSessionRow({ ...target, model: "dev-1", modelProvider: "scripted" })!;
+const task = listedTask({ ...target, inheritedModel: "scripted/dev-1" });
 const off = { ...task, fast: { mode: false, from: "none" } } satisfies Task;
 const model = {
   id: "dev-1",

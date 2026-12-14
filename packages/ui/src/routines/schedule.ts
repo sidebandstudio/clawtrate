@@ -6,7 +6,6 @@
 // once, the first time. What cannot be computed is drawn only at its next run.
 
 import type { Bot, Routine, RoutineRun, RoutineSchedule } from "@clawtrate/core";
-import { atStart } from "../format.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -273,19 +272,6 @@ export function computable(routine: Routine): boolean {
   if (schedule.kind === "every" || schedule.kind === "at") return true;
   // A cron schedule with no zone runs in the gateway host's zone, which a client cannot read.
   return schedule.kind === "cron" && schedule.tz !== null && parseCron(schedule.expr!) !== null;
-}
-
-/**
- * What starts a routine, as far as the gateway says (automation.md section 6):
- * its schedule, a check or spacing set on it, or a trigger of another kind.
- */
-export function triggerWords(routine: Routine, on?: string): string {
-  if (routine.schedule.kind === "other")
-    return on === undefined
-      ? `The gateway's "${routine.schedule.name}" trigger, not a clock schedule.`
-      : `${atStart(on)}'s ${routine.schedule.name} trigger, not a clock schedule.`;
-  if (routine.gated) return "Its schedule, then a check or spacing set on it.";
-  return "Its schedule only.";
 }
 
 /** Runs more than four times a day: drawn as one band per day, not as chips. */

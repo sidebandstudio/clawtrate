@@ -130,6 +130,7 @@ export async function sendWithFiles(
   text: string,
   ids: readonly string[],
   linkKeys?: readonly string[],
+  replyTo?: string,
 ): Promise<string> {
   const { client, put: held, policy, taken } = viewer;
   const store = policy.attachments;
@@ -151,7 +152,8 @@ export async function sendWithFiles(
   });
   const attachments = shown.map(({ info }) => info);
   const sources = shown.map(({ from }) => from);
-  return client.sending(taskId, { text, attachments, files: sources }, async (outgoing) => {
+  const going = { text, attachments, files: sources, ...(replyTo && { replyToId: replyTo }) };
+  return client.sending(taskId, going, async (outgoing) => {
     const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
     const fileIds: string[] = [];
     /** What this send put, by the host's id: the composer may let a file go meanwhile. */
@@ -163,7 +165,9 @@ export async function sendWithFiles(
         putAs.set(own[index]!, fileId);
         held.set(own[index]!, fileId);
       }
-      const payload = { taskId, text, files: ids.map((id) => putAs.get(id) ?? id), ...links };
+      const sent = ids.map((id) => putAs.get(id) ?? id);
+      const reply = replyTo === undefined ? {} : { replyTo };
+      const payload = { taskId, text, files: sent, ...links, ...reply };
       const { made } = await client.command("message.send", payload, outgoing);
       store.release(own);
       for (const id of ids) taken.delete(id);

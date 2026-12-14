@@ -73,6 +73,7 @@ export const DUO_CHECKS = [
   "on the engine: F-685:",
   "on the engine: F-686:",
   "on the engine: F-687:",
+  "on the engine: F-695 F-696:",
 ] as const;
 
 export function duoPattern(): string {
@@ -124,6 +125,7 @@ export const OWN_START: readonly string[] = [
   "F-014:", // pairs with write to pin and unpin
   "F-648:", // pairs with write at a protected address of its own
   "on the engine: on iPhone, Home lists", // runs on an engine, with no gateway
+  "on the engine: F-707 F-708 F-706 F-238 F-622:",
   "on the engine: hidden controls:", // runs on an engine, with no gateway
   "on the engine: joins by a setup code:", // runs on an engine, with no gateway
   "on the engine: connecting, can't reach and Machines:", // runs on an engine, with no gateway
@@ -134,9 +136,11 @@ export const OWN_START: readonly string[] = [
   "on the engine: New bot's set-up ask:", // runs on an engine, with no gateway
   "on the engine: F-035:", // runs on an engine, with no gateway
   "on the engine: F-034 F-035 F-472 F-520 F-627:", // runs on an engine, with no gateway
+  "on the engine: F-476 F-477:", // runs on an engine, with no gateway
   "on the engine: the bot profile:", // runs on an engine, with no gateway
   "on the engine: F-043: on iPhone", // runs on an engine, with no gateway
   "on the engine: F-022 F-056 F-277 F-278:", // runs on an engine, with no gateway
+  "on the engine: F-715:", // runs on an engine, with no gateway
   "on the engine: F-070 F-071:", // runs on an engine, with no gateway
   "on the engine: F-649: task picker:", // runs on an engine, with no gateway
   "on the engine: F-038:", // runs on an engine, with no gateway
@@ -161,6 +165,8 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-015 F-017 F-019:", // runs on an engine, with no gateway
   "on the engine: F-016 F-027 F-266 F-417 F-624:", // runs on an engine, with no gateway
   "on the engine: F-673:", // runs on an engine, with no gateway
+  "on the engine: F-048 F-049 F-265:", // runs on an engine, with no gateway
+  "on the engine: F-067:",
   "on the engine: F-243 F-260 F-283:", // runs on an engine, with no gateway
   "on the engine: F-063 F-065:", // runs on an engine, with no gateway
   "on the engine: on iPhone, long names:", // runs on an engine, with no gateway
@@ -170,10 +176,9 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-090 F-102:", // runs on an engine, with no gateway
   "on the engine: F-115: on iPhone, a file a bot attaches", // runs on an engine, with no gateway
   "on the engine: F-115: on iPhone, tapping a PDF", // runs on an engine, with no gateway
-  "on the engine: F-112 F-113 F-292 F-302 F-303:", // runs on an engine, with no gateway
+  "on the engine: F-704 F-705 F-073 F-112 F-113 F-292 F-302 F-303 F-663:", // runs on an engine, with no gateway
   "on the engine: F-668:", // runs on an engine, with no gateway
   "on the engine: F-662:", // runs on an engine, with no gateway
-  "on the engine: F-663:", // runs on an engine, with no gateway
   "on the engine: F-091 F-093 F-293 F-429 F-430 F-431:", // runs on an engine, with no gateway
   "on the engine: F-423 F-090 F-429:", // runs on an engine, with no gateway
   "on the engine: F-020 F-323:", // runs on an engine, with no gateway
@@ -181,6 +186,7 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-081:", // runs on an engine, with no gateway
   "on the engine: F-678:", // runs on an engine, with no gateway
   "on the engine: F-685:", // runs on an engine, with no gateway
+  "on the engine: F-005 F-714:",
   "on the engine: F-001 F-263:", // runs on an engine, with no gateway
   "on the engine: F-684:", // runs on an engine, with no gateway
   "on the engine: F-686:", // runs on an engine, with no gateway
@@ -192,11 +198,13 @@ export const OWN_START: readonly string[] = [
   "on the engine: F-095 F-433:", // runs on an engine, with no gateway
   "on the engine: F-675:", // runs on an engine, with no gateway
   "on the engine: F-252:", // runs on an engine, with no gateway
+  "on the engine: F-189 F-195 F-352:", // runs on an engine, with no gateway
   "on the engine: F-235:", // runs on an engine, with no gateway
   "on the engine: on iPhone, Search opens", // runs on an engine, with no gateway
   "on the engine: F-351:", // runs on an engine, with no gateway
   "on the engine: a routine's message:", // runs on an engine, with no gateway
   "on the engine: F-125 F-440:", // runs on an engine, with no gateway
+  "on the engine: F-119 F-121 F-122 F-124 F-440:", // runs on an engine, with no gateway
 ];
 
 /** A check that starts where another leaves the app, so both run in one job, in this order. */

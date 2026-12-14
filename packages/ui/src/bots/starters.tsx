@@ -14,6 +14,9 @@ import type { Ref } from "react";
 import { Creature } from "../Avatar.tsx";
 import { CheckIcon } from "../icons.tsx";
 import { errorText } from "./claude-plan-parts.tsx";
+import { starterCommand, STARTERS_HEADING, type StarterUse } from "./starter-make.ts";
+
+export { STARTERS_HEADING, withStarter, type StarterUse } from "./starter-make.ts";
 
 /** One starter's progress once Create is pressed. */
 export type StarterRow =
@@ -28,7 +31,6 @@ export type StarterRow =
   | { at: "waiting" }
   | { at: "failed"; reason: string };
 
-export const STARTERS_HEADING = "Add starter bots too";
 export const STARTERS_MADE_HEADING = "Starter bots";
 export const PICTURE_NOT_DRAWN = "Couldn’t draw its picture.";
 export const NOT_CONFIRMED = "The connection changed before the gateway confirmed it.";
@@ -36,17 +38,6 @@ export const NOT_CONFIRMED = "The connection changed before the gateway confirme
 /** The first bot and each ticked starter, counted. */
 export const createLabel = (ticked: number) =>
   ticked === 0 ? "Create bot" : `Create ${ticked + 1} bots`;
-
-/** The ticked starters with `id` ticked or not, always in the order they are listed. */
-export function withStarter(
-  ticked: readonly StarterBotId[],
-  id: StarterBotId,
-  on: boolean,
-): StarterBotId[] {
-  return STARTER_BOTS.flatMap((starter) =>
-    (starter.id === id ? on : ticked.includes(starter.id)) ? [starter.id] : [],
-  );
-}
 
 /**
  * Offered only where the first bot can be made as it is: with admin access on the gateway the
@@ -62,15 +53,6 @@ export function startersOffered(at: {
   return at.admin && at.here && at.ready && at.account && !at.recovering;
 }
 
-/** The account and model the first bot was made and checked with, and where. */
-export type StarterUse = {
-  account: string;
-  provider: string;
-  model: string;
-  effort: string | null;
-  stamp: GatewayStamp;
-};
-
 /**
  * Make one starter, as New bot makes a bot: its name, picture and job on `use`. Its creation is
  * let go after, so the next starter can be made, unless it is left to finish. It never throws: a
@@ -84,17 +66,7 @@ export async function makeStarter(
 ): Promise<StarterRow> {
   let row: StarterRow;
   try {
-    const { botId, missing } = await bridge.invoke({
-      type: "createBot",
-      name: starter.name,
-      avatar,
-      account: use.account,
-      provider: use.provider,
-      model: use.model,
-      effort: use.effort,
-      job: starter.job,
-      stamp: use.stamp,
-    });
+    const { botId, missing } = await bridge.invoke(starterCommand(starter, use, avatar));
     if (missing.length > 0) return { at: "unfinished", botId };
     row = { at: "added" };
   } catch (error) {

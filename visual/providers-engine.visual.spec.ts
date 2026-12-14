@@ -7,7 +7,7 @@
 import { test, type Locator, type Page } from "@playwright/test";
 import type { BotBinding, ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
 import { SUBSCRIPTION_NAME_MAX_CHARS } from "../packages/engine/src/wire/frames.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
 
 const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
@@ -37,6 +37,7 @@ async function providers(page: Page, signedOut = false, none = false, changed = 
       made: null,
       keptBy: null,
       logoutSupported: false,
+      subscription: id.split(":")[1]!,
       ...more,
     });
     const accounts = none
@@ -173,6 +174,20 @@ async function keepCommands(page: Page, held = false) {
     };
   }, held);
 }
+/** Every bridge command from here on, sent or invoked, kept on the page and answered as done. */
+async function keepEveryCommand(page: Page) {
+  await page.evaluate(() => {
+    type Send = (command: { type: string }) => Promise<unknown>;
+    const fixture = (window as unknown as { clawtrateFixture: { invoke: Send; send: Send } })
+      .clawtrateFixture;
+    const kept = window as unknown as { commands: { type: string }[] };
+    kept.commands = [];
+    fixture.invoke = fixture.send = (command) => {
+      kept.commands.push(command);
+      return Promise.resolve();
+    };
+  });
+}
 /** Every bridge command from here on kept, each answered only when `refuseHeld` says. */
 async function holdCommands(page: Page) {
   await page.evaluate(() => {
@@ -248,9 +263,13 @@ const commands = (page: Page) =>
 async function usedUp(
   page: Page,
   out: string[],
-  { forNow = false, movedTo }: { forNow?: boolean; movedTo?: string } = {},
+  {
+    forNow = false,
+    movedTo,
+    access = "admin",
+  }: { forNow?: boolean; movedTo?: string; access?: "admin" | "read" } = {},
 ) {
-  await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
+  await openFixture(page, `scene=not-run-no-account&access=${access}&${OTTO_DISK}`);
   await expect(page.getByTestId("turn-error")).toBeVisible();
   await providers(page);
   const shown = { out, forNow, ...(movedTo === undefined ? {} : { movedTo }) };
@@ -287,6 +306,8 @@ async function usedUp(
                       message: "Usage limit reached.",
                       kind: "usage-limit",
                       ...(until === null ? {} : { resetsAt: until }),
+                      // The one it ran on, as the record kept it.
+                      subscription: out[0]!.split(":")[1]!,
                     },
                   }
                 : run,
@@ -296,6 +317,55 @@ async function usedUp(
       ),
     }));
   }, shown);
+}
+
+/**
+ * Otto on Work, its turn stopped by Work's usage limit, on a page clock stopped a minute after the
+ * fixture's time. The turn's own reset and Work's mark are each 12,345 ms after that plus `turnAt`
+ * and `markAt`, or not known (null); every command from then on is kept.
+ */
+async function usedUpAt(page: Page, turnAt: number | null, markAt: number | null) {
+  await page.clock.install({ time: NOW });
+  await usedUp(page, ["claude:work"], { movedTo: "claude:work" });
+  await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+  await page.clock.setSystemTime(new Date(NOW.getTime() + 60_000));
+  await page.evaluate(
+    ({ turnAt, markAt }) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      };
+      const due = Date.now() + 12_345;
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        accounts: {
+          ...state.accounts,
+          accounts: state.accounts.accounts.map((each) =>
+            each.id === "claude:work"
+              ? { ...each, out: { until: markAt === null ? null : due + markAt } }
+              : each,
+          ),
+        },
+        transcripts: Object.fromEntries(
+          Object.entries(state.transcripts).map(([key, transcript]) => [
+            key,
+            {
+              ...transcript,
+              runs: transcript.runs.map((run) => {
+                if (!run.error) return run;
+                const { resetsAt: _, ...error } = run.error;
+                return {
+                  ...run,
+                  error: turnAt === null ? error : { ...error, resetsAt: due + turnAt },
+                };
+              }),
+            },
+          ]),
+        ),
+      }));
+    },
+    { turnAt, markAt },
+  );
+  await keepEveryCommand(page);
 }
 
 /** The subscription `id`'s program is no longer on the computer, as the engine's client folds it. */
@@ -329,6 +399,117 @@ async function openProviders(page: Page, signedOut = false, none = false, change
   await expect(settings.locator("#b-section-title")).toHaveText("Providers");
   return settings;
 }
+
+/** What the list says of a removed subscription's folder on this Mac, by what became of it. */
+const FOLDER_LINES = {
+  deleted:
+    "Subscription removed. Clawtrate deleted the empty folder on this Mac. You may still be signed in.",
+  gone: "Subscription removed. Its folder on this Mac was already gone. You may still be signed in.",
+  kept: "Subscription removed. Clawtrate kept the folder on this Mac because it may contain your files. Sign-in data may still be there.",
+  given:
+    "Subscription removed. Clawtrate left the folder you chose on this Mac untouched. Sign-in data may still be there.",
+  unchecked:
+    "Subscription removed. Clawtrate couldn't check the folder on this Mac. You may still be signed in.",
+  unknown:
+    "Subscription removed. Clawtrate couldn't confirm whether the folder on this Mac was removed. You may still be signed in.",
+};
+const HOME = "/srv/clawtrate/subscriptions/w";
+
+type Removals = {
+  clawtrateFixture: {
+    invoke(command: { type: string; profileId?: string }): Promise<unknown>;
+    setState(change: (state: ClawtrateState) => ClawtrateState): void;
+  };
+  removals: { profileId: string; answer: (answer: unknown) => void }[];
+};
+
+/** Every removal from here on waits for its answer, given by `answerRemoval`, in pressed order. */
+async function holdRemovals(page: Page) {
+  await page.evaluate(() => {
+    const held = window as unknown as Removals;
+    held.removals = [];
+    held.clawtrateFixture.invoke = (command) =>
+      command.type === "disconnectAccount"
+        ? new Promise((answer) => held.removals.push({ profileId: command.profileId!, answer }))
+        : Promise.resolve(undefined);
+  });
+}
+
+/** The `index`-th removal's subscription leaves the list, as the shell says once it is removed. */
+async function shellDrops(page: Page, index: number) {
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as Removals).removals.length))
+    .toBeGreaterThan(index);
+  await page.evaluate((index) => {
+    const held = window as unknown as Removals;
+    const { profileId } = held.removals[index]!;
+    held.clawtrateFixture.setState((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        accounts: state.accounts.accounts.filter((each) => each.id !== profileId),
+      },
+    }));
+  }, index);
+}
+
+/**
+ * The `index`-th removal pressed answers, its folder's outcome as given. As the client does, the
+ * answer comes after the shell has dropped the subscription, unless `shell` is false: an answer
+ * from a machine no longer connected changes nothing this one lists.
+ */
+async function answerRemoval(
+  page: Page,
+  index: number,
+  folder: { outcome: string; home?: string },
+  shell = true,
+) {
+  if (shell) await shellDrops(page, index);
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as Removals).removals.length))
+    .toBeGreaterThan(index);
+  await page.evaluate(
+    ([index, folder]) =>
+      (window as unknown as Removals).removals[index as number]!.answer({ folder }),
+    [index, folder] as const,
+  );
+}
+
+/** Codex · Side project removed from its page, the `held`-th removal sent. */
+async function removeSide(page: Page, settings: Locator, held = 0) {
+  await settings.locator('[data-account="codex:side"]').click();
+  await settings.locator('[data-bs="remove-subscription"]').click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as Removals).removals.length))
+    .toBe(held + 1);
+}
+
+/** Another engine on another machine, connected now in place of this one. */
+const ANOTHER_MACHINE = { computer: "Ben's Mac", gatewayId: "engine-b", nextTarget: true };
+
+async function setConnection(
+  page: Page,
+  change: { computer: string; gatewayId?: string; nextTarget?: boolean },
+) {
+  await page.evaluate((change) => {
+    (window as unknown as Removals).clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: {
+        ...state.connection,
+        computer: change.computer,
+        ...(change.gatewayId === undefined ? {} : { gatewayId: change.gatewayId }),
+        ...(change.nextTarget ? { target: state.connection.target + 1 } : {}),
+      },
+    }));
+  }, change);
+}
+
+/** Two frames: whatever an answer would do to the screen, and to focus, has been done. */
+const frames = (page: Page) =>
+  page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`What a bot runs on, on the engine, at ${size.name}`, () => {
@@ -640,7 +821,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       const move = card.getByTestId("move-to");
       await expect(move).toHaveText("Move to Claude Code · Work");
-      await expect(card.getByRole("button")).toHaveCount(1);
+      await expect(card.getByRole("button")).toHaveText([
+        "Move to Claude Code · Work",
+        "View in Providers",
+      ]);
       await picture(page, `used-up-move-dark-${size.name}.png`);
 
       await refuseCommands(page, "That subscription does not exist.");
@@ -660,6 +844,107 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           model: "default",
         }),
       ]);
+    });
+
+    test("used up, moving to the agent's own with no plan: Move to its Default, and the write goes to it", async ({
+      page,
+    }) => {
+      // Otto on Work, used up; the agent's own reports no plan: never guessed, it is Default.
+      await usedUp(page, ["claude:work"], { movedTo: "claude:work" });
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) => {
+              if (each.id !== "claude:claude") return each;
+              const { plan: _plan, ...rest } = each;
+              return rest;
+            }),
+          },
+        }));
+      });
+      const card = page.getByTestId("used-up");
+      await expect(card.locator(".fr-name")).toHaveText(
+        "Claude Code · Work is used up until 7:20 PM.",
+      );
+      const move = card.getByTestId("move-to");
+      await expect(move).toHaveText("Move to Claude Code · Default");
+      await keepCommands(page, true);
+      await move.click();
+      await expect(move).toBeDisabled();
+      // One press, one write, to the one the button named.
+      expect(await commands(page)).toEqual([
+        expect.objectContaining({
+          type: "changeBotAccount",
+          botId: "otto",
+          account: "claude:claude",
+        }),
+      ]);
+    });
+
+    /** Work renamed `name`, as the engine keeps a name. */
+    const renameWork = (page: Page, name: string) =>
+      page.evaluate((name) => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "claude:work" ? { ...each, label: name } : each,
+            ),
+          },
+        }));
+      }, name);
+
+    for (const [out, label] of [
+      ["the agent's own (plan Max) used up, Work named Max", "claude:claude"],
+      ["Work, named Max, used up, the agent's own (plan Max) free", "claude:work"],
+    ] as const) {
+      test(`used up, ${out}: the two named apart, and Move writes to the one it names`, async ({
+        page,
+      }) => {
+        await usedUp(page, [label], label === "claude:work" ? { movedTo: "claude:work" } : {});
+        await renameWork(page, "Max");
+        const card = page.getByTestId("used-up");
+        const [from, to, target] =
+          label === "claude:claude"
+            ? ["Claude Code · Default", "Claude Code · Max", "claude:work"]
+            : ["Claude Code · Max", "Claude Code · Default", "claude:claude"];
+        await expect(card.locator(".fr-name")).toHaveText(`${from} is used up until 7:20 PM.`);
+        const move = card.getByTestId("move-to");
+        await expect(move).toHaveText(`Move to ${to}`);
+        await keepCommands(page, true);
+        await move.click();
+        expect(await commands(page)).toEqual([
+          expect.objectContaining({ type: "changeBotAccount", botId: "otto", account: target }),
+        ]);
+      });
+    }
+
+    test("used up, left on screen while its reset passes: it hit a usage limit, with nothing sent", async ({
+      page,
+    }) => {
+      await page.clock.install({ time: NOW });
+      await usedUp(page, ["claude:claude"]);
+      await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+      // The fixture's fixed time let go of, so the time moves as the clock runs.
+      await page.clock.setSystemTime(new Date(NOW.getTime() + 60_000));
+      await expect(page.getByTestId("used-up")).toBeVisible();
+      await keepCommands(page, true);
+      // 7:20 PM passes with the card on screen, its clock ticking through it.
+      await page.clock.runFor(110 * 60_000);
+      await expect(page.getByTestId("used-up")).toHaveCount(0);
+      const card = page.getByTestId("turn-error");
+      await expect(card.getByText("This turn hit a usage limit.", { exact: true })).toHaveCount(1);
+      await expect(card.getByText(/7:20|used up|Move to|reset/)).toHaveCount(0);
+      expect(await commands(page)).toEqual([]);
     });
 
     test("used up, after the move: where the bot runs now, and Try again in one write", async ({
@@ -682,15 +967,125 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(["retryNotRun", "sendAgain"]).toContain(sent[0]!.type);
     });
 
+    test("used up, after the move: Try again waits while the chat catches up after a reconnect", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"], { movedTo: "claude:work" });
+      const card = page.getByTestId("used-up");
+      const again = card.getByTestId("used-up-retry");
+      await expect(again).toBeEnabled();
+      // Back after a reconnect, this chat's follow not answered yet: nothing is sent again.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          transcripts: Object.fromEntries(
+            Object.entries(state.transcripts).map(([key, transcript]) => [
+              key,
+              { ...transcript, behind: true as const },
+            ]),
+          ),
+        }));
+      });
+      await expect(again).toBeDisabled();
+      await picture(page, `used-up-held-dark-${size.name}.png`);
+      await keepCommands(page, true);
+      await again.click({ force: true });
+      expect(await commands(page)).toEqual([]);
+    });
+
     test("used up with no reset time: used up for now, and Move to", async ({ page }) => {
       await usedUp(page, ["claude:claude"], { forNow: true });
       const card = page.getByTestId("used-up");
       await expect(card.locator(".fr-name")).toHaveText("Claude Code · Max is used up for now.");
       await expect(card.getByTestId("move-to")).toHaveText("Move to Claude Code · Work");
+      await expect(card.getByRole("button", { name: "View in Providers" })).toHaveAttribute(
+        "data-account",
+        "claude:claude",
+      );
       await picture(page, `used-up-for-now-dark-${size.name}.png`);
     });
 
-    test("used up with no other of the agent's: the chat says so, with no button", async ({
+    test("a usage-limited turn from before the update: its two facts, then nothing sent as its reset passes", async ({
+      page,
+    }) => {
+      // The page's clock, run by the test: the card stays on screen while its reset passes.
+      await page.clock.install({ time: NOW });
+      await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
+      await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
+      // The fixture's fixed time let go of, so the time moves as the clock runs.
+      await page.clock.setSystemTime(new Date(NOW.getTime() + 60_000));
+      await expect(page.getByTestId("turn-error")).toBeVisible();
+      await providers(page);
+      // Recorded before the update: no subscription on the turn, and Max and Work both used up
+      // until the reset it reported, ten minutes after the clock stops.
+      const until = NOW.getTime() + 11 * 60_000;
+      await page.evaluate((until) => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: {
+            setState(change: (state: ClawtrateState) => ClawtrateState): void;
+            invoke(command: { type: string }): Promise<unknown>;
+            send(command: { type: string }): Promise<unknown>;
+          };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "claude:claude" || each.id === "claude:work"
+                ? { ...each, out: { until } }
+                : each,
+            ),
+          },
+          transcripts: Object.fromEntries(
+            Object.entries(state.transcripts).map(([key, transcript]) => [
+              key,
+              {
+                ...transcript,
+                runs: transcript.runs.map((run) =>
+                  run.error
+                    ? {
+                        ...run,
+                        error: {
+                          message: "Usage limit reached.",
+                          kind: "usage-limit",
+                          resetsAt: until,
+                        },
+                      }
+                    : run,
+                ),
+              },
+            ]),
+          ),
+        }));
+        // From here on, every command either path sends is kept, and none is answered.
+        const kept = window as unknown as { commands: { type: string }[] };
+        kept.commands = [];
+        const keep = (command: { type: string }) => {
+          kept.commands.push(command);
+          return new Promise(() => {});
+        };
+        clawtrateFixture.invoke = keep;
+        clawtrateFixture.send = keep;
+      }, until);
+      const card = page.getByTestId("turn-error");
+      await expect(card.getByText("This turn hit a usage limit.", { exact: true })).toHaveCount(1);
+      const reset = card.getByText(/^The reported reset time is /);
+      await expect(reset).toHaveText("The reported reset time is 5:51 PM.");
+      await expect(page.getByTestId("used-up")).toHaveCount(0);
+      await expect(card.getByText(/Work|Max|Move to/)).toHaveCount(0);
+
+      // The reset passes with the card on screen, its clock ticking through it.
+      await page.clock.runFor(12 * 60_000);
+      await expect(reset).toHaveCount(0);
+      await expect(card.getByText("This turn hit a usage limit.", { exact: true })).toHaveCount(1);
+      expect(await commands(page)).toEqual([]);
+    });
+
+    test("used up with no other of the agent's: the chat says so, with no Move to", async ({
       page,
     }) => {
       await usedUp(page, ["claude:claude", "claude:work"]);
@@ -698,8 +1093,549 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.locator(".fr-name")).toHaveText(
         "Claude Code · Max is used up until 7:20 PM.",
       );
-      await expect(card.getByRole("button")).toHaveCount(0);
+      await expect(card.getByRole("button")).toHaveText(["View in Providers"]);
       await picture(page, `used-up-dark-${size.name}.png`);
+    });
+
+    test("F-480: used up, the agent's other one signed out by its own look: no Move to", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"]);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "claude:work" ? { ...each, ownSignIn: "not-signed-in" as const } : each,
+            ),
+          },
+        }));
+      });
+      const card = page.getByTestId("used-up");
+      await expect(card.locator(".fr-name")).toHaveText(
+        "Claude Code · Max is used up until 7:20 PM.",
+      );
+      await expect(card.getByRole("button")).toHaveText(["View in Providers"]);
+      await picture(page, `used-up-other-signed-out-dark-${size.name}.png`);
+    });
+
+    test("used up: View in Providers opens the page of the subscription the turn's record names, and writes nothing", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"]);
+      const card = page.getByTestId("used-up");
+      const view = card.getByRole("button", { name: "View in Providers" });
+      await expect(view).toHaveAttribute("data-account", "claude:claude");
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      const kinds = async () => (await commands(page)).map((each) => each.type).sort();
+      // What Settings sends of its own as it opens, opened the usual way first.
+      await keepEveryCommand(page);
+      await page.keyboard.press("ControlOrMeta+,");
+      await expect(settings).toBeVisible();
+      await expect.poll(kinds).not.toEqual([]);
+      const settingsOwn = await kinds();
+      await page.keyboard.press("Escape");
+      await expect(settings).toHaveCount(0);
+      await frames(page);
+
+      await keepEveryCommand(page);
+      await view.click();
+      const opened = settings.getByTestId("subscription");
+      // Its own page, not the other of the agent's, and not Codex's.
+      await expect(opened).toHaveAttribute("data-account", "claude:claude");
+      await picture(page, `used-up-view-providers-dark-${size.name}.png`);
+      // The press sends nothing of its own: only what Settings sends as it opens, reads all.
+      await expect.poll(kinds).toEqual(settingsOwn);
+
+      // Closed, focus comes back to the button that opened it, a frame later.
+      await page.keyboard.press("Escape");
+      await expect(settings).toHaveCount(0);
+      await frames(page);
+      await expect(view).toBeFocused();
+    });
+
+    test("used up, on a connection that may only read: View in Providers opens an added subscription's page, its writes there but off", async ({
+      page,
+    }) => {
+      // Otto on the added Work, whose usage limit stopped the turn; this connection may only read.
+      await usedUp(page, ["claude:work"], { access: "read", movedTo: "claude:work" });
+      const card = page.getByTestId("used-up");
+      await expect(card.locator(".fr-name")).toHaveText(
+        "Claude Code · Work is used up until 7:20 PM.",
+      );
+      const view = card.getByRole("button", { name: "View in Providers" });
+      await expect(view).toHaveAttribute("data-account", "claude:work");
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      const kinds = async () => (await commands(page)).map((each) => each.type).sort();
+      // What Settings sends of its own as it opens, opened the usual way first.
+      await keepEveryCommand(page);
+      await page.keyboard.press("ControlOrMeta+,");
+      await expect(settings).toBeVisible();
+      await expect.poll(kinds).not.toEqual([]);
+      const settingsOwn = await kinds();
+      await page.keyboard.press("Escape");
+      await expect(settings).toHaveCount(0);
+      await frames(page);
+
+      await keepEveryCommand(page);
+      await view.click();
+      const opened = settings.getByTestId("subscription");
+      await expect(opened).toHaveAttribute("data-account", "claude:work");
+      // An added one's own writes are there, and off on this connection.
+      await expect(opened.locator('[data-bs="rename"]')).toBeDisabled();
+      await expect(opened.locator('[data-bs="starts-here"]')).toBeDisabled();
+      await expect(opened.locator('[data-bs="remove-subscription"]')).toHaveCount(0);
+      await expect.poll(kinds).toEqual(settingsOwn);
+    });
+
+    // Where the keyboard goes when View in Providers opens Settings (#2712): once, on the page's own
+    // heading, as Providers' own pages take it; every element that takes focus is recorded.
+    const focusMoves = (page: Page) =>
+      page.evaluate(() => {
+        const moves: string[] = [];
+        (window as unknown as { focusMoves: string[] }).focusMoves = moves;
+        document.addEventListener("focusin", (event) => {
+          const target = event.target as HTMLElement;
+          moves.push(`${target.tagName}#${target.id}|${target.textContent?.trim().slice(0, 40)}`);
+        });
+      });
+    const movesNow = (page: Page) =>
+      page.evaluate(() => (window as unknown as { focusMoves: string[] }).focusMoves);
+
+    for (const [grant, account, access] of [
+      ["admin", "claude:claude", "admin"],
+      ["read only", "claude:work", "read"],
+    ] as const)
+      test(`used up, ${grant}: View in Providers puts the keyboard once on that subscription's own heading, keeps it through a refresh, and Back returns to its row (#2712)`, async ({
+        page,
+      }) => {
+        await usedUp(page, [account], {
+          access,
+          ...(account === "claude:work" ? { movedTo: account } : {}),
+        });
+        const settings = page.getByRole("dialog", { name: "Settings" });
+        const heading = settings.locator("#b-section-title");
+        const view = page.getByTestId("used-up").getByRole("button", { name: "View in Providers" });
+        await focusMoves(page);
+        await view.click();
+        await expect(settings.getByTestId("subscription")).toHaveAttribute("data-account", account);
+        await expect(heading).toBeFocused();
+        const title = (await heading.textContent())!.trim();
+        expect(title).not.toBe("Providers");
+        await frames(page);
+        await frames(page);
+        expect(
+          (await movesNow(page)).filter((move) => move.startsWith("H3#b-section-title")),
+        ).toEqual([`H3#b-section-title|${title}`]);
+        // A refresh of the accounts while it is open: the keyboard stays where it is.
+        const before = (await movesNow(page)).length;
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            accounts: {
+              ...state.accounts,
+              accounts: state.accounts.accounts.map((each) => ({ ...each })),
+            },
+          }));
+        });
+        await frames(page);
+        await frames(page);
+        await expect(heading).toBeFocused();
+        expect((await movesNow(page)).length).toBe(before);
+        // Back: to the row of the subscription it showed.
+        await settings.getByRole("button", { name: /^Back/ }).first().click();
+        await expect(settings.locator(`[data-account="${account}"]`).first()).toBeFocused();
+      });
+
+    test("used up: View in Providers for a subscription gone meanwhile puts the keyboard on the Providers heading (#2712)", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:work"], { movedTo: "claude:work" });
+      const view = page.getByTestId("used-up").getByRole("button", { name: "View in Providers" });
+      await expect(view).toHaveAttribute("data-account", "claude:work");
+      // Pressed, and Work removed elsewhere in the same moment, before Settings is drawn: the card no
+      // longer offers the press once Work is gone, so only this order reaches a page that is gone.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        document
+          .querySelector<HTMLElement>('[data-testid="used-up"] button[data-account="claude:work"]')!
+          .click();
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.filter((each) => each.id !== "claude:work"),
+          },
+        }));
+      });
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(settings).toBeVisible();
+      await expect(settings.getByTestId("subscription")).toHaveCount(0);
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+      await expect(settings.locator("#b-section-title")).toBeFocused();
+    });
+
+    // An update while Settings is open swaps Work's page and the Providers list: the keyboard on the
+    // heading that went goes to the one that came, once; anywhere else, it stays where it is.
+    const setWork = (page: Page, shown: boolean) =>
+      page.evaluate((shown) => {
+        const shell = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          heldAccounts?: ClawtrateState["accounts"]["accounts"];
+        };
+        shell.clawtrateFixture.setState((state) => {
+          shell.heldAccounts ??= state.accounts.accounts;
+          const accounts = shell.heldAccounts.filter((each) => shown || each.id !== "claude:work");
+          return {
+            ...state,
+            accounts: {
+              ...state.accounts,
+              status: shown ? "ready" : state.accounts.status,
+              accounts,
+            },
+          };
+        });
+      }, shown);
+    const keyboardAt = (page: Page) =>
+      page.evaluate(() => {
+        const at = document.activeElement as HTMLElement | null;
+        return at ? `${at.tagName}#${at.id}|${at.textContent?.trim().slice(0, 40)}` : "none";
+      });
+    const toWork = async (page: Page) => {
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      const heading = settings.locator("#b-section-title");
+      await page.getByTestId("used-up").getByRole("button", { name: "View in Providers" }).click();
+      await expect(settings.getByTestId("subscription")).toHaveAttribute(
+        "data-account",
+        "claude:work",
+      );
+      await expect(heading).toBeFocused();
+      return { settings, heading };
+    };
+
+    for (const [grant, access] of [
+      ["admin", "admin"],
+      ["read only", "read"],
+    ] as const) {
+      test(`used up, ${grant}: Work removed while its page's heading has the keyboard, it goes to the Providers heading, once (#2712)`, async ({
+        page,
+      }) => {
+        await usedUp(page, ["claude:work"], { access, movedTo: "claude:work" });
+        await focusMoves(page);
+        const { settings, heading } = await toWork(page);
+        await frames(page);
+        const before = (await movesNow(page)).length;
+        await setWork(page, false);
+        await expect(settings.getByTestId("subscription")).toHaveCount(0);
+        await expect(heading).toHaveText("Providers");
+        await frames(page);
+        await frames(page);
+        expect(await keyboardAt(page)).toBe("H3#b-section-title|Providers");
+        expect((await movesNow(page)).slice(before)).toEqual(["H3#b-section-title|Providers"]);
+      });
+
+      test(`used up, ${grant}: Work removed while the visible Close has the keyboard, nothing moves (#2712)`, async ({
+        page,
+      }) => {
+        await usedUp(page, ["claude:work"], { access, movedTo: "claude:work" });
+        await focusMoves(page);
+        const { settings, heading } = await toWork(page);
+        const close = settings.locator(".settings-close:visible");
+        await close.focus();
+        await expect(close).toBeFocused();
+        const at = await keyboardAt(page);
+        const before = (await movesNow(page)).length;
+        await setWork(page, false);
+        await expect(heading).toHaveText("Providers");
+        await frames(page);
+        await frames(page);
+        await expect(close).toBeFocused();
+        expect(await keyboardAt(page)).toBe(at);
+        expect((await movesNow(page)).slice(before)).toEqual([]);
+      });
+
+      // A control made here, not what a real engine is shown to do: Settings opens on the list while
+      // Work is not read yet, and its page arrives after.
+      test(`used up, ${grant}: Work's page arriving after Settings opened on the list takes the keyboard from the Providers heading, never via Close (#2712)`, async ({
+        page,
+      }) => {
+        await usedUp(page, ["claude:work"], { access, movedTo: "claude:work" });
+        await focusMoves(page);
+        // Pressed (a click from the page, so the button itself takes no focus), and the list emptied
+        // in the same moment, before Settings is drawn.
+        await page.evaluate(() => {
+          const shell = window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+            heldAccounts?: ClawtrateState["accounts"]["accounts"];
+          };
+          document
+            .querySelector<HTMLElement>(
+              '[data-testid="used-up"] button[data-account="claude:work"]',
+            )!
+            .click();
+          shell.clawtrateFixture.setState((state) => {
+            shell.heldAccounts = state.accounts.accounts;
+            return { ...state, accounts: { ...state.accounts, status: "loading", accounts: [] } };
+          });
+        });
+        const settings = page.getByRole("dialog", { name: "Settings" });
+        const heading = settings.locator("#b-section-title");
+        await expect(heading).toHaveText("Providers");
+        await expect(heading).toBeFocused();
+        await frames(page);
+        const before = (await movesNow(page)).length;
+        await setWork(page, true);
+        await expect(settings.getByTestId("subscription")).toHaveAttribute(
+          "data-account",
+          "claude:work",
+        );
+        const title = (await heading.textContent())!.trim();
+        expect(title).not.toBe("Providers");
+        await frames(page);
+        await frames(page);
+        expect(await keyboardAt(page)).toBe(`H3#b-section-title|${title}`);
+        expect((await movesNow(page)).slice(before)).toEqual([`H3#b-section-title|${title}`]);
+      });
+    }
+
+    test("Settings opened the usual way still puts the keyboard on Close (#2712)", async ({
+      page,
+    }) => {
+      await usedUp(page, ["claude:claude"]);
+      await page.keyboard.press("ControlOrMeta+,");
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(settings).toBeVisible();
+      await expect(settings.locator(".settings-close:visible")).toBeFocused();
+    });
+
+    // A row of Providers' list removed while it has the keyboard (#2720), in Settings opened the
+    // usual way: the keyboard goes to the Close on screen, once. Settings has two Close buttons, one
+    // hidden at each width; it is the one shown that takes it. Anywhere else, the keyboard stays.
+    const closeShown = (page: Page) =>
+      page.evaluate(() => {
+        const shown = [...document.querySelectorAll<HTMLElement>(".settings-close")].filter(
+          (each) => each.getClientRects().length > 0,
+        );
+        return {
+          shown: shown.length,
+          all: document.querySelectorAll(".settings-close").length,
+          focused: shown.length === 1 && document.activeElement === shown[0],
+        };
+      });
+    // What opened Settings, given the keyboard back once it closes: a control of the page at each
+    // width, there for both grants.
+    const opener = (page: Page) =>
+      size.phone
+        ? page.getByRole("button", { name: "Back to bots" })
+        : page.locator(".rail-top").getByRole("button", { name: "Search", exact: true });
+    const listWithKeyboard = async (page: Page, access: "admin" | "read") => {
+      await openFixture(page, ADMIN.replace("access=admin", `access=${access}`));
+      await providers(page);
+      await opener(page).focus();
+      await expect(opener(page)).toBeFocused();
+      await page.keyboard.press("ControlOrMeta+,");
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await settings
+        .getByRole("button", { name: /^Providers/ })
+        .first()
+        .click();
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+      return settings;
+    };
+
+    for (const [grant, access] of [
+      ["admin", "admin"],
+      ["read only", "read"],
+    ] as const) {
+      test(`${grant}: a subscription's row removed while it has the keyboard puts it on the Close on screen, once; Escape then gives it back to what opened Settings (#2720)`, async ({
+        page,
+      }) => {
+        const settings = await listWithKeyboard(page, access);
+        const row = settings.locator('[data-account="claude:work"]').first();
+        await row.focus();
+        await expect(row).toBeFocused();
+        await focusMoves(page);
+        await setWork(page, false);
+        await expect(settings.locator('[data-account="claude:work"]')).toHaveCount(0);
+        await frames(page);
+        await frames(page);
+        expect(await closeShown(page)).toEqual({ shown: 1, all: 2, focused: true });
+        await expect(settings.locator(".settings-close:visible")).toBeFocused();
+        expect(await movesNow(page)).toEqual(["BUTTON#|"]);
+        await page.keyboard.press("Escape");
+        await expect(settings).toHaveCount(0);
+        await expect(opener(page)).toBeFocused();
+      });
+
+      for (const [kept, aim] of [
+        ["another row", '[data-account="claude:claude"]'],
+        ["the Close on screen", ".settings-close:visible"],
+      ] as const)
+        test(`${grant}: ${kept} has the keyboard as a subscription's row is removed: it keeps it (#2720)`, async ({
+          page,
+        }) => {
+          const settings = await listWithKeyboard(page, access);
+          const control = settings.locator(aim).first();
+          await control.focus();
+          await expect(control).toBeFocused();
+          await focusMoves(page);
+          await setWork(page, false);
+          await expect(settings.locator('[data-account="claude:work"]')).toHaveCount(0);
+          await frames(page);
+          await frames(page);
+          await expect(control).toBeFocused();
+          expect(await movesNow(page)).toEqual([]);
+        });
+    }
+
+    // Another dialog over Settings: the Remove question of Side project's page, with the keyboard.
+    test("admin: the Remove question of another subscription has the keyboard as Work is removed: it keeps it (#2720)", async ({
+      page,
+    }) => {
+      const settings = await listWithKeyboard(page, "admin");
+      await settings.locator('[data-account="codex:side"]').first().click();
+      await expect(settings.getByTestId("subscription")).toHaveAttribute(
+        "data-account",
+        "codex:side",
+      );
+      await settings.locator('[data-bs="remove-subscription"]').click();
+      const question = page.getByRole("dialog").filter({ hasText: "Side project" }).last();
+      const cancel = question.getByRole("button", { name: "Cancel" });
+      await cancel.focus();
+      await expect(cancel).toBeFocused();
+      await focusMoves(page);
+      await setWork(page, false);
+      await expect(settings.locator('[data-account="claude:work"]')).toHaveCount(0);
+      await frames(page);
+      await frames(page);
+      await expect(cancel).toBeFocused();
+      expect(await movesNow(page)).toEqual([]);
+    });
+
+    // Providers' own moves give the keyboard a frame later: a row pressed opens its page, Cancel
+    // returns to Remove, a confirmed Remove goes back to the list. None of them passes by Close on
+    // the way (#2720). Every element that takes focus is recorded, Close by name.
+    test("admin: a row opened by a click and by Enter, Remove cancelled, Remove confirmed: the keyboard goes where Providers puts it, never by Close (#2720)", async ({
+      page,
+    }) => {
+      const settings = await listWithKeyboard(page, "admin");
+      const heading = settings.locator("#b-section-title");
+      const record = () =>
+        page.evaluate(() => {
+          const shell = window as unknown as { keyMoves?: string[] };
+          if (shell.keyMoves) return void shell.keyMoves.splice(0);
+          const moves: string[] = [];
+          shell.keyMoves = moves;
+          document.addEventListener("focusin", (event) => {
+            const at = event.target as HTMLElement;
+            moves.push(
+              at.classList.contains("settings-close")
+                ? "Close"
+                : `${at.tagName} ${(at.getAttribute("aria-label") ?? at.textContent ?? "").trim().slice(0, 40)}`,
+            );
+          });
+        });
+      const recorded = async () => {
+        await frames(page);
+        await frames(page);
+        return page.evaluate(() => (window as unknown as { keyMoves: string[] }).keyMoves.slice());
+      };
+      const side = settings.locator('[data-account="codex:side"]').first();
+      // A click on its row.
+      await record();
+      await side.click();
+      await expect(settings.getByTestId("subscription")).toHaveAttribute(
+        "data-account",
+        "codex:side",
+      );
+      await expect(heading).toBeFocused();
+      const title = (await heading.textContent())!.trim();
+      expect(await recorded()).not.toContain("Close");
+      expect((await recorded()).at(-1)).toBe(`H3 ${title}`);
+      // Enter on its row.
+      await settings.getByRole("button", { name: "Back to Providers" }).click();
+      await expect(side).toBeFocused();
+      await record();
+      await page.keyboard.press("Enter");
+      await expect(heading).toBeFocused();
+      expect(await recorded()).toEqual([`H3 ${title}`]);
+      // Remove, then Cancel: back to Remove.
+      const remove = settings.locator('[data-bs="remove-subscription"]');
+      await remove.click();
+      await record();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+      await expect(remove).toBeFocused();
+      expect(await recorded()).not.toContain("Close");
+      // Remove confirmed and answered: the list, its heading with the keyboard.
+      await holdRemovals(page);
+      await remove.click();
+      await record();
+      await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+      await answerRemoval(page, 0, { outcome: "deleted", home: HOME });
+      await expect(heading).toHaveText("Providers");
+      await expect(heading).toBeFocused();
+      const moves = await recorded();
+      expect(moves).not.toContain("Close");
+      expect(moves.at(-1)).toBe("H3 Providers");
+    });
+
+    // A reset 12,345 ms after the page's clock stops, between the shared clock's 30-second ticks: the
+    // turn's own, its subscription's mark, both (the earlier one ends it), or neither ("for now").
+    for (const [due, turnAt, markAt] of [
+      ["the turn's reset before the mark's", 0, 120_000],
+      ["the mark's before the turn's", 120_000, 0],
+      ["the turn's reset alone", 0, null],
+      ["the mark's alone", null, 0],
+      ["both at once", 0, 0],
+    ] as const) {
+      test(`used up, ${due}: the card and View in Providers end exactly at it, and nothing is written`, async ({
+        page,
+      }) => {
+        await usedUpAt(page, turnAt, markAt);
+        const active = page.getByTestId("used-up");
+        const view = page.getByRole("button", { name: "View in Providers" });
+        const reason = page
+          .getByTestId("turn-error")
+          .getByText("This turn hit a usage limit.", { exact: true });
+        // A millisecond before: still used up, the way to Providers there.
+        await page.clock.runFor(12_344);
+        await expect(active).toHaveCount(1);
+        await expect(view).toHaveCount(1);
+        await expect(reason).toHaveCount(0);
+        // Exactly at it, time held there: over, the ordinary reason once.
+        await page.clock.runFor(1);
+        await expect(active).toHaveCount(0);
+        await expect(view).toHaveCount(0);
+        await expect(reason).toHaveCount(1);
+        // And after it.
+        await page.clock.runFor(3_000);
+        await expect(active).toHaveCount(0);
+        await expect(reason).toHaveCount(1);
+        await page.clock.runFor(30_000);
+        await expect(view).toHaveCount(0);
+        await expect(reason).toHaveCount(1);
+        expect(await commands(page)).toEqual([]);
+      });
+    }
+
+    test("used up for now, with no reset known: the card and View in Providers stay", async ({
+      page,
+    }) => {
+      await usedUpAt(page, null, null);
+      const active = page.getByTestId("used-up");
+      await page.clock.runFor(12_345 + 60_000);
+      await expect(active).toContainText("is used up for now.");
+      await expect(page.getByRole("button", { name: "View in Providers" })).toHaveCount(1);
+      expect(await commands(page)).toEqual([]);
     });
 
     test("one subscription: its name, plan and bots; renamed in one write", async ({ page }) => {
@@ -724,7 +1660,52 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page8.getByRole("button", { name: "Done" }).click();
       await expect(page8.getByRole("textbox", { name: "Name" })).toHaveCount(0);
       expect(await commands(page)).toEqual([
-        { type: "setAccountLabel", profileId: "claude:work", label: "Studio" },
+        {
+          type: "setAccountLabel",
+          profileId: "claude:work",
+          label: "Studio",
+          stamp: expect.objectContaining({ target: expect.any(Number) }),
+          was: "Work",
+        },
+      ]);
+    });
+
+    test("a rename from before another device's is refused, and Done again keeps it", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page);
+      await settings.locator('[data-account="claude:work"]').click();
+      const page8 = settings.getByTestId("subscription");
+      await page8.locator('[data-bs="rename"]').click();
+      const field = page8.getByRole("textbox", { name: "Name" });
+      await field.fill("Attic");
+      // Another device renames it while the box is open.
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "claude:work" ? { ...each, label: "Garden" } : each,
+            ),
+          },
+        }));
+      });
+      const refusal = "It was renamed to Garden in the meantime.";
+      await refuseCommands(page, refusal);
+      await page8.getByRole("button", { name: "Done" }).click();
+      await expectGreyRefusal(page8, refusal);
+      await expect(field).toHaveValue("Attic");
+      await picture(page, `providers-rename-refused-dark-${size.name}.png`);
+
+      await keepCommands(page);
+      await page8.getByRole("button", { name: "Done" }).click();
+      await expect(field).toHaveCount(0);
+      expect(await commands(page)).toEqual([
+        expect.objectContaining({ label: "Attic", was: "Garden" }),
       ]);
     });
 
@@ -769,7 +1750,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await remove.click();
       const ask = page.getByRole("alertdialog", { name: "Remove Claude Code · Work?" });
       await expect(ask).toHaveAccessibleDescription(
-        "Marlow moves to Claude Code · Max. Adding it back means signing in again.",
+        "Marlow moves to Claude Code · Max. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this machine.",
       );
       await expect(ask.getByRole("button")).toHaveText(["Cancel", "Remove"]);
       await picture(page, `providers-remove-confirm-dark-${size.name}.png`);
@@ -851,6 +1832,53 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expectGreyRefusal(page8, "That path leads to another folder now.");
     });
 
+    test("a chat's moved-folder line opens Providers on the subscription the turn was to run on", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=not-run-no-account&access=admin&${OTTO_DISK}`);
+      await expect(page.getByTestId("turn-error")).toBeVisible();
+      await providers(page, false, false, true);
+      const line =
+        "Work's folder has moved or changed, so this didn't run. Confirm it under Providers.";
+      // Otto runs on Claude Code's own now; the turn names Work, which it was to run on.
+      const fail = (kind: string) =>
+        page.evaluate(
+          ([line, kind]) => {
+            const { clawtrateFixture } = window as unknown as {
+              clawtrateFixture: {
+                setState(change: (state: ClawtrateState) => ClawtrateState): void;
+              };
+            };
+            clawtrateFixture.setState((state) => ({
+              ...state,
+              transcripts: Object.fromEntries(
+                Object.entries(state.transcripts).map(([key, transcript]) => [
+                  key,
+                  {
+                    ...transcript,
+                    runs: transcript.runs.map((run) =>
+                      run.error
+                        ? { ...run, error: { message: line, kind, subscription: "work" } }
+                        : run,
+                    ),
+                  },
+                ]),
+              ),
+            }));
+          },
+          [line, kind] as const,
+        );
+      // Any other failure keeps the card as it is, whatever subscription it names.
+      await fail("other");
+      await expect(page.getByTestId("turn-error")).toBeVisible();
+      await expect(page.getByTestId("home-changed-line")).toHaveCount(0);
+      await fail("home-changed");
+      await page.getByTestId("home-changed-line").click();
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(settings.locator("#b-section-title")).toHaveText("Claude Code · Work");
+      await expect(settings.getByTestId("home-changed")).toBeVisible();
+    });
+
     test("two Confirms pending: each stays off until its own answer", async ({ page }) => {
       const settings = await openProviders(page, false, false, true);
       await markChanged(page, ["claude:work", "codex:side"]);
@@ -897,6 +1925,157 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page8.getByRole("alert")).toHaveCount(0);
     });
 
+    test("after a removal, the list says what became of its folder, its path only where files may be", async ({
+      page,
+    }) => {
+      for (const [outcome, said] of Object.entries(FOLDER_LINES)) {
+        const settings = await openProviders(page);
+        await holdRemovals(page);
+        await removeSide(page, settings);
+        await answerRemoval(page, 0, { outcome, home: HOME });
+        await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+        const shown = outcome === "kept" || outcome === "given";
+        await expect(settings.getByTestId("removed-folder")).toHaveText(
+          said + (shown ? ` ${HOME}` : ""),
+        );
+        await expect(settings.getByTestId("removed-folder")).not.toContainText(/signed out/i);
+        // The list is the shell's: the subscription removed is no longer in it.
+        await expect(settings.locator('[data-account="codex:side"]')).toHaveCount(0);
+        await picture(page, `providers-removed-${outcome}-dark-${size.name}.png`);
+      }
+    });
+
+    test("a removal's line names the machine it was removed on, renamed since or not", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page);
+      await holdRemovals(page);
+      await removeSide(page, settings);
+      await setConnection(page, { computer: "Ben's Mac" });
+      await answerRemoval(page, 0, { outcome: "deleted", home: HOME });
+      await expect(settings.getByTestId("removed-folder")).toHaveText(FOLDER_LINES.deleted);
+    });
+
+    test("another machine connected while a removal's answer is held: nothing of it reaches that screen", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page);
+      await holdRemovals(page);
+      await removeSide(page, settings);
+      await setConnection(page, ANOTHER_MACHINE);
+      await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+      await settings.getByRole("button", { name: "Back to Providers" }).click();
+      await settings.locator('[data-account="claude:work"]').click();
+      const title = settings.locator("#b-section-title");
+      await expect(title).toBeFocused();
+      await expect(title).not.toHaveText("Providers");
+      const before = await title.textContent();
+      await answerRemoval(page, 0, { outcome: "kept", home: HOME }, false);
+      await frames(page);
+      await expect(title).toHaveText(before!);
+      await expect(title).toBeFocused();
+      await expect(settings.getByTestId("removed-folder")).toHaveCount(0);
+      await expect(settings.locator('[data-bs="remove-subscription"]')).toBeEnabled();
+    });
+
+    test("another machine connected after a removal's answer: its line stays with the machine it was for", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page);
+      await holdRemovals(page);
+      await removeSide(page, settings);
+      await answerRemoval(page, 0, { outcome: "kept", home: HOME });
+      await expect(settings.getByTestId("removed-folder")).toHaveText(
+        `${FOLDER_LINES.kept} ${HOME}`,
+      );
+      await setConnection(page, ANOTHER_MACHINE);
+      await expect(settings.getByTestId("removed-folder")).toHaveCount(0);
+      await expect(settings).not.toContainText("Ben's Mac");
+    });
+
+    test("an older removal's answer never replaces a newer removal's, nor its line", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page);
+      await holdRemovals(page);
+      await removeSide(page, settings);
+      await setConnection(page, ANOTHER_MACHINE);
+      await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+      await settings.getByRole("button", { name: "Back to Providers" }).click();
+      await removeSide(page, settings, 1);
+      await answerRemoval(page, 1, { outcome: "deleted", home: HOME });
+      const note = settings.getByTestId("removed-folder");
+      await expect(note).toHaveText(FOLDER_LINES.deleted.replace("this Mac", "Ben's Mac"));
+      await answerRemoval(page, 0, { outcome: "kept", home: HOME }, false);
+      await frames(page);
+      await expect(note).toHaveText(FOLDER_LINES.deleted.replace("this Mac", "Ben's Mac"));
+    });
+
+    test("a late answer on the same machine leaves the page the person went on to, its typed name and its focus", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page);
+      await holdRemovals(page);
+      await removeSide(page, settings);
+      // The shell drops the subscription before its answer comes, as the client waits for it.
+      await shellDrops(page, 0);
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
+      await settings.locator('[data-account="claude:work"]').click();
+      await settings.locator('[data-bs="rename"]').click();
+      const field = settings.getByRole("textbox", { name: "Name" });
+      await field.fill("Studio");
+      await expect(field).toBeFocused();
+      await answerRemoval(page, 0, { outcome: "kept", home: HOME }, false);
+      await frames(page);
+      await expect(settings.locator("#b-section-title")).not.toHaveText("Providers");
+      await expect(field).toHaveValue("Studio");
+      await expect(field).toBeFocused();
+      await expect(settings.getByTestId("removed-folder")).toHaveCount(0);
+    });
+
+    test("a late answer after the person went to another section, or left Settings, changes nothing there", async ({
+      page,
+    }) => {
+      for (const away of ["section", "closed"] as const) {
+        const settings = await openProviders(page);
+        await holdRemovals(page);
+        await removeSide(page, settings);
+        await shellDrops(page, 0);
+        let kept: Locator;
+        if (away === "section") {
+          // At a narrow width the sections are listed behind Back.
+          const back = settings.getByRole("button", { name: "Back to settings" });
+          if (await back.isVisible()) await back.click();
+          await settings
+            .getByRole("button", { name: /^General/ })
+            .first()
+            .click();
+          kept = settings.locator("#b-section-title");
+          await expect(kept).not.toHaveText("Providers");
+          const general = await kept.textContent();
+          await kept.focus();
+          await answerRemoval(page, 0, { outcome: "kept", home: HOME }, false);
+          await frames(page);
+          await expect(kept).toHaveText(general!);
+          await expect(settings.getByTestId("removed-folder")).toHaveCount(0);
+        } else {
+          await page.keyboard.press("Escape");
+          await expect(settings).toHaveCount(0);
+          // Closed Settings hands focus back on the next frame: only then is the person's own
+          // focus theirs to keep, before the late answer comes.
+          await frames(page);
+          kept = page.getByTestId("composer-input");
+          await kept.focus();
+          await expect(kept).toBeFocused();
+          await answerRemoval(page, 0, { outcome: "kept", home: HOME }, false);
+          await frames(page);
+          await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
+          await expect(page.getByTestId("removed-folder")).toHaveCount(0);
+        }
+        await expect(kept).toBeFocused();
+      }
+    });
+
     test("one with no bot on it asks once, then is removed in one write; an agent's own is never", async ({
       page,
     }) => {
@@ -921,7 +2100,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await keepCommands(page);
       await settings.locator('[data-bs="remove-subscription"]').click();
       const ask = page.getByRole("alertdialog", { name: "Remove Codex · Side project?" });
-      await expect(ask).toHaveAccessibleDescription("Adding it back means signing in again.");
+      await expect(ask).toHaveAccessibleDescription(
+        "Clawtrate keeps folders that may contain your files. Sign-in data may stay on this machine.",
+      );
       await picture(page, `providers-remove-confirm-none-dark-${size.name}.png`);
       expect(await commands(page)).toEqual([]);
       await ask.getByRole("button", { name: "Remove" }).click();

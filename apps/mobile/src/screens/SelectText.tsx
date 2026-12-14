@@ -12,7 +12,7 @@ import { AccessibilityInfo, Modal, ScrollView, TextInput, View } from "react-nat
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "../components/ScreenFrame.tsx";
 import { useSheetAnimation } from "../components/motion.ts";
 import { CloseIcon } from "../components/icons.tsx";
-import { Button, lineHeight, RoundButton, Txt } from "../components/ui.tsx";
+import { Button, lineHeight, RoundButton, SHEET_TURNS, Txt } from "../components/ui.tsx";
 import { MESSAGE_ACTION_WORDS as W, selectedText } from "../presentation/message-actions.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 
@@ -79,7 +79,13 @@ export function SelectText({
     />
   );
   return (
-    <Modal visible animationType={sheet} presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal
+      supportedOrientations={SHEET_TURNS}
+      visible
+      animationType={sheet}
+      presentationStyle="pageSheet"
+      onRequestClose={onClose}
+    >
       <ScreenFrame
         testID="select-text-frame"
         top={false}

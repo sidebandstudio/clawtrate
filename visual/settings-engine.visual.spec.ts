@@ -331,6 +331,67 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `settings-engine-updates-dark-${size.name}.png`);
     });
 
+    // Where the keyboard goes as Settings moves between its sections (#2720): each move puts it on
+    // the place it always has, and it never stops on Close on the way. Every element that takes
+    // focus is recorded.
+    test("moving between sections from the keyboard, Back, and Escape: the keyboard goes where it always has, never by Close (#2720)", async ({
+      page,
+    }) => {
+      await openFixture(page, ADMIN);
+      await onEngine(page);
+      // What opened Settings, given the keyboard back once it closes.
+      const opener = size.phone
+        ? page.getByRole("button", { name: "Back to bots" })
+        : page.locator(".rail-top").getByRole("button", { name: "Search", exact: true });
+      await opener.focus();
+      await page.keyboard.press("ControlOrMeta+,");
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(settings.locator(".settings-close:visible")).toBeFocused();
+      const moves = () =>
+        page.evaluate(() => {
+          const w = window as unknown as { moves: string[] };
+          return w.moves.splice(0);
+        });
+      await page.evaluate(() => {
+        const moves: string[] = [];
+        (window as unknown as { moves: string[] }).moves = moves;
+        document.addEventListener("focusin", (event) => {
+          const at = event.target as HTMLElement;
+          moves.push(
+            at.classList.contains("settings-close")
+              ? "Close"
+              : `${at.tagName} ${(at.getAttribute("aria-label") ?? at.textContent ?? "").trim()}`,
+          );
+        });
+      });
+      const sections = await settings.locator(".b-nav-item").allTextContents();
+      expect(sections.length).toBeGreaterThan(3);
+      for (const name of sections) {
+        const item = settings.locator(".b-nav-item").filter({ hasText: name }).first();
+        if (size.phone && !(await item.isVisible())) {
+          // Back to the sections: the one left takes the keyboard.
+          await settings.getByRole("button", { name: "Back to settings" }).focus();
+          await moves();
+          await page.keyboard.press("Enter");
+          await expect(settings.locator(".b-nav-item[aria-current]").first()).toBeFocused();
+          expect(await moves()).toEqual([
+            `BUTTON ${(await settings.locator(".b-nav-item[aria-current]").first().textContent())!.trim()}`,
+          ]);
+        }
+        await item.focus();
+        await moves();
+        await page.keyboard.press("Enter");
+        const heading = settings.locator("#b-section-title");
+        await expect(heading).toBeFocused();
+        const title = (await heading.textContent())!.trim();
+        expect(await moves()).toEqual([`H3 ${title}`]);
+      }
+      await page.keyboard.press("Escape");
+      await expect(settings).toHaveCount(0);
+      await expect(opener).toBeFocused();
+      expect(await moves()).not.toContain("Close");
+    });
+
     test("a bot's Settings tab: no binding waited for, no Runs on or Usage", async ({ page }) => {
       await openFixture(page, PANE);
       await onEngine(page);
@@ -351,10 +412,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const row = tab.locator('[data-bs="subscription"]');
       // The agent alone while it reports no plan.
       const name = row.locator(".b-open-value > span:not(.agent-tile)");
-      await expect(name).toHaveText("Codex");
+      // The agent's own, with no plan reported: Default.
+      await expect(name).toHaveText("Codex · Default");
       // Beside it, its agent's logo; the row's name is its own.
       await expect(row.locator('.b-open-value > .agent-tile[data-logo="codex"] svg')).toBeVisible();
-      await expect(row).toHaveAccessibleName("Runs on, Codex. Open.");
+      await expect(row).toHaveAccessibleName("Runs on, Codex · Default. Open.");
       await expect(row).not.toContainText("Through Codex on this Mac.");
       await expect(tab.getByTestId("account-word")).toHaveCount(0);
       await expect(tab.getByRole("switch", { name: /Fast mode/ })).toHaveCount(0);
@@ -461,7 +523,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await onEngine(page, true);
       const row = page.getByTestId("bot-settings").locator('[data-bs="subscription"]');
       await expect(row.locator('.b-open-value > .agent-tile[data-logo="codex"] svg')).toBeVisible();
-      await expect(row.locator(".b-open-value > span:not(.agent-tile)")).toHaveText("Codex");
+      await expect(row.locator(".b-open-value > span:not(.agent-tile)")).toHaveText(
+        "Codex · Default",
+      );
       await picture(page, `bot-settings-bound-engine-light-${size.name}.png`);
     });
   });

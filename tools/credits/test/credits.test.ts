@@ -69,8 +69,13 @@ describe("official credits and third-party notices", () => {
       for (const [name, spec] of Object.entries(pkg.dependencies ?? {}))
         if (!spec.startsWith("workspace:")) expect(shipped.has(name), `${dir}: ${name}`).toBe(true);
     }
-    // Only what the engine bundles: the desktop's interface libraries stay out.
-    expect(shipped.has("react")).toBe(false);
+    // A saved React page embeds the renderer. UI-only libraries stay out.
+    for (const name of ["react", "react-dom", "linkedom", "sucrase"])
+      expect(shipped.has(name)).toBe(true);
+    expect(shipped.has("pdfjs-dist")).toBe(false);
+    const desktop = generated["apps/desktop/src/renderer/public/third-party-notices.txt"];
+    expect(desktop).toContain("linkedom ");
+    expect(desktop).toContain("sucrase ");
     expect(generated["packages/engine/third-party-notices.txt"]).toContain("croner 10.0.1");
   });
 

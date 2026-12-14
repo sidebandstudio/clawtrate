@@ -79,6 +79,7 @@ import {
   stripFor,
   useSyncPhase,
 } from "./StatusStrip.tsx";
+import { useMachineChange } from "./machine-change.ts";
 import { updatingHere, updatingStripWords } from "./bots/update-words.ts";
 import { ShortcutList } from "./Shortcuts.tsx";
 import { isWorkTab, WorkPanel, type WorkTab } from "./WorkPanel.tsx";
@@ -89,7 +90,13 @@ import { BotComputer } from "./setup/BotComputer.tsx";
 import { FirstRun } from "./setup/FirstRun.tsx";
 import { BringBotsOver, BringNotice, type View as BringView } from "./import/BringBotsOver.tsx";
 import { setBringOverHandler } from "./import/door.ts";
-import { connectedEngine, useBringOver, useFound, type ChosenNote } from "./import/run.ts";
+import {
+  connectedEngine,
+  runEnded,
+  useBringOver,
+  useFound,
+  type ChosenNote,
+} from "./import/run.ts";
 import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
 import {
   backToProviders,
@@ -123,12 +130,12 @@ import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/ArtifactReader.tsx";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
-import { PlacementSavesProvider } from "./machines/RunsOn.tsx";
 import type { SettingsSection } from "./Settings.tsx";
 import { DeviceRequestPrompt, DevicesAsking } from "./DeviceApproval.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { onQuotes } from "./quotes.ts";
 import { engineMachine } from "./format.ts";
+import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
 
 /**
  * Command for Try again on an open task: carries the failure text this view is retrying so the
@@ -204,6 +211,9 @@ export function Shell({
   const send = useCommand();
   // The view kept of a machine is there to read: its rows and chat act on nothing until it is live.
   const interactive = canWrite(state.connection, info) && state.connection.saved === undefined;
+  // Each task seen writable and in sync on the engine: kept here, past Settings and Routines, so a
+  // chat whose engine is coming back keeps its held composer when it is shown again.
+  const [confirmations, setConfirmations] = useState<Confirmations>(new Map());
 
   // The one-time offer of full control (setup-effortless.md §6): it opens once per gateway in
   // this window while it is unanswered, stays open while its request runs, and once closed
@@ -251,6 +261,39 @@ export function Shell({
   }, []);
 
   const [routines, setRoutines] = useState<RoutinesNav | null>(null);
+  // The engine or gateway last verified, by its id: kept while Routines is closed and while the
+  // connection is away, so Routines opened from a kept list still belongs to it. On a confirmed
+  // change of that id Routines is the new one's home, mounted anew: no page, filter, run, editor,
+  // menu, confirmation or read of the one before reaches it, even where the ids are the same on
+  // both. A reconnect, or the same identity at another address, keeps it.
+  const [lastVerified, setLastVerified] = useState<string | null>(state.connection.gatewayId);
+  const [routinesMount, setRoutinesMount] = useState(0);
+  const verifiedId = state.connection.status === "connected" ? state.connection.gatewayId : null;
+  if (verifiedId !== null && verifiedId !== lastVerified) {
+    if (lastVerified !== null) {
+      setRoutinesMount((n) => n + 1);
+      if (routines !== null) setRoutines(ROUTINES_HOME);
+    }
+    setLastVerified(verifiedId);
+  }
+  // Closing Routines lets the view's late replies go as well: one opened again is a new mount.
+  const [routinesWasOpen, setRoutinesWasOpen] = useState(false);
+  if ((routines !== null) !== routinesWasOpen) {
+    setRoutinesWasOpen(routines !== null);
+    if (routines === null) setRoutinesMount((n) => n + 1);
+  }
+  // The mount on screen now. What an older one calls when a reply it waited for comes back late
+  // (a delete, a save) does nothing: its place belongs to the machine before.
+  const routinesMountNow = useRef(routinesMount);
+  useLayoutEffect(() => {
+    routinesMountNow.current = routinesMount;
+  }, [routinesMount]);
+  const routinesNav = useCallback(
+    (next: RoutinesNav) => {
+      if (routinesMountNow.current === routinesMount) setRoutines(next);
+    },
+    [routinesMount],
+  );
   const routinesOpen = routines !== null;
   // A conversation that failed to draw shows none of the task: nothing is read while it does.
   const [conversationFailed, setConversationFailed] = useState(false);
@@ -421,6 +464,12 @@ export function Shell({
   const [reveal, setReveal] = useState<{ key: string; messageId: string; said: string } | null>(
     null,
   );
+  // On another machine, confirmed: what "Show in chat" or a search said, and a message still to be
+  // shown, go; a reveal begun on the machine before does nothing from then on, even back there.
+  const stillOnMachine = useMachineChange(lastVerified, () => {
+    setChatNote("");
+    setReveal(null);
+  });
   // New bot, from the "+" menu and ⌘N, where the connection may write (bots.md section 3).
   const [newBot, setNewBot] = useState<"first" | "regular" | null>(null);
   const [firstPromptedTarget, setFirstPromptedTarget] = useState<number | null>(null);
@@ -838,8 +887,7 @@ export function Shell({
   const brought = bringOver.run;
   const broughtOver =
     brought !== null &&
-    brought.current === null &&
-    brought.queue.length === 0 &&
+    runEnded(brought) &&
     brought.results.some((result) => result.bots.some((bot) => bot.botId !== null));
   useEffect(() => {
     if (broughtOver) gatewaySeen();
@@ -1170,6 +1218,14 @@ export function Shell({
 
   // One connection state drives the strip, the footer and the composer.
   const transcript = taskKey ? state.transcripts[taskKey] : undefined;
+  const confirmedNext = nextConfirmations(
+    confirmations,
+    state.connection,
+    interactive,
+    taskKey,
+    transcript,
+  );
+  if (confirmedNext !== confirmations) setConfirmations(confirmedNext);
 
   const openFromSearch = useCallback(
     (target: SearchTarget) => {
@@ -1214,9 +1270,11 @@ export function Shell({
   const revealReady = reveal !== null && reveal.key === taskKey && transcript?.status === "ready";
   useEffect(() => {
     if (!revealReady || !reveal) return;
+    const still = stillOnMachine;
     let frames = 0;
     let raf = 0;
     const find = () => {
+      if (!still()) return;
       const unit = mainRef.current?.querySelector<HTMLElement>(
         `.transcript [data-message="${CSS.escape(reveal.messageId)}"]`,
       );
@@ -1226,6 +1284,8 @@ export function Shell({
         return;
       }
       setReveal(null);
+      const updates = unit.closest<HTMLDetailsElement>(".reply-updates");
+      if (updates) updates.open = true;
       unit.scrollIntoView({ block: "nearest" });
       const turn = unit.closest<HTMLElement>(".turn") ?? unit;
       if (!turn.hasAttribute("tabindex")) turn.tabIndex = -1;
@@ -1250,11 +1310,13 @@ export function Shell({
       window.addEventListener("keydown", clear, true);
       mainRef.current?.querySelector(".transcript")?.addEventListener("wheel", clear);
       setChatNote("");
-      requestAnimationFrame(() => setChatNote(reveal.said));
+      requestAnimationFrame(() => {
+        if (still()) setChatNote(reveal.said);
+      });
     };
     raf = requestAnimationFrame(find);
     return () => cancelAnimationFrame(raf);
-  }, [revealReady, reveal]);
+  }, [revealReady, reveal, stillOnMachine]);
 
   // The way between a step and its file (work-pane.md, section 10).
   const runs = transcript?.runs;
@@ -1270,12 +1332,14 @@ export function Shell({
   const showInChat = useCallback(
     (stepId: string, from: { path: string }) => {
       const callId = stepId.startsWith("tool:") ? stepId.slice(5) : stepId;
+      const still = stillOnMachine;
       const reveal = () => {
+        if (!still()) return;
         const found = taskKey !== null && revealStep(taskKey, callId);
         setChatNote("");
-        requestAnimationFrame(() =>
-          setChatNote(found ? "Showing the step in the chat" : notInChat(callId)),
-        );
+        requestAnimationFrame(() => {
+          if (still()) setChatNote(found ? "Showing the step in the chat" : notInChat(callId));
+        });
         if (found) setBackTo({ path: from.path, stepId });
       };
       if (drawerOpen) {
@@ -1285,21 +1349,23 @@ export function Shell({
         requestAnimationFrame(() => requestAnimationFrame(reveal));
       } else reveal();
     },
-    [drawerOpen, setPanel, taskKey, notInChat],
+    [drawerOpen, setPanel, taskKey, notInChat, stillOnMachine],
   );
   // From the Computer tab: a step shown in the chat, and the question card (work-pane.md, section 18).
   const showStep = useCallback(
     (stepId: string) => {
       const callId = stepId.startsWith("tool:") ? stepId.slice(5) : stepId;
       const fromDrawer = drawerOpen;
+      const still = stillOnMachine;
       const reveal = () => {
+        if (!still()) return;
         const found = taskKey !== null && revealStep(taskKey, callId);
         // Nothing in the chat to focus: back to what opened the drawer, or the Work toggle.
         if (!found && fromDrawer) focusOpener();
         setChatNote("");
-        requestAnimationFrame(() =>
-          setChatNote(found ? "Showing the step in the chat" : notInChat(callId)),
-        );
+        requestAnimationFrame(() => {
+          if (still()) setChatNote(found ? "Showing the step in the chat" : notInChat(callId));
+        });
       };
       if (drawerOpen) {
         keepFocus.current = true;
@@ -1307,7 +1373,7 @@ export function Shell({
         requestAnimationFrame(() => requestAnimationFrame(reveal));
       } else reveal();
     },
-    [drawerOpen, setPanel, taskKey, notInChat],
+    [drawerOpen, setPanel, taskKey, notInChat, stillOnMachine],
   );
   // "Message <Bot>" on the plan's card in the pane (#1657): the message field takes focus; as a
   // drawer the pane closes first, since it covers the chat.
@@ -1333,7 +1399,9 @@ export function Shell({
   const showArtifact = useCallback(
     (rowId: string) => {
       const fromDrawer = drawerOpen;
+      const still = stillOnMachine;
       const reveal = () => {
+        if (!still()) return;
         const row = document.getElementById(rowId);
         const found = row !== null && row.closest(".transcript") !== null;
         if (found) {
@@ -1345,13 +1413,14 @@ export function Shell({
           (row.querySelector<HTMLElement>(".bot-file-open") ?? row).focus({ preventScroll: true });
         } else if (fromDrawer) focusOpener();
         setChatNote("");
-        requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          if (!still()) return;
           setChatNote(
             found
               ? "Showing the file in the chat"
               : "This file isn't in the chat: it is not loaded here, or not kept.",
-          ),
-        );
+          );
+        });
       };
       if (drawerOpen) {
         keepFocus.current = true;
@@ -1362,7 +1431,7 @@ export function Shell({
         requestAnimationFrame(reveal);
       }
     },
-    [drawerOpen, setPanel],
+    [drawerOpen, setPanel, stillOnMachine],
   );
   /** Bring a question's card into view and focus it: that question's own, when it is named. */
   const showQuestion = useCallback(
@@ -1593,7 +1662,7 @@ export function Shell({
   }, [wideShown]);
 
   return (
-    <PlacementSavesProvider connection={state.connection}>
+    <>
       <div
         className="shell"
         ref={shellRef}
@@ -1689,16 +1758,20 @@ export function Shell({
             cover
           ) : routines ? (
             <PanelBoundary
-              key="routines"
+              key={`routines:${routinesMount}`}
               back={{ label: "Close Routines", onClick: closeRoutines }}
             >
               <RoutinesView
                 state={state}
                 info={info}
+                owner={lastVerified}
                 nav={routines}
-                onNav={setRoutines}
-                onClose={closeRoutines}
+                onNav={routinesNav}
+                onClose={() => {
+                  if (routinesMountNow.current === routinesMount) closeRoutines();
+                }}
                 onOpenTask={(botId, key) => {
+                  if (routinesMountNow.current !== routinesMount) return;
                   selection.selectTask(botId, key, mapSessionRow({ key, agentId: botId }));
                   openDetail();
                 }}
@@ -1717,6 +1790,8 @@ export function Shell({
                 <ThreadLinksContext.Provider value={threadLinks}>
                   <WorkLinksContext.Provider value={workLinks}>
                     <Conversation
+                      confirmations={confirmations}
+                      machine={lastVerified}
                       task={task}
                       bot={bot}
                       taskCount={selection.tasks.length}
@@ -1799,6 +1874,7 @@ export function Shell({
                   bot={bot}
                   task={task}
                   transcript={transcript}
+                  machine={lastVerified}
                   // The engine has no Computer tab: a pane kept on it opens on Details.
                   tab={state.connection.engine && workTab === "computer" ? "details" : workTab}
                   onTab={setWorkTab}
@@ -1988,6 +2064,13 @@ export function Shell({
             onShow={openBring}
             onRetry={bringOver.retry}
             onClose={bringOver.clear}
+            startUnsureOn={
+              bringOver.startUnsure ? (state.connection.computer ?? "this computer") : null
+            }
+            onCloseStartUnsure={bringOver.dismissStartUnsure}
+            where={state.connection.computer ?? "this computer"}
+            onCheckAgain={bringOver.checkAgain}
+            onDismiss={bringOver.dismissNotice}
           />
         )}
         {botComputer !== null && (
@@ -2070,6 +2153,6 @@ export function Shell({
           {chatNote}
         </p>
       </div>
-    </PlacementSavesProvider>
+    </>
   );
 }

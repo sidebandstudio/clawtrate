@@ -1,5 +1,6 @@
 export type ChatMenuRow = {
-  id: "tasks" | "details";
+  id: "tasks" | "details" | "home" | "back" | `visit:${string}` | `bot:${string}`;
+  subtitle?: string;
   title: string;
   symbol: string;
   destructive?: true;
@@ -19,3 +20,5 @@ export function chatMenuRows(
   if (details) rows.push({ id: "details", title: redact("Task details"), symbol: "info.circle" });
   return rows;
 }
+
+export type MenuActions = { menu: ChatMenu; choose: (choice: ChatMenuChoice) => void };

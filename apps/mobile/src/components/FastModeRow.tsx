@@ -5,6 +5,7 @@ import { Txt } from "./ui.tsx";
 
 export function FastModeRow({
   id,
+  label = FAST_MODE_LABEL,
   on,
   line,
   failure,
@@ -12,6 +13,7 @@ export function FastModeRow({
   onSwitch,
 }: {
   id: string;
+  label?: string;
   on: boolean;
   line: string | null;
   failure?: string | undefined;
@@ -29,7 +31,7 @@ export function FastModeRow({
       }}
     >
       <View style={{ flex: 1, gap: 2 }}>
-        <Txt accessibilityElementsHidden>{FAST_MODE_LABEL}</Txt>
+        <Txt accessibilityElementsHidden>{label}</Txt>
         {(failure ?? line) && (
           <Txt
             testID={`${id}-line`}
@@ -43,7 +45,7 @@ export function FastModeRow({
       </View>
       <Switch
         testID={id}
-        accessibilityLabel={FAST_MODE_LABEL}
+        accessibilityLabel={label}
         accessibilityRole="switch"
         accessibilityState={{ checked: on, disabled }}
         value={on}

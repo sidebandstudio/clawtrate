@@ -4,11 +4,34 @@
 // one: the page that holds the code makes it, and says when a phone joined with it, so this
 // computer's sheet and a machine's page draw the same sheet. Drawn inside a `Dialog`.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { toQR } from "toqr";
 import { Dialog } from "./bots/Dialog.tsx";
 import { CopyFace, useCopied } from "./copied.tsx";
-import { PhoneQr } from "./ConnectPhone.tsx";
 import { CheckIcon, CloseIcon } from "./icons.tsx";
+
+/** The QR code as one SVG path, with a quiet zone of four modules, drawn here on the device. */
+export function PhoneQr({ text }: { text: string }) {
+  const path = useMemo(() => {
+    const modules = toQR(text);
+    const size = Math.round(Math.sqrt(modules.length));
+    let d = "";
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++) if (modules[y * size + x]) d += `M${x + 4} ${y + 4}h1v1h-1z`;
+    return { d, view: size + 8 };
+  }, [text]);
+  return (
+    <svg
+      className="phone-qr"
+      viewBox={`0 0 ${path.view} ${path.view}`}
+      role="img"
+      aria-label="QR code of the setup code"
+      shapeRendering="crispEdges"
+    >
+      <path d={path.d} fill="currentColor" />
+    </svg>
+  );
+}
 
 /** Where a code leads: a Tailscale name, another secure address, or this computer on the Wi-Fi. */
 export type PhoneCodeLeads =

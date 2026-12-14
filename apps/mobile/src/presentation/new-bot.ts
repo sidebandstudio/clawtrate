@@ -1,4 +1,9 @@
 import {
+  AVATAR_ALL_COLOR_NAMES,
+  AVATAR_FAMILIES,
+  AVATAR_PARTS,
+  sameStamp,
+  type ClawtrateState,
   firstChoice,
   pictureWithChoice,
   type AccountsState,
@@ -7,22 +12,41 @@ import {
   type BridgeCommand,
   type GatewayStamp,
 } from "@clawtrate/core";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CREATE_AND_SET_UP,
   MADE_SETUP_ASK,
   setupAskFor,
 } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import {
+  engineState,
   defaultRef,
   firstEffort,
   firstModel,
   GATEWAY_CHOICE,
   sharedAccounts,
 } from "../../../../packages/ui/src/bots/words.ts";
-import { atStart } from "../../../../packages/ui/src/format.ts";
+import { atStart, engineMachine } from "../../../../packages/ui/src/format.ts";
 
 export const STARTER = firstChoice("clawling", "blue");
+
+/** Any creature, part and colour a person could choose in the picker. */
+export function randomLook(random = Math.random): AvatarChoice {
+  const one = <T>(list: readonly T[]) => list[Math.floor(random() * list.length)]!;
+  const family = one(AVATAR_FAMILIES);
+  const parts = Object.entries<readonly string[]>(AVATAR_PARTS[family]).map(
+    ([part, values]) => [part, one(values)] as const,
+  );
+  return {
+    family,
+    ...Object.fromEntries(parts),
+    color: one(AVATAR_ALL_COLOR_NAMES),
+  } as AvatarChoice;
+}
+
+/** The look a new bot starts from: at random, and `STARTER` in the Simulator, whose checks expect it. */
+export const firstLook = (simulator?: true) => (simulator ? STARTER : randomLook());
+
 export const PICTURE_FAILED = "Couldn't draw that picture. Choose it again, or choose another.";
 export const NO_ACCOUNTS_POINTER =
   "Connect an account in Clawtrate's Settings › Accounts on a computer connected to this gateway.";
@@ -37,6 +61,7 @@ export type NewBotDraft = {
   name: string;
   job: string;
   submittedJob: { text: string; gatewayId: string; name: string; botId: string | null } | null;
+  /** Null until New bot opens and gives it `firstLook`. */
   picture: AvatarChoice | null;
   account: string | null;
 };
@@ -80,6 +105,44 @@ export function useNewBotDraft(gatewayId: string | null) {
     patch: (patch: Partial<NewBotDraft>) => setDraft((current) => ({ ...current, ...patch })),
     reset: () => setDraft(freshNewBot()),
   };
+}
+
+export function useRefreshAccounts(
+  send: (command: { type: "refreshAccounts" }) => Promise<unknown>,
+  connected: boolean,
+  connectedAt: number | null,
+) {
+  const refreshing = useRef(false);
+  const [readingAccounts, setReadingAccounts] = useState(false);
+  const refresh = () => {
+    if (refreshing.current) return;
+    refreshing.current = true;
+    setReadingAccounts(true);
+    void send({ type: "refreshAccounts" })
+      .catch(() => {})
+      .finally(() => {
+        refreshing.current = false;
+        setReadingAccounts(false);
+      });
+  };
+  useEffect(() => {
+    if (connected) void send({ type: "refreshAccounts" }).catch(() => {});
+  }, [connected, connectedAt, send]);
+  return { readingAccounts, refresh };
+}
+
+export function botAccounts({ connection, accounts }: ClawtrateState, stamp: GatewayStamp) {
+  const connected = sameStamp(stamp, connection) && connection.status === "connected";
+  const { connectedAt } = connection;
+  const currentRead =
+    connected && sameStamp(stamp, accounts.readOn) && accounts.readOn?.connectedAt === connectedAt;
+  const failed = connected && accounts.status === "error";
+  const ready = currentRead && accounts.status === "ready";
+  const shared = ready ? sharedAccounts(accounts) : [];
+  // On the engine, its machine's name; there, one account that can answer is chosen for you.
+  const on = engineMachine(connection);
+  const answering = shared.filter((a) => on !== undefined && engineState(a, on) === null);
+  return { currentRead, failed, ready, shared, on, answering };
 }
 
 export function accountPlan(

@@ -71,6 +71,10 @@ export function InfoTip({
   const root = useRef<HTMLButtonElement>(null);
   const leave = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pressing = useRef(false);
+  // Focus left the "i" while its card was put away, and this script hasn't ended yet. Focus that
+  // comes back before it ends was passed through and back by script (a copy's fallback selects
+  // in a helper, then returns focus), not brought back by the person: the card stays away.
+  const passing = useRef(false);
   const wanted = !dismissed && (pinned || hovered || focused);
   const current = useOpenId();
   const open = current === id;
@@ -183,11 +187,23 @@ export function InfoTip({
       onPointerLeave={exit}
       onFocus={() => {
         setFocused(true);
+        if (passing.current) {
+          passing.current = false;
+          setDismissed(true);
+          return;
+        }
         setOpenId(id);
         reveal();
       }}
       onBlur={(event) => {
-        if (!document.getElementById(id)?.contains(event.relatedTarget)) blur();
+        if (document.getElementById(id)?.contains(event.relatedTarget)) return;
+        if (dismissed) {
+          passing.current = true;
+          queueMicrotask(() => {
+            passing.current = false;
+          });
+        }
+        blur();
       }}
       onClick={() => {
         if (open && pinned) {

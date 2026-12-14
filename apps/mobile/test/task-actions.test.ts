@@ -100,6 +100,38 @@ describe("a held task's choices, as the desktop's menu decides them", () => {
     expect(heldTaskActions(main, true, true, [task()])).toEqual([]);
   });
 
+  it("F-715: Pin and Unpin are offered on the engine where the connection writes, never on a gateway, read-only or main task", () => {
+    const unpinned = task();
+    const pinned = task({ pinned: true });
+    const main = task({ key: "agent:otto:main", isMain: true });
+    expect(heldTaskActions(unpinned, true, true, [unpinned], true)).toEqual([
+      "rename",
+      "pin",
+      "mark",
+      "copy",
+      "archive",
+      "delete",
+    ]);
+    expect(heldTaskActions(unpinned, true, true, [unpinned], false)).toEqual([
+      "rename",
+      "mark",
+      "copy",
+      "archive",
+      "delete",
+    ]);
+    expect(heldTaskActions(unpinned, false, false, [unpinned], true)).toEqual(["copy"]);
+    expect(heldTaskActions(main, true, true, [main], true)).toEqual(["copy"]);
+
+    expect(
+      taskSheet(unpinned, heldTaskActions(unpinned, true, true, [unpinned], true), false).options,
+    ).toEqual(["Rename", "Pin", "Mark as unread", "Copy link", "Archive", "Delete…", "Cancel"]);
+    expect(
+      taskSheet(pinned, heldTaskActions(pinned, true, true, [pinned], true), false).options,
+    ).toEqual(["Rename", "Unpin", "Mark as unread", "Copy link", "Archive", "Delete…", "Cancel"]);
+    expect(spokenTaskWords("pin", unpinned, false)).toBe("Pin");
+    expect(spokenTaskWords("pin", pinned, false)).toBe("Unpin");
+  });
+
   it("the sheet: the whole title, the choices and Cancel, Delete in red, and what Archive does when it doesn't ask", () => {
     const idle = dashboard({ title: "A long title that a row cuts short at the default size" });
     expect(taskSheet(idle, listed(idle, true, true), false)).toEqual({

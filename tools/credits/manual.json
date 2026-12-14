@@ -21,11 +21,6 @@
           "shipsIn": ["desktop"]
         },
         {
-          "repoPath": "apps/desktop/packaging/mac/computer.swift",
-          "upstream": "ScreenSnapshotService.swift, MacDesktopAvailabilityPlatform.swift, ComputerScreenActionExecutor.swift (v2026.10.6)",
-          "shipsIn": ["desktop"]
-        },
-        {
           "repoPath": "packages/core/test/task-actions.test.ts",
           "upstream": "dist/session-method-scopes-base-CuhU2F_D.mjs write-scope rules (v2026.10.6)",
           "shipsIn": []
@@ -155,6 +150,16 @@
           "repoPath": "packages/agents/src/claude/launch.ts",
           "upstream": "apps/server/src/provider/ClaudeAuth.ts (claudeSignInUrl, the sign-in address a sign-in prints, commit c1c461d0)",
           "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "packages/agents/src/acp/opencode.ts",
+          "upstream": "packages/provider-acp-registry/src/server/opencodeAcp.ts (OpenCode's question form and the content its answer sends, commit c1c461d0)",
+          "shipsIn": ["desktop"]
+        },
+        {
+          "repoPath": "packages/agents/test/acp/asks.test.ts",
+          "upstream": "packages/provider-acp-registry/src/server/opencodeAcp.test.ts (the question form's cases, commit c1c461d0)",
+          "shipsIn": []
         },
         {
           "repoPath": "packages/agents/src/codex/account.ts",
@@ -413,6 +418,39 @@
     }
   ],
   "logos": [
+    {
+      "id": "site-klaviyo",
+      "name": "Klaviyo wordmark",
+      "sourceUrl": "https://www.klaviyo.com/",
+      "sourceDetail": "Website header",
+      "repoPath": "site/assets/logos/klaviyo.svg",
+      "marks": ["Klaviyo"],
+      "license": "Trademark",
+      "note": "The Klaviyo mark belongs to Klaviyo. It appears in the website's team section.",
+      "shipsIn": []
+    },
+    {
+      "id": "site-microsoft",
+      "name": "Microsoft wordmark",
+      "sourceUrl": "https://commons.wikimedia.org/wiki/File:Microsoft_logo_(2012).svg",
+      "sourceDetail": "Microsoft logo (2012) on Wikimedia Commons",
+      "repoPath": "site/assets/logos/microsoft.svg",
+      "marks": ["Microsoft"],
+      "license": "Trademark",
+      "note": "The Microsoft mark belongs to Microsoft. It appears in the website's team section.",
+      "shipsIn": []
+    },
+    {
+      "id": "site-zipline",
+      "name": "Zipline wordmark",
+      "sourceUrl": "https://www.zipline.com/",
+      "sourceDetail": "Website header",
+      "repoPath": "site/assets/logos/zipline.svg",
+      "marks": ["Zipline"],
+      "license": "Trademark",
+      "note": "The Zipline mark belongs to Zipline. It appears in the website's team section.",
+      "shipsIn": []
+    },
     {
       "id": "t3code-logo",
       "name": "T3 Code logo",

@@ -20,10 +20,11 @@ import { helloOk, until } from "../../../packages/core/test/fake-gateway.ts";
 import { GatewayEvent } from "../src/components/GatewayEvent.tsx";
 import { Txt } from "../src/components/ui.tsx";
 import type * as StripModule from "../src/components/Strip.tsx";
+import { createDrafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import type * as ThemeModule from "../src/theme/index.ts";
-import { CHAT_HEADER_FADE } from "../src/presentation/chat-header-layout.ts";
 import { chatRows, type ChatRow } from "../src/transcript.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
 
 const LINE = "The gateway started a turn by itself";
 const RESUMED = "The gateway resumed an earlier turn by itself";
@@ -82,7 +83,11 @@ vi.mock("../src/gateway-read.ts", async () => ({
   useGatewayRead: () => {},
   useOpenedOn: (await import("@clawtrate/core")).gatewayStamp,
 }));
-vi.mock("../src/runtime.ts", () => ({ useRuntime: () => ({ readOn: () => null, redact }) }));
+const drafts = createDrafts(memoryStorage());
+const attached = { subscribe: () => () => {}, get: () => [] };
+vi.mock("../src/runtime.ts", () => ({
+  useRuntime: () => ({ drafts, attached, readOn: () => null, redact }),
+}));
 vi.mock("../src/theme/index.ts", async (load) => {
   const theme = await load<typeof ThemeModule>();
   return { ...theme, useTheme: () => theme.themeFor("light") };
@@ -126,8 +131,6 @@ const { Chat } = await vi.importActual<{
     onRead: (task: Task) => void;
   }): NativeElement;
 }>("../src/screens/Chat.tsx");
-const HEADER_HEIGHT = 34;
-const READING_TOP = HEADER_HEIGHT + CHAT_HEADER_FADE;
 
 function renderEvent(line = LINE, text: string | undefined = EXEC): NativeElement {
   return GatewayEvent({ line, text });
@@ -286,8 +289,6 @@ function eventInChat(raw: unknown) {
       if (found) return found;
     }
   };
-  childrenOf(pane(draw())!).find((element) => element.props.testID === "chat-header-overlay")!.props
-    .onLayout!(layout(0, HEADER_HEIGHT));
   const scroller = (childrenOf(pane(draw())!) as ReactElement<ScrollProps>[]).find(
     (element) => element.props.testID === "transcript",
   );
@@ -300,7 +301,6 @@ function eventInChat(raw: unknown) {
   const component = renderChild(childrenOf(row)[0]!);
   return {
     scroll: scroller!.props,
-    body: body!.props,
     row: row.props,
     event: () => renderChild(component),
     /** Whether Chat's next draw shows Jump to latest. */
@@ -323,7 +323,7 @@ const VIEW = 500;
  * out new content and runs the next frame.
  */
 function inChat(raw: unknown, at: { height: number; offset: number }) {
-  const { scroll, body, row, event, jumpShown } = eventInChat(raw);
+  const { scroll, row, event, jumpShown } = eventInChat(raw);
   const frames: ((time: number) => void)[] = [];
   vi.stubGlobal("requestAnimationFrame", (callback: (time: number) => void) =>
     frames.push(callback),
@@ -346,8 +346,7 @@ function inChat(raw: unknown, at: { height: number; offset: number }) {
 
   scroll.onLayout!(layout(0, VIEW));
   scroll.onContentSizeChange(390, at.height);
-  body.onLayout!(layout(100, at.height - 100));
-  row.onLayout!(layout(1_270, 74));
+  row.onLayout!(layout(1_370, 74));
   sendScroll(at.offset, at.height);
   // The chat opened at its end, where each case puts the reader.
   scrollToEnd.mockClear();
@@ -367,14 +366,14 @@ function openInChat(raw: unknown, at: { height: number; offset: number; added: n
   toggle.props.onPress!({ nativeEvent: {} });
   // A queued event for the old scroll extent still reports where the reader was.
   sendScroll(at.offset, at.height);
-  row.onLayout!(layout(1_270, 74 + at.added));
+  row.onLayout!(layout(1_370, 74 + at.added));
   resize(at.height + at.added);
   const moved = scrollTo.mock.lastCall?.[0].y;
   if (moved !== undefined && moved !== at.offset) sendScroll(moved, at.height + at.added);
 
   const close = (height = at.height) => {
     childrenOf(event())[1]!.props.onPress!({ nativeEvent: {} });
-    row.onLayout!(layout(1_270, 74));
+    row.onLayout!(layout(1_370, 74));
     resize(height);
   };
   return { ...chat, close };
@@ -448,7 +447,7 @@ describe("iPhone gateway events (#699)", () => {
       added: 780,
     });
     expect(scrollToEnd).not.toHaveBeenCalled();
-    expect(scrollTo).toHaveBeenLastCalledWith({ y: 1_400 - READING_TOP, animated: false });
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: 1_400, animated: false });
 
     scroll.onScrollBeginDrag();
     sendScroll(1_780, 2_280);
@@ -494,7 +493,7 @@ describe("iPhone gateway events (#699)", () => {
     );
     // The hold is unchanged: the button stays under the header, with no Jump to latest yet.
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith({
-      y: 1_400 - READING_TOP,
+      y: 1_400,
       animated: false,
     });
     expect(jumpShown()).toBe(false);

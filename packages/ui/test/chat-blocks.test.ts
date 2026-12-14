@@ -32,8 +32,13 @@ describe("a reply's fenced block", () => {
     for (const tag of ["markdown", "md"]) {
       const html = fence(tag, "## Lantern\n\nThe [backup notes](https://example.com/notes).");
       expect(html).toContain('<span class="reply-code-name" aria-hidden="true">Markdown</span>');
-      expect(html).toMatch(/role="tab" aria-selected="true"[^>]*data-view="source">Source</);
-      expect(html).toMatch(/role="tab" aria-selected="false"[^>]*data-view="preview">Preview</);
+      expect(html).toMatch(/role="tab"[^>]*aria-selected="true"[^>]*data-view="source">Source</);
+      expect(html).toMatch(/role="tab"[^>]*aria-selected="false"[^>]*data-view="preview">Preview</);
+      const panel = /id="([^"]+)" role="tabpanel"/.exec(html)?.[1];
+      expect(panel).toBeTruthy();
+      const controls = Array.from(html.matchAll(/aria-controls="([^"]+)"/g), (match) => match[1]);
+      expect(controls).toEqual([panel, panel]);
+      expect(html).toContain(`aria-labelledby="${panel}-source"`);
       // The source is what shows, as written.
       expect(html).toContain("## Lantern");
       expect(html).toContain('aria-label="Copy the code"');
@@ -56,7 +61,9 @@ describe("a reply's fenced block", () => {
     for (const tag of ["", "markdown"]) {
       const html = fence(tag, "See https://example.com/lantern");
       expect(html).toContain('data-wraps="true"');
-      expect(html).toContain('<pre tabindex="-1">');
+      // The panel after a tab switch can be reached by keyboard, even when the text wraps.
+      if (tag === "markdown") expect(html).toMatch(/<pre tabindex="0"[^>]*role="tabpanel"/);
+      else expect(html).toContain('<pre tabindex="-1">');
     }
     for (const tag of ["sh", "python"]) {
       const html = fence(tag, "curl -fsSL https://example.com/lantern");

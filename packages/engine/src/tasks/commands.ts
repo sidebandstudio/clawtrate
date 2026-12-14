@@ -1,7 +1,7 @@
 import { graphemes } from "@clawtrate/agents";
 import { BotError } from "../bots/files.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
-import { stopTurn } from "../turns/commands.ts";
+import { goneHandoffs, stopTurn } from "../turns/commands.ts";
 import { MAIN_TASK_STAYS } from "./main.ts";
 import type { Command, Decider, Decision, NewEffect, NewEvent, StateView, Task } from "../types.ts";
 
@@ -61,6 +61,17 @@ const flag = (command: Command, key: string): boolean | undefined => {
   const value = command.payload[key];
   return typeof value === "boolean" ? value : undefined;
 };
+
+function notifySender(
+  state: StateView,
+  taskId: string,
+  targetState: "open" | "archived" | "gone",
+): NewEvent[] {
+  const handoff = state.handoffOf(taskId);
+  return handoff?.tool === "message_bot"
+    ? [{ kind: "handoff.target", taskId: handoff.sourceTaskId, payload: { taskId, targetState } }]
+    : [];
+}
 
 /** Stops what the task has running or queued, each as `turn.stop` does. */
 function stopTurns(state: StateView, taskId: string): { events: NewEvent[]; effects: NewEffect[] } {
@@ -161,14 +172,23 @@ export const TASK_DECIDERS: Record<string, Decider> = {
       payload: { turnId: request.turnId, requestId: request.id },
     }));
     const archived: NewEvent = { kind: "task.archived", taskId: task.id, payload: {} };
-    return { events: [...stopped.events, ...closed, archived], effects: stopped.effects };
+    return {
+      events: [...stopped.events, ...closed, archived, ...notifySender(state, task.id, "archived")],
+      effects: stopped.effects,
+    };
   },
 
   "task.restore"(state, command) {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.archivedAt === null) return NOTHING;
-    return { events: [{ kind: "task.restored", taskId: task.id, payload: {} }], effects: [] };
+    return {
+      events: [
+        { kind: "task.restored", taskId: task.id, payload: {} },
+        ...notifySender(state, task.id, "open"),
+      ],
+      effects: [],
+    };
   },
 
   "task.delete"(state, command) {
@@ -177,6 +197,10 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     if (task.isMain) return { refused: MAIN_TASK_STAYS };
     const { events, effects } = stopTurns(state, task.id);
     const deleted: NewEvent = { kind: "task.deleted", taskId: task.id, payload: {} };
-    return { events: [...events, deleted], effects };
+    const gone = goneHandoffs(state, [state.handoffOf(task.id)]);
+    return {
+      events: [...events, ...gone, deleted, ...notifySender(state, task.id, "gone")],
+      effects,
+    };
   },
 };

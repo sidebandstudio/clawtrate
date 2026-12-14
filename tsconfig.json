@@ -16,6 +16,7 @@
     "playwright.engine.config.ts",
     "playwright.updates.config.ts",
     "test/**/*.ts",
+    "tools/*.ts",
     "plugins/*/test/**/*.ts",
     "playwright.config.ts",
     "playwright.visual.config.ts",

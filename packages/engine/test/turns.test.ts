@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type AgentAdapter } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
@@ -11,7 +12,8 @@ import {
   type EngineRecord,
   type StoredEvent,
 } from "../src/index.ts";
-import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import type { Message } from "../src/wire/frames.ts";
+import { BEFORE_ITEM_TIMES, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { manualClock, owner, serve } from "./socket.ts";
 
 const BOT: BotSetup = { folder: "/bots/ada", agent: "scripted", instructions: "Be brief." };
@@ -204,6 +206,58 @@ describe("turns", () => {
     expect(shown.task?.status).toBe("done");
   });
 
+  it("keeps a turn's reasoning, in order among its work, in the snapshot and an earlier page, through a restart", async () => {
+    const thinking = (id: string, detail: string) =>
+      ({
+        type: "work",
+        id,
+        kind: "thinking",
+        title: "Thinking",
+        detail,
+        status: "completed",
+      }) as const;
+    const path = recordPath();
+    const { record, worker } = engine(
+      new ScriptedAgent({
+        turns: [
+          [
+            thinking("r1", "The soil looks dry."),
+            { type: "work", id: "w1", kind: "command", title: "ls beds", status: "completed" },
+            thinking("r2", "The north bed is driest."),
+            { type: "say", pieces: ["Watered."] },
+          ],
+          [{ type: "say", pieces: ["Hello"] }],
+        ],
+      }),
+      path,
+    );
+    const taskId = taskIdOf(createTask(record));
+    const first = turnOf(send(record, taskId, "Check the beds"));
+    await worker.drain();
+    send(record, taskId);
+    await worker.drain();
+    const expected = [
+      { id: "r1", kind: "thinking", detail: "The soil looks dry.", ordinal: 1 },
+      { id: "w1", kind: "command", ordinal: 2 },
+      { id: "r2", kind: "thinking", detail: "The north bed is driest.", ordinal: 3 },
+    ];
+    const reads = (kept: EngineRecord) => {
+      const ofFirst = (items: readonly { turnId: string }[]) =>
+        items.filter((item) => item.turnId === first);
+      const snapshot = kept.snapshot(taskId);
+      const before = snapshot.messages.at(-2)!.id;
+      const earlier = kept.readers()["task.history"]!({ taskId, before, limit: 50 });
+      if (earlier === undefined || !("value" in earlier)) throw new Error(JSON.stringify(earlier));
+      return [
+        ofFirst(snapshot.items),
+        ofFirst((earlier.value as { items: { turnId: string }[] }).items),
+      ];
+    };
+    expect(reads(record)).toMatchObject([expected, expected]);
+    record.close();
+    expect(reads(testRecord(path))).toMatchObject([expected, expected]);
+  });
+
   it("stops a turn in the middle, closes what it left open, and a second stop does nothing", async () => {
     const agent = new ScriptedAgent({
       turns: [
@@ -233,6 +287,78 @@ describe("turns", () => {
     expect(again.events).toEqual([]);
     await worker.drain();
     expect(record.snapshot(taskId).sequence).toBe(before);
+  });
+
+  it("F-448: keeps when a work item started and ended, by the engine's clock", async () => {
+    const agent = new ScriptedAgent({
+      turns: [
+        [
+          { type: "work", id: "w1", kind: "command", title: "Run the tests" },
+          { type: "ask", id: "q1", kind: "question", prompt: "Which branch?", options: YES_NO },
+          { type: "work", id: "w1", kind: "command", title: "Run the tests", status: "completed" },
+          { type: "say", pieces: ["Done"] },
+        ],
+      ],
+    });
+    const { record, clock, worker } = engine(agent);
+    const taskId = taskIdOf(createTask(record));
+    const waiting = asked(record, taskId);
+    const turnId = turnOf(send(record, taskId));
+    await waiting;
+    const started = clock.now();
+    const [running] = record.snapshot(taskId).items;
+    expect(running).toMatchObject({ status: "running", startedAt: started });
+    expect(running).not.toHaveProperty("endedAt");
+
+    clock.jump(1_000);
+    answer(record, turnId, "q1");
+    await worker.drain();
+    expect(record.snapshot(taskId).items).toMatchObject([
+      { status: "completed", startedAt: started, endedAt: started + 1_000 },
+    ]);
+  });
+
+  it("F-448: a work item first reported already done keeps its end and no start", async () => {
+    const agent = new ScriptedAgent({
+      turns: [
+        [
+          { type: "work", id: "w1", kind: "command", title: "ls", status: "completed" },
+          { type: "say", pieces: ["Done"] },
+        ],
+      ],
+    });
+    const { record, clock, worker } = engine(agent);
+    const taskId = taskIdOf(createTask(record));
+    send(record, taskId);
+    await worker.drain();
+    const [item] = record.snapshot(taskId).items;
+    expect(item).toMatchObject({ status: "completed", endedAt: clock.now() });
+    expect(item).not.toHaveProperty("startedAt");
+  });
+
+  it("F-448: a work item its turn's stop interrupted ends when the turn ended", async () => {
+    const agent = new ScriptedAgent({
+      turns: [
+        [
+          { type: "work", id: "w1", kind: "command", title: "Deploy" },
+          { type: "ask", id: "a1", kind: "approval", prompt: "Deploy now?", options: YES_NO },
+        ],
+      ],
+    });
+    const { record, clock, worker } = engine(agent);
+    const taskId = taskIdOf(createTask(record));
+    const waiting = asked(record, taskId);
+    const turnId = turnOf(send(record, taskId));
+    await waiting;
+    const started = clock.now();
+    clock.jump(2_000);
+    command(record, "turn.stop", { turnId });
+    await worker.drain();
+    const shown = record.snapshot(taskId);
+    expect(shown.turns[0]?.endedAt).toBe(started + 2_000);
+    expect(shown.items).toMatchObject([
+      { status: "interrupted", startedAt: started, endedAt: started + 2_000 },
+    ]);
   });
 
   it("steers a running turn when the agent can, else queues the message, which can be cancelled", async () => {
@@ -492,6 +618,64 @@ describe("turns", () => {
     expect(shown.messages).toHaveLength(1);
   });
 
+  it("keeps how many calls its turn held when each message came into it, after the record is opened again", async () => {
+    const path = recordPath();
+    const before = engine(
+      new ScriptedAgent({
+        capabilities: { canSteer: true },
+        turns: [
+          [
+            // Thinking is no call: it counts for nothing.
+            { type: "work", id: "t1", kind: "thinking", title: "Thinking", status: "completed" },
+            { type: "say", pieces: ["First"] },
+            { type: "work", id: "w1", kind: "command", title: "ls", status: "completed" },
+            { type: "ask", id: "q1", kind: "approval", prompt: "Go?", options: YES_NO },
+            { type: "say", pieces: ["Then"] },
+            { type: "work", id: "w2", kind: "file_change", title: "a.md", status: "completed" },
+            { type: "say", pieces: ["Done"] },
+          ],
+        ],
+      }),
+      path,
+    );
+    const taskId = taskIdOf(createTask(before.record));
+    const waiting = asked(before.record, taskId);
+    const turnId = turnOf(send(before.record, taskId));
+    await waiting;
+    const steered = before.handled("turn.steer");
+    send(before.record, taskId, "Use the staging server");
+    await steered;
+    answer(before.record, turnId, "q1");
+    await before.worker.drain();
+    const placed = [
+      ["Hello", undefined],
+      ["First", 0],
+      ["Use the staging server", 1],
+      ["Then", 1],
+      ["Done", 2],
+    ];
+    // Each event a client folds live says it, as the stored message does.
+    const events = before.record
+      .eventsAfter(0, { taskId })
+      .filter((event) => event.kind === "bot.message" || event.kind === "message.sent");
+    expect(
+      new Set(events.map((event) => [event.payload.text, event.payload.callsBefore].join())),
+    ).toEqual(new Set(placed.map((each) => each.join())));
+    before.record.close();
+
+    const after = testRecord(path);
+    onTestFinished(() => after.close());
+    const { messages } = after.snapshot(taskId);
+    const said = (read: readonly Message[]) => read.map((each) => [each.text, each.callsBefore]);
+    expect(said(messages)).toEqual(placed);
+    const history = after.readers()["task.history"]!({
+      taskId,
+      before: messages.at(-1)!.id,
+      limit: 5,
+    }) as { value: { messages: Message[] } };
+    expect(said(history.value.messages)).toEqual(placed.slice(0, -1));
+  });
+
   it("keeps a whole message final: later pieces for it are neither sent nor stored", async () => {
     const { record, live, worker } = engine(
       new ScriptedAgent({
@@ -527,5 +711,37 @@ describe("turns", () => {
     expect(shown.turns).toMatchObject([{ status: "finished" }]);
     expect(shown.messages.map((message) => message.text)).toEqual(["Hello", "One"]);
     expect(shown.task?.status).toBe("done");
+  });
+});
+
+describe("migration 38", () => {
+  it("F-448: keeps every work item from before, with no times: none were kept", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = taskIdOf(createTask(record));
+    record.close();
+    const db = new DatabaseSync(path);
+    db.exec(`
+      ${BEFORE_ITEM_TIMES}
+      INSERT INTO turns (id, task_id, message_id, status, created_at)
+        VALUES ('u1', '${taskId}', 'm1', 'finished', 1);
+      INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, ordinal)
+        VALUES ('u1', 'w1', '${taskId}', 'command', 'completed', 'ls', 'null', 1);
+      UPDATE meta SET value = '37' WHERE key = 'schema_version';
+    `);
+    const before = db.prepare("SELECT * FROM items").all();
+    db.close();
+
+    const reopened = testRecord(path);
+    onTestFinished(() => reopened.close());
+    const [item] = reopened.snapshot(taskId).items;
+    expect(item).toMatchObject({ id: "w1", status: "completed" });
+    expect(item).not.toHaveProperty("startedAt");
+    expect(item).not.toHaveProperty("endedAt");
+    const after = new DatabaseSync(path);
+    onTestFinished(() => after.close());
+    expect(after.prepare("SELECT * FROM items").all()).toEqual(
+      before.map((row) => ({ ...row, started_at: null, ended_at: null, changes_json: null })),
+    );
   });
 });

@@ -307,14 +307,12 @@ async function lay(
 ) {
   const scroller = one(renderer, "transcript");
   const lineRow = laidOutAbove(one(renderer, "running"));
-  const body = laidOutAbove(lineRow);
   await act(async () => {
     scroller.props.onLayout(layout(0, 600));
     scroller.props.onContentSizeChange(390, 3_000);
-    body.props.onLayout(layout(60, 2_940));
     for (const [id, y] of Object.entries(rows))
-      laidOutAbove(one(renderer, id)).props.onLayout(layout(y, 60));
-    lineRow.props.onLayout(layout(line, 44));
+      laidOutAbove(one(renderer, id)).props.onLayout(layout(60 + y, 60));
+    lineRow.props.onLayout(layout(60 + line, 44));
     scroller.props.onScroll({
       nativeEvent: {
         contentOffset: { x: 0, y: top },
