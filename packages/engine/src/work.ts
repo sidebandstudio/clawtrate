@@ -18,7 +18,7 @@ import {
 } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import type { Readable, Writable } from "node:stream";
+import { addAbortSignal, type Readable, type Writable } from "node:stream";
 import type { TLSSocket } from "node:tls";
 import { parseArgs } from "node:util";
 import { WebSocket, type RawData } from "ws";
@@ -286,12 +286,19 @@ function endedThere(frame: Record<string, unknown> | undefined, joined: Joined):
   );
 }
 
-/** Dials the home and says `hello`; resolves with the open socket and the home's first answer. */
+/**
+ * Dials the home and says `hello`; resolves with the open socket and the home's first answer. The
+ * socket ends whenever `signal` aborts.
+ */
 function dial(
   at: { address: string; pin?: string | undefined },
   hello: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<{ socket: WebSocket; answer: Record<string, unknown> }> {
   const socket = socketTo(at.address, at.pin);
+  const stop = (): void => socket.terminate();
+  signal?.addEventListener("abort", stop, { once: true });
+  socket.once("close", () => signal?.removeEventListener("abort", stop));
   return new Promise((resolve, reject) => {
     const late = setTimeout(() => socket.terminate(), DIAL_MS);
     socket.once("open", () => socket.send(JSON.stringify(hello)));
@@ -304,7 +311,7 @@ function dial(
     });
     socket.once("close", () => {
       clearTimeout(late);
-      reject(new Error("The home didn't answer."));
+      reject(signal?.aborted ? signal.reason : new Error("The home didn't answer."));
     });
   });
 }
@@ -354,6 +361,7 @@ export async function joinHome(
   at: HomeAddress,
   code: string,
   name: string,
+  signal?: AbortSignal,
 ): Promise<boolean> {
   socketUrl(at.address, at.pin);
   if (!isId(at.engineId)) throw new Refusal("Give the home's engine id with --engine.", "usage");
@@ -365,11 +373,11 @@ export async function joinHome(
   if (state.home !== undefined) {
     throw new Error("This computer works for another engine already. Leave it first.");
   }
-  const { socket, answer } = await dial(at, {
-    t: "hello",
-    protocol: ENGINE_PROTOCOL,
-    join: { code, name },
-  });
+  const { socket, answer } = await dial(
+    at,
+    { t: "hello", protocol: ENGINE_PROTOCOL, join: { code, name } },
+    signal,
+  );
   try {
     const machine = (answer.machine ?? {}) as Record<string, unknown>;
     if (!fromHome(answer, at.engineId) || !isId(machine.id) || !isToken(machine.token)) {
@@ -420,12 +428,12 @@ export async function joinHome(
 }
 
 /** Whether the home confirms this computer's session there is over: on a `leave`, or before. */
-async function toldLeft(joined: Joined): Promise<boolean> {
+async function toldLeft(joined: Joined, signal?: AbortSignal): Promise<boolean> {
   let socket: WebSocket;
   let answer: Record<string, unknown>;
   try {
     const hello = { t: "hello", protocol: ENGINE_PROTOCOL, credential: joined.token };
-    ({ socket, answer } = await dial(joined, hello));
+    ({ socket, answer } = await dial(joined, hello, signal));
   } catch {
     return false;
   }
@@ -442,7 +450,7 @@ async function toldLeft(joined: Joined): Promise<boolean> {
  * forgotten once it confirms; until then it is kept, marked, so `work` can tell it later. Resolves
  * with whether it confirmed.
  */
-export async function leaveHome(home: string): Promise<boolean> {
+export async function leaveHome(home: string, signal?: AbortSignal): Promise<boolean> {
   if (readJoined(home) === undefined) throw new Error(NOT_JOINED);
   const joined = locked(home, () => {
     const kept = readJoined(home);
@@ -450,7 +458,7 @@ export async function leaveHome(home: string): Promise<boolean> {
     if (kept.leaving !== true) writeKept(join(home, JOINED_FILE), { ...kept, leaving: true });
     return kept;
   });
-  const left = await toldLeft(joined);
+  const left = await toldLeft(joined, signal);
   if (left) forget(home, joined.id);
   return left;
 }
@@ -726,7 +734,7 @@ export interface WorkCommandOptions {
   env: Readonly<Record<string, string>>;
   stdin: Readable;
   stdout: Writable;
-  /** `work` itself runs until it aborts. */
+  /** `work` itself runs until it aborts; a join or a Leave still waiting ends. */
   signal: AbortSignal;
 }
 
@@ -790,13 +798,14 @@ export async function runWorkCommand(options: WorkCommandOptions): Promise<void>
     const { address, engine, pin, name = hostname() } = given;
     if (address === undefined || engine === undefined) throw new Refusal(USAGE, "usage");
     if (!isDeviceName(name)) throw new Refusal("Give this computer a name with --name.", "usage");
-    const code = await firstLine(options.stdin);
+    const code = await firstLine(addAbortSignal(options.signal, options.stdin));
     if (code === "") throw new Refusal("Give the work code on standard input.", "usage");
     const confirmed = await joinHome(
       home,
       { address, engineId: engine, ...(pin !== undefined && { pin }) },
       code,
       name,
+      options.signal,
     );
     return say(
       confirmed
@@ -805,7 +814,7 @@ export async function runWorkCommand(options: WorkCommandOptions): Promise<void>
     );
   }
   if (verb === "leave") {
-    const left = await leaveHome(home);
+    const left = await leaveHome(home, options.signal);
     return say(
       left
         ? "This computer left the engine it worked for."

@@ -5,7 +5,7 @@ import { readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "
 import { createServer } from "node:https";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { Readable, Writable } from "node:stream";
+import { PassThrough, Readable, Writable } from "node:stream";
 import {
   ScriptedAgent,
   type AgentAdapter,
@@ -709,6 +709,57 @@ describe("either side ends it", () => {
     expect(said).toEqual([
       "This computer works for that engine no more, but couldn't tell it yet. clawtrate-engine work tells it once it can be reached.",
     ]);
+  });
+
+  it("F-710 Ctrl-C ends a join or a Leave still waiting, and a join it ends keeps nothing", async () => {
+    // A home that never answers.
+    const fake = await fakeHome(() => {});
+    const work = join(tempDir("engine-work-"), "work");
+    setWork(work, { on: true });
+    const { said, stdout } = lines();
+    const run = (argv: string[], stdin: Readable, signal: AbortSignal) =>
+      runWorkCommand({
+        argv: [...argv, "--home", work],
+        personHome: tempDir("engine-person-"),
+        agents: new Map(),
+        env: {},
+        stdin,
+        stdout,
+        signal,
+      });
+    const joining = ["join", "--address", fake.address, "--engine", fake.engineId, "--name", NAME];
+    const code = "ABCDEFGHIJKLMNOPQRST\n";
+
+    // While it waits for the code: one typed after is never sent.
+    const typing = new PassThrough();
+    const early = new AbortController();
+    const waiting = run(joining, typing, early.signal);
+    early.abort();
+    typing.end(code);
+    await expect(waiting).rejects.toThrow("aborted");
+    // While it dials.
+    const late = new AbortController();
+    const dialling = run(joining, Readable.from([code]), late.signal);
+    await vi.waitFor(() => expect(fake.seen.hellos).toBe(1));
+    late.abort();
+    await expect(dialling).rejects.toThrow("aborted");
+    expect(readWork(work)).toEqual({ on: true, limit: null });
+
+    // A Leave the home doesn't answer is kept, for `work` to tell it.
+    writeFileSync(
+      join(work, JOINED_FILE),
+      JSON.stringify({ address: fake.address, engineId: FAKE_ENGINE, ...SESSION }),
+      { mode: 0o600 },
+    );
+    const stop = new AbortController();
+    const leaving = run(["leave"], Readable.from([]), stop.signal);
+    await vi.waitFor(() => expect(fake.seen.hellos).toBe(2));
+    stop.abort();
+    await leaving;
+    expect(said).toEqual([
+      "This computer works for that engine no more, but couldn't tell it yet. clawtrate-engine work tells it once it can be reached.",
+    ]);
+    expect(readWork(work).home).toMatchObject({ ...SESSION, leaving: true });
   });
 
   it("F-710 Remove on the home ends it at once, and the machine forgets the home", async () => {
