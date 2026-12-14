@@ -7038,6 +7038,51 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: F-067: on iPhone, a reply opens its thread and a swipe down returns to the chat",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Aster"]));
+      const [aster] = await engineBots(url, credential, ["Aster"], ENGINE_NOTER);
+      const note = "Water the beds";
+      const answer = `Noted: ${note}`;
+      const reply = "And the pots";
+      launch({ fresh: true, engine: true });
+      await steps("engine-thread-reply", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${aster}` }, 60_000),
+        tap({ id: `bot-${aster}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+        typeInto("composer-field", note),
+        tap({ id: "send" }),
+        waitFor(lit(answer), 120_000),
+        waitGone({ id: "stop" }, 60_000),
+        { longPressOn: { text: lit(answer) } },
+        waitFor("Select Text", 10_000),
+        tap("Reply"),
+        waitFor({ id: "reply-bar" }, 10_000),
+        typeInto("composer-field", reply),
+        tap({ id: "send" }),
+        waitFor(lit(`Noted: ${reply}`), 120_000),
+        waitFor({ id: "reply-quote" }, 60_000),
+        tap({ id: "reply-quote" }),
+        waitFor({ id: "thread-close" }, 10_000),
+        see({ text: lit(answer) }),
+        waitFor({ id: "thread-reply", text: lit(reply) }, 10_000),
+        still,
+      ]);
+      await shoot("engine-thread");
+      await steps("engine-thread-swipe", [
+        { swipe: { start: "50%,12%", end: "50%,85%", duration: 400 } },
+        waitGone({ id: "thread-close" }, 10_000),
+        see({ id: "reply-quote" }),
+      ]);
+    },
+  );
+
+  it(
     "on the engine: F-243 F-260 F-283: on iPhone, holding a message can react, copy or add selected text to the composer, and the engine keeps the reaction and the quote",
     { tags: ["engine"] },
     async () => {
