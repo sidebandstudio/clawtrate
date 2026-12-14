@@ -13,6 +13,10 @@ import {
   type BridgeCommand,
   type ClawtrateState,
   type ConnectionState,
+  type AccountsState,
+  type Bot,
+  type BotBinding,
+  type GatewayAccount,
   type UsageReport,
 } from "@clawtrate/core";
 import { NotAvailable } from "@clawtrate/engine-client";
@@ -162,6 +166,8 @@ function settings(
   store: ReadsStore = { get: () => null, set: () => {} },
   engine = false,
   more: Partial<Runtime> = {},
+  extra: Partial<ClawtrateState> = {},
+  onOpenBot: (botId: string) => void = () => {},
 ) {
   const redact = (text: string) => text;
   const status = createStore({ busy: false });
@@ -183,13 +189,14 @@ function settings(
         { value: { shape, BarView: NativeBar } },
         createElement(Settings, {
           appearance,
-          state: { ...initialState, connection, ...shown },
+          state: { ...initialState, ...extra, connection, ...shown },
           now: 0,
           visible,
           fullScreen: shape?.hasHinge === true,
           onClose,
           onForget: () => {},
           onAddGateway: () => {},
+          onOpenBot,
         }),
       ),
     );
@@ -820,6 +827,7 @@ async function usageSettings(
             onClose,
             onForget: () => {},
             onAddGateway: () => {},
+            onOpenBot: () => {},
           }),
         ),
       ),
@@ -1747,6 +1755,133 @@ describe("iPhone Settings on the engine", () => {
         engine.dispose();
       }
     }
+  });
+});
+
+describe("Providers in iPhone Settings on the engine", () => {
+  const connected = {
+    ...initialState.connection,
+    status: "connected" as const,
+    computer: "Garden Mac",
+    canAdmin: true,
+    scopes: ["read", "operate", "admin"],
+  };
+  const account = (id: string, more: Partial<GatewayAccount>): GatewayAccount => ({
+    id,
+    provider: id.split(":")[0]!,
+    label: null,
+    type: "oauth",
+    status: "ok",
+    expiresAt: null,
+    kind: "subscription",
+    made: null,
+    keptBy: null,
+    logoutSupported: false,
+    ...more,
+  });
+  const bound = (botId: string, on: string) =>
+    ({ botId, account: on, provider: on.split(":")[0]! }) as BotBinding;
+  const bot = (id: string, name: string) => ({ id, name }) as Bot;
+  // Otto on Claude Code's own (Max), Pip on an added Claude Code "Work", and Codex's own signed out.
+  const accounts: AccountsState = {
+    ...initialState.accounts,
+    status: "ready",
+    accounts: [
+      account("claude:claude", { plan: "max", startsHere: true }),
+      account("claude:work", { label: "Work", nameMax: 40, ownSignIn: "ready" }),
+      account("codex:codex", { status: "missing" }),
+    ],
+    bindings: [bound("otto", "claude:claude"), bound("pip", "claude:work")],
+  };
+  const extra = { accounts, bots: [bot("otto", "Otto"), bot("pip", "Pip")] };
+  const open = (send = vi.fn(async (_command: BridgeCommand): Promise<unknown> => undefined)) => {
+    const opened = vi.fn();
+    const closed = vi.fn();
+    const { renderer } = settings(
+      send,
+      connected,
+      null,
+      closed,
+      undefined,
+      true,
+      // The record a refused rename reads the name from.
+      { client: { store: { get: () => ({ ...initialState, ...extra }) } } } as Partial<Runtime>,
+      extra,
+      opened,
+    );
+    return { renderer, send, opened, closed };
+  };
+  const line = (renderer: ReactTestRenderer, id: string) =>
+    renderer.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === `provider-${id}`,
+    ).props.accessibilityLabel as string;
+
+  it("F-476 F-477: lists each agent's subscriptions with their state and the bots on each, and a bot opens", () => {
+    const gateway = settings(vi.fn(), connected, null, () => {}, undefined, false, {}, extra);
+    expect(gateway.renderer.root.findAll((node) => node.props.testID === "providers-open")).toEqual(
+      [],
+    );
+    const { renderer, send, opened, closed } = open();
+    press(renderer, "providers-open");
+    expect(send).toHaveBeenCalledWith({ type: "refreshAccounts", named: true });
+    expect(byRole(renderer, "header", "Claude Code")).toHaveLength(1);
+    expect(byRole(renderer, "header", "Codex")).toHaveLength(1);
+    expect(line(renderer, "claude:claude")).toBe(
+      "Claude Code\u00a0·\u00a0Max, 1 bot · New bots start here",
+    );
+    expect(line(renderer, "claude:work")).toBe("Claude Code\u00a0·\u00a0Work, 1 bot");
+    expect(line(renderer, "codex:codex")).toBe("Codex\u00a0·\u00a0Default, Signed out.");
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in" }))).toBe(
+      "To sign in, open Providers in Clawtrate on your computer.",
+    );
+    // An agent's own takes no name; an added one does.
+    expect(
+      renderer.root.findAll((node) => node.props.testID === "provider-rename-claude:claude"),
+    ).toEqual([]);
+    expect(byRole(renderer, "button", "Otto")).toHaveLength(1);
+    press(renderer, "provider-bot-pip");
+    expect(closed).toHaveBeenCalled();
+    expect(opened).toHaveBeenCalledExactlyOnceWith("pip");
+  });
+
+  it("F-476: renames an added subscription over the name it showed, and keeps a refusal's words", async () => {
+    let refuse = true;
+    const send = vi.fn(async (command: BridgeCommand): Promise<unknown> => {
+      if (command.type === "setAccountLabel" && refuse) throw new Error("That name is taken.");
+      return undefined;
+    });
+    const { renderer } = open(send);
+    press(renderer, "providers-open");
+    press(renderer, "provider-rename-claude:work");
+    const field = () => renderer.root.findByProps({ testID: "provider-rename-field" });
+    expect(field().props.value).toBe("Work");
+    act(() => field().props.onChangeText("  "));
+    expect(textOf(renderer.root.findByProps({ testID: "provider-rename-error" }))).toBe(
+      "Give it a name.",
+    );
+    expect(renderer.root.findByProps({ testID: "provider-rename-done" }).props.disabled).toBe(true);
+    act(() => field().props.onChangeText("Studio"));
+    const done = () =>
+      act(async () =>
+        renderer.root.findByProps({ testID: "provider-rename-done" }).props.onPress({}),
+      );
+    await done();
+    expect(send).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: "setAccountLabel",
+        profileId: "claude:work",
+        label: "Studio",
+        was: "Work",
+      }),
+    );
+    expect(textOf(renderer.root.findByProps({ testID: "provider-rename-error" }))).toBe(
+      "That name is taken.",
+    );
+    refuse = false;
+    await done();
+    expect(renderer.root.findAll((node) => node.props.testID === "provider-rename-field")).toEqual(
+      [],
+    );
   });
 });
 

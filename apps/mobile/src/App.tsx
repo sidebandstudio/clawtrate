@@ -1428,6 +1428,7 @@ function Screens({
           onClose={() => setSettingsOpen(false)}
           onForget={another}
           onAddGateway={addGateway}
+          onOpenBot={openBot}
         />
       )}
     </View>
