@@ -111,13 +111,16 @@ export function useReaderTools({
   const buttonRef = useRef<HTMLButtonElement>(null);
 
   const start = useCallback(() => {
-    if (!finding) {
-      const active = document.activeElement;
-      opener.current = active instanceof HTMLElement && active !== document.body ? active : null;
+    // An open field takes focus again with its words selected. A new field focuses
+    // itself when it mounts. A second focus next frame can undo a move to Source.
+    if (finding) {
+      fieldRef.current?.focus();
+      fieldRef.current?.select();
+      return;
     }
+    const active = document.activeElement;
+    opener.current = active instanceof HTMLElement && active !== document.body ? active : null;
     setOpen(true);
-    // Opened again while open: the field takes focus with its words selected.
-    requestAnimationFrame(() => fieldRef.current?.select());
   }, [finding]);
 
   const close = useCallback(() => {

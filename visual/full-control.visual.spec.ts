@@ -98,6 +98,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         const copy = way.getByRole("button", { name: "Copy command" });
         await expect(copy).toBeFocused();
         await page.keyboard.press("Enter");
+        // Copy can pass focus through a helper and back. Check the actual result before Escape.
+        await expect(way.getByRole("status")).toHaveText("Copied.");
         await expect(way).toBeVisible();
         // Escape puts the card away and gives focus back to its "i".
         await page.keyboard.press("Escape");

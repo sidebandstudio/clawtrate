@@ -111,23 +111,9 @@ const test = base.extend<{
         response.end(body.subarray(2000000));
       });
       const env = appEnv();
-      execFileSync(
-        process.execPath,
-        [
-          join(desktop, "node_modules/electron-vite/bin/electron-vite.js"),
-          "build",
-          "--config",
-          "test/update/electron.config.ts",
-          "--outDir",
-          join(dir, "out"),
-        ],
-        {
-          cwd: desktop,
-          env: { ...env, UPDATE_SCREEN_TEST_PORT: String(server.port) },
-          timeout: 60_000,
-          killSignal: "SIGKILL",
-        },
-      );
+      const builtOut = process.env.CLAWTRATE_UPDATE_TEST_OUT;
+      if (!builtOut) throw new Error("Missing CLAWTRATE_UPDATE_TEST_OUT from globalSetup");
+      cpSync(builtOut, join(dir, "out"), { recursive: true });
       cpSync(join(desktop, "resources"), join(dir, "resources"), { recursive: true });
       symlinkSync(
         join(desktop, "node_modules"),
@@ -158,8 +144,9 @@ const test = base.extend<{
             cwd: dir,
             env: {
               ...env,
+              UPDATE_SCREEN_TEST_PORT: String(server.port),
               UPDATE_SCREEN_TEST_INSTALLER: installer,
-              CLAWTRATE_DEV_INSTANCE: "update-ui-test",
+              CLAWTRATE_DEV_INSTANCE: `update-ui-test-${testInfo.parallelIndex}`,
             },
             stdio: ["ignore", "pipe", "pipe"],
           },

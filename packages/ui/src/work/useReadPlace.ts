@@ -19,7 +19,8 @@ import {
 } from "./read-places.ts";
 
 /** What a place is measured by: a line of code or text, a block of a rendered document, a diff line. */
-const MARKS = ".code-line, .reader-preview > .md > *, .diff-line";
+// An open comment is temporary. It must not renumber the blocks below it.
+const MARKS = ".code-line, .reader-preview > .md > :not(.docx-comment), .diff-line";
 
 /** The pane's scroller, which holds the reader. */
 const scrollerOf = (body: HTMLElement) => body.closest<HTMLElement>(".work-sections");
@@ -137,12 +138,18 @@ export function useReadPlace<V extends string | null>(
     const onScroll = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
+        frame = 0;
         if (!drawn(body)) return;
         top.current = topOf(body, scroller);
         keep();
       });
     };
-    const resized = new ResizeObserver(settle);
+    const resized = new ResizeObserver(() => {
+      // A scroll and a resize can arrive together, for example when a Word
+      // comment closes and returns to its number. Don't undo the new position
+      // while its measurement is still waiting for the next frame.
+      if (!frame) settle();
+    });
     scroller.addEventListener("scroll", onScroll, { passive: true });
     resized.observe(body);
     return () => {

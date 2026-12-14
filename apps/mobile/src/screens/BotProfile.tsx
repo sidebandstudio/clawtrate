@@ -1,5 +1,6 @@
 import {
   INSTRUCTION_FILES,
+  MAX_MARKDOWN_NESTING,
   ROOT_MEMORY,
   READ_SCOPE,
   formatModelRef,
@@ -13,7 +14,7 @@ import {
   type InstructionFile,
   type UsagePeriod,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { AccessibilityInfo, Pressable, RefreshControl, ScrollView, View } from "react-native";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "../components/ScreenFrame.tsx";
 import {
@@ -30,6 +31,8 @@ import {
 import { fullDate } from "../../../../packages/ui/src/format.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
 import { botListStamp, editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { nestingOf } from "../../../../packages/ui/src/work/markdown-nesting.ts";
+import { Markdown } from "../components/Markdown.tsx";
 import { ProfileEffort, type EffortSave } from "../components/ProfileEffort.tsx";
 import { FastModeRow } from "../components/FastModeRow.tsx";
 import { refusalWords } from "../presentation/composer.ts";
@@ -247,11 +250,32 @@ function Result<T>({
   return children(result.value);
 }
 
-function Document({ text }: { text: string }) {
+function Document({ text, markdown = false }: { text: string; markdown?: boolean }) {
+  const [source, setSource] = useState(false);
+  const preview = useMemo(
+    () => markdown && !!text.trim() && nestingOf(text) <= MAX_MARKDOWN_NESTING,
+    [markdown, text],
+  );
   return (
-    <Txt selectable testID="profile-document">
-      {text.trim() ? text : "This file is empty."}
-    </Txt>
+    <>
+      {preview && (
+        <Button
+          label={source ? "Preview" : "Source"}
+          testID="profile-document-switch"
+          onPress={() => setSource(!source)}
+          small
+        />
+      )}
+      {preview && !source ? (
+        <View testID="profile-document">
+          <Markdown text={text} filePreview />
+        </View>
+      ) : (
+        <Txt selectable testID="profile-document">
+          {text.trim() ? text : "This file is empty."}
+        </Txt>
+      )}
+    </>
   );
 }
 
@@ -560,6 +584,7 @@ export function BotProfile({
                 bot={bot}
                 connection={state.connection}
                 scope={jobScope}
+                onPersonality={() => setDetail({ kind: "instruction", name: "SOUL.md" })}
                 load={() =>
                   ask("job", async () => {
                     const result = await send({ type: "readBotJob", botId: bot.id });
@@ -837,7 +862,14 @@ export function BotProfile({
                         >
                           {(value) =>
                             value ? (
-                              <Document text={cleanValue(value)} />
+                              <Document
+                                text={cleanValue(value)}
+                                markdown={
+                                  connection.engine === true &&
+                                  detail.name === "SOUL.md" &&
+                                  !value.cut
+                                }
+                              />
                             ) : (
                               <Txt>This file is missing.</Txt>
                             )

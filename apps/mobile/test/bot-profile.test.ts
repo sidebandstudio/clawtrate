@@ -33,6 +33,8 @@ import { BotProfile } from "../src/screens/BotProfile.tsx";
 import { themeFor, ThemeContext, TOUCH } from "../src/theme/index.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 
+vi.mock("expo-clipboard", () => ({}));
+vi.mock("../src/components/MessageActions.tsx", () => ({ useHeldText: () => undefined }));
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
@@ -1110,6 +1112,50 @@ it("F-040 F-211 #2433: an empty job is one grey line, no job heading stands alon
     await draw();
     expect(texts()).toContain("What Pip remembers");
     expect(texts()).not.toContain("No notes yet");
+
+    // A full personality has its own reader. Never open it in the short job editor.
+    job = "# Trail planner\n\nPlan day hikes for our walking group.";
+    client.readProfileInstruction.mockImplementation(async (_bot, _stamp, name) =>
+      name === "SOUL.md" ? { text: job!, cut: false } : null,
+    );
+    await draw();
+    expect(texts()).toContain("View personality");
+    expect(texts()).not.toContain(job);
+    expect(view!.root.findAllByProps({ testID: "bot-job-value" })).toHaveLength(0);
+    const tap = async (testID: string) => {
+      const button = view!.root.find(
+        (node) =>
+          node.type === ("Pressable" as ReactTestInstance["type"]) && node.props.testID === testID,
+      );
+      await act(async () => button.props.onPress({ nativeEvent: {} }));
+    };
+    await tap("bot-job-personality");
+    expect(texts()).toContain("Source");
+    expect(texts()).not.toContain(job);
+    const doc = view!.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === "profile-document",
+    );
+    const heading = doc.find(
+      (node) => typeof node.type === "string" && node.props.accessibilityRole === "header",
+    );
+    expect(heading.findAll((node) => node.children.includes("Trail planner"))).not.toHaveLength(0);
+    await tap("profile-document-switch");
+    expect(texts()).toContain(job);
+    expect(texts()).toContain("Preview");
+    await tap("profile-document-switch");
+    expect(texts()).not.toContain(job);
+
+    // Never treat a partial or too deeply nested read as a finished preview.
+    for (const partial of [
+      { text: job, cut: true },
+      { text: "> ".repeat(100) + "Trail planner", cut: false },
+    ]) {
+      client.readProfileInstruction.mockResolvedValue(partial);
+      await draw();
+      await tap("bot-job-personality");
+      expect(texts()).toContain(partial.text + (partial.cut ? "…" : ""));
+      expect(view!.root.findAllByProps({ testID: "profile-document-switch" })).toHaveLength(0);
+    }
 
     // With the bot list not read on this connection, there's no job to show, and no heading.
     await draw({ ...client.state, discovery: { ...client.state.discovery, botsRead: null } });

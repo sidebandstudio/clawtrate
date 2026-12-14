@@ -7,9 +7,9 @@
     "node": ">=26"
   },
   "scripts": {
-    "lint": "eslint . && prettier --check .",
+    "lint": "node tools/lint.ts",
     "format": "prettier --write .",
-    "typecheck": "pnpm -r --parallel typecheck && tsc -p tsconfig.json",
+    "typecheck": "node tools/typecheck.ts",
     "test": "vitest run",
     "test:older-clients": "vitest run -c vitest.older-clients.config.ts",
     "ci:plan": "node .github/scripts/ci-plan.ts",
