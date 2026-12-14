@@ -6,7 +6,7 @@ import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import { Markdown } from "../components/Markdown.tsx";
 import { CloseIcon } from "../components/icons.tsx";
-import { Button, RoundButton, Txt } from "../components/ui.tsx";
+import { Button, RoundButton, SHEET_TURNS, Txt } from "../components/ui.tsx";
 import { shownSource } from "../markdown.ts";
 import { CONVERSATION_WORDS } from "../presentation/conversation-words.ts";
 import { outgoingRow } from "../presentation/outbox.ts";
@@ -184,6 +184,7 @@ export function ReplyThread({
   const preview = thread?.preview;
   return (
     <Modal
+      supportedOrientations={SHEET_TURNS}
       visible
       presentationStyle="pageSheet"
       allowSwipeDismissal

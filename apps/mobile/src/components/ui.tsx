@@ -6,6 +6,7 @@ import type { ComponentProps, ComponentRef, ReactNode, Ref } from "react";
 import {
   Pressable,
   Text,
+  type ModalProps,
   useWindowDimensions,
   View,
   type StyleProp,
@@ -15,6 +16,13 @@ import {
 } from "react-native";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
+
+/**
+ * The ways a sheet may turn: whatever its window allows. A `Modal` that names none is upright only on
+ * an iPhone, so a sheet opened on the open Duo held sideways turned the whole screen upright. Every
+ * other window stays upright all the same (`ClawtrateOrientation`).
+ */
+export const SHEET_TURNS: ModalProps["supportedOrientations"] = ["portrait", "landscape"];
 
 type Weight = "regular" | "medium" | "strong";
 
