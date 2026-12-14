@@ -208,10 +208,10 @@ export const logTo =
 
 /**
  * Where the store's line goes in an engine started without `log`: standard error, and only
- * `FILE_NOT_REMOVED_LINE`, whatever it is handed. Through `console`, which drops a write that
- * fails, so a closed standard error never ends the engine.
+ * `FILE_NOT_REMOVED_LINE`, whatever it is handed. Through `logTo`, so a closed standard error never
+ * ends the engine, however many sweeps say it.
  */
-const fileNotRemovedToStderr = (): void => console.error(FILE_NOT_REMOVED_LINE);
+const fileNotRemovedToStderr = (): void => logTo(process.stderr)(FILE_NOT_REMOVED_LINE);
 
 /** Starts the engine in `options.home` and resolves once its socket is listening. */
 export async function startEngine(options: StartEngineOptions): Promise<Engine> {

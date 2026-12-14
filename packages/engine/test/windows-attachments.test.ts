@@ -6,7 +6,8 @@
 // PowerShell, as a program an agent runs there would. Nothing outside those folders is read,
 // changed or removed, and no agent, account or gateway of the machine's is touched. Elsewhere
 // these are skipped (`files.test.ts` holds the cases for every system). The cases of a stored file
-// a sweep can't remove run on every system, with the system's refusal played by a stand-in.
+// a sweep can't remove run on every system, with the system's refusal played by a stand-in, or in
+// an engine's own process by a folder in the store, which no system removes as a file.
 import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import {
@@ -24,6 +25,7 @@ import {
 import type * as NodeFs from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { ScriptedAgent, type AgentAdapter, type TurnFile } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -246,6 +248,25 @@ function consoleLines(): string[] {
   return said;
 }
 
+/**
+ * What the process writes to its standard error until the test ends, kept in place of written; each
+ * write's callback is called after, as a written one's is.
+ */
+function stderrWrites(): string[] {
+  const written: string[] = [];
+  const spy = vi.spyOn(process.stderr, "write").mockImplementation(((
+    chunk: unknown,
+    ...rest: unknown[]
+  ) => {
+    written.push(String(chunk));
+    const done = rest.find((each) => typeof each === "function") as (() => void) | undefined;
+    if (done !== undefined) process.nextTick(done);
+    return true;
+  }) as typeof process.stderr.write);
+  onTestFinished(() => spy.mockRestore());
+  return written;
+}
+
 /** Each line names nothing of the file or its home, and none of the system's words. */
 function namesNothing(lines: readonly string[], ...secrets: string[]): void {
   for (const line of lines) {
@@ -377,6 +398,62 @@ async function sent(
 
 const deleted = async (peer: Peer, taskId: string) =>
   expect(await command(peer, "task.delete", { taskId })).toMatchObject({ ok: true });
+
+/** Resolves once `ready` holds, looking every few milliseconds. */
+async function settled(ready: () => boolean): Promise<void> {
+  while (!ready()) await new Promise((resolve) => setTimeout(resolve, 5));
+}
+
+/** The engine's package: a process started in it imports `@clawtrate/agents` as the engine does. */
+const ENGINE_PACKAGE = fileURLToPath(new URL("..", import.meta.url));
+
+/**
+ * The engine in a process of its own, as an app that gives it no log starts it, in `home`, with the
+ * scripted agent as `codex` and the tests' owner's secret. It says its port on standard output and
+ * closes once its standard input ends. What it says on each output is kept, and `alive` waits for
+ * a step, failing with how the process ended if it ends first.
+ */
+function engineProcess(home: string) {
+  const source = [
+    'import { ScriptedAgent } from "@clawtrate/agents";',
+    "const { startEngine } = await import(process.env.CLAWTRATE_ENGINE_SOURCE);",
+    'const say = [{ type: "say", pieces: ["Got it"] }];',
+    'const agents = new Map([["codex", new ScriptedAgent({ turns: [say] })]]);',
+    "const { CLAWTRATE_HOME: home, CLAWTRATE_SECRET: ownerSecret } = process.env;",
+    "const engine = await startEngine({ home, ownerSecret, agents, env: {} });",
+    "process.stdout.write(`${engine.port}\\n`);",
+    'process.stdin.on("end", () => void engine.close().then(() => process.exit(0))).resume();',
+  ].join("\n");
+  const child = spawn(process.execPath, ["--input-type=module", "-e", source], {
+    cwd: ENGINE_PACKAGE,
+    env: {
+      ...process.env,
+      CLAWTRATE_ENGINE_SOURCE: pathToFileURL(join(ENGINE_PACKAGE, "src", "index.ts")).href,
+      CLAWTRATE_HOME: home,
+      CLAWTRATE_SECRET: SECRET,
+    },
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsHide: true,
+  });
+  const said = { out: "", err: "" };
+  child.stdout.on("data", (data: Buffer) => (said.out += String(data)));
+  child.stderr.on("data", (data: Buffer) => (said.err += String(data)));
+  const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
+    child.once("close", (code, signal) => resolve({ code, signal })),
+  );
+  onTestFinished(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await ended;
+  });
+  const alive = <T>(step: Promise<T>): Promise<T> =>
+    Promise.race([
+      step,
+      ended.then(({ code, signal }) => {
+        throw new Error(`The engine's process ended (${code ?? signal}): ${said.err}`);
+      }),
+    ]);
+  return { child, said, ended, alive };
+}
 
 describe.runIf(process.platform === "win32")("a person's files on Windows", () => {
   it("hands each file as a private copy of its own, named for Windows, that a program opens whole", async () => {
@@ -771,6 +848,7 @@ describe("a stored file a sweep can't remove", () => {
   it("goes on in a running engine: the task's delete stands, an upload ends and the log is told without a path", async () => {
     const home = join(tempDir("engine-store-"), "home");
     const said = consoleLines();
+    const written = stderrWrites();
     const running = await engine(home);
     const { botId, taskId } = await botAndTask(running.peer);
     const bytes = Buffer.from("made-up notes the system won't let go\n");
@@ -796,6 +874,7 @@ describe("a stored file a sweep can't remove", () => {
     namesNothing(running.told, home, sha256(bytes), "notes");
     // Its log alone is told: nothing goes to standard error as well.
     expect(said).toEqual([]);
+    expect(written).toEqual([]);
   }, 60_000);
 
   it("goes on in a running engine whose log throws: the delete stands, the other file goes and an upload ends", async () => {
@@ -837,6 +916,8 @@ describe("a stored file a sweep can't remove", () => {
   it("says the line on standard error, and only there, in a running engine started without a log", async () => {
     const home = join(tempDir("engine-store-"), "home");
     const said = consoleLines();
+    const written = stderrWrites();
+    const listening = process.stderr.listenerCount("error");
     const running = await engine(home, false);
     const { botId, taskId } = await botAndTask(running.peer);
     const bytes = Buffer.from("made-up notes the system won't let go\n");
@@ -845,18 +926,58 @@ describe("a stored file a sweep can't remove", () => {
     const refusal = refuseRemoving({ [stored]: process.platform === "win32" ? "EPERM" : "EACCES" });
     await deleted(running.peer, taskId);
     expect(existsSync(stored)).toBe(true);
-    expect(said).toEqual([`error: ${FILE_NOT_REMOVED_LINE}`]);
+    expect(written).toEqual([`${FILE_NOT_REMOVED_LINE}\n`]);
     // The sweep at an upload's end is refused too, and says it once more.
     const other = await newTask(running.peer, botId);
     const dropped = await putFile(running.peer, other, "other.txt", Buffer.from("made-up\n"));
-    expect(said).toEqual([`error: ${FILE_NOT_REMOVED_LINE}`, `error: ${FILE_NOT_REMOVED_LINE}`]);
+    expect(written).toEqual([`${FILE_NOT_REMOVED_LINE}\n`, `${FILE_NOT_REMOVED_LINE}\n`]);
     refusal.lift();
     expect(await ask(running.peer, "call", "file.drop", { fileId: dropped })).toMatchObject({
       ok: true,
     });
     expect(readdirSync(join(home, "files"))).toEqual([]);
-    expect(said).toHaveLength(2);
+    expect(written).toHaveLength(2);
+    // Nothing through the console, and no listener left on standard error once its writes ended.
+    expect(said).toEqual([]);
+    expect(process.stderr.listenerCount("error")).toBe(listening);
     expect(running.told).toEqual([]);
-    namesNothing(said, home, sha256(bytes), "notes");
+    namesNothing(written, home, sha256(bytes), "notes");
+  }, 60_000);
+
+  it("goes on in an engine's own process without a log once the reader of its standard error has closed", async () => {
+    const home = join(tempDir("engine-store-"), "home");
+    // A folder named as a stored file no task holds: no system removes it as a file, so each
+    // sweep of the engine's own process is refused, with no stand-in.
+    const folder = join(home, "files", "f".repeat(64));
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "inside.txt"), "made-up\n");
+    const running = engineProcess(home);
+    const { said, alive } = running;
+    // Its start's sweep says the line once on standard error, and nothing else.
+    await alive(settled(() => said.out.endsWith("\n") && said.err.endsWith("\n")));
+    expect(said.err).toBe(`${FILE_NOT_REMOVED_LINE}\n`);
+    const port = Number(said.out);
+    // Then the reader closes, and each line said there after fails in the system's own pipe.
+    const closed = new Promise((resolve) => running.child.stderr.once("close", resolve));
+    running.child.stderr.destroy();
+    await closed;
+    const peer = await alive(owner(port));
+    const { botId, taskId } = await alive(botAndTask(peer));
+    const [one, two, three] = ["one", "two", "three"].map((word) =>
+      Buffer.from(`made-up notes ${word}\n`),
+    ) as [Buffer, Buffer, Buffer];
+    // Each upload's end sweeps, and so does the delete.
+    await alive(putFile(peer, taskId, "one.txt", one));
+    await alive(putFile(peer, taskId, "two.txt", two));
+    await alive(deleted(peer, taskId));
+    const other = await alive(newTask(peer, botId));
+    await alive(putFile(peer, other, "three.txt", three));
+    // The deleted task's files went, the folder stays whole and the last upload's file is kept.
+    expect(readdirSync(join(home, "files")).sort()).toEqual([sha256(three), "f".repeat(64)].sort());
+    expect(contents(folder)).toEqual(["inside.txt"]);
+    // It ends when its input does, having said nothing more on standard output.
+    running.child.stdin.end();
+    expect(await running.ended).toEqual({ code: 0, signal: null });
+    expect(said.out).toBe(`${port}\n`);
   }, 60_000);
 });
