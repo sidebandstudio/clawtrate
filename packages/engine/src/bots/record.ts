@@ -828,10 +828,17 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         const set = { ...change, ...(subscription === undefined ? {} : { subscription }) };
         if (subscription !== undefined)
           events.push(...cancelRetriesForMove(state, row.id, subscription));
-        const chosen = "subscription" in payload;
+        // Only a subscription the person named is chosen. A new agent's default, on a bot working
+        // on another machine, is what it would come back to with nothing chosen.
+        const chosen =
+          "subscription" in payload
+            ? true
+            : subscription !== undefined && row.worksOn !== null
+              ? false
+              : undefined;
         events.push({
           kind: "bot.set",
-          payload: { botId: row.id, set, ...(chosen && { chosen }) },
+          payload: { botId: row.id, set, ...(chosen !== undefined && { chosen }) },
         });
       }
       if (closing) events.push({ kind: "bot.closed", payload: { botId: row.id, closedTo } });
@@ -1079,9 +1086,9 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     const id = String(event.payload.botId);
     const set = event.payload.set as Payload;
     setColumns(db, id, set);
-    // Only a subscription the person named is chosen: a new agent's default is not.
-    if (event.payload.chosen === true) {
-      db.prepare("UPDATE bots SET subscription_chosen = 1 WHERE id = ?").run(id);
+    const { chosen } = event.payload;
+    if (typeof chosen === "boolean") {
+      db.prepare("UPDATE bots SET subscription_chosen = ? WHERE id = ?").run(Number(chosen), id);
     }
     keepSubscription(db, id);
     if ("model" in set) keepChoice(db, id);

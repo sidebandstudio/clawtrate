@@ -850,14 +850,16 @@ describe("after a machine is removed", () => {
     const pip = await newBot(first.me, "Pip");
     const otto = await newBot(first.me, "Otto");
     const rue = await newBot(first.me, "Rue", "claude");
+    const quince = await newBot(first.me, "Quince", "claude");
     await first.running.close();
-    // All work on the machine; Otto and Rue had a subscription chosen here before they went there.
+    // All work on the machine; Otto, Rue and Quince had a subscription chosen here before they went
+    // there.
     const db = new DatabaseSync(join(engineHome, "record.sqlite"));
     db.prepare("UPDATE bots SET works_on = ?, subscription_chosen = 0 WHERE id = ?").run(
       machineId,
       pip.botId,
     );
-    for (const { botId } of [otto, rue]) {
+    for (const { botId } of [otto, rue, quince]) {
       db.prepare("UPDATE bots SET works_on = ? WHERE id = ?").run(machineId, botId);
     }
     db.close();
@@ -886,6 +888,10 @@ describe("after a machine is removed", () => {
       schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
     });
     const checkInId = (created.made as string[])[0]!;
+    // Quince moves to Codex, which is signed in here, with no subscription named.
+    expect(await command(me, "bot.update", { botId: quince.botId, agent: "codex" })).toMatchObject({
+      ok: true,
+    });
 
     expect(await ask(me, "call", "machine.remove", { machineId })).toEqual({ value: null });
     expect(await command(me, "message.send", { taskId: pip.taskId, text: "After" })).toMatchObject({
@@ -900,10 +906,15 @@ describe("after a machine is removed", () => {
     expect((await ask(me, "read", "checkin.runs", { checkInId })).value).toMatchObject({
       runs: [{ status: "skipped-no-subscription", turn: null }],
     });
-    expect(await command(me, "message.send", { taskId: rue.taskId, text: "Go" })).toMatchObject({
-      ok: false,
-      reason: "Rue needs a subscription chosen here before it can work.",
-    });
+    for (const [bot, name] of [
+      [rue, "Rue"],
+      [quince, "Quince"],
+    ] as const) {
+      expect(await command(me, "message.send", { taskId: bot.taskId, text: "Go" })).toMatchObject({
+        ok: false,
+        reason: `${name} needs a subscription chosen here before it can work.`,
+      });
+    }
     // A new agent's own subscription is none the person chose, and the message Pip was sent
     // before stays bound to the subscription it was sent for.
     const turns = async (peer: Peer, taskId: string) => {
