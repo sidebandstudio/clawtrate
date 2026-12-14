@@ -1,6 +1,6 @@
 // A machine reached over SSH, over a made-up transport in front of a real engine in this process,
 // next to this Mac's engine as the app runs it.
-import { initialState, type ClawtrateState, type MachineRun } from "@clawtrate/core";
+import { GIVE_UP_MS, initialState, type ClawtrateState, type MachineRun } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,6 +10,7 @@ import type { EngineSocket } from "@clawtrate/engine-client";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { throughSocket } from "../../src/host/machine-socket.ts";
 import {
+  lasting,
   sealedMachineStore,
   withCarried,
   withMachines,
@@ -78,6 +79,9 @@ async function thisMac() {
   return runtime;
 }
 
+/** How often the machine is tried quietly once the host gave up on it, here. */
+const QUIET_MS = 400;
+
 /** The app's runtime: this Mac's, the other computer's over it, and the machine's over both. */
 async function app(
   local: Awaited<ReturnType<typeof thisMac>>,
@@ -100,6 +104,7 @@ async function app(
     deviceName: "Studio Mac",
     revokeWaitMs: 2_000,
     retryFirstMs,
+    quietRetryMs: QUIET_MS,
     ...(open ? { open } : {}),
   });
   onTestFinished(() => runtime.close());
@@ -232,6 +237,9 @@ async function inUse(say: Say = {}, retryFirstMs?: number) {
 
 const keptOf = (runtime: Awaited<ReturnType<typeof app>>) =>
   runtime.client.state.connection.machine?.kept ?? null;
+/** Each try to connect, by its first SSH call, the engine's status there. */
+const triesOf = (fake: ReturnType<typeof boxTransport>) =>
+  fake.calls.filter((call) => call === "status").length;
 const forwardsOf = (fake: ReturnType<typeof boxTransport>) =>
   fake.calls.filter((call) => call === "forward").length;
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -960,6 +968,114 @@ describe("a machine reached over SSH", () => {
     for (const shown of back) expect(shown.wait).toEqual({ since: start + 4 * 60_000, failed: 0 });
     next.resolve();
     await onMachine(runtime);
+  });
+
+  it("keeps trying through a drop of a minute or two, and gives up only on a try that fails five minutes in", async () => {
+    const { fake, runtime } = await inUse({}, 10_000);
+    const session = runtime.session({});
+    onTestFinished(() => session.dispose());
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const start = Date.now();
+    fake.say.down = true;
+    await fake.drop();
+    // Tries that fail a minute and two minutes in: it keeps trying, in the same wait.
+    for (const [at, failed] of [
+      [60_000, 1],
+      [2 * 60_000, 2],
+      [GIVE_UP_MS - 1_000, 3],
+    ] as const) {
+      vi.setSystemTime(start + at);
+      await session.apply({ type: "retry" });
+      const trying = await until(
+        runtime.client.store,
+        (state) => state.connection.wait?.failed === failed && state.connection,
+      );
+      expect(trying.wait?.gaveUp).toBeUndefined();
+      expect(trying.retryAt).not.toBeNull();
+    }
+    // A try that fails past it is the last by itself: no next try is due.
+    vi.setSystemTime(start + GIVE_UP_MS + 1_000);
+    await session.apply({ type: "retry" });
+    const gaveUp = await until(
+      runtime.client.store,
+      (state) => state.connection.wait?.gaveUp !== undefined && state.connection,
+    );
+    expect(gaveUp.wait).toEqual({ since: start, failed: 4, gaveUp: { why: "unreachable" } });
+    expect(gaveUp.retryAt).toBeNull();
+    // Try now: a new wait, from the press, that connects.
+    vi.setSystemTime(start + 2 * GIVE_UP_MS);
+    fake.say.down = false;
+    const next = Promise.withResolvers<void>();
+    fake.say.hold = next.promise;
+    await session.apply({ type: "retry" });
+    const fresh = await until(
+      runtime.client.store,
+      (state) => state.connection.wait?.since === start + 2 * GIVE_UP_MS && state.connection,
+    );
+    expect(fresh.wait).toEqual({ since: start + 2 * GIVE_UP_MS, failed: 0 });
+    next.resolve();
+    const { connection } = await onMachine(runtime);
+    expect(connection.wait).toBeUndefined();
+  });
+
+  it("once it gave up, still tries quietly with the card up, and the card goes once a try gets in", async () => {
+    const { fake, runtime } = await inUse({}, 10_000);
+    const session = runtime.session({});
+    onTestFinished(() => session.dispose());
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const start = Date.now();
+    fake.say.down = true;
+    await fake.drop();
+    vi.setSystemTime(start + GIVE_UP_MS);
+    await session.apply({ type: "retry" });
+    await until(runtime.client.store, (state) => state.connection.wait?.gaveUp !== undefined);
+    // A quiet try that fails: the card stays, with its cause, through it and after.
+    const shown: ClawtrateState["connection"][] = [];
+    const unsubscribe = runtime.client.store.subscribe(() =>
+      shown.push(runtime.client.state.connection),
+    );
+    const tries = triesOf(fake);
+    while (triesOf(fake) === tries) await pause(20);
+    await until(runtime.client.store, (state) => state.connection.wait?.failed === 2);
+    unsubscribe();
+    for (const each of shown) expect(each.wait?.gaveUp).toEqual({ why: "unreachable" });
+    // The machine is back: the next quiet try gets in, with no press, and the card goes.
+    fake.say.down = false;
+    const { connection } = await onMachine(runtime);
+    expect(connection.wait).toBeUndefined();
+    await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
+  });
+
+  it("stops at once when ssh says the host isn't known yet, with the line to run once", async () => {
+    const { fake, runtime } = await inUse({}, 10_000);
+    const session = runtime.session({});
+    onTestFinished(() => session.dispose());
+    fake.say.down = true;
+    fake.say.known = false;
+    await fake.drop();
+    await session.apply({ type: "retry" });
+    const stopped = await until(
+      runtime.client.store,
+      (state) => state.connection.wait?.gaveUp !== undefined && state.connection,
+    );
+    expect(stopped.wait?.gaveUp).toEqual({ why: "host-unknown", runOnce: "ssh box" });
+    expect(stopped.wait?.failed).toBe(1);
+    expect(stopped.retryAt).toBeNull();
+    // Only the person can fix it: nothing is tried quietly.
+    const tries = triesOf(fake);
+    await pause(QUIET_MS * 3);
+    expect(triesOf(fake)).toBe(tries);
+    expect(runtime.client.state.connection.wait?.gaveUp?.why).toBe("host-unknown");
+  });
+
+  it("keeps trying, without giving up, when ssh can't connect for now", () => {
+    expect(lasting({ state: "unreachable" })).toBeNull();
+    expect(lasting({ state: "ssh-failed" })).toBeNull();
+    expect(lasting({ state: "reached" })).toBeNull();
+    expect(lasting({ state: "key-not-kept" })).toEqual({ why: "key-not-kept" });
+    expect(lasting({ state: "sign-in-failed" })).toEqual({ why: "sign-in-failed" });
   });
 
   it("stops reconnecting once that engine ended this device's session, and says it isn't connected", async () => {

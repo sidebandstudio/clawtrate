@@ -753,7 +753,7 @@ describe("migration 38", () => {
   });
 });
 
-describe("migration 46", () => {
+describe("migration 47", () => {
   it("F-721: keeps what an approval asks to do and when the person answered it", async () => {
     const action = { kind: "command", command: "rm -rf ~/Downloads/old-receipts" } as const;
     const agent = new ScriptedAgent({
@@ -787,7 +787,7 @@ describe("migration 46", () => {
       INSERT INTO requests (turn_id, id, task_id, kind, prompt, options_json, status, answer_json,
           created_at)
         VALUES ('u1', 'a1', '${taskId}', 'approval', 'ls', '[]', 'answered', '{"optionId":"yes"}', 2);
-      UPDATE meta SET value = '45' WHERE key = 'schema_version';
+      UPDATE meta SET value = '46' WHERE key = 'schema_version';
     `);
     db.close();
 

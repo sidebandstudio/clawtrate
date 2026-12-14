@@ -235,6 +235,18 @@ export function tasksForBotList(bot: Bot, tasks: readonly Task[], includeMain: b
     : listed;
 }
 
+export const PROFILE_TASKS = 5;
+
+/** A profile's first rows of a bot's tasks, and whether there are more; null until they are read. */
+export function profileTasks(
+  bot: Bot,
+  tasks: readonly Task[] | undefined,
+): { shown: Task[]; more: boolean } | null {
+  if (tasks === undefined) return null;
+  const all = tasksForBotList(bot, tasks, true);
+  return { shown: all.slice(0, PROFILE_TASKS), more: all.length > PROFILE_TASKS };
+}
+
 export type TaskRow = {
   task: Task;
   title: string;

@@ -39,6 +39,7 @@ import { refusalWords } from "../presentation/composer.ts";
 import { ProfileFastMode } from "../components/ProfileFastMode.tsx";
 import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
 import { BotJob } from "../components/BotJob.tsx";
+import { ProfileTasks, type ProfileTaskActions } from "../components/ProfileTasks.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
@@ -294,6 +295,7 @@ type Props = {
   onRoutines: () => void;
   onUsage: () => void;
   onFiles: () => void;
+  tasks?: ProfileTaskActions;
 };
 
 export function BotProfile({
@@ -311,6 +313,7 @@ export function BotProfile({
   onRoutines,
   onUsage,
   onFiles,
+  tasks,
 }: Props) {
   const runtime = useRuntime();
   const { client, send, engine } = runtime;
@@ -578,6 +581,7 @@ export function BotProfile({
                   />
                 )}
               </View>
+              {tasks && <ProfileTasks bot={bot} state={state} {...tasks} />}
               <BotJob
                 key={JSON.stringify([stamp.target, stamp.gatewayId, bot.id])}
                 active={visible && detail === null}

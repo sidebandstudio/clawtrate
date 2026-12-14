@@ -1127,6 +1127,13 @@ function Screens({
                 }
                 onUsage={() => setRoute({ ...profile, page: "usage" })}
                 onFiles={() => setRoute({ ...profile, page: "files" })}
+                tasks={{
+                  seen,
+                  now,
+                  onOpen: (key) => selectTask({ botId: profile.botId, key }, profile),
+                  onNew: canWrite(state.connection) ? () => newForBot(profile.botId) : undefined,
+                  onAll: () => setRoute({ name: "bot", botId: profile.botId }),
+                }}
               />
             </BackLayer>
           ),

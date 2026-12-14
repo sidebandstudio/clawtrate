@@ -890,6 +890,16 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 46,
+    // A task one bot started on another with `message_bot` whose call did not wait: its first
+    // turn's reply goes back to the task that started it. That reply, a message there from the bot
+    // it went to, keeps the task it came from; null on every other message.
+    sql: `
+      ALTER TABLE handoffs ADD COLUMN reply_back INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE messages ADD COLUMN from_task TEXT;
+    `,
+  },
+  {
+    version: 47,
     // What an approval asks to do, as its agent's call showed it, and when the person answered a
     // request. Both null on a request kept before.
     sql: `

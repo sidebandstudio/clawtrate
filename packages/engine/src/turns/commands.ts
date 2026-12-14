@@ -1,7 +1,8 @@
 import { cleanText } from "@clawtrate/agents";
 import { cancelRetriesForMessage, deleteAttempts, folderHolds } from "./retry.ts";
 import { isId as isModelId } from "../agents/models.ts";
-import { TITLE_MAX_CHARS, titleEvents, UNTITLED } from "../tasks/commands.ts";
+import { cutAtWord, TITLE_MAX_CHARS, titleEvents, UNTITLED } from "../tasks/commands.ts";
+import { MAX_REPLY_CHARS } from "../tools/message-bot.ts";
 import { MAX_UNSENT_FILE_BYTES, messageFiles, type NamedFile, ownFiles } from "../tools/put.ts";
 import {
   AGENT_NAMES,
@@ -189,6 +190,8 @@ export function sendToTask(
   from: {
     checkInId?: string;
     fromBot?: string;
+    /** A bot's reply that came back: the task it was written in. */
+    fromTask?: string;
     files?: NamedFile[];
     links?: TaskLink[];
     byClient?: true;
@@ -465,6 +468,35 @@ function settledHandoff(state: StateView, turn: Turn, status: string): NewEvent[
   const stop: HandoffStop =
     status === "stopped" ? "stopped" : status === "finished" ? "refused" : "uncertain";
   return [handoffStop(handoff, stop)];
+}
+
+/**
+ * The reply of a finished first turn of a task another bot started with `message_bot` and did not
+ * wait on, sent to the task that started it as a message from the bot it went to, keeping the task
+ * it came from. Its words are the turn's own messages, cut as a waiting call cuts them. Nothing for
+ * a turn with no words, a task that started it that is gone or archived, or one whose bot can't run.
+ */
+function repliedBack(state: StateView, turn: Turn, status: string, newId: () => string): Decided {
+  const none = { events: [], effects: [] };
+  if (status !== "finished") return none;
+  const handoff = state.handoffTo(turn.id);
+  if (handoff?.tool !== "message_bot" || !handoff.replyBack || handoff.taskId !== turn.taskId) {
+    return none;
+  }
+  const source = state.task(handoff.sourceTaskId);
+  if (source === undefined || source.archivedAt !== null) return none;
+  if (whyNotRunnable(state, source) !== undefined) return none;
+  const reply = state
+    .messages(turn.taskId)
+    .filter((message) => message.role === "bot" && message.turnId === turn.id)
+    .map((message) => message.text.trim())
+    .filter((text) => text !== "")
+    .join("\n\n");
+  if (reply === "") return none;
+  return sendToTask(state, source.id, cutAtWord(reply, MAX_REPLY_CHARS), newId, {
+    fromBot: handoff.botId,
+    fromTask: turn.taskId,
+  });
 }
 
 /**
@@ -893,7 +925,7 @@ const RUNNER: Record<string, Decider> = {
     return stopTurn(turn, "limit");
   },
 
-  "turn.end"(state, command) {
+  "turn.end"(state, command, newId) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn === undefined || (turn.status !== "queued" && turn.status !== "running")) {
       return NOTHING;
@@ -915,6 +947,7 @@ const RUNNER: Record<string, Decider> = {
     // A stop the engine asked for says why on the turn's end.
     const why =
       status === "stopped" && turn.stopReason !== null ? { stopReason: turn.stopReason } : {};
+    const back = repliedBack(state, turn, status, newId);
     return {
       events: [
         {
@@ -930,8 +963,9 @@ const RUNNER: Record<string, Decider> = {
           },
         },
         ...settledHandoff(state, turn, status),
+        ...back.events,
       ],
-      effects: [],
+      effects: back.effects,
     };
   },
 

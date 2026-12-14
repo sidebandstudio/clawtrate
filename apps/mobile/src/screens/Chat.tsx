@@ -35,7 +35,6 @@ import {
   callFromStep,
   GATEWAY_CUT_NOTE,
   gatewayStamp,
-  tasksUnderBot,
   LIVE_UPDATES_NOT_STARTED,
   type ActionCall,
   type Bot,
@@ -140,7 +139,12 @@ import { StatusStrip, useTaskRetry } from "../components/Strip.tsx";
 import { chatBarActions, type Sidebar } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { HEADER_FONT_SCALE_LIMIT } from "../components/Top.tsx";
-import { chatMenuRows, type MenuActions, type ChatMenuChoice } from "../presentation/chat-menu.ts";
+import {
+  chatMenuRows,
+  otherTaskCount,
+  type MenuActions,
+  type ChatMenuChoice,
+} from "../presentation/chat-menu.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
 import { RunRecord, StopNote, TurnError, type EndingEnv } from "../components/RunEnd.tsx";
@@ -1968,7 +1972,7 @@ export function Chat({
   };
 
   const listed = state.tasksByBot[bot.id] ?? [];
-  const taskCount = onTasks && !obscured ? tasksUnderBot(listed).length : null;
+  const taskCount = onTasks && !obscured ? otherTaskCount(bot.id, listed, task.key) : null;
   const vertical = useVerticalBar(!covered);
   useEffect(() => {
     if (!focusMore) return;

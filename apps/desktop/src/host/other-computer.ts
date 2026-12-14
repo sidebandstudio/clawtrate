@@ -5,6 +5,8 @@
 
 import {
   createStore,
+  GIVE_UP_MS,
+  QUIET_RETRY_MS,
   type BridgePolicy,
   type BridgeSession,
   type ClawtrateState,
@@ -139,6 +141,10 @@ export type OtherComputerOptions = {
   now?: () => number;
   joinWaitMs?: number;
   revokeWaitMs?: number;
+  /** How long its client keeps reconnecting while its tries fail; `GIVE_UP_MS` unless a test shortens it. */
+  giveUpMs?: number;
+  /** How often its client tries quietly once it gave up; `QUIET_RETRY_MS` unless a test shortens it. */
+  quietRetryMs?: number;
 };
 
 /** The runtime the windows use, and what only the host's own page may ask of it. */
@@ -170,6 +176,10 @@ export async function withOtherComputer(
   const now = options.now ?? Date.now;
   const joinWaitMs = options.joinWaitMs ?? JOIN_WAIT_MS;
   const revokeWaitMs = options.revokeWaitMs ?? REVOKE_WAIT_MS;
+  const giveUpMs = options.giveUpMs ?? GIVE_UP_MS;
+  const quietRetryMs = options.quietRetryMs ?? QUIET_RETRY_MS;
+  /** The next quiet try, once the client gave up. */
+  let quiet: ReturnType<typeof setTimeout> | undefined;
   const localClient = local.client as EngineClient;
   let kept = await kept$.load();
   let remote: EngineClient | null = null;
@@ -260,7 +270,9 @@ export async function withOtherComputer(
 
   /**
    * Each try by itself that failed is a new time for the next one (`retryAt`): the first after a
-   * connection is a drop, which starts a wait of its own, and each later one a failed try.
+   * connection is a drop, which starts a wait of its own, and each later one a failed try. A try
+   * that failed `giveUpMs` or more into the wait is the last by itself: the client then tries only
+   * quietly, every `quietRetryMs`, and the card stays until one gets in.
    */
   const waited = ({ status, retryAt, error }: ClawtrateState["connection"]) => {
     if (status === "connected") {
@@ -268,6 +280,20 @@ export async function withOtherComputer(
       freshTried = false;
     } else if (status === "reconnecting" && retryAt !== null && retryAt !== triedAt) {
       wait = wait === null ? { since: now(), failed: 0 } : { ...wait, failed: wait.failed + 1 };
+      if (wait.failed > 0 && now() - wait.since >= giveUpMs) {
+        wait = { ...wait, gaveUp: { why: "unreachable" } };
+        // Outside the client's own update: its next try is called off, its address kept, and a
+        // quiet one set.
+        const client = remote;
+        queueMicrotask(() => {
+          if (remote !== client || !wait?.gaveUp || client === null) return;
+          client.pause();
+          clearTimeout(quiet);
+          quiet = setTimeout(() => {
+            if (remote === client && wait?.gaveUp) client.retry();
+          }, quietRetryMs);
+        });
+      }
     } else if (status === "error") {
       const code = error?.code;
       // A fresh connection started by Try now was refused again (not an ended session or another
@@ -304,7 +330,13 @@ export async function withOtherComputer(
       const client = remote;
       const active = kept;
       if ((await client.savedSettings()) !== null) {
-        if (remote === client) client.retry();
+        if (remote !== client) return;
+        // After it gave up, Try now is a new wait.
+        if (wait?.gaveUp) {
+          wait = { since: now(), failed: 0 };
+          triedAt = null;
+        }
+        client.retry();
         return;
       }
       if (remote !== client || kept !== active || !kept.current) return;
@@ -459,6 +491,7 @@ export async function withOtherComputer(
     detach: () => local.detach(),
     async stop() {
       unfollow();
+      clearTimeout(quiet);
       remote?.stop();
       await local.stop();
     },

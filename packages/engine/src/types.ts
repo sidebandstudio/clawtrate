@@ -198,6 +198,8 @@ export interface Handoff {
   botId: string;
   turnId: string | null;
   stop: HandoffStop | null;
+  /** Its first turn's reply goes back to the source task: the call that made it did not wait. */
+  replyBack: boolean;
 }
 
 /** A link the person unlinked, by its message and the task it linked, with that task's name. */

@@ -1,3 +1,5 @@
+import { botMainConversationKey, tasksUnderBot, type Task } from "@clawtrate/core";
+
 export type ChatMenuRow = {
   id: "tasks" | "details" | "home" | "back" | `visit:${string}` | `bot:${string}`;
   subtitle?: string;
@@ -16,9 +18,18 @@ export function chatMenuRows(
 ): ChatMenuRow[] {
   const rows: ChatMenuRow[] = [];
   if (taskCount !== null)
-    rows.push({ id: "tasks", title: redact(`Tasks (${taskCount})`), symbol: "list.bullet" });
+    rows.push({ id: "tasks", title: redact(`Other tasks (${taskCount})`), symbol: "list.bullet" });
   if (details) rows.push({ id: "details", title: redact("Task details"), symbol: "info.circle" });
   return rows;
+}
+
+/** Every task of the bot but the one open in this chat, the main conversation among them. */
+export function otherTaskCount(botId: string, tasks: readonly Task[], openKey: string): number {
+  const keys = [
+    botMainConversationKey(botId, tasks),
+    ...tasksUnderBot(tasks).map((each) => each.key),
+  ];
+  return keys.filter((key) => key !== openKey).length;
 }
 
 export type MenuActions = { menu: ChatMenu; choose: (choice: ChatMenuChoice) => void };

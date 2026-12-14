@@ -1304,6 +1304,44 @@ describe("who wrote a message", () => {
     expect(transcriptOf("t1", record, 5).outbox.map((message) => message.id)).toEqual(["m2"]);
   });
 
+  it("a reply that came back is the replying bot's, from the task it was written in, live and from the record", () => {
+    // Pip's own task p1, which Otto's reply came back to from Otto's task t1.
+    const own = fromSnapshot({
+      t: "task.snapshot",
+      taskId: "p1",
+      sequence: 0,
+      task: { ...task, id: "p1", botId: "pip" },
+      messages: [],
+      turns: [],
+      items: [],
+      requests: [],
+      earlier: false,
+    });
+    const live = applyEvents(own, [
+      { ...sent("r1", "u1", 1, { fromBot: "otto", fromTask: "t1" }), taskId: "p1" },
+    ]);
+    const back = (record: TaskRecord) =>
+      transcriptOf("p1", record, 5).interSession.map((message) => [
+        message.itemId,
+        message.senderAgentId,
+        message.sourceSessionKey,
+      ]);
+    expect(back(live)).toEqual([["r1", "otto", "t1"]]);
+    const read = fromSnapshot({
+      t: "task.snapshot",
+      taskId: "p1",
+      sequence: 1,
+      task: { ...task, id: "p1", botId: "pip" },
+      messages: [...live.messages],
+      turns: [],
+      items: [],
+      requests: [],
+      earlier: false,
+    });
+    expect(read.messages[0]?.fromTask).toBe("t1");
+    expect(back(read)).toEqual([["r1", "otto", "t1"]]);
+  });
+
   it("F-125: the same, read back from the record after a restart", () => {
     const message = (id: string, fromBot: string | null) => ({
       id,

@@ -81,7 +81,7 @@ test.describe("the default conversation (7.11)", () => {
     await openFixture(page, "scene=question-single");
     await expect(page.getByTestId("question-card").first()).toBeVisible();
     await openFixture(page, "scene=messaged-started");
-    await expect(page.locator(".transcript .card.messaged").first()).toBeVisible();
+    await expect(page.getByTestId("messaged-card").first()).toBeVisible();
   });
 
   test("F-531: without commands shown, request and Messaged cards offer no Raw; an approval still shows the exact command", async ({
@@ -94,7 +94,7 @@ test.describe("the default conversation (7.11)", () => {
       await expect(approval).toContainText("mv /srv/media/transcode-cache");
       await expect(approval.getByRole("button", { name: "Raw" })).toHaveCount(shown ? 1 : 0);
       await openFixture(page, `scene=messaged-started${extra}`);
-      const messaged = page.locator(".transcript .card.messaged").first();
+      const messaged = page.getByTestId("messaged-card").first();
       await messaged.locator(":scope > summary").click();
       await expect(messaged.getByRole("button", { name: "Raw" })).toHaveCount(shown ? 1 : 0);
     }

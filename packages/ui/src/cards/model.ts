@@ -594,6 +594,29 @@ export function sentVerb(key: MessagedKey): string {
 /** States that the connection's loss turns into "Last seen …": they stand for work under way. */
 export const LIVE_STATES: ReadonlySet<MessagedKey> = new Set(["call-started", "working"]);
 
+/**
+ * The one line a message to another bot folds to: its verb, whether the exchange is in flight
+ * (a working recipient and a sweep), and the state word it shows. While the call has only started,
+ * the verb says so ("Messaging") and no word claims more; once the connection is lost nothing
+ * moves and live states read "Last seen …". `name` is the word for the line's accessible name.
+ */
+export function botLine(
+  key: MessagedKey,
+  lost: boolean,
+  /** A follow-up to a task the bot started: the line names the task. */
+  followUp: boolean,
+): { verb: string; live: boolean; word: string | null; name: string } {
+  const [, word] = MESSAGED_STATES[key];
+  const name = lost && LIVE_STATES.has(key) ? `Last seen ${word.toLowerCase()}` : word;
+  const started = key === "call-started";
+  return {
+    verb: started ? (followUp ? "Sending to" : "Messaging") : followUp ? "Sent to" : "Messaged",
+    live: LIVE_STATES.has(key) && !lost,
+    word: started && !lost ? null : name,
+    name,
+  };
+}
+
 function approvalOf(id: string | null, approvals: ApprovalCard[]): ApprovalCard | undefined {
   return id ? approvals.find((each) => each.id === id) : undefined;
 }
@@ -1021,6 +1044,24 @@ export const RECEIVED_STATES: Record<
   stopped: ["stopped", "Stopped", null],
   unknown: ["queued", "Unknown", null],
 };
+
+/**
+ * The line a message from another bot folds to: the state word (live work reads "Last seen" while
+ * the connection is lost) and whether this run is in flight, waiting its turn or working. It moves
+ * only while in flight and connected.
+ */
+export function receivedLine(
+  state: ReceivedState,
+  lost: boolean,
+): { word: string; inFlight: boolean; live: boolean } {
+  const [, word] = RECEIVED_STATES[state];
+  const inFlight = state === "queued" || state === "working";
+  return {
+    word: lost && state === "working" ? "Last seen working" : word,
+    inFlight,
+    live: inFlight && !lost,
+  };
+}
 
 export function receivedState(run: Run | undefined): ReceivedState {
   if (!run) return "unknown";

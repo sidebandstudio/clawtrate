@@ -499,9 +499,15 @@ describe("migration 35", () => {
     );
     // Migration 38 gives each item its times, none for one from before; 40 each message its reply,
     // none; 42 no message from before a place among its turn's calls; 43 each item its changes,
-    // none; and 46 each request what it asks to do and when it was answered, none.
+    // none; 46 no message from before a task a reply came back from; and 47 each request what it
+    // asks to do and when it was answered, none.
     const [messages, items, requests] = others;
-    const unreplied = messages?.map((row) => ({ ...row, reply_json: null, calls_before: null }));
+    const unreplied = messages?.map((row) => ({
+      ...row,
+      reply_json: null,
+      calls_before: null,
+      from_task: null,
+    }));
     const untimed = items?.map((row) => ({
       ...row,
       started_at: null,

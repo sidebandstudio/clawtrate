@@ -32,6 +32,7 @@
   let serial = 0;
   let total = 0;
   let logs = 0;
+  let errors = 0;
   let painted;
   const identity = new WeakMap();
   let nodes = new Map();
@@ -129,6 +130,7 @@
     painted = requestAnimationFrame(measure);
   }
   let lastHeight = 0;
+  let sentBoxes = "";
   let lastWide = false;
   let resizes = 0;
   const measure = () => {
@@ -147,13 +149,18 @@
       ready = true;
       tell({ height, wide });
     }
+    // Every element's box, so the page can ask where anything is. Sent only when one moved.
     const boxes = [];
     for (const [id, node] of nodes) {
-      if (boxes.length >= 300) break;
-      if (node.id || node === body || node.localName === "canvas")
-        boxes.push([id, node.getBoundingClientRect().toJSON()]);
+      if (boxes.length >= 1500) break;
+      const at = node.getBoundingClientRect();
+      boxes.push([id, ...[at.x, at.y, at.width, at.height].map((n) => Math.round(n * 10) / 10)]);
     }
-    worker.postMessage({ boxes });
+    const next = JSON.stringify(boxes);
+    if (next !== sentBoxes) {
+      sentBoxes = next;
+      worker.postMessage({ boxes });
+    }
   };
   new ResizeObserver(measure).observe(body);
   window.addEventListener("resize", () => {
@@ -264,7 +271,8 @@
         return;
       }
       if (msg.failure) return stop(msg.failure);
-      if (typeof msg.log === "string" && logs++ < 20)
+      // Errors have their own allowance, so a talkative page cannot crowd one out.
+      if (typeof msg.log === "string" && (msg.level === "error" ? errors++ : logs++) < 20)
         tell({ log: msg.log.slice(0, 500), level: msg.level === "error" ? "error" : "log" });
       if (msg.focus) nodes.get(msg.focus)?.focus({ preventScroll: true });
       if (msg.bitmap instanceof ImageBitmap) {

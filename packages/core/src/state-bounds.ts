@@ -1084,7 +1084,12 @@ const connection = object<ConnectionState>()({
   }),
   lan: object<LanState>()({ on: FLAG, listening: FLAG, reason: ENUM, port: NUMBER }),
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
-  wait: object<MachineWait>()({ since: NUMBER, failed: NUMBER, stopped: FLAG }),
+  wait: object<MachineWait>()({
+    since: NUMBER,
+    failed: NUMBER,
+    stopped: FLAG,
+    gaveUp: json(MAX_MACHINE_RESULTS_CHARS),
+  }),
   saved: object<SavedMark>()({
     at: NUMBER,
     tasks: list(1, ID),
