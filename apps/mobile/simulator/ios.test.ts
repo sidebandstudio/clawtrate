@@ -10685,6 +10685,8 @@ describe("the iOS app", () => {
         tap(start),
         waitFor({ id: "new-task" }),
         waitFor(field),
+        see({ id: "new-task-name", text: "(Pip|Otto|Ada|Fern)" }),
+        see({ id: "new-task-hint", text: "Your first message starts a new task with .*" }),
       ]);
       await keyboard();
       await shoot("home-new", "dark");
