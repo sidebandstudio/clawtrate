@@ -1038,6 +1038,7 @@ describe("the iOS app", () => {
       await steps("first-bot", [
         waitFor({ id: "first-bot-name", text: "Juniper" }, 120_000),
         waitFor({ id: "composer-field" }),
+        { runFlow: { when: { visible: "Continue" }, commands: [tap("Continue")] } },
         { inputText: words },
         see({ id: "composer-field", text: words }),
       ]);
@@ -1049,7 +1050,8 @@ describe("the iOS app", () => {
       await shoot("first-picture", "dark");
       await steps("first-send", [
         tap({ id: "first-bot-picture" }),
-        tap({ id: "send" }),
+        tap({ id: "first-bot-codex" }),
+        tap({ id: "send", enabled: true }),
         waitFor(lit(ENGINE_REPLY), 120_000),
       ]);
       await shoot("first-chat", "dark");
