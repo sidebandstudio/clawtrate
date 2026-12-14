@@ -88,6 +88,7 @@ export const OTHER_WORDS = {
   failed: (name: string) => `Couldn't connect to ${name}.`,
   /** When Try now can't start a fresh connection (saved details gone, or refused for good). */
   removeAndAddAgain: "Remove it and add it again with a new setup code.",
+  openMachineSettings: "Open machine settings",
   /** The view kept of it, shown at once while it answers; and why Send waits meanwhile. */
   syncing: "Syncing…",
   /** In the chat of a kept view whose words weren't kept, until they come. */
@@ -650,10 +651,12 @@ function LoadingBots({
   other,
   view,
   onTry,
+  onOpenMachine,
 }: {
   other: OtherComputer;
   view: Exclude<MachineView, "bots" | "ended" | "mismatch">;
   onTry: () => void;
+  onOpenMachine?: (() => void) | undefined;
 }) {
   const title =
     view === "stopped"
@@ -688,6 +691,11 @@ function LoadingBots({
       {view === "waiting" && (
         <button type="button" className="button" data-variant="primary" onClick={onTry}>
           {OTHER_WORDS.tryNow}
+        </button>
+      )}
+      {view === "stopped" && (
+        <button type="button" className="button" data-variant="primary" onClick={onOpenMachine}>
+          {OTHER_WORDS.openMachineSettings}
         </button>
       )}
     </div>
@@ -824,8 +832,10 @@ export function SavedWait({ connection }: { connection: ConnectionState }) {
  */
 export function OtherComputerCover({
   state,
+  onOpenMachine,
 }: {
   state: { connection: ConnectionState; discovery: Pick<DiscoveryState, "status" | "botsRead"> };
+  onOpenMachine?: (() => void) | undefined;
 }) {
   const { connection } = state;
   const other = connection.otherComputer!;
@@ -842,6 +852,7 @@ export function OtherComputerCover({
           other={other}
           view={view === "bots" || view === "mismatch" ? "connected" : view}
           onTry={tryNow}
+          onOpenMachine={onOpenMachine}
         />
       )}
     </div>

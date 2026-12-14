@@ -217,8 +217,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Remove it and add it again with a new setup code.",
         "Not connected",
       );
-      await expect(screen.getByRole("button")).toHaveCount(0);
+      await expect(screen.getByRole("button")).toHaveText(["Open machine settings"]);
       await picture(page, `other-computer-stopped-dark-${size.name}.png`);
+      await screen.getByRole("button", { name: "Open machine settings" }).click();
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      await expect(settings.getByTestId("machine-page")).toBeVisible();
+      await expect(
+        settings.getByRole("button", { name: "Remove studio from this Mac…" }),
+      ).toBeVisible();
     });
 
     test("F-150: an open chat stays through a later reconnect: no cover over it", async ({

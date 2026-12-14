@@ -74,7 +74,11 @@ const studio = (change: Partial<ConnectionState>): ConnectionState => ({
   ...change,
 });
 
-function computerSection(connection: ConnectionState, kind: HostInfo["kind"] = "desktop") {
+function computerSection(
+  connection: ConnectionState,
+  kind: HostInfo["kind"] = "desktop",
+  initialMachine: "here" | "ssh" | "code" | null = null,
+) {
   const state: ClawtrateState = { ...initialState, connection };
   return unescape(
     renderToStaticMarkup(
@@ -87,6 +91,7 @@ function computerSection(connection: ConnectionState, kind: HostInfo["kind"] = "
           bots: [],
           waitingMessages: "",
           initialSection: "gateway",
+          initialMachine,
           updateReading: {
             snapshot: null,
             localChoice: null,
@@ -359,7 +364,13 @@ describe("Settings › Machines", () => {
       );
       expect(cover).toContain(">Couldn't connect to studio.<");
       expect(cover).toContain("Remove it and add it again with a new setup code.");
+      expect(cover).toContain(">Open machine settings<");
       expect(cover).not.toContain(">Try now<");
+
+      const machinePage = computerSection(connection, "desktop", "code");
+      expect(machinePage).toContain('data-testid="machine-page"');
+      expect(machinePage).toContain(">Remove studio from this Mac…<");
+      expect(machinePage).toContain("Remove it and add it again with a new setup code.");
 
       const savedWait = unescape(
         renderToStaticMarkup(
