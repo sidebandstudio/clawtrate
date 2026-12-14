@@ -274,7 +274,7 @@ export function Routines({
               label="New routine"
               variant="primary"
               onPress={openNew}
-              style={{ alignSelf: "center", minHeight: TOUCH.taskRow, marginTop: S["space-2"] }}
+              style={{ alignSelf: "center", minHeight: TOUCH.taskRow, marginTop: S["space-3"] }}
             />
           )}
         </EmptyPane>

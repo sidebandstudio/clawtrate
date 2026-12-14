@@ -382,4 +382,22 @@ describe("F-196: a new routine's time zone", () => {
     const every = fieldsOfDraft({ ...opened, when: "every", count: "2", unit: "hours" });
     expect(every.schedule).toMatchObject({ kind: "every", tz: null });
   });
+
+  it("F-189: refuses a nonexistent calendar date and an out-of-range clock time", () => {
+    expect(
+      problems(draft({ when: "once", date: "2026-02-30", time: "09:00" }), NOW, "this Mac").when,
+    ).toBe("Choose a date.");
+    expect(
+      problems(draft({ when: "once", date: "2026-12-01", time: "24:00" }), NOW, "this Mac").when,
+    ).toBe("Choose a time.");
+    expect(problems(draft({ when: "daily", time: "24:00" }), NOW, "this Mac").when).toBe(
+      "Choose a time.",
+    );
+    expect(problems(draft({ when: "weekdays", time: "12:60" }), NOW, "this Mac").when).toBe(
+      "Choose a time.",
+    );
+    expect(
+      problems(draft({ when: "once", date: "2026-12-01", time: "23:59" }), NOW, "this Mac"),
+    ).toEqual({});
+  });
 });

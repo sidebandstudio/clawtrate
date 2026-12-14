@@ -292,7 +292,7 @@ export function EmptyPane({
         flex: 1,
         justifyContent: "center",
         alignItems: "center",
-        gap: S["space-2"],
+        gap: S["space-1"],
         padding: S["space-3"],
       }}
     >
