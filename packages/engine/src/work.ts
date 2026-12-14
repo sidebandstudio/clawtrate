@@ -73,7 +73,12 @@ export interface WorkState {
 export const defaultWorkHome = (personHome: string): string => join(personHome, ".clawtrate-work");
 
 const isMode = (value: unknown): value is PermissionMode => MODES.includes(value as PermissionMode);
-const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
+/** An engine's and a session's id, as the home makes them: a UUID. */
+const isId = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
+/** A session's token, as the home makes it: 32 random bytes in base64url. */
+const isToken = (value: unknown): value is string =>
+  typeof value === "string" && /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(value);
 
 /** A frame's object, or undefined for anything that is not one. */
 function frameOf(data: RawData | string): Record<string, unknown> | undefined {
@@ -129,7 +134,7 @@ function socketUrl(address: string, pin?: string): string {
 
 const isJoined = (kept: Record<string, unknown>): boolean => {
   const { address, engineId, pin, id, token, leaving } = kept;
-  if (!isText(address) || !isText(engineId) || !isText(id) || !isText(token)) return false;
+  if (typeof address !== "string" || !isId(engineId) || !isId(id) || !isToken(token)) return false;
   if (pin !== undefined && !(typeof pin === "string" && PIN_PATTERN.test(pin))) return false;
   if (leaving !== undefined && leaving !== true) return false;
   try {
@@ -207,7 +212,9 @@ const fromHome = (frame: Record<string, unknown>, engineId: string): boolean =>
   frame.t === "welcome" &&
   frame.protocol === ENGINE_PROTOCOL &&
   frame.engineId === engineId &&
-  JSON.stringify(frame.scopes) === JSON.stringify(["work"]);
+  Array.isArray(frame.scopes) &&
+  frame.scopes.length === 1 &&
+  frame.scopes[0] === "work";
 
 /** Dials the home and says `hello`; resolves with the open socket and the home's first answer. */
 function dial(
@@ -278,7 +285,7 @@ export async function joinHome(
   name: string,
 ): Promise<void> {
   socketUrl(at.address, at.pin);
-  if (!isText(at.engineId)) throw new Refusal("Give the home's engine id with --engine.", "usage");
+  if (!isId(at.engineId)) throw new Refusal("Give the home's engine id with --engine.", "usage");
   if (at.pin !== undefined && !PIN_PATTERN.test(at.pin)) {
     throw new Refusal("That is not an engine's pin.", "usage");
   }
@@ -294,7 +301,7 @@ export async function joinHome(
   });
   try {
     const machine = (answer.machine ?? {}) as Record<string, unknown>;
-    if (!fromHome(answer, at.engineId) || !isText(machine.id) || !isText(machine.token)) {
+    if (!fromHome(answer, at.engineId) || !isId(machine.id) || !isToken(machine.token)) {
       // A session another engine gave is not kept there either.
       if (answer.t === "welcome") await told(socket, LEAVE);
       throw new Error(
@@ -509,7 +516,11 @@ export function startWork(options: WorkOptions): Work {
           ended = frame.reason === "revoked" || frame.reason === "credential";
           return;
         }
-        if (link?.socket === socket) return;
+        // Every frame on the link is an object with its kind: anything else ends the link.
+        if (link?.socket === socket) {
+          if (typeof frame?.t !== "string") socket.terminate();
+          return;
+        }
         // Its first answer must be the home's, as it was when this computer joined.
         if (frame === undefined || !fromHome(frame, joined.engineId)) {
           log?.("The engine there is not the one this computer joined; it was not linked.");

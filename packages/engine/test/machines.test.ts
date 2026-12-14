@@ -45,6 +45,10 @@ import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } fro
 const NAME = "Spare laptop";
 const DEVICE_SCOPES = ["read", "operate", "manage"];
 const REFUSED = { t: "refused", reason: "credential" };
+/** Ids and a token in the forms a home makes them, for what stands in for one. */
+const FAKE_ENGINE = "00000000-0000-4000-8000-00000000000f";
+const ANOTHER_ENGINE = "00000000-0000-4000-8000-00000000000a";
+const SESSION = { id: "00000000-0000-4000-8000-000000000001", token: `${"A".repeat(42)}E` };
 let ids = 0;
 
 async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
@@ -112,7 +116,7 @@ async function fakeHome(answer: (frame: Frame, socket: WebSocket) => void) {
     });
   });
   const { port } = server.address() as { port: number };
-  return { seen, address: `ws://127.0.0.1:${port}`, engineId: "engine-fake" };
+  return { seen, address: `ws://127.0.0.1:${port}`, engineId: FAKE_ENGINE };
 }
 
 /** A welcome as a home's own engine says it to a machine. */
@@ -123,7 +127,7 @@ const welcomeAs = (engineId: string, more: Frame = {}) =>
 function keptJoined(at: { address: string; engineId: string }): string {
   const work = join(tempDir("engine-work-"), "work");
   setWork(work, { on: true });
-  const joined = { address: at.address, engineId: at.engineId, id: "machine-1", token: "token-1" };
+  const joined = { address: at.address, engineId: at.engineId, ...SESSION };
   writeFileSync(join(work, JOINED_FILE), JSON.stringify(joined), { mode: 0o600 });
   return work;
 }
@@ -326,22 +330,24 @@ describe("a machine joins a home", () => {
     );
     // Another engine at the address: nothing is kept, and the session it gave is ended there.
     await expect(
-      joinHome(work, { ...homeAt(at), engineId: "engine-another" }, code, NAME),
+      joinHome(work, { ...homeAt(at), engineId: ANOTHER_ENGINE }, code, NAME),
     ).rejects.toThrow("That address answered as another engine than the code's.");
     expect(readWork(work).home).toBeUndefined();
     expect(await machines(at.me)).toEqual([]);
   });
 
   it("F-710 a welcome that isn't a home's, or a session it can't keep, is not joined", async () => {
-    const session = { id: "machine-1", token: "token-1" };
     const answers = [
       "null",
       "[]",
-      welcomeAs("engine-fake", { scopes: ["read", "operate", "manage"], machine: session }),
-      welcomeAs("engine-fake", { protocol: ENGINE_PROTOCOL + 1, machine: session }),
-      welcomeAs("engine-another", { machine: session }),
-      welcomeAs("engine-fake", { machine: { id: 5, token: null } }),
-      welcomeAs("engine-fake", { machine: { id: "machine-1" } }),
+      welcomeAs(FAKE_ENGINE, { scopes: ["read", "operate", "manage"], machine: SESSION }),
+      welcomeAs(FAKE_ENGINE, { scopes: "work", machine: SESSION }),
+      welcomeAs(FAKE_ENGINE, { protocol: ENGINE_PROTOCOL + 1, machine: SESSION }),
+      welcomeAs(ANOTHER_ENGINE, { machine: SESSION }),
+      welcomeAs(FAKE_ENGINE, { machine: { id: 5, token: null } }),
+      welcomeAs(FAKE_ENGINE, { machine: { id: SESSION.id } }),
+      welcomeAs(FAKE_ENGINE, { machine: { ...SESSION, id: "machine-1" } }),
+      welcomeAs(FAKE_ENGINE, { machine: { ...SESSION, token: "token-1" } }),
     ];
     for (const said of answers) {
       const fake = await fakeHome((_frame, socket) => socket.send(said));
@@ -520,12 +526,12 @@ describe("either side ends it", () => {
   it("F-710 Leave says the machine left only once the home confirms it", async () => {
     // A home that welcomes the machine, then closes without ending its session.
     const fake = await fakeHome((frame, socket) => {
-      if (frame.t === "hello") return socket.send(welcomeAs("engine-fake"));
+      if (frame.t === "hello") return socket.send(welcomeAs(FAKE_ENGINE));
       socket.close();
     });
     const work = keptJoined(fake);
     expect(await leaveHome(work)).toBe(false);
-    expect(readWork(work).home).toMatchObject({ id: "machine-1", leaving: true });
+    expect(readWork(work).home).toMatchObject({ id: SESSION.id, leaving: true });
     const { said, stdout } = lines();
     await runWorkCommand({
       argv: ["leave", "--home", work],
@@ -623,9 +629,26 @@ describe("either side ends it", () => {
       clock.advance(RECONNECT_MAX_MS);
       expect(fake.seen.hellos).toBeGreaterThanOrEqual(3);
     });
-    expect(readWork(work).home).toMatchObject({ id: "machine-1" });
+    expect(readWork(work).home).toMatchObject({ id: SESSION.id });
     // Each wait to dial again lets go of the work's signal once it ends.
     expect(getEventListeners(running.signal, "abort").length).toBeLessThanOrEqual(1);
+  });
+
+  it("F-710 a link that sends what can't be read once linked is ended, and dialled again", async () => {
+    const fake = await fakeHome((frame, socket) => {
+      if (frame.t !== "hello") return;
+      socket.send(welcomeAs(FAKE_ENGINE));
+      socket.send("null");
+    });
+    const work = keptJoined(fake);
+    const clock = manualClock();
+    working(work, { clock });
+    // Sooner than a quiet link is cut.
+    await vi.waitFor(() => {
+      clock.advance(RECONNECT_FIRST_MS);
+      expect(fake.seen.hellos).toBeGreaterThanOrEqual(2);
+    });
+    expect(readWork(work).home).toMatchObject({ id: SESSION.id });
   });
 
   it("F-710 the machine dials its home again by itself while it is kept", async () => {
