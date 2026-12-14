@@ -112,9 +112,9 @@ test("F-627: a job changed in Settings is the bot's SOUL.md, and saving it sends
 test("F-627: a bot whose Personality was cleared has no job, and its Settings row sets one", async ({
   page,
 }) => {
-  const botId = await seedBot(URL, "Quince");
+  const botId = await seedBot(URL, "Medlar");
   await page.goto(URL);
-  await botRow(page, "Quince").click();
+  await botRow(page, "Medlar").click();
   await openSettings(page);
   await page.locator("[data-bs='instructions']").click();
   const instructions = page.getByTestId("instructions-page");
@@ -129,32 +129,32 @@ test("F-627: a bot whose Personality was cleared has no job, and its Settings ro
 
   // Opened again, the bot has no job: its conversation says so, and its row offers to set one.
   await page.reload();
-  await botRow(page, "Quince").click();
-  await expect(page.getByTestId("job-line")).toContainText("Quince has no job yet.");
+  await botRow(page, "Medlar").click();
+  await expect(page.getByTestId("job-line")).toContainText("Medlar has no job yet.");
   await openSettings(page);
   const jobRow = page.getByTestId("bot-job");
   await jobRow.getByRole("button", { name: "What it's for: Not set yet. Change" }).click();
-  const field = page.getByRole("textbox", { name: "What Quince is for" });
+  const field = page.getByRole("textbox", { name: "What Medlar is for" });
   await expect(field).toHaveValue("");
   await field.fill(JOB);
   await field.press("Enter");
   await expect(jobRow).toContainText(JOB);
   await expect.poll(() => botFile(botId, "SOUL.md")).toBe(`${JOB}\n`);
   // A first job: the row offers to ask, and saving sent nothing.
-  await expect(jobRow.getByRole("button", { name: "Ask Quince to set up" })).toBeVisible();
+  await expect(jobRow.getByRole("button", { name: "Ask Medlar to set up" })).toBeVisible();
   await expect(mine(page)).toHaveCount(0);
 });
 
 test("F-627: a job saved over a Personality changed since the field opened keeps the other edit", async ({
   page,
 }) => {
-  const botId = await seedBot(URL, "Rowan");
+  const botId = await seedBot(URL, "Quillwort");
   await page.goto(URL);
-  await botRow(page, "Rowan").click();
+  await botRow(page, "Quillwort").click();
   await openSettings(page);
   const jobRow = page.getByTestId("bot-job");
   await jobRow.getByRole("button", { name: /^What it's for: .*Change$/ }).click();
-  const field = page.getByRole("textbox", { name: "What Rowan is for" });
+  const field = page.getByRole("textbox", { name: "What Quillwort is for" });
   await expect(field).toHaveValue("Looks after the garden.");
 
   await saveSoul(botId, "Brisk and exact.\n");
@@ -182,21 +182,21 @@ test("F-627: a job saved over a Personality changed since the field opened keeps
 });
 
 test("F-627: a job field left open on one bot stays with that bot", async ({ page }) => {
-  await seedBot(URL, "Sorrel");
-  const other = await seedBot(URL, "Tansy");
+  await seedBot(URL, "Skirret");
+  const other = await seedBot(URL, "Rampion");
   await saveSoul(other, "Waters the herbs.\n");
   await page.goto(URL);
-  await botRow(page, "Sorrel").click();
+  await botRow(page, "Skirret").click();
   await openSettings(page);
   const jobRow = page.getByTestId("bot-job");
   await jobRow.getByRole("button", { name: /^What it's for: .*Change$/ }).click();
   // A refused save keeps the field open when the pointer leaves it.
-  const field = page.getByRole("textbox", { name: "What Sorrel is for" });
+  const field = page.getByRole("textbox", { name: "What Skirret is for" });
   await field.fill("");
   await field.press("Enter");
   await expect(jobRow.getByRole("alert")).toBeVisible();
 
-  await botRow(page, "Tansy").click();
+  await botRow(page, "Rampion").click();
   await expect(jobRow.getByRole("textbox")).toHaveCount(0);
   await expect(
     jobRow.getByRole("button", { name: "What it's for: Waters the herbs.. Change" }),
