@@ -865,10 +865,27 @@ describe("what the machine keeps for itself", () => {
     const at = await home();
     const work = await joined(at);
     expect(readWork(work).limit).toBeNull();
-    const agent = new ScriptedAgent({ turns: [] });
-    const running = working(work, { agents: new Map([["codex", agent]]) });
-    const open = async (permissionMode?: PermissionMode) => {
-      const opened = await running.open({ ...asked, ...(permissionMode && { permissionMode }) });
+    const modes: PermissionMode[] = ["read-only", "ask", "auto-edit", "full-access"];
+    const agent = new ScriptedAgent({ turns: [], capabilities: { permissionModes: modes } });
+    // As Codex offers them: no `auto-edit`.
+    const fewer = new ScriptedAgent({
+      turns: [],
+      capabilities: { permissionModes: ["read-only", "ask", "full-access"] },
+    });
+    const none = new ScriptedAgent({ turns: [] });
+    const running = working(work, {
+      agents: new Map([
+        ["codex", agent],
+        ["fewer", fewer],
+        ["none", none],
+      ]),
+    });
+    const open = async (permissionMode?: PermissionMode, on = "codex") => {
+      const opened = await running.open({
+        ...asked,
+        agent: on,
+        ...(permissionMode && { permissionMode }),
+      });
       await opened.session.close();
       return [opened.permissionMode, opened.limited];
     };
@@ -900,13 +917,21 @@ describe("what the machine keeps for itself", () => {
       "read-only",
       "ask",
     ]);
+    // An agent that doesn't offer the mode opens at the most it offers below it, or not at all.
+    await run(["limit", "auto-edit"]);
+    expect(await open("full-access", "fewer")).toEqual(["ask", true]);
+    expect(await open(undefined, "fewer")).toEqual(["ask", true]);
+    expect(await open("read-only", "fewer")).toEqual(["read-only", false]);
+    expect(fewer.opened.map((input) => input.permissionMode)).toEqual(["ask", "ask", "read-only"]);
+    await expect(open("ask", "none")).rejects.toThrow(`"none" here offers no mode within ask.`);
+    expect(none.opened).toEqual([]);
+    await run(["limit", "ask"]);
     await expect(run(["limit", "everything"])).rejects.toThrow("Use: clawtrate-engine work");
     expect(readWork(work).limit).toBe("ask");
     await run(["limit", "none"]);
     expect(readWork(work).limit).toBeNull();
     expect(await open("full-access")).toEqual(["full-access", false]);
 
-    const modes: PermissionMode[] = ["read-only", "ask", "auto-edit", "full-access"];
     for (const [i, asked] of modes.entries()) {
       for (const [j, limit] of modes.entries())
         expect(stricter(asked, limit)).toBe(modes[Math.min(i, j)]);

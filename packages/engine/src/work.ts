@@ -486,8 +486,9 @@ export interface Work {
   /**
    * A session for one of the home's bots, by this computer's rules alone: refused unless it has
    * joined a home and its switch is on, in the bot's own folder here, with this computer's
-   * environment and sign-in, and at the stricter of the bot's setting and the limit. `limited` says
-   * the limit lowered it. Every session ends at once when the switch turns off or the home is left.
+   * environment and sign-in, and at the most its agent offers within the stricter of the bot's
+   * setting and the limit. `limited` says it was lowered. Every session ends at once when the
+   * switch turns off or the home is left.
    */
   open(
     asked: WorkSessionAsked,
@@ -668,7 +669,14 @@ export function startWork(options: WorkOptions): Work {
       const adapter = agents.get(asked.agent);
       if (adapter === undefined) throw new Error(`No agent "${asked.agent}" is set up here.`);
       const cwd = walk(botsRoot, [asked.botId], true)!.at(-1)!.path;
-      const permissionMode = stricter(asked.permissionMode, state.limit);
+      const most = stricter(asked.permissionMode, state.limit);
+      // The most the agent offers within it: an agent is never given a mode it doesn't enforce.
+      const offered = adapter.capabilities().permissionModes;
+      const permissionMode =
+        most && MODES.slice(0, MODES.indexOf(most) + 1).findLast((mode) => offered.includes(mode));
+      if (most !== undefined && permissionMode === undefined) {
+        throw new Error(`"${asked.agent}" here offers no mode within ${most}.`);
+      }
       const session = await adapter.openSession({
         cwd,
         instructions: asked.instructions,
