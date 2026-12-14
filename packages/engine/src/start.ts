@@ -1,4 +1,5 @@
 // Puts the engine together in its home: the record, the bots, the turns, the worker and the socket.
+import type { Writable } from "node:stream";
 import type { AgentAdapter } from "@clawtrate/agents";
 import { retryEffectHandlers } from "./turns/retry.ts";
 import { createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
@@ -182,6 +183,28 @@ const LAN_UNAVAILABLE_CALLERS = {
 
 const isObject = (value: unknown): boolean =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * A log that writes each line it is told to `out`. A write that fails, as one does once a pipe's
+ * reader has closed, is dropped, whether `out` throws it or reports it as its `error` after: the
+ * listener that takes that report is on `out` only until then, so other writes to `out` fail as
+ * before. Nothing is written to an `out` already destroyed or failed.
+ */
+export const logTo =
+  (out: Writable) =>
+  (line: string): void => {
+    if (out.destroyed || out.errored !== null) return;
+    const drop = (): void => {};
+    out.once("error", drop);
+    try {
+      // A failed write is reported after its callback, and `drop` takes the report.
+      out.write(`${line}\n`, (error) => {
+        if (!error) out.off("error", drop);
+      });
+    } catch {
+      out.off("error", drop);
+    }
+  };
 
 /**
  * Where the store's line goes in an engine started without `log`: standard error, and only
