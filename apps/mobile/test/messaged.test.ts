@@ -1221,16 +1221,13 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     expect(isOpen(from)).toBe(false);
     let row = shell(from).parent!;
     while (typeof row.props.onLayout !== "function") row = row.parent!;
-    let body = row.parent!;
-    while (typeof body.props.onLayout !== "function") body = body.parent!;
     const layout = (y: number, height: number) => ({
       nativeEvent: { layout: { x: 0, y, width: 390, height } },
     });
     await act(async () => {
       one(drawn, "transcript").props.onLayout(layout(0, 600));
       one(drawn, "transcript").props.onContentSizeChange(390, 3_000);
-      body.props.onLayout(layout(60, 2_900));
-      row.props.onLayout(layout(1_500, 60));
+      row.props.onLayout(layout(1_560, 60));
       await sleep(5);
     });
     expect(isOpen(card(drawn, "Message from Otto"))).toBe(true);

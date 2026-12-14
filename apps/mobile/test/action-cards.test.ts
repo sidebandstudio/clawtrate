@@ -1319,12 +1319,13 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
       return node!;
     };
     const first = wrapperOf(card(drawn, "Ran cat"));
-    const body = first.parent!;
-    const rows = body.children as ReactTestInstance[];
+    const rows = (first.parent!.children as ReactTestInstance[]).filter(
+      (child) => child.props.testID !== "transcript-start",
+    );
     const at = (row: ReactTestInstance) => rows.indexOf(row);
     const place = at(wrapperOf(card(drawn, "Ran du")));
     expect(at(first)).toBeLessThan(place);
-    // Each row 96 points tall, 100 apart, under a body 60 points down; `up`, the last row first.
+    // Each row 96 points tall, 100 apart, starting 60 points down; `up`, the last row first.
     const layOut = (grown: number, from: number, up = false) =>
       act(async () => {
         (up ? [...rows].reverse() : rows).forEach((row) => {
@@ -1333,14 +1334,11 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
           const height = i === from ? 96 + grown : 96;
           row.props.onLayout({
             nativeEvent: {
-              layout: { x: 0, y: i * 100 + (i > from ? grown : 0), width: 358, height },
+              layout: { x: 0, y: 60 + i * 100 + (i > from ? grown : 0), width: 358, height },
             },
           });
         });
       });
-    await act(async () => {
-      body.props.onLayout({ nativeEvent: { layout: { x: 0, y: 60, width: 358, height: 1000 } } });
-    });
     await layOut(0, 0);
     // The reader reads the command's card, 10 points into it, far from the end.
     await scrolled(drawn, 60 + place * 100 + 10, 60 + rows.length * 100 + 2_000);

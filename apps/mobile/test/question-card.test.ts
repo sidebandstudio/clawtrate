@@ -993,16 +993,14 @@ describe("opening a task on the engine that waits for an answer", () => {
         (node) => isHost(node) && ["question-card", "question-folded"].includes(node.props.testID),
       ),
     );
-    const body = laidOutAbove(row);
     await act(async () => {
       scroller.props.onLayout(layout(0, 600));
       scroller.props.onContentSizeChange(390, 3_000);
-      body.props.onLayout(layout(60, 2_900));
-      row.props.onLayout(layout(card, 300));
+      row.props.onLayout(layout(60 + card, 300));
       then();
     });
     await act(() => sleep(5));
-    return { scroller, row, body };
+    return { scroller, row };
   }
   const moves = () => scroll.scrollTo.mock.calls.map(([to]) => to as { y: number });
   /** The chat opened on the task as its row says it while it waits. */
@@ -1021,7 +1019,7 @@ describe("opening a task on the engine that waits for an answer", () => {
     expect(moves()).toEqual([{ y: 60 + 1_500 - S["space-2"], animated: false }]);
     // Laid out again, or the content grown: it stays where the reader is.
     await act(async () => {
-      row.props.onLayout(layout(1_520, 340));
+      row.props.onLayout(layout(1_580, 340));
       scroller.props.onContentSizeChange(390, 3_400);
     });
     await act(() => sleep(5));

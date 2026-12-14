@@ -294,6 +294,28 @@ const EARLIER_AT = 400;
 /** The transcript's start: the first of the rows whose places are kept, and where the checks scroll up to. */
 const TRANSCRIPT_START = "transcript-start";
 const rowKey = (row: ConversationRow) => `${row.kind}:${row.id}`;
+
+// A gateway history index changes on prepend. Keep the block within a reply or the place
+// of its files so we can find the same row after the move.
+function historyKey(row: ConversationRow) {
+  const key = rowKey(row);
+  switch (row.kind) {
+    case "user":
+    case "received":
+    case "event":
+    case "stamp":
+    case "note":
+      return key.replace(/:\d+$/, "");
+    case "bot":
+    case "thought":
+      return key.replace(/:\d+(?=:[tr]\d+$)/, "");
+    case "files":
+      return key.replace(/:\d+(?=:\d+$)/, "");
+    default:
+      return key;
+  }
+}
+
 /** Your messages, in history or still in the outbox. */
 const mine = (row: ConversationRow) => row.kind === "user" || row.kind === "outgoing";
 /** A card in a run's column of cards: an action's, or a message to another bot's (F-439). */
@@ -977,7 +999,6 @@ export function Chat({
   // changed width, that width and whether the content has its layout there
   // (`nextReturning` says when the return starts and ends).
   const boxes = useRef(new Map<string, { y: number; height: number }>());
-  const bodyTop = useRef(0);
   const extent = useRef({ top: 0, width: 0, view: 0, content: 0, contentWidth: 0 });
   const place = useRef<ReadingPlace | null>(null);
   const scrollY = useRef(0);
@@ -988,12 +1009,7 @@ export function Chat({
   const askingEarlier = useRef(false);
   const askedEarlierFor = useRef<string | null>(null);
   // An item's id ends in its place in the history, which rows added above change.
-  const identity = (id: string | undefined) => id?.replace(/:\d+$/, "") ?? "";
-  const firstItem = identity(transcript?.items[0]?.id);
-  const lastItem = identity(transcript?.items.at(-1)?.id);
-  // The first and last messages and the loading line as last laid out: rows added above, or the
-  // line, keep the reader as far from the end as they were.
-  const shownEnds = useRef({ first: "", last: "", loading: false });
+  const firstItem = transcript?.items[0]?.id.replace(/:\d+$/, "") ?? "";
   const askEarlier = (byItself: boolean) => {
     if (askingEarlier.current || !transcript || !wantsEarlier(transcript)) return;
     if (byItself && askedEarlierFor.current === firstItem) return;
@@ -1344,11 +1360,57 @@ export function Chat({
   const laidOut = (): RowBox[] =>
     [TRANSCRIPT_START, ...rows.map(rowKey)].flatMap((key) => {
       const box = boxes.current.get(key);
-      if (!box) return [];
-      return [
-        { key, y: key === TRANSCRIPT_START ? box.y : bodyTop.current + box.y, height: box.height },
-      ];
+      return box ? [{ key, ...box }] : [];
     });
+  // A page can push the entire old viewport off screen. Keep the measured row even if
+  // iOS drops its native view, and skip the first stamp which can disappear on prepend.
+  const scrollKey = state.connection.engine ? rowKey : historyKey;
+  const previousPage = useRef({ rows, firstItem, loadingEarlier });
+  const earlierAnchor = useRef<{ key: string; y: number; ready: boolean } | null>(null);
+  const moving = useRef(false);
+  useLayoutEffect(() => {
+    const previous = previousPage.current;
+    previousPage.current = { rows, firstItem, loadingEarlier };
+    if (firstItem === previous.firstItem && loadingEarlier === previous.loadingEarlier) return;
+    if (following.current || obscured || returning.current) {
+      earlierAnchor.current = null;
+      return;
+    }
+    // If the line and the page arrive before the same frame, measure from before both.
+    if (earlierAnchor.current) {
+      earlierAnchor.current = { ...earlierAnchor.current, ready: false };
+      return;
+    }
+    const kept = new Set(rows.map(scrollKey));
+    for (const row of previous.rows) {
+      if (row.kind === "stamp" && row === previous.rows[0]) continue;
+      const box = boxes.current.get(rowKey(row));
+      if (!box || box.y + box.height <= scrollY.current + readingTop) continue;
+      const key = scrollKey(row);
+      if (!kept.has(key)) continue;
+      earlierAnchor.current = { key, y: box.y, ready: false };
+      break;
+    }
+  }, [rows, firstItem, loadingEarlier, obscured, readingTop, scrollKey]);
+  const restoreEarlier = () => {
+    const anchor = earlierAnchor.current;
+    if (!anchor?.ready || moving.current) return;
+    earlierAnchor.current = null;
+    if (following.current || obscured || returning.current) return;
+    const row = previousPage.current.rows.find((row) => scrollKey(row) === anchor.key);
+    const box = row && boxes.current.get(rowKey(row));
+    if (!box) return;
+    const y = Math.max(0, scrollY.current + box.y - anchor.y);
+    if (y === scrollY.current) return;
+    scroller.current?.scrollTo({ y, animated: false });
+    scrollY.current = y;
+  };
+  const stopped = (y: number) => {
+    moving.current = false;
+    scrollY.current = y;
+    // A drag can hand off to momentum before the next frame. A scrollTo would end it.
+    if (earlierAnchor.current?.ready) requestAnimationFrame(restoreEarlier);
+  };
   const returnToPlace = () => {
     // With nothing to go back to, the rows are not read: each row's layout calls this.
     if (returning.current === null || place.current === null) return;
@@ -1385,6 +1447,7 @@ export function Chat({
       order.includes(key) && order.indexOf(key) < order.indexOf(at!);
     if (
       was &&
+      !earlierAnchor.current &&
       was.height !== height &&
       returning.current === null &&
       at !== null &&
@@ -1433,10 +1496,13 @@ export function Chat({
       const box = boxes.current.get(key);
       if (!visible.current || !box || drags.current !== dragged || jump.current !== ticket) return;
       const { view, content } = extent.current;
-      const y = revealOffset(
-        { y: bodyTop.current + box.y, height: box.height },
-        { scrollY: scrollY.current, view, content, band: readingTop, gap: S["space-2"] },
-      );
+      const y = revealOffset(box, {
+        scrollY: scrollY.current,
+        view,
+        content,
+        band: readingTop,
+        gap: S["space-2"],
+      });
       scroller.current?.scrollTo({ y, animated: false });
       scrollY.current = y;
       setRinged(key);
@@ -1477,8 +1543,7 @@ export function Chat({
       const box = boxes.current.get(key);
       if (!box || drags.current !== dragged) return;
       const { view, content } = extent.current;
-      const top = bodyTop.current + box.y;
-      const y = Math.max(0, Math.min(content - view, top - readingTop - S["space-2"]));
+      const y = Math.max(0, Math.min(content - view, box.y - readingTop - S["space-2"]));
       scroller.current?.scrollTo({ y, animated: false });
       scrollY.current = y;
     });
@@ -1515,11 +1580,8 @@ export function Chat({
     const line = runningRow && boxes.current.get(rowKey(runningRow));
     setLineOnScreen(
       line !== undefined &&
-        rowsOnScreen(
-          [{ key: "running", y: bodyTop.current + line.y, height: line.height }],
-          scrollY.current + readingTop,
-          view - readingTop,
-        ).length > 0,
+        rowsOnScreen([{ key: "running", ...line }], scrollY.current + readingTop, view - readingTop)
+          .length > 0,
     );
     const withFiles = new Set(
       rows.flatMap((row) =>
@@ -1561,8 +1623,8 @@ export function Chat({
     const box = boxes.current.get(opened.key);
     const { view, content } = extent.current;
     if (!box || opened.toggleY === null || view <= readingTop) return;
-    const top = bodyTop.current + box.y + opened.toggleY;
-    const bottom = bodyTop.current + box.y + box.height;
+    const top = box.y + opened.toggleY;
+    const bottom = box.y + box.height;
     // At the end, the button and attribution stay below the floating header.
     const fits = content - view <= top - readingTop;
     // Otherwise show as much as fits without moving the button behind the header.
@@ -1665,13 +1727,7 @@ export function Chat({
       );
   } else {
     body = (
-      <View
-        style={{ gap: 4 }}
-        onLayout={({ nativeEvent }) => {
-          bodyTop.current = nativeEvent.layout.y;
-          returnToPlace();
-        }}
-      >
+      <>
         {note !== null && (
           <View
             testID="refresh-note"
@@ -1692,7 +1748,7 @@ export function Chat({
             testID="earlier-loading"
             size={S["text-sm"]}
             color="text-faint"
-            style={{ paddingHorizontal: 14, textAlign: "center" }}
+            style={{ paddingHorizontal: 14, textAlign: "center", marginTop: note ? 4 : 0 }}
           >
             {W.loadingEarlier}
           </Txt>
@@ -1739,11 +1795,12 @@ export function Chat({
             previous?.kind === "late-question" ||
             previous?.kind === "asked" ||
             previous?.kind === "turn-error";
+          const gap = previous || note !== null || loadingEarlier ? 4 : 0;
           return (
             <View
-              key={rowKey(row)}
+              key={scrollKey(row)}
               ref={ringed === rowKey(row) ? setRingRow : undefined}
-              style={{ marginTop: changes ? 12 : 0 }}
+              style={{ marginTop: gap + (changes ? 12 : 0) }}
               onLayout={(event) => measure(rowKey(row), event)}
             >
               {botReplyTo && (
@@ -1903,11 +1960,12 @@ export function Chat({
             </View>
           );
         })}
-      </View>
+      </>
     );
   }
 
   const toEnd = () => {
+    earlierAnchor.current = null;
     resumeAt.current = undefined;
     places?.delete(task.key);
     openedEvent.current = null;
@@ -2107,10 +2165,16 @@ export function Chat({
             );
             look();
           }}
-          onMomentumScrollEnd={() => {
+          onScrollEndDrag={({ nativeEvent }) => stopped(nativeEvent.contentOffset.y)}
+          onMomentumScrollBegin={() => {
+            moving.current = true;
+          }}
+          onMomentumScrollEnd={({ nativeEvent }) => {
             heading.current = false;
+            stopped(nativeEvent.contentOffset.y);
           }}
           onScrollBeginDrag={() => {
+            moving.current = true;
             // A drag on the way to the end stops the following now, not at the next scroll event.
             if (heading.current) following.current = false;
             heading.current = false;
@@ -2162,16 +2226,6 @@ export function Chat({
           }}
           onContentSizeChange={(contentWidth, height) => {
             setContentHeight(height);
-            const ends = shownEnds.current;
-            shownEnds.current = { first: firstItem, last: lastItem, loading: loadingEarlier };
-            const fromEnd = extent.current.content - scrollY.current;
-            const keptAt =
-              !showingInfo &&
-              !following.current &&
-              ends.last === lastItem &&
-              (ends.first !== firstItem || ends.loading !== loadingEarlier)
-                ? Math.max(0, height - fromEnd)
-                : null;
             const grew = height > extent.current.content;
             extent.current = { ...extent.current, content: height, contentWidth };
             // A held event isn't followed, so content that comes in below it shows
@@ -2206,9 +2260,15 @@ export function Chat({
             else if (!showingInfo) returnToPlace();
             // The rows moved without a scroll (a message grew): once they have
             // reported, read the place again from where the view is.
-            if (returning.current === null) {
+            if (returning.current !== null) earlierAnchor.current = null;
+            else {
               const opened = openedEvent.current;
+              const anchor = earlierAnchor.current;
               requestAnimationFrame(() => {
+                if (anchor && earlierAnchor.current === anchor) {
+                  anchor.ready = true;
+                  restoreEarlier();
+                }
                 if (opened !== null) showOpenedEvent(opened);
                 place.current = keptPlace(
                   returning.current,
@@ -2219,10 +2279,6 @@ export function Chat({
                 );
               });
             }
-            if (keptAt !== null && keptAt !== scrollY.current) {
-              scroller.current?.scrollTo({ y: keptAt, animated: false });
-              scrollY.current = keptAt;
-            }
             settle();
             bringIntoView();
             bringTarget();
@@ -2230,7 +2286,8 @@ export function Chat({
             const top = following.current
               ? Math.max(0, height - extent.current.view)
               : scrollY.current;
-            if (!showingInfo && top < EARLIER_AT) askEarlier(true);
+            // A prepend still has the old offset until its correction scrolls the view.
+            if (!showingInfo && !earlierAnchor.current && top < EARLIER_AT) askEarlier(true);
           }}
         >
           <View
