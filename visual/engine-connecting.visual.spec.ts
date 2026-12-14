@@ -4,8 +4,17 @@
 // None asks for an address or a token, and none says "gateway". The host is the desktop app on
 // its engine from its start (`?engine=on`).
 import { test, type Page } from "@playwright/test";
-import type { ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, expect, NOW, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
+import { GIVE_UP_MS, type ClawtrateState } from "../packages/core/src/index.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  SIZES,
+  THEMES,
+} from "./fixture.ts";
 
 type Connection = Partial<ClawtrateState["connection"]>;
 
@@ -143,3 +152,42 @@ for (const size of SIZES.filter(({ name }) => name === "1440")) {
     });
   });
 }
+
+for (const theme of THEMES)
+  for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+    test.describe(`This Mac's engine not answering, ${theme}, at ${size.name}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("starting for five minutes, then it stopped responding, with Restart engine, which starts a new wait", async ({
+        page,
+      }) => {
+        await page.clock.install({ time: NOW });
+        await openFixture(page, "scene=connecting&engine=on", theme);
+        await set(page, { computer: "this Mac", status: "connecting" });
+        const starting = page.getByTestId("engine-starting");
+        await expect(starting).toHaveText("Starting Clawtrate on this Mac…");
+        await page.clock.runFor(GIVE_UP_MS - 1_000);
+        await expect(starting).toBeVisible();
+        await page.clock.runFor(1_000);
+        const stopped = page.getByTestId("engine-stopped");
+        // The state in full, in fewer words at phone width, as the strip says it.
+        const [said, unsaid] = size.phone
+          ? [".strip-short", ".strip-long"]
+          : [".strip-long", ".strip-short"];
+        await expect(stopped.locator(said)).toBeVisible();
+        await expect(stopped.locator(said)).toHaveText(
+          size.phone ? "Engine stopped responding" : "Clawtrate's engine stopped responding",
+        );
+        await expect(stopped.locator(unsaid)).toBeHidden();
+        await expect(page.getByRole("main").getByRole("button")).toHaveText(["Restart engine"]);
+        await noGateway(page);
+        await picture(page, `engine-connect-stopped-${theme}-${size.name}.png`);
+        // The strip's own restart: the engine starts again at once, and a new wait with it.
+        await stopped.getByRole("button", { name: "Restart engine" }).click();
+        await expect(page.getByTestId("engine-starting")).toHaveText(
+          "Starting Clawtrate on this Mac…",
+        );
+        await expect(page.getByTestId("engine-stopped")).toHaveCount(0);
+      });
+    });
+  }
