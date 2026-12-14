@@ -130,12 +130,24 @@ describe("clawtrate.dev technical SEO metadata", () => {
     ];
     expect(refs.length).toBeGreaterThan(0);
     for (const ref of refs) {
-      if (ref.startsWith("https:") || ref.startsWith("#")) continue;
+      if (ref.startsWith("https:")) continue;
+      if (ref.startsWith("#")) {
+        expect(html, ref).toContain(`id="${ref.slice(1)}"`);
+        continue;
+      }
       expect(ref.startsWith("/"), `${ref} must be root-relative for nested 404 URLs`).toBe(true);
       const local =
         ref === "/" ? "index.html" : ref.endsWith("/") ? `${ref.slice(1)}index.html` : ref.slice(1);
       expect(existsSync(new URL(local, SITE)), ref).toBe(true);
     }
+  });
+
+  it("explains a missing page and links home even without the illustration or scripts", () => {
+    const main = /<main\b[^>]*>([\s\S]*?)<\/main>/.exec(read("404.html"))![1]!;
+    const content = main.replace(/<svg\b[\s\S]*?<\/svg>/g, "");
+    const heading = /<h1\b[^>]*>([\s\S]*?)<\/h1>/.exec(content)![1]!;
+    expect(heading.replace(/<[^>]+>/g, "")).toMatch(/404.*page not found/i);
+    expect(content).toMatch(/<a\b[^>]*href="\/"[^>]*>\s*Back home\s*<\/a>/i);
   });
 
   it("keeps the mobile hero image lighter than the desktop hero image", () => {

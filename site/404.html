@@ -18,42 +18,70 @@
     />
     <link rel="stylesheet" href="/style.css" />
     <style>
-      .missing {
-        max-width: var(--max);
-        margin: 0 auto;
-        padding: clamp(96px, 14vw, 168px) var(--edge) clamp(88px, 12vw, 144px);
+      body {
+        display: flex;
+        flex-direction: column;
+        min-height: 100vh;
+        min-height: 100svh;
       }
-      .missing-code {
-        font-family: var(--mono);
-        font-size: var(--t-s);
-        color: var(--text-faint);
-        margin-bottom: 12px;
+      .missing {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 40px var(--edge) max(48px, 12svh);
+        text-align: center;
+      }
+      .missing-art {
+        width: min(100%, 720px, 86svh);
+        height: auto;
+        color: var(--text);
       }
       .missing h1 {
-        font-size: var(--t-l);
-        line-height: 1.1;
-        letter-spacing: -0.025em;
+        margin: clamp(28px, 4svh, 44px) 0 0;
+        font-size: clamp(34px, 4.1vw, 64px);
+        line-height: 1.05;
+        letter-spacing: -0.055em;
+        font-weight: 600;
       }
-      .missing p {
-        margin-top: 16px;
-        max-width: 46ch;
-        color: var(--text-muted);
+      .missing .btn {
+        margin-top: clamp(24px, 4svh, 36px);
+        background: var(--accent);
+        color: var(--accent-ink);
+        font-weight: 600;
       }
-      .missing-actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 12px;
-        margin-top: 28px;
+      .missing .btn:hover {
+        background: var(--bg-inverse);
+        color: var(--text-inverse);
       }
-      .missing-links {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 12px 24px;
-        list-style: none;
-        padding: 0;
-        margin-top: 36px;
-        color: var(--text-muted);
-        font-size: var(--t-s);
+      @media (prefers-reduced-motion: no-preference) {
+        .peek {
+          transform-origin: 360px 136px;
+          animation: peek 800ms var(--ease);
+        }
+        @keyframes peek {
+          from {
+            transform: rotate(-20deg);
+          }
+          65% {
+            transform: rotate(3deg);
+          }
+        }
+      }
+      @media (max-height: 480px) {
+        .missing {
+          padding-block: 20px 32px;
+        }
+        .missing-art {
+          width: min(100%, 70svh);
+        }
+        .missing h1 {
+          margin-top: 16px;
+        }
+        .missing .btn {
+          margin-top: 18px;
+        }
       }
     </style>
     <script>
@@ -98,33 +126,54 @@
     </header>
 
     <main id="main" class="missing">
-      <p class="missing-code">404</p>
-      <h1>Page not found</h1>
-      <p>The page at this address does not exist or has moved.</p>
-      <div class="missing-actions">
-        <a class="btn btn-primary" href="/">Back to overview</a>
-        <a class="btn" href="/download/mac/">Download for Mac</a>
-      </div>
-      <ul class="missing-links" role="list">
-        <li><a href="/use-cases/">Use cases</a></li>
-        <li><a href="/docs/">Docs</a></li>
-        <li><a href="https://github.com/sidebandstudio/clawtrate">GitHub</a></li>
-      </ul>
+      <svg class="missing-art" viewBox="0 0 720 272" overflow="visible" aria-hidden="true">
+        <defs>
+          <path
+            id="four"
+            fill-rule="evenodd"
+            d="M124 10H178V168H208V210H178V262H130V210H12V172ZM130 81 65 168H130Z"
+          />
+          <!-- The Lantern looks through the zero. Leave room above the rim for its lamp. -->
+          <clipPath id="opening">
+            <circle cx="360" cy="136" r="87" />
+            <path d="M343 100V-28H520V125H410V100Z" />
+          </clipPath>
+          <clipPath id="lantern">
+            <path
+              d="M0 100Q53 64 119 81C137 15 198 -5 235 46L244 46 255 68A25.5 25.5 0 1 1 231 74L217 55 220 52C193 21 151 48 140 87C255 135 257 323 90 343H0Z"
+            />
+          </clipPath>
+          <radialGradient id="glow">
+            <stop offset=".3" stop-color="#ffb251" stop-opacity=".48" />
+            <stop offset="1" stop-color="#ff9f3b" stop-opacity="0" />
+          </radialGradient>
+        </defs>
+        <g fill="currentColor">
+          <use href="#four" />
+          <circle cx="360" cy="136" r="130" />
+          <use href="#four" x="500" />
+        </g>
+        <circle cx="360" cy="136" r="87" fill="var(--bg)" />
+        <g class="peek" clip-path="url(#opening)">
+          <g transform="translate(247 -12) scale(.82)">
+            <circle fill="url(#glow)" cx="249" cy="93" r="56" />
+            <image
+              href="/media/encore.webp"
+              width="1100"
+              height="366.67"
+              clip-path="url(#lantern)"
+            />
+          </g>
+        </g>
+      </svg>
+      <h1><span class="read">404. </span>Page not found</h1>
+      <a class="btn" href="/">
+        <svg viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M16.5 10h-13M9 4.5 3.5 10 9 15.5" />
+        </svg>
+        Back home
+      </a>
     </main>
-
-    <footer class="foot">
-      <p>Clawtrate. Your OpenClaw agents, orchestrated.</p>
-      <nav aria-label="Project">
-        <a href="/use-cases/">Use cases</a>
-        <a href="/docs/">Docs</a>
-        <a href="https://github.com/sidebandstudio/clawtrate">Source</a>
-        <a href="https://github.com/sidebandstudio/clawtrate/releases">Releases</a>
-        <a href="https://github.com/sidebandstudio/clawtrate/blob/main/LICENSE">MIT license</a>
-        <a href="/fonts/OFL.txt">Font license</a>
-        <a href="https://github.com/sidebandstudio/clawtrate/blob/main/SECURITY.md">Security</a>
-      </nav>
-      <p>Independent of OpenClaw, OpenAI and Anthropic. No analytics on this site.</p>
-    </footer>
 
     <script src="/theme.js" defer></script>
   </body>
