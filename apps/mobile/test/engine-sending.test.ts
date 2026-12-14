@@ -326,7 +326,7 @@ describe("your message on its way to the engine", () => {
   });
 
   it("F-081: held while a question waits, where held messages show", async () => {
-    const { chat, renderer, transcript, send } = await drawn([
+    const { chat, renderer, transcript } = await drawn([
       [{ type: "ask", id: "bed", kind: "question", prompt: "Which bed?" }],
       [],
     ]);
@@ -339,12 +339,20 @@ describe("your message on its way to the engine", () => {
     });
     await settle(() => all(renderer, "question-card").length === 1);
     chat.held.hold(answersAndEvents);
-    await send(NEXT);
+    // Sent from the session: a press of Send while the card waits answers it (F-067).
+    const going = chat.session.apply({
+      type: "sendMessage",
+      key: chat.key,
+      text: NEXT,
+      mode: "auto",
+      attachmentIds: [],
+    });
     await settle(() => transcript().outbox[0]?.status === "held");
     expect(textOf(one(renderer, "outgoing-caption"))).toBe("Held until you answer");
     expect(order(renderer).at(-1)).toBe("outgoing");
     expect(textOf(one(renderer, "running-text"))).not.toBe("Sending");
     await act(() => chat.held.release());
+    await act(() => going);
     await settle(() =>
       chat.me.client.record(chat.key)!.messages.some((message) => message.text === NEXT),
     );
@@ -381,7 +389,7 @@ describe("your message on its way to the engine", () => {
           : isResult(frame),
       );
       await act(async () => one(renderer, "composer-field").props.onChangeText(NEXT));
-      await act(async () => one(renderer, "send").props.onLongPress());
+      await act(async () => one(renderer, "send").props.onLongPress({ nativeEvent: {} }));
       const sheet = native.sheets.at(-1)!;
       await act(async () => sheet.choose(sheet.options.options.indexOf(SEND_MENU_WORDS.newTask)));
       await bothAnswersLost(chat);
