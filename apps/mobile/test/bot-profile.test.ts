@@ -1127,7 +1127,7 @@ it("F-040 F-211 #2433: an empty job is one grey line, no job heading stands alon
         (node) =>
           node.type === ("Pressable" as ReactTestInstance["type"]) && node.props.testID === testID,
       );
-      await act(async () => button.props.onPress());
+      await act(async () => button.props.onPress({ nativeEvent: {} }));
     };
     await tap("bot-job-personality");
     expect(texts()).toContain("Source");
