@@ -63,9 +63,17 @@ export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
-/** A transport call's options, with the signal only when there is one. */
-export function callOptions(timeoutMs: number, signal: StopSignal | undefined): CallOptions {
-  return signal === undefined ? { timeoutMs } : { timeoutMs, signal };
+/** A transport call's options, with the signal and `onCheck` only when there are. */
+export function callOptions(
+  timeoutMs: number,
+  signal: StopSignal | undefined,
+  onCheck?: (link: string) => void,
+): CallOptions {
+  return {
+    timeoutMs,
+    ...(signal === undefined ? {} : { signal }),
+    ...(onCheck === undefined ? {} : { onCheck }),
+  };
 }
 
 /** An answer that ended by itself, whole: never one that timed out, was cut or never started. */

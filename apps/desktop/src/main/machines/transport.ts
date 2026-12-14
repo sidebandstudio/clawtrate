@@ -10,6 +10,7 @@ import { isAbsolute, join } from "node:path";
 
 import {
   ANSWER_LIMIT_BYTES,
+  CHECK_WAIT_MS,
   FORWARD_HOST,
   isSocketPath,
   PEERS_LIMIT_BYTES,
@@ -25,6 +26,7 @@ import {
   type StopSignal,
   type Transport,
 } from "@clawtrate/machines";
+import { tailscaleCheck } from "./tailscale-check.ts";
 
 export interface MachineTransportOptions {
   /** The environment the app was started with: its `PATH` finds the programs, and `ssh` gets all of it. */
@@ -202,13 +204,17 @@ function throwIfAborted(signal: StopSignal | undefined): void {
   if (signal?.aborted) throw abortReason(signal);
 }
 
-/** Starts `file` with `args` as they are, no shell; keeps `limit` bytes of each stream. */
+/**
+ * Starts `file` with `args` as they are, no shell; keeps `limit` bytes of each stream. `onCheck`
+ * hears each new link Tailscale SSH's check banner gives on its `stderr`.
+ */
 function start(
   file: string,
   args: readonly string[],
   env: NodeJS.ProcessEnv,
   input: string | undefined,
   limit: number,
+  onCheck?: (link: string) => void,
 ): Started {
   let child: ChildProcess;
   try {
@@ -235,7 +241,7 @@ function start(
     await ended;
     clearTimeout(hard);
   };
-  const kept = (stream: NodeJS.ReadableStream | null) => {
+  const kept = (stream: NodeJS.ReadableStream | null, heard?: () => void) => {
     const chunks: Buffer[] = [];
     let bytes = 0;
     stream?.on("data", (chunk: Buffer) => {
@@ -250,11 +256,22 @@ function start(
       }
       chunks.push(chunk);
       bytes += chunk.length;
+      heard?.();
     });
     return () => Buffer.concat(chunks).toString("utf8");
   };
+  let asked: string | null = null;
   const stdout = kept(child.stdout);
-  const stderr = kept(child.stderr);
+  const stderr = kept(
+    child.stderr,
+    onCheck &&
+      (() => {
+        const link = tailscaleCheck(stderr());
+        if (link === null || link === asked) return;
+        asked = link;
+        onCheck(link);
+      }),
+  );
   const ended = new Promise<Outcome>((resolve) => {
     child.once("error", (error: NodeJS.ErrnoException) => {
       // A program that never started may never close.
@@ -290,10 +307,19 @@ async function callProgram(
   input?: string,
   limit = ANSWER_LIMIT_BYTES,
 ): Promise<Outcome> {
-  const { signal } = call;
+  const { signal, onCheck } = call;
   throwIfAborted(signal);
-  const run = start(file, args, env, input, limit);
-  const timer = setTimeout(() => void run.end("timedOut"), call.timeoutMs);
+  const timedOut = () => void run.end("timedOut");
+  // A check Tailscale asks for gives the person the check's own wait, from when it asked.
+  const checked =
+    onCheck &&
+    ((link: string) => {
+      clearTimeout(timer);
+      timer = setTimeout(timedOut, CHECK_WAIT_MS);
+      onCheck(link);
+    });
+  const run = start(file, args, env, input, limit, checked);
+  let timer = setTimeout(timedOut, call.timeoutMs);
   const abort = () => void run.end("aborted");
   signal?.addEventListener("abort", abort, { once: true });
   try {
@@ -320,8 +346,14 @@ async function holdForward(
   env: NodeJS.ProcessEnv,
   call: CallOptions,
 ): Promise<Forward | ForwardFailed> {
-  const { signal } = call;
-  const deadline = Date.now() + call.timeoutMs;
+  const { signal, onCheck } = call;
+  let deadline = Date.now() + call.timeoutMs;
+  const checked =
+    onCheck &&
+    ((link: string) => {
+      deadline = Date.now() + CHECK_WAIT_MS;
+      onCheck(link);
+    });
   const failed = (answer: Answer = notStarted()): ForwardFailed => ({
     state: "forward-failed",
     answer: answerOf(answer),
@@ -350,7 +382,7 @@ async function holdForward(
       "--",
       name,
     ];
-    const run = start("ssh", args, env, undefined, ANSWER_LIMIT_BYTES);
+    const run = start("ssh", args, env, undefined, ANSWER_LIMIT_BYTES, checked);
     for (;;) {
       if (signal?.aborted) {
         await run.end("aborted");

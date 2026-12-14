@@ -187,6 +187,11 @@ export type MachinesRuntime = OtherComputerRuntime & {
   readonly closed: boolean;
   /** Ends what runs on a machine and closes its forward, for good: before the app quits. */
   close(): Promise<void>;
+  /**
+   * The page of the Tailscale check the try under way waits on, for the main process to check and
+   * open when the person asks; null when none waits. Never shown, kept or logged.
+   */
+  checkLink(): string | null;
 };
 
 /**
@@ -309,6 +314,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   let mismatch: ConnectionError | null = null;
   /** Counts each stop of the reconnect, so a try waiting for the fence knows it was stopped. */
   let retryStops = 0;
+  /**
+   * Tailscale holds the try under way for a check in the browser (its page, held here only for that
+   * try), or the last try ended with one unanswered. The next try, a switch or a quit retires it.
+   */
+  let check: { link: string } | "ended" | null = null;
   /** The ids of the codes made here for a phone, and of the phones that joined with them. */
   const phoneCodes = new Set<string>();
   const phonesJoined = new Set<string>();
@@ -336,6 +346,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         : {
             kept: kept && { name: kept.name, current: kept.current, revoked, removal },
             run,
+            ...(check === null ? {} : { check: check === "ended" ? check : ("waiting" as const) }),
           };
     if (!using()) {
       const state = savedOver(computers.client.state, false);
@@ -625,7 +636,27 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     why: "add" | "again" | "auto" | "remove",
   ): Promise<MachineResult | null> => {
     if (closed) throw new Error("Closed.");
-    const made = await connect(transport, name, { signal });
+    if (check !== null) {
+      check = null;
+      refresh();
+    }
+    let made: ConnectResult | undefined;
+    try {
+      made = await connect(transport, name, {
+        signal,
+        onCheck: (page) => {
+          if (signal.aborted) return;
+          check = { link: page };
+          refresh();
+        },
+      });
+    } finally {
+      // The try's page ends with it: one left unanswered is said as ended, until the next try.
+      if (check !== null) {
+        check = made === undefined || made.state === "connected" || signal.aborted ? null : "ended";
+        refresh();
+      }
+    }
     if (made.state !== "connected") return made;
     // Nothing kept refers to `made`, which holds the code: only these.
     const { socketPath, engineId, ended } = made;
@@ -875,6 +906,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       forward = null;
       carried = null;
       mismatch = null;
+      check = null;
       attempt = 0;
       if (kept?.current) await keep({ ...kept, current: false });
       was?.stop();
@@ -892,6 +924,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       client = null;
       forward = null;
       carried = null;
+      check = null;
       revoked = false;
       removal = null;
       run = null;
@@ -1104,6 +1137,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         attempt = 0;
         waitSince = Date.now();
         mismatch = null;
+        check = null;
         client = deviceClient(kept.device, "");
         switched();
         return true;
@@ -1115,6 +1149,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       return closed;
     },
     paired: () => computers.paired(),
+    checkLink: () => (check === null || check === "ended" ? null : check.link),
     devicesOn: () => (using() ? { client: client!, self: kept!.device.id } : computers.devicesOn()),
     async close() {
       closed = true;

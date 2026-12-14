@@ -47,6 +47,9 @@ const fakeBox = (): SecretBox => ({
     Buffer.from(Buffer.from(data).map((byte) => byte ^ 0x5a)).toString("utf8"),
 });
 
+/** Machine commands open no page in these tests. */
+const noOpen = async () => {};
+
 const botNames = (state: ClawtrateState) => state.bots.map((bot) => bot.name).sort();
 
 /** This Mac's engine, as the app runs it, with one bot. */
@@ -772,9 +775,9 @@ describe("a machine reached over SSH", () => {
 
     delete say.remove;
     const before = fake.calls.length;
-    expect(await answerMachineCommand({ type: "machineRemove" }, runtime, () => true)).toEqual(
-      REMOVED,
-    );
+    expect(
+      await answerMachineCommand({ type: "machineRemove" }, runtime, () => true, noOpen),
+    ).toEqual(REMOVED);
     expect(fake.calls.slice(before)).toEqual(["tunnel-off", "uninstall", "status", "remove"]);
     expect(fake.codes).toHaveLength(1);
     expect(keptOf(runtime)).toBeNull();
@@ -797,7 +800,7 @@ describe("a machine reached over SSH", () => {
 
   it("only forgets the machine here: Clawtrate and this Mac's session stay there", async () => {
     const { box, fake, path, runtime } = await inUse();
-    await answerMachineCommand({ type: "machineForget" }, runtime, () => true);
+    await answerMachineCommand({ type: "machineForget" }, runtime, () => true, noOpen);
     expect(fake.calls.at(-1)).toBe("close");
     expect(fake.calls).not.toContain("tunnel-off");
     expect(await box.devices()).toHaveLength(1);
@@ -811,7 +814,12 @@ describe("a machine reached over SSH", () => {
     await runtime.useMachine("this");
     const run = runtime.client.state.connection.machine?.run;
     const removing = runtime.remove();
-    await answerMachineCommand({ type: "machineUse", computer: "machine" }, runtime, () => true);
+    await answerMachineCommand(
+      { type: "machineUse", computer: "machine" },
+      runtime,
+      () => true,
+      noOpen,
+    );
     expect(keptOf(runtime)).toMatchObject({ name: "box", current: false });
     expect(runtime.client.state.connection.machine?.run).toBe(run);
     expect(await removing).toEqual(REMOVED);
@@ -820,12 +828,22 @@ describe("a machine reached over SSH", () => {
 
   it("closes the forward on a switch to this Mac, and on quit; then refuses every machine command", async () => {
     const { fake, runtime } = await inUse();
-    await answerMachineCommand({ type: "machineUse", computer: "this" }, runtime, () => true);
+    await answerMachineCommand(
+      { type: "machineUse", computer: "this" },
+      runtime,
+      () => true,
+      noOpen,
+    );
     expect(fake.calls.at(-1)).toBe("close");
     expect(botNames(runtime.client.state)).toEqual(["Mia"]);
     expect(keptOf(runtime)).toMatchObject({ name: "box", current: false });
 
-    await answerMachineCommand({ type: "machineUse", computer: "machine" }, runtime, () => true);
+    await answerMachineCommand(
+      { type: "machineUse", computer: "machine" },
+      runtime,
+      () => true,
+      noOpen,
+    );
     await onMachine(runtime);
     expect(forwardsOf(fake)).toBe(2);
     await runtime.close();
@@ -833,7 +851,7 @@ describe("a machine reached over SSH", () => {
 
     const calls = fake.calls.length;
     const ask = (command: Parameters<typeof answerMachineCommand>[0]) =>
-      answerMachineCommand(command, runtime, () => true);
+      answerMachineCommand(command, runtime, () => true, noOpen);
     expect(await ask({ type: "machinesFound" })).toEqual([]);
     expect(await ask({ type: "machineAdd", name: "box" })).toBeUndefined();
     expect(await ask({ type: "machineRemove" })).toEqual({
@@ -919,7 +937,7 @@ describe("a machine reached over SSH", () => {
       return paired! as PairedDevice;
     };
     const removes = (runtime: Awaited<ReturnType<typeof app>>, deviceId: string) =>
-      answerMachineCommand({ type: "machinePhoneRemove", deviceId }, runtime, () => true);
+      answerMachineCommand({ type: "machinePhoneRemove", deviceId }, runtime, () => true, noOpen);
 
     it("says the phone that joined with the code on screen, through the machine's own connection, and Remove takes that phone alone", async () => {
       const { box, fake, runtime } = await inUse();

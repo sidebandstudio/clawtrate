@@ -54,6 +54,12 @@ export type KeptMachineState = {
 export type MachineState = {
   kept: KeptMachineState | null;
   run: MachineRun | null;
+  /**
+   * Tailscale holds the try under way for a check the person makes in the browser (`waiting`), or
+   * the last try ended with that check unanswered (`ended`) until the next try. Its page stays with
+   * the desktop host, which opens it on `machineVerify`.
+   */
+  check?: "waiting" | "ended";
 };
 
 /** The longest name a machine command takes: `user@host` at its longest. */

@@ -1065,6 +1065,7 @@ const connection = object<ConnectionState>()({
       status: ENUM,
       results: json(MAX_MACHINE_RESULTS_CHARS),
     }),
+    check: ENUM,
   }),
   sendLimits: object<SendLimits>()({
     imageBytes: NUMBER,

@@ -45,16 +45,16 @@ export const EXPIRES_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 export async function connect(
   transport: Transport,
   name: string,
-  options: { signal?: StopSignal } = {},
+  options: { signal?: StopSignal; onCheck?: (link: string) => void } = {},
 ): Promise<ConnectResult> {
-  const { signal } = options;
+  const { signal, onCheck } = options;
   const box = boxNamed(transport, name);
   if (box === null) return { state: "bad-name" };
   stopIfAborted(signal);
 
   const status = await box.run(
     scriptCommand(STATUS_SCRIPT, []),
-    callOptions(STATUS_TIMEOUT_MS, signal),
+    callOptions(STATUS_TIMEOUT_MS, signal, onCheck),
   );
   if (noProgram(status)) return { state: "not-installed" };
   if (!isWhole(status) || status.code === 255) return { state: "connect-failed", at: "status" };
@@ -69,7 +69,7 @@ export async function connect(
   const version = typeof said.version === "string" && isVersion(said.version) ? said.version : null;
 
   // The forward first: a code is made only for a connection that is there to use it.
-  const forward = await box.forward(enginePort, callOptions(FORWARD_TIMEOUT_MS, signal));
+  const forward = await box.forward(enginePort, callOptions(FORWARD_TIMEOUT_MS, signal, onCheck));
   if (forward.state !== "forwarded") return { state: "connect-failed", at: "forward" };
 
   // Set once `ended` settles, either way: a forward that ended is never handed on.
@@ -91,7 +91,7 @@ export async function connect(
     // Raced against the forward's end. A pairing command left running when the forward ends is
     // still handled by the race, and its code is dropped.
     const pair = await Promise.race([
-      box.run(scriptCommand(PAIR_SCRIPT, []), callOptions(PAIR_TIMEOUT_MS, signal)),
+      box.run(scriptCommand(PAIR_SCRIPT, []), callOptions(PAIR_TIMEOUT_MS, signal, onCheck)),
       ended,
     ]);
     if (pair === null || dropped) return { state: "connect-failed", at: "forward" };
