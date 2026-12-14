@@ -5575,7 +5575,7 @@ describe("the iOS app", () => {
           tap({ id: "bot-routines" }),
           waitFor({ id: "routines-screen" }),
         ]);
-        await open("task-rename", [
+        await steps("frame-task-rename", [
           tap({ id: "back" }),
           waitFor(tasksPage),
           waitFor(task),
@@ -5583,6 +5583,9 @@ describe("the iOS app", () => {
           tap("Rename"),
           waitFor({ id: "rename-field" }),
         ]);
+        // On the folded Duo the field starts below the foot of the clock and connection mark.
+        await viewport("rename-sheet", "rename-frame", "rename-field", 16);
+        await take("task-rename");
         await steps("frame-select-text", [
           tap({ id: "rename-cancel" }),
           ...tapUntilShown(task, { id: "transcript" }, "Open the frame check task"),

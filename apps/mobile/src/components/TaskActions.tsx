@@ -47,7 +47,7 @@ import {
   type AccessibilityActionEvent,
   type AccessibilityActionInfo,
 } from "react-native";
-import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
+import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
 import { canWrite } from "../../../../packages/ui/src/access.ts";
 import { engineMachine, rowTime } from "../../../../packages/ui/src/format.ts";
 import {
@@ -926,36 +926,38 @@ function RenameSheet({
       presentationStyle="pageSheet"
       onRequestClose={onCancel}
     >
-      <ScreenFrame top={false} style={{ flex: 1, backgroundColor: c.bg }}>
-        <ClockRow
-          testID="rename-header"
-          style={{
-            flexDirection: "row",
-            flexWrap: "wrap",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: S["space-2"],
-            padding: S["space-4"],
-          }}
-        >
-          <Button
-            testID="rename-cancel"
-            label={W.cancel}
-            variant="quiet"
-            style={{ minHeight: TOUCH.taskRow }}
-            onPress={onCancel}
-          />
-          <Txt size={TOUCH.bodyText} weight="strong" accessibilityRole="header">
-            {W.renameTitle}
-          </Txt>
-          <Button
-            testID="rename-save"
-            label={W.save}
-            variant="primary"
-            style={{ minHeight: TOUCH.taskRow }}
-            onPress={save}
-          />
-        </ClockRow>
+      <ScreenFrame testID="rename-frame" top={false} style={{ flex: 1, backgroundColor: c.bg }}>
+        <ScreenScrollHeader bodyID="rename-sheet">
+          <ClockRow
+            testID="rename-header"
+            style={{
+              flexDirection: "row",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: S["space-2"],
+              padding: S["space-4"],
+            }}
+          >
+            <Button
+              testID="rename-cancel"
+              label={W.cancel}
+              variant="quiet"
+              style={{ minHeight: TOUCH.taskRow }}
+              onPress={onCancel}
+            />
+            <Txt size={TOUCH.bodyText} weight="strong" accessibilityRole="header">
+              {W.renameTitle}
+            </Txt>
+            <Button
+              testID="rename-save"
+              label={W.save}
+              variant="primary"
+              style={{ minHeight: TOUCH.taskRow }}
+              onPress={save}
+            />
+          </ClockRow>
+        </ScreenScrollHeader>
         <View testID="rename-sheet" style={{ paddingHorizontal: S["space-4"], gap: S["space-2"] }}>
           <Txt size={S["text-sm"]} color="text-faint">
             {W.name}
