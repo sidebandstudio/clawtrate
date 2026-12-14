@@ -226,6 +226,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec vitest run apps/desktop/test/update/mac-inspection.test.ts
+      # The iPhone notification extension's Swift opens what the engine's own sealBrief made.
+      - run: pnpm exec vitest run apps/mobile/test/brief-open.test.ts
       # A settings file another account owns, for the settings reader's owner check: made only on
       # a discarded GitHub-hosted runner, where sudo needs no password. The test only reads it.
       - if: runner.environment == 'github-hosted'

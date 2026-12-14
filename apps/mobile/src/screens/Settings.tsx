@@ -51,6 +51,7 @@ import {
 } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
+import { FastModeRow } from "../components/FastModeRow.tsx";
 import MARK from "../../assets/logo-mark.png";
 import { Access } from "../components/Access.tsx";
 import { BackIcon, CheckIcon, CloseIcon, CopyIcon } from "../components/icons.tsx";
@@ -132,7 +133,10 @@ function NotificationsGroup({ push }: { push: Push }) {
   return (
     <SettingsGroup>
       {permission === "granted" ? (
-        <SettingsRow label={NOTIFICATIONS} value="On" testID="notifications" />
+        <>
+          <SettingsRow label={NOTIFICATIONS} value="On" testID="notifications" />
+          {push.showWords && <ShowWordsRow showWords={push.showWords} />}
+        </>
       ) : (
         <SettingsRow
           label={NOTIFICATIONS}
@@ -143,6 +147,25 @@ function NotificationsGroup({ push }: { push: Push }) {
         />
       )}
     </SettingsGroup>
+  );
+}
+
+function ShowWordsRow({ showWords }: { showWords: NonNullable<Push["showWords"]> }) {
+  const on = useSyncExternalStore(showWords.on.subscribe, showWords.on.get);
+  return (
+    <>
+      <SettingsDivider />
+      <View style={{ paddingHorizontal: S["space-4"], paddingVertical: 4 }}>
+        <FastModeRow
+          id="notifications-words"
+          label="Show what bots say"
+          on={on}
+          line="Shows the first words of a bot's reply. Only this phone can read them."
+          disabled={false}
+          onSwitch={showWords.set}
+        />
+      </View>
+    </>
   );
 }
 
