@@ -9,7 +9,8 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 import { stopChild } from "../e2e/global-setup.ts";
 import { solidPng } from "../packages/core/test/sent-attachments-rows.ts";
 import { NOTE_OPEN } from "../packages/engine/src/situation.ts";
-import { fromBotText } from "../packages/engine/src/tools/record.ts";
+import { briefTurnText } from "../packages/engine/src/turns/handoff.ts";
+import { briefWords } from "./brief-words.ts";
 import { CODER_LINK, MADE_JOB, startGapsEngine, type GapsEngine } from "./gaps-engine.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { seedArchive, seedDelete, seedBot, seedCommand } from "./seed.ts";
@@ -259,10 +260,18 @@ test.describe("a message to another bot", () => {
       "aria-label",
       "Messaged Turnstone. Sent.",
     );
-    // The other bot's agent was given the words, in a task the call started: as the engine
-    // gives another bot's message, named as Sanderling's, which the sender's own text never is.
-    const forwarded = fromBotText("Sanderling", "the shed key under the pot");
-    await expect.poll(() => own.turns.some((turn) => turn.text === forwarded)).toBe(true);
+    // The other bot's agent was given the words, in a task the call started: as Sanderling's
+    // brief, in a handoff of its own, which the sender's own text never is.
+    await expect
+      .poll(() =>
+        own.turns.some(
+          (turn) =>
+            turn.text === briefTurnText &&
+            briefWords(turn) === "the shed key under the pot" &&
+            turn.context?.includes("The bot Sanderling started this task for you") === true,
+        ),
+      )
+      .toBe(true);
 
     await page.reload();
     await botRow(page, "Sanderling").click();

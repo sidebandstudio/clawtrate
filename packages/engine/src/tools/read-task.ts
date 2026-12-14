@@ -20,8 +20,9 @@ export const readTask = defineTool({
   name: "read_task",
   description:
     "Reads a task: the one you are in when task_id is left out, one of your own, one you started " +
-    "with start_task or message_bot, or one the person linked in a message of the task you are " +
-    "in, while that message is there. Returns " +
+    "with start_task or message_bot, the task another bot's message_bot call started the one you " +
+    "are in from, or one the person linked in a message of the task you are in, while that " +
+    "message is there. Returns " +
     `JSON: its id, title and status, and up to its last ${READ_TASK_MESSAGES} messages, oldest ` +
     "first (a message still waiting, or one that could not be started, is not shown), each " +
     "with its role (person, bot or system), its text and when it was sent in " +
@@ -48,7 +49,9 @@ export const readTask = defineTool({
     const { botId, taskId } = context;
     const id = asked ?? taskId;
     const task = context.record.view((state) => state.task(id));
-    const mine = task?.botId === botId || task?.startedBy?.botId === botId;
+    // The task the one it is in was started from, by its record: no other of that bot's.
+    const startedFrom = context.record.view((state) => state.task(taskId)?.startedBy?.taskId);
+    const mine = task?.botId === botId || task?.startedBy?.botId === botId || startedFrom === id;
     // Read from the record at each call, never from what the agent was told.
     if (!mine) {
       // What has become of the link, as the message shows it.
