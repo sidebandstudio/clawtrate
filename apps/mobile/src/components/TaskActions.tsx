@@ -16,6 +16,7 @@
 
 import {
   ACTIVE_RUN_MESSAGE,
+  CONNECTION_CHANGED_AFTER_SEND,
   createStore,
   gatewayStamp,
   sameStamp,
@@ -63,6 +64,7 @@ import {
   type ArchivedMenuItem,
   type TaskQuestion,
 } from "../../../../packages/ui/src/task-menu.ts";
+import { unconfirmed } from "../../../../packages/ui/src/task-model.ts";
 import { forgetDeletedTask } from "../deleted-task.ts";
 import { draftKey } from "../drafts.ts";
 import { TaskVisit, useOpenedOn } from "../gateway-read.ts";
@@ -181,6 +183,7 @@ export function useTaskActions({
 }) {
   const { send, redact, drafts, questions, attached, client } = useRuntime();
   const { scheme } = useTheme();
+  const engine = state.connection.engine === true;
   const writes = canWrite(state.connection);
   const liveWrite = state.connection.status === "connected" && state.connection.canWrite;
   // The gateway this list was opened on: its sheets act there and nowhere else.
@@ -415,6 +418,22 @@ export function useTaskActions({
     });
   };
 
+  const pin = (task: Task, pinned: boolean, at: GatewayStamp) =>
+    void (async () => {
+      try {
+        await send({ type: "pinTask", key: task.key, pinned, stamp: at });
+        say(pinned ? TASK_SAID.pinned(task.title) : TASK_SAID.unpinned(task.title));
+      } catch (failure) {
+        const text =
+          failure instanceof Error &&
+          (failure.name === "OutcomeUnknownError" ||
+            failure.message === CONNECTION_CHANGED_AFTER_SEND)
+            ? unconfirmed(engineMachine(client.store.get().connection))
+            : `Couldn't ${TASK_FAILED.pin(pinned)}. ${refusalWords(failure, redact)}`;
+        tell({ text, tone: "danger" });
+      }
+    })();
+
   const visit = useContext(TaskVisit);
   const mark = (task: Task, unread: boolean, at: GatewayStamp) =>
     void run(TASK_FAILED.mark(unread), async () => {
@@ -633,7 +652,13 @@ export function useTaskActions({
     await copyTaskLink(task, at.gatewayId, redact);
   };
 
-  const choose = (action: HeldTaskAction, held: HeldTask, unread: boolean, at: GatewayStamp) => {
+  const choose = (
+    action: HeldTaskAction,
+    held: HeldTask,
+    unread: boolean,
+    pinned: boolean,
+    at: GatewayStamp,
+  ) => {
     if (action === "copy") return void copy(held, at);
     if (action === "beside") {
       const why = notHere(at, false);
@@ -651,6 +676,8 @@ export function useTaskActions({
         return setRenaming({ task, held, at });
       case "regenerate":
         return void regenerate(held, at);
+      case "pin":
+        return pin(task, !pinned, at);
       case "mark":
         return mark(task, !unread, at);
       case "archive":
@@ -662,12 +689,13 @@ export function useTaskActions({
 
   /** A listed task's row: held, its sheet; with VoiceOver, the same choices as actions. */
   const row = (task: Task, unread: boolean): HeldRow => {
-    const actions = heldTaskActions(task, writes, liveWrite, tasks);
+    const actions = heldTaskActions(task, writes, liveWrite, tasks, engine);
     if (onOpenBeside && task.key !== openKey) actions.unshift("beside");
     // Nothing to offer while the list isn't the opened gateway's, or a delete of it is out.
     if (actions.length === 0 || !here || busy.has(task.key)) return {};
     const at = opened;
     const held = heldListed(task);
+    const pinned = task.pinned === true;
     const working = regenerating(task);
     const spokenActions = working ? actions.filter((action) => action !== "regenerate") : actions;
     return {
@@ -682,7 +710,7 @@ export function useTaskActions({
         if (why) return tell({ text: why, tone: "danger" });
         showSheet(taskSheet(task, actions, unread, working), (index) => {
           const action = actions[index];
-          if (action) choose(action, held, unread, at);
+          if (action) choose(action, held, unread, pinned, at);
         });
       },
       accessibilityActions: spokenActions.map((action) => ({
@@ -691,7 +719,7 @@ export function useTaskActions({
       })),
       onAccessibilityAction: ({ nativeEvent }) => {
         const action = spokenActions.find((each) => each === nativeEvent.actionName);
-        if (action) choose(action, held, unread, at);
+        if (action) choose(action, held, unread, pinned, at);
       },
     };
   };
@@ -700,7 +728,7 @@ export function useTaskActions({
   const swipe = (task: Task, done: () => void): SwipeAction[] =>
     here &&
     !busy.has(task.key) &&
-    heldTaskActions(task, writes, liveWrite, tasks).includes("archive")
+    heldTaskActions(task, writes, liveWrite, tasks, engine).includes("archive")
       ? [
           {
             testID: `swipe-archive-${redact(task.key)}`,
@@ -708,7 +736,7 @@ export function useTaskActions({
             tone: "accent",
             onPress: () => {
               done();
-              choose("archive", heldListed(task), false, opened);
+              choose("archive", heldListed(task), false, task.pinned === true, opened);
             },
           },
         ]

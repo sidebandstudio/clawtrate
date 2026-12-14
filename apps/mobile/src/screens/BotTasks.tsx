@@ -13,6 +13,7 @@ import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { Avatar } from "../components/Avatar.tsx";
+import { PinIcon } from "../components/icons.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import { TaskTitleRow } from "../components/PriorityRow.tsx";
 import { StateMark } from "../components/StateMark.tsx";
@@ -206,6 +207,11 @@ export function BotTasks({
           } as const;
           const waiting = row.state === "waiting";
           const name = <Name {...nameProps}>{title}</Name>;
+          const pin = row.task.pinned ? (
+            <View testID={`task-pin-${key}`} collapsable={false}>
+              <PinIcon size={14} color={c["text-faint"]} />
+            </View>
+          ) : null;
           const time = row.time ? (
             <Txt
               testID={`task-time-${key}`}
@@ -219,6 +225,14 @@ export function BotTasks({
             >
               {row.time}
             </Txt>
+          ) : null;
+          const waitingRow = waiting ? (
+            <NameValueRow
+              label={title}
+              labelProps={nameProps}
+              state={{ label: actionWords.PHRASES.waitingForYou, tone: "connecting" }}
+              valueProps={{ color: "warn" }}
+            />
           ) : null;
           const swipe = actions.swipe(row.task, () => setSwiped(null));
           const drawn = (
@@ -271,21 +285,34 @@ export function BotTasks({
               <View style={{ flex: 1, gap: 2 }}>
                 {waiting ? (
                   <>
-                    <NameValueRow
-                      label={title}
-                      labelProps={nameProps}
-                      state={{ label: actionWords.PHRASES.waitingForYou, tone: "connecting" }}
-                      valueProps={{ color: "warn" }}
-                    />
+                    {pin ? (
+                      <View
+                        style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}
+                      >
+                        {pin}
+                        <View style={{ flex: 1 }}>{waitingRow}</View>
+                      </View>
+                    ) : (
+                      waitingRow
+                    )}
                     {time}
                   </>
                 ) : stack ? (
                   <>
-                    {name}
+                    {pin ? (
+                      <View
+                        style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}
+                      >
+                        {pin}
+                        <View style={{ flex: 1 }}>{name}</View>
+                      </View>
+                    ) : (
+                      name
+                    )}
                     {time}
                   </>
                 ) : (
-                  <TaskTitleRow name={name} time={time} gap={S["space-3"]} />
+                  <TaskTitleRow name={name} pin={pin} time={time} gap={S["space-3"]} />
                 )}
                 {row.draft && (
                   <Txt color="text-muted" size={S["text-md"]} numberOfLines={1}>
