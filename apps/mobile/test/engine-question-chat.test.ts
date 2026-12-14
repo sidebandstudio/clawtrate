@@ -460,11 +460,27 @@ describe("a bot's question card in a chat on the engine", () => {
       node.findAll((each) => each.type === ("Text" as never)).map((each) => each.children.join(""));
     expect(text(one(renderer, "approval-title"))).toEqual(["Run a command"]);
     expect(text(one(renderer, "approval-call"))).toEqual([command]);
+    expect(all(renderer, "approval-reason")).toHaveLength(0);
     await press(one(renderer, "approval-approve"));
     await settle(() => transcript().approvals[0]?.status === "allowed");
     const folded = one(renderer, "approval-folded");
     expect(folded.props.accessibilityLabel).toBe(`Allowed once. Run a command. ${command}`);
     expect(text(folded)).toEqual(["Allowed once", "Run a command", command]);
+  });
+
+  it("F-721: a Codex approval keeps the reason it gave, one line under the command", async () => {
+    const command = "curl -O https://example.com/receipts.zip";
+    const reason = "Needs network access to fetch the receipts.";
+    const { renderer } = await asked([
+      {
+        ...approval("accept")[0]!,
+        prompt: `${reason}\n${command}`,
+        action: { kind: "command", command, reason },
+      } as ScriptStep,
+    ]);
+    expect(textOf(one(renderer, "approval-title"))).toBe("Run a command");
+    expect(textOf(one(renderer, "approval-call"))).toBe(command);
+    expect(textOf(one(renderer, "approval-reason"))).toBe(reason);
   });
 
   it("a hold on a message above the card offers the message's actions, no Reply, and leaves the card as it is", async () => {

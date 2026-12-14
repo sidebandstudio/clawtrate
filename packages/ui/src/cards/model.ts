@@ -118,6 +118,8 @@ export type ApprovalView = {
   };
   /** Who is asking, when it is not the task's own bot. */
   askerLine: string | null;
+  /** Why the agent says it asks, under the call, when it gave a reason. */
+  reason: string | null;
   warnings: string[];
   /** The exact text decided on, and its label. */
   exact: { label: string; text: string } | null;
@@ -255,6 +257,7 @@ export function approvalView(
     title,
     summary,
     askerLine,
+    reason: (headline && card.action?.reason) || null,
     warnings: approvalWarnings(card),
     exact,
     argv,

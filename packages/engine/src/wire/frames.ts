@@ -607,6 +607,8 @@ export interface RequestAction {
   command?: string;
   paths?: string[];
   tool?: string;
+  /** Why the agent says it asks, in its own words, when it gave a reason. */
+  reason?: string;
 }
 
 export interface AgentRequest {

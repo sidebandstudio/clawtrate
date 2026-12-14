@@ -38,6 +38,18 @@ describe("F-721: the desktop's approval card on the engine", () => {
     expect(files.exact).toEqual({ label: "Files", text: "/work/a.md\n/work/b.md" });
   });
 
+  it("puts the reason the agent gave under the call, and no line without one", () => {
+    const command = "curl -O https://example.com/receipts.zip";
+    const reason = "Needs network access to fetch the receipts.";
+    const asked = card(`${reason}\n${command}`, { kind: "command", command, reason });
+    expect(approvalView(asked, [], ada, "this Mac")).toMatchObject({
+      title: "Ada wants to run a command",
+      summary: { code: command },
+      reason,
+    });
+    expect(approvalView(card(command, { kind: "command", command }), [], ada).reason).toBeNull();
+  });
+
   it("reads a request without an action as before", () => {
     const view = approvalView(card("rm -rf ~/Downloads/old-receipts"), [], ada, "this Mac");
     expect(view.title).toBe("Ada asks for approval");

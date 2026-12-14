@@ -70,6 +70,9 @@ function fileChange(paths: readonly string[] = []): RequestAction {
   const shown = paths.flatMap((path) => shownPath(path) ?? []);
   return shown.length > 0 ? { kind: "file_change", paths: shown } : { kind: "file_change" };
 }
+/** The action with the reason Codex gave for it, when it gave one. */
+const because = (action: RequestAction, reason: string | null | undefined): RequestAction =>
+  reason?.trim() ? { ...action, reason: reason.trim() } : action;
 
 /**
  * The reply that refuses a request, without asking, when it would change one of the bot's own
@@ -249,7 +252,10 @@ export function describeAsk(
       const options = grantsOwn(p.grantRoot)
         ? APPROVAL_OPTIONS.filter(notForSession)
         : APPROVAL_OPTIONS;
-      const action = files ? fileChange(changed?.(p.itemId)) : command(p.command);
+      const action = because(
+        files ? fileChange(changed?.(p.itemId)) : command(p.command),
+        p.reason,
+      );
       return {
         codexTurnId: p.turnId,
         parts: [approval(lines(p.reason, what) || "Run a command", options, action)],
@@ -344,7 +350,10 @@ export function describeAsk(
       const options = grantsOwn(p.grantRoot)
         ? LEGACY_OPTIONS.filter(notForSession)
         : LEGACY_OPTIONS;
-      const action = exec ? command(what) : fileChange(Object.keys(p.fileChanges));
+      const action = because(
+        exec ? command(what) : fileChange(Object.keys(p.fileChanges)),
+        p.reason,
+      );
       return {
         codexTurnId: null,
         parts: [approval(lines(p.reason, what) || "Allow this", options, action)],

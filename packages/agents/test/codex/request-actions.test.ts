@@ -47,6 +47,34 @@ describe("F-721: what a Codex approval asks to do", () => {
     ).toEqual({ kind: "file_change", paths: ["/work/a.md", "/work/b.md"] });
   });
 
+  it("keeps the reason Codex gives for a command or a change", () => {
+    const reason = "Needs network access to fetch the receipts.";
+    const command = "curl -O https://example.com/receipts.zip";
+    expect(
+      actionOf("item/commandExecution/requestApproval", {
+        ...ids,
+        command,
+        reason: ` ${reason}\n`,
+      }),
+    ).toEqual({ kind: "command", command, reason });
+    expect(
+      actionOf("item/fileChange/requestApproval", { ...ids, reason }, () => ["/work/a.md"]),
+    ).toEqual({ kind: "file_change", paths: ["/work/a.md"], reason });
+    expect(
+      actionOf("execCommandApproval", {
+        conversationId: "t",
+        callId: "c",
+        command: ["ls"],
+        cwd: "/work",
+        reason,
+      }),
+    ).toEqual({ kind: "command", command: "ls", reason });
+    // A blank reason is none.
+    expect(
+      actionOf("item/commandExecution/requestApproval", { ...ids, command, reason: " " }),
+    ).toEqual({ kind: "command", command });
+  });
+
   it("is more access, or a tool server's tool, and nothing for any other ask", () => {
     const permissions = { network: { enabled: true }, fileSystem: null };
     expect(

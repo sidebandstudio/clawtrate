@@ -363,6 +363,8 @@ export interface RequestAction {
   readonly command?: string;
   readonly paths?: readonly string[];
   readonly tool?: string;
+  /** Why the program says it asks, in its own words: Codex gives one with a command or a change. */
+  readonly reason?: string;
 }
 
 export interface RequestEvent {

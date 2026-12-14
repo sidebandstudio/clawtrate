@@ -79,6 +79,8 @@ export type ApprovalAction = {
   command?: string;
   paths?: string[];
   tool?: string;
+  /** Why the agent says it asks, in its own words: one grey line under the call. */
+  reason?: string;
 };
 
 /**

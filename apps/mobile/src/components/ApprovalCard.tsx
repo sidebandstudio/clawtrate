@@ -96,6 +96,11 @@ export function ApprovalCard({
         {title}
       </Txt>
       {callText}
+      {card.action?.reason && (
+        <Txt testID="approval-reason" size={S["text-sm"]} color="text-muted">
+          {redact(card.action.reason)}
+        </Txt>
+      )}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
         {decisions.has("allow-once") && (
           <Button
