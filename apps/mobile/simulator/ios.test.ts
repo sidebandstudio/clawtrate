@@ -4323,7 +4323,7 @@ describe("the iOS app", () => {
                 ]);
               } else {
                 tapDuo(more);
-                await waitForDuoLabels(/^Tasks \(\d+\)$/, /^Task details$/);
+                await waitForDuoLabels(/^Other tasks \(\d+\)$/, /^Task details$/);
               }
               const tookPicture = await shoot(name, appearance);
               if (posture === "folded") {
