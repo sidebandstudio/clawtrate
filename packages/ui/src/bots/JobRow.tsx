@@ -61,18 +61,19 @@ export function JobRow({
   const [read, setRead] = useState<Read | null>(null);
   // The read the field opened on: its save is held to that job, never to one read since.
   const [editing, setEditing] = useState<Read | null>(null);
-  const [reads, setReads] = useState(0);
+  // The read a save was refused over: the row opens no field on it, and reads the job again.
+  const [stale, setStale] = useState<Read | null>(null);
   const at = connection.connectedAt;
   useEffect(() => {
     if (!visible || !online) return;
     return readBotJob(bridge, bot.id, ({ job, stamp }) =>
       setRead({ botId: bot.id, at, job, stamp }),
     );
-  }, [bridge, bot.id, at, visible, online, reads]);
+  }, [bridge, bot.id, at, visible, online, stale]);
   // A read counts for the bot and the connection it was made on.
   const shown = read?.botId === bot.id && read.at === at ? read : null;
   const open = editing?.botId === bot.id && editing.at === at ? editing : null;
-  const canEdit = canChangeJob(connection, info.readOnly) && shown !== null;
+  const canEdit = canChangeJob(connection, info.readOnly) && shown !== null && shown !== stale;
   const value = shown?.job ?? null;
   const scope = offerScope(shown?.stamp);
   const offer = useSetupOffer(scope, bot, value);
@@ -100,10 +101,12 @@ export function JobRow({
                     expected: jobDigest(open.job),
                   })
                   .catch((error: unknown) => {
+                    // The desktop's IPC puts its own words before the host's.
+                    if (!(error instanceof Error && error.message.endsWith(JOB_CHANGED)))
+                      throw error;
                     // The other edit stays: read it, so the field opens on it next time.
-                    if (error instanceof Error && error.message === JOB_CHANGED)
-                      setReads((n) => n + 1);
-                    throw error;
+                    setStale(shown);
+                    throw new Error(JOB_CHANGED);
                   });
                 // A first job is offered; an offer still standing follows the job's new text.
                 if (scope && offeredAfterSave(open.job, offer)) offerSetup(scope, bot, job);
