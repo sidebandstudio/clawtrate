@@ -1,4 +1,5 @@
 // Puts the engine together in its home: the record, the bots, the turns, the worker and the socket.
+import type { Writable } from "node:stream";
 import type { AgentAdapter } from "@clawtrate/agents";
 import { retryEffectHandlers } from "./turns/retry.ts";
 import { createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
@@ -33,7 +34,7 @@ import { subscriptionDeciders } from "./subscriptions/record.ts";
 import { checkMainTasks } from "./tasks/main.ts";
 import { createNamer, type Namer } from "./tasks/naming.ts";
 import { TOOLS_RULES } from "./tools/index.ts";
-import { createFileStore, sweepUnused } from "./tools/files.ts";
+import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
@@ -121,7 +122,10 @@ export interface StartEngineOptions {
    * this computer's loopback. Without it nothing is sent and nothing is kept to send.
    */
   pushUrl?: string;
-  /** Told a fixed line when something the engine does on its own fails, such as a notification. */
+  /**
+   * Told a fixed line when something the engine does on its own fails, such as a notification.
+   * Without it those lines go nowhere, but `FILE_NOT_REMOVED_LINE` goes to standard error.
+   */
   log?: (line: string) => void;
   /** `CLAWTRATE_ENGINE_PUSH_URL` was set but can't be used: `log` is told so once, at the start. */
   pushUnusable?: boolean;
@@ -179,6 +183,52 @@ const LAN_UNAVAILABLE_CALLERS = {
 
 const isObject = (value: unknown): boolean =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Each output with lines of a log still being written: how many, and the listener they share. */
+const writing = new WeakMap<Writable, { lines: number; drop(): void }>();
+
+/**
+ * A log that writes each line it is told to `out`. A write that fails, as one does once a pipe's
+ * reader has closed, is dropped, whether `out` throws it or reports it as its `error` after: one
+ * listener takes that report for every line still being written to `out`, by any log, and is on
+ * `out` only until then, so other writes to `out` fail as before. Nothing is written to an `out`
+ * already destroyed or failed.
+ */
+export const logTo =
+  (out: Writable) =>
+  (line: string): void => {
+    if (out.destroyed || out.errored !== null) return;
+    let these = writing.get(out);
+    if (these === undefined) {
+      const drop = (): void => void writing.delete(out);
+      these = { lines: 0, drop };
+      writing.set(out, these);
+      out.once("error", drop);
+    }
+    const shared = these;
+    shared.lines += 1;
+    const written = (): void => {
+      shared.lines -= 1;
+      if (shared.lines > 0 || writing.get(out) !== shared) return;
+      writing.delete(out);
+      out.off("error", shared.drop);
+    };
+    try {
+      // A failed write is reported after its callback, and `drop` takes the report.
+      out.write(`${line}\n`, (error) => {
+        if (!error) written();
+      });
+    } catch {
+      written();
+    }
+  };
+
+/**
+ * Where the store's line goes in an engine started without `log`: standard error, and only
+ * `FILE_NOT_REMOVED_LINE`, whatever it is handed. Through `logTo`, so a closed standard error never
+ * ends the engine, however many sweeps say it.
+ */
+const fileNotRemovedToStderr = (): void => logTo(process.stderr)(FILE_NOT_REMOVED_LINE);
 
 /** Starts the engine in `options.home` and resolves once its socket is listening. */
 export async function startEngine(options: StartEngineOptions): Promise<Engine> {
@@ -257,8 +307,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const resolveBot = createBotResolver({ record, botsRoot, rules });
     namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
     // The agents' tools, on the socket's listener; handed-over files and a person's are kept in
-    // one store in the home.
-    const files = createFileStore(folder);
+    // one store in the home. A file a sweep can't remove is told to `log`, or with none on standard
+    // error, never thrown from the record's listener or an upload's end.
+    const files = createFileStore(folder, { log: log ?? fileNotRemovedToStderr });
     tools = createToolEndpoint({ record, botsRoot, home: folder, files, clock });
     const held = record;
     uploads = createUploads({

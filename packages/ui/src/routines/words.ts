@@ -69,3 +69,10 @@ export function nextRunZoneWords(routine: Routine, now: number, on?: string): st
 export function omittedWords(omitted: number, on?: string): string {
   return `${on === undefined ? "The gateway" : atStart(on)} has ${omitted} more ${omitted === 1 ? "routine" : "routines"} than Clawtrate keeps.`;
 }
+
+/** The delete confirmation's last sentence (F-352). */
+export function deleteLastRunLine(routine: Routine, now: number): string {
+  return routine.lastRunAt === null
+    ? "It hasn't run yet."
+    : `Its last run was ${when(routine.lastRunAt, now, routine.schedule.tz ?? viewerZone()).replace(/ (\d{1,2}:\d{2}\s[AP]M)$/u, " at $1")}.`;
+}

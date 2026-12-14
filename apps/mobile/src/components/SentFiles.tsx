@@ -24,7 +24,7 @@ import { loadSentPicture } from "../sent-pictures.ts";
 import { S, useTheme, type Theme } from "../theme/index.ts";
 import { shownStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { CloseIcon, FileIcon } from "./icons.tsx";
-import { Button, Txt } from "./ui.tsx";
+import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
 import { useMachine } from "../machine.ts";
 
 /** A picture's frame, the desktop's: 70% of the row and at most 280 points wide, in its proportions. */
@@ -115,7 +115,13 @@ export function PictureViewer({
 }) {
   const { c } = useTheme();
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+    <Modal
+      supportedOrientations={SHEET_TURNS}
+      visible
+      transparent
+      animationType="fade"
+      onRequestClose={onClose}
+    >
       <ScreenFrame accessibilityViewIsModal testID="picture-viewer">
         <Pressable
           accessible={false}

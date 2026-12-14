@@ -6,8 +6,7 @@
 // too: the files a turn changed in the bot's folder, read through the engine. An engine asks one
 // question with one-line options, so several answers to one question, or several questions
 // (F-114), stay on core's in-memory gateway, and so do the run markers and the live refresh of a
-// task's files (F-321, F-448), which the engine's steps don't carry; those are the only iOS checks
-// of those rows.
+// task's files (F-321, F-448); those are the only iOS checks of those rows.
 
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -471,8 +470,7 @@ describe("several answers to a question, on a gateway (F-114)", () => {
 });
 
 // Still on core's in-memory gateway: the run markers and the live refresh of the list and an open
-// file come from a run's file-tool steps, which the engine's steps don't carry (`stepOf` sets no
-// `files`), so on the engine the phone shows neither; these are F-321's only iOS checks.
+// file come from a run's file-tool steps; these are F-321's only iOS checks.
 describe("a task's files on iPhone, on a gateway", () => {
   const note = {
     path: `notes/${SECRET}/trail.txt`,
@@ -995,16 +993,14 @@ describe("opening a task on the engine that waits for an answer", () => {
         (node) => isHost(node) && ["question-card", "question-folded"].includes(node.props.testID),
       ),
     );
-    const body = laidOutAbove(row);
     await act(async () => {
       scroller.props.onLayout(layout(0, 600));
       scroller.props.onContentSizeChange(390, 3_000);
-      body.props.onLayout(layout(60, 2_900));
-      row.props.onLayout(layout(card, 300));
+      row.props.onLayout(layout(60 + card, 300));
       then();
     });
     await act(() => sleep(5));
-    return { scroller, row, body };
+    return { scroller, row };
   }
   const moves = () => scroll.scrollTo.mock.calls.map(([to]) => to as { y: number });
   /** The chat opened on the task as its row says it while it waits. */
@@ -1023,7 +1019,7 @@ describe("opening a task on the engine that waits for an answer", () => {
     expect(moves()).toEqual([{ y: 60 + 1_500 - S["space-2"], animated: false }]);
     // Laid out again, or the content grown: it stays where the reader is.
     await act(async () => {
-      row.props.onLayout(layout(1_520, 340));
+      row.props.onLayout(layout(1_580, 340));
       scroller.props.onContentSizeChange(390, 3_400);
     });
     await act(() => sleep(5));
@@ -1386,7 +1382,7 @@ describe("a task's files on iPhone, on the engine", () => {
     expect(preview).toContain(`${pdf.length} B`);
     // Why it isn't shown, and no Share or Save for what can't be given whole.
     expect(preview).toContain("application/pdf");
-    expect(preview).toContain("lease.pdf isn't text or media.");
+    expect(preview).toContain("lease.pdf isn't text or a picture, so it can't be shown here.");
     expect(buttons(drawn, "Share")).toHaveLength(0);
     expect(buttons(drawn, "Save to Files")).toHaveLength(0);
   });

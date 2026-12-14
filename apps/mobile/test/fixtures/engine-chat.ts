@@ -286,6 +286,7 @@ export async function engineChat(
       ({
         client: me.client,
         engine: true,
+        work: me.client,
         send: (command: BridgeCommand) => {
           commands.push(command);
           return session.apply(command);
@@ -295,6 +296,7 @@ export async function engineChat(
         drafts: createDrafts(memoryStorage(), me.client.store),
         questions: createQuestionDrafts(me.client.store),
         attached: createAttached(files, { read: async () => "", remove: () => {} }),
+        attachments: files,
         threadReads: createStore<readonly string[]>([]),
         ...extra,
       }) as unknown as Runtime,

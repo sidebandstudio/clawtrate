@@ -24,7 +24,7 @@ import { useRuntime, type ProfilePictureSave } from "../runtime.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { Avatar } from "./Avatar.tsx";
 import { capturePicture, CreaturePicker, PictureForCapture } from "./CreaturePicker.tsx";
-import { Button, Txt } from "./ui.tsx";
+import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
 
 type Field = "name" | "picture";
 type Opened = {
@@ -259,6 +259,7 @@ function Editor({
   const saving = busy || (!isName && !!submitted?.sending);
   return (
     <Modal
+      supportedOrientations={SHEET_TURNS}
       visible
       animationType={sheet}
       presentationStyle="pageSheet"

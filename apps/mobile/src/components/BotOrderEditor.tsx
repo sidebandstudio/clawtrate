@@ -1,13 +1,14 @@
 import type { Bot, SidebarOrderGroup } from "@clawtrate/core";
 import { useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
-import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
+import { ScreenFrame } from "./ScreenFrame.tsx";
+import { SheetHeader } from "./SheetHeader.tsx";
 import { botActionWords, BOT_ACTION_WORDS, movesAt } from "../presentation/bot-actions.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { Avatar } from "./Avatar.tsx";
 import { HandleIcon } from "./icons.tsx";
-import { Button, Txt } from "./ui.tsx";
+import { Txt } from "./ui.tsx";
 
 export type OrderGroup = Pick<SidebarOrderGroup, "section"> & { bots: Bot[] };
 
@@ -63,23 +64,13 @@ export function BotOrderEditor({
       onAccessibilityEscape={onCancel}
       style={{ flex: 1, backgroundColor: c.bg }}
     >
-      <ScreenScrollHeader bodyID="order-body">
-        <ClockRow
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            padding: S["space-2"],
-          }}
-        >
-          <Button label="Cancel" variant="quiet" onPress={onCancel} />
-          <Txt accessibilityRole="header" weight="strong" size={TOUCH.bodyText}>
-            Edit order
-          </Txt>
-          <Button testID="order-done" label="Done" variant="primary" onPress={done} />
-        </ClockRow>
-      </ScreenScrollHeader>
+      <SheetHeader
+        id="order"
+        bodyID="order-body"
+        title="Edit order"
+        cancel={{ label: "Cancel", onPress: onCancel }}
+        action={{ testID: "order-done", label: "Done", onPress: done }}
+      />
       <ScrollView
         testID="order-body"
         scrollEnabled={drag === null}

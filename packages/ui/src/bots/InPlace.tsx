@@ -105,6 +105,9 @@ export function InPlaceField({
     setError(null);
     try {
       await onSave(next);
+      // Left by Escape, or given way to another field, while the save was out: whatever is open
+      // now, and its text, isn't this save's to end.
+      if (settled.current || !ref.current) return;
       settled.current = true;
       onDone(true);
     } catch (failure) {

@@ -5,6 +5,7 @@ import { WebSocket, WebSocketServer, type RawData } from "ws";
 import type { AgentWork } from "./agents/setup.ts";
 import type { DirectRequest } from "./bots/work.ts";
 import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
+import { briefOf } from "./devices/brief.ts";
 import { createPushNotifier, pushAllowed, pushKindOf } from "./devices/push.ts";
 import { LAN_HOST, type Lan } from "./lan/lan.ts";
 import { FOLLOW_PAGE } from "./log.ts";
@@ -287,15 +288,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     queueMicrotask(() => {
       for (const connection of connections) {
         const { deviceId, refused } = connection;
-        if (deviceId !== undefined && which(deviceId) && !refused) refuse(connection, "revoked");
+        if (deviceId === undefined || !which(deviceId) || refused) continue;
+        // A machine is told which engine ended which session: only that ends it there.
+        refuse(connection, "revoked", connection.scopes?.includes("work") ? deviceId : undefined);
       }
     });
   const devices = createDevices({
     rows: record.deviceRows(),
     clock,
-    ended: (ids) => {
+    ended: (ids, machines) => {
       closeDevices((id) => ids.includes(id));
       sessionsChanged?.();
+      for (const machineId of machines) machineGone(machineId);
     },
     sharingChanged: () => queueShell(),
   });
@@ -315,12 +319,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const readTable: Readonly<Record<string, DirectRequest | DirectCall>> = {
     ...record.readers(),
     "devices.list": () => ({ value: devices.list(deviceConnected) }),
+    "machines.list": () => ({ value: devices.list(deviceConnected, true) }),
     ...readers,
   };
   const startId = randomUUID();
   const connections = new Set<Connection>();
   const deviceCallTable = deviceCalls(
     devices,
+    record.engineId,
     () => closeDevices(() => true),
     tunnel === undefined ? undefined : () => tunnel.freshHost(),
     lan,
@@ -339,9 +345,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const send = (connection: Connection, frame: ServerFrame): void =>
     sendText(connection, JSON.stringify(frame));
   /** A refused socket gives its pending place back at once, and is cut if it does not close. */
-  const refuse = (connection: Connection, reason: RefusedReason): void => {
+  const refuse = (connection: Connection, reason: RefusedReason, machineId?: string): void => {
     connection.refused = true;
-    send(connection, { t: "refused", reason });
+    const ended =
+      machineId === undefined ? {} : { ended: { engineId: record.engineId, machineId } };
+    send(connection, { t: "refused", reason, ...ended });
     connection.socket.close(1008);
     clock.after(CLOSE_GRACE_MS, () => connection.socket.terminate());
   };
@@ -556,16 +564,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const hello = (connection: Connection, frame: ClientFrame): void => {
     if (frame.t !== "hello") return refuse(connection, "malformed");
     // The credential first, so a caller without it cannot learn what answers here. A wrong code
-    // is refused as a wrong credential is.
-    if ("pair" in frame) {
+    // is refused as a wrong credential is, and so is a code of the other kind: a device code never
+    // joins a machine, and a work code never pairs a device.
+    if ("pair" in frame || "join" in frame) {
+      const asked = "join" in frame ? frame.join : frame.pair;
       const via = { host: connection.host, deviceHost: connection.deviceHost };
-      const code = devices.findCode(frame.pair.code, via);
+      const code = devices.findCode(asked.code, via, "join" in frame);
       if (code === undefined) return refuse(connection, "credential");
       if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
-      const { name } = frame.pair;
+      const { name } = asked;
       const { id, token, scopes, codeId, createdAt } = devices.redeem(code, name);
       sessionsChanged?.();
-      welcome(connection, scopes, id, { id, token });
+      if ("join" in frame) return welcome(connection, scopes, id, { machine: { id, token } });
+      welcome(connection, scopes, id, { device: { id, token } });
       return paired({ codeId, deviceId: id, name, pairedAt: createdAt });
     }
     // The owner comes in only by the hosts it was given.
@@ -575,7 +586,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const via = { host: connection.host, deviceHost: connection.deviceHost };
     const session = owned === undefined ? devices.authenticate(frame.credential, via) : undefined;
     const given = owned ?? session?.scopes;
-    if (given === undefined) return refuse(connection, "credential");
+    if (given === undefined) {
+      const ended = owned === undefined ? devices.machineEnded(frame.credential) : undefined;
+      return ended === undefined
+        ? refuse(connection, "credential")
+        : refuse(connection, "revoked", ended);
+    }
     if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
     welcome(connection, given, session?.id);
   };
@@ -612,11 +628,40 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
+  /**
+   * A machine bots work on has ended, however it ended: its bots work on this engine from their
+   * next task, each keeping the subscription chosen here before only while it is signed in.
+   * Committed once for each machine.
+   */
+  const machineGone = (machineId: string): void => {
+    const signedIn = record
+      .shell(clock.now())
+      .subscriptions.filter((each) => programs?.signInOf(each)?.state === "ready")
+      .map((each) => each.id);
+    try {
+      record.commit({
+        id: `${REPORT_ID_PREFIX}machine.gone:${machineId}`,
+        kind: "machine.gone",
+        payload: { machineId, signedIn },
+        at: clock.now(),
+      });
+    } catch (error) {
+      lastError = error;
+    }
+  };
+  // A machine whose end was not kept, as when the engine stopped first: its bots come back now.
+  const machinesNow = devices.list(() => false, true).map(({ id }) => id);
+  for (const machineId of record.machinesWorkedOn()) {
+    if (!machinesNow.includes(machineId)) machineGone(machineId);
+  }
+
   const welcome = (
     connection: Connection,
     scopes: readonly Scope[],
     deviceId: string | undefined,
-    device?: { id: string; token: string },
+    /** A new session's id and token, in the answer to a `pair` or a `join`. */
+    session?:
+      { device: { id: string; token: string } } | { machine: { id: string; token: string } },
   ): void => {
     raisePayloadLimit(connection.socket);
     connection.scopes = scopes;
@@ -630,7 +675,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       t: "welcome",
       ...welcomed,
       scopes: [...scopes],
-      ...(device && { device }),
+      ...session,
       ...(computer && { computer: { host: computer.host, os: computer.os, arch: computer.arch } }),
       ...(lanShown && { lan: lanShown }),
     });
@@ -687,6 +732,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return;
       case "ping":
         return send(connection, { t: "pong" });
+      case "leave":
+        // Only a machine leaves; its socket is told `revoked` and closed, as a removal's is.
+        if (deviceId === undefined || !scopes.includes("work")) {
+          return refuse(connection, "credential");
+        }
+        devices.revoke(deviceId, true);
+        return;
     }
   };
 
@@ -922,10 +974,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const moment = record.view((state) => {
         const kind = pushKindOf(event, state);
         const botId = state.task(taskId)?.botId;
-        const bot = botId === undefined ? undefined : state.bot(botId);
-        return kind === undefined || bot === undefined
-          ? undefined
-          : { kind, botId: bot.id, botName: bot.name };
+        if (kind === undefined || botId === undefined || state.bot(botId) === undefined) {
+          return undefined;
+        }
+        const brief = targets.some(({ key }) => key !== null)
+          ? briefOf(event, state, kind)
+          : undefined;
+        return { kind, botId, ...(brief !== undefined && { brief }) };
       });
       if (moment === undefined) return;
       const now = clock.now();

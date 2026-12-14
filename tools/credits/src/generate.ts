@@ -446,7 +446,13 @@ function buildLogoNotices(manual: ManualCredits, target: TargetPlatform): Notice
 export function buildDesktopNotices(root = REPO_ROOT): NoticeEntry[] {
   const manual = readManual(root);
   const allPackages = walkRuntimePackages(
-    ["apps/desktop", "packages/ui", "packages/core", "packages/relay-protocol"],
+    [
+      "apps/desktop",
+      "packages/ui",
+      "packages/core",
+      "packages/relay-protocol",
+      ...engineWorkspaces(root),
+    ],
     root,
   );
 

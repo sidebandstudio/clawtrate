@@ -41,6 +41,7 @@ const KEY = "t1";
 const FIRST = "The soil looks dry; check the beds first.";
 const COMMAND = "ls beds";
 const SECOND = "Both beds are listed; the north one is driest.";
+const NARRATION = "The north bed first.";
 const REPLY = "The beds are dry, so I watered them.";
 
 let sequence = 0;
@@ -66,8 +67,21 @@ const thought = (itemId: string, detail: string) =>
     detail,
   });
 
-/** A turn that reasoned, ran a command, reasoned again, replied and ended. */
-function turn(): Transcript {
+const reply = (messageId: string, text: string, ordinal: number, callsBefore?: number) =>
+  event("bot.message", {
+    messageId,
+    turnId: "u1",
+    text,
+    status: "whole",
+    ordinal,
+    ...(callsBefore === undefined ? {} : { callsBefore }),
+  });
+
+/**
+ * A turn that reasoned, ran a command, reasoned again, then did `rest`, made after the events
+ * before it, and ended; by default it replied, as an engine from before `callsBefore` sends a reply.
+ */
+function turn(rest = () => [reply("b1", REPLY, 2)]): Transcript {
   const empty = fromSnapshot({
     t: "task.snapshot",
     taskId: KEY,
@@ -98,13 +112,7 @@ function turn(): Transcript {
       detail: "north\nsouth",
     }),
     thought("r2", SECOND),
-    event("bot.message", {
-      messageId: "b1",
-      turnId: "u1",
-      text: REPLY,
-      status: "whole",
-      ordinal: 2,
-    }),
+    ...rest(),
     event("turn.ended", { turnId: "u1", status: "finished" }),
   ]);
   return transcriptOf(KEY, record, 5);
@@ -153,5 +161,28 @@ describe("a finished run on the engine, with Show thinking on", () => {
     expect(card).toBeLessThan(html.indexOf('data-thought="reasoning:r2"'));
     expect(html.indexOf(SECOND)).toBeGreaterThan(card);
     expect(html.indexOf(SECOND)).toBeLessThan(html.indexOf(REPLY));
+  });
+
+  it("keeps the reasoning after a call before the message the engine placed after that call", () => {
+    const html = draw(
+      turn(() => [
+        reply("b1", NARRATION, 2, 1),
+        event("item.changed", {
+          turnId: "u1",
+          itemId: "i2",
+          kind: "command",
+          status: "completed",
+          title: "water north",
+          detail: "done",
+        }),
+        reply("b2", REPLY, 3, 2),
+      ]),
+      true,
+    );
+    const order = ['data-call="i1"', SECOND, NARRATION, 'data-call="i2"', REPLY].map((words) =>
+      html.indexOf(words),
+    );
+    expect(order[0]).toBeGreaterThan(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 });

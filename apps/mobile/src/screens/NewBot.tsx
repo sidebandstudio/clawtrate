@@ -24,15 +24,12 @@ import {
   accountLine,
   accountParts,
   defaultRef,
-  engineState,
   firstNewBotAccount,
   GATEWAY_CHOICE,
   gatewayLine,
   levelWord,
   providerName,
-  sharedAccounts,
 } from "../../../../packages/ui/src/bots/words.ts";
-import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { Access } from "../components/Access.tsx";
 import { BotJobInput } from "../components/BotJobInput.tsx";
 import { useKeyboardHeight } from "../components/ComposerMenu.tsx";
@@ -45,12 +42,15 @@ import {
   PictureForCapture,
   PICKER_VARIATION,
 } from "../components/CreaturePicker.tsx";
-import { BackIcon, CheckIcon, CloseIcon } from "../components/icons.tsx";
-import { Button, PageTitle, RoundButton, Txt } from "../components/ui.tsx";
+import { BackIcon, CheckIcon, ChevronIcon, CloseIcon } from "../components/icons.tsx";
+import { Button, PageTitle, RoundButton, SHEET_TURNS, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import {
   accountPlan,
+  botAccounts,
+  useRefreshAccounts,
   drawBotPicture,
+  firstLook,
   newBotFoot,
   newBotSetup,
   NO_ACCOUNTS_POINTER,
@@ -58,7 +58,6 @@ import {
   PICTURE_FAILED,
   READ_ACCOUNTS_AGAIN,
   READING_ACCOUNTS,
-  STARTER,
   type NewBotDraft,
   type useNewBotDraft,
 } from "../presentation/new-bot.ts";
@@ -100,11 +99,14 @@ export function NewBotSheet({
   draftState,
   onClose,
   onCreated,
+  onImport,
 }: {
   state: ClawtrateState;
   draftState: ReturnType<typeof useNewBotDraft>;
   onClose: () => void;
   onCreated: (botId: string, ask?: SetupAsk) => void;
+  /** Import a bot file…, where the app offers it: on an engine. */
+  onImport?: () => void;
 }) {
   return (
     <NewBot
@@ -112,6 +114,7 @@ export function NewBotSheet({
       draft={draftState.draft}
       setDraft={draftState.patch}
       onClose={onClose}
+      {...(onImport && { onImport })}
       onCreated={(botId, ask) => {
         draftState.reset();
         onCreated(botId, ask);
@@ -126,12 +129,14 @@ function NewBot({
   setDraft,
   onClose,
   onCreated,
+  onImport,
 }: {
   state: ClawtrateState;
   draft: NewBotDraft;
   setDraft: (patch: Partial<NewBotDraft>) => void;
   onClose: () => void;
   onCreated: (botId: string, ask?: SetupAsk) => void;
+  onImport?: () => void;
 }) {
   const { c, scheme } = useTheme();
   const sheet = useSheetAnimation();
@@ -139,7 +144,7 @@ function NewBot({
   const wide = width > height;
   const keyboard = useKeyboardHeight(wide);
   const largeText = stacked(fontScale);
-  const { send, client, redact, engine } = useRuntime();
+  const { send, client, redact, engine, simulator } = useRuntime();
   const { accounts, bots, connection } = state;
   const stamp = useOpenedOn(connection);
   const same = sameStamp(stamp, connection);
@@ -147,7 +152,13 @@ function NewBot({
   const admin = connected && connection.canAdmin;
   const hasJob = jobGiven(draft.job);
   const onAccount = draft.step === "account" && hasJob;
-  const picture = draft.picture ?? STARTER;
+  const [startLook] = useState(() => firstLook(simulator));
+  const picture = draft.picture ?? startLook;
+  // Kept in the draft, so New bot reopens on the same look.
+  useEffect(() => {
+    if (!draft.picture) setDraft({ picture: startLook });
+  }, [draft.picture, setDraft, startLook]);
+  const [looking, setLooking] = useState(false);
   const name = draft.name.trim() || "New bot";
   const svg = useRef<Svg>(null);
   const jobField = useRef<ComponentRef<typeof TextInput>>(null);
@@ -176,29 +187,13 @@ function NewBot({
   const [problem, setProblem] = useState<"picture" | "create" | null>(null);
   const [granted, setGranted] = useState(false);
   const hadAdmin = useRef(connection.canAdmin);
-  const connectedAt = connection.connectedAt;
-  const refreshing = useRef(false);
-  const [readingAccounts, setReadingAccounts] = useState(false);
-  const refresh = () => {
-    if (refreshing.current) return;
-    refreshing.current = true;
-    setReadingAccounts(true);
-    void send({ type: "refreshAccounts" })
-      .catch(() => {})
-      .finally(() => {
-        refreshing.current = false;
-        if (active.current) setReadingAccounts(false);
-      });
-  };
+  const { readingAccounts, refresh } = useRefreshAccounts(send, connected, connection.connectedAt);
   useEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
     };
   }, []);
-  useEffect(() => {
-    if (connected) void send({ type: "refreshAccounts" }).catch(() => {});
-  }, [connected, connectedAt, send]);
   useEffect(() => {
     const newlyGranted =
       admin &&
@@ -216,14 +211,7 @@ function NewBot({
     const timer = setTimeout(() => setGranted(false), 4000);
     return () => clearTimeout(timer);
   }, [granted]);
-  const currentRead =
-    connected && sameStamp(stamp, accounts.readOn) && accounts.readOn?.connectedAt === connectedAt;
-  const failed = connected && accounts.status === "error";
-  const ready = currentRead && accounts.status === "ready";
-  const shared = ready ? sharedAccounts(accounts) : [];
-  // On the engine, its machine's name; there, one account that can answer is chosen for you.
-  const on = engine ? engineMachine(connection) : undefined;
-  const answering = shared.filter((a) => on !== undefined && engineState(a, on) === null);
+  const { currentRead, failed, ready, shared, on, answering } = botAccounts(state, stamp);
   const named =
     on === undefined
       ? firstNewBotAccount(accounts, shared)
@@ -306,7 +294,7 @@ function NewBot({
       let avatar: string | null = null;
       if (!finish) {
         try {
-          avatar = await drawBotPicture(draft.picture, () => capturePicture(svg.current));
+          avatar = await drawBotPicture(picture, () => capturePicture(svg.current));
         } catch {
           if (live()) {
             setProblem("picture");
@@ -402,7 +390,13 @@ function NewBot({
         : foot.note;
   return (
     // Keep the React Native root in the window to receive system appearance changes.
-    <Modal presentationStyle="overFullScreen" visible animationType={sheet} onRequestClose={close}>
+    <Modal
+      supportedOrientations={SHEET_TURNS}
+      presentationStyle="overFullScreen"
+      visible
+      animationType={sheet}
+      onRequestClose={close}
+    >
       <ScreenFrame
         testID="new-bot"
         accessibilityViewIsModal
@@ -432,14 +426,31 @@ function NewBot({
             scrollEventThrottle={16}
             contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}
           >
-            {(onAccount || !wide || keyboard === 0) && (
+            {onAccount ? (
               <View style={{ alignItems: "center" }}>
-                {onAccount ? (
-                  <PictureForCapture choice={picture} size={56} svg={svg} />
-                ) : (
-                  <Creature choice={picture} variation={PICKER_VARIATION} size={104} centred />
-                )}
+                <PictureForCapture choice={picture} size={56} svg={svg} />
               </View>
+            ) : (
+              (!wide || keyboard === 0) && (
+                <Pressable
+                  testID="new-bot-picture"
+                  accessibilityRole="button"
+                  accessibilityLabel="Change picture"
+                  accessibilityState={{ expanded: looking }}
+                  onPress={() => setLooking(!looking)}
+                  style={{ alignItems: "center" }}
+                >
+                  <Creature choice={picture} variation={PICKER_VARIATION} size={104} centred />
+                  <View
+                    style={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 4 }}
+                  >
+                    <View style={{ transform: [{ rotate: looking ? "90deg" : "0deg" }] }}>
+                      <ChevronIcon color={c["text-muted"]} />
+                    </View>
+                    <Txt color="text-muted">Change picture</Txt>
+                  </View>
+                </Pressable>
+              )
             )}
             {onAccount ? (
               <>
@@ -536,6 +547,14 @@ function NewBot({
               </>
             ) : (
               <ClockRow clear={wide} style={{ gap: 12 }}>
+                {looking && (
+                  <View style={{ gap: 12, paddingBottom: 12 }}>
+                    <CreaturePicker
+                      choice={picture}
+                      onChoose={(picture) => setDraft({ picture })}
+                    />
+                  </View>
+                )}
                 <TextInput
                   testID="new-bot-name"
                   accessibilityLabel="Name"
@@ -581,7 +600,6 @@ function NewBot({
                     </Txt>
                   )}
                 </View>
-                <CreaturePicker choice={picture} onChoose={(picture) => setDraft({ picture })} />
               </ClockRow>
             )}
           </ScrollView>
@@ -595,13 +613,18 @@ function NewBot({
           >
             {!onAccount ? (
               <ClockRow clear={wide}>
-                <Button
-                  label="Next"
-                  testID="new-bot-next"
-                  large
-                  variant="primary"
-                  onPress={() => changeStep("account")}
-                />
+                <View style={{ gap: 8 }}>
+                  <Button
+                    label="Next"
+                    testID="new-bot-next"
+                    large
+                    variant="primary"
+                    onPress={() => changeStep("account")}
+                  />
+                  {onImport && (
+                    <Button label="Import a bot file…" testID="new-bot-import" onPress={onImport} />
+                  )}
+                </View>
               </ClockRow>
             ) : !same ? (
               <Txt color="text-muted">

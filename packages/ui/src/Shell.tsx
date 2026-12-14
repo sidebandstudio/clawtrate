@@ -1284,6 +1284,8 @@ export function Shell({
         return;
       }
       setReveal(null);
+      const updates = unit.closest<HTMLDetailsElement>(".reply-updates");
+      if (updates) updates.open = true;
       unit.scrollIntoView({ block: "nearest" });
       const turn = unit.closest<HTMLElement>(".turn") ?? unit;
       if (!turn.hasAttribute("tabindex")) turn.tabIndex = -1;

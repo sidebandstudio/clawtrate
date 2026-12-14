@@ -29,17 +29,19 @@ import { Dialog } from "../bots/Dialog.tsx";
 import { Note } from "../bots/parts.tsx";
 import {
   draftOf,
+  ENGINE_TARGETS,
   fieldsOfDraft,
   forBot,
   MAX_NAME_CHARS,
-  nextRuns,
+  mineOver,
   openingDraft,
   problems,
-  scheduleOf,
-  zoneOf,
+  SCHEDULE_KINDS,
+  schedulePreview,
+  WEEK_DAYS,
+  whenWords,
   type Draft,
   type Problems,
-  type WhenKind,
 } from "./draft.ts";
 import { useKeyedRead } from "./read.ts";
 import { scheduleWords, viewerZone, zoneCity } from "./schedule.ts";
@@ -50,23 +52,6 @@ export type EditorTarget =
 
 /** How long Save waits before saying the answer hasn't come; a later answer still counts. */
 const ANSWER_MS = 30_000;
-
-const KINDS: Array<[WhenKind, string]> = [
-  ["daily", "Every day"],
-  ["weekdays", "Weekdays"],
-  ["days", "Some days of the week"],
-  ["every", "Every few hours or minutes"],
-  ["once", "Once"],
-];
-const WEEK: Array<[number, string]> = [
-  [1, "Mon"],
-  [2, "Tue"],
-  [3, "Wed"],
-  [4, "Thu"],
-  [5, "Fri"],
-  [6, "Sat"],
-  [0, "Sun"],
-];
 
 type Check =
   | { status: "idle" }
@@ -94,47 +79,12 @@ type Asked = { key: string } | { id: string; original: RoutineFields; expected: 
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-function whenWords(fields: RoutineFields): string {
-  const words = scheduleWords(fields.schedule).text;
-  return fields.schedule.tz ? `${words}, ${zoneCity(fields.schedule.tz)}` : words;
-}
-
 /** The schedule's preview: what the engine will do and the next three times (section 9). */
 function Preview({ draft, now, on }: { draft: Draft; now: number; on: string }) {
-  const tz = zoneOf(draft);
-  const viewer = viewerZone();
-  const schedule = scheduleOf(draft);
-  const next = nextRuns(draft, now);
-  const day = (ms: number) =>
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: schedule.kind === "every" ? viewer : tz,
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-    })
-      .format(ms)
-      .replace(",", "");
-  const clock = (ms: number, zone: string) =>
-    new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(
-      ms,
-    );
-  const words = scheduleWords(schedule);
-  const lead = words.written
-    ? `Runs as ${on} reads "${schedule.expr}", ${zoneCity(tz)} time`
-    : `Runs ${/^(Every|Weekdays|Weekends|Once)\b/u.test(words.text) ? words.text[0]!.toLowerCase() + words.text.slice(1) : `on ${words.text}`}${schedule.kind === "every" ? "" : `, ${zoneCity(tz)} time`}`;
-  if (next.length === 0)
-    return (
-      <p className="r-preview" data-testid="preview">
-        {lead}.
-      </p>
-    );
-  const zone = schedule.kind === "every" ? viewer : tz;
-  const first = `${day(next[0]!)}, ${clock(next[0]!, zone)}${zone !== viewer ? ` (${clock(next[0]!, viewer)} your time)` : ""}`;
-  const rest = next.slice(1).map(day).join(", ");
+  const { text, hasNext } = schedulePreview(draft, now, on);
   return (
-    <p className="r-preview" aria-live="polite" data-testid="preview">
-      {lead}. Next: {first}
-      {rest && `, then ${rest}`}.
+    <p className="r-preview" aria-live={hasNext ? "polite" : undefined} data-testid="preview">
+      {text}
     </p>
   );
 }
@@ -161,27 +111,6 @@ function Field({
       )}
     </div>
   );
-}
-
-/** Where the engine runs a routine, as its target: a new task each run, or the same task. */
-const ENGINE_TARGETS: Array<[Draft["target"], string]> = [
-  ["isolated", "A new task each run"],
-  ["other", "The same task every time"],
-];
-
-/** The other version, with only the fields the person changed from their base put back. */
-function mineOver(theirs: Draft, mine: { draft: Draft; base: RoutineFields }): Draft {
-  const changed = changedFields(mine.base, fieldsOfDraft(mine.draft));
-  const { when, time, days, count, unit, date, tz, cron, locked } = mine.draft;
-  return {
-    ...theirs,
-    ...(changed.includes("name") ? { name: mine.draft.name } : {}),
-    ...(changed.includes("text") ? { text: mine.draft.text } : {}),
-    ...(changed.includes("schedule")
-      ? { when, time, days, count, unit, date, tz, cron, locked }
-      : {}),
-    ...(changed.includes("delivery") ? { delivery: mine.draft.delivery } : {}),
-  };
 }
 
 export function Editor({
@@ -632,7 +561,7 @@ export function Editor({
     errors[field] ? { "aria-invalid": true as const, "aria-describedby": `e-${field}-error` } : {};
 
   const onKindKey = (event: KeyboardEvent<HTMLUListElement>) => {
-    const at = KINDS.findIndex(([each]) => each === draft.when);
+    const at = SCHEDULE_KINDS.findIndex(([each]) => each === draft.when);
     const step =
       event.key === "ArrowDown" || event.key === "ArrowRight"
         ? 1
@@ -641,7 +570,7 @@ export function Editor({
           : 0;
     if (!step) return;
     event.preventDefault();
-    const next = KINDS[(at + step + KINDS.length) % KINDS.length]![0];
+    const next = SCHEDULE_KINDS[(at + step + SCHEDULE_KINDS.length) % SCHEDULE_KINDS.length]![0];
     set({ when: next, cron: "" });
     requestAnimationFrame(() =>
       event.currentTarget?.querySelector<HTMLElement>(`[data-kind="${next}"]`)?.focus(),
@@ -744,7 +673,7 @@ export function Editor({
                 tabIndex={-1}
                 {...described("when")}
               >
-                {KINDS.map(([kind, label]) => (
+                {SCHEDULE_KINDS.map(([kind, label]) => (
                   <li key={kind}>
                     <button
                       type="button"
@@ -765,7 +694,7 @@ export function Editor({
               </ul>
               {draft.when === "days" && (
                 <div className="r-days" role="group" aria-label="Days">
-                  {WEEK.map(([day, label]) => (
+                  {WEEK_DAYS.map(([day, label]) => (
                     <button
                       key={day}
                       type="button"

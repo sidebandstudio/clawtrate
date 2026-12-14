@@ -3,6 +3,7 @@
 // setting, so the sender sits behind TLS on loopback, as it would behind a proxy, with a
 // certificate made for this run that Node is told to trust; fetch refuses it before that.
 import { execFileSync } from "node:child_process";
+import { createECDH, randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
@@ -22,6 +23,7 @@ import {
   type Frame,
   type Peer,
 } from "../../engine/test/socket.ts";
+import { openBrief } from "../../engine/test/open-brief.ts";
 import { startSender } from "../src/main.ts";
 import { standInApns } from "./apns-stand-in.ts";
 
@@ -94,7 +96,7 @@ const MESSAGE = "Tidy the shed by the roses";
 const REPLY = "The shed is tidy";
 
 describe("the engine through the push sender", () => {
-  it("F-207: notifies a closed phone at the stand-in APNs with the bot's name, the sentence and the ids that open the task, and no words of the task", async () => {
+  it("F-207 F-709: sends the fixed alert, task ids and a brief only the device can open", async () => {
     const dir = tempDir("push-sender-engine-");
     const apnsStandIn = await standInApns();
     onTestFinished(() => apnsStandIn.close());
@@ -153,7 +155,17 @@ describe("the engine through the push sender", () => {
       pair: { code: value.code, name: "Phone" },
     });
     expect(await phone.next()).toMatchObject({ t: "welcome" });
-    expect(await ask(phone, "call", "device.push.set", { address })).toMatchObject({ ok: true });
+    // The phone's key pair, made for this run.
+    const own = createECDH("prime256v1");
+    own.generateKeys();
+    const auth = randomBytes(16);
+    const key = {
+      p256dh: own.getPublicKey().toString("base64url"),
+      auth: auth.toString("base64url"),
+    };
+    expect(await ask(phone, "call", "device.push.set", { address, key })).toMatchObject({
+      ok: true,
+    });
     phone.socket.close();
     await phone.closed;
     await vi.waitFor(async () => {
@@ -163,18 +175,20 @@ describe("the engine through the push sender", () => {
 
     await command(me, "message.send", { taskId, text: MESSAGE });
     await vi.waitFor(() => expect(apnsStandIn.pushed).toHaveLength(1), { timeout: 10_000 });
-    expect(apnsStandIn.pushed[0]).toMatchObject({
-      token: TOKEN,
-      headers: { "apns-topic": "dev.clawtrate.mobile", "apns-push-type": "alert" },
-      payload: {
-        aps: { alert: { title: "Ada", body: "Finished." } },
-        engineId: engine.engineId,
-        botId,
-        taskId,
-        kind: "finished",
-      },
+    const { token, headers, payload } = apnsStandIn.pushed[0]!;
+    expect(token).toBe(TOKEN);
+    expect(headers).toMatchObject({
+      "apns-topic": "dev.clawtrate.mobile",
+      "apns-push-type": "alert",
     });
-    const sent = JSON.stringify(apnsStandIn.pushed[0]);
-    for (const words of [TITLE, MESSAGE, REPLY]) expect(sent).not.toContain(words);
+    expect(payload).toEqual({
+      aps: { alert: { title: "Clawtrate", body: "Finished." }, sound: "default" },
+      engineId: engine.engineId,
+      botId,
+      taskId,
+      kind: "finished",
+      brief: expect.any(String),
+    });
+    expect(openBrief(String(payload.brief), own.getPrivateKey(), auth)).toBe(REPLY);
   });
 });

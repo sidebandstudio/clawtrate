@@ -3,6 +3,7 @@ import "@fontsource-variable/jetbrains-mono";
 import "./styles/tokens.css";
 import "./styles/app.css";
 import "./styles/conversation.css";
+import "./styles/replies.css";
 import "./styles/other-computer.css";
 import "./styles/phone-sheet.css";
 

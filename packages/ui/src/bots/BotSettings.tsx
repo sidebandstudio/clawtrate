@@ -43,7 +43,7 @@ import {
 } from "./words.ts";
 import { engineMachine } from "../format.ts";
 
-type View = "main" | "account" | "change" | "memory" | "instructions";
+type View = "main" | "account" | "change" | "memory" | "instructions" | "personality";
 
 export function BotSettings({
   bot,
@@ -167,11 +167,16 @@ export function BotSettings({
   useLayoutEffect(() => {
     saveAttempt.current = null;
   }, [bot.id]);
-  const focusIn = useCallback((selector: string) => {
+  const focusIn = useCallback((selector: string | string[]) => {
     const forBot = drawnBot.current;
     requestAnimationFrame(() => {
-      if (drawnBot.current === forBot)
-        rootRef.current?.querySelector<HTMLElement>(selector)?.focus();
+      if (drawnBot.current !== forBot) return;
+      for (const target of typeof selector === "string" ? [selector] : selector) {
+        const control = rootRef.current?.querySelector<HTMLElement>(target);
+        if (!control) continue;
+        control.focus();
+        break;
+      }
     });
   }, []);
   // A request's control pressed as a person would press it, in view first: what it opens (a
@@ -203,7 +208,11 @@ export function BotSettings({
     setPickEffort(null);
     setChoicesRead(accounts.readOn ?? shownStamp(connection));
   }
-  const go = (next: View, focus: string = "[data-bs-focus]", pick: string | null = null) => {
+  const go = (
+    next: View,
+    focus: string | string[] = "[data-bs-focus]",
+    pick: string | null = null,
+  ) => {
     // From an answer, `bot` is the bot it was asked for (#781): once another is drawn, its page stays.
     if (drawnBot.current !== bot.id) return;
     setView(next);
@@ -265,7 +274,7 @@ export function BotSettings({
         {usagePage}
       </div>
     );
-  if (view === "instructions") {
+  if (view === "instructions" || view === "personality") {
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
         <BotInstructions
@@ -277,7 +286,13 @@ export function BotSettings({
           info={info}
           visible={visible}
           announce={announce}
-          onBack={() => go("main", "[data-bs='instructions']")}
+          personalityFirst={view === "personality"}
+          onBack={() => {
+            // The job row may still be waiting on its read. Instructions is
+            // always present, and a late read must never take focus away.
+            const instructions = "[data-bs='instructions']";
+            go("main", view === "personality" ? ["[data-bs-job]", instructions] : instructions);
+          }}
         />
       </div>
     );
@@ -404,6 +419,7 @@ export function BotSettings({
         {instructionsRow}
         <JobRow
           bot={bot}
+          onPersonality={() => go("personality")}
           connection={connection}
           info={info}
           visible={onScreen}

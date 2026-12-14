@@ -39,7 +39,7 @@ export function windowSession(
   policy: BridgePolicy,
   ownRetry: boolean,
   /** Where the host brings the client back: a window's retry asks it. */
-  hostRetry?: () => void,
+  hostRetry?: () => void | Promise<void>,
 ): BridgeSession {
   const session = createEngineSession(client, policy);
   return {
@@ -47,9 +47,11 @@ export function windowSession(
     apply: (command) => {
       if (HOST_ONLY.has(command.type)) return Promise.reject(new NotAvailable());
       if (command.type !== "retry") return session.apply(command);
-      if (ownRetry) client.retry();
-      else hostRetry?.();
-      return Promise.resolve(undefined as never);
+      if (ownRetry) {
+        client.retry();
+        return Promise.resolve(undefined as never);
+      }
+      return Promise.resolve(hostRetry?.()) as Promise<never>;
     },
   };
 }
@@ -109,6 +111,8 @@ export async function startEngineRuntime(
     reconnect: attached === null,
     // The composer checks a message against the limits its store below holds files to.
     fileLimits: ENGINE_SEND_LIMITS,
+    // The local owner's client notices an engine that stops answering on an open connection (#2576).
+    liveness: true,
   });
   // The latest phone or app that joined with a code, for Connect a phone's sheet: the engine says
   // it by the code's id, never the code. Followed while the client is.
@@ -118,6 +122,8 @@ export async function startEngineRuntime(
       connection: { ...state.connection, joined: { codeId, deviceId, name } },
     })),
   );
+  /** Whether an engine has let this host in once: later attaches bring the client back to it. */
+  let attachedOnce = false;
   /** Connects to `next` with its secret, and keeps the client there only if that engine answers. */
   const attach = async (next: typeof listening) => {
     await client.connect({
@@ -128,8 +134,12 @@ export async function startEngineRuntime(
     });
     try {
       await welcomedBy(client, next.engineId);
+      attachedOnce = true;
     } catch (error) {
-      client.disconnect();
+      // Bringing it back, a socket that went before any welcome (it closed, or the engine stayed
+      // silent) leaves the client waiting as a drop does: the host dials again (`dropped`).
+      // At start, and on a refusal or another engine, the client is let go as before.
+      if (!attachedOnce || client.state.connection.status !== "reconnecting") client.disconnect();
       throw error;
     }
   };

@@ -6,8 +6,6 @@
 // characters (`bounds.ts`).
 
 import type { OpenClawUpdate } from "./gateway-update.ts";
-import type { T3CodeView } from "./t3-code.ts";
-import type { T3CodeState } from "./t3-sign-in.ts";
 import type { OtherComputer } from "./other-computer.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
 import {
@@ -69,7 +67,6 @@ import {
   type DefaultsValues,
   type ModelDefaults,
   type ModelAllowed,
-  type OrderClear,
   type RefusedBotModel,
   type BotBinding,
   type BotCreationState,
@@ -235,12 +232,6 @@ import { MAX_JUDGED_RUNS, MAX_NEW_BOT_LINES, type NewBotLine } from "./bot-reque
  * no control character left to escape (`cleanJob`), quoted.
  */
 export const MAX_NEW_BOT_JOB_CHARS = 1_024;
-/** The address a person gives to connect T3 Code to the gateway (`t3-code.ts`); never kept in state. */
-export const MAX_T3_ADDRESS_CHARS = 2_048;
-/** The settings' hash Clawtrate's T3 Code receipt holds (`t3-code.ts`); a longer one is no receipt. */
-export const MAX_T3_HASH_CHARS = 256;
-/** The sign-in link the gateway gave for T3 Code, as the screen hands it back to be compared. */
-export const MAX_T3_LINK_CHARS = 8_192;
 import type {
   Bot,
   ClawtrateState,
@@ -543,7 +534,12 @@ export const STEP: Bound = flagged<Step>()({
     created: FLAG,
   }),
   // Ids, never cut: a cut one would name another bot, task or turn.
-  messaged: object<NonNullable<Step["messaged"]>>()({ botId: ID, taskId: ID, turnId: ID }),
+  messaged: object<NonNullable<Step["messaged"]>>()({
+    botId: ID,
+    taskId: ID,
+    turnId: ID,
+    unavailable: ENUM,
+  }),
   startedTask: ID,
 });
 const pendingCard = object<PendingCard>()({ id: ID, kind: ENUM, since: NUMBER });
@@ -923,6 +919,7 @@ const item = flagged<TranscriptItem>()({
   sessionNoticeAfter: NUMBER,
   sender: ENUM,
   engineLine,
+  followsCall: ID,
 });
 const reaction = object<MessageReaction>()({
   emoji: id(MAX_EMOJI_CHARS),
@@ -1077,7 +1074,7 @@ const connection = object<ConnectionState>()({
   }),
   lan: object<LanState>()({ on: FLAG, listening: FLAG, reason: ENUM, port: NUMBER }),
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
-  wait: object<MachineWait>()({ since: NUMBER, failed: NUMBER }),
+  wait: object<MachineWait>()({ since: NUMBER, failed: NUMBER, stopped: FLAG }),
   saved: object<SavedMark>()({
     at: NUMBER,
     tasks: list(1, ID),
@@ -1751,20 +1748,6 @@ const accountWrite = object<AccountWrite>()({
   error: text(MAX_MESSAGE_LINE_CHARS),
   at: NUMBER,
 });
-const orderClear = object<OrderClear>()({
-  id: ID,
-  gatewayId: ID,
-  botId: ID,
-  provider: ID,
-  kind: ENUM,
-  account: ID,
-  status: ENUM,
-  error: text(MAX_MESSAGE_LINE_CHARS),
-  at: NUMBER,
-  sentSeq: NUMBER,
-  checkedSeq: NUMBER,
-  checkedAt: NUMBER,
-});
 const defaultsValues = object<DefaultsValues>()({
   primary: ID,
   fallbacks: list(MAX_FALLBACKS, ID),
@@ -1848,7 +1831,6 @@ export const ACCOUNTS: Bound = object<AccountsState>()({
   signIn,
   creation: botCreation,
   write: accountWrite,
-  clear: orderClear,
   modelsRefused: list(MAX_BOTS, refusedBotModel),
   allowed: modelAllowed,
   found: object<FoundAccounts>()({
@@ -2047,33 +2029,6 @@ export const HELP: Bound = object<HelpState>()({
   ),
 });
 
-/**
- * An address `t3Address` accepts, whole: a text bound counts the JSON quotes, and an accepted
- * address has nothing JSON escapes (the URL parser encodes it).
- */
-const T3_ADDRESS = text(MAX_T3_ADDRESS_CHARS + 2);
-
-/** T3 Code as the gateway holds it, and this run's sign-in window (`t3-sign-in.ts`). */
-const T3_CODE = object<T3CodeState>()({
-  view: object<T3CodeView>()({
-    entry: ENUM,
-    url: T3_ADDRESS,
-    applied: FLAG,
-    receipts: FLAG,
-    on: FLAG,
-    windowAt: NUMBER,
-    signedInAt: NUMBER,
-    linkSignIn: FLAG,
-  }),
-  readFailed: text(MAX_ERROR_JSON_CHARS),
-  waiting: FLAG,
-  ended: ENUM,
-  tried: T3_ADDRESS,
-  away: FLAG,
-  planned: T3_ADDRESS,
-  started: T3_ADDRESS,
-});
-
 /** Every part of the state but the transcripts, and the transcripts as one map. */
 export const STATE: Bound = flagged<ClawtrateState>()({
   connection,
@@ -2129,12 +2084,10 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     messages: object<EngineImport["messages"]>()({ done: NUMBER }),
   }),
   showChannelChats: FLAG,
-  voiceChanges: NUMBER,
   showOtherToolSessions: FLAG,
   showGatewayBot: FLAG,
   usage: USAGE,
   gatewaySettings: GATEWAY_SETTINGS,
-  t3Code: T3_CODE,
   botNames: list(MAX_BOTS, nameLine),
   botRequests: list(MAX_NEW_BOT_LINES, newBotLine),
   botRequestRuns: list(

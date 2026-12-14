@@ -142,10 +142,28 @@ function briefOf(record: TaskRecord): string | null {
 /** One item a stored message: the same message object always gives the same item. */
 const items = new WeakMap<Message, TranscriptItem>();
 
+/** A turn's calls, every item but its thinking, in the engine's order. */
+const callsOf = (record: TaskRecord, turnId: string | null) =>
+  record.items
+    .filter((item) => item.turnId === turnId && item.kind !== "thinking")
+    .sort((a, b) => a.ordinal - b.ordinal);
+
+/**
+ * The last call of its turn a bot message began after, as the engine counted them then
+ * (`callsBefore`), never by its time. Undefined when no call came first, or where it began was not
+ * kept.
+ */
+function followsOf(record: TaskRecord, message: Message): string | undefined {
+  const before = message.callsBefore;
+  if (before === undefined || before === 0 || message.role !== "bot") return undefined;
+  return callsOf(record, message.turnId)[before - 1]?.id;
+}
+
 /** `brief`: the message is the bot's brief (`briefOf`), drawn as its words, never the person's. */
-function itemOf(message: Message, brief = false): TranscriptItem {
+function itemOf(message: Message, brief: boolean, followsCall: string | undefined): TranscriptItem {
   const known = items.get(message);
-  if (known !== undefined && (known.brief === true) === brief) return known;
+  if (known !== undefined && (known.brief === true) === brief && known.followsCall === followsCall)
+    return known;
   const role = ROLES[message.role] ?? "system";
   const bot = role === "assistant";
   const line = message.line === null ? null : drawnLine(message.line);
@@ -172,6 +190,7 @@ function itemOf(message: Message, brief = false): TranscriptItem {
     ...handedOf(message),
     // A line is drawn from its fields alone, never its fallback text.
     ...(line === null ? {} : { blocks: [], engineLine: line }),
+    ...(followsCall === undefined ? {} : { followsCall }),
   };
   items.set(message, item);
   return item;
@@ -208,13 +227,7 @@ function incomingOf(
 /** The tasks the state lists, by their bot's id, each by its key: its id. */
 type Listed = Readonly<Record<string, readonly { key: string }[]>>;
 
-/**
- * The bot a call of this task's bot messaged (`message_bot`), the task the call started and that
- * task's first turn when the engine named it: a call that ended well and names the task it started
- * (`startedTaskId`), when the state lists that task under another bot it lists. `start_task` starts
- * a task of the bot's own, so its call is never one; a task or bot the state does not list draws
- * nothing.
- */
+/** The handoff confirms the send. Older engines named only the started task. */
 function messagedOf(
   item: WorkItem,
   task: Task | null,
@@ -223,11 +236,26 @@ function messagedOf(
 ): Messaged | null {
   const taskId = item.startedTaskId;
   if (item.kind !== "tool_call" || item.status !== "completed" || taskId === undefined) return null;
-  const botId = Object.keys(tasks).find((id) => tasks[id]!.some((each) => each.key === taskId));
+  const botId =
+    item.messagedBotId ??
+    Object.keys(tasks).find((id) => tasks[id]!.some((each) => each.key === taskId));
   if (botId === undefined || task === null || botId === task.botId) return null;
   const name = bots.find((bot) => bot.id === botId)?.name;
-  if (name === undefined) return null;
-  return { botId, name, taskId, ...(item.startedTurnId ? { turnId: item.startedTurnId } : {}) };
+  if (name === undefined && item.messagedBotId === undefined) return null;
+  const listed = name !== undefined && tasks[botId]?.some((each) => each.key === taskId);
+  const unavailable =
+    item.targetState === "archived" || item.targetState === "gone"
+      ? item.targetState
+      : listed
+        ? undefined
+        : "unlisted";
+  return {
+    botId,
+    name: name ?? "another bot",
+    taskId,
+    ...(unavailable ? { unavailable } : {}),
+    ...(item.startedTurnId ? { turnId: item.startedTurnId } : {}),
+  };
 }
 
 /**
@@ -290,7 +318,7 @@ function writing(record: TaskRecord, turn: Turn): { messageId: string; text: str
 /**
  * The turn's reply as the run draws it: what it is writing now, which no row holds yet; else its
  * last message, whole, only where history's row of it is known to be the reply's (`replyRow`):
- * the engine's order shows it began after every item of its turn (`TaskRecord.begun`), and no
+ * the engine kept that it began after every call of its turn (`Message.callsBefore`), and no
  * message the conversation draws (`drawn`) stands between the turn's own message and it. Any other
  * message is drawn from history alone, once.
  */
@@ -305,10 +333,14 @@ function replyOf(
     (message) => message.turnId === turn.id && message.role === "bot",
   );
   if (last === undefined || !drawn.has(turn.messageId)) return null;
+  const before = last.callsBefore;
+  // An engine from before `callsBefore` does not send it: where this client saw it begin, if it did.
   const began = record.begun?.[last.id];
   const afterCalls =
-    began !== undefined &&
-    record.items.every((item) => item.turnId !== turn.id || item.ordinal <= began);
+    before !== undefined
+      ? callsOf(record, turn.id).length <= before
+      : began !== undefined &&
+        record.items.every((item) => item.turnId !== turn.id || item.ordinal <= began);
   const from = record.messages.findIndex((message) => message.id === turn.messageId);
   const at = record.messages.indexOf(last);
   const first = record.messages.slice(from + 1, at).every((message) => !drawn.has(message.id));
@@ -442,7 +474,7 @@ export function transcriptOf(
     // is left out (`drawnLine`).
     else if (message.line && drawnLine(message.line) === null) continue;
     else if (message.role !== "bot" || message.status !== "streaming")
-      shown.push(itemOf(message, message.id === brief));
+      shown.push(itemOf(message, message.id === brief, followsOf(record, message)));
   }
   const drawn = new Set(shown.map((item) => item.id));
   const messaged = (item: WorkItem) => messagedOf(item, record.task, bots, tasks);

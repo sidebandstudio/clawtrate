@@ -1,5 +1,6 @@
 // The push sender against a stand-in APNs: registering, each kind's alert, a gone address, the
 // limits, the Node entry's settings, and what it logs.
+import { randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
@@ -10,6 +11,7 @@ import {
   createHandler,
   GONE_LINE,
   MAX_BODY_BYTES,
+  MAX_BRIEF_CHARS,
   PUSH_WINDOW_MS,
   PUSH_WORDS,
   PUSHES_PER_ADDRESS,
@@ -52,16 +54,15 @@ async function setUp() {
     expect(answer.status).toBe(200);
     return ((await answer.json()) as { address: string }).address;
   };
-  const moment = (address: string, kind = "finished", botName = "Ada") => ({
+  const moment = (address: string, kind = "finished") => ({
     address,
     kind,
     engineId: "engine-1",
     botId: "bot-1",
     taskId: "task-1",
-    botName,
   });
-  const push = (address: string, kind?: string, botName?: string) =>
-    post("/", moment(address, kind, botName));
+  const push = (address: string, kind?: string, more: object = {}) =>
+    post("/", { ...moment(address, kind), ...more });
   return {
     apnsStandIn,
     lines,
@@ -116,7 +117,7 @@ describe("the push sender", () => {
     }
   });
 
-  it("writes each kind's sentence under the bot's name, with the ids as custom keys", async () => {
+  it("F-709: keeps fixed alerts and routing ids with or without a sealed brief", async () => {
     const { apnsStandIn, register, push } = await setUp();
     const address = await register({ apnsToken: TOKEN, environment: "production" });
     expect(Object.keys(PUSH_WORDS)).toEqual([
@@ -130,7 +131,7 @@ describe("the push sender", () => {
       expect((await push(address, kind)).status).toBe(200);
       expect(apnsStandIn.pushed.at(-1)?.payload).toEqual({
         aps: {
-          alert: { title: "Ada", body: PUSH_WORDS[kind as keyof typeof PUSH_WORDS] },
+          alert: { title: "Clawtrate", body: PUSH_WORDS[kind as keyof typeof PUSH_WORDS] },
           sound: "default",
         },
         engineId: "engine-1",
@@ -149,15 +150,13 @@ describe("the push sender", () => {
     });
     expect(claims).toEqual({ iss: apnsStandIn.key.teamId, iat: 1000 });
 
-    // A name is cleaned as the desktop cleans it; none leaves the app's.
-    await push(address, "question", "  Ot\u0007to\n‮Bot ");
-    expect(apnsStandIn.pushed.at(-1)?.payload).toMatchObject({
-      aps: { alert: { title: "Ot to Bot" } },
-    });
-    await push(address, "question", "\n");
-    expect(apnsStandIn.pushed.at(-1)?.payload).toMatchObject({
-      aps: { alert: { title: "Clawtrate" } },
-    });
+    // The brief goes as the engine sealed it, byte for byte; a bot name from an older engine goes nowhere.
+    const brief = "Otto".padEnd(MAX_BRIEF_CHARS, "A");
+    expect((await push(address, "question", { brief, botName: "Otto" })).status).toBe(200);
+    const sent = apnsStandIn.pushed.at(-1)!.payload as Record<string, unknown>;
+    expect(sent.brief).toBe(brief);
+    expect(JSON.stringify({ ...sent, brief: undefined })).not.toContain("Otto");
+    expect(Buffer.byteLength(JSON.stringify(sent))).toBeLessThanOrEqual(4096);
   });
 
   it("refuses an engine body it can't read, and an unknown kind", async () => {
@@ -168,9 +167,11 @@ describe("the push sender", () => {
       { ...moment(address), kind: "toString" },
       { ...moment(address), taskId: "" },
       { ...moment(address), botId: 7 },
-      { ...moment(address), botName: null },
       { ...moment(address), engineId: "x".repeat(257) },
-      { ...moment(address), botName: "x".repeat(MAX_BODY_BYTES) },
+      { ...moment(address), brief: "" },
+      { ...moment(address), brief: 7 },
+      { ...moment(address), brief: "not base64url!" },
+      { ...moment(address), brief: "A".repeat(MAX_BRIEF_CHARS + 1) },
       "nope",
     ]) {
       expect((await post("/", body)).status).toBe(400);
@@ -276,21 +277,22 @@ describe("the push sender", () => {
     expect(apnsStandIn.pushed.every((each) => each.claims !== undefined)).toBe(true);
   });
 
-  it("never logs a token, an address, a name or a body", async () => {
+  it("never logs a token, an address, a brief or a body", async () => {
     const { apnsStandIn, register, push, post, lines } = await setUp();
+    const sealed = { brief: randomBytes(48).toString("base64url") };
     const address = await register({ apnsToken: TOKEN, environment: "production" });
-    await push(address, "finished", "Pip");
+    await push(address, "finished", sealed);
     apnsStandIn.answerNext(400, `${TOKEN}${address}`);
-    await push(address, "failed", "Pip");
+    await push(address, "failed", sealed);
     apnsStandIn.answerNext(500, "InternalServerError");
-    await push(address, "failed", "Pip");
+    await push(address, "failed", sealed);
     apnsStandIn.answerNext(410, "Unregistered");
-    await push(address, "question", "Pip");
+    await push(address, "question", sealed);
     await push(address);
     await post("/", "{ not json");
     expect(lines.length).toBeGreaterThan(0);
     for (const line of lines) {
-      for (const secret of [TOKEN, address, "Pip", "engine-1", "bot-1", "task-1", "{"]) {
+      for (const secret of [TOKEN, address, sealed.brief, "engine-1", "bot-1", "task-1", "{"]) {
         expect(line).not.toContain(secret);
       }
     }
@@ -358,12 +360,11 @@ describe("the push sender on Node", () => {
         engineId: "e",
         botId: "b",
         taskId: "t",
-        botName: "Otto",
       }),
     });
     expect(pushed.status).toBe(200);
     expect(apnsStandIn.pushed[0]?.payload).toMatchObject({
-      aps: { alert: { title: "Otto", body: "Needs your approval." } },
+      aps: { alert: { body: "Needs your approval." } },
     });
     expect(
       (await fetch(base, { method: "POST", body: "x".repeat(MAX_BODY_BYTES + 1) })).status,

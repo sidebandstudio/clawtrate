@@ -6,13 +6,14 @@
 // task offers its actions, a swipe left offers Archive, and the bot's archived
 // tasks are under the list, where the connection writes (components/TaskActions.tsx).
 
-import { actionWords, type Bot, type ClawtrateState } from "@clawtrate/core";
+import { actionWords, type Bot, type ClawtrateState, type Task } from "@clawtrate/core";
 import { noTasksBody, taskLabel, TASK_WORDS } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { useState } from "react";
-import { Pressable, ScrollView, useWindowDimensions, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
 import { Avatar } from "../components/Avatar.tsx";
+import { PinIcon } from "../components/icons.tsx";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import { TaskTitleRow } from "../components/PriorityRow.tsx";
 import { StateMark } from "../components/StateMark.tsx";
@@ -42,6 +43,7 @@ export function BotTasks({
   onNewTask,
   onRoutines,
   onTaskGone = () => {},
+  onOpenBeside,
   backLabel = TASK_WORDS.back,
 }: {
   state: ClawtrateState;
@@ -61,6 +63,7 @@ export function BotTasks({
   onNewTask?: (() => void) | undefined;
   /** This phone archived or deleted the task whose chat is open: back to the list. */
   onTaskGone?: (key: string) => void;
+  onOpenBeside?: ((task: Task) => void) | undefined;
   /** Where Back goes, in words: Search while it is in the stack. */
   backLabel?: string;
 }) {
@@ -69,7 +72,7 @@ export function BotTasks({
   const saved = state.connection.engine ? drafts.list(state.connection.gatewayId) : undefined;
   const current = state.connection.status === "connected" && state.discovery.status === "ready";
   const tasks = state.tasksByBot[bot.id] ?? [];
-  const actions = useTaskActions({ state, bot, now, openKey, onTaskGone });
+  const actions = useTaskActions({ state, bot, now, openKey, onTaskGone, onOpenBeside });
   // The row swiped open: one at a time, closed by a scroll or a tap on any row.
   const [swiped, setSwiped] = useState<string | null>(null);
   const rows = taskRows(
@@ -128,6 +131,7 @@ export function BotTasks({
         left={!vertical && <BackButton label={back} onPress={onBack} />}
       />
       <ScrollView
+        keyboardShouldPersistTaps={besideChat ? "handled" : "never"}
         testID={`bot-tasks-${redact(bot.id)}`}
         accessibilityLabel={redact(`${bot.name}'s tasks`)}
         onScroll={actions.scrolled}
@@ -191,7 +195,7 @@ export function BotTasks({
             </View>
           )}
         </View>
-        {rows.map((row) => {
+        {rows.map((row, index) => {
           const key = redact(row.task.key);
           const title = redact(row.title);
           const nameProps = {
@@ -203,6 +207,11 @@ export function BotTasks({
           } as const;
           const waiting = row.state === "waiting";
           const name = <Name {...nameProps}>{title}</Name>;
+          const pin = row.task.pinned ? (
+            <View testID={`task-pin-${key}`} collapsable={false}>
+              <PinIcon size={14} color={c["text-faint"]} />
+            </View>
+          ) : null;
           const time = row.time ? (
             <Txt
               testID={`task-time-${key}`}
@@ -216,6 +225,14 @@ export function BotTasks({
             >
               {row.time}
             </Txt>
+          ) : null;
+          const waitingRow = waiting ? (
+            <NameValueRow
+              label={title}
+              labelProps={nameProps}
+              state={{ label: actionWords.PHRASES.waitingForYou, tone: "connecting" }}
+              valueProps={{ color: "warn" }}
+            />
           ) : null;
           const swipe = actions.swipe(row.task, () => setSwiped(null));
           const drawn = (
@@ -249,25 +266,53 @@ export function BotTasks({
                     : "transparent",
               })}
             >
+              {besideChat &&
+                index > 0 &&
+                row.task.key !== openKey &&
+                rows[index - 1]?.task.key !== openKey && (
+                  <View
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: S["space-3"],
+                      right: S["space-3"],
+                      height: StyleSheet.hairlineWidth,
+                      backgroundColor: c.border,
+                    }}
+                  />
+                )}
               {row.task.isMain && <Avatar bot={bot} size={S["avatar-pill"]} />}
               <View style={{ flex: 1, gap: 2 }}>
                 {waiting ? (
                   <>
-                    <NameValueRow
-                      label={title}
-                      labelProps={nameProps}
-                      state={{ label: actionWords.PHRASES.waitingForYou, tone: "connecting" }}
-                      valueProps={{ color: "warn" }}
-                    />
+                    {pin ? (
+                      <View
+                        style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}
+                      >
+                        {pin}
+                        <View style={{ flex: 1 }}>{waitingRow}</View>
+                      </View>
+                    ) : (
+                      waitingRow
+                    )}
                     {time}
                   </>
                 ) : stack ? (
                   <>
-                    {name}
+                    {pin ? (
+                      <View
+                        style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}
+                      >
+                        {pin}
+                        <View style={{ flex: 1 }}>{name}</View>
+                      </View>
+                    ) : (
+                      name
+                    )}
                     {time}
                   </>
                 ) : (
-                  <TaskTitleRow name={name} time={time} gap={S["space-3"]} />
+                  <TaskTitleRow name={name} pin={pin} time={time} gap={S["space-3"]} />
                 )}
                 {row.draft && (
                   <Txt color="text-muted" size={S["text-md"]} numberOfLines={1}>

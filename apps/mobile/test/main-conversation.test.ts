@@ -86,10 +86,14 @@ describe("F-427: a bot's main conversation on iPhone", () => {
       task,
     ]);
     expect(tasksForBotList(renamed, [task], true)[0]).toMatchObject({ key, title: renamed.name });
+    // F-720: its main conversation counts as one of its tasks, so a bot that has only it never reads "0 tasks".
+    expect(botRow(state([running]), renamed, {}, 0, {}).spoken).toBe(
+      "New name, working, 1 task, unread, now",
+    );
     expect(botRow(state([task, running]), renamed, {}, 0, {})).toMatchObject({
       // Nothing said in the main conversation yet: the other task gives the line, never the name.
       preview: task.title,
-      spoken: "New name, working, 1 task, unread, now",
+      spoken: "New name, working, 2 tasks, unread, now",
       state: "working",
       unread: true,
     });

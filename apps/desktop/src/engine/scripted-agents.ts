@@ -13,6 +13,8 @@ export const HANDED_OVER = "That's everything I made.";
 export const STEER_ME = "Steer me when you like.";
 /** What a bot says of a steer it took, ahead of the steer's words. */
 export const STEERED = "Steered: ";
+/** What a steered bot that narrates says after each of its two commands. */
+export const NARRATED = { middle: "Those are the notes.", last: "The oldest is from March." };
 
 /** The script a turn plays, by a word in its message. */
 export function scriptFor(text: string): ScriptStep[] {
@@ -49,6 +51,17 @@ export function scriptFor(text: string): ScriptStep[] {
       { type: "say", pieces: ["Working on it."] },
       { type: "pause", ms: WAIT_MS },
     ];
+  const page = /^publish page (\S+)$/i.exec(text)?.[1];
+  if (page)
+    return [
+      {
+        type: "tool",
+        id: "render-page",
+        tool: "render_page",
+        input: { path: page, title: "Study session" },
+      },
+      { type: "say", pieces: [HANDED_OVER] },
+    ];
   // "hand over out/chart.png out/notes.txt": each file of the bot's folder handed to the person
   // with the engine's `send_file`, one call after another, then a line.
   const handed = /\bhand over\s+(\S.*)$/i.exec(text)?.[1]?.trim().split(/\s+/);
@@ -64,6 +77,22 @@ export function scriptFor(text: string): ScriptStep[] {
     ];
   // "steer me": the bot waits for a steer, then says it, on an agent that can steer
   // (`scriptedAgents({ canSteer: true })`); with "gate" in it, after an approval to open the gate.
+  // With "narrate" in it, it says nothing before the steer, and after it runs two commands, saying
+  // something after each.
+  if (/\bsteer me\b/i.test(text) && /\bnarrate\b/i.test(text))
+    return [
+      { type: "heed", saying: STEERED },
+      { type: "work", id: "list", kind: "command", title: "ls notes", status: "completed" },
+      { type: "say", pieces: [NARRATED.middle] },
+      {
+        type: "work",
+        id: "read",
+        kind: "command",
+        title: "cat notes/march.md",
+        status: "completed",
+      },
+      { type: "say", pieces: [NARRATED.last] },
+    ];
   if (/\bsteer me\b/i.test(text))
     return [
       ...(/\bgate\b/i.test(text)

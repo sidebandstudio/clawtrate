@@ -1,6 +1,7 @@
 import type { Bot, Task } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { isActive, neighbour } from "../src/RailActions.tsx";
+import { pinWords, sortTasksPinnedFirst, TASK_FAILED, TASK_SAID } from "../src/task-menu.ts";
 import { arrange, toSidebar, type RosterPrefs } from "../src/roster.ts";
 import { summarize, taskState } from "../src/selection.ts";
 
@@ -96,5 +97,26 @@ describe("the rail's sections and task states", () => {
     expect(neighbour(list, "agent:o:2")).toBe("agent:o:3");
     expect(neighbour(list, "agent:o:3")).toBe("agent:o:2");
     expect(neighbour([list[0]!], "agent:o:1")).toBeNull();
+  });
+
+  it("sorts pinned tasks first and newest first within each group, and gives Pin/Unpin words", () => {
+    const ordered = sortTasksPinnedFirst([
+      task("agent:o:newest", { updatedAt: 30 }),
+      task("agent:o:older-pin", { updatedAt: 10, pinned: true }),
+      task("agent:o:mid", { updatedAt: 20 }),
+      task("agent:o:newer-pin", { updatedAt: 25, pinned: true }),
+    ]);
+    expect(ordered.map((each) => each.key)).toEqual([
+      "agent:o:newer-pin",
+      "agent:o:older-pin",
+      "agent:o:newest",
+      "agent:o:mid",
+    ]);
+    expect(pinWords(false)).toBe("Pin");
+    expect(pinWords(true)).toBe("Unpin");
+    expect(TASK_SAID.pinned("Disk space")).toBe("Pinned Disk space.");
+    expect(TASK_SAID.unpinned("Disk space")).toBe("Unpinned Disk space.");
+    expect(TASK_FAILED.pin(true)).toBe("pin it");
+    expect(TASK_FAILED.pin(false)).toBe("unpin it");
   });
 });

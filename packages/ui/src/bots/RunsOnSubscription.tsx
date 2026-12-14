@@ -169,6 +169,7 @@ export function RunsOnSheet({
             <div key={group.agent} role="radiogroup" aria-labelledby={`b-runs-on-${group.agent}`}>
               <h4 className="b-group" id={`b-runs-on-${group.agent}`}>
                 {agentName(group.accounts[0]!)}
+                {group.agent !== binding.provider && " · Uses its default model"}
               </h4>
               <ul className="b-choices">
                 {group.accounts.map((account) => {

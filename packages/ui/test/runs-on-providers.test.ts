@@ -38,9 +38,10 @@ import {
   signedOutLine,
   subscriptionGroups,
   subscriptionName,
+  untilWords,
   usedUpOf,
 } from "../src/bots/runs-on-words.ts";
-import { untilWords, UsedUp } from "../src/bots/UsedUp.tsx";
+import { UsedUp } from "../src/bots/UsedUp.tsx";
 import { RunEnding } from "../src/LiveTurn.tsx";
 import { Settings } from "../src/Settings.tsx";
 import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
@@ -352,7 +353,7 @@ describe("a bot's Runs on row", () => {
 });
 
 describe("the sheet a bot moves from", () => {
-  it("lists every subscription by agent, with what's left, the bot's own checked", () => {
+  it("F-679: the sheet marks the current subscription and says which model a change of agent uses", () => {
     const state = folded();
     const html = draw(
       state,
@@ -369,7 +370,7 @@ describe("the sheet a bot moves from", () => {
     );
     expect(html).toContain("Otto runs on");
     const groups = [...html.matchAll(/<h4 class="b-group"[^>]*>([^<]+)<\/h4>/g)].map((m) => m[1]);
-    expect(groups).toEqual(["Claude Code", "Codex"]);
+    expect(groups).toEqual(["Claude Code", "Codex · Uses its default model"]);
     const rows = [
       ...html.matchAll(/<button[^>]*role="radio"[^>]*aria-checked="(\w+)"[\s\S]*?<\/button>/g),
     ];
@@ -415,7 +416,7 @@ describe("Settings › Providers", () => {
     );
   };
 
-  it("is titled Providers, a row each subscription with its plan and bots, amber signed out", () => {
+  it("F-477: is titled Providers, a row each subscription with its plan and bots, amber signed out", () => {
     const html = settings();
     expect(html).toMatch(/<h3 id="b-section-title"[^>]*>Providers<\/h3>/);
     expect(html).toMatch(/class="b-nav-item"[^>]*>Providers</);
@@ -795,13 +796,21 @@ describe("a subscription whose folder moved or changed", () => {
 
 describe("a bot whose subscription is used up", () => {
   const UNTIL = NOW + 2 * 60 * MIN;
-  /** The record with each of `out` used up until its time (null: none given). */
-  const recordWith = (out: Record<string, number | null>): ClawtrateState => {
+  /**
+   * The record with each of `out` used up until its time (null: none given), and each of `own`
+   * with what its own look found.
+   */
+  const recordWith = (
+    out: Record<string, number | null>,
+    own: Record<string, Partial<(typeof SHELL.subscriptions)[number]>> = {},
+  ): ClawtrateState => {
     const shell = {
       ...SHELL,
-      subscriptions: SHELL.subscriptions.map((each) =>
-        Object.hasOwn(out, each.id) ? { ...each, out: { until: out[each.id] ?? null } } : each,
-      ),
+      subscriptions: SHELL.subscriptions.map((each) => ({
+        ...each,
+        ...(Object.hasOwn(out, each.id) ? { out: { until: out[each.id] ?? null } } : {}),
+        ...own[each.id],
+      })),
     };
     const start = { ...initialState, connection, bots: BOTS };
     return foldAccounts(start, shell, { gatewayId: "gw", target: 1, connectedAt: 9 }, NOW);
@@ -1085,6 +1094,31 @@ describe("a bot whose subscription is used up", () => {
     expect(
       buttons(card(recordWith({ work: UNTIL }), { on: { ...connection, canAdmin: false } })),
     ).toEqual([]);
+  });
+
+  it("F-480: Move names its target, never one an added subscription's own look found signed out or without its program", () => {
+    // The bot ran on Claude Code's own, used up and still on it; Work is the agent's only other.
+    const max = (own?: Parameters<typeof recordWith>[1]) =>
+      card(recordWith({ claude: UNTIL }, own), {
+        to: "claude:claude",
+        run: failed("usage-limit", UNTIL, "claude"),
+      });
+    const toWork = ["Move to Claude Code\u00a0·\u00a0Work"];
+    expect(buttons(max())).toEqual(toWork);
+    for (const state of ["ready", "unchecked", "unknown"] as const)
+      expect(buttons(max({ work: { state } }))).toEqual(toWork);
+    // Its program couldn't be reached: not confirmed signed out.
+    expect(
+      buttons(max({ work: { state: "not-signed-in", signedOutBecause: "unreachable" } })),
+    ).toEqual(toWork);
+    for (const state of ["not-signed-in", "not-found"] as const) {
+      const html = max({ work: { state } });
+      expect(title(html)).toBe(
+        `Claude Code\u00a0·\u00a0Max is used up until ${untilWords(UNTIL, NOW)}.`,
+      );
+      expect(buttons(html)).toEqual([]);
+      expect(view(html)).toEqual([["claude:claude", "View in Providers"]]);
+    }
   });
 
   /** The card's View in Providers: the subscription it opens, and its name. */

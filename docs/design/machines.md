@@ -4,7 +4,7 @@ One machine holds every bot: its record, tasks, memory and routines. The person 
 
 The maintainer settled the design direction on 2026-12-13. Each of the four open choices took answer A, and layout A was chosen for both Machines and Works on. `docs/decisions.md` records the rules, under "A machine bots work on: what it lets the home do" and "A machine bots work on: while it is away". **Established** marks what the repository shows today. **Decided** marks a settled choice, with the options considered in one line after it.
 
-**What this doesn't decide.** Turning on running bots on another machine, and granting the new permission that allows it, is a separate decision. This design says how it works once that decision is made. It doesn't switch it on, and it grants nothing.
+**Allowed.** On 2026-12-13 the maintainer allowed running bots on another machine and granted the `work` scope it needs, as this design describes, with each working machine's ceiling starting at "No limit".
 
 Two words are used here and never on a screen:
 
@@ -123,7 +123,7 @@ Considered: SSH access alone; the joining machine making the code; this Mac join
 
 ### 3.3 What the `work` scope allows, and the ceiling the machine keeps
 
-**Decided.** Joining lets the home run programs on that machine. The rules below hold on each side. Granting this scope at all is the separate decision named at the top.
+**Decided.** Joining lets the home run programs on that machine. The rules below hold on each side.
 
 On the home:
 
@@ -413,7 +413,7 @@ Each is named here so the build can fix it or keep it on purpose.
 
 ## 7. Open risks
 
-- **Joining is code execution on the working machine.** Any turn is a program run there. The machine needs its permission ceiling and switch, enforced there. Whether to allow it at all is the separate decision.
+- **Joining is code execution on the working machine.** Any turn is a program run there. The machine needs its permission ceiling and switch, enforced there.
 - **Turns left running.** A laptop that sleeps mid-turn and wakes may keep its program running after the home has ended the turn. The working machine must end those sessions itself.
 - **Lanes.** A turn that waits for a machine while holding a lane would stall other bots, eight at a time. Waiting needs the hold-and-wake path.
 - **Conflict copies pile up.** Each conflicting batch leaves a second version of a file at home. Nothing cleans them up yet.
@@ -428,7 +428,7 @@ Each is named here so the build can fix it or keep it on purpose.
 
 ## 8. What changes in the sub-issues
 
-Each sub-issue is rewritten to match these decisions. None is built before the separate decision to allow running bots on another machine.
+Each sub-issue is rewritten to match these decisions.
 
 **#2530, a machine joins your always-on engine.** Add the `work` scope and a work code that grants it alone, made only from a `manage` connection, never from `control.sock`, and never redeemable as a device pairing. Joining needs the code and the switch turned on there. Add the home-to-machine frame family on the existing socket, and `clawtrate-engine work` with reconnect. The working machine enforces its switch, its folder rule and its permission ceiling itself. The home lists machines from the `work` sessions, with each one's state and last seen time, apart from paired devices. Remove and Leave take effect at once and choose no subscription. A bot without a confirmed one on its new machine starts no new work: a message to it is refused, and a routine is skipped with `skipped-no-subscription`. Messages that were waiting stay bound to their machine and subscription. Engine tests cover joining, a code without consent, SSH access alone, the switch, and ending from either side, with two engines on one computer.
 

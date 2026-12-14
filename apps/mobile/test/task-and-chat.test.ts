@@ -149,7 +149,7 @@ const HISTORY = [
 ];
 /** The page before `HISTORY`. */
 const EARLIER = [
-  said("user", "u0:0", "Pack the tent", { messageId: "u0" }),
+  said("user", "u0:0", "Pack the tent", { messageId: "u0", timestamp: 1 }),
   botSaid("b0:1", "Tent packed."),
 ];
 /** The question the run asks, as core keeps it. */
@@ -298,10 +298,12 @@ async function phone(
         await options.earlier;
         client.transcript(KEY, (now) => ({
           ...now,
-          items: [...EARLIER, ...now.items].map((item, i) => ({
-            ...item,
-            id: `${item.messageId}:${i}`,
-          })),
+          items: client.state.connection.engine
+            ? [...EARLIER, ...now.items]
+            : [...EARLIER, ...now.items].map((item, i) => ({
+                ...item,
+                id: `${item.messageId}:${i}`,
+              })),
           hasMore: false,
         }));
         return {};
@@ -455,7 +457,7 @@ it("F-553: names and centers the empty chat pane in both appearances", async () 
     expect(pane.props.style).toMatchObject({ alignItems: "center", justifyContent: "center" });
     expect(
       pane.findAll((node) => String(node.type) === "Text").map((line) => line.children),
-    ).toEqual([["No chat open"], ["Choose a bot or a task and its chat opens here."]]);
+    ).toEqual([["Pick a task or start one"]]);
   }
 });
 
@@ -607,47 +609,144 @@ describe("#2284: a task with history before its latest page", () => {
       item.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join(""),
     );
 
-  it("reads it once the reader reaches the top, says so meanwhile, and keeps the reader as far from the end", async () => {
-    const page = Promise.withResolvers<void>();
-    const { client, sent } = await phone({ earlier: page.promise });
-    try {
-      const drawn = await draw(client);
-      // Nothing says messages may be missing: they come as the top is reached.
-      expect(all(drawn, "earlier-note")).toHaveLength(0);
-      const transcript = () => one(drawn, "transcript");
-      scroll.scrollTo.mockClear();
-      // The task opens at its end, far from its top; the reader drags up to it, and the page before is read.
-      await act(async () => {
-        transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
-        transcript().props.onContentSizeChange(390, 1540);
-        transcript().props.onScrollBeginDrag();
-        transcript().props.onScroll({
-          nativeEvent: {
-            contentOffset: { y: 0 },
-            contentSize: { height: 1540 },
-            layoutMeasurement: { height: 700 },
-          },
+  it.each([
+    { change: "a new reply", offset: 0, height: 1900, expected: 240 },
+    { change: "a new reply with the loading line", offset: 0, height: 1680, expected: 20 },
+    { change: "a growing live reply", offset: 300, height: 1860, expected: 540 },
+    { change: "a fling", offset: 300, height: 1780, expected: 410 },
+  ])(
+    "F-694: keeps the reader's row when reading earlier messages during $change",
+    async ({ change, offset, height, expected }) => {
+      const page = Promise.withResolvers<void>();
+      const { client, sent } = await phone({ earlier: page.promise });
+      try {
+        const live = change === "a growing live reply";
+        const loading = change === "a new reply with the loading line";
+        const fling = change === "a fling";
+        // The engine keeps message ids. Also exercise a gateway renumbering the live chat.
+        if (!live)
+          client.store.update((now) => ({
+            ...now,
+            connection: { ...now.connection, engine: true },
+          }));
+        client.transcript(KEY, (now) => ({
+          ...now,
+          items: [{ ...HISTORY[0]!, timestamp: 2 }, HISTORY[1]!],
+          ...(live && { runs: [run(RUN, { text: "Still checking" })] }),
+        }));
+        const drawn = await draw(client);
+        const view = one(drawn, "transcript");
+        expect(view.props.maintainVisibleContentPosition).toBeUndefined();
+        const append = () =>
+          client.transcript(KEY, (now) => ({
+            ...now,
+            items: [...now.items, botSaid("b2:2", "Bring a coat.")],
+          }));
+        const frames: ((time: number) => void)[] = [];
+        vi.stubGlobal("requestAnimationFrame", (callback: (time: number) => void) =>
+          frames.push(callback),
+        );
+        const frame = () => {
+          for (const callback of frames.splice(0)) callback(0);
+        };
+        // The first stamp disappears on prepend. Each message takes 120 points.
+        const layout = () => {
+          let y = 0;
+          for (const row of view.children as ReactTestInstance[]) {
+            const height =
+              row.props.testID === "transcript-start"
+                ? 8
+                : row.props.testID === "earlier-loading"
+                  ? 20
+                  : row.findAllByProps({ testID: "stamp" }).length
+                    ? 60
+                    : 120;
+            row.props.onLayout?.({ nativeEvent: { layout: { y, height } } });
+            y += height;
+          }
+        };
+        await act(async () => {
+          view.props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+          layout();
+          view.props.onContentSizeChange(390, 1540);
+          frame();
         });
-      });
-      expect(sent("loadEarlier")).toHaveLength(1);
-      expect(one(drawn, "earlier-loading").props.children).toBe("Loading earlier messages…");
-      // The line above the messages moves them down by its height: the reader moves with them.
-      await act(async () => transcript().props.onContentSizeChange(390, 1560));
-      expect(scroll.scrollTo).toHaveBeenLastCalledWith({ y: 20, animated: false });
-
-      page.resolve();
-      await settle(() => words(client)[0] === "Pack the tent");
-      expect(all(drawn, "earlier-loading")).toHaveLength(0);
-      await act(async () => transcript().props.onContentSizeChange(390, 1800));
-      expect(scroll.scrollTo).toHaveBeenLastCalledWith({ y: 260, animated: false });
-      // Nothing is before it now: no line, and no read again.
-      expect(client.state.transcripts[KEY]!.hasMore).toBe(false);
-      expect(all(drawn, "earlier-note")).toHaveLength(0);
-      expect(sent("loadEarlier")).toHaveLength(1);
-    } finally {
-      client.stop();
-    }
-  });
+        scroll.scrollTo.mockClear();
+        scroll.scrollToEnd.mockClear();
+        await act(async () => {
+          view.props.onScrollBeginDrag();
+          view.props.onScroll({
+            nativeEvent: {
+              contentOffset: { y: offset },
+              contentSize: { height: 1540 },
+              layoutMeasurement: { height: 700 },
+            },
+          });
+          view.props.onScrollEndDrag({ nativeEvent: { contentOffset: { y: offset } } });
+          if (fling) view.props.onMomentumScrollBegin();
+          if (loading) append();
+        });
+        expect(sent("loadEarlier")).toHaveLength(1);
+        expect(one(drawn, "earlier-loading").props.children).toBe("Loading earlier messages…");
+        expect(all(drawn, "earlier-note")).toHaveLength(0);
+        if (!loading) {
+          await act(async () => {
+            if (live)
+              client.transcript(KEY, (now) => ({
+                ...now,
+                runs: [run(RUN, { text: "Still checking the weather for the weekend." })],
+              }));
+            else if (change === "a new reply") append();
+            page.resolve();
+            await page.promise;
+          });
+          expect(words(client)[0]).toBe("Pack the tent");
+          expect(all(drawn, "earlier-loading")).toHaveLength(0);
+          expect(client.state.transcripts[KEY]!.hasMore).toBe(false);
+        }
+        await act(async () => {
+          if (live) layout();
+          view.props.onContentSizeChange(390, height);
+          if (!live) layout();
+          expect(scroll.scrollTo).not.toHaveBeenCalled();
+          frame();
+        });
+        if (fling) {
+          expect(scroll.scrollTo).not.toHaveBeenCalled();
+          await act(async () => {
+            view.props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { y: 170 } } });
+            frame();
+          });
+        }
+        expect(scroll.scrollTo.mock.calls).toEqual([[{ y: expected, animated: false }]]);
+        expect(scroll.scrollToEnd).not.toHaveBeenCalled();
+        expect(sent("loadEarlier")).toHaveLength(1);
+        if (loading) {
+          // As on the Simulator, scroll back to the very top while the loading line is visible.
+          await act(async () => {
+            view.props.onScroll({
+              nativeEvent: {
+                contentOffset: { y: 0 },
+                contentSize: { height },
+                layoutMeasurement: { height: 700 },
+              },
+            });
+            page.resolve();
+            await page.promise;
+          });
+          await act(async () => {
+            layout();
+            view.props.onContentSizeChange(390, height + 220);
+            frame();
+          });
+          expect(scroll.scrollTo).toHaveBeenCalledTimes(2);
+          expect(scroll.scrollTo).toHaveBeenLastCalledWith({ y: 220, animated: false });
+        }
+      } finally {
+        client.stop();
+      }
+    },
+  );
 
   it("reads it with no scroll when the end the task opens at is near the top", async () => {
     const page = Promise.withResolvers<void>();

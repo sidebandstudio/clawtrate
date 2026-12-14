@@ -126,6 +126,14 @@ describe("the application's marks", () => {
     for (const folder of ["agents/src", "engine/src"]) {
       for (const path of sources(join(PACKAGES, folder))) {
         for (const name of tagsWritten(path, readFileSync(path, "utf8"))) {
+          // Literal markup for the document the person receives, outside the agent's text.
+          if (
+            path === join(PACKAGES, "engine/src/tools/page.ts") &&
+            ["html", "head", "body", "div", "script"].includes(name)
+          )
+            continue;
+          if (path === join(PACKAGES, "engine/src/tools/page-preview.ts") && name === "body")
+            continue;
           if (!name.startsWith("built: ")) written.add(name);
           else if (path !== HELPER) built.push(`${relative(PACKAGES, path)} ${name.slice(7)}`);
         }

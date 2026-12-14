@@ -62,6 +62,12 @@ export function DocxBody({ doc, drawn }: { doc: DocxDocument; drawn: string }) {
           {DOCX_WORDS.cut}
         </p>
       )}
+      {doc.comments && (
+        <p className="docx-comment-count">
+          {doc.comments === 1 ? "1 comment" : `${doc.comments} comments`} · Select a number to read
+          it.
+        </p>
+      )}
       <MarkdownOutline text={drawn}>
         <DocxView doc={doc} />
       </MarkdownOutline>

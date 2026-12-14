@@ -19,7 +19,12 @@ import { VerticalBarHost, type ScrollHeaderGuideProps } from "./VerticalBar.tsx"
 
 export type ScreenPane = "list" | "detail";
 
-const Frame = createContext({ margin: 0, clockWidth: undefined as number | undefined });
+const Frame = createContext({
+  margin: 0,
+  clockEdge: undefined as "left" | "right" | undefined,
+  clockMargin: 0,
+  clockWidth: undefined as number | undefined,
+});
 
 /** Window measurements are read once, alongside the native rail's shape. */
 export function useScreenInsets() {
@@ -88,12 +93,15 @@ export function ScreenFrame({
   const width =
     measured?.width ??
     (split?.kind === "split" ? (pane === "list" ? split.list : split.chat).width : shape?.width);
-  const clockWidth =
-    !rail && clockInset > 0 && width
-      ? Math.max(0, width - 2 * Math.max(clockInset, margin))
-      : undefined;
+  const clockEdge =
+    !rail && clockInset > 0 && width && (bar === "left" || bar === "right") ? bar : undefined;
+  const clockMargin = clockEdge ? Math.max(0, clockInset - margin) : 0;
+  const clockWidth = clockEdge ? Math.max(0, width! - 2 * Math.max(clockInset, margin)) : undefined;
   const contentMargin = edgeToEdge ? margin : 0;
-  const frame = useMemo(() => ({ margin: contentMargin, clockWidth }), [contentMargin, clockWidth]);
+  const frame = useMemo(
+    () => ({ margin: contentMargin, clockEdge, clockMargin, clockWidth }),
+    [contentMargin, clockEdge, clockMargin, clockWidth],
+  );
   if (useNativeSides) {
     if (left) edges.push("left");
     if (right) edges.push("right");
@@ -128,6 +136,11 @@ export function ScreenFrame({
       </Frame.Provider>
     </SafeAreaView>
   );
+}
+
+/** The side of this frame where the clock and connection mark take a column, if they do. */
+export function useClockEdge(): "left" | "right" | undefined {
+  return useContext(Frame).clockEdge;
 }
 
 /** Keep a fixed header above the scroll viewport, extending it to the foot of the status items. */
@@ -173,16 +186,33 @@ export function ScreenContent({ style, ...props }: ViewProps) {
   return <View {...props} style={margin > 0 ? [style, { marginHorizontal: margin }] : style} />;
 }
 
-/** Keep a row at the height of the clock and connection mark centred as it gets narrower. */
-export function ClockRow({ clear = true, style, ...props }: ViewProps & { clear?: boolean }) {
-  const { clockWidth } = useContext(Frame);
+/**
+ * Keep a row clear of the clock and connection mark. Stops short only on the clock's side so the
+ * other edge aligns with rows below; pass `centred` for a centred title or mark.
+ */
+export function ClockRow({
+  clear = true,
+  centred = false,
+  style,
+  ...props
+}: ViewProps & { clear?: boolean; centred?: boolean }) {
+  const { clockEdge, clockMargin, clockWidth } = useContext(Frame);
   return (
     <View
       {...props}
       style={
-        !clear || clockWidth === undefined
+        !clear || clockWidth === undefined || !clockEdge
           ? style
-          : [style, { width: "100%", maxWidth: clockWidth, alignSelf: "center" }]
+          : centred
+            ? [style, { width: "100%", maxWidth: clockWidth, alignSelf: "center" }]
+            : clockMargin > 0
+              ? [
+                  style,
+                  clockEdge === "left"
+                    ? { alignSelf: "stretch", marginLeft: clockMargin }
+                    : { alignSelf: "stretch", marginRight: clockMargin },
+                ]
+              : style
       }
     />
   );

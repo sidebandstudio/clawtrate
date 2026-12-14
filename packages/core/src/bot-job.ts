@@ -47,6 +47,17 @@ export function cleanJob(text: string): string {
   return Array.from(plain).slice(0, MAX_BOT_JOB_CHARS).join("").trim();
 }
 
+/**
+ * An engine personality the short job field can't round-trip. A person can still
+ * edit the document through Instructions, held to the full file's hash.
+ */
+export const isJobDocument = (job: string | null): boolean =>
+  job !== null &&
+  job.trim() !== "" &&
+  (job.length > MAX_BOT_JOB_CHARS * 2 || cleanJob(job) !== job);
+
+export const EDIT_PERSONALITY = "Open Personality in Instructions to change this job.";
+
 /** The heading's line, after a byte-order mark when the file opens with one; any line end. */
 const HEADING = /^(\uFEFF?)# Agent purpose[ \t]*(?=\r?$)/m;
 /** A line that ends the job: a heading or an HTML comment, such as a section's marker. */
