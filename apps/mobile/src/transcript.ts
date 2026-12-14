@@ -63,6 +63,7 @@ import { messageBubbleKey } from "../../../packages/ui/src/message-words.ts";
 import {
   nextRunRow,
   replyCutOff,
+  sendingLineFor,
   statusLineFor,
   type AvatarState,
 } from "../../../packages/ui/src/live.ts";
@@ -149,11 +150,13 @@ export type ChatRow =
  * connected and the task is caught up, lost while it reconnects or catches up, off when the person
  * closed it. `warn` while it waits for you, in the warning colour. `shimmer` while the bot thinks
  * or works, as the desktop's phrase. `callId` names the running call.
- * `name` is the bot's, as the line says it to VoiceOver.
+ * `name` is the bot's, as the line says it to VoiceOver; `label`, when set, is all it says (a
+ * message on its way, `sendingLineFor`).
  */
 export type RunningLine = {
   text: string;
   name: string;
+  label?: string;
   tone: "live" | "lost" | "off";
   warn?: true;
   state: AvatarState;
@@ -303,6 +306,19 @@ export function runningWords(
       callId: view.callId,
     };
   }
+  // Your message on its way where nothing runs: the run's line takes this place once it shows.
+  const sending = transcript ? sendingLineFor(transcript, link.connected) : null;
+  if (sending)
+    return {
+      text: sending.phrase,
+      name: botName,
+      ...(sending.name === undefined ? {} : { label: sending.name }),
+      tone,
+      state: sending.state,
+      badge: sending.badge,
+      shimmer: tone === "live",
+      callId: null,
+    };
   if (task.status !== "running") return null;
   // A task update can follow the end of its run. Use the run's reported start before
   // falling back to when the task row changed.
@@ -337,7 +353,8 @@ export function chatFaceState(
   transcript: Transcript | undefined,
   line: RunningLine | null,
 ): AvatarState {
-  if (line) return line.state;
+  // A message on its way says nothing of the bot (`label`): its face waits for the run.
+  if (line && line.label === undefined) return line.state;
   if (transcript && endedSince(transcript, task.updatedAt)) return "idle";
   switch (task.status) {
     case "waiting":

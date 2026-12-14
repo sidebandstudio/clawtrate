@@ -14,7 +14,6 @@ import {
   MAX_MESSAGE_CHARS,
   MAX_MESSAGE_JSON_CHARS,
   MAX_QUOTES,
-  newTaskMade,
   quotedMessage,
   refusedLinkState,
   refusedTaskId,
@@ -58,6 +57,7 @@ import {
   questionPending,
   sendName,
   shelfMessages,
+  unconfirmedNewTask,
   type ComposerView,
   type SendMode,
 } from "./live.ts";
@@ -195,21 +195,8 @@ export type Notice = {
   wrap?: true;
 };
 
-/**
- * What a Start as new task whose answer never came says, once, in the conversation it was sent
- * from, with no Try again: the message may be in a task already. Whether its task was made comes
- * from the error's own field (`newTaskMade`), never from its words.
- */
-export function unconfirmedNewTask(error: unknown, bot: string): Omit<Notice, "id"> {
-  // Where to check is the point of it: it is said in full, never cut.
-  return {
-    title: "Couldn't confirm your message was sent.",
-    reason: newTaskMade(error)
-      ? "Check the new task before sending again."
-      : `Check ${bot}'s tasks before sending again.`,
-    wrap: true,
-  };
-}
+// A pure module's, so the phone says it in the same words (`live.ts`).
+export { unconfirmedNewTask };
 
 /**
  * A message's text as it is sent: a skill's or command's chip first, as its own text (the gateway

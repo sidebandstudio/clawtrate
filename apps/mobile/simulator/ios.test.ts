@@ -207,6 +207,7 @@ import {
   ENGINE_FILED,
   ENGINE_FILER,
   ENGINE_NOTER,
+  ENGINE_PONDERER,
   ENGINE_READER,
   ENGINE_LONG_ASKER,
   ENGINE_LONG_END,
@@ -5272,6 +5273,70 @@ describe("the iOS app", () => {
         ]);
       } finally {
         if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+      }
+    },
+  );
+
+  it(
+    "on the engine: F-081: on iPhone, your message in an idle chat shows at once, with Sending in the status line before the engine answers, then Thinking in its place, and the engine keeps it once, at both text sizes",
+    { tags: ["engine"] },
+    async () => {
+      const { engine, link, launchThrough } = await cuttableEngine();
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Orache"]));
+      // Orache's turns say nothing for two minutes: its run shows Thinking.
+      const [orache] = await engineBots(url, credential, ["Orache"], ENGINE_PONDERER);
+      const key = await engineNewTask(url, credential, orache!, "Seed order");
+      const pictures = await shoot();
+      onTestFinished(() => {
+        link.release();
+        textSize("large");
+        if (pictures) simctlOnce(["ui", env.device, "appearance", "light"]);
+      });
+      if (pictures) simctlOnce(["ui", env.device, "appearance", "dark"]);
+      launchThrough();
+      await steps("sending-open", [
+        waitFor({ id: "home" }, 120_000),
+        waitFor({ id: `bot-${orache}` }, 60_000),
+        ...openBotTasks(orache!),
+        waitFor({ id: `task-${lit(key)}` }, 30_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+      ]);
+      const sent: string[] = [];
+      for (const [size, text] of [
+        ["large", "Order the seeds"],
+        ["accessibility-extra-extra-extra-large", "Order the bulbs"],
+      ] as const) {
+        textSize(size);
+        await steps(`sending-typed-${size}`, [
+          typeInto("composer-field", text),
+          waitFor({ id: "send" }),
+        ]);
+        // Nothing the engine sends reaches the app until let go: its answer, its events, its run.
+        link.hold();
+        await steps(`sending-${size}`, [
+          tap({ id: "send" }),
+          waitFor({ id: "outgoing-waiting", text: `${lit(text)}, Sending` }, 30_000),
+          // Once, by what the app knows: "Sending", nothing of the bot.
+          see({ id: "running", text: "Sending" }),
+          see({ id: "running-text", text: "Sending" }),
+        ]);
+        await shoot(`sending-${size}`, "dark");
+        link.release();
+        await steps(`sending-thinking-${size}`, [
+          waitFor({ id: "running", text: "Orache, thinking\\." }, 60_000),
+          see({ id: "running-text", text: "Thinking" }),
+          notSee({ id: "outgoing-waiting" }),
+        ]);
+        await shoot(`sending-thinking-${size}`, "dark");
+        await steps(`sending-answered-${size}`, [waitGone({ id: "running" }, 240_000)]);
+        // The engine's own record holds each message once.
+        sent.push(text);
+        const persons = (await engineMessages(url, credential, key)).filter(
+          (message) => message.role === "person",
+        );
+        expect(persons.map((message) => message.text)).toEqual(sent);
       }
     },
   );
