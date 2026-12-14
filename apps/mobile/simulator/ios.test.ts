@@ -8422,7 +8422,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "F-050 F-276 F-464: on the engine, on iPhone, Delete bot… on a bot's profile lists what goes and what stays, deletes it with its folder once its name is typed, and goes Home without it in Home, Recent or search; the other bot and its files stay",
+    "on the engine: F-050 F-276 F-464: on iPhone, Delete bot… on a bot's profile lists what goes and what stays, deletes it with its folder once its name is typed, and goes Home without it in Home, Recent or search; the other bot and its files stay",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
