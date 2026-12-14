@@ -6162,7 +6162,7 @@ describe("the iOS app", () => {
         await steps("engine-profile-tasks-rows", [
           waitFor(row),
           see({ id: `profile-task-${lit(backup)}` }),
-          see({ id: "profile-new-task", text: "New task" }),
+          see({ id: "profile-new-task", text: "New task for Otto" }),
           see({ id: "profile-routines" }),
           notSee({ id: "profile-all-tasks" }),
         ]);
