@@ -633,6 +633,33 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   };
 
   /**
+   * Tailscale SSH's check for one try's SSH calls: each page it asks at is shown under `key`, and
+   * null, a call that asked came back whole, clears it. `end` closes the try: a page still
+   * unanswered is said as ended, until the next try.
+   */
+  const watch = (name: string, key: number, signal: AbortSignal) => {
+    if (check !== null) {
+      check = null;
+      refresh();
+    }
+    // A link `ssh` prints after this try settled is never this try's.
+    let trying = true;
+    return {
+      onCheck: (page: string | null) => {
+        if (!trying || signal.aborted || (page === null && check === null)) return;
+        check = page === null ? null : { name, key, link: page };
+        refresh();
+      },
+      end: () => {
+        trying = false;
+        if (check === null) return;
+        check = signal.aborted ? null : { name, key, link: null };
+        refresh();
+      },
+    };
+  };
+
+  /**
    * Connects to the machine's engine over SSH, holds the forward, and lets a client in through it:
    * with this device's session there, else (or when that engine ended it, when adding or connecting
    * again by a press) with the code made for this connection, redeemed at once and then dropped.
@@ -643,38 +670,17 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     name: string,
     signal: AbortSignal,
     why: "add" | "again" | "auto" | "remove",
-  ): Promise<MachineResult | null> => {
-    if (closed) throw new Error("Closed.");
-    if (check !== null) {
-      check = null;
-      refresh();
-    }
-    let made: ConnectResult | undefined;
     // The prompt opens by itself once a key: tries by themselves share their wait's, a press (Add,
     // Connect again) has its own.
-    const key = why === "auto" ? waitSince : Date.now();
-    // A link `ssh` prints after this try settled is never this try's.
-    let trying = true;
+    key = why === "auto" ? waitSince : Date.now(),
+  ): Promise<MachineResult | null> => {
+    if (closed) throw new Error("Closed.");
+    const watching = watch(name, key, signal);
+    let made: ConnectResult;
     try {
-      made = await connect(transport, name, {
-        signal,
-        // null: the step that asked came through, so its check was answered.
-        onCheck: (page) => {
-          if (!trying || signal.aborted || (page === null && check === null)) return;
-          check = page === null ? null : { name, key, link: page };
-          refresh();
-        },
-      });
+      made = await connect(transport, name, { signal, onCheck: watching.onCheck });
     } finally {
-      trying = false;
-      // The try's page ends with it: one still unanswered is said as ended, until the next try.
-      if (check !== null) {
-        check =
-          made === undefined || made.state === "connected" || signal.aborted
-            ? null
-            : { name, key, link: null };
-        refresh();
-      }
+      watching.end();
     }
     if (made.state !== "connected") return made;
     // Nothing kept refers to `made`, which holds the code: only these.
@@ -840,23 +846,32 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
 
   const add = (name: string) =>
     void start(name, "connected", async (signal) => {
-      const reached = await reach(transport, name, { signal });
-      note("reach", reached);
-      if (reached.state !== "reached") return false;
-      const seen = await look(transport, name, { signal });
-      note("look", seen);
-      if (seen.state !== "ready-to-install" && seen.state !== "installed") return false;
-      moveTo("installing");
-      const installed = await install(transport, name, seen, pkg, { signal });
-      note("install", installed);
-      if (installed.state !== "installed") return false;
-      moveTo("keep-running");
-      const onBox = await keepRunning(transport, name, seen, { signal });
-      note("keepRunning", onBox);
-      // A Mac with nobody signed in starts it at the next sign-in: connecting says whether it runs.
-      if (onBox.state !== "running" && onBox.state !== "no-session") return false;
+      // Reaching a new machine is its first SSH call, the one Tailscale SSH holds for its check:
+      // the steps before connecting watch for it too, under the attempt's one key.
+      const key = Date.now();
+      const watching = watch(name, key, signal);
+      const { onCheck } = watching;
+      try {
+        const reached = await reach(transport, name, { signal, onCheck });
+        note("reach", reached);
+        if (reached.state !== "reached") return false;
+        const seen = await look(transport, name, { signal, onCheck });
+        note("look", seen);
+        if (seen.state !== "ready-to-install" && seen.state !== "installed") return false;
+        moveTo("installing");
+        const installed = await install(transport, name, seen, pkg, { signal, onCheck });
+        note("install", installed);
+        if (installed.state !== "installed") return false;
+        moveTo("keep-running");
+        const onBox = await keepRunning(transport, name, seen, { signal, onCheck });
+        note("keepRunning", onBox);
+        // A Mac with nobody signed in starts it at the next sign-in: connecting says whether it runs.
+        if (onBox.state !== "running" && onBox.state !== "no-session") return false;
+      } finally {
+        watching.end();
+      }
       moveTo("connect");
-      const failed = await link(name, signal, "add");
+      const failed = await link(name, signal, "add", key);
       if (failed !== null) note("connect", failed);
       return failed === null;
     });

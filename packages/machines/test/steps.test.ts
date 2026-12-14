@@ -474,6 +474,34 @@ describe("connect", () => {
     }
   });
 
+  it("F-716: clears a check as soon as its call comes back whole, before its answer is read", async () => {
+    const PAGE = "https://login.tailscale.com/a/0example1";
+    /** What `onCheck` heard when only `asking`'s call asks for a check. */
+    const heard = async (table: Table, asking: string) => {
+      const transport = fakeTransport(table);
+      const run = transport.run.bind(transport);
+      transport.run = (name, command, options) => {
+        if (command === asking) options.onCheck?.(PAGE);
+        return run(name, command, options);
+      };
+      const said: (string | null)[] = [];
+      const result = await connect(transport, "box", { onCheck: (page) => said.push(page) });
+      return { result, said };
+    };
+    // Approved, and the engine there doesn't run.
+    const stopped = await heard(connectTable(json({ running: false }, { code: 1 })), STATUS);
+    expect(stopped).toEqual({ result: { state: "not-running" }, said: [PAGE, null] });
+    // Approved, and pairing refused or answered with no code.
+    for (const pair of [{ code: 1, stdout: "" }, json({ code: "nope" })]) {
+      const refused = await heard(connectTable({ stdout: `${RUNNING}\n` }, pair), PAIR);
+      expect(refused.result).toEqual({ state: "connect-failed", at: "pair" });
+      expect(refused.said.slice(-2)).toEqual([PAGE, null]);
+    }
+    // Never answered: the check stands.
+    const timedOut = await heard(connectTable({ code: null, timedOut: true }), STATUS);
+    expect(timedOut.said).toEqual([PAGE]);
+  });
+
   it("F-716: stops a pairing command left running when the forward ends", async () => {
     const transport = fakeTransport(connectTable({ stdout: `${RUNNING}\n` }));
     const run = transport.run.bind(transport);

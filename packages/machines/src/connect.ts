@@ -1,7 +1,7 @@
 // Connect, and connect again: the engine on the box answers, a forward is held to it, and a pairing
 // code for the box itself is made for the app to redeem through that forward.
 import { boxNamed } from "./box.ts";
-import { callOptions, isVersion, isWhole, noProgram, portOf } from "./checks.ts";
+import { answered, callOptions, isVersion, isWhole, noProgram, portOf } from "./checks.ts";
 import { phoneAddressOf } from "./keep.ts";
 import {
   lastJsonObject,
@@ -37,8 +37,8 @@ export const CODE_PATTERN = /^[A-Z2-7]{20}$/;
 export const EXPIRES_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 /**
- * `onCheck` hears each page Tailscale SSH asks the person to verify at, and null once the step
- * that asked has come through, as its check was answered.
+ * `onCheck` hears each page Tailscale SSH asks the person to verify at, and null once the call
+ * that asked has come back whole, as its check was answered, before its answer is read.
  *
  * An abort, at any point, rejects with the signal's reason, as the transport's calls do; except
  * that when the forward dropped as well and that is seen first, the answer is `connect-failed` at
@@ -59,6 +59,7 @@ export async function connect(
     scriptCommand(STATUS_SCRIPT, []),
     callOptions(STATUS_TIMEOUT_MS, signal, onCheck),
   );
+  answered(status, onCheck);
   if (noProgram(status)) return { state: "not-installed" };
   if (!isWhole(status) || status.code === 255) return { state: "connect-failed", at: "status" };
   const said = lastJsonObject(status.stdout);
@@ -71,9 +72,7 @@ export async function connect(
   }
   const version = typeof said.version === "string" && isVersion(said.version) ? said.version : null;
 
-  // The forward first: a code is made only for a connection that is there to use it. A check
-  // `status` asked for was answered, as it came through.
-  onCheck?.(null);
+  // The forward first: a code is made only for a connection that is there to use it.
   const forward = await box.forward(enginePort, callOptions(FORWARD_TIMEOUT_MS, signal, onCheck));
   if (forward.state !== "forwarded") return { state: "connect-failed", at: "forward" };
   onCheck?.(null);
@@ -103,6 +102,7 @@ export async function connect(
     );
     running.catch(() => {});
     const pair = await Promise.race([running, ended]).finally(pairing.release);
+    if (pair !== null) answered(pair, onCheck);
     if (pair === null || dropped) {
       pairing.stop(new Error("The forward ended."));
       return { state: "connect-failed", at: "forward" };

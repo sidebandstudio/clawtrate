@@ -525,6 +525,48 @@ describe("a machine reached over SSH", () => {
       expect(checkOf(runtime)).toBeUndefined();
     });
 
+    it("prompts when Tailscale holds a first Add's reach, clears once it comes through, and goes on", async () => {
+      const { fake, runtime } = await added();
+      const answered = Promise.withResolvers<"approved" | "expired">();
+      fake.say.check = { link: PAGE, answered: answered.promise, at: "true" };
+      const keys = new Set<number>();
+      const stop = runtime.client.store.subscribe(() => {
+        const key = runtime.client.state.connection.machine?.check?.key;
+        if (key !== undefined) keys.add(key);
+      });
+      onTestFinished(stop);
+      runtime.add("box");
+      const asked = await until(
+        runtime.client.store,
+        (state) => state.connection.machine?.check?.state === "waiting" && state.connection,
+      );
+      expect(fake.calls).toEqual(["true"]);
+      expect(asked.machine?.check?.name).toBe("box");
+      expect(runtime.checkLink()).toBe(PAGE);
+      answered.resolve("approved");
+      await until(runtime.client.store, () => fake.calls.includes("look"));
+      expect(checkOf(runtime)).toBeUndefined();
+      expect((await ended(runtime)).status).toBe("done");
+      expect(fake.calls).toContain("pair");
+      // One attempt, one key: the prompt opens by itself once.
+      expect(keys.size).toBe(1);
+    });
+
+    it("says a first Add's check ended when reach times out unanswered", async () => {
+      const { fake, runtime } = await added();
+      const answered = Promise.withResolvers<"approved" | "expired">();
+      fake.say.check = { link: PAGE, answered: answered.promise, at: "true" };
+      runtime.add("box");
+      await until(
+        runtime.client.store,
+        (state) => state.connection.machine?.check?.state === "waiting",
+      );
+      answered.resolve("expired");
+      expect((await ended(runtime)).status).toBe("stopped");
+      expect(checkOf(runtime)).toBe("ended");
+      expect(runtime.checkLink()).toBeNull();
+    });
+
     it("gives Connect again on a revoked machine a prompt of its own, beside the wait's", async () => {
       const { box, fake, runtime } = await inUse({}, 50);
       const [device] = await box.devices();
