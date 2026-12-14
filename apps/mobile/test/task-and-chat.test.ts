@@ -149,7 +149,7 @@ const HISTORY = [
 ];
 /** The page before `HISTORY`. */
 const EARLIER = [
-  said("user", "u0:0", "Pack the tent", { messageId: "u0" }),
+  said("user", "u0:0", "Pack the tent", { messageId: "u0", timestamp: 1 }),
   botSaid("b0:1", "Tent packed."),
 ];
 /** The question the run asks, as core keeps it. */
@@ -607,47 +607,108 @@ describe("#2284: a task with history before its latest page", () => {
       item.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join(""),
     );
 
-  it("reads it once the reader reaches the top, says so meanwhile, and keeps the reader as far from the end", async () => {
-    const page = Promise.withResolvers<void>();
-    const { client, sent } = await phone({ earlier: page.promise });
-    try {
-      const drawn = await draw(client);
-      // Nothing says messages may be missing: they come as the top is reached.
-      expect(all(drawn, "earlier-note")).toHaveLength(0);
-      const transcript = () => one(drawn, "transcript");
-      scroll.scrollTo.mockClear();
-      // The task opens at its end, far from its top; the reader drags up to it, and the page before is read.
-      await act(async () => {
-        transcript().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
-        transcript().props.onContentSizeChange(390, 1540);
-        transcript().props.onScrollBeginDrag();
-        transcript().props.onScroll({
-          nativeEvent: {
-            contentOffset: { y: 0 },
-            contentSize: { height: 1540 },
-            layoutMeasurement: { height: 700 },
-          },
+  it.each([
+    { change: "a new reply", offset: 0, height: 1900, expected: 240 },
+    { change: "a new reply with the loading line", offset: 0, height: 1680, expected: 20 },
+    { change: "a growing live reply", offset: 300, height: 1860, expected: 540 },
+    { change: "a fling", offset: 170, height: 1780, expected: 410 },
+  ])(
+    "F-694: keeps the reader's row when reading earlier messages during $change",
+    async ({ change, offset, height, expected }) => {
+      const page = Promise.withResolvers<void>();
+      const { client, sent } = await phone({ earlier: page.promise });
+      try {
+        const live = change === "a growing live reply";
+        const loading = change === "a new reply with the loading line";
+        client.transcript(KEY, (now) => ({
+          ...now,
+          items: [{ ...HISTORY[0]!, timestamp: 2 }, HISTORY[1]!],
+          ...(live && { runs: [run(RUN, { text: "Still checking" })] }),
+        }));
+        const drawn = await draw(client);
+        const view = one(drawn, "transcript");
+        const append = () =>
+          client.transcript(KEY, (now) => ({
+            ...now,
+            items: [...now.items, botSaid("b2:2", "Bring a coat.")],
+          }));
+        // Fabric picks the first visible direct child before the update and measures that same
+        // view afterwards. The stamp takes 60 points and each message 120. Below them the reply
+        // can grow independently. The fling has moved past the last offset sent to JavaScript.
+        const frames = () => {
+          let y = 0;
+          return (view.children as ReactTestInstance[]).map((row) => {
+            const height =
+              row.props.testID === "transcript-start"
+                ? 8
+                : row.props.testID === "earlier-loading"
+                  ? 20
+                  : row.findAllByProps({ testID: "stamp" }).length
+                    ? 60
+                    : 120;
+            const top = y;
+            y += height;
+            return { row, top, bottom: y };
+          });
+        };
+        const anchor = () =>
+          frames()
+            .slice(view.props.maintainVisibleContentPosition?.minIndexForVisible)
+            .find(({ bottom }) => bottom > offset)!;
+        const layout = (content: number) => {
+          for (const { row, top, bottom } of frames())
+            row.props.onLayout?.({ nativeEvent: { layout: { y: top, height: bottom - top } } });
+          view.props.onContentSizeChange(390, content);
+        };
+        await act(async () => {
+          view.props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+          layout(1540);
         });
-      });
-      expect(sent("loadEarlier")).toHaveLength(1);
-      expect(one(drawn, "earlier-loading").props.children).toBe("Loading earlier messages…");
-      // The line above the messages moves them down by its height: the reader moves with them.
-      await act(async () => transcript().props.onContentSizeChange(390, 1560));
-      expect(scroll.scrollTo).toHaveBeenLastCalledWith({ y: 20, animated: false });
-
-      page.resolve();
-      await settle(() => words(client)[0] === "Pack the tent");
-      expect(all(drawn, "earlier-loading")).toHaveLength(0);
-      await act(async () => transcript().props.onContentSizeChange(390, 1800));
-      expect(scroll.scrollTo).toHaveBeenLastCalledWith({ y: 260, animated: false });
-      // Nothing is before it now: no line, and no read again.
-      expect(client.state.transcripts[KEY]!.hasMore).toBe(false);
-      expect(all(drawn, "earlier-note")).toHaveLength(0);
-      expect(sent("loadEarlier")).toHaveLength(1);
-    } finally {
-      client.stop();
-    }
-  });
+        const before = anchor();
+        scroll.scrollTo.mockClear();
+        scroll.scrollToEnd.mockClear();
+        await act(async () => {
+          view.props.onScrollBeginDrag();
+          view.props.onScroll({
+            nativeEvent: {
+              contentOffset: { y: change === "a fling" ? 300 : offset },
+              contentSize: { height: 1540 },
+              layoutMeasurement: { height: 700 },
+            },
+          });
+          if (loading) append();
+        });
+        expect(sent("loadEarlier")).toHaveLength(1);
+        expect(one(drawn, "earlier-loading").props.children).toBe("Loading earlier messages…");
+        expect(all(drawn, "earlier-note")).toHaveLength(0);
+        if (!loading) {
+          // At the very top neither the loading line nor the first stamp survives the prepend.
+          if (offset === 0) expect(anchor().row === before.row).toBe(true);
+          await act(async () => {
+            if (live)
+              client.transcript(KEY, (now) => ({
+                ...now,
+                runs: [run(RUN, { text: "Still checking the weather for the weekend." })],
+              }));
+            else if (change === "a new reply") append();
+            page.resolve();
+            await page.promise;
+          });
+          expect(words(client)[0]).toBe("Pack the tent");
+          expect(all(drawn, "earlier-loading")).toHaveLength(0);
+          expect(client.state.transcripts[KEY]!.hasMore).toBe(false);
+        }
+        await act(async () => layout(height));
+        expect(sent("loadEarlier")).toHaveLength(1);
+        expect(scroll.scrollTo).not.toHaveBeenCalled();
+        expect(scroll.scrollToEnd).not.toHaveBeenCalled();
+        const after = frames().find(({ row }) => row === before.row);
+        expect(after && offset + after.top - before.top).toBe(expected);
+      } finally {
+        client.stop();
+      }
+    },
+  );
 
   it("reads it with no scroll when the end the task opens at is near the top", async () => {
     const page = Promise.withResolvers<void>();
