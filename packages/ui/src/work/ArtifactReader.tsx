@@ -212,7 +212,10 @@ const VIEWED_BODIES = new Set<ArtifactBody>(["markdown", "html", "table", "json"
 
 /** Whether the pane offers Preview and Source for this content. */
 export const hasViews = (content: Extract<ArtifactPhase, { status: "content" }>): boolean =>
-  VIEWED_BODIES.has(content.body) && !content.sourceOnly && content.markdown !== null;
+  content.mimeType !== "application/vnd.clawtrate.page" &&
+  VIEWED_BODIES.has(content.body) &&
+  !content.sourceOnly &&
+  content.markdown !== null;
 
 /** The phase a read's bytes give: the body they make, and their text when it is shown. */
 export function contentPhase(
@@ -1406,6 +1409,17 @@ export function ArtifactBodyView({
         </>
       );
     case "html":
+      // One live instance belongs to its conversation. In Files, expose the
+      // original and its existing Show in chat action without starting over.
+      if (mimeType === "application/vnd.clawtrate.page")
+        return (
+          <>
+            <p className="reader-why">
+              This page runs in the conversation. Choose Show in chat to use it.
+            </p>
+            {source}
+          </>
+        );
       return view === "preview" ? (
         // The whole page, not the cut preview: a page over what a frame draws isn't drawn.
         <ArtifactPage text={phase.text ?? ""} name={name} bytes={data.length} />

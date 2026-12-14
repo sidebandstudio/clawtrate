@@ -1,0 +1,263 @@
+import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { ChatFile } from "@clawtrate/core";
+import { HandedNote, useHandedText } from "../HandedPreview.tsx";
+import { CloseIcon, EyeIcon, DownloadIcon, ExpandIcon, RefreshIcon } from "../icons.tsx";
+import { useLiveFrame, useOnScreen } from "./PageFrame.tsx";
+
+declare const __CLAWTRATE_PAGE_RUNTIME__: { frame: string; worker: string };
+
+export const interactivePage = (file: ChatFile) =>
+  file.mimeType === "application/vnd.clawtrate.page" && file.artifactId !== null;
+
+// The iframe receives a constant, hash-checked shell. Never interpolate page
+// bytes into srcdoc. Source goes through postMessage to its private worker.
+function PageSurface({
+  source,
+  title,
+  onClose,
+  onHeight,
+}: {
+  source: string;
+  title: string;
+  onClose: () => void;
+  onHeight: (height: number) => void;
+}) {
+  const element = useRef<HTMLIFrameElement>(null);
+  const [error, setError] = useState("");
+  const close = useEffectEvent(onClose);
+  useLayoutEffect(() => {
+    const frame = element.current;
+    if (!frame) return;
+    let started = false;
+    const root = document.documentElement;
+    const scheme = window.matchMedia("(prefers-color-scheme: dark)");
+    function open() {
+      const styles = getComputedStyle(root);
+      const color = (name: string) => styles.getPropertyValue(name).trim();
+      frame?.contentWindow?.postMessage(
+        {
+          openPage: true,
+          ...(started ? {} : { source, runtime: __CLAWTRATE_PAGE_RUNTIME__.worker }),
+          dark: styles.colorScheme === "dark",
+          theme: {
+            "--background": color("--bg"),
+            "--foreground": color("--text"),
+            "--muted-foreground": color("--text-muted"),
+            "--primary": color("--accent"),
+          },
+        },
+        "*",
+      );
+      started = true;
+    }
+    const timeout = setTimeout(() => {
+      onHeight(96);
+      setError("The page didn’t start.");
+    }, 10000);
+    function receive(event: MessageEvent) {
+      const data = event.data;
+      if (!frame?.contentWindow || event.source !== frame.contentWindow || !data?.clawtratePage)
+        return;
+      if (data.listening) {
+        started = false;
+        open();
+        return;
+      }
+      if (data.escape) {
+        close();
+        return;
+      }
+      if (data.error) {
+        clearTimeout(timeout);
+        onHeight(96);
+        setError("This page stopped working.");
+      } else if (Number.isFinite(data.height)) {
+        clearTimeout(timeout);
+        onHeight(Math.min(16000, Math.max(80, Math.ceil(data.height))));
+      }
+    }
+    const theme = new MutationObserver(() => {
+      if (started) open();
+    });
+    theme.observe(root, { attributes: true, attributeFilter: ["data-theme", "class", "style"] });
+    const update = () => {
+      if (started) open();
+    };
+    scheme.addEventListener("change", update);
+    window.addEventListener("message", receive);
+    return () => {
+      clearTimeout(timeout);
+      theme.disconnect();
+      scheme.removeEventListener("change", update);
+      window.removeEventListener("message", receive);
+    };
+  }, [source, onHeight, error]);
+  if (error)
+    return (
+      <p className="handed-note" role="status">
+        {error}{" "}
+        <button
+          type="button"
+          className="button"
+          onClick={() => {
+            setError("");
+          }}
+        >
+          Try again
+        </button>
+      </p>
+    );
+  return (
+    <iframe
+      ref={element}
+      sandbox="allow-scripts"
+      referrerPolicy="no-referrer"
+      title={title}
+      srcDoc={__CLAWTRATE_PAGE_RUNTIME__.frame}
+    />
+  );
+}
+
+interface PageTools {
+  onStop?: () => void;
+  onSave?: () => void;
+  saving?: boolean;
+  note?: string | null;
+}
+
+export function InteractivePage({
+  taskKey,
+  file,
+  ...tools
+}: { taskKey: string; file: ChatFile } & PageTools) {
+  const [visible, watch] = useOnScreen<HTMLDivElement>();
+  const [expanded, setExpanded] = useState(false);
+  const [read, retry] = useHandedText(taskKey, file, visible || expanded);
+  // Use the same initial viewport as preview_page for full-height layouts.
+  // Pages with natural height shrink or grow to fit after the first paint.
+  const [height, setHeight] = useState(720);
+  const [revision, restart] = useState(0);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const expand = useRef<HTMLButtonElement>(null);
+  const title = file.name.replace(/\.html?$/i, "");
+  const live = useLiveFrame((visible || expanded) && read.status === "shown", expanded, true);
+  const inline = useRef<HTMLDivElement>(null);
+  const [host] = useState(() =>
+    typeof document === "undefined" ? null : document.createElement("div"),
+  );
+  // The conversation must keep its keyboard shortcuts when this is inline.
+  // Move the existing frame to the top layer only on Expand, as for reply visuals.
+  useLayoutEffect(() => {
+    const modal = dialog.current;
+    const target = expanded ? modal : inline.current;
+    if (!host || !target || !modal) return;
+    const closing = modal.open && !expanded;
+    if (expanded && !modal.open) modal.showModal();
+    if (host.parentNode !== target) {
+      if (host.isConnected && target.moveBefore) target.moveBefore(host, null);
+      else target.appendChild(host);
+    }
+    if (closing) modal.close();
+    if (expanded) modal.scrollTop = 0;
+    if (expanded || closing) expand.current?.focus({ preventScroll: true });
+  }, [expanded, host]);
+  if (expanded && read.status !== "shown") setExpanded(false);
+  return (
+    <div
+      ref={watch}
+      className="interactive-page"
+      data-testid="interactive-page"
+      style={expanded ? { height: height + 40 } : undefined}
+    >
+      <div ref={inline} className="interactive-sheet" role="group" aria-label={title} />
+      <dialog
+        ref={dialog}
+        aria-label={title}
+        className="interactive-sheet"
+        onCancel={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          setExpanded(false);
+        }}
+        onKeyDown={(event) => event.stopPropagation()}
+      />
+      {host &&
+        createPortal(
+          <>
+            <div className="interactive-tools">
+              <span className="interactive-title">{title}</span>
+              <span className="interactive-status" role="status">
+                {tools.note}
+              </span>
+              {tools.onStop && (
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Return to static preview"
+                  title="Return to static preview"
+                  onClick={tools.onStop}
+                >
+                  <EyeIcon aria-hidden="true" />
+                </button>
+              )}
+              {tools.onSave && (
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label={"Save " + file.name}
+                  title="Save HTML"
+                  aria-disabled={tools.saving}
+                  onClick={tools.onSave}
+                >
+                  <DownloadIcon aria-hidden="true" />
+                </button>
+              )}
+              {live && (
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Restart page"
+                  title="Restart page"
+                  onClick={() => restart((n) => n + 1)}
+                >
+                  <RefreshIcon aria-hidden="true" />
+                </button>
+              )}
+              <button
+                ref={expand}
+                type="button"
+                className="icon-button"
+                disabled={read.status !== "shown"}
+                aria-label={expanded ? "Close expanded page" : "Expand page"}
+                title={expanded ? "Close" : "Expand"}
+                onClick={() => setExpanded(!expanded)}
+              >
+                {expanded ? <CloseIcon aria-hidden="true" /> : <ExpandIcon aria-hidden="true" />}
+              </button>
+            </div>
+            {read.status === "shown" || read.status === "waiting" || read.status === "loading" ? (
+              <div className="interactive-content" style={{ height }}>
+                {live && read.status === "shown" ? (
+                  <PageSurface
+                    key={revision}
+                    title={title}
+                    source={read.text}
+                    onClose={() => setExpanded(false)}
+                    onHeight={setHeight}
+                  />
+                ) : (
+                  <span className="interactive-wait">
+                    {read.status === "shown" ? "Expand to use this page." : "Loading page…"}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <HandedNote name={file.name} read={read} kind="page" onRetry={retry} />
+            )}
+          </>,
+          host,
+        )}
+    </div>
+  );
+}

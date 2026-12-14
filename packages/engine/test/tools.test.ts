@@ -333,6 +333,8 @@ describe("tools for agents", () => {
       "rename_bot",
       "set_bot_picture",
       "send_file",
+      "preview_page",
+      "render_page",
       "ask_question",
       "start_task",
       "message_bot",
@@ -838,6 +840,85 @@ describe("tools for agents", () => {
       error: true,
     });
     expect(e.record.snapshot(taskId).messages).toHaveLength(lines);
+  });
+
+  it("F-065 a private preview returns a screenshot and an interaction report without sending a file", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { mcp } = await e.client(token);
+    const before = e.record.snapshot(taskId).messages.length;
+    const response = await mcp.callTool({
+      name: "preview_page",
+      arguments: {
+        width: 360,
+        jsx: "export default function App(){const [n,set]=React.useState(0);return <button onClick={()=>set(n+1)}>{n}</button>}",
+        check:
+          'document.querySelector("button").click();await new Promise(resolve=>setTimeout(resolve,50));console.log(document.querySelector("button").textContent);',
+      },
+    });
+    expect(e.record.snapshot(taskId).messages).toHaveLength(before);
+    const content = response.content as { text: string }[];
+    if (response.isError) expect(content[0]?.text).toMatch(/Preview needs Chrome/);
+    else {
+      expect(JSON.parse(content[0]!.text)).toMatchObject({
+        width: 360,
+        overflow: false,
+        logs: ["1"],
+        errors: [],
+      });
+      expect(content[1]).toMatchObject({
+        type: "image",
+        mimeType: "image/png",
+        data: expect.stringMatching(/^iVBOR/),
+      });
+    }
+  }, 20000);
+
+  it("F-065 publishes only complete pages in the calling task, leaving ordinary HTML inert", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    const before = e.record.snapshot(taskId).messages.length;
+    writeFileSync(join(e.root, "ada", "big.html"), "文".repeat(88000));
+    for (const bad of [
+      {},
+      { path: "../outside.html" },
+      { html: "ok", path: "a.html" },
+      { jsx: "export default (" },
+      { html: "  " },
+      { html: "a", title: "../bad" },
+      { path: "big.html" },
+    ]) {
+      expect(await call("render_page", { title: "Study", ...bad })).toMatchObject({ error: true });
+    }
+    expect(e.record.snapshot(taskId).messages).toHaveLength(before);
+    const html = "<!doctype html><html><body><button>Check</button></body></html>";
+    writeFileSync(join(e.root, "ada", "deck.html"), html);
+    const sent = await call("render_page", {
+      title: "Study",
+      path: "deck.html",
+      taskId: "elsewhere",
+    });
+    expect(sent.error).toBe(false);
+    expect(sent.text).toContain("Published Study.html in the conversation");
+    expect(sent.text).not.toContain("clawtrate://");
+    const last = () => e.record.snapshot(taskId).messages.at(-1)?.file;
+    expect(last()).toMatchObject({
+      name: "Study.html",
+      type: "application/vnd.clawtrate.page",
+      size: Buffer.byteLength(html),
+    });
+    expect((await call("send_file", { path: "deck.html" })).error).toBe(false);
+    expect(last()?.type).toBe("text/plain");
+    expect(
+      (
+        await call("render_page", {
+          title: "Quiz",
+          jsx: "export default function Quiz(){return <h1>Quiz</h1>}",
+        })
+      ).error,
+    ).toBe(false);
+    expect(last()).toMatchObject({ name: "Quiz.html", type: "application/vnd.clawtrate.page" });
   });
 
   it("hands over a file of its own folder only, read back whole, and gone with its task", async () => {

@@ -88,6 +88,9 @@ describe("the plan", () => {
     // The screenshot fixture loads the engine's wire, so a change to it redraws.
     expect(pr(["packages/engine/src/wire/frames.ts"])).toEqual({ ...engineOnly, visual: true });
     expect(pr(["packages/agents/src/text.ts"])).toEqual({ ...engineOnly, visual: true });
+    for (const pageFile of tracked("packages/engine/pages/*")) {
+      expect(pr([pageFile])).toEqual({ ...engineOnly, visual: true });
+    }
   });
 
   it("runs every job but those its own lists leave out for a shared file", () => {
