@@ -87,7 +87,7 @@ it("F-678: on the folded Duo, Cancel and the filled button take the top row's ed
     // The buttons keep their ids, states and presses.
     expect(host("rename-cancel").props.accessibilityState).toMatchObject({ disabled: true });
     expect(host("rename-save").props.accessibilityState).toMatchObject({ busy: true });
-    await act(async () => host("rename-save").props.onPress());
+    await act(async () => host("rename-save").props.onPress({ nativeEvent: {} }));
     expect(save).toHaveBeenCalledTimes(1);
     expect(cancel).not.toHaveBeenCalled();
     await act(async () => screen.unmount());
