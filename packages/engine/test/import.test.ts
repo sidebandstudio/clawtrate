@@ -2162,6 +2162,10 @@ describe("a bot's main chat", () => {
     const last = db
       .prepare("SELECT MAX(seq) AS seq FROM transcript_events WHERE session_id = 's-a'")
       .get();
+    // One commit for the rows: a commit each waits on the disk 220 times for two pages, most of a
+    // test's time on a slow disk. An import reads them only once all are written, so it finds the
+    // same rows either way.
+    db.exec("BEGIN");
     writeEvents(
       db,
       "s-a",
@@ -2170,6 +2174,7 @@ describe("a bot's main chat", () => {
         event: { ...message(id, role, content), ...(index === 0 ? { parentId: after } : {}) },
       })),
     );
+    db.exec("COMMIT");
     db.close();
   };
   /** `count` more short messages in Pebble's main chat, `x0` on, the person's and the bot's in turn. */
